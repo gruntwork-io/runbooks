@@ -1,0 +1,35 @@
+# Values in the text
+
+The warning shows the form's values, and its description chooses its text
+by the environment. The token is sensitive, so it shows as `<redacted>`.
+Its title and description are markdown, and a value in them shows as
+text. The deploy step's title shows the environment too.
+
+<Inputs id="deploy">
+```yaml
+variables:
+  - name: Environment
+    type: string
+    default: dev
+  - name: Token
+    type: string
+    sensitive: true
+    default: tok-FAKE-e2e-41
+```
+</Inputs>
+
+<Admonition
+  id="heads_up"
+  type="warning"
+  inputsId="deploy"
+  title="You are about to deploy to **{{ .inputs.Environment }}**"
+  description='{{ if eq .inputs.Environment "prod" }}Customers see this change at once.{{ else }}Only the team sees this change.{{ end }} Token: {{ .inputs.Token }}. See [the checklist](https://example.com/checklist).'
+/>
+
+<Command
+  id="ship"
+  inputsId="deploy"
+  title="Deploy to {{ .inputs.Environment }}"
+  env={{ ENVIRONMENT: "{{ .inputs.Environment }}" }}
+  command='echo "deploying to $ENVIRONMENT"'
+/>

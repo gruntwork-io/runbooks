@@ -1,0 +1,38 @@
+# AzureAuth, filled in from a form
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs this block in against the fake Azure provider (`blocks/azure-auth/fake.ts`), which knows the client secret `fake-azure-secret-0001`, a service principal's in the tenant Fake Contoso, with the Owner and Reader roles.
+
+<Inputs id="where">
+```yaml
+variables:
+  - name: Tenant
+    type: string
+    default: 00000000-0000-0000-0000-0000000c0501
+  - name: Subscription
+    type: string
+    default: 00000000-0000-0000-0000-00000000a001
+  - name: Role
+    type: string
+    default: Owner
+```
+</Inputs>
+
+`azure` reads the form. It pins the form's tenant and subscription, so a login that reaches them needs no confirmation, and one that can't is refused. It requires the form's role.
+
+<AzureAuth
+  id="azure"
+  inputsId="where"
+  title="Sign in to {{ .inputs.Tenant }}"
+  detectCredentials={["env"]}
+  tenantId="{{ .inputs.Tenant }}"
+  subscriptionId="{{ .inputs.Subscription }}"
+  requiredRoles={[{ role: "{{ .inputs.Role }}" }]}
+/>
+
+`deploy` gets `azure`'s secret, tenant and subscription through `envFrom`.
+
+<Command
+  id="deploy"
+  envFrom={["azure"]}
+  command={`test "$ARM_CLIENT_SECRET" = fake-azure-secret-0001 && test "$AZURE_TENANT_ID" = 00000000-0000-0000-0000-0000000c0501 && test "$AZURE_SUBSCRIPTION_ID" = 00000000-0000-0000-0000-00000000a001 || exit 7`}
+/>

@@ -10,17 +10,21 @@ There is a [written walkthrough](#written-walkthrough) and a [video walkthrough]
 
 ## Written walkthrough
 
-The user installs Runbooks, downloads the `lambda` sample runbook, and opens it:
-
-```bash
-runbooks open /path/to/lambda
-```
+The user installs Runbooks, downloads the `lambda` sample runbook, and opens its folder with **File > Open Runbook…**.
 
 The Runbooks window opens and renders the runbook.
 
 ![Runbooks Example Screenshot 1](../../../assets/screenshots/intro/runbooks-example-1.webp)
 
 So far the runbook is rendering markdown text.
+
+:::tip[Opening and closing runbooks]
+Choose **File > Open Runbook…** (**Cmd/Ctrl+O**) to open another runbook, a `runbook.mdx` file or the folder that holds it, in place of the one on screen, or drop the file or folder onto the window. A dropped file opens only if its name ends in `.mdx` or `.md`, and of several files dropped together only the first opens, with a box that says so. **File > Open Runbook…** shows `.mdx` and `.md` files unless you choose **All Files**, and tries to open any file you choose, whatever its name. When a runbook doesn't open, the one on screen stays, and a box on the window says why, such as "It isn't a runbook" or "The folder has no runbook.mdx". **File > Close Runbook** (**Cmd/Ctrl+Shift+W**) closes it, and you see the welcome screen. **Help > Learn More** opens these docs, and **Help > Report Issue** the issue tracker.
+:::
+
+:::tip[Light and dark]
+Runbooks draws in light or dark colors as your OS does. To choose one, pick **Light** or **Dark** under **Theme** in the **Menu** at the top right of the window, or **System** to follow the OS again. The app keeps the choice in its [settings file](/commands/mcp/).
+:::
 
 :::tip[Find in page]
 Runbooks can get long. Press **Cmd+F** on macOS, or **Ctrl+F** on Windows and Linux, to search the runbook and any logs or outputs you have expanded. Press **Enter** / **Shift+Enter** (or **Cmd/Ctrl+G** / **Shift+Cmd/Ctrl+G**) to move between matches, and **Esc** to close the find bar. Collapsed sections, such as logs you haven't opened, aren't searched, and neither is the text in form fields. In a runbook split into [chapters](/authoring/blocks/chapter/), only the chapter on screen is searched. When a block's logs have focus, or are maximized, the same keys search just those logs. See [Viewing logs](/authoring/blocks/command/#viewing-logs).

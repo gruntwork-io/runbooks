@@ -1,0 +1,11 @@
+variables:
+  - name: VpcName
+    description: The VPC's name
+    default: main
+  - name: CidrBlock
+    description: The VPC's address range
+    default: 10.0.0.0/16
+  - name: Environment
+    type: enum
+    options: [dev, prod]
+    default: dev

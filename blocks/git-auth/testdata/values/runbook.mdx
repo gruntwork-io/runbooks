@@ -1,0 +1,30 @@
+# GitAuth, filled in from a form
+
+`runbooks test` takes a token at face value: it reads the environment, sends the token nowhere, and never runs gh or glab.
+
+<Inputs id="where">
+```yaml
+variables:
+  - name: Host
+    type: string
+    default: github.example.com
+```
+</Inputs>
+
+`github` reads the form. It pins the host the form names, an Enterprise Server host by default, and takes only a token bound to that host.
+
+<GitHubAuth
+  id="github"
+  inputsId="where"
+  title="Sign in to {{ .inputs.Host }}"
+  host="{{ .inputs.Host }}"
+  detectCredentials={["env"]}
+/>
+
+`deploy` gets `github`'s token and host through `envFrom`.
+
+<Command
+  id="deploy"
+  envFrom={["github"]}
+  command={`test "$GH_ENTERPRISE_TOKEN" = fake-ghes-token-0001 && test "$GITHUB_HOST" = github.example.com && test "$GH_HOST" = github.example.com || exit 7`}
+/>

@@ -1,0 +1,35 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    steps:
+      - block: no_src
+        expect: config_error
+        error_contains: "<Iframe> needs the `src` prop."
+      - block: plain_http
+        expect: config_error
+        error_contains: "use an https:// URL, an http:// URL on localhost or 127.0.0.1"
+      - block: outside_assets
+        expect: config_error
+        error_contains: "a path in assets/ names a file below it as written"
+      - block: templated
+        expect: config_error
+        error_contains: "it is a URL or a path as written, and can't read a value"
+      - block: bad_height
+        expect: config_error
+        error_contains: 'the `height` prop of <Iframe>: a number of pixels, such as {600} or "600", or a CSS length'
+      - block: site_outputs
+        expect: config_error
+        error_contains: "a page that sets outputs is one in the runbook's assets folder"
+      - block: twice
+        expect: config_error
+        error_contains: 'each output named once: "region" is written more than once'
+      - block: not_a_list
+        expect: config_error
+        error_contains: "a list of the names of the outputs the page sets"
+      - block: config
+        expect: success
+      - block: fine
+        expect: success

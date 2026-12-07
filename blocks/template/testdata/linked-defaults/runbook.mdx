@@ -1,0 +1,11 @@
+# Generate a region's settings
+
+List the regions the account can use, then generate the settings for one of them.
+
+<Command id="list_regions" outputs={["regions"]} title="List regions" command='echo "regions=[\"eastus\",{\"value\":\"westus2\",\"label\":\"West US 2\"}]" >> "$RUNBOOK_OUTPUT"' />
+
+<Command id="whoami" outputs={["account_id"]} title="Find the account" command='echo "account_id=123456789012" >> "$RUNBOOK_OUTPUT"' />
+
+The template's form waits for the list: its Location and Allowed Locations take their options from it, and its bucket's name follows the project's, and its account is the one found above unless you name another. The template waits for that block even once you do, as it does for every output its form reads.
+
+<Template id="region" path="templates/region" />

@@ -1,0 +1,83 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  # GitAuth takes its provider from a form's input, as today's app does.
+  - name: github
+    inputs:
+      where.GitProvider: github
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+      GITLAB_TOKEN: fake-gitlab-token-0001
+    steps:
+      - block: where
+        expect: success
+      - block: git
+        expect: success
+      - block: deploy
+        expect: success
+  - name: gitlab
+    inputs:
+      where.GitProvider: gitlab
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+      GITLAB_TOKEN: fake-gitlab-token-0001
+    steps:
+      - block: where
+        expect: success
+      - block: git
+        expect: success
+      - block: deploy
+        expect: success
+  # No answer: git waits for one ("Waiting for a value for GitProvider in
+  # where"), looks for no login, and gives deploy nothing.
+  - name: no answer
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+      GITLAB_TOKEN: fake-gitlab-token-0001
+    steps:
+      - block: git
+        expect: blocked
+      - block: deploy
+        expect: blocked
+  # No provider: the block fails, naming the value, and gives deploy no token.
+  - name: not a provider
+    inputs:
+      where.GitProvider: bitbucket
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+    steps:
+      - block: where
+        expect: success
+      - block: git
+        expect: fail
+      - block: deploy
+        expect: blocked
+  # An answer that itself holds {{ }} is no provider: the block fails, and
+  # never signs in with the one token there is.
+  - name: an answer that holds a template
+    inputs:
+      where.GitProvider: "{{x}}"
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+    steps:
+      - block: where
+        expect: success
+      - block: git
+        expect: fail
+      - block: deploy
+        expect: blocked
+  # So is an answer that is itself a value to read, which nothing fills in.
+  - name: an answer that reads a value
+    inputs:
+      where.GitProvider: "{{ .inputs.Nope }}"
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+    steps:
+      - block: where
+        expect: success
+      - block: git
+        expect: fail
+      - block: deploy
+        expect: blocked

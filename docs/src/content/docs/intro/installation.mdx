@@ -55,7 +55,9 @@ To open runbooks from a terminal with the [`runbooks` command](/commands/overvie
 - On macOS and Linux, Runbooks writes a small launcher script to `/usr/local/bin/runbooks`. If you can't write to that folder, you're asked for your administrator password.
 - On Windows, Runbooks writes `runbooks.cmd` to `%LOCALAPPDATA%\Runbooks\bin` and adds that folder to your user `PATH`. Open a new terminal to pick up the change.
 
-The `runbooks` command starts Runbooks and gives you your prompt back right away. If yours holds the terminal and prints the app's logs until you quit Runbooks, it is an outdated launcher. Install the command again to replace it. The welcome screen shows **Install command line tool** while the launcher is outdated.
+Runbooks tells you once the command is installed. If it can't install the command, it says why: under the button on the welcome screen, or in an error dialog when you used the menu or the command palette.
+
+The `runbooks` command starts Runbooks and gives you your prompt back right away. If yours holds the terminal and prints the app's logs until you quit Runbooks, it is an outdated launcher. Install the command again to replace it.
 
 The launcher records where the app is installed. If you move Runbooks, or switch to a different AppImage file, install the command again to update it. On macOS, move Runbooks to your **Applications** folder before you install the command.
 
@@ -83,12 +85,12 @@ To build the app yourself, install [mise](https://mise.jdx.dev/) first. It insta
 
 3. Build and package the app for your platform:
    ```bash
-   just package
+   just package-local
    ```
 
-   On macOS, `just package` needs an Apple Developer ID certificate. Without one, run `just package-local`, which signs the app ad hoc.
+   The packaged app is written to the `out/` directory as a folder: `out/mac-arm64/Runbooks.app` on an Apple silicon Mac, `out/mac/Runbooks.app` on an Intel one, `out/linux-unpacked/runbooks` on Linux, and `out\win-unpacked\Runbooks.exe` on Windows. To start it with a runbook, see [Starting the app without the `runbooks` command](/commands/open/#starting-the-app-without-the-runbooks-command).
 
-   The packaged app is written to the `out/` directory.
+   On macOS, `just package-local` needs no Apple Developer ID certificate: it signs the app ad hoc, and builds a dmg from it, `out/Runbooks-0.1.0-local-arm64.dmg` on an Apple silicon Mac and `out/Runbooks-0.1.0-local-x64.dmg` on an Intel one. The Linux and Windows apps are unsigned.
 
 ## Verifying installation
 

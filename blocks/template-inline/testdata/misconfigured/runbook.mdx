@@ -1,0 +1,46 @@
+# Misconfigured templates
+
+A TemplateInline writes a file only with `generateFile` written true, its
+path is a file's path inside the output folder, and its template is the
+code fence inside it. A misconfigured one shows its error in its place.
+
+<Inputs id="config">
+```yaml
+variables:
+  - name: Write
+    type: string
+    default: "true"
+```
+</Inputs>
+
+<TemplateInline id="templated" inputsId="config" generateFile="{{ .inputs.Write }}">
+```text
+a
+```
+</TemplateInline>
+
+<TemplateInline id="no_generate" target="worktree">
+```text
+a
+```
+</TemplateInline>
+
+<TemplateInline id="outside" outputPath="../outside.txt" generateFile>
+```text
+a
+```
+</TemplateInline>
+
+<TemplateInline id="into_git" outputPath=".git/hooks/post-commit" generateFile>
+```text
+a
+```
+</TemplateInline>
+
+<TemplateInline id="no_fence" />
+
+<TemplateInline id="fine" outputPath="fine.txt" generateFile>
+```text
+The runbook's other blocks still work.
+```
+</TemplateInline>

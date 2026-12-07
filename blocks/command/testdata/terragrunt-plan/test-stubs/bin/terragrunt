@@ -1,0 +1,62 @@
+#!/bin/sh
+# A stand-in for Terragrunt, for this runbook's test: it runs no tofu and
+# keeps no state. It reads the stack the first step wrote, so a plan run
+# anywhere else fails, and logs each unit's lines under its [unit] prefix,
+# as Terragrunt does.
+#
+# - `run --all ... -- apply ...` says it applied each unit.
+# - `run --all --json-out-dir DIR --report-file FILE ... -- plan` writes
+#   the plans OpenTofu wrote for this runbook's change, and their run
+#   report, where the flags point (testdata/test-fixtures/terragrunt-plans,
+#   from the repository's root).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+plans="$here/../../../../../../testdata/test-fixtures/terragrunt-plans"
+units="subscriptions/dev subscriptions/staging subscriptions/prod"
+
+json_out=
+report=
+command=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --json-out-dir) json_out=$2; shift 2 ;;
+    --report-file) report=$2; shift 2 ;;
+    --) command=${2:-}; break ;;
+    *) shift ;;
+  esac
+done
+
+for unit in $units; do
+  [ -f "$unit/terragrunt.hcl" ] || {
+    echo "terragrunt stand-in: no $unit/terragrunt.hcl in $(pwd)" >&2
+    exit 1
+  }
+done
+
+log() { printf '%s STDOUT [%s] tofu: %s\n' "$(date +%H:%M:%S)" "$1" "$2"; }
+
+case $command in
+  apply)
+    for unit in $units; do
+      log "$unit" "Apply complete! Resources: 4 added, 0 changed, 0 destroyed."
+    done
+    ;;
+  plan)
+    [ -n "$json_out" ] && [ -n "$report" ] || {
+      echo "terragrunt stand-in: plan writes only with --json-out-dir and --report-file" >&2
+      exit 1
+    }
+    for unit in $units; do
+      mkdir -p "$json_out/$unit"
+      cp "$plans/$unit/tfplan.json" "$json_out/$unit/tfplan.json"
+    done
+    cp "$plans/report.json" "$report"
+    log subscriptions/dev "Plan: 0 to add, 1 to change, 1 to destroy."
+    log subscriptions/staging "Plan: 1 to add, 2 to change, 2 to destroy."
+    log subscriptions/prod "No changes. Your infrastructure matches the configuration."
+    ;;
+  *)
+    echo "terragrunt stand-in: runs only apply and plan, not '$command'" >&2
+    exit 1
+    ;;
+esac

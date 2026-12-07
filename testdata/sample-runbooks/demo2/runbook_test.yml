@@ -25,29 +25,84 @@ tests:
         ManagedBy: "terragrunt"
       infra-live-elements-inputs.CatalogRepositories:
         - "gruntwork-io/terraform-aws-service-catalog"
+      test1.Name: "Ada"
+      infrastructure-live-root-repo-inputs.GithubOrgName: "acme-org"
+    # PATH: the stand-ins, then only the system's own tools: no real gh, mise
+    # or brew. Git commits as a fixed author, with none of the machine's git
+    # config, and never guesses one from the machine's user and host names.
+    env:
+      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_NOSYSTEM: "1"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: user.useConfigOnly
+      GIT_CONFIG_VALUE_0: "true"
+      GIT_AUTHOR_NAME: Runbook Test
+      GIT_AUTHOR_EMAIL: runbook-test@example.invalid
+      GIT_COMMITTER_NAME: Runbook Test
+      GIT_COMMITTER_EMAIL: runbook-test@example.invalid
     steps:
-      # Only exercise the two Template blocks. Skip environment checks,
-      # GitHub-dependent commands, and unrelated blocks.
+      # The gh, mise and brew steps run against the stand-ins in
+      # test-stubs/bin, which record each call in generated/.stub-calls/ and
+      # reach no network.
       - block: check-tools
-        expect: skip
+        expect: success
+        assertions:
+          - type: output_matches
+            block: check-tools
+            output: gh_path
+            pattern: "/test-stubs/bin/gh$"
+          - type: output_matches
+            block: check-tools
+            output: mise_path
+            pattern: "/test-stubs/bin/mise$"
       - block: install-gh-latest-version
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/gh.log
+            value: "gh --version\ngh upgrade --help\ngh --version\n"
+          - type: file_equals
+            path: .stub-calls/brew.log
+            value: "brew list gh\nbrew upgrade gh\n"
       - block: create-infrastructure-live-root-repo
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/gh.log
+            value: "gh repo create acme-org/infrastructure-live-root --private\n"
       - block: check-infrastructure-live-root-repo
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/gh.log
+            value: "gh repo view acme-org/infrastructure-live-root\n"
       - block: lookup-latest-versions-of-opentofu-and-terragrunt
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/mise.log
+            value: "mise ls-remote opentofu\nmise ls-remote terragrunt\n"
       - block: test-command1
-        expect: skip
+        expect: success
       - block: mise-config-inputs
         expect: success
       - block: ci-workflow-preview
-        expect: skip
+        expect: success
       - block: infra-live-elements-inputs
         expect: success
       - block: create-pull-request-with-changes
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_contains
+            path: .stub-calls/gh.log
+            contains: "gh repo clone acme-org/infrastructure-live-root repo\n"
+          - type: file_contains
+            path: .stub-calls/gh.log
+            contains: "gh pr list --head add-terragrunt-foundations --json number --jq length\ngh pr create --base main --head add-terragrunt-foundations --title Add Terragrunt foundations --body This PR adds"
+          - type: file_contains
+            path: .stub-calls/gh.log
+            contains: "gh pr files: README.md accounts.yml common.hcl multi_region_common.hcl root.hcl subfolder/sample.hcl tags.yml\n"
     assertions:
       - type: file_contains
         path: subfolder/sample.hcl
@@ -77,30 +132,80 @@ tests:
       infra-live-elements-inputs.CatalogRepositories:
         - "gruntwork-io/terraform-aws-service-catalog"
       infra-live-elements-inputs.CatalogTags: ""
-      # mise-config-inputs is skipped in steps below, but TerragruntVersion is
-      # required — supply a placeholder so validation doesn't reject the case.
       mise-config-inputs.TerragruntVersion: "latest"
+      test1.Name: "Ada"
+      infrastructure-live-root-repo-inputs.GithubOrgName: "acme-org"
+    # As in mise-and-infra-simple: the stand-ins, and git with a fixed author.
+    env:
+      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_NOSYSTEM: "1"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: user.useConfigOnly
+      GIT_CONFIG_VALUE_0: "true"
+      GIT_AUTHOR_NAME: Runbook Test
+      GIT_AUTHOR_EMAIL: runbook-test@example.invalid
+      GIT_COMMITTER_NAME: Runbook Test
+      GIT_COMMITTER_EMAIL: runbook-test@example.invalid
     steps:
       - block: check-tools
-        expect: skip
+        expect: success
+        assertions:
+          - type: output_matches
+            block: check-tools
+            output: gh_path
+            pattern: "/test-stubs/bin/gh$"
+          - type: output_matches
+            block: check-tools
+            output: mise_path
+            pattern: "/test-stubs/bin/mise$"
       - block: install-gh-latest-version
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/gh.log
+            value: "gh --version\ngh upgrade --help\ngh --version\n"
+          - type: file_equals
+            path: .stub-calls/brew.log
+            value: "brew list gh\nbrew upgrade gh\n"
       - block: create-infrastructure-live-root-repo
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/gh.log
+            value: "gh repo create acme-org/infrastructure-live-root --private\n"
       - block: check-infrastructure-live-root-repo
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/gh.log
+            value: "gh repo view acme-org/infrastructure-live-root\n"
       - block: lookup-latest-versions-of-opentofu-and-terragrunt
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/mise.log
+            value: "mise ls-remote opentofu\nmise ls-remote terragrunt\n"
       - block: test-command1
-        expect: skip
+        expect: success
       - block: mise-config-inputs
-        expect: skip
+        expect: success
       - block: ci-workflow-preview
-        expect: skip
+        expect: success
       - block: infra-live-elements-inputs
         expect: success
       - block: create-pull-request-with-changes
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_contains
+            path: .stub-calls/gh.log
+            contains: "gh repo clone acme-org/infrastructure-live-root repo\n"
+          - type: file_contains
+            path: .stub-calls/gh.log
+            contains: "gh pr list --head add-terragrunt-foundations --json number --jq length\ngh pr create --base main --head add-terragrunt-foundations --title Add Terragrunt foundations --body This PR adds"
+          - type: file_contains
+            path: .stub-calls/gh.log
+            contains: "gh pr files: README.md accounts.yml common.hcl multi_region_common.hcl subfolder/sample.hcl tags.yml terragrunt2.hcl\n"
     assertions:
       - type: file_contains
         path: common.hcl

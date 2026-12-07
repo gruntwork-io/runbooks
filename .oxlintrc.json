@@ -10,6 +10,10 @@
     {
       "name": "react-compiler",
       "specifier": "eslint-plugin-react-hooks"
+    },
+    {
+      "name": "runbooks",
+      "specifier": "./scripts/oxlint-plugin.ts"
     }
   ],
   "rules": {
@@ -65,7 +69,22 @@
     "react-compiler/set-state-in-render": "error",
     "react-compiler/unsupported-syntax": "warn",
     "react-compiler/config": "error",
-    "react-compiler/gating": "error"
+    "react-compiler/gating": "error",
+    "runbooks/no-relative-import-across-packages": "error",
+    "runbooks/no-import-between-blocks": "error",
+    "runbooks/no-react-in-block-ts": "error",
+    "runbooks/no-node-in-block-ts": "error",
+    "runbooks/block-name-outside-its-folder": "error",
+    "runbooks/plugin-binary-outside-owner": "error",
+    "runbooks/git-outside-owner": "error",
+    "runbooks/no-computed-import": "error",
+    "runbooks/blocks-core-imports-only-effect": "error",
+    "runbooks/no-throw-in-blocks": "error",
+    "runbooks/no-import-meta-in-core-or-blocks": "error",
+    "runbooks/no-test-import-in-core-or-blocks": "error",
+    "runbooks/die-outside-bug-in-runbooks": "error",
+    "runbooks/no-focused-tests": "error",
+    "runbooks/clipboard-outside-owner": "error"
   },
   "overrides": [
     {
@@ -76,32 +95,20 @@
       }
     },
     {
-      "files": ["**/*.test.ts", "**/*.test.tsx", "**/__tests__/**", "**/e2e/**", "test/**"],
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/__tests__/**", "**/e2e/**"],
       "rules": {
         "typescript/unbound-method": "off"
       }
     },
     {
-      "files": ["src/**/*.test.ts", "electron/**/*.test.ts", "cli/**/*.test.ts", "test/**"],
-      "rules": {
-        "typescript/await-thenable": "off"
-      }
-    },
-    {
-      "files": ["src/remarkLiteralOnly.ts", "src/mdx.ts"],
-      "rules": {
-        "typescript/switch-exhaustiveness-check": "off"
-      }
-    },
-    {
-      "files": ["src/domain/exec/outputValues.test.ts", "src/domain/exec/script.test.ts"],
-      "rules": {
-        "typescript/no-base-to-string": "off",
-        "typescript/restrict-template-expressions": "off"
-      }
-    },
-    {
-      "files": ["src/**"],
+      "files": [
+        "blocks/**",
+        "packages/core/**",
+        "packages/platform-node/**",
+        "packages/cli/**",
+        "packages/app-renderer/**",
+        "packages/ui/**"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -109,7 +116,7 @@
             "paths": [
               {
                 "name": "electron",
-                "message": "src/ is shared with the CLI; only electron/ may import Electron (AGENTS.md)."
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
               }
             ]
           }
@@ -117,7 +124,7 @@
       }
     },
     {
-      "files": ["src/domain/**"],
+      "files": ["packages/app-renderer/**"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -125,181 +132,660 @@
             "paths": [
               {
                 "name": "electron",
-                "message": "src/ is shared with the CLI; only electron/ may import Electron (AGENTS.md)."
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
               },
               {
-                "name": "fs",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo", "default"],
+                "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
               },
               {
-                "name": "node:fs",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               },
               {
-                "name": "fs/promises",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:fs/promises",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "child_process",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:child_process",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "net",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:net",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "http",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:http",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "https",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:https",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "http2",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:http2",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "tls",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:tls",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "dgram",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:dgram",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "dns",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:dns",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "os",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:os",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "readline",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:readline",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "worker_threads",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:worker_threads",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "cluster",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:cluster",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "vm",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:vm",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "inspector",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:inspector",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ]
           }
-        ]
-      }
-    },
-    {
-      "files": ["src/domain/**/*.test.ts"],
-      "rules": {
-        "no-restricted-imports": [
+        ],
+        "no-restricted-properties": [
           "error",
           {
-            "paths": [
-              {
-                "name": "electron",
-                "message": "src/ is shared with the CLI; only electron/ may import Electron (AGENTS.md)."
-              }
-            ]
+            "object": "Effect",
+            "property": "runPromise",
+            "message": "Run the window's effects with Effect.runFork, taking the result in an Effect.sync: a call the engine closes under the window is interrupted, and runPromise rejects with nothing to catch it (sessionsDialog.tsx)."
+          },
+          {
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
           }
         ]
       }
     },
     {
-      "files": ["web/src/**"],
+      "files": ["packages/app-renderer/**/*.test.ts", "packages/app-renderer/**/*.test.tsx"],
+      "rules": {
+        "no-restricted-properties": "off"
+      }
+    },
+    {
+      "files": ["packages/ui/**"],
       "rules": {
         "no-restricted-properties": [
           "error",
           {
-            "object": "window",
-            "property": "api",
-            "message": "Use useApi() so tests and providers can supply the API (AGENTS.md)."
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
           }
         ]
       }
     },
     {
-      "files": [
-        "web/src/main.tsx",
-        "web/src/contexts/ApiContext.tsx",
-        "web/src/**/*.test.ts",
-        "web/src/**/*.test.tsx",
-        "web/src/**/__tests__/**",
-        "web/src/test/**"
-      ],
+      "files": ["packages/ui/src/clipboard.ts"],
       "rules": {
         "no-restricted-properties": "off"
+      }
+    },
+    {
+      "files": ["blocks/**", "packages/core/**"],
+      "rules": {
+        "no-eval": "error",
+        "no-new-func": "error",
+        "typescript/no-implied-eval": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "fs",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:fs",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "fs/promises",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:fs/promises",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "child_process",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:child_process",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "net",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:net",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "http",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:http",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "https",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:https",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "http2",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:http2",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "tls",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:tls",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "dgram",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:dgram",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "dns",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:dns",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "os",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:os",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "readline",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:readline",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "worker_threads",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:worker_threads",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "cluster",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:cluster",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "vm",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:vm",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "inspector",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:inspector",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "sqlite",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:sqlite",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "zlib",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:zlib",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "process",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:process",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "module",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "node:module",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "bun",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "bun:sqlite",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "bun:ffi",
+                "message": "The core and the blocks do no I/O themselves: reach the OS through an Effect service. Only packages/platform-node imports Node I/O (scripts/packages.ts)."
+              },
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo", "default"],
+                "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "@aws-sdk/*",
+                  "@smithy/*",
+                  "@modelcontextprotocol/*",
+                  "google-auth-library",
+                  "chokidar",
+                  "electron-updater"
+                ],
+                "message": "Only packages/platform-node imports an SDK: wrap it in a layer behind a service in packages/core (scripts/packages.ts)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["blocks/**"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "WebSocket",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "EventSource",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "Bun",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "process",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "require",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "module",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "globalThis",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "global",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "self",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "navigator",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "localStorage",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "sessionStorage",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "indexedDB",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "caches",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "BroadcastChannel",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "Worker",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "SharedWorker",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["blocks/*/block.ts", "blocks/core/**"],
+      "excludeFiles": ["blocks/**/*.test.ts"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "WebSocket",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "EventSource",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "Bun",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "process",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "require",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "module",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "globalThis",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "global",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "self",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "navigator",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "localStorage",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "sessionStorage",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "indexedDB",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "caches",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "BroadcastChannel",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "Worker",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "SharedWorker",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "window",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "document",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "location",
+            "message": "A block reaches the OS only through the services its run gets, so its other functions, which the engine calls before trust, do no I/O (BEFORE_TRUST in blocks/core/contract.ts)."
+          },
+          {
+            "name": "setTimeout",
+            "message": "A block keeps time through Effect (Effect.sleep, Schedule, the Clock) in its run; its other functions, which the engine calls before trust, take none."
+          },
+          {
+            "name": "setInterval",
+            "message": "A block keeps time through Effect (Effect.sleep, Schedule, the Clock) in its run; its other functions, which the engine calls before trust, take none."
+          },
+          {
+            "name": "setImmediate",
+            "message": "A block keeps time through Effect (Effect.sleep, Schedule, the Clock) in its run; its other functions, which the engine calls before trust, take none."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/core/**"],
+      "excludeFiles": ["packages/core/**/*.test.ts"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "WebSocket",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "EventSource",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "Bun",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "process",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "require",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "module",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "globalThis",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "global",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "self",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "navigator",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "localStorage",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "sessionStorage",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "indexedDB",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "caches",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "BroadcastChannel",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "Worker",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "SharedWorker",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "window",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "document",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "location",
+            "message": "The core does no I/O itself: reach the OS through an Effect service, and the environment through Environment. Only packages/platform-node uses process, fetch or Bun (scripts/packages.ts)."
+          },
+          {
+            "name": "setTimeout",
+            "message": "The core keeps time through Effect (Effect.sleep, Schedule, the Clock), which a test's TestClock drives; a timer of its own escapes both."
+          },
+          {
+            "name": "setInterval",
+            "message": "The core keeps time through Effect (Effect.sleep, Schedule, the Clock), which a test's TestClock drives; a timer of its own escapes both."
+          },
+          {
+            "name": "setImmediate",
+            "message": "The core keeps time through Effect (Effect.sleep, Schedule, the Clock), which a test's TestClock drives; a timer of its own escapes both."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["blocks/**/*.test.ts", "blocks/**/*.test.tsx", "packages/core/**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo", "default"],
+                "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "@aws-sdk/*",
+                  "@smithy/*",
+                  "@modelcontextprotocol/*",
+                  "google-auth-library",
+                  "chokidar",
+                  "electron-updater"
+                ],
+                "message": "Only packages/platform-node imports an SDK: wrap it in a layer behind a service in packages/core (scripts/packages.ts)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts"],
+      "rules": {
+        "no-console": [
+          "error",
+          {
+            "allow": ["error", "warn"]
+          }
+        ]
       }
     }
   ],

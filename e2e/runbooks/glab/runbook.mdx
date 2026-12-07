@@ -1,0 +1,5 @@
+# GitLab, through glab
+
+`gitlab` looks only for glab's login, and for GitLab's first. It pins no host, so glab is asked for its token at gitlab.com, then at each host glab's configuration lists, and the block asks before it uses a login it finds. The window's test puts a stand-in for glab first on PATH, logged into one self-hosted GitLab: the test's stand-in for its API.
+
+<GitAuth id="gitlab" title="Sign in to GitLab" provider="gitlab" detectCredentials={["cli"]} />

@@ -1,0 +1,150 @@
+---
+title: <ShowWhen>
+---
+
+The `<ShowWhen>` block shows what's written inside it only while another block's [output](/authoring/inputs-and-outputs/#block-outputs) has a given value. Use it for text and steps that apply to one choice the user made earlier, such as the steps for GitHub or for GitLab after a [`<GitAuth>`](/authoring/blocks/gitauth/) block. To show a single Command, Check or Finish only after another block passes or fails, give it a [`showWhenBlock`](#show-a-block-after-another-ones-result) prop instead.
+
+## Basic usage
+
+```mdx
+<GitAuth id="git-auth" />
+
+<ShowWhen output="git_auth.GIT_PROVIDER" equals="github">
+
+**On GitHub**, install the Gruntwork.io GitHub App on your repository.
+
+</ShowWhen>
+
+<ShowWhen output="git_auth.GIT_PROVIDER" equals="gitlab">
+
+**On GitLab**, add a `PIPELINES_GITLAB_TOKEN` CI/CD variable to the project.
+
+<Admonition type="note" title="Default branch">
+
+Pipelines on GitLab applies only changes merged into the default branch.
+
+</Admonition>
+
+</ShowWhen>
+```
+
+`output` names the block and the output the way templates do, without `.outputs`: `git_auth.GIT_PROVIDER` reads what `{{ .outputs.git_auth.GIT_PROVIDER }}` does. Write hyphens in the block's ID as underscores, as in templates, or as they are in the ID: `git-auth.GIT_PROVIDER` works too.
+
+Leave a blank line after the opening tag and before the closing tag, so that the content between them is read as markdown. The content can be anything a runbook holds: text, lists, code blocks, other blocks, and other `<ShowWhen>` blocks.
+
+## When the content shows
+
+The content shows while the output's value matches, and follows it as it changes: when the user picks another provider in `<GitAuth>`, the content for the old one hides and the content for the new one shows. Values are compared as text, exactly, so `GitLab` doesn't match `gitlab`.
+
+Until the output exists, because its block hasn't run, or its latest run failed, `whenUnknown` decides:
+
+- `whenUnknown="show"`, the default, shows the content. A reader who hasn't got that far yet sees every case, and nothing disappears that they were about to read. Write each case so it makes sense next to the others, such as starting it with "On GitHub" or "On GitLab".
+- `whenUnknown="hide"` hides the content until the output exists, for content that only makes sense once the choice is made.
+
+A `<ShowWhen>` inside another shows its content only while both conditions hold.
+
+An output its block declares sensitive can't decide what shows: naming one is a configuration error. A value Runbooks holds as a secret, such as a form field marked sensitive, is compared as `<redacted>`, never as the secret, so it matches no value you write.
+
+## Blocks inside a ShowWhen
+
+`<ShowWhen>` changes what's on screen, and what you can run. Hidden content stays loaded, so:
+
+- Block IDs stay unique across the whole runbook, hidden or not.
+- A block in hidden content keeps its state, and its outputs stay available to other blocks. A command that's running when its content hides keeps running.
+- A block in hidden content isn't a [step](/authoring/blocks/#progress) while it's hidden, so it doesn't hold up the runbook's progress. It counts again once its content shows.
+- A block that runs, such as a Command, Check or Finish, can't be started in hidden content, by you or by an agent, until its content shows. A form, such as `<Inputs>`, and a sign-in block aren't held back: an agent can still fill or submit one that's hidden.
+
+A block that the rest of the runbook needs, such as one that publishes outputs that later blocks read, belongs outside any `<ShowWhen>`.
+
+## Show a block after another one's result
+
+A block that runs, such as a [`<Command>`](/authoring/blocks/command/), [`<Check>`](/authoring/blocks/check/) or [`<Finish>`](/authoring/blocks/finish/), with a `showWhenBlock` prop shows only while another block's latest run ended a certain way. Use it for a step that only applies after a failure, such as a button that re-runs a failed CI job right under the check that waits for it:
+
+```mdx
+<Check id="check-plan" title="Wait for the plan" path="scripts/check-plan.sh" />
+
+<Command
+  id="rerun-plan"
+  title="Re-run the plan"
+  showWhenBlock={{ id: "check-plan", status: "fail" }}
+  path="scripts/rerun-plan.sh"
+/>
+```
+
+`id` names a block that runs, such as a Command, Check, Finish or [`<Prerequisites>`](/authoring/blocks/prerequisites/). `status` is `success`, `warn` or `fail`, or a list of them, such as `status: ["warn", "fail"]`. A run that exits 2 counts as `warn`, as it does for `dependsOn`, and a run that times out counts as `fail`.
+
+- Until the named block has run, while it is running, and after a run of it that you stopped, the block is hidden. A hidden block isn't counted in the runbook's progress, and it can't be started, by you or by an agent.
+- The block follows the named block's latest run. In the example, running `check-plan` again and passing hides `rerun-plan` again.
+- A block that is running stays in view until it finishes, whatever the named block does.
+- A [resumed session](/commands/sessions/#resuming-a-session) brings back each block's last run, so the block shows or hides as it did before.
+
+Naming nothing makes no wait: `showWhenBlock` only decides whether the block shows. To make a block wait for another one to pass, use `dependsOn`.
+
+## Props
+
+Write exactly one of `equals`, `notEquals` and `in`.
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `output` | `string` | Yes |  | Yes | The block and the output to read, as `<id>.<KEY>`, such as `git_auth.GIT_PROVIDER`, which reads what `{{ .outputs.git_auth.GIT_PROVIDER }}` does. A hyphen in the id may be written as `-` or `_`. An output its block doesn't declare, or declares sensitive, is a configuration error. |
+| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `equals` | `string` | No |  | Yes | Show the content while the output is this value, compared as text, exactly. |
+| `notEquals` | `string` | No |  | Yes | Show the content while the output is anything but this value. |
+| `in` | `string[]` | No |  | Yes | Show the content while the output is one of these values, one or more, such as `in={["github", "gitlab"]}`. |
+| `whenUnknown` | `"show" \| "hide"` | No | `"show"` | Yes | What the content does until the output exists, as before its block has run or after its latest run failed: `show` it or `hide` it. |
+| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `inputsId` | `string \| string[]` | No |  | Yes | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+A `<ShowWhen>` needs no `title`: it draws none, and one only names the block to an agent. It needs an `id` only for a [runbook test](/authoring/testing/) to name it. More on [when the content shows](#when-the-content-shows) (`whenUnknown`).
+
+### Configuration errors
+
+Each of these shows a configuration error, with its line, and the content under it, shown and runnable:
+
+- a prop it can't read, such as no comparison, two of them, or an `output` that isn't a block ID and an output name joined by one dot;
+- an `output` that names a block the runbook doesn't have;
+- an `output` that names an output its block doesn't [declare](/authoring/inputs-and-outputs/#block-outputs), or one it declares sensitive.
+
+A `showWhenBlock` shows a configuration error on its block when it names the block itself, a block the runbook doesn't have, a block that doesn't run, such as an `<Inputs>`, or a `status` other than the three.
+
+## Instruction mode
+
+In [instruction mode](/intro/instruction-mode/), nothing runs, so no output or result decides. Every `<ShowWhen>` shows its content, under a line that gives its condition, such as `Only when git_auth.GIT_PROVIDER is "gitlab":`, and every block with `showWhenBlock` shows, with a line under its title such as `Only when check_plan fails:`. The line writes each block ID with underscores, as templates do.
+
+## Testing
+
+[Runbook tests](/authoring/testing/) follow `<ShowWhen>` and `showWhenBlock` as the app does. A block that runs and is hidden, from the blocks that ran before it, doesn't run and is `hidden`, with why, such as `It shows only when check_plan succeeds, and check_plan ended in fail.` A step that expects anything but `hidden` or `skip` fails while it's hidden, and a step that expects `hidden` fails once it shows. In a test without `steps`, a hidden block passes as `hidden`. See [Expected status values](/authoring/testing/#expected-status-values).
+
+```yaml
+steps:
+  - block: check-plan
+    expect: fail
+  - block: rerun-plan
+    expect: success
+  - block: apply
+    expect: hidden
+```
+
+A step can name a `<ShowWhen>` by its `id`. It expects `success` when the block is configured, or `config_error`, with `error_contains`, when it isn't.
+
+## Changes from earlier versions
+
+- A `<ShowWhen>` with a configuration error is that block's error, as any block's is: a runbook test fails each test case that has no `config_error` step, and judges one that has by its steps. Earlier versions failed every test of its runbook, whatever its steps.
+- A misconfigured `<ShowWhen>` shows as any misconfigured block does: a red frame with its ID badge, then each error with its line, such as `Line 13: …`, and its content inside the frame. Earlier versions showed an "Invalid ShowWhen" box, with an alert icon, a title and the message, above its content.
+- An `output` that names an output its block doesn't declare is a configuration error. Earlier versions showed or hid by `whenUnknown` and said nothing.
+- A block hidden by `showWhenBlock` or a `<ShowWhen>` can't be started by an agent either. Earlier versions let an agent run it.
+- In a runbook test, only a block that runs, such as a Command, Check or Finish, is `hidden` inside a `<ShowWhen>` that hides it. A sign-in block, such as `<AwsAuth>`, or a `<DirPicker>` inside one runs as its step says. Earlier versions reported every block in it but `<Inputs>` as `hidden`, and didn't run it.
+- A `<ShowWhen>` can't read an output its block declares sensitive, and a value held as a secret compares as `<redacted>`. Earlier versions compared the secret itself.
+- In instruction mode, a `<ShowWhen>`'s line writes the block ID with underscores, as the block's other words do: `Only when git_auth.GIT_PROVIDER is "gitlab":` for `output="git-auth.GIT_PROVIDER"`. Earlier versions wrote the ID as `output` has it (`git-auth.GIT_PROVIDER`).
+- In instruction mode, a block with `showWhenBlock` gives its condition in a line under its title, ending in a colon, with the block ID written with underscores (`Only when check_plan fails:`). Earlier versions put `Only when "check-plan" fails.` in front of its description.
+- `showWhenBlock` can name any block that runs, and every such block takes it. Earlier versions took it on Command, Check and Finish, naming a Command, Check, Finish or Prerequisites.
+
+:::tip[See it in action]
+The [show-when feature demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/show-when) shows different steps for each choice of a command's output, and the [show-when-block demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/show-when-block) a block that shows after another one fails, each with a test for each case.
+:::

@@ -1,0 +1,33 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  # The login in the environment is a role session in 111111111111 as Admin, the account the form gives.
+  - name: the form's account
+    env:
+      AWS_ACCESS_KEY_ID: ASIAFAKE0001
+      AWS_SECRET_ACCESS_KEY: fake-aws-role-0001
+      AWS_SESSION_TOKEN: fake-session-token-0001
+      AWS_CREDENTIAL_EXPIRATION: "2036-01-02T03:04:05Z"
+    steps:
+      - block: account
+        expect: success
+      - block: aws
+        expect: success
+      - block: deploy
+        expect: success
+  # Another account: the login can't reach it, so the block waits for the person to sign in.
+  - name: another account
+    inputs:
+      account.AccountId: "222222222222"
+    env:
+      AWS_ACCESS_KEY_ID: ASIAFAKE0001
+      AWS_SECRET_ACCESS_KEY: fake-aws-role-0001
+    steps:
+      - block: account
+        expect: success
+      - block: aws
+        expect: skip
+      - block: deploy
+        expect: blocked

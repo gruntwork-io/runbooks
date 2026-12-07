@@ -54,6 +54,7 @@ Authenticate to GitHub so the runbook can clone repos, create pull requests, and
 
 <Command
   id="detect-account"
+  outputs={["account_id"]}
   path="scripts/detect-account.sh"
   title="Detect AWS Account ID"
   description="Fetch the AWS account ID from your authenticated session."
@@ -128,7 +129,7 @@ Clone the **infra-catalog** repo where the OpenTofu module will be written.
 
 <GitClone
   id="clone-catalog"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Clone infra-catalog"
   description="Clone the repository where the OpenTofu module will be written."
 
@@ -148,7 +149,7 @@ Push the generated module and open a pull request.
 
 <GitHubPullRequest
   id="pr-catalog"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   inputsId="gen-module"
   title="Create Pull Request on infra-catalog"
   description="Push the generated OpenTofu module and open a PR against infra-catalog."
@@ -169,7 +170,7 @@ Review and merge the pull request on GitHub, then verify it's been merged.
   description="Check that the infra-catalog pull request has been merged to main."
   successMessage="PR is merged!"
   failMessage="PR is not yet merged. Merge it on GitHub and try again."
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
 />
 
 ### Create a release on infra-catalog
@@ -189,7 +190,7 @@ Tag the infra-catalog repo so Terragrunt can pull a pinned version of the module
   successMessage="Release created!"
   failMessage="Failed to create release. Check the logs for details."
   inputsId="gen-module"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
 />
 
 ## infra-live: Generate the Terragrunt Unit
@@ -200,7 +201,7 @@ Clone the **infra-live** repo where the Terragrunt unit (terragrunt.hcl) will be
 
 <GitClone
   id="clone-live"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   title="Clone infra-live"
   description="Clone the repository where the Terragrunt unit (terragrunt.hcl) will be written."
 
@@ -212,6 +213,7 @@ Check if the infra-live repo contains a `root.hcl`. If found, the generated `ter
 
 <Check
   id="check-root-hcl"
+  outputs={["has_root_hcl"]}
   path="checks/check-root-hcl.sh"
   title="Detect root.hcl"
   description="Check if root.hcl exists in the infra-live repo."
@@ -234,7 +236,7 @@ Push the generated Terragrunt unit and open a pull request.
 
 <GitHubPullRequest
   id="pr-live"
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
   inputsId="gen-unit"
   title="Create Pull Request on infra-live"
   description="Push the generated Terragrunt unit and open a PR against infra-live."
@@ -255,7 +257,7 @@ Review and merge the pull request on GitHub, then verify it's been merged.
   description="Check that the infra-live pull request has been merged to main."
   successMessage="PR is merged!"
   failMessage="PR is not yet merged. Merge it on GitHub and try again."
-  githubAuthId="gh-auth"
+  gitAuthId="gh-auth"
 />
 
 ## Deploy OpenClaw
@@ -302,6 +304,7 @@ OpenClaw is accessed via **SSM port forwarding**, which securely tunnels the Ope
 
 <Command
   id="instance-info"
+  outputs={["ssm_command", "ssm_password_command", "ssm_port_forward_command", "instance_id"]}
   path="scripts/save-ssh-key.sh"
   env={{
     INSTANCE_NAME: "{{ .inputs.InstanceName }}",

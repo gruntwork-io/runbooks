@@ -1,0 +1,58 @@
+#!/bin/sh
+# A stand-in for the AWS CLI: answers what this runbook's scripts ask, as
+# an IAM user in account 111111111111, records each call, and reaches no
+# network. As the AWS CLI does, it refuses a run with no credentials, or
+# with credentials that aren't the login's: the test credentials under
+# RUNBOOKS_TEST_, which the signed-in case's aws-auth signs in with. A run
+# gets the AWS names only from an AwsAuth block that signed in, so a call
+# that succeeds had that block's credential. It never prints a key.
+set -eu
+. "$(dirname "$0")/../record.sh"
+record aws "$@"
+
+if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+  echo "Unable to locate credentials. You can configure credentials by running \"aws configure\"." >&2
+  exit 253
+fi
+if [ "$AWS_ACCESS_KEY_ID" != "${RUNBOOKS_TEST_AWS_ACCESS_KEY_ID:-}" ] ||
+  [ "$AWS_SECRET_ACCESS_KEY" != "${RUNBOOKS_TEST_AWS_SECRET_ACCESS_KEY:-}" ] ||
+  [ "${AWS_SESSION_TOKEN:-}" != "${RUNBOOKS_TEST_AWS_SESSION_TOKEN:-}" ]; then
+  echo "An error occurred (SignatureDoesNotMatch): The request signature we calculated does not match the signature you provided. Check your AWS Secret Access Key and signing method." >&2
+  exit 254
+fi
+
+case "${1:-} ${2:-}" in
+  "sts get-caller-identity")
+    printf '{\n    "UserId": "fake-user-id-0001",\n    "Account": "111111111111",\n    "Arn": "arn:aws:iam::111111111111:user/fake-dev"\n}\n'
+    ;;
+  "lambda invoke")
+    shift 2
+    name="" outfile=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --function-name)
+          name=$2
+          shift 2
+          ;;
+        --region)
+          shift 2
+          ;;
+        *)
+          outfile=$1
+          shift
+          ;;
+      esac
+    done
+    if [ -z "$name" ] || [ -z "$outfile" ]; then
+      echo "aws: error: the following arguments are required: --function-name, outfile" >&2
+      exit 252
+    fi
+    # The handler's answer, as lambda-src/python/app.py builds it.
+    printf '{"statusCode": 200, "body": "{\\"message\\": \\"Hello from %s!\\"}"}' "$name" >"$outfile"
+    printf '{\n    "StatusCode": 200,\n    "ExecutedVersion": "$LATEST"\n}\n'
+    ;;
+  *)
+    echo "aws stub: no answer for: aws $*" >&2
+    exit 252
+    ;;
+esac

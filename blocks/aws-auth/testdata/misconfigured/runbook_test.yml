@@ -1,0 +1,37 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    env:
+      AWS_ACCESS_KEY_ID: AKIAFAKE0001
+      AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
+    steps:
+      - block: bad_tab
+        expect: config_error
+        error_contains: '"credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile)'
+      - block: two_blocks
+        expect: config_error
+        error_contains: "it names more than one block"
+      - block: no_detection
+        expect: config_error
+        error_contains: "detectCredentials"
+      - block: no_methods
+        expect: config_error
+        error_contains: "it lists no method"
+      - block: unknown_method
+        expect: config_error
+        error_contains: 'it names "keys", which the block has no method for'
+      - block: tab_left_out
+        expect: config_error
+        error_contains: 'it is "profile", which methods leaves out'
+      - block: misspelled
+        expect: config_error
+        error_contains: 'names "asume_role", and no block has that id'
+      - block: from_form
+        expect: config_error
+        error_contains: 'names <Inputs id="config">, which doesn''t run'
+      - block: from_sign_in
+        expect: config_error
+        error_contains: 'names <AwsAuth id="off">, which doesn''t run'

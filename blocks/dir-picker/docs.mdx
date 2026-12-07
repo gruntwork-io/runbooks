@@ -1,0 +1,114 @@
+---
+title: <DirPicker>
+---
+
+The `<DirPicker>` block asks the user for a folder, as a path relative to a root: a folder in the runbook's folder, or a repository a `<GitClone>` block cloned. Later blocks read the path as the block's `PATH` output.
+
+## Basic usage
+
+```mdx
+<DirPicker
+  title="Pick the environment folder"
+  id="target-path"
+  rootDir="."
+  dirLabels={["Environment", "Region"]}
+/>
+```
+
+The block shows a dropdown of the folders in its root. When the user picks one, a second dropdown lists the folders inside it, and so on, one level at a time. Each pick sets the path, such as `production/us-east-1`, in the block's **Path** box. The user can also type the path in the box, and the dropdowns follow it. Then the user clicks **Submit**.
+
+The path must stay inside the root. The box refuses an absolute path, such as `/etc` or `C:\envs`, and a path with a `..` part, such as `../shared` or `envs\..\..\shared`, or a part Windows reads as `..`, such as `.. `, with a message, and the block waits for another path. This holds for a path an [AI agent](/commands/mcp/) sets too.
+
+The dropdowns list only folders: not files, not symbolic links, and not folders whose names start with `.`, such as `.git`. They are sorted by name, capital letters first. They show once the user trusts the runbook, since listing reads the user's disk: the trust prompt says the block may list the folders under its root. Until then, the block says it lists folders once the runbook is trusted, and the user can type the path.
+
+## Props
+
+Write exactly one of `rootDir` and `gitCloneId`, the root: both, or neither, is a configuration error.
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `rootDir` | `string` | No |  | No | The root: a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. An absolute path, or one that leaves the runbook's folder, such as `../shared`, is a configuration error. Write `rootDir` or `gitCloneId`, not both. |
+| `gitCloneId` | `string` | No |  | No | The root: ID of the block whose repository the block lists, such as a GitClone. The block waits until that block has made its repository. Write `rootDir` or `gitCloneId`, not both. |
+| `dirLabels` | `string[]` | No |  | Yes | A label for each dropdown, in order, the root's first, such as `dirLabels={["Environment", "Region"]}`. A dropdown with no label is "Level 1", "Level 2" and so on. There is one dropdown per label, unless `dirLabelsExtra`. |
+| `dirLabelsExtra` | `boolean` | No | `false` | Yes | Whether more dropdowns follow the labelled ones, each "Level N", as deep as the folders go. Without labels, the dropdowns always go as deep as the folders go. |
+| `pathLabel` | `string` | No |  | Yes | A caption over the Path box, such as `Target Path`. |
+| `pathLabelDescription` | `string` | No |  | Yes | Text under the caption, in markdown. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+## Outputs
+
+| Output | Description |
+|--------|-------------|
+| `PATH` | The path the user submitted, relative to the root, such as `production/us-east-1`. |
+
+`PATH` is set once the user submits a path. After that, each change to the path changes it, without another Submit. While the path is empty, `PATH` isn't set, and a block that reads it waits for one, as it did before the first Submit.
+
+**Undo Submit** withdraws `PATH` until the next Submit, and keeps the path in the box. A block that reads `PATH` waits again: one that already ran keeps its result, and can run again only after the next Submit.
+
+## Using the path
+
+A [Command](/authoring/blocks/command/) reads `PATH` through its `env`:
+
+```mdx
+<DirPicker title="Pick the environment folder" id="target-path" rootDir="." />
+
+<Command
+  id="show"
+  env={{ TARGET: "{{ .outputs.target_path.PATH }}" }}
+  command={`echo "Writing to $TARGET/terragrunt.hcl"`}
+/>
+```
+
+A `-` in an ID reads as `_` in a template, so `target-path` is `.outputs.target_path`.
+
+## In a runbook test
+
+A [runbook test](/authoring/testing/) gives the path as the block's `path` input:
+
+```yaml
+tests:
+  - name: picks a folder
+    inputs:
+      target_path.path: production/us-east-1
+    steps:
+      - block: target_path
+        expect: success
+```
+
+A test with no `steps` whose `inputs` don't name the block leaves it as it is, and skips its step, as `runbooks test` left the block out before. A block that reads its `PATH` is blocked.
+
+## View data
+
+An [AI agent](/commands/mcp/) reads the folders the dropdowns list in `get_block`'s `viewData`, once the session is trusted. Once read, its `data` is one of:
+
+- `{ "_tag": "Folders", "path": "production", "levels": [...] }`: the path the box held when the block listed them, and one level for each dropdown, the root's first. A level is `{ "_tag": "Listed", "folders": ["production", "staging"] }`, with `"truncated": true` when the folder holds more than it lists; `{ "_tag": "Unreadable", "message": "..." }`; or `{ "_tag": "Outside", "message": "..." }` for a folder whose real path leaves the runbook's folder, or the repository.
+- `{ "_tag": "NoRepository" }`: the block `gitCloneId` names hasn't made its repository yet.
+
+When Runbooks keeps no listing, the block says why under its title, and `viewData` says so too, as [the MCP page](/commands/mcp/#tools) lists: such as `TooLarge`, or `SessionFull` when the runbook's other blocks hold all the data a session keeps. A block that says `SessionFull` lists again once its path changes, or in a new session.
+
+The dropdowns mark each character in a name that a reader doesn't see, such as one that reverses the text after it, by its code point, as `[U+202E]`, and so do a level's `message` and `get_block`'s names. A path with a mark in it is refused. An agent's tool says to send the character itself, not its mark; in the window the field's error says to pick that folder, as a name with such a character can't be typed. Pick it in the dropdowns yourself, or rename the folder. A folder whose own name holds text such as `[U+202E]` can't be used, in the window either: the error says to rename it.
+
+## What changed
+
+- The user submits the path. Before, each change to the path set `PATH` at once.
+- Typing a path moves the dropdowns to it. Before, they stayed where the user last picked.
+- The path must stay inside the root: an absolute path, or one with a `..` part, is refused. Before, any path the user typed was given to the blocks that read `PATH`.
+- Setting both `rootDir` and `gitCloneId` is a configuration error. Before, `rootDir` was used.
+- `rootDir` is relative to the runbook's folder, and stays inside it. Before, an absolute path also worked when it was inside the session's directory or a cloned repository.
+- A folder whose real path leaves the runbook's folder, or the repository, through a symbolic link, isn't listed: its dropdown says so. A folder you may not open says it could not be read.
+- A dropdown lists at most 1,000 folders, and there are at most 32 dropdowns. The names in all the dropdowns come to at most 262,144 characters, each counted as JSON writes it, in quotes and with a control character as six, or with each character a reader doesn't see marked, whichever is longer. Past that, a dropdown lists only its first folders, or none, and says so.
+- The dropdowns show once the user trusts the runbook, and the trust prompt lists the block. Before, they showed as the runbook opened.
+- The box is labelled **Path**, and `pathLabel` is a caption over it. The block needs a `title`. Before, it defaulted to "Select Directory".
+- A runbook test fills in the path from its `inputs`. Before, `runbooks test` couldn't run the block.
+- In [instruction mode](/intro/instruction-mode/), the block shows its dropdowns in a session the user trusted before, as it does otherwise; instruction mode doesn't ask for trust, so in any other session it says to type the path. Before, it showed an instruction to choose a folder.
+- An [AI agent](/commands/mcp/) sets the path with `set_inputs`, as for any form. Before, the in-app agent also had the block's own `select_dir` and `set_path` actions.

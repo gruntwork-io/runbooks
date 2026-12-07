@@ -1,0 +1,43 @@
+# Admonitions
+
+Each type of callout, as an author writes them.
+
+<Admonition id="a_note" type="note" title="A note" description="This is a note admonition." />
+
+<Admonition id="an_info" type="info" title="Some info" description="This is an info admonition." />
+
+<Admonition id="a_warning" type="warning" title="A warning" description="This is a warning admonition." closable={true} />
+
+<Admonition id="a_danger" type="danger" title="Danger zone" description="This is a danger admonition." confirmationText="I understand the risks" />
+
+An admonition with no title is headed by its type's name, and shows the
+markdown written inside it.
+
+<Admonition id="untitled" type="info">
+Billing applies. Read the **pricing** page first.
+
+You need:
+
+- The AWS CLI
+- OpenTofu v1.6 or later
+
+Then:
+
+1. Sign in.
+2. Deploy.
+</Admonition>
+
+An admonition's title and description are inline markdown. A
+description takes the place of the markdown written inside it.
+
+<Admonition id="described" type="note" title="A `formatted` title" description="Read the [guide](https://example.com/guide) **first**.">
+This markdown isn't shown.
+</Admonition>
+
+A long path or URL wraps inside its admonition.
+
+<Admonition id="long_path" type="warning" title="A long path" description="/very/long/path/that/goes/on/and/on/without/any/spaces/to/break/it/at/the/edge/of/the/window/so/it/has/to/wrap/inside/the/box/of/its/admonition/config.yaml" />
+
+An admonition needs no id when nothing refers to it.
+
+<Admonition type="note" description="A note without an id." />

@@ -1,0 +1,348 @@
+/*
+ * The theme of 0.35 and earlier, for the window and the blocks' views: the
+ * tokens and base styles of its web/src/css/App.css, then web/src/css/index.css,
+ * as they were.
+ * A stylesheet that imports this after `@import "tailwindcss"` gets the kit's
+ * classes too (`@source` below).
+ *
+ * Light by default. The `dark` class on <html> selects the dark tokens and the
+ * `dark:` variant, as the ThemeContext of 0.35 and earlier set it. The window sets it as
+ * the `theme` setting says (packages/app-renderer/src/system/colorScheme.ts).
+ */
+@import "tw-animate-css";
+@source "./";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --breakpoint-lg: 1250px;
+}
+
+/* Added by shadcn/ui install script */
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-muted: var(--destructive-muted);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-muted: var(--success-muted);
+  --color-success-muted-foreground: var(--success-muted-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-muted: var(--warning-muted);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-muted: var(--info-muted);
+  /* A block's panel bodies: tinted by the block's state where a wrapper sets
+     data-panel-tone, else bg-muted. See [data-panel-tone] below. */
+  --color-panel: var(--panel, var(--muted));
+  --color-panel-selected: var(--panel-selected, var(--surface-neutral-selected));
+  --color-panel-muted-foreground: var(--panel-muted-foreground);
+  --color-panel-success: var(--panel-success);
+  --color-panel-destructive: var(--panel-destructive);
+  --color-panel-info: var(--panel-info);
+  --color-panel-warning: var(--panel-warning);
+  --color-panel-destructive-fill: var(--panel-destructive-fill);
+  --color-bg-default: var(--bg-default);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/* Added by shadcn/ui install script */
+:root {
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.5 0.15 240); /* Medium blue */
+  --primary-foreground: oklch(0.98 0 0); /* White text */
+  --secondary: oklch(90.365% 0.0001 271.152);
+  --secondary-foreground: oklch(0.145 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(
+    0.5 0 0
+  ); /* 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.556 reads at 4.22:1 on warning-muted */
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(
+    0.556 0.245 27.325
+  ); /* Red. 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.577 reads at 4.25:1 on warning-muted */
+  --destructive-foreground: oklch(0.98 0 0); /* White text */
+  --destructive-muted: oklch(0.971 0.013 17.38); /* Subtle red surface (bg-red-50) */
+  --success: oklch(0.627 0.17 150); /* Green (text-green-600) */
+  --success-foreground: oklch(0.985 0 0); /* White text */
+  --success-muted: oklch(0.97 0.03 150); /* Subtle green surface (bg-green-50) */
+  --success-muted-foreground: oklch(
+    0.48 0.13 150
+  ); /* Green text on success-muted: success reads at 3.05:1 there */
+  --warning: oklch(0.69 0.16 70); /* Amber (text-amber-600) */
+  --warning-foreground: oklch(0.41 0.11 60); /* Dark amber text (text-amber-800) */
+  --warning-muted: oklch(0.96 0.05 90); /* Subtle amber surface (bg-amber-50) */
+  --info: oklch(
+    0.544 0.18 255
+  ); /* Blue. 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.55 reads at 4.39:1 on warning-muted */
+  --info-foreground: oklch(0.985 0 0); /* White text */
+  --info-muted: oklch(0.97 0.02 255); /* Subtle blue surface (bg-blue-50) */
+  /* Panel surfaces: bg-muted's lightness with a little of the state's hue, and
+     a darker step for what's selected. Text on them meets 4.5:1 in the
+     panel-* text colors below. */
+  --surface-success: oklch(0.97 0.012 150);
+  --surface-success-selected: oklch(0.935 0.02 150);
+  --surface-destructive: oklch(0.97 0.012 25);
+  --surface-destructive-selected: oklch(0.935 0.02 25);
+  --surface-warning: oklch(0.97 0.014 70);
+  --surface-warning-selected: oklch(0.935 0.024 70);
+  --surface-neutral-selected: oklch(0.935 0 0);
+  /* Text on a panel surface. muted-foreground, success and destructive fall
+     short of 4.5:1 on the light surfaces, so these are darker in light mode. */
+  --panel-muted-foreground: oklch(0.48 0 0);
+  --panel-success: oklch(0.5 0.15 150);
+  --panel-destructive: oklch(0.5 0.19 27);
+  --panel-info: oklch(0.5 0.18 255);
+  /* An amber fill on a panel surface, such as View Plan's update. It's lighter
+     than warning, so a solid amber and a solid red differ in lightness for a
+     reader who can't tell their hues apart. It falls short of 3:1 on the light
+     surfaces, so what uses it draws an edge in warning-foreground. */
+  --panel-warning: oklch(0.8 0.14 80);
+  /* The other stripe of a hatched amber, such as View Plan's forget, next to
+     panel-warning: dark, so the hatch shows against the pale one. */
+  --panel-warning-stripe: var(--warning-foreground);
+  /* A red fill on a panel surface, such as View Plan's destroy. */
+  --panel-destructive-fill: var(--destructive);
+  --bg-default: hsl(48deg, 33.3%, 97.1%); /* Warm cream app background */
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+}
+
+/* Added by shadcn/ui install script */
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-muted: oklch(0.28 0.08 25); /* Subtle red surface */
+  --success: oklch(0.77 0.16 150); /* Green */
+  --success-foreground: oklch(0.205 0 0); /* Dark text */
+  --success-muted: oklch(0.27 0.05 150); /* Subtle green surface */
+  --success-muted-foreground: oklch(
+    0.77 0.16 150
+  ); /* As success, which reads at 7.59:1 on success-muted */
+  --warning: oklch(0.83 0.15 80); /* Amber */
+  --warning-foreground: oklch(0.92 0.09 90); /* Light amber text */
+  --warning-muted: oklch(0.3 0.06 70); /* Subtle amber surface */
+  --info: oklch(0.7 0.15 255); /* Blue */
+  --info-foreground: oklch(0.205 0 0); /* Dark text */
+  --info-muted: oklch(0.28 0.07 255); /* Subtle blue surface */
+  --surface-success: oklch(0.269 0.02 150);
+  --surface-success-selected: oklch(0.31 0.02 150);
+  --surface-destructive: oklch(0.269 0.02 25);
+  --surface-destructive-selected: oklch(0.31 0.02 25);
+  --surface-warning: oklch(0.269 0.02 70);
+  --surface-warning-selected: oklch(0.31 0.02 70);
+  --surface-neutral-selected: oklch(0.31 0 0);
+  --panel-muted-foreground: oklch(0.708 0 0);
+  --panel-success: oklch(0.77 0.16 150);
+  --panel-destructive: oklch(0.704 0.191 22.216);
+  --panel-info: oklch(0.7 0.15 255);
+  --panel-warning: oklch(0.88 0.13 86);
+  --panel-warning-stripe: var(--warning-muted);
+  /* Darker than destructive, so the red of a destroy and the amber of an
+     update differ in lightness for a reader who can't tell their hues apart,
+     with its edge still 3:1 or more on the panel. */
+  --panel-destructive-fill: oklch(0.66 0.2 23);
+  --bg-default: oklch(0.18 0 0); /* Dark app background */
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* The block's state tints its panels' surfaces: the frame sets the tone on
+   the panels' wrapper (the block's foot), and bg-panel and
+   bg-panel-selected read it. */
+[data-panel-tone="success"] {
+  --panel: var(--surface-success);
+  --panel-selected: var(--surface-success-selected);
+}
+[data-panel-tone="fail"] {
+  --panel: var(--surface-destructive);
+  --panel-selected: var(--surface-destructive-selected);
+}
+[data-panel-tone="warn"] {
+  --panel: var(--surface-warning);
+  --panel-selected: var(--surface-warning-selected);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-bg-default text-foreground;
+  }
+
+  h1 {
+    @apply font-sans text-3xl font-bold mb-1;
+  }
+
+  h2 {
+    @apply text-2xl font-semibold mb-1;
+  }
+
+  h3 {
+    @apply text-xl font-semibold mb-1;
+  }
+
+  h4 {
+    @apply text-lg font-semibold mb-1;
+  }
+
+  a {
+    @apply text-primary underline;
+    &:hover {
+      @apply text-primary/80;
+    }
+  }
+}
+
+@layer components {
+  /* Reset markdown-body styles inside runbook blocks (components like AwsAuth, Command, Check, etc.)
+   Must be in @layer components to override github-markdown.css which is also in components layer */
+  .markdown-body .runbook-block p,
+  .markdown-body .runbook-block blockquote,
+  .markdown-body .runbook-block ul,
+  .markdown-body .runbook-block ol,
+  .markdown-body .runbook-block dl,
+  .markdown-body .runbook-block table,
+  .markdown-body .runbook-block pre {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+
+  .markdown-body .runbook-block ul,
+  .markdown-body .runbook-block ol {
+    padding-left: 0;
+    list-style: none;
+  }
+
+  /* github-markdown.css gives a dt a top margin and bold italic text, and a dd
+     side padding and a bottom margin, which put each name in a block's own
+     lists, such as a script's env vars, on the row below its value */
+  .markdown-body .runbook-block dt,
+  .markdown-body .runbook-block dd {
+    margin: 0;
+    padding: 0;
+    font-style: inherit;
+    font-weight: inherit;
+  }
+
+  /* Set default styles for Runbook blocks */
+  .runbook-block input {
+    background-color: var(--card);
+  }
+
+  /* Paths and URLs are one long word. Without a break opportunity they set
+     the min-content width of the flex column they sit in and push the whole
+     block past its border. `anywhere` (unlike `break-word`) also shrinks
+     min-content, so the column can fit the card and the word wraps inside it. */
+  .runbook-block code {
+    overflow-wrap: anywhere;
+  }
+
+  /* Except in markdown tables: auto table layout sizes columns from
+     min-content, so `anywhere` squeezes a wide table to fit and splits
+     identifiers mid-word. Keep them whole; the table scrolls instead
+     (github-markdown.css gives it overflow: auto). */
+  .runbook-block :is(td, th) code {
+    overflow-wrap: break-word;
+  }
+}
+
+/* web/src/css/index.css */
+:root {
+  font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  cursor: pointer;
+}

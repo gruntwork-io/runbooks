@@ -1,0 +1,26 @@
+# AwsAuth, signed in by an agent
+
+`runbooks mcp`'s end-to-end runbook (`packages/cli/src/mcp.test.ts`). An agent fills in `config`, whose `password` is sensitive, and signs `keys` in with the fake AWS provider's secret access key, which the test turns on with RUNBOOKS_FAKE_CREDENTIALS=1. No tool's result may hold either secret, or the field's default.
+
+<Inputs id="config">
+```yaml
+variables:
+  - name: region
+    type: string
+    default: us-east-1
+  - name: password
+    type: string
+    sensitive: true
+    default: s3cr3t-default-never-shown
+```
+</Inputs>
+
+<AwsAuth title="Sign in to AWS" id="keys" detectCredentials={false} defaultRegion="eu-west-1" />
+
+`greet` gives an output an agent may read.
+
+<Command id="greet" outputs={["greeting"]} command='echo "greeting=hi" >> "$RUNBOOK_OUTPUT"' />
+
+`deploy` gets `keys`'s keys through `envFrom`, and checks its secret key is the fake's, 20 characters, without saying it.
+
+<Command id="deploy" envFrom={["keys"]} command='test "${#AWS_SECRET_ACCESS_KEY}" = 20 || exit 7' />

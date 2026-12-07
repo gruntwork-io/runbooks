@@ -3,11 +3,17 @@ title: Execution security model
 description: How Runbooks decides which scripts may run, and how it runs them
 ---
 
-Runbooks runs the commands and shell scripts in a runbook directly on your computer, with the environment variables the app was started with. This page describes the checks Runbooks applies before a script runs.
+Runbooks runs the commands and shell scripts in a runbook directly on your computer. This page describes the checks Runbooks applies before and while a script runs.
 
-## Trust warning
+## Trust
 
-Every runbook opens with a banner asking you to confirm that you trust it. The banner has an "I trust this Runbook" checkbox and an option to hide it for that runbook path.
+A runbook opens untrusted. Until you click **I trust this runbook** in its trust prompt, Runbooks reads the runbook and the files its blocks name, checks their configuration, and does nothing else: no script, no sign-in detection, no clone, no template render, no folder listing. [Trusting a runbook](/authoring/opening-runbooks/#trusting-a-runbook) shows what the prompt lists.
+
+- **Trust is for what you were shown.** The engine, not the window, holds it, for a hash of the runbook and every file its blocks name. A click for a hash that is no longer what the runbook holds trusts nothing, and the prompt shows what the runbook holds now.
+- **Only a person trusts.** An agent connected over [MCP](/commands/mcp/) can't trust a session, and can't open one in watch mode.
+- **Runbooks saves it with the session.** Opening the runbook again restores it only for the same hash. After any change to the runbook or its files, you are asked again.
+- **You can trust a runbook until it changes.** Check **Trust this runbook until it changes** below the button, and Runbooks keeps the runbook's path with the hash of it and of each file its blocks name, in its sessions database. Each session that opens on that path holding that hash is trusted at once: a new one, a reset one, or one an agent opens. Once anything changed, the prompt shows again and names the files that changed, added or removed since, up to 20 of them in a box that scrolls, and counts the rest. Only your click with the box checked keeps it: an agent can't, and neither can the runbook, a reload, or a script's run. Runbooks keeps it for the 100 runbooks you chose last. **Forget trust in this runbook and its saved sessions**, in the command palette, forgets it and the trust of each of the runbook's saved sessions; the open session stays trusted until it closes.
+- **A reload in watch mode keeps it while the session is open,** for the new content. What Runbooks saves stays the hash you trusted, so opening the runbook again later asks again.
 
 ## Opening a runbook never runs its code
 
@@ -16,102 +22,99 @@ A `runbook.mdx` file is compiled and rendered inside the Runbooks app, so Runboo
 - `import` or `export` statements
 - JavaScript expressions, such as `{new Date().toString()}` or `command={buildCommand()}`
 - Spread props, such as `<Command {...props} />`
-- `<script>` elements, and elements that embed another document: `<iframe>`, `<frame>`, `<frameset>`, `<object>`, `<embed>` and `<webview>`
+- `<script>` elements, and elements that embed another document: `<iframe>`, `<frame>`, `<frameset>`, `<fencedframe>`, `<portal>`, `<object>`, `<embed>` and `<webview>`
+- Elements that make the app load another document: `<meta>` (a refresh navigates the window), `<base>` (it moves where every relative link and image loads from) and `<link>` (it loads a stylesheet or prefetches a page)
+- `<style>` elements, because their CSS applies to the whole app window and could hide the trust prompt. The `style` prop on an element is still allowed, with limits described [below](#styles-cant-hide-a-block).
 - Props that inject raw HTML: `dangerouslySetInnerHTML` and `srcDoc`
 - Custom elements (element names with a `-`, such as `<my-widget>`), dotted element names (such as `<Admonition.Title>`) and namespaced element names (such as `<svg:script>`)
 - `__proto__` as a prop name or object key
-- `javascript:` URLs in any prop, such as `<a href="javascript:...">`
+- `javascript:` URLs in any prop, such as `<a href="javascript:...">`, and in markdown links and images, such as `[Next step](javascript:...)`
 
 You can still use `{...}` for literal values: strings, numbers (including a leading `-` or `+`), booleans, `null`, regex literals, template strings without `${...}` substitutions, and arrays or objects made only of those. For example, `detectCredentials={['env']}` and `detectCredentials={[{ env: { prefix: 'PROD_' } }, 'env']}` are allowed, and so are `{/* comments */}`.
 
-So opening a runbook, from your machine or from a remote URL, runs no code of its own. The scripts in `<Command>` and `<Check>` blocks run when you click Run, and a `<Finish>` block's final check when you click Finish. A `<Prerequisites>` block runs when you click Check: it runs the tools it lists that it reads a version of, and your login shell if one of the tools is missing.
+So opening a runbook, from your machine or from a remote URL, runs no code of its own. Once you trust it, the scripts in `<Command>` and `<Check>` blocks run when you click Run or Check, and a `<Finish>` block's final check when you click Finish. A `<Prerequisites>` block runs when you click Check: it runs the tools it lists.
 
-## Executable registry
+## Styles can't hide a block
 
-When a runbook opens, the main process reads `runbook.mdx`, finds every `<Check>` and `<Command>`, and every `<Finish>` with a final check, and stores each script (the `command` prop, or the file named by `path`) in an in-memory registry under a unique executable ID, along with the block ID and its template variables. It stores the tool list of each `<Prerequisites>` block the same way. A check runs only the tools in its list, with the version arguments the list gives them, and takes no template values or environment overrides.
+A runbook's markdown is drawn in a box below the trust prompt. Nothing in it paints or takes a click above or below that box, and an element with `position: fixed` stays inside it.
 
-The main process reads the file as the renderer does. A block in a code block, in inline code or in a `{/* comment */}` isn't stored, and a runbook that isn't valid MDX, or that contains anything listed in [the section above](#opening-a-runbook-never-runs-its-code), stores nothing.
+The `style` prop keeps only the properties that change an element's own look inside its own box, such as its color, font, padding, border and size. Margins, positions and every other property are dropped without a warning. [Styles](/authoring/markdown/#styles) lists the properties kept.
 
-When you click Run, the renderer sends an execution request with the executable ID, the template variable values, environment variable overrides from the auth blocks the block references, and a timeout. It never sends script content. The main process looks the ID up in the registry, renders the stored script with the given variables, and runs it. A request for an ID that is not in the registry is refused, so a manipulated IPC message cannot pick a script the runbook did not contain. The registry holds the scripts the runbook had when it was loaded, and any script file you [reloaded yourself](#reloading-a-changed-script-file) after reviewing a change. Template values are inserted into the script verbatim and environment overrides are applied as sent, so a manipulated request can change what the stored script does, though not which script runs.
+An element that holds a block keeps no style and no `title`, so no tooltip shows over the block. A table cell that holds a block keeps no `rowspan`, which would set the block beside the rows after it, and a `<details>` that holds a block opens. A block's text is drawn in the page's own font, size, line height and color whatever wraps it, so nested `<small>` or `<sub>` tags can't shrink it out of sight, a `<pre>` can't keep it from wrapping, and a `<del>` can't strike it through. A link that holds a block isn't drawn as a link, so a click on Run or Approve follows no link. A block written inside an element that shows no content, such as a `<br>` or a `<video>`, is drawn after it. Content pushed past the box's right edge isn't cut off: the window can scroll sideways to it, so a wide table cell or deep nesting can't put a block out of reach. No element is drawn away from its place: a `<sup>` or `<sub>` raises or lowers its text within its line, so headings nested in superscripts can't lift a block above the box or over what comes before it. And each block is drawn above the markdown around it, and cuts off its own markdown at its top and 4 pixels below its bottom, where the next block is drawn over it, so no markdown, inside a block or outside one and however large its text, paints over another block or takes a click meant for it.
+
+## What runs is what you trusted
+
+When a runbook opens, Runbooks reads `runbook.mdx` and every file its blocks name, such as the script a `<Command>`, `<Check>` or `<Finish>` names with `path` and a `<Template>`'s folder, and holds that text. The hash you trust is of that text. A block runs the text Runbooks holds: Runbooks doesn't read a script file again until a reload takes it, as [below](#when-runbooks-reads-files-again).
+
+Runbooks reads the file once, in its engine. A block in a code block, in inline code or in a `{/* comment */}` is no block, and a runbook that isn't valid MDX, or that contains anything listed in [the section above](#opening-a-runbook-never-runs-its-code), doesn't open.
+
+When you click Run, the window sends the engine the session and the block's ID. It never sends a script, a template value or an environment variable. The engine runs the block only if the session is trusted and the block has nothing left to wait for, and builds the run's environment itself, from what the block names.
+
+A script runs as written: Runbooks doesn't fill in a `{{ }}` in it. A value reaches a script only through the block's [`env`](/authoring/blocks/command/#setting-variables-with-env), as an environment variable, so the shell never runs it as code.
 
 ## Electron settings
 
-The renderer runs with `sandbox: true`, `contextIsolation: true` and `nodeIntegration: false`. It has no access to Node.js APIs or the file system and talks to the main process only through the API that the preload script exposes with `contextBridge`. Script execution, file access and environment management all happen in the main process, which is a separate OS process from the renderer.
+The renderer runs with `sandbox: true`, `contextIsolation: true` and `nodeIntegration: false`. It has no access to Node.js APIs or the file system and talks to the main process only through the API that the preload script exposes with `contextBridge`. Script execution, file access and the environment of each run are the engine's, in the main process, which is a separate OS process from the renderer.
 
-`webviewTag` is enabled so the [Iframe block](/authoring/blocks/iframe/) can embed pages in `<webview>` guests. Before a guest attaches, the main process removes its preload script and denies dialogs, downloads, `window.open` and permission requests from the embedded page.
+`webviewTag` is enabled so the [Iframe block](/authoring/blocks/iframe/) can embed pages in `<webview>` guests. Every guest is sandboxed and context-isolated, runs no Node.js, and opens no dialog, window or download. Only a page from the runbook's `assets/` folder gets a preload, which passes messages between the page and its block. A runbook can't write a `<webview>` itself.
+
+The window itself downloads only the files its own page makes, which are the [logs a block downloads](/authoring/blocks/command/#viewing-logs), and Electron asks you where to save each one. The main process cancels any other download the window starts.
 
 ## Git commands
 
-Runbooks runs `git` itself to clone repositories and to look at a local checkout, including one a `<GitClone>` block names before you have chosen it. A repository's own config can name commands for git to run, and that config arrives with the directory, so Runbooks overrides two settings for every `git` it runs:
+Runbooks runs `git` itself to clone repositories and to look at a checkout already on disk: a local checkout, including one a `<GitClone>` block names before you have chosen it, a folder **Use existing** takes, and a checkout **Adopt Checkout** names. A repository's own config can name commands for git to run, and that config arrives with the directory, so:
 
-- `core.fsmonitor` is off. It can name a command that `git status` and `git ls-files` run.
-- `safe.bareRepository` is `explicit`. A directory that only holds a repository's files (`HEAD`, `objects/`, `refs/`), which a clone can contain as ordinary committed files, is not opened as a repository. A `.git` directory, a linked worktree and a submodule work as usual.
+- Every `git` Runbooks runs has `core.fsmonitor` off, so no command a folder's config names for `git status` and `git ls-files` to run starts, and `safe.bareRepository` set to `explicit`. A directory that only holds a repository's files (`HEAD`, `objects/`, `refs/`), which a clone can contain as ordinary committed files, is not opened as a repository. A `.git` directory, a linked worktree and a submodule work as usual.
+- A `git` that works in no repository runs in an empty folder of Runbooks' own that goes when it ends, not in the folder you started Runbooks in: the one that lists the branches and tags of a remote runbook's repository, and the ones that read a single value of your git config. A checkout there would have its config read, and its credential helper run when the remote asked for a login. git doesn't look above that folder for a repository, so a temporary folder (`TMPDIR`) in a checkout, or a checkout's own folder, brings none of its config in. The `git` that reads your whole config (`git config --list`, to find your `core.sshCommand`, and to read a checkout's config before its commands are turned off) runs in the folder the config is about. It prints the config and runs none of the commands it names, so no folder's config runs there.
+- No `git` Runbooks runs takes its repository from the environment Runbooks started in. git sets some of them for a hook, such as `GIT_INDEX_FILE` for a commit hook, `GIT_DIR` for a hook of a linked worktree, of a repository whose git directory is elsewhere, of a bare repository and of a `git` run with `--git-dir`, and `GIT_OBJECT_DIRECTORY` for `pre-receive`, so a `runbooks` that a hook starts has them. A `git` that took them would read that repository's config instead of the folder's, run its credential helper, and stage and commit in it. Runbooks leaves `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE` and `GIT_REFERENCE_BACKEND` out of the environment of every `git` it starts, so each works in the folder it runs in.
+- In a checkout already on disk, Runbooks first reads the config git finds there, and its submodules' config, and turns off each command it names for every `git` that runs there: its hooks, a filter's `clean`, `smudge` and `process` (the filter is then required, so git refuses a file that needs it rather than read it without), a signing program and a credential helper. Your own global and system config still applies.
+- A `git` that doesn't end is stopped: one that reads a repository after 60 seconds, and one that stages or commits after 10 minutes. So is one that prints more than Runbooks holds: 65,536 characters or 1,000 lines of an answer, such as a branch name or a URL, and 134,217,728 characters or 1,000,000 lines of a list of the repository's changes. What staging and committing print isn't held, so no amount of it stops them. The error says which git it stopped.
 
-Git ignores settings it doesn't know without saying so. Runbooks checks the Git version before it looks at a local checkout:
+Both are passed through the environment, after any git config the block's variables pass, so they win over the folder's config. Git ignores settings it doesn't know without saying so, so Runbooks checks the Git version before any `git` looks at a checkout on disk:
 
-- Git older than 2.31 can't take either setting, so Runbooks refuses with a message.
-- Git 2.31 to 2.37 (for example Ubuntu 22.04's 2.34) doesn't know `safe.bareRepository`, so Runbooks makes the same check itself before running Git there. It walks up from the chosen directory as Git would, and refuses if it reaches a directory with `HEAD`, `objects/` and `refs/` before it reaches a `.git`.
+- A local checkout, or a folder **Use existing** takes, needs Git 2.38 or later, the first that honours `safe.bareRepository`. An older Git is refused, with a message that names its version.
+- Adopting a checkout takes the same Git 2.38 or later. Its clone runs through git's `upload-pack` (`git clone --no-local`), so no file of the checkout's is copied or linked into it. A partial clone is refused before anything is cloned, as a clone of it would fetch what it lacks with the command the checkout's own config names for the fetch, and so is a checkout another user owns, as git refuses it. That is what keeps a checkout made to turn a clone against its user (CVE-2024-32021, CVE-2024-32004) from getting anything from a Git without their fixes, such as Ubuntu 24.04's first 2.43.0.
 
 This covers the `git` commands Runbooks runs. A script that runs `git` gets your own git configuration.
 
-## When the registry is built
+## When Runbooks reads files again
 
-Every script Runbooks runs comes from the registry. The ways of opening a runbook differ in when the registry is rebuilt from the files on disk.
+Every script Runbooks runs is text it holds. The ways of opening a runbook differ in when Runbooks reads the files on disk again.
 
 ### Opening a runbook
 
-```bash
-runbooks open path/to/runbook.mdx
-```
-
-The registry is built once, when the runbook opens. Changes you make to the runbook or its scripts afterwards do not run until you close and reopen the runbook, or until you [reload a changed script file](#reloading-a-changed-script-file) from its block. This is the mode for consumers who want to run exactly what the author wrote.
+Without `--watch`, Runbooks reads the runbook and its files once, when the runbook opens. A change to `runbook.mdx` afterwards doesn't run until you open the runbook again. A change to a file a block names shows on that block, and runs only once you [reload it](#reloading-a-changed-file) from the block. This is the mode for consumers who want to run exactly what the author wrote.
 
 ### Watch mode
 
-```bash
-runbooks open --watch path/to/runbook.mdx
-```
+With [`--watch`](/commands/watch/), each save of `runbook.mdx` reloads it, and reads every file its blocks name again. The session stays trusted through the reload, so whatever is on disk at that moment runs, and anything that can write to the runbook's files while you work can change what runs. This is the mode for authors editing their own files. An agent can't open a runbook in watch mode.
 
-Runbooks watches the runbook file and reloads the UI when it changes. Each reload rebuilds the registry from the runbook and the scripts it references as they are on disk at that moment. Execution still goes through the registry, but whatever is on disk at reload becomes approved, so anything that can write to the runbook's files while you work can change what runs. This is the mode for authors editing their own files.
+### Keeping the files a runbook names
 
-### Freezing the registry
+With `--watch --disable-live-file-reload`, each save of `runbook.mdx` still reloads it, so an edited inline `command` runs after the reload. Every file a block names keeps the text Runbooks holds, and a block whose file changed shows a "Script changed" notice, as without `--watch`.
 
-```bash
-runbooks open --watch --disable-live-file-reload path/to/runbook.mdx
-```
+### Reloading a changed file
 
-`--disable-live-file-reload` keeps the registry built when the runbook was opened in this app session. Watch mode still reloads what the app shows, but Runbooks keeps executing the scripts that were present at open, and blocks whose script has changed show a "Script changed" warning. Opening a different runbook builds its registry as usual, and coming back to this one rebuilds its registry.
+In every mode, Runbooks watches the files that blocks name. When one changes on disk, nothing about what runs changes. Its block shows a "Script changed" notice with a diff between the text Runbooks holds and the file on disk, and a **Reload script** button.
 
-Freezing the registry does not stop you from [reloading a changed script file](#reloading-a-changed-script-file) from its block.
-
-### Reloading a changed script file
-
-Runbooks watches the script files that `<Check>`, `<Command>` and `<Finish>` blocks reference with `path`, in every mode. When one changes on disk after the registry was built, nothing about what runs changes. Its block shows a "Script changed" notice with a diff between the version in the registry and the version on disk, and a **Reload script** button.
-
-**How it works:**
-1. Until you click **Reload script**, Run executes the version in the registry, which is also the version under "View Source Code"
-2. The click sends the main process the block's ID and the hash of the version you reviewed, never a path or script content
-3. The main process reads the file again from the path the registry entry was built from, and replaces that one entry only if the content has the hash you reviewed
-4. If the file changed again in between, the reload is refused and the notice shows the latest diff
-
-**Security:**
-- A changed script is never executed without a click on a notice that shows what changed
-- The reload approves the content you saw. A write that lands between the diff and the click is rejected
-- Only script files are covered. A changed inline `command` is part of `runbook.mdx`, so it needs the runbook to be reloaded
+1. Until you click **Reload script**, the block runs the text Runbooks holds.
+2. The click sends the engine the block's ID and the hash of the change you were shown, never a path or a file's content.
+3. The engine takes the files only if they still have that hash. If they changed again in between, nothing is taken, and the notice shows the newer diff.
+4. Nothing reloads while a block runs. Click again once it has stopped.
+5. The block starts over with the new text, and the session stays trusted. Only a person can reload a block's files: an agent can't.
 
 ## How scripts run
 
-1. The main process checks that the executable ID is in the registry.
-2. It renders template references such as `{{ .inputs.VarName }}` and `{{ .outputs.block_id.name }}` into the script.
-3. It renders the block's [`env`](/authoring/blocks/command/#passing-values-as-environment-variables) values, from the registry's copy of the runbook, with the same values.
-4. It writes the script to a temporary file.
-5. It reads the shebang line to pick the interpreter, defaulting to `bash`.
-6. It runs the interpreter on the file in a non-interactive shell, with the `env` values set as environment variables for this run.
-7. It streams stdout and stderr to the renderer over IPC.
-8. It deletes the temporary file.
+1. The window sends the block's ID. The engine checks that the session is trusted and that the block has nothing to wait for.
+2. It builds the run's environment from the block's `envFrom` and `env`. See [A run's environment](/security/shell-execution-context/#a-runs-environment).
+3. It writes the script, as Runbooks holds it, to a folder of the run's own, with the [logging functions](/authoring/blocks/command/#logging) for a bash or sh script.
+4. It reads the shebang line to pick the interpreter, defaulting to `bash`.
+5. It runs the interpreter on the file without a terminal and with empty standard input, in the session's directory, or in the repository the block names.
+6. It streams the script's output to the window.
+7. When the script ends with exit code 0 or 2, it reads `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`, and copies `$GENERATED_FILES` into the generated folder. Whatever the exit code, and when the block's time limit stopped the script, it reads the plans in `$RUNBOOK_PLAN_DIR`, within [limits](/authoring/blocks/command/#showing-a-plan). It reads none from a run you stop. Then it deletes the run's folder.
 
-Scripts run with your user's permissions and full environment. Only run runbooks you trust.
+Scripts run with your user's permissions. Only run runbooks you trust.
 
-A value rendered into the script becomes part of its source, so the shell runs whatever code the value holds. A value in `env` reaches the script as data and never runs. A block output often holds text from outside the runbook, such as a PR title or an API response, so pass outputs to scripts with `env`.
+A value in `env` reaches the script as data, and the shell never runs it. A program inside the script can still read a value as its own code, such as `awk` or `jq` given the value in their program text. See [Values in the script](/authoring/blocks/command/#values-in-the-script).
 
-For interpreter detection, shell limitations and how environment changes persist between scripts, see [Shell execution context](/security/shell-execution-context/).
+For interpreter detection, shell limitations and what a script can pass to later blocks, see [Shell execution context](/security/shell-execution-context/).

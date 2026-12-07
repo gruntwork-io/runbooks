@@ -1,0 +1,79 @@
+# Prerequisites, end to end
+
+`runbooks test` runs this runbook with its runbook_test.yml (`blocks/prerequisites/cli.test.ts`), and the window runs it block by block (`e2e/prerequisites.spec.ts`). Each block checks something Prerequisites promises, so a Prerequisites that breaks one fails the test.
+
+`before` looks for a tool no block has installed yet, so it fails.
+
+<Prerequisites id="before" title="The demo tool, before it is installed">
+
+```yaml
+tools:
+  - name: runbooks-demo-tool
+    install: Run the `install` block below.
+```
+
+</Prerequisites>
+
+`install` writes the demo tool into the working folder's `bin`, and puts that folder first on PATH for the blocks that name it in `envFrom`.
+
+<Command
+  id="install"
+  command={`mkdir -p bin
+cat > bin/runbooks-demo-tool <<'TOOL'
+#!/bin/sh
+case "$1" in
+  --version) echo "runbooks-demo-tool 1.2.3" ;;
+  *) echo "runbooks-demo-tool: unknown flag $1" >&2; exit 3 ;;
+esac
+TOOL
+chmod +x bin/runbooks-demo-tool
+echo "PATH=$PWD/bin:$PATH" >> "$RUNBOOK_ENV"`}
+/>
+
+`tools` gets that PATH through `envFrom`. It finds bash, the demo tool at a version that meets its constraint, and one tool of its `anyOf` list, but not its optional tool, so it ends in a warning, which still gives its outputs.
+
+<Prerequisites
+  id="tools"
+  title="Tools this runbook needs"
+  envFrom={["install"]}
+  warnMessage="The optional tool isn't installed. The runbook works without it."
+>
+
+```yaml
+tools:
+  - name: bash
+    version: ">= 3"
+  - name: runbooks-demo-tool
+    version: ">= 1.2"
+    description: Prints its version, as a real tool does.
+  - anyOf: [runbooks-no-such-tool, sh]
+    description: Either will do.
+  - name: runbooks-optional-tool
+    optional: true
+    install: Nothing installs it, so the check warns.
+```
+
+</Prerequisites>
+
+`uses` reads the version `tools` read, and the empty path of the tool it didn't find.
+
+<Command
+  id="uses"
+  env={{
+    VERSION: "{{ .outputs.tools.runbooks_demo_tool_version }}",
+    OPTIONAL: "{{ .outputs.tools.runbooks_optional_tool_path }}",
+  }}
+  command={`test "$VERSION" = 1.2.3 && test -z "$OPTIONAL"`}
+/>
+
+`broken` runs the demo tool with an argument it refuses, so the tool doesn't run, and the check fails.
+
+<Prerequisites id="broken" title="The demo tool, with an argument it refuses" envFrom={["install"]}>
+
+```yaml
+tools:
+  - name: runbooks-demo-tool
+    versionArgs: [--refused]
+```
+
+</Prerequisites>

@@ -1,0 +1,37 @@
+# GoogleAuth, signed in by hand
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source and the app's dev mode sign these blocks in against the fake Google provider (`blocks/google-auth/fake.ts`). None looks for credentials, so the person signs in.
+
+`key` opens on the **Service Account Key** tab, its project filled in. The fake's service account key signs it in as a service account that comes with that project. The window's tests check that no message the window gets holds the key, so this page doesn't name it.
+
+<GoogleAuth
+  id="key"
+  title="Google Cloud Authentication (Optional)"
+  description="Keys come from /very/long/path/that/goes/on/and/on/without/any/spaces/to/break/it/at/the/edge/of/the/window/so/it/has/to/wrap/inside/its/block/key.json."
+  detectCredentials={false}
+  project="fake-project-prod"
+/>
+
+`browser` opens on the **Google Sign-In** tab, its OAuth client file filled in, and pins no project: after the sign-in the person chooses one.
+
+<GoogleAuth
+  id="browser"
+  title="Sign in with Google"
+  defaultTab="oauth"
+  oauthClientFile="~/fake-client-secret.json"
+  detectCredentials={false}
+/>
+
+`gcloud` opens on the **gcloud Config** tab, its configuration filled in.
+
+<GoogleAuth
+  id="gcloud"
+  title="Sign in with gcloud"
+  defaultTab="gcloud"
+  gcloudConfiguration="dev"
+  detectCredentials={false}
+/>
+
+`deploy` gets `key`'s credentials file through `envFrom`, and checks it can read one without saying where.
+
+<Command id="deploy" envFrom={["key"]} command={`test -r "$GOOGLE_APPLICATION_CREDENTIALS" || exit 7`} />

@@ -1,0 +1,34 @@
+# AwsAuth, filled in from a form
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs this block in against the fake AWS provider (`blocks/aws-auth/fake.ts`), which knows the role session key `fake-aws-role-0001`: a login in account 111111111111 as role `Admin`.
+
+<Inputs id="account">
+```yaml
+variables:
+  - name: AccountId
+    type: string
+    default: "111111111111"
+  - name: Region
+    type: string
+    default: eu-west-1
+```
+</Inputs>
+
+`aws` reads the form. Its **Default Region** is the form's region, and it pins the form's account, with the role `Admin`, so a login that reaches them needs no confirmation, and one that can't is refused.
+
+<AwsAuth
+  id="aws"
+  inputsId="account"
+  title="Sign in to {{ .inputs.AccountId }}"
+  defaultRegion="{{ .inputs.Region }}"
+  ssoAccountId="{{ .inputs.AccountId }}"
+  ssoRoleName="Admin"
+/>
+
+`deploy` gets `aws`'s keys, with the access key id, session token and expiry the test's environment holds them with, and the form's region through `envFrom`.
+
+<Command
+  id="deploy"
+  envFrom={["aws"]}
+  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-role-0001 && test "$AWS_ACCESS_KEY_ID" = ASIAFAKE0001 && test "$AWS_SESSION_TOKEN" = fake-session-token-0001 && test "$AWS_CREDENTIAL_EXPIRATION" = 2036-01-02T03:04:05Z && test "$AWS_REGION" = eu-west-1 || exit 7`}
+/>

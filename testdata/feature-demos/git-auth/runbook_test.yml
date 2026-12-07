@@ -14,8 +14,8 @@ settings:
 
 tests:
   - name: skip-without-credentials
-    description: With no GitLab token in the env, git-auth skips and the
-      gitAuthId-dependent verify step skips too.
+    description: With no GitLab token in the env, git-auth finds none, and the
+      gitAuthId-dependent verify step is blocked.
     env:
       GITLAB_TOKEN: ""
       GITLAB_ACCESS_TOKEN: ""
@@ -24,7 +24,7 @@ tests:
       - block: git-auth
         expect: skip
       - block: verify-auth
-        expect: skip
+        expect: blocked
 
   - name: detects-env-token
     description: With GITLAB_TOKEN set, git-auth succeeds. verify-auth isn't

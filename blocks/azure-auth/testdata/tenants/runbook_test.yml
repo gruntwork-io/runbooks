@@ -1,0 +1,18 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  # Fake Fabrikam wants MFA, which a test cannot give: the step that needs it never runs.
+  - name: the tenant that wants MFA
+    steps:
+      - block: azure
+        expect: success
+      - block: landing
+        expect: success
+      - block: billing_step
+        expect: blocked
+      - block: pick
+        expect: success
+      - block: billing_step
+        expect: blocked

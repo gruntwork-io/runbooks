@@ -1,0 +1,16 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: picked
+    description: The picker's step stands in for the page and sets the outputs the Command reads.
+    steps:
+      - block: deploy_config
+        expect: success
+      - block: region_picker
+        set_outputs:
+          region: eu-west-1
+          zone: b
+      - block: show_region
+        expect: success

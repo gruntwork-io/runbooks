@@ -1,0 +1,64 @@
+# Steps for One Provider
+
+A `<ShowWhen>` shows what is written inside it only while another block's
+output has a given value, and follows that output as it changes. Before the
+output exists, both providers' steps show, so you can read each first.
+
+## Pick a provider
+
+<Inputs id="provider">
+```yaml
+variables:
+  - name: Provider
+    type: enum
+    options: [github, gitlab]
+    default: github
+```
+</Inputs>
+
+<Command
+  id="pick-provider"
+  inputsId="provider"
+  title="Use this provider"
+  outputs={["GIT_PROVIDER"]}
+  env={{ PROVIDER: "{{ .inputs.Provider }}" }}
+  command='echo "GIT_PROVIDER=$PROVIDER" >> "$RUNBOOK_OUTPUT"'
+/>
+
+Run it, then pick the other provider and run it again: the steps below follow.
+
+## Set up access
+
+<ShowWhen output="pick-provider.GIT_PROVIDER" equals="github">
+
+**On GitHub**, install the app on your repository.
+
+<Command id="github-step" title="Set up GitHub" command='echo "Set up GitHub"' />
+
+</ShowWhen>
+
+<ShowWhen output="pick_provider.GIT_PROVIDER" equals="gitlab">
+
+**On GitLab**, add a token as a CI/CD variable.
+
+<Command id="gitlab-step" title="Set up GitLab" command='echo "Set up GitLab"' />
+
+</ShowWhen>
+
+<ShowWhen output="pick_provider.GIT_PROVIDER" notEquals="github" whenUnknown="hide">
+
+You picked a provider other than GitHub.
+
+</ShowWhen>
+
+<ShowWhen output="pick_provider.GIT_PROVIDER" in={["github", "gitlab"]} whenUnknown="hide">
+
+You picked a provider. This shows only once **Use this provider** has run.
+
+<ShowWhen output="pick_provider.GIT_PROVIDER" equals="gitlab">
+
+<Command id="gitlab-extra" title="Check the GitLab runner" command='echo "Runner ready"' />
+
+</ShowWhen>
+
+</ShowWhen>

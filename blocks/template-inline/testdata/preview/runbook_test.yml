@@ -1,0 +1,28 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: generate
+    inputs:
+      service.ServiceName: web
+      service.Port: 9090
+    steps:
+      - block: service
+        expect: success
+      - block: config
+        expect: success
+        assertions:
+          - type: file_equals
+            path: config/web.yaml
+            value: "service:\n  name: web\n  port: 9090\n"
+  - name: generate-the-default
+    steps:
+      - block: service
+        expect: success
+      - block: config
+        expect: success
+        assertions:
+          - type: file_equals
+            path: config/api.yaml
+            value: "service:\n  name: api\n  port: 8080\n  public: true\n"

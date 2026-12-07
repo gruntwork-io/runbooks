@@ -1,0 +1,170 @@
+---
+title: <TemplateInline>
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+The `<TemplateInline>` block shows a [Boilerplate](https://github.com/gruntwork-io/boilerplate) template written in the runbook itself, rendered with the values it reads, as the file it would write. With `generateFile`, **Generate** writes that file, and after that **Update** writes it again, once you have seen what it would change. [`<Template>`](/authoring/blocks/template/) renders a folder of templates instead.
+
+## Basic usage
+
+`````mdx
+<Inputs id="greeting">
+```yaml
+variables:
+  - name: Name
+    type: string
+    default: World
+```
+</Inputs>
+
+<TemplateInline inputsId="greeting" outputPath="hello.txt">
+```txt
+Hello, {{ .inputs.Name }}!
+```
+</TemplateInline>
+`````
+
+## vs. Template
+
+| Feature | `<TemplateInline>` | `<Template>` |
+|---------|-------------------|--------------|
+| Template source | A code block in the runbook | A folder with a `boilerplate.yml` |
+| Form | None: it reads [Inputs](/authoring/blocks/inputs/) blocks | Its own, from `boilerplate.yml` |
+| Shows the result | Yes, as values change | No |
+| Writes files | One, with `generateFile` | Each file in the folder |
+
+## Props
+
+The template is a fenced code block inside the `<TemplateInline>` tags. If there are several, the last one is the template. The rendered file is shown without syntax highlighting, whatever language the code block names. A block with no code block is a configuration error.
+
+A block with `generateFile` needs an `id`, and one without needs none: see [Block IDs](/authoring/blocks/#block-ids). `target` or `repository` without `generateFile` is a configuration error, and `description`, `autoCollapse`, `dependsOn` and `showWhenBlock` without it are ignored, with a warning: the block only shows its file.
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `outputPath` | `string` | No | `"template.txt"` | No | The file's path, relative to the folder it is written in, such as `config.yaml` or `docs/account.hcl`: the name the block shows above the file and, with `generateFile`, where Generate writes it, making any folders it needs. It may read values and outputs, as `{{ .inputs.Dir }}/app.yaml` does, and no other part of a template. It must be relative, with `/` between its folders, no `..` part and no folder named `.git`, and end in a file's name: one that isn't is a configuration error, and one a value fills to leave its folder fails Generate. |
+| `generateFile` | `false \| "false" \| true \| "true"` | No | `false` | No | Whether the block writes its file. Written as `generateFile`, `generateFile={true}` or `generateFile="true"`, the block is a step whose Generate writes it; absent, `{false}` or `"false"`, it only shows the file. Any other value, such as a `{{ }}` that reads one, is a configuration error: whether the block writes a file is the runbook's to say. |
+| `target` | `"generated" \| "worktree"` | No | `"generated"` | No | With `generateFile`, where Generate writes the file: `"generated"`, the session's generated folder, which the Files panel shows, or `"worktree"`, the repository `repository` names. |
+| `repository` | `string` | No |  | No | With `generateFile`: ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, Generate fails and writes nothing. |
+| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+More on [what the template reads](#what-the-template-reads) (`inputsId`) and [generating the file](#generating-the-file) (`generateFile`, `outputPath`, `target`, `repository`).
+
+## What the template reads
+
+The template reads each value the blocks `inputsId` names give, by name under `.inputs`, such as `{{ .inputs.Name }}`, and at the top level too, such as `{{ .Name }}`, as a `<Template>`'s files do. It reads another block's outputs under `.outputs`, such as `{{ .outputs.create_account.account_id }}`. A reference to an output of a block the runbook doesn't have is a configuration error at its line.
+
+An output is text: one that holds `{{ }}` is rendered as written, never as a template. A value typed with `{{ }}`, and a field holding its default as written, give what they come to, not the `{{ }}`: see [Typed values](/authoring/blocks/inputs/#typed-values).
+
+Templates can use Boilerplate's template syntax, conditionals and loops among them. See [Template syntax](/authoring/boilerplate/#template-syntax).
+
+`````mdx
+<TemplateInline inputsId="terraform-config" outputPath="main.tf">
+```hcl
+resource "aws_instance" "app" {
+  instance_type = "{{ if eq .inputs.Environment "prod" }}t3.large{{ else }}t3.micro{{ end }}"
+  {{- if .inputs.EnableMonitoring }}
+  monitoring = true
+  {{- end }}
+}
+```
+</TemplateInline>
+`````
+
+## The file it shows
+
+The block renders its template once you trust the runbook, and again each time a value or an output it reads changes. Before you trust it, the block says so and shows nothing: a template is code, though it writes no file and runs no command.
+
+- While a field the template reads is empty, or a block whose outputs it reads hasn't run, the block says which, each a link to that block, and renders once none is. A field with a `default`, even `default: ""`, may stay empty without holding it up. Nothing else waits for what the file shows: only the file does.
+- A sensitive value, or a sensitive output, shows as `<redacted>` in the file and in its name. So a template that works on one, such as with `fromJson`, may fail here though Generate would write it.
+- A template that can't be rendered shows Boilerplate's error in place of the file.
+- A template over 262,144 characters isn't rendered, and a file over 262,144 characters is cut there, with a note that says how many characters it left out.
+- Runbooks keeps a block's data of up to 524,288 characters as JSON, which writes a quote, a backslash, a line break or a tab as two characters. So a file of 262,144 characters or fewer that holds many of them may still be too large to show: the block says so, and an agent's `viewData` is `{ "_tag": "TooLarge" }`. A session keeps up to 8,388,608 characters of its blocks' data together. Once the other blocks hold that much, the file isn't kept, and the block says so: `{ "_tag": "SessionFull" }`.
+- A render that takes over 2 seconds is stopped, and the block says it took too long: check the template for a loop that doesn't end.
+- The renderer runs in a worker that loads in under a second. One that hasn't loaded in 30 seconds is stopped, and the block says its worker did not load. It renders with a new worker when a value or an output it reads changes, or once you open the runbook again.
+
+The bar above the file has two copy buttons, as in earlier versions. **Copy local path**, beside the file's name, copies that name. **Copy raw file**, at the right, copies the file's text. Each copies what the block shows, a sensitive value as `<redacted>`, and Copy raw file copies an invisible character the file holds as the character, not as the mark `[U+200B]` that the block shows in its place. Each shows a check mark for two seconds once it has. A file cut to show has no **Copy raw file**, as it would copy only part of it.
+
+The trust prompt lists the block: it may render the file its template shows.
+
+## View data
+
+An [AI agent](/commands/mcp/) reads the file in `get_block`'s `viewData`, once the session is trusted. Once read, its `data` is one of:
+
+- `{ "_tag": "Rendered", "file": "README.md", "text": "..." }`, with `"cut"`, how many characters it left out, for a file over 262,144 characters.
+- `{ "_tag": "Failed", "file": "README.md", "message": "..." }`: Boilerplate's error.
+- `{ "_tag": "TookTooLong", "file": "README.md" }`.
+- `{ "_tag": "TooLarge", "file": "README.md" }`: a template over 262,144 characters.
+
+`file` is the `outputPath`, filled, or `template.txt` without one. Each character a reader doesn't see, such as one that reverses the text after it, is marked in `text`, `message` and `file` by its code point, as `[U+202E]`, here and in the window, so the file you read is the file **Generate** writes. A mark counts toward the 262,144 characters shown.
+
+## Generating the file
+
+With `generateFile`, the block is a step of the runbook with a **Generate** button. Generate renders the template with the values it reads, a sensitive one as it is, and writes the file at `outputPath` in the generated folder, or in the repository with `target="worktree"`.
+
+Nothing writes the file until someone clicks **Generate**, or an agent runs the block. Opening the runbook, trusting it, coming back to a session that generated, or changing a value writes nothing. The block can't run while a field its template or its `outputPath` reads is empty, or a block whose outputs they read hasn't run.
+
+Once it has generated, its button reads **Update**, and above it the block shows what Update would change, as [`<Template>`](/authoring/blocks/template/#generate-and-update) does: the file's lines it adds and removes, **Nothing to update** with no Update when the file is already as it would write it, and, when a value moves the file to another `outputPath`, the old file as removed. **Update** writes exactly what the block shows. If the file changed since the block showed it, such as by your edit, Update writes nothing, and the block shows the change again with your edit in it.
+
+An agent's Update writes the file only as `<Template>`'s does: what you approve, or, with `confirmAgentRuns` off, only over the file as the block last wrote it. See [`<Template>`](/authoring/blocks/template/#generate-and-update).
+
+`````mdx
+<TemplateInline id="readme" inputsId="config" outputPath="README.md" generateFile>
+```markdown
+# {{ .inputs.ProjectName }}
+```
+</TemplateInline>
+`````
+
+A template that can't be rendered fails the block with Boilerplate's reason, each value and output the template reads `<redacted>` in it.
+
+A render that takes over 2 seconds is stopped, as the preview's is, and the block fails, saying the render took too long. That holds for Generate, for Update, and for the check of what Update would change. A file of more than 64 MiB fails the block the same way, and its message names the limit and the file's size.
+
+<Aside type="caution">
+The file stays inside its folder:
+
+- An `outputPath` a value fills to an absolute path, to one with `..` in it, or to one into a folder named `.git`, fails the block before it renders anything. So does one a value leaves empty, or ending in `/`.
+- A file that would leave the folder through a symbolic link fails the block, and so does one a link leads into a repository's `.git` folder, where git would read it as its config or run it as a hook.
+- A message about the file names its path with each value `outputPath` was filled with `<redacted>`, a sensitive one or not.
+</Aside>
+
+## Instruction mode
+
+The block shows its file as it does outside instruction mode. With `generateFile`, it also says where to save the file, and writes nothing. Instruction mode doesn't ask you to trust the runbook, so the file shows rendered only in a session you trusted before, outside instruction mode. In any other session:
+
+- A block with `generateFile` gives its template as written, and the path as written, for you to fill in and save.
+- A block without it says the file renders only in a session you trusted before, and shows its template as written, each character a reader doesn't see marked by its code point, as `[U+202E]`, as in a rendered file.
+
+## Testing
+
+A runbook's tests run Generate as a step, `- block: <id>`, and check the file with `file_equals` or `file_contains`, at its `outputPath` in the generated folder. A block without `generateFile` passes as `success`. See [Testing](/authoring/testing/).
+
+## What's different from earlier versions
+
+- **Renders after trust.** Earlier versions rendered the template as soon as the runbook opened.
+- **Instruction mode renders only a session you trusted before.** Instruction mode doesn't ask for trust, so in a new session the block shows its template as written. Earlier versions rendered it there with no trust.
+- **A sensitive value is `<redacted>` in the file shown**, and in what its copy buttons copy. Earlier versions showed a sensitive input in clear, and redacted a sensitive output only.
+- **A template error shows as an error.** Earlier versions showed the file with `[template error: …]` in it where a part failed.
+- **Generate, then Update.** Earlier versions with `generateFile` wrote the file as the runbook opened, and again each time a value changed. Now it writes only on a click: **Generate** the first time, then **Update**, which shows what it would change first.
+- **`generateFile="false"` writes nothing.** Earlier versions read the text `"false"` as true, and wrote the file.
+- **`generateFile` is written, never read from a value.** A `{{ }}` in it is a configuration error.
+- **`{{ .Name }}` works** as `{{ .inputs.Name }}` does. Earlier versions showed a template error for it.
+- **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
+- **A path a value fills is checked when Generate runs**, and one that leaves its folder or goes into `.git` fails the block. `outputPath` as written is checked when the runbook opens.
+- **Update lists the file it removes.** Earlier versions removed, or put back, the file they wrote at an old `outputPath` once a value moved it, without saying so. Now the block lists the old file as removed before Update removes it, and removes only a file its last run wrote.
+- **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
+- **The template reads only the outputs it names**, and waits for them, rather than every output on the page.
+- **A block without `generateFile` needs no `id`.**
+- **An empty field with a default doesn't hold the file up.** Earlier versions waited while any field the template read was empty, so an optional one needed a default that wasn't empty.

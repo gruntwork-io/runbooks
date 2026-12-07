@@ -1,0 +1,442 @@
+---
+title: <GoogleAuth>
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+The `<GoogleAuth>` block signs the user in to Google Cloud. Once it is signed in, the [Command](/authoring/blocks/command/) blocks that name it in `envFrom` run with its credentials, in its project.
+
+## Basic usage
+
+```mdx
+<GoogleAuth
+  id="gcp"
+  title="Sign in to Google Cloud"
+  description="Sign in to the project you deploy to."
+  project="my-project-123456"
+/>
+
+<Command
+  id="whoami"
+  envFrom={["gcp"]}
+  command="gcloud auth list"
+/>
+```
+
+## Sign-in methods
+
+The block shows one tab per sign-in method the Google provider offers:
+
+| Tab | What the user gives |
+|-----|---------------------|
+| **Service Account Key** | A service account's JSON key, pasted, or the path to its key file, and the project, which the key's own `project_id` fills when the user leaves it blank |
+| **Google Sign-In** | Nothing, given an OAuth client (see [Your own OAuth client](#your-own-oauth-client)). The block shows a link to Google's consent page and waits; then the user chooses a project |
+| **gcloud Config** | A gcloud configuration on the machine, picked from a list, or **No configuration**. It signs in with the Application Default Credentials, and takes the project, region and zone from the configuration |
+
+Each tab's button, **Authenticate** on **Service Account Key**, **Sign in with Google** on **Google Sign-In** and **Continue** on **gcloud Config**, stays off until each field the tab needs holds a value.
+
+**gcloud Config**'s **gcloud configuration** lists the machine's gcloud configurations, in this order:
+
+1. The one a blank field would use, labelled `(active)`: the one `CLOUDSDK_ACTIVE_CONFIG_NAME` names, else the one gcloud's `active_config` file names, else `default`.
+2. **No configuration**, which signs in with the Application Default Credentials alone: no project, region or zone from a configuration, and no `CLOUDSDK_ACTIVE_CONFIG_NAME` for runs.
+3. The rest, sorted by name.
+
+The closed field shows what the sign-in will use. It opens on the first row, or on the one `gcloudConfiguration` names. Choose another row to sign in with it.
+
+The list is read when the block opens. A configuration activated, created or deleted in a terminal after that shows once the user chooses **Check again**, which reads it again, on a block that looks for credentials. With `detectCredentials={false}`, Check again doesn't read the list, and it shows when the runbook reloads. A field left as it opened signs in with whichever configuration gcloud has active at that moment.
+
+When no active configuration can be used, such as an `active_config` that names a configuration since deleted, a `CLOUDSDK_ACTIVE_CONFIG_NAME` that names one the machine lacks, or a name gcloud doesn't accept, that name isn't listed, **No configuration** is the first row, and the tab signs in with it. A `gcloudConfiguration` the machine lacks shows as a row of its own, and the sign-in fails, naming it and the configurations the machine has: `gcloud has no configuration prod; its configurations are default, dev`. A machine with more than 999 configuration files lists none: the field takes a name typed in, and leaves the active one in use when blank.
+
+Each tab also has an optional **Default Region**, which `defaultRegion` fills in. The user picks another from a list of Google Cloud regions, each code beside its name, which a search narrows by either, or picks **No default region**, and the run then gets the region the credentials name. It sets `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`.
+
+A box the user clears signs in with the block's value for it, as one left alone does: a blank box is left out of the sign-in, and the block fills in what is left out, such as `project` on **Service Account Key** (the key's own `project_id` fills it only where the block gives none) or `gcloudConfiguration` on **gcloud Config**. **No default region** is not a blank box: it signs in with the region present and empty, which the `defaultRegion` doesn't fill in again.
+
+Each tab has an icon, and opens with a line saying what its method does. **Service Account Key**'s fields show an example of what each takes, and "How do I get a key?" under its button gives the steps to create one.
+
+The block opens on **Service Account Key**. `defaultTab` picks another.
+
+<Aside type="caution">
+A service account key is long-lived. Prefer **Google Sign-In** or **gcloud Config** when a person signs in, and keep keys for automation that has nothing else.
+</Aside>
+
+### Choosing which methods to offer
+
+`methods` lists the tabs the block shows, in the order it shows them: `"service_account"` (Service Account Key), `"oauth"` (Google Sign-In) and `"gcloud"` (gcloud Config). Without it, the block shows all three. Use it when you know a method won't work for your runbook.
+
+```mdx
+<GoogleAuth
+  id="google"
+  title="Sign in to Google Cloud"
+  methods={["gcloud", "oauth"]}
+/>
+```
+
+The block opens on `defaultTab`, which `methods` must list, or else on the first method it lists. An empty list, a name the block has no method for, and a `defaultTab` that `methods` leaves out are configuration errors. A repeated name shows its tab once.
+
+The Application Default Credentials and the active gcloud configuration hold gcloud's own login, a **gcloud Config** login. So when `methods` leaves out `"gcloud"`:
+
+- `detectCredentials` can't list `'adc'` or `'gcloud'`: that's a configuration error.
+- Without `detectCredentials`, the block looks in the environment only, not in the Application Default Credentials.
+- Instruction mode leaves out the gcloud configuration, and leaves out the `gcloud` command when `methods` leaves out `"oauth"` too.
+
+Credentials in the environment or a block's outputs aren't tied to a tab, so the block still takes them, whatever `methods` lists. To ask only for a sign-in, set `detectCredentials={false}` too. After a reload or a change to the props, the block takes back a login it signed in with only while it still offers that method.
+
+### Setting up each method
+
+Each method needs something set up first. The block's tabs don't show these steps, so link the reader here.
+
+**Service Account Key**: a key from the Google Cloud console.
+
+1. In the Google Cloud console, open **IAM & Admin > Service accounts** and select a project. Google's guide: [Create and delete service account keys](https://cloud.google.com/iam/docs/keys-create-delete).
+2. Click the email address of the service account to use.
+3. On the **Keys** tab, click **Add key**, then **Create new key**.
+4. Select **JSON** and click **Create**. Keep the downloaded file safe: you can't download it again.
+5. On the block's **Service Account Key** tab, type the file's path into **Key file**, or paste its contents into **Service account key (JSON)**.
+
+Organizations created on or after 3 May 2024 block new keys by default. If you can't create one, use another method.
+
+**Google Sign-In**: an OAuth client of the **Desktop app** type. See [Creating an OAuth client](#creating-an-oauth-client). Once the block has one, its tab shows a link to Google's consent page: sign in there, allow what it asks, and choose a project when the block asks.
+
+**gcloud Config**: the gcloud CLI, signed in.
+
+1. If you don't have gcloud, [install the Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install).
+2. If you want the tab to read your account, project, region and zone, run `gcloud init`. It creates the configuration the tab reads.
+3. Run `gcloud auth application-default login` in a terminal. It opens your browser.
+4. Choose the account to sign in as.
+5. If Google asks which permissions to allow, check **Select all**, then click **Continue**.
+6. On the block's **gcloud Config** tab, choose a configuration in **gcloud configuration**, or **No configuration**, and sign in. The tab opens on the active configuration. With no active configuration and none named `default`, **No configuration** is the first row, and the tab signs in with the Application Default Credentials alone.
+
+To sign in as another account, run `gcloud auth application-default login` again and choose that account. The new login replaces the old one. A configuration is set up for one account, its `core/account`: when the Application Default Credentials sign in as another user, the block refuses them, naming both. Choose a configuration set up for that user, or sign in again as the configuration's account. Only a user's login is compared, not a service account's.
+
+A configuration set up for another account than the Application Default Credentials sign in as is listed too, marked: `other (another account: "ana@example.com")`, or `other (active, another account: "ana@example.com")` when it is the active one. The account is quoted, and an invisible character in it is written as `\u{202e}`, as in the warning below. Choosing one is still refused at **Continue**, naming both accounts. To find each configuration's account, the plugin asks Google once, within 5 seconds, when the form opens. On a network whose DNS never answers, such as a captive portal or a VPN that's down, the form can take those 5 seconds to appear, and then nothing is marked. With no network at all, it fails at once. Nothing is marked either when the credentials are a service account's, or when Google can't say whose they are.
+
+`gcloud auth application-default login` can also write credentials that [impersonate a service account](#impersonating-a-service-account), or a [workforce identity pool](#workforce-identity-federation) sign-in. The tab takes them too.
+
+## Props
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `project` | `string` | No |  | No | The project the block signs in to: it refuses credentials that can't reach it, and after a Google Sign-In it selects it without asking. It also fills in the Service Account Key tab's project. |
+| `scopes` | `string[]` | No |  | No | OAuth scopes the block requires: Google Sign-In asks for them, and the block refuses a user's credentials that don't grant every one. A service account key is exempt. Without it, Google Sign-In asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none. |
+| `defaultRegion` | `string` | No |  | No | The region a run gets, such as `us-central1`, over the one the credentials name, as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`. |
+| `defaultZone` | `string` | No |  | No | The zone a run gets, such as `us-central1-a`, over the one the credentials name, as `CLOUDSDK_COMPUTE_ZONE` and `GOOGLE_ZONE`. |
+| `gcloudConfiguration` | `string` | No |  | No | Fills in the gcloud Config tab's configuration, which the machine must have: a sign-in with one it lacks fails, naming it and the ones the machine has. The `"gcloud"` detection source reads the active configuration, not this one. |
+| `defaultTab` | `string` | No | `"service_account"` | No | The tab the block opens on: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). With `methods`, one it lists; without this prop, the first it lists. |
+| `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). Without it, every one. |
+| `oauthClientId` | `string` | No |  | No | The ID of the Desktop app OAuth client Google Sign-In uses. It needs `oauthClientSecret`. |
+| `oauthClientSecret` | `string` | No |  | No | The secret of the OAuth client `oauthClientId` names. It needs `oauthClientId`. |
+| `oauthClientFile` | `string` | No |  | No | The path to the Desktop app OAuth client's JSON file Google Sign-In uses, as Google Cloud Console downloads it, in place of `oauthClientId` and `oauthClientSecret`. |
+| `detectCredentials` | `false \| ("env" \| "adc" \| "gcloud" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","adc"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration's; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+More on [choosing which methods to offer](#choosing-which-methods-to-offer) (`methods`), [pinning the project](#pinning-the-project) (`project`), [scopes](#scopes) (`scopes`), [your own OAuth client](#your-own-oauth-client) (`oauthClientId`, `oauthClientSecret`, `oauthClientFile`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+
+A blank text prop sets nothing, as if it weren't there. A `defaultRegion` or `defaultZone` that isn't a Compute Engine name (lower-case letters, digits and hyphens) is an error the block shows when it starts.
+
+Each of these is a configuration error, shown at the prop:
+
+- `oauthClientId` without `oauthClientSecret`, or `oauthClientSecret` without `oauthClientId`.
+- `oauthClientFile` with `oauthClientId` or `oauthClientSecret`.
+- An `{ env: { prefix } }` source whose prefix isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as `PROD_`.
+- Two `{ block }` sources, and the others in [Credential detection](#credential-detection).
+
+### Values in the props
+
+A prop can read a form's field, as `{{ .inputs.name }}` from an Inputs block that `inputsId` names, or another block's output, as `{{ .outputs.<id>.<key> }}`:
+
+```mdx
+<GoogleAuth
+  title="Sign in to {{ .inputs.Project }}"
+  id="gcp"
+  inputsId="where"
+  project="{{ .inputs.Project }}"
+  defaultRegion="{{ .inputs.Region }}"
+/>
+```
+
+The block waits for what its props read, as a [Command](/authoring/blocks/command/) does: for each block whose output they read to finish, and for each field they read to have a value. Until the form is first submitted, the block gets the values it started with, as other blocks do. After that, it gets the values of the form's latest Submit, not each change as the user types: what it signs in with changes only when the user submits, so it never signs in with a half-typed project or region. A prop that reads a value that doesn't exist, or that its value makes invalid, is an error the block shows, until what it reads changes. So is a prop that still holds `{{ }}` once filled, which Runbooks never fills in: a value that holds one, such as an answer of `{{ .inputs.Other }}`, or an action it leaves as written, such as `{{ upper .inputs.Name }}`. Its error names the prop and the character where that `{{` starts, and quotes none of the prop's text, which may be a secret. `title` and `description` may hold `{{ }}`: they only show. An agent can't sign in while a form that `inputsId` names hasn't been submitted.
+
+When a value its props read changes, the block starts over with the new values: once the user submits the form again with a field it reads changed, or once a block whose output it reads gives a new one. It stops what it was doing and drops the credentials it gave, so a block that names it in `envFrom` waits for it again. It then tries the login it had again, if that still fits the new props, and otherwise looks for credentials as it did at first. A change that only its `title` or `description` reads starts nothing over: they show the value, and wait for nothing. A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>` in them.
+
+A `{ block }` source in `detectCredentials` names its block as written.
+
+## Giving blocks the credentials
+
+A Command block gets a GoogleAuth block's credentials only when it names the block in `envFrom`:
+
+```mdx
+<Command id="deploy" envFrom={["gcp"]} command="tofu apply" />
+```
+
+Its run gets the Google variables the signed-in credentials hold, of these:
+
+| Variable | Value |
+|----------|-------|
+| `GOOGLE_APPLICATION_CREDENTIALS` | The path to a file that holds the credentials, readable by the user only |
+| `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` | The same path, which the `gcloud` CLI reads, so it uses these credentials over its own login |
+| `GOOGLE_OAUTH_ACCESS_TOKEN`, `CLOUDSDK_AUTH_ACCESS_TOKEN` | An access token, for credentials that are only one, which have no file |
+| `GOOGLE_CLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT`, `GOOGLE_PROJECT` | The project |
+| `CLOUDSDK_CORE_ACCOUNT` | Who signed in: a user's or a service account's email |
+| `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION`, `GOOGLE_REGION` | The region, when there is one |
+| `CLOUDSDK_COMPUTE_ZONE`, `GOOGLE_ZONE` | The zone, when there is one |
+| `CLOUDSDK_ACTIVE_CONFIG_NAME` | The gcloud configuration, for a **gcloud Config** sign-in that uses one: not set for **No configuration** |
+
+Google's client libraries and the OpenTofu `google` provider read `GOOGLE_APPLICATION_CREDENTIALS`. Its run button waits until the GoogleAuth block is signed in. A block that doesn't name it gets none of these, nor `GOOGLE_CREDENTIALS` or `GCLOUD_PROJECT`, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `gcloud` in a script still finds its own login and application default credentials, and a `CLOUDSDK_CONFIG` the environment sets stays.
+
+`googleAuthId="gcp"` still works, with a warning: it is `envFrom={["gcp"]}`.
+
+<Aside type="caution">
+Earlier versions set the credentials in the session environment, so every later block got them, from the last GoogleAuth block to sign in, and published the credentials file's path as a block output. The credentials now reach only the runs of blocks that name the block in `envFrom`, each from the block it names.
+</Aside>
+
+## Block outputs
+
+The block publishes identity, not credentials. Its outputs are the values the signed-in credentials hold under these names:
+
+| Output | Value |
+|--------|-------|
+| `GOOGLE_CLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT`, `GOOGLE_PROJECT` | The project |
+| `CLOUDSDK_CORE_ACCOUNT` | Who signed in |
+| `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION`, `GOOGLE_REGION` | The region, when there is one |
+| `CLOUDSDK_COMPUTE_ZONE`, `GOOGLE_ZONE` | The zone, when there is one |
+| `GOOGLE_AUTH_TYPE` | The kind of credentials: `service_account`, `authorized_user` (a user's), `external_account` (see [Workload identity federation](#workload-identity-federation) and [Workforce identity federation](#workforce-identity-federation)), `impersonated_service_account` (see [Impersonating a service account](#impersonating-a-service-account)) or `access_token` |
+
+Reference them with `{{ .outputs.gcp.GOOGLE_CLOUD_PROJECT }}`. The block shows who signed in, and the project, on its own card.
+
+<Aside type="caution">
+Earlier versions also published `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE` and `__AUTHENTICATED`. A path to the credentials file is as good as the credentials to whatever reads it, so it is no longer an output. To wait for the block, name it in `envFrom`.
+</Aside>
+
+## Pinning the project
+
+```mdx
+<GoogleAuth
+  title="Sign in to production"
+  id="prod"
+  project="my-prod-project"
+/>
+```
+
+With `project`, the block uses only credentials that reach that project. Credentials that come with another project, as a service account key comes with its own, are refused. After a **Google Sign-In** it selects the project without asking, and credentials it finds that reach the project need no confirmation. Without it, the user chooses a project after a **Google Sign-In**.
+
+A login that can't read the project the block pins is refused, and the block names the account and the project. Without `project`, a project Google refuses to let the account read is still used, and the card warns that commands that use it may be refused, naming the account and the project. When Google can't answer, the project is used with no warning, pinned or not. Choosing another project drops the warning.
+
+## Scopes
+
+`scopes` lists the OAuth scopes the block requires:
+
+```mdx
+<GoogleAuth
+  title="Sign in to Google Workspace"
+  id="admin"
+  scopes={[
+    "https://www.googleapis.com/auth/cloud-platform",
+    "https://www.googleapis.com/auth/admin.directory.user.readonly",
+  ]}
+/>
+```
+
+**Google Sign-In** asks for them, and the block refuses a user's credentials that don't grant every one, as the [Application Default Credentials](#credential-detection) often don't. A [workforce identity pool](#workforce-identity-federation) sign-in is a user's: the block takes the scopes Google's Security Token Service (STS) reports for its token, and, when the block sets `scopes`, refuses it when STS reports none. A service account key, and credentials that impersonate a service account, are exempt: their tokens are minted for the scopes a run asks for. Without `scopes`, **Google Sign-In** asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none.
+
+If gcloud's active configuration, which `CLOUDSDK_ACTIVE_CONFIG_NAME` or gcloud's `active_config` file names, doesn't exist, the tab signs in with the Application Default Credentials alone, as it does for **No configuration**, and the card warns: gcloud's active configuration "*name*" doesn't exist, so this sign-in uses the Application Default Credentials with no configuration. The name is in quotes, with a quote, a line break or an invisible character written as an escape, such as `\"`, `\n` or `\u{202e}`, and the text is cut to 256 characters and an ellipsis. Naming a configuration in the tab's field, or an active one that exists, gives no warning, and choosing a project keeps it.
+
+When the credentials it finds lack a scope, the block says which and offers **Check again** and **Sign out**. Run `gcloud auth application-default login --scopes=SCOPE,...` with every scope in the block's `scopes`, as `--scopes` replaces gcloud's own, and choose **Check again**. Or choose **Sign out** and sign in on the **Google Sign-In** tab, which asks for them and needs an OAuth client: see [Your own OAuth client](#your-own-oauth-client). Google refuses some scopes to gcloud's own client: for those, use **Google Sign-In**.
+
+## Your own OAuth client
+
+**Google Sign-In** needs a Google Cloud OAuth client of the **Desktop app** type, and Runbooks builds include none. The block's tab takes one, and its props fill it in:
+
+```mdx
+<GoogleAuth
+  title="Sign in with Google"
+  id="gcp"
+  defaultTab="oauth"
+  oauthClientFile="~/.config/gcloud/client_secret_example.json"
+/>
+```
+
+- `oauthClientFile` is the path to the client's JSON file, as Google Cloud Console downloads it.
+- `oauthClientId` and `oauthClientSecret` give the client's ID and secret instead. Both, or neither: Google issues a secret with every Desktop client, and credentials made without it can't be refreshed.
+
+With none of them, the provider takes the client from the environment Runbooks started in, with no change to the runbook:
+
+| Variable | Value |
+|----------|-------|
+| `GOOGLE_OAUTH_CLIENT_CREDENTIALS` | The path to a Desktop client's JSON file |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | A Desktop client's ID and secret, together |
+
+These are separate from `GOOGLE_APPLICATION_CREDENTIALS`, which holds the credentials a sign-in makes.
+
+A block that gives a client offers the **Google Sign-In** tab whether or not the environment holds one, and so does a client typed into the tab. Where there is no client, in the props or the environment, the tab says why in a note, and its button stays, so the user finds out before a click and can still type a client in. A sign-in with none is refused in the same words, shown under the block.
+
+### Creating an OAuth client
+
+1. In the Google Cloud console, select a project you administer from the project picker, or create one. Google's guide: [Creating and managing projects](https://cloud.google.com/resource-manager/docs/creating-managing-projects).
+2. Open **APIs & Services > Library**, find the **Cloud Resource Manager API**, and click **Enable**. The block lists your projects through it after you sign in. Google's guide: [Enabling and disabling services](https://cloud.google.com/service-usage/docs/enable-disable).
+3. Open **Google Auth Platform > Branding** and fill in the form. Google's guide: [Configure the OAuth consent screen](https://developers.google.com/workspace/guides/configure-oauth-consent).
+
+   | Field | What to enter |
+   |-------|---------------|
+   | **App name** | A name you'll recognize, such as `Runbooks` |
+   | **User support email** | Your email |
+   | **Audience** | **Internal** |
+   | **Contact information** | Your email |
+
+   Accept the policy and click **Create**.
+4. Open **Google Auth Platform > Clients**, click **Create client**, choose **Desktop app**, enter a name such as `Runbooks desktop`, and click **Create**.
+5. Download the JSON file from the dialog that opens. Keep it safe: you can't download it again.
+6. Give the block the file: set `oauthClientFile` to its path, type the path into the **Google Sign-In** tab's **OAuth client file**, or set `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to it before you start Runbooks.
+
+Choose **External** as the audience only if your project isn't in an organization. Then, before you create the client:
+
+1. Open **Google Auth Platform > Audience**. Under **Test users**, add your own email. While the app is in **Testing**, only test users can sign in.
+2. Open **Google Auth Platform > Data Access**, click **Add or Remove Scopes**, add the scopes the block asks for, and click **Save**. Those are its `scopes`, or without them `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`.
+
+Google then warns that the app isn't verified, and you can continue past the warning. While the app is in **Testing**, a sign-in lasts 7 days, and then you sign in again.
+
+## Credential detection
+
+By default, the block looks for credentials in the standard Google environment variables of the environment Runbooks started in, then in the Application Default Credentials. `detectCredentials` lists the places to look, in order:
+
+| Source | Where it looks |
+|--------|----------------|
+| `'env'` | The standard Google environment variables: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CREDENTIALS`, `GOOGLE_OAUTH_ACCESS_TOKEN` and `CLOUDSDK_AUTH_ACCESS_TOKEN` for the credentials, and the project variables |
+| `{ env: { prefix: 'PROD_' } }` | The same variables under a prefix: `PROD_GOOGLE_APPLICATION_CREDENTIALS`, and so on |
+| `'adc'` | The Application Default Credentials file that `gcloud auth application-default login` writes, under the gcloud configuration directory (`~/.config/gcloud`, `%APPDATA%\gcloud` on Windows, or `$CLOUDSDK_CONFIG`) |
+| `'gcloud'` | The active gcloud configuration's project, region and zone, with those Application Default Credentials. For a user's login, a configuration set up for another user is refused, with a message naming both: list `'adc'` to take the credentials without the configuration's settings |
+| `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a key. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GoogleAuth block |
+
+`detectCredentials={false}` turns detection off: the user always signs in.
+
+The block looks once the runbook is trusted, at each source in order, and offers the first credentials it finds that fit the block: that reach the project it pins, and grant the scopes it requires. Credentials that don't fit don't stop it: it goes on to the next source. At a `{ block }` source whose block hasn't run yet, it waits for that block, and shows that it does, before it looks at any source after it. Once that block has run, the block looks at its outputs. If that block failed, or its outputs hold no credentials, or credentials that don't work, the block goes on to the next source.
+
+| `detectCredentials` | What the block does |
+|---------------------|---------------------|
+| `{[{ block: 'create-key' }, 'env']}` | Waits for `create-key` first, and falls back to the environment if it fails or gives no credentials |
+| `{['env', { block: 'create-key' }]}` | Checks the environment first, and waits for `create-key` only if the environment has no credentials |
+| `{['adc', 'gcloud']}` with `scopes` | Takes the Application Default Credentials if they grant the scopes, and otherwise the active gcloud configuration's |
+
+If no source has credentials that work, the user signs in, and the block says why the first credentials it found didn't work. When no source had any, it says "No existing credentials found. Sign in below." beside **Check again**. Once the block has found credentials, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to Google Cloud trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)).
+
+Each of these is a configuration error, which shows in the block's place:
+
+- a `{ block }` source whose id no block has, such as a misspelled one. The error names the nearest id.
+- a `{ block }` source that names a block that doesn't run, such as an Inputs form or a sign-in block. See [A source must run](#a-source-must-run).
+- two `{ block }` sources.
+- `'adc'` or `'gcloud'` when `methods` leaves out `"gcloud"`. See [Choosing which methods to offer](#choosing-which-methods-to-offer).
+
+### A source must run
+
+A `{ block }` source names a block that runs a script, such as a Command, and the block looks for credentials in that run's outputs: `GOOGLE_APPLICATION_CREDENTIALS` (a path), `GOOGLE_CREDENTIALS` (the JSON itself), or an access token, with the project variables. A block that runs nothing can't be a source:
+
+- **An Inputs form** holds the values the user types, not a login. A key typed into a form would be among its values, which other blocks read. Let the user paste it into the block's **Service Account Key** tab instead: the block keeps it out of its outputs, and only the runs of the blocks that name it in `envFrom` get it.
+- **A sign-in block**, such as another GoogleAuth, publishes identity, not credentials: its outputs are its project, account, region and zone (see [Block outputs](#block-outputs)), so they hold no login to find. Its credentials reach only the runs of the blocks that name it in `envFrom`. To build on another GoogleAuth block's login, name it in the `envFrom` of a Command that creates the new credentials and writes them to its outputs, the credentials themselves as [sensitive](/authoring/inputs-and-outputs/#sensitive-outputs), and name that Command as the source:
+
+```mdx
+<GoogleAuth title="Sign in to Google Cloud" id="gcp" />
+
+<Command id="create-key" envFrom={["gcp"]} outputs={["GOOGLE_CREDENTIALS", "GOOGLE_CLOUD_PROJECT"]} path="create-deployer-key.sh" />
+
+<GoogleAuth title="Deploy as the deployer" id="deployer" detectCredentials={[{ block: "create-key" }]} />
+```
+
+The script writes the key as a sensitive output:
+
+```bash
+echo "sensitive:GOOGLE_CREDENTIALS=$(cat "$KEY_FILE")" >> "$RUNBOOK_OUTPUT"
+```
+
+### Confirming detected credentials
+
+When the block finds credentials and pins no project, it shows who they belong to, their project, and where it found them, and waits for the user to choose **Use this login**, or **Sign in another way**. Until then, no block gets them. When it pins a project, credentials that reach it are used without asking. Once the user chooses **Use this login**, the block says "Confirming…" while it checks them, and **Cancel** stops the check and looks for credentials again, as **Check again** does.
+
+### Workload identity federation
+
+An `external_account` credentials file, which a workload identity pool's configuration is, is taken only from the machine's own environment: the `'env'`, `'adc'` and `'gcloud'` sources, or a `{ block }` source's outputs. The **Service Account Key** tab takes a service account key, not an `external_account` file, and no tab signs in with one. Its subject token is read from the file its `credential_source` names, or from its `url`, with the `headers` it gives, as google-github-actions/auth writes it for a GitHub Actions job. The URL must be `https`, and a `credential_source` with both a file and a URL is refused. Each new access token reads the file, or the URL, again. No other URL is taken from the document: the provider calls Google's own token and impersonation endpoints, and the file must name the service account it impersonates. A run gets its own copy of the file. `GOOGLE_AUTH_TYPE` is then `external_account`.
+
+### Impersonating a service account
+
+`gcloud auth application-default login --impersonate-service-account=SERVICE_ACCOUNT_EMAIL` writes Application Default Credentials of type `impersonated_service_account`: your login, used to act as the service account. The **gcloud Config** tab takes them, as do the `'env'`, `'adc'` and `'gcloud'` sources and a `{ block }` source's outputs. The block signs in as the service account, which is exempt from `scopes`. Unless `project`, the gcloud configuration or the project variables found with the file name a project, the project is the file's `quota_project_id`. `GOOGLE_AUTH_TYPE` is then `impersonated_service_account`.
+
+The credentials that impersonate must be a user's login, a service account key or a workforce pool sign-in. A file whose source is itself impersonated, or an `external_account`, is refused. Impersonating needs the `roles/iam.serviceAccountTokenCreator` role on the service account: when Google refuses, the block says to grant it.
+
+### Workforce identity federation
+
+`gcloud auth application-default login --login-config=LOGIN_CONFIG_FILE` signs you in through a workforce identity pool, and writes Application Default Credentials of type `external_account_authorized_user`. The **gcloud Config** tab takes them, as do the `'env'`, `'adc'` and `'gcloud'` sources and a `{ block }` source's outputs. Who signed in is the name the pool gives you, which Google's Security Token Service (STS) reports for the token. The block treats it as a user's login, held to `scopes` (see [Scopes](#scopes)). Unless `project`, the gcloud configuration or the project variables found with the file name a project, the project is the file's `quota_project_id`. `GOOGLE_AUTH_TYPE` is then `external_account`.
+
+A run's tools send the file's refresh token to the URLs it names, so each must be STS's:
+
+- `token_url` is `https://sts.googleapis.com/v1/oauthtoken`, or a regional endpoint, `https://sts.REGION.rep.googleapis.com/v1/oauthtoken`. REGION is lower-case letters, `-`, then lower-case letters ending in digits, such as `us-east1` or `northamerica-northeast2`. The block checks its shape, not a list of Google's regions. The URL is compared as text: a port, an upper-case letter or anything after `/v1/oauthtoken` is refused, and so is the mTLS endpoint.
+- `token_info_url`, when the file has one, is `/v1/introspect` on the same host as `token_url`.
+- `revoke_url`, when the file has one, is under the same host.
+- `universe_domain`, when the file has one, is `googleapis.com`.
+
+The block refuses a file that names another, saying which field. Regional endpoints are for workforce pool sign-ins only: a workload identity pool's `external_account` file must use `https://sts.googleapis.com/v1/token`.
+
+## Expiring credentials
+
+Credentials that are only an access token expire, about an hour after Google issued them. The card shows when. Five minutes before then, the block treats them as expired: it says "The login has expired or is about to", the blocks that name it no longer get them and wait for it again, and it asks the user to sign out and sign in again. A run fails for them only when it starts before the block has moved, such as one started just as the computer wakes from sleep: it fails, saying the login has expired or is about to, with a link to this block. A key, a user's credentials, credentials that impersonate a service account, a workforce pool sign-in and a federated identity renew their own tokens, and don't expire. A workforce pool sign-in lasts as long as its pool allows: once it has expired or been revoked, the block can't renew its token, and says to run `gcloud auth application-default login --login-config=LOGIN_CONFIG_FILE` again.
+
+## Instruction mode
+
+In instruction mode, the block shows "Log into Google Cloud", with the project `project` names, and the region, gcloud configuration and scopes, so the reader can sign in by hand, with the command to do it:
+
+```bash
+gcloud auth application-default login
+```
+
+Without **gcloud Config** among `methods`, it leaves out the gcloud configuration, and without **Google Sign-In** as well, the command.
+
+The command runs as copied. With `oauthClientFile`, it adds `--client-id-file` and the file's path, so it signs in through that OAuth client. A path that starts with `~/` keeps `~/` as it is, so the shell expands it to your home folder. Without `oauthClientFile`, the command uses gcloud's own OAuth client.
+
+With `scopes`, it adds `--scopes=...`, and the block says the command asks Google for those scopes. Google refuses some scopes to gcloud's own OAuth client, such as Admin SDK scopes, and shows *"This app is blocked"*. So when the block has scopes and no `oauthClientFile`, it also says to add `--client-id-file` with the path of your Desktop client's JSON file (see [Your own OAuth client](#your-own-oauth-client)).
+
+A value that can't be pasted safely leaves its flag out of the command, and is left out of the list too, and the block says why. That's a value with a line break or a control character, which a terminal can run as a key press, or a character the window doesn't show, such as U+202E, or one over 4,096 characters long. The block doesn't sign in.
+
+## Testing
+
+`runbooks test` signs GoogleAuth blocks in through the Google credential plugin, as the app does, so a test that signs in needs Google credentials that work. The block looks for them as [Credential detection](#credential-detection) says, in the environment `runbooks test` starts in, with a test's `env` on top. In CI, the job exports them before it runs `runbooks test`. A test step for the block confirms what it finds. With nothing to find, the step is skipped, and the blocks that name the block in `envFrom` are blocked. So a step that expects `skip` checks that the block finds no login: it fails, naming the login, when the block finds one.
+
+```yaml
+tests:
+  # The job exports GOOGLE_CREDENTIALS.
+  - name: signs in
+    steps:
+      - block: gcp
+        expect: success
+```
+
+A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
+
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs GoogleAuth blocks in against a fake Google provider instead, which never contacts Google. Its service account key is `fake-google-key-0001`, which comes with the project `fake-project-prod`: set it in a test's `env` as `GOOGLE_CREDENTIALS`, or under the prefix the block reads, and the block finds it. Its bearer token is `fake-google-access-0001`: set it in a test's `env` as `GOOGLE_OAUTH_ACCESS_TOKEN` or `CLOUDSDK_AUTH_ACCESS_TOKEN`, and a run gets it under both names, with no credentials file. A run also gets the gcloud configuration, as `CLOUDSDK_ACTIVE_CONFIG_NAME`, that a gcloud sign-in names, or gcloud's active one, or the one the source names beside the credentials. The fake always finds a user's credentials in the Application Default Credentials, with gcloud's default scopes and no project, and in the active gcloud configuration, with the project `fake-project-dev`, when the machine has that configuration: one that is gone holds no login. A source that holds a project (`CLOUDSDK_CORE_PROJECT`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_PROJECT` or `GCLOUD_PROJECT`, the first set), a region (`CLOUDSDK_COMPUTE_REGION` or `GOOGLE_CLOUD_REGION`) or a zone (`CLOUDSDK_COMPUTE_ZONE`) gives them to the login found beside it, behind the block's own `project`, `defaultRegion` and `defaultZone`. A service account's `keyFile` is read, with a leading `~` expanded to `HOME`, and holds the key text, as the `key` field does. Credentials found in more than one source are refused source by source, as the plugin refuses them, and the refusals are joined if none is used. Its machine has three gcloud configurations, `default`, `dev` and `production`, the first active unless `CLOUDSDK_ACTIVE_CONFIG_NAME`, in a test's `env`, names another, and the third set up for another account than the credentials', which a sign-in or a source refuses, naming both accounts. The **gcloud configuration** field lists them as above, and a configuration the machine lacks fails as the plugin's does. Its **Google Sign-In** needs an OAuth client, as the plugin's does: a test that signs in with it gives the block a client, or sets `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to any path in its `env`, or its tab notes that it is not set up and its sign-in is refused. A run gets what the plugin gives it: the credentials file under `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, the project, the account as `CLOUDSDK_CORE_ACCOUNT`, the block's `defaultRegion` as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`, and never `GOOGLE_CREDENTIALS`, which the block reads and never sets. The fake differs from the plugin where a test could see it. It reads only the project a login comes with, so a pin on another project is refused as one the account can't read, where the plugin uses a pin on a project the identity can read. A gcloud sign-in with No configuration, or a configuration that names no project, gets `fake-project-dev`, where the plugin gets none. A service account's `project` field is ignored, and so is `GOOGLE_APPLICATION_CREDENTIALS`: a file it names is not read, and a missing one is not refused. In the gcloud and env sources, the plugin refuses a `CLOUDSDK_ACTIVE_CONFIG_NAME` that gcloud would not accept, and the fake doesn't: in the gcloud source it finds no login, and in an env source it finds the credentials beside it. The credentials file is in a run's environment and not its outputs, and the **gcloud configuration** field lists a name gcloud would not accept. It refuses an unknown method and a requirement the login does not meet (the plugin names the missing scopes) in its own words. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
+
+## Security
+
+- The key the user pastes goes to Runbooks and never comes back to the window. The window shows who signed in and the project, not the credentials.
+- The credentials, and the path to their file, are never block outputs.
+- A run gets them only from a block it names in `envFrom`.
+- The credentials file Runbooks writes is readable by the user only.
+
+## Changes from earlier versions
+
+- In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
+- A `defaultTab` that names no tab, such as `"keys"`, is a configuration error. The block opened **Service Account Key**. One that reads a value is checked once filled.
+- `title` is required. It was "Google Cloud Authentication" by default.
+- The credentials reach only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the credentials](#giving-blocks-the-credentials).
+- The region and zone come from `defaultRegion` and `defaultZone`, or the login.
+- **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** lists the machine's configurations in a menu, with no search, and with no project or region beside each. It greys none out: one set up for another account says so in its name, and the sign-in refuses it, naming both accounts.
+- **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
+- With one method in `methods`, the block shows its one tab. It showed the method with no tabs.
+- Only **Service Account Key** shows its setup steps, under "How do I get a key?". The others' are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).
+- A prefix that isn't upper-case letters, digits and `_`, ending with `_`, and `oauthClientId` without `oauthClientSecret`, are configuration errors when the runbook opens, not errors the block shows when it starts.
+- An `external_account` file is taken only from the machine's environment, never from a tab.

@@ -1,0 +1,20 @@
+diff --git a/testdata/feature-demos/github-pull-request/runbook.mdx b/testdata/feature-demos/github-pull-request/runbook.mdx
+index 35f6c48f..40cb4c83 100644
+--- a/testdata/feature-demos/github-pull-request/runbook.mdx
++++ b/testdata/feature-demos/github-pull-request/runbook.mdx
+@@ -30,6 +30,7 @@ This runbook demonstrates the GitHubPullRequest block, which provides a streamli
+ 
+ <Command
+   id="make-changes"
++  repository="clone-repo"
+   title="Update configuration"
+   description="Append a timestamp entry to the changelog"
+   command="date '+- Updated via runbook on %Y-%m-%d at %H:%M:%S' >> $REPO_FILES/CHANGELOG.md"
+@@ -39,6 +40,7 @@ This runbook demonstrates the GitHubPullRequest block, which provides a streamli
+ 
+ <GitHubPullRequest
+   id="create-pr"
++  repository="clone-repo"
+   gitAuthId="gh-auth"
+   title="Open Pull Request"
+   description="Create a pull request with the changes from this runbook"

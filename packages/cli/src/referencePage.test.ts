@@ -1,0 +1,109 @@
+/**
+ * The command line reference page lists what a script relies on: each
+ * command's flags, the `RUNBOOKS_` variables, the exit codes, and the
+ * reports' fields and failures. These tests hold the page to the contract,
+ * so a flag, variable or exit code added to contract.ts is one the page
+ * names, and the page names none the CLI does not have.
+ */
+import { describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
+import { constants } from "node:os"
+import path from "node:path"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { CliFailure, EXIT, TestReport, ValidateReport } from "./contract.ts"
+import { runCliForTest } from "./test-utils/runCliForTest.ts"
+
+const PAGE = path.resolve(
+  import.meta.dirname,
+  "../../../docs/src/content/docs/commands/cli-reference.mdx",
+)
+const page = () => readFileSync(PAGE, "utf8")
+
+/** The page's section under `heading`, to the next heading of its level or above. */
+function section(heading: string): string {
+  const lines = page().split("\n")
+  const start = lines.indexOf(heading)
+  if (start === -1) throw new Error(`The page has no heading ${heading}`)
+  const level = heading.indexOf(" ")
+  const end = lines.findIndex(
+    (line, i) => i > start && /^#+ /u.test(line) && line.indexOf(" ") <= level,
+  )
+  return lines.slice(start, end === -1 ? undefined : end).join("\n")
+}
+
+/** The flags `runbooks <command> --help` lists under `title`: each long name and its alias. */
+async function helpFlags(command: string, title: "FLAGS" | "GLOBAL FLAGS"): Promise<string[]> {
+  const { stdout } = await runCliForTest([command, "--help"], {
+    registry: TOY_REGISTRY,
+    cwd: import.meta.dirname,
+  })
+  const block = stdout.split(`\n${title}\n`)[1]?.split("\n\n")[0] ?? ""
+  return [...block.matchAll(/^ {2}(--[\w-]+)(?:, (-\w))?/gmu)].flatMap(([, long, alias]) =>
+    alias === undefined ? [long!] : [long!, alias],
+  )
+}
+
+/** Each `--flag` the text names in code. */
+const namedFlags = (text: string) => [...text.matchAll(/`(--[\w-]+)/gu)].map(([, flag]) => flag!)
+
+/** The values of a table's first column, as code. */
+const firstColumn = (text: string) =>
+  [...text.matchAll(/^\| `([^`]+)`/gmu)].map(([, value]) => value!)
+
+describe("the command line reference page", () => {
+  for (const command of ["test", "validate", "mcp", "open"]) {
+    it(`lists each flag runbooks ${command} takes, and none it does not`, async () => {
+      const flags = await helpFlags(command, "FLAGS")
+      const global = await helpFlags(command, "GLOBAL FLAGS")
+      const listed = section(`## \`runbooks ${command}\``)
+      expect(flags.length).toBeGreaterThan(0)
+      for (const flag of flags)
+        expect({ flag, listed: listed.includes(`\`${flag}`) }).toEqual({ flag, listed: true })
+      for (const flag of namedFlags(listed)) expect([...flags, ...global]).toContain(flag)
+    })
+  }
+
+  it("names each RUNBOOKS_ variable contract.ts reads, and no other", () => {
+    const source = readFileSync(path.join(import.meta.dirname, "contract.ts"), "utf8")
+    const read = new Set([...source.matchAll(/"(RUNBOOKS_[A-Z_]+)"/gu)].map(([, name]) => name!))
+    const named = new Set([...page().matchAll(/`(RUNBOOKS_[A-Z_]+)/gu)].map(([, name]) => name!))
+    expect(read.size).toBeGreaterThan(0)
+    expect([...named].sort()).toEqual([...read].sort())
+  })
+
+  it("gives each exit code a row: EXIT's, and 128 plus the signal for Ctrl-C and SIGTERM", () => {
+    const codes = [
+      ...Object.values(EXIT),
+      128 + constants.signals.SIGINT,
+      128 + constants.signals.SIGTERM,
+    ]
+    const byValue = (a: number, b: number) => a - b
+    const rows = firstColumn(section("## Exit codes")).map(Number)
+    expect(rows.sort(byValue)).toEqual(codes.sort(byValue))
+  })
+
+  it("lists each report's fields and each failure", () => {
+    const test = firstColumn(section("### `runbooks test --output json`"))
+    for (const field of Object.keys(TestReport.fields)) expect(test).toContain(field)
+    const validate = firstColumn(section("### `runbooks validate --output json`"))
+    for (const field of Object.keys(ValidateReport.fields)) expect(validate).toContain(field)
+    const tags = CliFailure.members.flatMap(({ fields }) => {
+      const tag = fields._tag.ast.literal
+      return typeof tag === "string" ? [tag] : []
+    })
+    expect(tags).toHaveLength(CliFailure.members.length)
+    expect(firstColumn(section("### Failures")).sort()).toEqual(tags.sort())
+  })
+
+  it("says in `runbooks mcp --help` and on the page that --app forwards to every session the app has open", async () => {
+    const { stdout } = await runCliForTest(["mcp", "--help"], {
+      registry: TOY_REGISTRY,
+      cwd: import.meta.dirname,
+    })
+    expect(stdout.replace(/\s+/gu, " ")).toMatch(/--app[^-]*every session/u)
+    const row = section("## `runbooks mcp`")
+      .split("\n")
+      .find((line) => line.startsWith("| `--app`"))
+    expect(row).toMatch(/every session/u)
+  })
+})

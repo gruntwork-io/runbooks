@@ -1,0 +1,1060 @@
+import { describe, expect, it } from "bun:test"
+import path from "node:path"
+import { Result } from "effect"
+import {
+  type Field,
+  LengthRule,
+  MAX_PATTERN_CHARS,
+  MAX_VALUE_DEPTH,
+} from "@runbooks/blocks-core/form"
+import { parseYaml, yamlData } from "../../document/yamlData.ts"
+import { goRegexRule } from "./goRegex.ts"
+import {
+  boilerplateFileIn,
+  joinedPath,
+  prefilledProblems,
+  readBoilerplateFile,
+  readBoilerplateForm,
+  withPrefilled,
+} from "./formSpec.ts"
+
+/** The data `yaml` holds. */
+const data = (yaml: string): unknown => {
+  const { doc } = parseYaml(yaml)
+  return Result.getOrThrow(yamlData(doc))
+}
+
+const read = (yaml: string) => readBoilerplateForm(data(yaml))
+
+/** What every field has, as the reader gives a field with nothing but a name set. */
+const common = (name: string) => ({
+  name,
+  description: "",
+  required: false,
+  validations: [],
+  sensitive: false,
+  locked: false,
+  hidden: false,
+})
+
+/** A field as the reader gives one with nothing but a name and a type that needs nothing else set. */
+const plain = (name: string, type: Exclude<Field["type"], "enum"> = "string"): Field => ({
+  ...common(name),
+  type,
+})
+
+/** The regex rule for `pattern`, in Go's syntax. */
+const goRule = (pattern: string, message?: string) =>
+  Result.getOrThrow(goRegexRule(pattern, message))
+
+/** A length rule from `min` to `max`. */
+const length = (min: number, max: number, message?: string) =>
+  LengthRule.make({ kind: "length", min, max, ...(message === undefined ? {} : { message }) })
+
+describe("a boilerplate config's form", () => {
+  it("reads each setting of a field", () => {
+    const { spec, problems } = read(
+      [
+        "variables:",
+        "  - name: Region",
+        "    type: Enum",
+        "    description: Where to **deploy**",
+        "    default: us-east-1",
+        "    options:",
+        "      - us-east-1",
+        "      - { value: eu-west-1, label: Ireland }",
+        "    sensitive: true",
+        "    x-section: Where",
+        "    x-locked: true",
+        "    x-hidden: false",
+        "    x-show-when: { Mode: [custom, other], Count: 3 }",
+        "    validations:",
+        "      - required",
+        "      - type: Regex",
+        "        regex: ^[a-z-0-9]+$",
+        "        description: lowercase",
+        "      - { type: length, args: [1, 20], message: short }",
+        "      - { type: length, min: 2, max: 9 }",
+        "  - name: Tags",
+        "    type: list",
+        "    x-options: [web, db]",
+        "  - name: Accounts",
+        "    type: map",
+        "    x-schema: { email: string, id: Int, weird: nope }",
+        "    x-schema-instance-label: Account name",
+        "  - name: Mode",
+        "    type: enum",
+        "    options: [custom, other]",
+        "  - name: Count",
+        "    type: int",
+      ].join("\n"),
+    )
+    expect(problems).toEqual([])
+    expect(spec.fields).toEqual([
+      {
+        ...common("Region"),
+        type: "enum",
+        description: "Where to **deploy**",
+        default: "us-east-1",
+        options: {
+          _tag: "Listed",
+          values: ["us-east-1", "eu-west-1"],
+          labels: { "us-east-1": "us-east-1", "eu-west-1": "Ireland" },
+        },
+        sensitive: true,
+        section: "Where",
+        locked: true,
+        showWhen: { Mode: ["custom", "other"], Count: ["3"] },
+        required: true,
+        validations: [
+          { kind: "required" },
+          goRule("^[a-z-0-9]+$", "lowercase"),
+          length(1, 20, "short"),
+          length(2, 9),
+        ],
+      },
+      {
+        ...common("Tags"),
+        type: "list",
+        items: { _tag: "Choices", options: { _tag: "Listed", values: ["web", "db"] } },
+      },
+      {
+        ...common("Accounts"),
+        type: "map",
+        // A type it doesn't know is text, as a field's is.
+        schema: { email: "string", id: "int", weird: "string" },
+        schemaInstanceLabel: "Account name",
+      },
+      { ...common("Mode"), type: "enum", options: { _tag: "Listed", values: ["custom", "other"] } },
+      plain("Count", "int"),
+    ])
+    expect(spec.sections).toEqual([{ name: "Where", collapsed: false }])
+  })
+
+  it("takes leniently what the docs say it takes: any type, and any validation", () => {
+    const { spec, problems } = read(
+      [
+        "dependencies: [ignored]",
+        "variables:",
+        "  - name: NoType",
+        "  - name: Odd",
+        "    type: Decimal",
+        "  - name: 7",
+        "    type: bool",
+        "    description: 42",
+        "  - name: Size",
+        "    type: enum",
+        "    options: [1, true, small]",
+        '    validations: [Email, digit, "length(1,5)", "Foo(1)", { type: Weird, message: none }]',
+        "  - name: Plain",
+        "    type: list",
+        "    x-options: []",
+      ].join("\n"),
+    )
+    expect(problems).toEqual([])
+    expect(spec.fields).toEqual([
+      plain("NoType"),
+      plain("Odd"),
+      { ...plain("7", "bool"), description: "42" },
+      {
+        ...common("Size"),
+        type: "enum",
+        options: { _tag: "Listed", values: ["1", "true", "small"] },
+        validations: [
+          { kind: "email" },
+          { kind: "digit" },
+          // Boilerplate writes a length with arguments, and the form checks it.
+          length(1, 5),
+          // A name with other arguments is no validation it knows, so it is never checked, as the docs say.
+          { kind: "custom" },
+          { kind: "custom", message: "none" },
+        ],
+      },
+      plain("Plain", "list"),
+    ])
+    // A config with no variables, as a template's may be, is a form with no fields.
+    for (const config of ["", "dependencies: []", "variables:", "variables: []"])
+      expect(read(config)).toEqual({
+        spec: { fields: [], sections: [] },
+        problems: [],
+        warnings: [],
+      })
+  })
+
+  // No options are none to choose from, so the list is a tuple, as in today's app.
+  it("reads a list's `x-schema` beside an empty `x-options` as a tuple, with no problem or warning", () => {
+    const { spec, problems, warnings } = read(
+      [
+        "variables:",
+        "  - name: Pair",
+        "    type: list",
+        "    x-options: []",
+        "    x-schema: { '0': string, '1': bool }",
+      ].join("\n"),
+    )
+    expect([problems, warnings]).toEqual([[], []])
+    expect(spec.fields).toMatchObject([
+      { type: "list", items: { _tag: "Tuple", schema: { "0": "string", "1": "bool" } } },
+    ])
+  })
+
+  // Today's app draws a `number` element as a number box, as it does an int or a float.
+  it("reads an `x-schema` element typed `number` as a number, in a map and a tuple", () => {
+    const { spec, problems } = read(
+      [
+        "variables:",
+        "  - name: Accounts",
+        "    type: map",
+        "    x-schema: { email: string, count: number, ratio: Number }",
+        "  - name: Pair",
+        "    type: list",
+        "    x-schema: { '0': string, '1': number }",
+      ].join("\n"),
+    )
+    expect(problems).toEqual([])
+    expect(spec.fields).toMatchObject([
+      { schema: { email: "string", count: "number", ratio: "number" } },
+      { items: { _tag: "Tuple", schema: { "0": "string", "1": "number" } } },
+    ])
+  })
+
+  it("finds a config that isn't a map, variables that aren't a list, and a variable with no name", () => {
+    const problems = (yaml: string) => read(yaml).problems
+    expect(problems("- a list")).toEqual([
+      {
+        path: [],
+        message: "a boilerplate config must be a map of its settings, such as `variables`",
+      },
+    ])
+    for (const yaml of ["variables: none", "variables: { a: 1 }"])
+      expect(problems(yaml)).toEqual([
+        {
+          path: ["variables"],
+          message: "`variables` must be a list of variables, each with a `name`",
+        },
+      ])
+    expect(
+      problems(
+        "variables:\n  - type: string\n  - just text\n  - name: ''\n  - name: [a]\n  - name: ok",
+      ),
+    ).toEqual(
+      [0, 1, 2, 3].map((index) => ({
+        path: ["variables", index],
+        message: "each variable in `variables` needs a `name`, its text",
+      })),
+    )
+  })
+
+  it("takes options from a block's output, which the engine reads once the block runs", () => {
+    const { spec, problems } = read(
+      [
+        "variables:",
+        "  - name: Region",
+        "    type: enum",
+        '    options: "{{ fromJson .outputs.list_regions.regions }}"',
+        "  - name: Zones",
+        "    type: list",
+        '    x-options: "{{ .outputs.zones.names }}"',
+      ].join("\n"),
+    )
+    expect(problems).toEqual([])
+    const regions = { _tag: "FromOutput", block: "list_regions", output: "regions" } as const
+    const zones = { _tag: "FromOutput", block: "zones", output: "names" } as const
+    expect(spec.fields).toEqual([
+      { ...common("Region"), type: "enum", options: regions },
+      { ...common("Zones"), type: "list", items: { _tag: "Choices", options: zones } },
+    ])
+  })
+
+  it("orders the fields by `order`, lowest first, each order keeping the config's order", () => {
+    const { spec } = read(
+      [
+        "variables:",
+        "  - { name: c, order: 2 }",
+        "  - { name: a }",
+        "  - { name: d, order: -1 }",
+        "  - { name: b, order: 0 }",
+        "  - { name: e, order: 2 }",
+      ].join("\n"),
+    )
+    expect(spec.fields.map((field) => field.name)).toEqual(["d", "a", "b", "c", "e"])
+  })
+
+  it("gives the sections in the order of their first field, each folded as `x-sections` says", () => {
+    const { spec, problems } = read(
+      [
+        "x-sections:",
+        "  - { name: Advanced, collapsed: true }",
+        "  - { name: Where }",
+        "  - { name: Where, collapsed: true }",
+        "variables:",
+        "  - { name: region, x-section: Where }",
+        "  - { name: memory, x-section: Advanced }",
+        "  - { name: name }",
+        "  - { name: first, x-section: Advanced, order: -1 }",
+      ].join("\n"),
+    )
+    expect(problems).toEqual([])
+    // A section listed twice takes its last settings, as today.
+    expect(spec.sections).toEqual([
+      { name: "Advanced", collapsed: true },
+      { name: "Where", collapsed: true },
+    ])
+  })
+
+  it("finds each malformed setting, at its path, naming the field", () => {
+    const { problems } = read(
+      [
+        "x-sections:",
+        "  - { name: Where }",
+        "  - { name: Nowhere }",
+        "  - { name: Where, collapsed: yes }",
+        "  - { collapsed: true }",
+        "  - just text",
+        "variables:",
+        "  - name: region",
+        "    x-section: Where",
+        "    order: 1.5",
+        "    x-locked: yes",
+        "    x-hidden: 1",
+        "    sensitive: maybe",
+        "    x-show-when: Mode",
+        "  - name: region",
+        "    type: map",
+        "    description: [a, list]",
+        "    x-section: { a: 1 }",
+        "    x-schema: [email]",
+        "    x-schema-instance-label: [x]",
+        "  - name: size",
+        "    type: enum",
+        "    options: [small, [nested], { label: no value }]",
+        "    validations: required",
+        "  - name: tags",
+        "    type: list",
+        "    x-options: not a reference",
+        "    validations: [required, 3]",
+        `    default: ${"[".repeat(MAX_VALUE_DEPTH + 1)}x${"]".repeat(MAX_VALUE_DEPTH + 1)}`,
+      ].join("\n"),
+    )
+    expect(problems).toEqual([
+      {
+        path: ["variables", 0, "order"],
+        message: 'the `order` of the field "region" must be a whole number, such as 2',
+      },
+      {
+        path: ["variables", 0, "sensitive"],
+        message: '`sensitive` on the field "region" must be true or false',
+      },
+      {
+        path: ["variables", 0, "x-locked"],
+        message: '`x-locked` on the field "region" must be true or false',
+      },
+      {
+        path: ["variables", 0, "x-hidden"],
+        message: '`x-hidden` on the field "region" must be true or false',
+      },
+      {
+        path: ["variables", 0, "x-show-when"],
+        message: 'on the field "region", x-show-when must map variable names to values',
+      },
+      {
+        path: ["variables", 1, "name"],
+        message: 'two fields are named "region": each field needs a name of its own',
+      },
+      {
+        path: ["variables", 1, "description"],
+        message: 'the `description` of the field "region" must be text',
+      },
+      {
+        path: ["variables", 1, "x-schema"],
+        message:
+          'the `x-schema` of the field "region" must map each key to its type, such as { email: string }',
+      },
+      {
+        path: ["variables", 1, "x-schema-instance-label"],
+        message: 'the `x-schema-instance-label` of the field "region" must be text',
+      },
+      {
+        path: ["variables", 1, "x-section"],
+        message: 'the `x-section` of the field "region" must be text',
+      },
+      {
+        path: ["variables", 2, "options", 1],
+        message:
+          'each of the `options` of the field "size" must be text, or a map with a `value` and a `label`',
+      },
+      {
+        path: ["variables", 2, "options", 2],
+        message:
+          'each of the `options` of the field "size" must be text, or a map with a `value` and a `label`',
+      },
+      {
+        path: ["variables", 2, "validations"],
+        message: 'the `validations` of the field "size" must be a list',
+      },
+      {
+        path: ["variables", 3, "default"],
+        message: `the default of the field "tags" must be text, a number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,
+      },
+      {
+        path: ["variables", 3, "x-options"],
+        message:
+          'the `x-options` of the field "tags" must be a list, or a block\'s output that holds one, such as "{{ fromJson .outputs.<block_id>.<output_name> }}"',
+      },
+      {
+        path: ["variables", 3, "validations", 1],
+        message:
+          'each validation of the field "tags" must be a name, such as required, or a map with a `type`',
+      },
+      {
+        path: ["x-sections", 1, "name"],
+        message: '`x-sections` names the section "Nowhere", which no field is in',
+      },
+      {
+        path: ["x-sections", 2, "collapsed"],
+        message: '`collapsed` on the section "Where" must be true or false',
+      },
+      {
+        path: ["x-sections", 3],
+        message: "each section in `x-sections` needs a `name`, its text",
+      },
+      {
+        path: ["x-sections", 4],
+        message: "each section in `x-sections` needs a `name`, its text",
+      },
+    ])
+    expect(read("x-sections: Where\nvariables: [{ name: a }]").problems).toEqual([
+      {
+        path: ["x-sections"],
+        message: "`x-sections` must be a list of sections, each with a `name`",
+      },
+    ])
+  })
+
+  it("finds each setting that would do nothing: a validation it can't check, options where the type takes none, an enum with no options", () => {
+    const { problems } = read(
+      [
+        "variables:",
+        "  - name: name",
+        "    validations:",
+        "      - { type: regex, regex: '[' }",
+        "      - regex",
+        "      - { type: length, min: 3 }",
+        "      - { type: length, min: x, max: 9 }",
+        "      - { message: no type }",
+        "  - { name: tags, type: list, options: [a] }",
+        "  - { name: count, type: int, options: [1], x-options: [2] }",
+        "  - { name: mode, type: enum }",
+        "  - { name: size, type: enum, options: [] }",
+        "  - { name: hidden, x-hidden: 'true' }",
+      ].join("\n"),
+    )
+    const bounds =
+      "needs two finite numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
+    expect(problems).toEqual([
+      {
+        path: ["variables", 0, "validations", 0],
+        // The reason after it is the engine's own words.
+        message: expect.stringMatching(
+          /^the regex validation of the field "name" has the pattern `\[`, which can't be checked: ./,
+        ),
+      },
+      {
+        path: ["variables", 0, "validations", 1],
+        message:
+          'the regex validation of the field "name" needs a pattern, such as { type: regex, regex: ^[a-z]+$ }',
+      },
+      {
+        path: ["variables", 0, "validations", 2],
+        message: `the length validation of the field "name" ${bounds}`,
+      },
+      {
+        path: ["variables", 0, "validations", 3],
+        message: `the length validation of the field "name" ${bounds}`,
+      },
+      {
+        path: ["variables", 0, "validations", 4],
+        message:
+          'each validation of the field "name" must be a name, such as required, or a map with a `type`',
+      },
+      {
+        path: ["variables", 1, "options"],
+        message:
+          '`options` is only for an enum field, and "tags" has the type list: a list\'s choices are its `x-options`',
+      },
+      {
+        path: ["variables", 2, "options"],
+        message: '`options` is only for an enum field, and "count" has the type int',
+      },
+      {
+        path: ["variables", 2, "x-options"],
+        message: '`x-options` is only for a list field, and "count" has the type int',
+      },
+      {
+        path: ["variables", 3, "options"],
+        message:
+          'the enum field "mode" needs `options`: a list of at least one, or a block\'s output that holds one',
+      },
+      {
+        path: ["variables", 4, "options"],
+        message:
+          'the enum field "size" needs `options`: a list of at least one, or a block\'s output that holds one',
+      },
+      {
+        path: ["variables", 5, "x-hidden"],
+        message: '`x-hidden` on the field "hidden" must be true or false',
+      },
+    ])
+  })
+
+  // The one switch: set to "problems", what does nothing is an error, and no form is made.
+  it("reports a setting that does nothing as an error, worded as one, when such settings are problems", () => {
+    const yaml = "variables:\n  - name: Name\n    x-schema: { first: string }\n"
+    const removeIt =
+      '`x-schema` is only for a list or map field, and "Name" has the type string: remove it'
+    expect(readBoilerplateForm(data(yaml), "problems")).toMatchObject({
+      problems: [{ path: ["variables", 0, "x-schema"], message: removeIt }],
+      warnings: [],
+    })
+    expect(readBoilerplateFile("t/boilerplate.yml", yaml, "problems")).toEqual(
+      Result.fail([
+        {
+          line: 3,
+          column: 5,
+          message: `The YAML in t/boilerplate.yml isn't valid: ${removeIt}.`,
+        },
+      ]),
+    )
+    // As a warning, which is what it is, the form is made without it.
+    expect(Result.getOrThrow(readBoilerplateFile("t/boilerplate.yml", yaml)).warnings).toEqual([
+      {
+        line: 3,
+        column: 5,
+        message: `The YAML in t/boilerplate.yml has a setting that does nothing: ${removeIt}.`,
+      },
+    ])
+  })
+
+  it("warns of an `x-schema` or `x-schema-instance-label` that does nothing where it is written, at its line, naming the type as written and saying which key to remove, and reads the form without it", () => {
+    const yaml = [
+      "variables:",
+      "  - name: Tags",
+      "    type: list",
+      "    x-options: [web, db]",
+      "    x-schema: { '0': string }",
+      "    x-schema-instance-label: Tag",
+      "  - name: Name",
+      "    x-schema: { first: string }",
+      "  - name: Mode",
+      "    type: enum",
+      "    options: [a, b]",
+      "    x-schema-instance-label: Choice",
+      "  - name: Kind",
+      "    type: Object",
+      "    x-schema: { a: string }",
+      "  - name: Note",
+      "    type: string",
+      "    x-schema: {}",
+      "  - name: Items",
+      "    type: list",
+      "    x-schema: {}",
+      "    x-schema-instance-label: ''",
+      "  - name: Pair",
+      "    type: list",
+      "    x-schema: { '0': string, '1': int }",
+      "  - name: Accounts",
+      "    type: map",
+      "    x-schema: { email: string }",
+      "    x-schema-instance-label: Account",
+    ].join("\n")
+    const ignored = "The YAML in t/boilerplate.yml has a setting that does nothing:"
+    const file = Result.getOrThrow(readBoilerplateFile("t/boilerplate.yml", yaml))
+    expect(file.warnings).toEqual([
+      {
+        line: 5,
+        column: 5,
+        message: `${ignored} \`x-schema\` does nothing on the list "Tags", which chooses its items from its \`x-options\`: remove \`x-schema\`, or remove \`x-options\` to make the list a tuple.`,
+      },
+      {
+        line: 6,
+        column: 5,
+        message: `${ignored} \`x-schema-instance-label\` is only for a map field, and "Tags" has the type list: remove it.`,
+      },
+      {
+        line: 8,
+        column: 5,
+        message: `${ignored} \`x-schema\` is only for a list or map field, and "Name" has the type string: remove it.`,
+      },
+      {
+        line: 12,
+        column: 5,
+        message: `${ignored} \`x-schema-instance-label\` is only for a map field, and "Mode" has the type enum: remove it.`,
+      },
+      {
+        line: 15,
+        column: 5,
+        message: `${ignored} \`x-schema\` is only for a list or map field, and "Kind" has the type Object: remove it.`,
+      },
+      {
+        line: 18,
+        column: 5,
+        message: `${ignored} \`x-schema\` is only for a list or map field, and "Note" has the type string: remove it.`,
+      },
+      {
+        line: 21,
+        column: 5,
+        message: `${ignored} \`x-schema\` on the list "Items" names no element, so the list takes any items: remove it, or give each element's type, such as { '0': string, '1': int }.`,
+      },
+      {
+        line: 22,
+        column: 5,
+        message: `${ignored} \`x-schema-instance-label\` is only for a map field, and "Items" has the type list: remove it.`,
+      },
+    ])
+    const [tags, name, mode, kind, note, items, pair, accounts] = file.spec.fields
+    expect(tags).toMatchObject({ type: "list", items: { _tag: "Choices" } })
+    expect([name, mode, kind, note, items].map((field) => field?.type)).toEqual([
+      "string",
+      "enum",
+      "string",
+      "string",
+      "list",
+    ])
+    for (const field of [name, mode, kind, note, items]) {
+      expect(field).not.toHaveProperty("schema")
+      expect(field).not.toHaveProperty("items")
+      expect(field).not.toHaveProperty("schemaInstanceLabel")
+    }
+    expect(pair).toMatchObject({ items: { _tag: "Tuple", schema: { "0": "string", "1": "int" } } })
+    expect(accounts).toMatchObject({
+      schema: { email: "string" },
+      schemaInstanceLabel: "Account",
+    })
+  })
+
+  describe("a length or regex rule as Boilerplate writes it", () => {
+    const rulesOf = (...rules: ReadonlyArray<string>) => {
+      const { spec, problems } = read(
+        `variables:\n  - name: x\n    validations:\n${rules.map((rule) => `      - ${JSON.stringify(rule)}`).join("\n")}`,
+      )
+      return { rules: spec.fields[0]?.validations ?? [], problems }
+    }
+
+    it("reads length(min, max) and regex(...) in a string, as Boilerplate reads them", () => {
+      const { rules, problems } = rulesOf(
+        "length(1, 64)",
+        "  length( 0 ,256 )  ",
+        "length(-1,+2)",
+        'regex("^[a-z0-9][a-z0-9-]{0,62}$")',
+        'regex("^\\d+ \\"quoted\\" \\\\\\\\ end$")',
+        'regex(`^"raw" \\d$`)',
+        'regex("(a)(b)")',
+      )
+      expect(problems).toEqual([])
+      expect(rules).toEqual([
+        length(1, 64),
+        length(0, 256),
+        length(-1, 2),
+        goRule("^[a-z0-9][a-z0-9-]{0,62}$"),
+        goRule(String.raw`^\d+ "quoted" \\ end$`),
+        goRule(String.raw`^"raw" \d$`),
+        goRule("(a)(b)"),
+      ])
+    })
+
+    it("reads either as the object form's `type`, with its message", () => {
+      const { spec, problems } = read(
+        [
+          "variables:",
+          "  - name: x",
+          "    validations:",
+          "      - type: length(3, 24)",
+          "        message: Storage account names are 3 to 24 characters",
+          '      - type: regex("^[a-z0-9]+$")',
+          "        description: Lowercase letters and digits only",
+        ].join("\n"),
+      )
+      expect(problems).toEqual([])
+      expect(spec.fields[0]?.validations).toEqual([
+        length(3, 24, "Storage account names are 3 to 24 characters"),
+        goRule("^[a-z0-9]+$", "Lowercase letters and digits only"),
+      ])
+    })
+
+    it("reads the object form's `regex` pattern in Go's syntax, as the string form's", () => {
+      const { spec, problems } = read(
+        "variables:\n  - name: x\n    validations:\n      - { type: regex, regex: '(?i)^[[:alpha:]]+$' }\n      - { type: regex, args: ['\\Aab\\z'] }",
+      )
+      expect(problems).toEqual([])
+      expect(spec.fields[0]?.validations).toEqual([
+        goRule("(?i)^[[:alpha:]]+$"),
+        goRule(String.raw`\Aab\z`),
+      ])
+    })
+
+    it("takes the name as Boilerplate does, in lowercase and with its parenthesis: others are never checked", () => {
+      const { rules, problems } = rulesOf("Length(1, 5)", "REGEX(a)", "length (1, 5)", "regexp(a)")
+      expect(problems).toEqual([])
+      expect(rules).toEqual([
+        { kind: "custom" },
+        { kind: "custom" },
+        { kind: "custom" },
+        { kind: "custom" },
+      ])
+    })
+
+    it.each([
+      ["length(1)", "length", "expected length(min, max)"],
+      ["length(1, 64", "length", "expected length(min, max)"],
+      ["length(a, 64)", "length", `min "a" isn't an integer`],
+      ["length(1, 2.5)", "length", `max "2.5" isn't an integer`],
+      ["length(1, 99999999999999999999)", "length", `max "99999999999999999999" is too large`],
+      ["length(5, 1)", "length", "min is more than max"],
+      [
+        "regex(^[a-z]+$)",
+        "regex",
+        'the pattern must be quoted, as in regex("pattern") or regex(`pattern`)',
+      ],
+      [
+        'regex("a"b")',
+        "regex",
+        'the pattern has an unescaped "; write \\" for a literal quote, or quote the pattern with backticks',
+      ],
+    ])("refuses the malformed rule %s at its place, saying what is wrong", (rule, kind, why) => {
+      const { rules, problems } = rulesOf("required", rule)
+      expect(rules).toEqual([{ kind: "required" }])
+      expect(problems).toEqual([
+        {
+          path: ["variables", 0, "validations", 1],
+          message: `the ${kind} validation of the field "x" has the rule \`${rule}\`, which can't be read: ${why}`,
+        },
+      ])
+    })
+
+    it("shows a backtick in the rule or the pattern it quotes in backticks as its code point", () => {
+      const rule = rulesOf("length(`1`, 64)").problems[0]?.message
+      expect(rule).toStartWith(
+        'the length validation of the field "x" has the rule `length(<U+0060>1<U+0060>, 64)`, which can\'t be read: ',
+      )
+      const pattern = rulesOf('regex("(?=`a`)")').problems[0]?.message
+      expect(pattern).toStartWith(
+        'the regex validation of the field "x" has the pattern `(?=<U+0060>a<U+0060>)`, which can\'t be checked: ',
+      )
+    })
+
+    it("refuses a pattern Go can't compile, in either form, naming it and why", () => {
+      expect(rulesOf('regex("(?=a)")').problems).toEqual([
+        {
+          path: ["variables", 0, "validations", 0],
+          message: `the regex validation of the field "x" has the pattern \`(?=a)\`, which can't be checked: invalid or unsupported Perl syntax: \`(?=\``,
+        },
+      ])
+      const { problems } = read(
+        "variables:\n  - name: x\n    validations:\n      - { type: regex, regex: '(?<!a)b' }",
+      )
+      expect(problems).toEqual([
+        {
+          path: ["variables", 0, "validations", 0],
+          message: `the regex validation of the field "x" has the pattern \`(?<!a)b\`, which can't be checked: invalid named capture: \`(?<!a)b\``,
+        },
+      ])
+    })
+
+    it(`refuses a pattern of more than ${MAX_PATTERN_CHARS} characters, quoting only the start of it`, () => {
+      const long = "a".repeat(MAX_PATTERN_CHARS + 1)
+      const { problems } = rulesOf(`regex("${long}")`)
+      expect(problems).toHaveLength(1)
+      expect(problems[0]?.message).toBe(
+        `the regex validation of the field "x" has the pattern \`${"a".repeat(60)}…\`, which can't be checked: it is ${long.length} characters long, more than the ${MAX_PATTERN_CHARS} a pattern may have`,
+      )
+    })
+  })
+
+  it("finds a length validation whose least is above its greatest, which no value fits, or with an infinite bound", () => {
+    const { problems } = read(
+      [
+        "variables:",
+        "  - name: name",
+        "    validations:",
+        "      - { type: length, min: 10, max: 5 }",
+        "      - { type: length, args: [5, 5] }",
+        "      - { type: length, min: 0, max: .inf }",
+      ].join("\n"),
+    )
+    expect(problems).toEqual([
+      {
+        path: ["variables", 0, "validations", 0],
+        message:
+          'the length validation of the field "name" puts its least length, 10, above its greatest, 5, so no value fits',
+      },
+      {
+        path: ["variables", 0, "validations", 2],
+        message:
+          'the length validation of the field "name" needs two finite numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }',
+      },
+    ])
+  })
+
+  it("finds each `x-show-when` that names no field, a value no option has, or a cycle, at the field", () => {
+    const { problems } = read(
+      [
+        "variables:",
+        "  - { name: Layout, type: enum, options: [single, caf] }",
+        "  - { name: Identity, x-show-when: { Layuot: caf } }",
+        "  - { name: Network, x-show-when: { Layout: [caf, CAF] } }",
+        "  - { name: A, x-show-when: { B: x } }",
+        "  - { name: B, x-show-when: { A: x } }",
+      ].join("\n"),
+    )
+    expect(problems).toEqual([
+      {
+        path: ["variables", 1, "x-show-when", "Layuot"],
+        message: 'the `x-show-when` of the field "Identity" names "Layuot", which is no field here',
+      },
+      {
+        path: ["variables", 2, "x-show-when", "Layout"],
+        message:
+          'the `x-show-when` of the field "Network" gives "Layout" the value "CAF", which is not one of its options (single, caf)',
+      },
+      {
+        path: ["variables", 3, "x-show-when"],
+        message:
+          "the `x-show-when` conditions of these fields depend on each other in a cycle: A → B → A",
+      },
+    ])
+  })
+})
+
+describe("prefilled values", () => {
+  const { spec } = read(
+    "variables:\n  - { name: Region, default: us-east-1 }\n  - { name: Count, type: int }",
+  )
+
+  it("are each field's default, which a field without one gets too", () => {
+    expect(withPrefilled(spec, { Region: "eu-west-1", Count: 3 }).fields).toEqual([
+      { ...plain("Region"), default: "eu-west-1" },
+      { ...plain("Count", "int"), default: 3 },
+    ])
+    expect(withPrefilled(spec, undefined)).toBe(spec)
+  })
+
+  it("name only fields the form has, a near name suggested", () => {
+    expect(prefilledProblems(spec, { Regoin: "x", Count: 1, Other: 2 })).toEqual([
+      {
+        path: ["prefilledVariables", "Regoin"],
+        message: '"Regoin" is no field of the form (did you mean "Region"?)',
+      },
+      { path: ["prefilledVariables", "Other"], message: '"Other" is no field of the form' },
+    ])
+    expect(prefilledProblems(spec, undefined)).toEqual([])
+  })
+
+  // Short enough that `nearest` compares it: a name past 60 characters is near none.
+  it("quote the field nearest with each control or invisible character named", () => {
+    const { spec: odd } = read('variables:\n  - { name: "Re\\egion" }')
+    expect(prefilledProblems(odd, { Region: "x" })).toEqual([
+      {
+        path: ["prefilledVariables", "Region"],
+        message: '"Region" is no field of the form (did you mean "Re<U+001B>gion"?)',
+      },
+    ])
+  })
+})
+
+describe("a boilerplate file", () => {
+  it("is the file a path names, or else the folder's boilerplate.yml, then its boilerplate.yaml", () => {
+    const files = new Map([
+      ["vars.yml", "a"],
+      ["both/boilerplate.yml", "yml"],
+      ["both/boilerplate.yaml", "yaml"],
+      ["yaml/boilerplate.yaml", "only yaml"],
+      ["none/other.yml", "x"],
+    ])
+    expect(boilerplateFileIn(files, "vars.yml")).toEqual({ file: "vars.yml", text: "a" })
+    expect(boilerplateFileIn(files, "both")).toEqual({ file: "both/boilerplate.yml", text: "yml" })
+    expect(boilerplateFileIn(files, "yaml")).toEqual({
+      file: "yaml/boilerplate.yaml",
+      text: "only yaml",
+    })
+    expect(boilerplateFileIn(files, "none")).toBeUndefined()
+  })
+
+  it("is in its folder as path.posix.join puts it, as the files a block names are keyed", () => {
+    const folders = [
+      "vpc",
+      "vpc/",
+      "./vpc",
+      ".",
+      "./",
+      "a/../vpc",
+      "a//b/./c",
+      "../up",
+      "a/../..",
+      "/abs",
+      "/",
+      "/../a",
+      "/a/../..",
+    ]
+    for (const folder of folders)
+      expect([folder, joinedPath(folder, "boilerplate.yml")]).toEqual([
+        folder,
+        path.posix.join(folder, "boilerplate.yml"),
+      ])
+    expect(joinedPath("a", "..")).toBe(path.posix.join("a", ".."))
+  })
+
+  it("gives its form, or each problem at its line and column, quoting none of the file", () => {
+    expect(readBoilerplateFile("t/boilerplate.yml", "variables:\n  - name: a\n")).toEqual(
+      Result.succeed({ spec: { fields: [plain("a")], sections: [] }, warnings: [] }),
+    )
+    const secret = "fake-secret-91ab"
+    expect(
+      readBoilerplateFile(
+        "t/boilerplate.yml",
+        `variables:\n  - name: a\n    default: ${secret}\n    default: again\n`,
+      ),
+    ).toEqual(
+      Result.fail([
+        {
+          line: 4,
+          column: 5,
+          message: "The YAML in t/boilerplate.yml isn't valid: a key appears twice in one map.",
+        },
+      ]),
+    )
+    expect(
+      readBoilerplateFile(
+        "t/boilerplate.yml",
+        `variables:\n  - name: a\n    default: ${secret}\n    order: x\n  - name: a\n`,
+      ),
+    ).toEqual(
+      Result.fail([
+        {
+          line: 4,
+          column: 5,
+          message:
+            'The YAML in t/boilerplate.yml isn\'t valid: the `order` of the field "a" must be a whole number, such as 2.',
+        },
+        {
+          line: 5,
+          column: 5,
+          message:
+            'The YAML in t/boilerplate.yml isn\'t valid: two fields are named "a": each field needs a name of its own.',
+        },
+      ]),
+    )
+    expect(readBoilerplateFile("t/boilerplate.yml", "loop: &l [*l]\n")).toEqual(
+      Result.fail([
+        {
+          line: 1,
+          column: 11,
+          message:
+            "The YAML in t/boilerplate.yml isn't valid: An alias names a node that holds it, so the data would hold itself.",
+        },
+      ]),
+    )
+  })
+})
+
+describe("a message that quotes what a config wrote", () => {
+  // Long, with a terminal's escape and a right-to-left override in its first 60 characters.
+  const odd = (fill: string) => `a\u001b[2Jb\u202Ec${fill.repeat(250_000)}`
+  const ODD = odd("x")
+  /** `ODD` as each message quotes it: each such character named, in at most 60 characters, then an ellipsis. */
+  const QUOTED = `a<U+001B>[2Jb<U+202E>c${"x".repeat(38)}…`
+  const messages = (config: unknown) => {
+    const { problems, warnings } = readBoilerplateForm(config)
+    return [...problems, ...warnings].map(({ message }) => message)
+  }
+  /** Each place a message quotes a config's text, and a config that puts `ODD` there. */
+  const SITES: ReadonlyArray<readonly [string, () => ReadonlyArray<string>]> = [
+    ["a variable's name", () => messages({ variables: [{ name: ODD, order: "first" }] })],
+    [
+      "a type as written",
+      () => messages({ variables: [{ name: "a", type: ODD, "x-schema": { b: "string" } }] }),
+    ],
+    ["a name given twice", () => messages({ variables: [{ name: ODD }, { name: ODD }] })],
+    [
+      "an `x-sections` name no field is in",
+      () => messages({ variables: [{ name: "a" }], "x-sections": [{ name: ODD }] }),
+    ],
+    [
+      "a section's `collapsed`",
+      () =>
+        messages({
+          variables: [{ name: "a", "x-section": ODD }],
+          "x-sections": [{ name: ODD, collapsed: "maybe" }],
+        }),
+    ],
+    [
+      "an `x-show-when` name no field has",
+      () => messages({ variables: [{ name: "a", "x-show-when": { [ODD]: "b" } }] }),
+    ],
+    [
+      "the field an `x-show-when` is on",
+      () => messages({ variables: [{ name: ODD, "x-show-when": { b: "1" } }] }),
+    ],
+    [
+      "the field an `x-show-when` value is for",
+      () =>
+        messages({
+          variables: [
+            { name: ODD, type: "enum", options: ["p"] },
+            { name: "a", "x-show-when": { [ODD]: "z" } },
+          ],
+        }),
+    ],
+    [
+      "an `x-show-when` name given no value",
+      () => messages({ variables: [{ name: "a", "x-show-when": { [ODD]: {} } }] }),
+    ],
+    [
+      "an `x-show-when` value no option is",
+      () =>
+        messages({
+          variables: [
+            { name: "e", type: "enum", options: ["p"] },
+            { name: "a", "x-show-when": { e: ODD } },
+          ],
+        }),
+    ],
+    [
+      "the options an `x-show-when` value is not one of",
+      () =>
+        messages({
+          variables: [
+            { name: "e", type: "enum", options: [ODD] },
+            { name: "a", "x-show-when": { e: "z" } },
+          ],
+        }),
+    ],
+    [
+      "the fields of an `x-show-when` cycle",
+      () =>
+        messages({
+          variables: [
+            { name: ODD, "x-show-when": { b: "1" } },
+            { name: "b", "x-show-when": { [ODD]: "1" } },
+          ],
+        }),
+    ],
+    [
+      "a `prefilledVariables` key, and the field nearest it",
+      () =>
+        prefilledProblems(
+          { fields: [{ ...common(odd("X")), type: "string" }], sections: [] },
+          { [ODD]: "v" },
+        ).map(({ message }) => message),
+    ],
+  ]
+
+  for (const [site, quoting] of SITES)
+    it(`quotes ${site} cut at 60 characters, with each control or invisible character named`, () => {
+      const said = quoting()
+      expect(said.join("\n")).toContain(QUOTED)
+      for (const message of said) {
+        expect(message.length).toBeLessThan(1_000)
+        for (const character of ["\u001b", "\u202E"]) expect(message).not.toContain(character)
+      }
+    })
+})

@@ -1,0 +1,25 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  # The secret in the environment is a service principal's in the tenant both blocks pin.
+  - name: azure government
+    env:
+      ARM_CLIENT_SECRET: fake-azure-secret-0001
+    steps:
+      - block: gov
+        expect: success
+        assertions:
+          - type: output_equals
+            block: gov
+            output: ARM_ENVIRONMENT
+            value: usgovernment
+      - block: deploy
+        expect: success
+      - block: where
+        expect: success
+      - block: chosen
+        expect: success
+      - block: deploy_chosen
+        expect: success

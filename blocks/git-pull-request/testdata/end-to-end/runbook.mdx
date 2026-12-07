@@ -1,0 +1,70 @@
+# GitPullRequest, end to end
+
+`runbooks test` runs this runbook with a real git and no network. It checks that the pull request would run, and never runs it, as it pushes. The window runs all of it in `e2e/git-pull-request.spec.ts`, against a GitHub API it stands in for on this machine.
+
+`origin` makes a repository with one commit, at `$ORIGIN_REPO` when that is set, else `origin.git` in the working folder. It has git read `https://localhost:8443/acme/infra.git` as that folder, so a block that names `origin` in `envFrom` clones the folder when it clones the URL.
+
+<Command
+  id="origin"
+  title="Make the repository's origin"
+  command={`set -e
+repo="\${ORIGIN_REPO:-$PWD/origin.git}"
+git init -q -b main origin-src
+echo root > origin-src/main.tf
+git -C origin-src add .
+git -C origin-src -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -qm "First commit"
+git clone -q --bare origin-src "$repo"
+echo "GIT_CONFIG_COUNT=1" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_KEY_0=url.file://$repo.insteadOf" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_VALUE_0=https://\${FORGE:-localhost:8443}/acme/infra.git" >> "$RUNBOOK_ENV"`}
+/>
+
+<GitClone
+  id="infra"
+  title="Clone the infrastructure repository"
+  prefilledUrl="https://localhost:8443/acme/infra.git"
+  envFrom={["origin"]}
+/>
+
+`change` adds a file to the clone, the change the pull request carries.
+
+<Command
+  id="change"
+  title="Add the VPC module"
+  repository="infra"
+  command={`mkdir -p modules/vpc && echo 'module "vpc" {}' > modules/vpc/main.tf`}
+/>
+
+`github` stands in for a block that signs in to GitHub: it gives a fake `GITHUB_TOKEN` for the host the API stands in on.
+
+<Command
+  id="github"
+  title="Sign in to GitHub"
+  command={`echo "GITHUB_TOKEN=fake-token-for-the-stand-in" >> "$RUNBOOK_ENV"
+echo "GITHUB_HOST=\${FORGE:-localhost:8443}" >> "$RUNBOOK_ENV"`}
+/>
+
+<div style={{ height: "150vh" }}>The space between `github` and `pr`, taller than the window: a link in `pr`'s message to `github` has to scroll to it.</div>
+
+<GitPullRequest
+  id="pr"
+  title="Open a pull request"
+  description="Push the VPC module and open a pull request for it."
+  provider="github"
+  repository="infra"
+  envFrom={["github"]}
+  dependsOn={["change"]}
+  prefilledPullRequestTitle="Add the VPC module"
+  prefilledPullRequestDescription="## Summary\n- Adds the VPC module"
+  prefilledPullRequestLabels={["infra"]}
+  prefilledBranchName="add-vpc"
+/>
+
+`more` changes the clone again. Running `pr` again with the same branch commits this change and pushes it to the open pull request.
+
+<Command
+  id="more"
+  title="Add the VPC module's variables"
+  repository="infra"
+  command={`echo 'variable "cidr" {}' > modules/vpc/variables.tf`}
+/>

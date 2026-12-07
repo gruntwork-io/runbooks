@@ -6,21 +6,22 @@ import { Aside, FileTree } from '@astrojs/starlight/components';
 
 Runbooks keeps a session for every runbook you open. A session is what the runbook's blocks build up as you run them:
 
-- A directory of its own. Scripts start there, [\<GitClone\>](/authoring/blocks/gitclone/) blocks clone into it, and [generated files](/intro/files_workspace/#generated-files) are written to it.
-- The environment variables that scripts exported and auth blocks set.
-- The directory the last script left off in.
+- A directory of its own. Scripts start there, or in the repository their block names, [\<GitClone\>](/authoring/blocks/gitclone/) blocks clone into it, and [generated files](/intro/files_workspace/#generated-files) are written to it.
+- What each block's last run gave the blocks that name it in `envFrom`: the variables a script wrote to `$RUNBOOK_ENV`, and the credentials a sign-in block signed in with. Nothing else a script sets carries on: an `export` or a `cd` ends with its script, as [Execution context](/authoring/blocks/command/#execution-context) says.
 - The repositories its \<GitClone\> blocks cloned or opened.
-- Its history: what you did in its blocks. The values you typed into forms, every script run with its status, logs and outputs, the repositories you cloned or selected, the pull requests you opened, and the accounts you signed in to.
+- Its history: what you did in its blocks. The values you typed into forms, each block's last script run with its status, logs and outputs, the repositories you cloned or selected, the pull requests you opened, and the accounts you signed in to.
 
 Runbooks saves the session after every change, so quitting the app keeps it.
 
+If Runbooks can't save the session, as when the disk is full or another program holds its [database](#where-sessions-are-stored), a note above the runbook says that the session is not being saved, and why. Runbooks tries again at the session's next change, and the note goes once a save succeeds. Quitting the app tries once more. If that save fails too, what changed since the last save is lost: opening the runbook again brings the session back as it was then. A new name that another Runbooks took first shows no note: the session keeps the name it saved, the rest is still saved, and Runbooks tries the new name again at each change. An [agent](/commands/mcp/) sees the same note as `notSaved` in `get_session`, and as a `NotSavedChanged` event in `read_events`.
+
 ## Session names
 
-Every session has a name made of an adjective and a noun, such as `elegant-elephant`. The title bar shows it after the runbook's name, labelled **Session**, along with [how far through the runbook you are](/authoring/blocks/#progress). The window title starts with the session's name too.
+Every session has a name made of an adjective and a noun, such as `elegant-elephant`. The title bar shows it after the runbook's name. In a window at least 1250 pixels wide, the name is labelled **Session**, and a count after it says [how far through the runbook you are](/authoring/blocks/#progress). A narrower window shows neither the label nor the count, only the progress bar along the title bar's bottom edge. The window title starts with the session's name too, then the runbook's, as in `elegant-elephant - Deploy the service - Gruntwork Runbooks`.
 
-A runbook's name is the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository is named after the repository. The button before the runbook's name copies the full path of its file, or for a remote runbook the URL you opened it from.
+A runbook's name is the `title` in its [front matter](/authoring/runbook-structure/#front-matter), if it sets one, and otherwise the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository, with no title, is named after the repository. Hover over a title to see the folder's name and the runbook's path. A name with an invisible character in it, a line break or a tab shows each one as a mark that names it, such as `U+200B`, so none can hide or reorder what the name says. The button before the runbook's name copies the full path of its file: for a remote runbook, the file in its temporary clone. A window zoomed in until the page is narrower than 768 pixels shows only the session's part of the title bar, and no **Menu**. To reach the **Menu** again, widen the window or choose **View > Actual Size**.
 
-The copy button before the session's name copies it. The folder button after the name copies the path of the session's directory. It is the session's directory for every runbook, including a remote one, whose temporary clone it does not point to.
+The copy button before the session's name copies it. The folder button after the name copies the path of the session's directory. It is the session's directory for every runbook, including a remote one, whose temporary clone it does not point to. Each button says when it has copied, and if it couldn't, why not.
 
 Paths on screen are shortened: a path in the session's directory starts with `session/`, as in `session/generated`, and any other path in your home directory starts with `~/`. Hover over one to see it in full. Copy buttons copy the full path, and scripts and other blocks get the full path too.
 
@@ -39,20 +40,29 @@ A name follows these rules:
 
 `prod-deploy` and `release-2026-10-02` are allowed. `Prod Deploy`, `prod_deploy` and `-prod` are not. When a name is refused, the title bar says why and the session keeps its name.
 
-Renaming changes only what the session is called. Its directory, files and environment stay as they are.
+Renaming changes only what the session is called. Its directory, files and history stay as they are.
 
 ## Resuming a session
 
-Opening a runbook resumes its most recent session, unless you [finished the runbook](#finishing-a-session) in it. Scripts run with the environment variables and working directory the earlier run left, and the session's files are where they were. That holds for a runbook you close and open again without quitting the app, too.
+Opening a runbook resumes its most recent session, unless you [finished the runbook](#finishing-a-session) in it. The session's files are where they were, and each block comes back as you left it, as below. A script gets the variables of the blocks it names in `envFrom` as their last runs left them, and no `export` or `cd` of an earlier script reaches it. That holds for a runbook you close and open again without quitting the app, too.
 
-A notice at the top of the runbook names the session it resumed and says when you last used it. Click **Start new session** in it to [reset the session](#resetting-a-session) instead. A session with nothing in its history gets no notice: there is nothing of it to come back.
+A notice at the top of the runbook names the session it resumed and says when you last used it. Click **Start new session** in it to [reset the session](#resetting-a-session) instead.
+
+A form comes back with the values you left in it, except for a field you never edited: it starts from the runbook's default as it is now, so a field that defaulted to `v0.6.0` when you last used the session shows `v0.7.1` once the runbook's default moves there. A field you changed keeps your value, and so does one you cleared, but for a number box with no default: emptied, it holds nothing, as it started, so it counts as never edited and takes a default the runbook gives it later. A field you set back to its default counts as never edited. A [reload in watch mode](/commands/watch/#what-a-reload-keeps) keeps the values a form holds, edited or not.
+
+The notice also lists what the session couldn't take back, and why:
+
+- The runbook, or a file it names, changed since the session was saved. The blocks whose runbook or files changed start over, and the session waits for you to trust the runbook again.
+- An older version of Runbooks saved a block's run. Its values and sign-in come back, and its run doesn't: opening the session drops the run from what it saves.
+- A newer version of Runbooks saved a block, in a form this one can't read. The block starts over.
+- A block's saved state couldn't be decrypted, as when the operating system's credential store changed. The block starts over.
 
 The blocks come back as you left them, and so does the runbook's [progress](/authoring/blocks/#progress). Each block shows what the session's history has for it at once. A block whose state depends on something outside the app then checks it in the background, and starts over, saying why, if it no longer holds:
 
 | Block | What comes back | What is checked |
 |-------|-----------------|-----------------|
 | [\<Inputs\>](/authoring/blocks/inputs/) | The values you typed, and the values you [entered in place of a linked value's chips](/authoring/boilerplate/#defaults-that-use-other-variables). A form you had submitted is still submitted. | |
-| [\<Command\>](/authoring/blocks/command/) and [\<Check\>](/authoring/blocks/check/) | The last run: its status, logs and outputs. A block that reads another block's output runs without that block running again. The [outputs you entered by hand](/authoring/blocks/command/#entering-an-output-by-hand). | |
+| [\<Command\>](/authoring/blocks/command/) and [\<Check\>](/authoring/blocks/check/) | The last run: its status, logs and outputs. A block that reads another block's output runs without that block running again. | |
 | [\<Finish\>](/authoring/blocks/finish/) | Whether you finished the runbook, with the last run of its final check if it has one. It doesn't celebrate again. | |
 | [\<Prerequisites\>](/authoring/blocks/prerequisites/) | The last check: what it found for each tool, its logs and its outputs. It doesn't check again. | |
 | [\<Template\>](/authoring/blocks/template/) | The values you typed, the values you [entered in place of a linked value's chips](/authoring/boilerplate/#defaults-that-use-other-variables), and whether you had generated its files. | |
@@ -61,24 +71,29 @@ The blocks come back as you left them, and so does the runbook's [progress](/aut
 | [\<GitPullRequest\>](/authoring/blocks/gitpullrequest/), [\<GitHubPullRequest\>](/authoring/blocks/githubpullrequest/) and [\<GitLabMergeRequest\>](/authoring/blocks/gitlabmergerequest/) | The pull or merge request you opened, with its outputs, and the form fields you edited. | |
 | [\<Iframe\>](/authoring/blocks/iframe/) | Not the outputs its page set. Blocks that read them wait until the page sets them again. | |
 | [\<AwsAuth\>](/authoring/blocks/awsauth/) | The account you signed in to. | That its credentials still work. Temporary ones expire. |
+| [\<AzureAuth\>](/authoring/blocks/azureauth/) | The tenant and subscription you signed in to. Its Azure CLI sign-in stays in the block's own folder in `sessions/state` until you sign out or delete the session. | That the Azure CLI sign-in in that folder still signs in, to that tenant and subscription. A federated sign-in from a token file signs in from the file again. |
 | [\<GitAuth\>](/authoring/blocks/gitauth/), [\<GitHubAuth\>](/authoring/blocks/githubauth/) and [\<GitLabAuth\>](/authoring/blocks/gitlabauth/) | The account you signed in to. The session's token is still sent only to the host you signed in to. | That the token still works for that host, and still belongs to that account. |
 | [\<GoogleAuth\>](/authoring/blocks/googleauth/) | The account you signed in to, when the sign-in can be done again. | That the credential still signs in as that account. Runbooks then signs in again the same way. |
 
-A check that can't reach AWS, GitHub or GitLab, because you are offline for example, leaves the sign-in as it is.
+A check that can't be made, because you are offline for example, or because the tool it needs isn't there, leaves the sign-in as it was saved: the block is signed in, with the account, tenant or host it had, though nothing has checked it since. A step that uses it gets the credentials it had, and fails on its own if they no longer work. Check again on the block looks for it once the check can be made. A check that the provider refuses, such as a token that was revoked or a login that ended, drops the sign-in, and the block looks for one again. A sign-in that expired while Runbooks was closed is dropped too.
 
-Credentials that work now can still expire later in the session. When the provider says when, the history saves it with the sign-in, and the block turns red and asks you to sign in again from five minutes before then. That works the same in a resumed session as in a new one. Each auth block's page lists which credentials have an expiry: [\<AwsAuth\>](/authoring/blocks/awsauth/#expiring-credentials), [\<GitAuth\>](/authoring/blocks/gitauth/#expiring-tokens) and [\<GoogleAuth\>](/authoring/blocks/googleauth/#access-token-credentials).
+An auth block takes back a sign-in it found by its `detectCredentials` only while that prop still lists where it found it. Edit the prop between quitting and resuming to drop that source, such as `env`, and the block forgets the sign-in and looks for one again.
 
-A resumed \<GitClone\> also checks which branch the repository is on. If it is no longer on the branch the session cloned or found it on, the block turns red and names both branches, and Runbooks leaves the repository as it is. Check out the session's branch in the repository, or clone again.
+Credentials that work now can still expire later in the session. When the provider says when, the history saves it with the sign-in, and the block turns red and asks you to sign in again from five minutes before then. That works the same in a resumed session as in a new one. Each auth block's page lists which credentials have an expiry: [\<AwsAuth\>](/authoring/blocks/awsauth/#expiring-credentials), [\<AzureAuth\>](/authoring/blocks/azureauth/#expiring-sign-ins), [\<GitAuth\>](/authoring/blocks/gitauth/#expiring-tokens) and [\<GoogleAuth\>](/authoring/blocks/googleauth/#expiring-credentials).
 
-A resumed \<Template\> or \<TemplateInline\> writes its files only when they would come out differently than it last wrote them. A change made to a generated file since stays until something the template uses changes.
+A resumed \<GitClone\> checks that its repository is still there, as [In a resumed session](/authoring/blocks/gitclone/#in-a-resumed-session) says. It doesn't check which branch the repository is on: one that was moved to another branch is used as it is.
 
-A script that was still running when Runbooks quit shows as not run, with a notice that its last run did not finish.
+A resumed \<Template\> or \<TemplateInline\> writes nothing on its own. Its button reads **Update**, and the block lists what Update would change in its folder, a change you made to a generated file since among it, which Update writes over only when you have seen it.
 
-Azure and the repository can change between sessions, so a resumed \<Command\> or \<Check\> whose outputs may describe them as they were is badged **From an earlier run — run again to refresh**, on the block and on its outputs. That is one with `azureAuthId`, `gitAuthId` or `githubAuthId`, one whose script or `env` uses `$REPO_FILES`, and one that uses outputs of an \<AzureAuth\>, \<GitAuth\>, \<GitHubAuth\>, \<GitLabAuth\> or \<GitClone\> block, or outputs that are badged. A form field whose options or default come from those outputs says so under it. The badge goes when the block runs again. Nothing waits on it: blocks and forms can still use the outputs. A restored plan is badged in View Plan's header whatever the block reads, since a plan describes the infrastructure as it was when it was made. That badge goes when the block runs again too.
+A script that was still running when Runbooks quit comes back cancelled if Runbooks stopped it as it closed, or failed, saying "Runbooks stopped before the run ended.", if Runbooks ended without closing.
+
+Azure, a git host and the repository can change between sessions, so a resumed \<Command\>, \<Check\> or \<Finish\> whose outputs may describe them as they were gets the badge **From an earlier run: run again to refresh**, on the block and on its outputs. That is a block that names an \<AzureAuth\>, \<GitAuth\>, \<GitHubAuth\> or \<GitLabAuth\> block in `envFrom` (or in the old `azureAuthId`, `gitAuthId` or `githubAuthId`), one that names a \<GitClone\> block in `repository`, and one that reads an output of those blocks or of a script that reads one, in `env`. A form field whose options or default come from those outputs says so under it. The badge goes when the block runs again. Nothing waits on it: blocks and forms can still use the outputs, and an AI agent sees the badge as `fromEarlierRun` in `get_block`. See [Outputs from an earlier run](/authoring/inputs-and-outputs/#outputs-from-an-earlier-run).
+
+A resumed block's [plan](/authoring/blocks/command/#showing-a-plan) is badged the same way in View Plan's header, whatever the block read, since a plan describes the infrastructure as it was when it was made. The badge goes when the block runs again.
 
 \<GoogleAuth\> can sign in again from a gcloud configuration, from credentials it detected in the environment or in gcloud's application default credentials, from a key file you chose, or from another block's outputs. It can't from a key you pasted or from **Sign in with Google**: Runbooks deletes the credential files it writes for those when it quits. A block signed in that way says so and asks you to sign in again.
 
-A \<GoogleAuth\> credential that now signs in as another account is not used: the block asks you to sign in again, and later resumes start over. When signing in again fails for any other reason, such as a key file that was moved or no network, the block asks you to sign in, and the next resume tries again.
+A \<GoogleAuth\> credential that now signs in as another account is not used: the block asks you to sign in again, and later resumes start over. When signing in again fails for any other reason than the network, such as a key file that was moved, the block asks you to sign in, and the next resume tries again.
 
 See [The session's history](#the-sessions-history) for what is saved and when.
 
@@ -86,25 +101,25 @@ Which session opens depends on how you launch Runbooks:
 
 | Launch | What opens |
 |--------|------------|
-| `runbooks open SOURCE` | `SOURCE`, in its most recent session. A runbook you have not opened before gets a new one. |
-| `runbooks` with no arguments, in a terminal | The session last launched from the terminal's current directory. If there is none, the welcome screen. |
-| The dock, the Start menu, or a desktop shortcut | The most recent session. If there is none, the welcome screen. |
+| The app started with `SOURCE` on its command line (`runbooks open SOURCE`) | `SOURCE`, in its most recent session. A runbook you have not opened before gets a new one. |
+| **File > Open Runbook…** | The runbook you pick, in its most recent session, in place of the one the window shows. |
+| The app started with no source | The session last launched from the directory it started in. Started from no directory, as from the dock, a shortcut or your home directory, the session used most recently. The welcome screen when there is none. |
 
 A session you finished the runbook in is never what opens: its runbook opens in another session, as [Finishing a session](#finishing-a-session) describes.
 
-Runbooks records the directory you ran `runbooks open SOURCE` from, which is how `runbooks` alone finds the session later. Your home directory counts as no directory: `runbooks` run there opens the most recent session.
+A [remote runbook](/commands/open/#remote-sources) is cloned again, into a new temporary directory, every time it opens, so each open of it starts a new session. Runbooks deletes its clones when it quits, so after that `runbooks` with no arguments shows the welcome screen where it would have resumed a remote runbook's session.
 
-A [remote runbook](/commands/open/#remote-sources) is cloned again every time it opens, and resumes the session of the source you opened it with.
-
-If a resumed session's working directory or one of its cloned repositories has been deleted, the session starts in its own directory and drops the missing repository.
+If a resumed session's directory has been deleted, Runbooks makes it again, empty, when a block next runs. A cloned repository that has been deleted is dropped: its [\<GitClone\>](/authoring/blocks/gitclone/) starts over and says the repository is gone.
 
 ## Resetting a session
 
-Choose **File > Reset Session**, or **Reset Session** in the app's menu, to start the open runbook over. Its blocks go back to their initial state, and scripts run in an empty directory with the environment Runbooks was launched with.
+Choose **File > Reset Session**, or **Reset Session** in the app's menu, to start the open runbook over. Its blocks go back to their initial state, and scripts run in an empty directory.
 
-A reset replaces the session with a new one, so the name in the title bar changes. The runbook resumes the new session from then on.
+A reset replaces the session with a new one, so the name in the title bar changes. The runbook resumes the new session from then on. If a script is running, Runbooks asks before it starts over, since the reset stops the script.
 
 Nothing is deleted. The session that was replaced keeps its directory, files and history on disk. [Switch to it](#switching-sessions) to pick it up again, or [delete it](#deleting-sessions).
+
+If the session is already being reset or switched from, Runbooks does nothing and says the session is being opened or closed elsewhere. Try again in a moment.
 
 ## Finishing a session
 
@@ -118,42 +133,44 @@ Switching to a finished session doesn't make it the one the runbook opens in: it
 
 ## Switching sessions
 
-Choose **File > Switch Session…**, or **Switch Session…** in the app's menu, to see the saved sessions. They are grouped by runbook, the open runbook first, and each shows when it was last used and how many scripts it ran. A session you [finished the runbook in](#finishing-a-session) has a **Finished** label. Type in the filter box to narrow the list by session name or runbook.
+Choose **File > Switch Session…**, or **Switch Session…** in the app's menu, to see the saved sessions. They are grouped by runbook, the open runbook first, and each shows when it was last used. A session you [finished the runbook in](#finishing-a-session) has a **Finished** label. Type in the filter box to narrow the list by session name or runbook.
 
-Click a session to open its runbook in it. Its blocks, environment and working directory come back as [Resuming a session](#resuming-a-session) describes. A remote runbook is cloned again first. A session whose local runbook file has been deleted is listed but can't be opened.
+Click a session to open its runbook in it. Its blocks and directory come back as [Resuming a session](#resuming-a-session) describes. A session whose runbook file has been deleted is listed but can't be opened. So is a session of a remote runbook once Runbooks has quit, since it deletes its clones then. An open session, labelled **Open**, can't be switched to either: it is the one you have open, or one an agent opened.
 
-If a script is running, Runbooks asks before switching, since the switch stops every running script.
+If a script is running, Runbooks asks before switching, since the switch stops it.
 
-The session you switch to counts as launched again. Launching Runbooks from the dock resumes it next, and so does `runbooks` run in the directory it was last launched from, unless it is a finished session.
+If the session you click is being opened right now, as when an agent opens its runbook, or the open session is being reset or switched from, Runbooks does nothing and says that session is being opened or closed elsewhere. Try again in a moment.
 
 ## The session's history
 
-Runbooks adds an entry to the session's history each time you act on a block:
+Runbooks saves an entry in the session's history each time you act on a block:
 
-- You change a value in a form, submit the form, or generate its files. The entry has the form's values. Changes to one form that follow each other are one entry, so the history has the form as you left it and not every keystroke. The same goes for a \<DirPicker\> path and the fields of a \<GitPullRequest\> form.
-- A \<Command\> or \<Check\> script, the final check of a \<Finish\> block, or the check of a \<Prerequisites\> block, starts, and it ends. The entry for the end has the status, the exit code, the outputs, and the newest 500 lines of the log, up to 64 KiB of text, and the path of the full log. Outputs larger than 512 KiB in total are left out. The resumed block says so, and the blocks that read them wait until it runs again.
+- You change a value in a form, submit the form, or generate its files. The entry has the form's values, and the names of the fields you never edited. Changes to one form that follow each other are one entry, so the history has the form as you left it and not every keystroke. The same goes for a \<DirPicker\> path and the fields of a \<GitPullRequest\> form.
+- A \<Command\> or \<Check\> script, the final check of a \<Finish\> block, or the check of a \<Prerequisites\> block, starts, and it ends. The entry for the end has the status, the exit code, the outputs, the variables the script wrote to `$RUNBOOK_ENV`, the newest 500 lines of the log, up to 65,536 characters of text, the files the run wrote, changed or removed, as many as fit in 131,072 characters of JSON, and the [plan](/authoring/blocks/command/#showing-a-plan) it showed, cut to 262,144 characters of JSON from its last unit back. An entry over 1 MiB (1,048,576 characters of JSON) isn't saved, and the entry of its kind that it would have replaced is dropped: a block whose run that was resumes as new, and the blocks that read its outputs wait for it. Runbooks logs a warning.
 - You click **Finish** on a \<Finish\> block without a final check. The entry is a run that succeeded, with no log.
 - A \<Template\> or \<TemplateInline\> writes its files. The entry has a hash of what it wrote, not the files.
 - A \<GitClone\> block gets a repository, or you start it over.
 - A \<GitPullRequest\> block opens a pull or merge request, or you set it aside to open another.
 - An auth block signs in, or you sign it out.
-- The generated files left to [review](/intro/files_workspace/#reviewing-changed-files) change, because a file changed or you reviewed one, and then stay the same for a second. The entry lists them, with what each modified file was when you last reviewed it, up to 512 KiB in total. Past that, a file is kept as modified without what it was, so a resumed session highlights it but not its lines.
+- You [review](/intro/files_workspace/#reviewing-changed-files) generated files, or a file you reviewed is gone. The entry has what you last reviewed of each generated file: a hash of it and, up to 524,288 characters of JSON in total, what it was, so a resumed session highlights the lines a later change made. Past that, a modified file is highlighted without its lines. A file past the first 262,144 characters of JSON of paths and hashes is highlighted as added.
 
-The history keeps every entry in order. The app reads only the latest entry of each block, which is what a resumed session shows.
+Every limit on this page in characters counts as JavaScript counts a string's length, in UTF-16 code units, not bytes: an emoji counts as two.
 
-A block also resumes from its latest entry when the runbook is reloaded in [watch mode](/commands/watch/), or closed and opened again without quitting the app.
+A new entry replaces the block's last of its kind (its values, its run or its sign-in), so the history holds the latest of each, not every entry in order. A resumed session shows those.
+
+A block also resumes from its latest entry when the runbook is closed and opened again without quitting the app, and when it is reloaded in [watch mode](/commands/watch/), unless the reload [starts it over](/commands/watch/#what-a-reload-keeps).
 
 A resumed session's **Generated** panel lists the files its blocks wrote, and highlights the ones you had yet to review. Runbooks doesn't offer to delete them when the runbook opens: they are the session's own.
 
 ## Where sessions are stored
 
-Sessions live in the `v0/sessions` folder of the app's data directory:
+Sessions live in the `v1/sessions` folder of the app's data directory. Earlier versions kept theirs in `v0/sessions`, in the same directory. This version doesn't read them, and removes them the first time it starts, with the repositories their blocks cloned: push or copy out any work you want from a session's folder before you update. See [Saved sessions and settings](/authoring/migrating/#saved-sessions-and-settings).
 
 | OS | Path |
 |----|------|
-| macOS | `~/Library/Application Support/Runbooks/v0/sessions` |
-| Linux | `~/.config/Runbooks/v0/sessions` |
-| Windows | `%APPDATA%\Runbooks\v0\sessions` |
+| macOS | `~/Library/Application Support/runbooks/v1/sessions` |
+| Linux | `~/.config/runbooks/v1/sessions` |
+| Windows | `%APPDATA%\runbooks\v1\sessions` |
 
 <FileTree>
 - sessions/
@@ -161,39 +178,36 @@ Sessions live in the `v0/sessions` folder of the app's data directory:
     - sessions.db A SQLite database of the sessions and their histories
   - dirs/
     - 0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70/ One directory per session
-      - .runbooks/
-        - logs/
-          - deploy/ One directory per block
-            - 2026-10-02T14-03-11-482Z-k3x9qa.log The full log of each script run
       - generated/
       - my-cloned-repo/
+  - state/
+    - 0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70/ One directory per session, deleted for good with it
+      - google-bbdefa2950f4/ The files a sign-in block wrote, such as its credentials
 </FileTree>
 
-Every \<Command\> and \<Check\> run, and every final check of a \<Finish\> block, writes its full log to `.runbooks/logs` in the session's directory, in a directory named after the block's `id`. **Copy log file path** on a block copies the path of its last run's log, in a resumed session too. Runbooks keeps the logs as long as the session.
+Runbooks keeps no log of a run on disk: the [log files](/authoring/blocks/command/#log-files) a run writes to are deleted when it ends. What a script prints is kept only in the session's history, encrypted: the newest 500 lines of each block's last run, up to 65,536 characters of text. **Copy logs** on a block copies the log it shows. A file a script writes itself, in the session's directory or elsewhere, stays as the script left it.
 
-The database records each session's name, its runbook, its directory, its working directory, its cloned repositories, the directory it was last launched from, the host each of its git tokens belongs to, when you finished its runbook, its environment, and its history. A session's directory is named after its id, a UUID that never changes, not after its name. To get the directory of the open session, click the folder button next to its name in the title bar. For any other session, look its name up:
+The database records each session's name, its runbook, when it started and was last used, a hash of the runbook content you trusted, when you finished its runbook, the directory it was last launched from, and its history: what each block last saved of its values, its run and its sign-in, and the generated files you reviewed. A session's directory is `sessions/dirs/<id>`, named after its id, a UUID that never changes, not after its name. To get the directory of the open session, click the folder button next to its name in the title bar. For any other session, look its id up by its name, from the `v1` folder:
 
 ```bash
-sqlite3 sessions/db/sessions.db "SELECT dir FROM sessions WHERE name = 'elegant-elephant'"
+sqlite3 sessions/db/sessions.db "SELECT id FROM sessions WHERE name = 'elegant-elephant'"
 ```
 
 ## What is encrypted
 
-The environment can hold credentials: cloud keys an auth block exported, or a token a script set. So can the history: a password typed into a form, a script's sensitive output, a secret a script printed to its log, or the keys and token an auth block signed in with. Runbooks encrypts the environment and the content of every history entry with the operating system's credential store before writing them to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
+The history can hold secrets: a password typed into a form, a script's outputs, sensitive ones too, what it wrote to `$RUNBOOK_ENV`, the end of its log with anything it printed, the text of the generated files you reviewed, and the keys and token an auth block signed in with. Runbooks encrypts the content of every history entry with the operating system's credential store before writing it to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
 
-On Linux without a secret service, Runbooks saves neither. A resumed session there starts from the environment Runbooks was launched with and with its blocks as new, and keeps its directory and files.
+Where it can't encrypt, as on Linux without a secret service, or after you refuse the Keychain's prompt on macOS, Runbooks saves no history entry, and writes a warning to its log. A session resumed there has its blocks as new, and keeps its directory and files.
 
-The rest of the database is not encrypted, including which block each history entry belongs to and when it was added. Neither are the files in a session's directory. Those include the full log of every script run, with anything the script printed.
+The rest of the database is not encrypted: each session's name, its runbook, when it started, was last used and was finished, the directory it was last launched from and the hash of the content you trusted, and for each history entry, its block, what kind of entry it is, when it was saved, the hash of the runbook it was saved with, and the path and hash of each file its block names. Neither are the files in a session's directory: the files its blocks generated, the repositories they cloned, and any file a script wrote there, with whatever the script put in it.
 
-<Aside type="note">
-[\<GoogleAuth\>](/authoring/blocks/googleauth/) writes credentials to a temporary file that is deleted when Runbooks quits, and the history keeps no Google credential. A resumed session drops the variables that point to that file. The block signs in again where it can, as [Resuming a session](#resuming-a-session) describes.
-</Aside>
+Nor are the files sign-in blocks write in `sessions/state`, such as [\<GoogleAuth\>](/authoring/blocks/googleauth/)'s credentials file and [\<AzureAuth\>](/authoring/blocks/azureauth/)'s Azure CLI sign-in. Runbooks makes each block's directory there readable by you only, and refuses a credential file that others can read. On Windows the block restricts its files itself. Signing out deletes a block's files. Deleting a session deletes its `state` directory for good, not to the Trash, as it holds sign-ins.
 
 ## Deleting sessions
 
-Runbooks keeps every session until you delete it. Their cloned repositories add up, and so do their histories and their logs: every script run adds a history entry and a log file.
+Runbooks keeps a session for 90 days after you last used it, and keeps the 100 sessions you used most recently. Each time it starts, it deletes up to 50 sessions past either limit, the least recently used first, as if you had deleted them: each one's history is deleted, and its directory goes to the Trash. A session whose directory can't be moved to the Trash is kept, for the next start to try again. Until then, their directories, with the repositories they cloned, add up.
 
-To delete a session, open **Switch Session…**, click the trash icon next to it, and click the red trash icon to confirm. Its history is deleted. Its directory, with the files its blocks generated, the repositories they cloned and the logs of its script runs, goes to the Trash (the Recycle Bin on Windows), named after the session's id. Restore it from there if you deleted the session by mistake; the files come back, but the session doesn't. If the directory can't be moved to the Trash, Runbooks says why and keeps the session. The open session can't be deleted: switch to another one first.
+To delete a session, open **Switch Session…**, click the trash icon next to it, and click the red trash icon to confirm. Its history is deleted, and so, for good, are the files its sign-in blocks wrote. Its directory, with the files its blocks generated, the repositories they cloned and any file its scripts wrote there, goes to the Trash (the Recycle Bin on Windows), named after the session's id. Restore it from there if you deleted the session by mistake; the files come back, but the session doesn't. If the directory can't be moved to the Trash, Runbooks says why and keeps the session. An open session can't be deleted: switch to another one first.
 
 To remove every session, quit Runbooks and delete the `sessions` folder.
 

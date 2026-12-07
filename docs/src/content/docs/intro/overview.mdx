@@ -36,7 +36,7 @@ Learn more by reading about [Runbooks use cases](/intro/use_cases/).
 
 ## What does a runbook look like?
 
-`runbooks open /path/to/runbook` opens a window like this:
+Opening a runbook shows a window like this:
 
 ![Runbooks Example Screenshot 1](../../../assets/screenshots/intro/runbooks-example-1.webp)
 
@@ -72,17 +72,7 @@ A `runbook.mdx` file contains markdown and interactive [blocks](/authoring/block
 
 ## How do you open a runbook?
 
-Runbooks open in the Runbooks desktop app. From the app, choose **Open Runbook** or **Open from URL** on the welcome screen. From a terminal, pass `runbooks open` a local path:
-
-```bash
-runbooks open /path/to/runbook
-```
-
-Or pass it a remote URL, without cloning the repo first:
-
-```bash
-runbooks open https://github.com/org/repo/tree/main/runbooks/launch-rds
-```
+Runbooks open in the Runbooks desktop app. From the app, choose **File > Open Runbook…** and pick a runbook file or folder. From a terminal, start the app with the runbook's source: a local path, such as `/path/to/runbook`, or a remote URL, such as `https://github.com/org/repo/tree/main/runbooks/launch-rds`, without cloning the repo first. `runbooks open <source>` does that, with the [installed command](/intro/installation/#installing-the-runbooks-command); or see [Starting the app without the `runbooks` command](/commands/open/#starting-the-app-without-the-runbooks-command).
 
 Runbooks supports GitHub and GitLab browser URLs, as well as OpenTofu-style source addresses. See [`runbooks open`](/commands/open/) for all supported formats and for authentication with private repos.
 

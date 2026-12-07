@@ -1,0 +1,73 @@
+# GitClone, end to end
+
+`runbooks test` runs this runbook with a real git and no network (`blocks/git-clone/cli.test.ts`), and the window runs it in `e2e/git-clone.spec.ts`.
+
+`origin` makes a repository with one commit, `origin.git` in the working folder, and has git read `https://git.example.com/acme/infra.git` as that folder: a block that names `origin` in `envFrom` clones the folder when it clones the URL.
+
+<Command
+  id="origin"
+  command={`set -e
+git init -q origin-src
+mkdir -p origin-src/modules/vpc origin-src/modules/dns
+echo root > origin-src/main.tf
+echo vpc > origin-src/modules/vpc/main.tf
+echo dns > origin-src/modules/dns/main.tf
+git -C origin-src add .
+git -C origin-src -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -qm "First commit"
+git clone -q --bare origin-src origin.git
+echo "GIT_CONFIG_COUNT=1" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_KEY_0=url.file://$PWD/origin.git.insteadOf" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_VALUE_0=https://git.example.com/acme/infra.git" >> "$RUNBOOK_ENV"`}
+/>
+
+`clone` clones it into `infra`, a folder named for the repository.
+
+<GitClone
+  id="clone"
+  title="Clone the infrastructure repository"
+  prefilledUrl="https://git.example.com/acme/infra.git"
+  envFrom={["origin"]}
+/>
+
+`after` names the clone in `repository`, so it starts there, with `$REPO_FILES`.
+
+<Command
+  id="after"
+  repository="clone"
+  command={`test "$(pwd -P)" = "$(cd "$REPO_FILES" && pwd -P)" && test -f main.tf && test -f modules/vpc/main.tf`}
+/>
+
+`vpc` clones only `modules/vpc`, into `infra-vpc`: a sparse checkout in cone mode, which keeps the files at the top as well, and leaves `modules/dns` out.
+
+<GitClone
+  id="vpc"
+  title="Clone the VPC module"
+  prefilledUrl="https://git.example.com/acme/infra.git"
+  prefilledRepoPath="modules/vpc"
+  prefilledLocalPath="infra-vpc"
+  envFrom={["origin"]}
+/>
+
+<Command
+  id="sparse"
+  repository="vpc"
+  command={`test -f modules/vpc/main.tf && test ! -e modules/dns`}
+/>
+
+`checkout` uses the clone `clone` made, as a local checkout: no clone, and the owner and name from its origin.
+
+<GitClone
+  id="checkout"
+  title="Use the infrastructure checkout"
+  prefilledRepoDir="infra"
+  dependsOn={["clone"]}
+/>
+
+`missing` clones a repository nobody made, so it fails, and leaves no folder behind.
+
+<GitClone
+  id="missing"
+  title="Clone a repository that isn't there"
+  prefilledUrl="https://git.example.com/acme/missing.git"
+  envFrom={["origin"]}
+/>

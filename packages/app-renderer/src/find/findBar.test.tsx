@@ -1,0 +1,533 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { useState } from "react"
+import { installDom } from "../testDom.ts"
+
+// The find bar over a jsdom page, driven as the window drives it: Find…,
+// Find Next and Find Previous through `find`, the palette's through
+// `findInPage`, and the shortcuts as key presses on the window. jsdom has
+// no Custom Highlight API, so each test installs a stand-in registry, and
+// no layout, so a match scrolls into view by its element (scrollIntoView).
+const uninstall = installDom()
+afterAll(uninstall)
+const { FIND_BAR_WAITS, FindBar } = await import("./findBar.tsx")
+const { bindFindShortcuts, find, findInPage, onFindCommand, takeFindCommands } =
+  await import("./commands.ts")
+const { FIND_ACTIVE_HIGHLIGHT, FIND_MATCH_HIGHLIGHT } = await import("./matches.ts")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
+afterEach(async () => {
+  // jsdom fires the select event of the input's select() as a task: it
+  // runs here, while there is a window, not after the file's last test.
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve)
+  })
+  cleanup()
+})
+
+class FakeHighlight extends Set<Range> {
+  priority = 0
+}
+let registry: Map<string, FakeHighlight>
+const scrolled: Element[] = []
+const ownScrollIntoView = Element.prototype.scrollIntoView
+
+beforeEach(() => {
+  registry = new Map()
+  Reflect.set(CSS, "highlights", registry)
+  Reflect.set(globalThis, "Highlight", FakeHighlight)
+  scrolled.length = 0
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this)
+  }
+})
+
+afterEach(() => {
+  Reflect.deleteProperty(CSS, "highlights")
+  Reflect.deleteProperty(globalThis, "Highlight")
+  Element.prototype.scrollIntoView = ownScrollIntoView
+})
+
+/** Asks as the menu does, and lets React draw what it changed. */
+const ask = (action: "open" | "next" | "previous") =>
+  act(async () => {
+    find(action)
+  })
+
+function renderPage() {
+  return render(
+    <>
+      <button type="button">Run</button>
+      <p>alpha one</p>
+      <p>alpha two</p>
+      <FindBar />
+    </>,
+  )
+}
+
+const input = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in page" })
+// Not a role query: those leave out what a modal hides, and the bar sitting
+// unusable behind a modal is the failure tested.
+const barDrawn = () => document.querySelector('[role="search"]') !== null
+const status = () => within(screen.getByRole("search")).getByRole("status").textContent
+const activeText = () => [...(registry.get(FIND_ACTIVE_HIGHLIGHT) ?? [])].map((r) => r.toString())
+const type = (text: string) => fireEvent.change(input(), { target: { value: text } })
+
+describe("the find bar", () => {
+  it("is not drawn until Find… opens it, with focus in its input", async () => {
+    renderPage()
+    expect(barDrawn()).toBe(false)
+    await ask("open")
+    expect(barDrawn()).toBe(true)
+    expect(document.activeElement).toBe(input())
+  })
+
+  it("counts the matches in the page, not in the bar itself, and paints them", async () => {
+    renderPage()
+    await ask("open")
+    type("alpha")
+    expect(status()).toBe("1 of 2")
+    expect(registry.get(FIND_MATCH_HIGHLIGHT)?.size).toBe(2)
+    expect(activeText()).toEqual(["alpha"])
+
+    // "of" is only in the bar's own "1 of 2".
+    type("of")
+    expect(status()).toBe("No results")
+    expect(registry.get(FIND_MATCH_HIGHLIGHT)?.size).toBe(0)
+
+    type(" ")
+    expect(status()).toBe("")
+  })
+
+  it("steps with Enter and Shift+Enter, round from the last to the first, with focus kept in the input", async () => {
+    renderPage()
+    await ask("open")
+    type("alpha")
+
+    fireEvent.keyDown(input(), { key: "Enter" })
+    expect(status()).toBe("2 of 2")
+    expect(scrolled.at(-1)).toBe(screen.getByText("alpha two"))
+    expect(document.activeElement).toBe(input())
+
+    fireEvent.keyDown(input(), { key: "Enter" })
+    expect(status()).toBe("1 of 2")
+    expect(scrolled.at(-1)).toBe(screen.getByText("alpha one"))
+
+    fireEvent.keyDown(input(), { key: "Enter", shiftKey: true })
+    expect(status()).toBe("2 of 2")
+    expect(document.activeElement).toBe(input())
+  })
+
+  it("steps with Find Next and Find Previous and with its buttons, which leave focus in the input", async () => {
+    renderPage()
+    await ask("open")
+    type("alpha")
+
+    await ask("next")
+    expect(status()).toBe("2 of 2")
+    await ask("next")
+    expect(status()).toBe("1 of 2")
+    await ask("previous")
+    expect(status()).toBe("2 of 2")
+
+    for (const name of ["Previous match", "Next match", "Close find bar"]) {
+      // fireEvent gives false when a listener prevented the press's default, its focus move.
+      expect(fireEvent.mouseDown(screen.getByRole("button", { name }))).toBe(false)
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Previous match" }))
+    expect(status()).toBe("1 of 2")
+    fireEvent.click(screen.getByRole("button", { name: "Next match" }))
+    expect(status()).toBe("2 of 2")
+    expect(activeText()).toEqual(["alpha"])
+  })
+
+  it("has its step buttons off while nothing matches", async () => {
+    renderPage()
+    await ask("open")
+    type("zzz")
+    expect(status()).toBe("No results")
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Next match" }).disabled).toBe(
+      true,
+    )
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Previous match" }).disabled).toBe(
+      true,
+    )
+  })
+
+  it("counts again as the page changes, on the current match, without scrolling", async () => {
+    renderPage()
+    await ask("open")
+    type("alpha")
+    fireEvent.keyDown(input(), { key: "Enter" })
+    expect(status()).toBe("2 of 2")
+    const scrolls = scrolled.length
+
+    const p = document.createElement("p")
+    p.textContent = "alpha three"
+    document.body.prepend(p)
+    try {
+      await waitFor(() => expect(status()).toBe("3 of 3"))
+      // Still "alpha two", now the third.
+      expect([...registry.get(FIND_ACTIVE_HIGHLIGHT)!]).toEqual([
+        [...registry.get(FIND_MATCH_HIGHLIGHT)!][2]!,
+      ])
+      expect(scrolled.length).toBe(scrolls)
+    } finally {
+      p.remove()
+    }
+  })
+
+  it("closes on Escape, taking the highlights away and giving focus back", async () => {
+    renderPage()
+    const run = screen.getByRole("button", { name: "Run" })
+    run.focus()
+    await ask("open")
+    type("alpha")
+
+    fireEvent.keyDown(input(), { key: "Escape" })
+
+    expect(barDrawn()).toBe(false)
+    expect(registry.size).toBe(0)
+    expect(document.activeElement).toBe(run)
+  })
+
+  it("closes with its close button", async () => {
+    renderPage()
+    await ask("open")
+    type("alpha")
+    fireEvent.click(screen.getByRole("button", { name: "Close find bar" }))
+    expect(barDrawn()).toBe(false)
+    expect(registry.size).toBe(0)
+  })
+
+  it("opens again on the last query, selected, and searches it again", async () => {
+    renderPage()
+    await ask("open")
+    type("alpha")
+    fireEvent.keyDown(input(), { key: "Escape" })
+
+    await ask("open")
+
+    expect(input().value).toBe("alpha")
+    expect(document.activeElement).toBe(input())
+    expect([input().selectionStart, input().selectionEnd]).toEqual([0, 5])
+    expect(status()).toBe("1 of 2")
+    expect(registry.get(FIND_MATCH_HIGHLIGHT)?.size).toBe(2)
+  })
+
+  it("opens on Find Next while closed, and takes focus again on Find… while open", async () => {
+    renderPage()
+    await ask("next")
+    expect(document.activeElement).toBe(input())
+    screen.getByRole("button", { name: "Run" }).focus()
+    await ask("open")
+    expect(document.activeElement).toBe(input())
+  })
+
+  it("opens on the palette's text and searches it, which replaces the query while open, and keeps it without one", async () => {
+    renderPage()
+    await act(async () => {
+      findInPage("alpha")
+    })
+    expect(input().value).toBe("alpha")
+    expect(document.activeElement).toBe(input())
+    expect(status()).toBe("1 of 2")
+
+    await act(async () => {
+      findInPage("two")
+    })
+    expect(input().value).toBe("two")
+    expect(status()).toBe("1 of 1")
+
+    await act(async () => {
+      findInPage()
+    })
+    expect(input().value).toBe("two")
+  })
+
+  it("counts matches without the Highlight API", async () => {
+    Reflect.deleteProperty(CSS, "highlights")
+    renderPage()
+    await ask("open")
+    type("alpha")
+    expect(status()).toBe("1 of 2")
+    fireEvent.keyDown(input(), { key: "Enter" })
+    expect(status()).toBe("2 of 2")
+    fireEvent.keyDown(input(), { key: "Escape" })
+    expect(barDrawn()).toBe(false)
+  })
+})
+
+describe("the find bar and what is over the page", () => {
+  /**
+   * What a modal dialog does as it opens, as Radix's does: it hides the
+   * rest of the page (`aria-hidden` on its root) and takes focus inside.
+   */
+  function Page({ waits = false }: { readonly waits?: boolean }) {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <div aria-hidden={open ? "true" : undefined}>
+          <button type="button" onClick={() => setOpen(true)}>
+            Maximize
+          </button>
+          <p>alpha one</p>
+          <FindBar />
+        </div>
+        {open ? (
+          <div role="dialog" {...(waits ? FIND_BAR_WAITS : {})}>
+            <p>alpha in the dialog</p>
+            <button
+              type="button"
+              ref={(element) => {
+                element?.focus()
+              }}
+            >
+              Close
+            </button>
+          </div>
+        ) : null}
+      </>
+    )
+  }
+
+  it("closes when a modal dialog opens over it", async () => {
+    render(<Page />)
+    await ask("open")
+    type("alpha")
+    expect(status()).toBe("1 of 1")
+
+    fireEvent.click(screen.getByRole("button", { name: "Maximize" }))
+
+    await waitFor(() => expect(barDrawn()).toBe(false))
+    expect(registry.size).toBe(0)
+  })
+
+  it("waits out a modal dialog marked FIND_BAR_WAITS, such as the command palette", async () => {
+    render(<Page waits />)
+    await ask("open")
+    type("alpha")
+
+    fireEvent.click(screen.getByRole("button", { name: "Maximize" }))
+    await act(async () => {})
+
+    expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull()
+    expect(barDrawn()).toBe(true)
+    expect(activeText()).toEqual(["alpha"])
+  })
+
+  it("closes itself as it opens when a modal dialog keeps focus", async () => {
+    renderPage()
+    // What a modal's focus trap does: pull focus back inside itself.
+    const trap = screen.getByRole("button", { name: "Run" })
+    trap.focus()
+    const keep = (event: FocusEvent) => {
+      if (event.target !== trap) trap.focus()
+    }
+    document.addEventListener("focusin", keep)
+    try {
+      await ask("open")
+      expect(barDrawn()).toBe(false)
+      expect(document.activeElement).toBe(trap)
+    } finally {
+      document.removeEventListener("focusin", keep)
+    }
+  })
+
+  it("stays open for a menu, which hides the page but is not a dialog, and a popover, a dialog that hides nothing", async () => {
+    function Over({ menu, popover }: { readonly menu: boolean; readonly popover: boolean }) {
+      return (
+        <>
+          <div aria-hidden={menu ? "true" : undefined}>
+            <p>alpha one</p>
+            <FindBar />
+          </div>
+          {menu ? (
+            <div role="menu">
+              <button type="button" role="menuitem" ref={(element) => element?.focus()}>
+                Raw
+              </button>
+            </div>
+          ) : null}
+          {popover ? (
+            <div role="dialog">
+              <button type="button" ref={(element) => element?.focus()}>
+                us-east-1
+              </button>
+            </div>
+          ) : null}
+        </>
+      )
+    }
+    const { rerender } = render(<Over menu={false} popover={false} />)
+    await ask("open")
+    type("alpha")
+
+    rerender(<Over menu popover={false} />)
+    await act(async () => {})
+    expect(barDrawn()).toBe(true)
+    rerender(<Over menu={false} popover />)
+    await act(async () => {})
+    expect(barDrawn()).toBe(true)
+    expect(status()).toBe("1 of 1")
+  })
+})
+
+describe("a part of the page with a search of its own", () => {
+  /** A log view stand-in: it takes the commands while focus is in it, and counts them. */
+  function withLogs(): { readonly taken: string[]; readonly stop: () => void } {
+    const taken: string[] = []
+    const stop = takeFindCommands((action, focused) => {
+      if (focused.closest('[aria-label="Log output"]') === null) return false
+      taken.push(action)
+      return true
+    })
+    return { taken, stop }
+  }
+
+  function renderWithLogs() {
+    return render(
+      <>
+        <p>alpha one</p>
+        <section aria-label="Log output" tabIndex={-1}>
+          alpha in the logs
+        </section>
+        <FindBar />
+      </>,
+    )
+  }
+
+  it("takes Find…, Find Next and Find Previous while focus is in it, and the find bar does nothing", async () => {
+    const logs = withLogs()
+    try {
+      renderWithLogs()
+      screen.getByRole("region", { name: "Log output" }).focus()
+      await ask("open")
+      await ask("next")
+      await ask("previous")
+      expect(logs.taken).toEqual(["open", "next", "previous"])
+      expect(barDrawn()).toBe(false)
+    } finally {
+      logs.stop()
+    }
+  })
+
+  it("leaves them to the find bar while focus is elsewhere, and once it stops taking them", async () => {
+    const logs = withLogs()
+    renderWithLogs()
+    await ask("open")
+    expect(barDrawn()).toBe(true)
+    expect(logs.taken).toEqual([])
+
+    fireEvent.keyDown(input(), { key: "Escape" })
+    logs.stop()
+    screen.getByRole("region", { name: "Log output" }).focus()
+    await ask("open")
+    expect(barDrawn()).toBe(true)
+    expect(logs.taken).toEqual([])
+  })
+
+  it("never gets the palette's find in page, which opens the find bar wherever focus is", async () => {
+    const logs = withLogs()
+    try {
+      renderWithLogs()
+      screen.getByRole("region", { name: "Log output" }).focus()
+      await act(async () => {
+        findInPage("alpha")
+      })
+      expect(logs.taken).toEqual([])
+      expect(status()).toBe("1 of 2")
+    } finally {
+      logs.stop()
+    }
+  })
+})
+
+describe("the find shortcuts", () => {
+  // jsdom's user agent names no Mac, so the window binds Ctrl's shortcuts.
+  const press = (key: string, modifiers: KeyboardEventInit = {}): KeyboardEvent => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...modifiers,
+    })
+    const target = document.activeElement ?? document.body
+    act(() => {
+      target.dispatchEvent(event)
+    })
+    return event
+  }
+
+  it("Ctrl+F opens the bar, Ctrl+G and Shift+Ctrl+G step, and each press is taken", () => {
+    renderPage()
+    expect(press("f", { ctrlKey: true }).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(input())
+    type("alpha")
+    expect(press("g", { ctrlKey: true }).defaultPrevented).toBe(true)
+    expect(status()).toBe("2 of 2")
+    expect(press("G", { ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(true)
+    expect(status()).toBe("1 of 2")
+  })
+
+  it("leaves other keys, Cmd's on this platform, and a key the page already took", () => {
+    renderPage()
+    for (const [key, modifiers] of [
+      ["f", {}],
+      ["f", { metaKey: true }],
+      ["f", { ctrlKey: true, altKey: true }],
+      ["f", { ctrlKey: true, shiftKey: true }],
+      ["h", { ctrlKey: true }],
+    ] as const) {
+      expect(press(key, modifiers).defaultPrevented).toBe(false)
+    }
+    expect(barDrawn()).toBe(false)
+
+    const taken = (event: KeyboardEvent) => event.preventDefault()
+    document.addEventListener("keydown", taken)
+    try {
+      press("f", { ctrlKey: true })
+      expect(barDrawn()).toBe(false)
+    } finally {
+      document.removeEventListener("keydown", taken)
+    }
+  })
+
+  it("on a layout whose letters aren't Latin, takes F and G by the key's place", () => {
+    renderPage()
+    // A Cyrillic layout: KeyF types "а", KeyG types "п".
+    expect(press("а", { ctrlKey: true, code: "KeyF" }).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(input())
+    type("alpha")
+    expect(press("п", { ctrlKey: true, code: "KeyG" }).defaultPrevented).toBe(true)
+    expect(status()).toBe("2 of 2")
+    expect(press("П", { ctrlKey: true, shiftKey: true, code: "KeyG" }).defaultPrevented).toBe(true)
+    expect(status()).toBe("1 of 2")
+    // Another Cyrillic letter is no shortcut.
+    expect(press("в", { ctrlKey: true, code: "KeyD" }).defaultPrevented).toBe(false)
+  })
+
+  it("on a Latin layout, goes by the letter typed, not the key's place", () => {
+    renderPage()
+    // Dvorak: KeyF types "u", and "f" is on KeyY.
+    expect(press("u", { ctrlKey: true, code: "KeyF" }).defaultPrevented).toBe(false)
+    expect(barDrawn()).toBe(false)
+    expect(press("f", { ctrlKey: true, code: "KeyY" }).defaultPrevented).toBe(true)
+    expect(barDrawn()).toBe(true)
+  })
+
+  it("on macOS, binds Cmd's, and leaves Ctrl+F to the text field", () => {
+    const asked: unknown[] = []
+    const stopListening = onFindCommand((command) => asked.push(command))
+    const unbind = bindFindShortcuts(true)
+    try {
+      press("f", { metaKey: true })
+      press("g", { metaKey: true })
+      press("G", { metaKey: true, shiftKey: true })
+      expect(press("f", { ctrlKey: true }).defaultPrevented).toBe(false)
+      expect(asked).toEqual([{ action: "open" }, { action: "next" }, { action: "previous" }])
+    } finally {
+      unbind()
+      stopListening()
+    }
+  })
+})

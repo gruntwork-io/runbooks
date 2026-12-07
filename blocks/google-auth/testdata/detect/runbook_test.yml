@@ -1,0 +1,30 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+# `google` isn't stepped: a step ends at WaitForBlock, which returns while a
+# login being confirmed is still being taken, before the fake has written its
+# key's file. The blocks stepped pin their project, so they need no confirmation.
+tests:
+  - name: found
+    env:
+      PROD_GOOGLE_CREDENTIALS: fake-google-key-0001
+    steps:
+      - block: prod
+        expect: success
+      - block: admin
+        expect: success
+      - block: mint_key
+        expect: success
+      - block: minted
+        expect: success
+      - block: deploy
+        expect: success
+      - block: project
+        expect: success
+  - name: nothing in the environment
+    steps:
+      - block: prod
+        expect: skip
+      - block: deploy
+        expect: blocked

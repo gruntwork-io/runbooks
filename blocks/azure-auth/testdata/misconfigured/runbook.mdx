@@ -1,0 +1,62 @@
+# AzureAuth, misconfigured
+
+Each of these is a configuration error, which shows in the block's place.
+
+<AzureAuth title="Sign in to Azure" id="bad_tab" defaultTab="browser" />
+
+<AzureAuth id="untitled" />
+
+<AzureAuth id="blank" title="  " />
+
+<AzureAuth id="two_blocks" title="Two block sources" detectCredentials={[{ block: "create_sp" }, { block: "other_sp" }]} />
+
+`no_methods` lists no sign-in method, `unknown_method` names one AzureAuth doesn't have, `tab_left_out` opens on a tab its `methods` leaves out, and `cli_left_out` looks in your own `az login` though it doesn't offer Azure CLI.
+
+<AzureAuth id="no_methods" title="No method" methods={[]} />
+
+<AzureAuth id="unknown_method" title="An unknown method" methods={["device_code", "browser"]} />
+
+<AzureAuth id="tab_left_out" title="A tab left out" methods={["service_principal"]} defaultTab="cli" />
+
+<AzureAuth id="cli_left_out" title="The az login left out" methods={["device_code"]} detectCredentials={["env", "cli"]} />
+
+<AzureAuth id="no_detection" title="Detection on" detectCredentials={true} />
+
+<AzureAuth id="bad_prefix" title="A lower-case prefix" detectCredentials={[{ env: { prefix: "ci_" } }]} />
+
+<AzureAuth id="adc" title="Google's source" detectCredentials={["adc"]} />
+
+<AzureAuth id="roles_as_text" title="Roles as text" requiredRoles="Owner" />
+
+<AzureAuth id="role_unnamed" title="A role with no name" requiredRoles={[{ scope: "/" }]} />
+
+`bad_cloud` names a cloud by a short name the plugin doesn't take: Azure Government is `usgovernment`.
+
+<AzureAuth id="bad_cloud" title="Sign in to Azure Government" cloud="gov" />
+
+`misspelled` names `create_ss`, and the block is `create_sp`.
+
+<AzureAuth id="misspelled" title="A misspelled source" detectCredentials={[{ block: "create_ss" }]} />
+
+`off` turns detection off, so it waits for the person to sign in.
+
+<AzureAuth id="off" title="Sign in to Azure" detectCredentials={false} defaultTab="device_code" />
+
+`from_form` names a form, and `from_sign_in` another sign-in block: neither runs, so neither has outputs that hold a login.
+
+<Inputs id="config">
+```yaml
+variables:
+  - name: TenantId
+    type: string
+    default: contoso.onmicrosoft.com
+```
+</Inputs>
+
+<AzureAuth id="from_form" title="From a form" detectCredentials={[{ block: "config" }]} />
+
+<AzureAuth id="from_sign_in" title="From a sign-in block" detectCredentials={[{ block: "off" }]} />
+
+<Command id="create_sp" command="true" />
+
+<Command id="other_sp" command="true" />

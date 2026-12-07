@@ -1,0 +1,224 @@
+---
+title: <Admonition>
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+The `<Admonition>` block renders a callout box for a note, info, warning, or danger message. It only shows text: it runs nothing, it isn't a step of the runbook's progress, and Runbooks saves nothing of it.
+
+## Basic usage
+
+```mdx
+<Admonition
+    type="info"
+    title="Important Note"
+    description="Make sure you have AWS credentials configured before proceeding."
+/>
+```
+
+## Props
+
+`allowPermanentHide` and `storageKey` go together, with `confirmationText`: either one without the other, or `allowPermanentHide` without `confirmationText`, is a configuration error. A configuration error, such as a missing `type`, shows in the admonition's place.
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `type` | `"note" \| "info" \| "warning" \| "danger"` | Yes |  | Yes | The kind of callout, each drawn in its own colors, with its own icon. |
+| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | No |  | Yes | The callout's heading, in inline markdown. Without one, or with an empty one, it is the type's name: "Note", "Info", "Warning" or "Danger". It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `description` | `string` | No |  | Yes | The message, in inline markdown, shown in place of the markdown written inside the block. It can read inputs and outputs, as `title` can. |
+| `closable` | `boolean` | No | `false` | Yes | Whether the callout has a close button, which fades it out over a second. It stays hidden until the runbook is shown again. |
+| `confirmationText` | `string` | No |  | Yes | The label of a button that hides the callout once pressed, as plain text: markdown in it isn't formatted. It stays hidden until the runbook is shown again. |
+| `allowPermanentHide` | `boolean` | No | `false` | Yes | Whether a "Don't show me this again" box shows under the `confirmationText` button. Ticked when the button is pressed, it hides the callout for good in this runbook, under `storageKey`. It needs both. |
+| `storageKey` | `string` | No |  | Yes | The name the hide is kept under, up to 64 characters: within a runbook, callouts with the same key hide together. It needs `allowPermanentHide`. |
+| `inputsId` | `string \| string[]` | No |  | Yes | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+An admonition needs an `id` only for a [runbook test](/authoring/testing/) to name it. More on [values in the text](#values-in-the-text) (`inputsId`), [markdown content](#markdown-content) (`description`), the [confirmation button](#confirmation-button) (`confirmationText`) and [don't show again](#dont-show-again) (`allowPermanentHide`, `storageKey`).
+
+The `title` and `description` are inline markdown, such as `**bold**`, `` `code` `` or a `[link](https://example.com)`:
+
+```mdx
+<Admonition
+    type="info"
+    title="Install `tofu` first"
+    description="See the [install guide](https://opentofu.org/docs/intro/install/). It takes **a minute**."
+/>
+```
+
+Their paragraphs run together, so for lists, code blocks or more than one paragraph, write the message as markdown inside the block instead. HTML in them shows as text, as it does elsewhere in a runbook.
+
+## Values in the text
+
+The `title`, `description` and `confirmationText` can show a form's values and other blocks' outputs. `{{ .inputs.name }}` is a field of an Inputs block that `inputsId` names, and `{{ .outputs.<id>.<key> }}` is an output of the block with that id:
+
+`````mdx
+<Inputs id="deploy">
+```yaml
+variables:
+  - name: Environment
+    type: enum
+    options: [dev, prod]
+```
+</Inputs>
+
+<Admonition
+    type="warning"
+    inputsId="deploy"
+    title="You are about to deploy to {{ .inputs.Environment }}"
+    description='{{ if eq .inputs.Environment "prod" }}Customers see this change at once.{{ else }}Only the team sees this change.{{ end }}'
+/>
+`````
+
+Until the form is first submitted, the admonition shows the values it started with, as other blocks get them, and then each change as the user makes it. A list of ids reads each form in turn, a later one's field over an earlier one's. A value that isn't there yet, such as an output of a block that hasn't run, shows as written, and an empty one as empty. The admonition waits for nothing: it shows its text at once and fills it in as the values come. An `{{ if }}` chooses its text, as in [Choosing a prop's text](/authoring/inputs-and-outputs/#choosing-a-props-text).
+
+A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>` in its place, and `eq` or `ne` in an `{{ if }}` compares `<redacted>`, not the value. A bare `{{ if }}` on it decides as in a `<Template>`, so the text shown tells whether it is `false`, `0` or empty. Earlier versions showed a sensitive field's value.
+
+A value shows as text in the `title`'s and `description`'s markdown: markdown or HTML in a field or an output isn't formatted, so a value can't add a link, an image or emphasis. The markdown the runbook's author wrote around it is formatted, and an `{{ if }}` can choose it. Earlier versions formatted the markdown in a value too.
+
+The other props are filled in too. One that its value would make invalid, such as a `confirmationText` that fills in empty, leaves the admonition's text as written.
+
+## Types
+
+### Note (gray)
+
+```mdx
+<Admonition
+    type="note"
+    title="Note"
+    description="This is a general note for additional context."
+/>
+```
+
+### Info (blue)
+
+```mdx
+<Admonition
+    type="info"
+    title="Helpful Tip"
+    description="You can use environment variables instead of hardcoding values."
+/>
+```
+
+### Warning (yellow)
+
+```mdx
+<Admonition
+    type="warning"
+    title="Caution"
+    description="This operation cannot be undone. Make sure you have backups."
+/>
+```
+
+### Danger (red)
+
+```mdx
+<Admonition
+    type="danger"
+    title="Danger"
+    description="This will delete all data in your production database!"
+/>
+```
+
+A warning's or a danger's confirmation button is red.
+
+## Markdown content
+
+Write markdown inside the block, such as lists, code blocks, and links. It shows when the admonition has no `description`:
+
+````mdx
+<Admonition type="info" title="Prerequisites">
+Before proceeding, you need:
+
+- AWS CLI installed
+- OpenTofu v1.6+
+- Valid AWS credentials configured
+
+Check your credentials with:
+
+```bash
+aws sts get-caller-identity
+```
+</Admonition>
+````
+
+Put the content on lines of its own, between the opening and closing tags. Content that starts on the same line as the opening tag must end on that line too, and is read as inline markdown:
+
+```mdx
+<Admonition type="warning">**Do not** run this in production without testing first.</Admonition>
+```
+
+## Closable admonitions
+
+```mdx
+<Admonition
+    type="info"
+    title="Did you know?"
+    description="You can skip optional checks using the Skip checkbox."
+    closable={true}
+/>
+```
+
+## Confirmation button
+
+Ask readers to acknowledge the message before it goes away:
+
+```mdx
+<Admonition
+    type="danger"
+    title="Destructive Operation"
+    description="This will permanently delete all resources."
+    confirmationText="I understand this cannot be undone"
+/>
+```
+
+Confirming disables the button, and a quarter of a second later the admonition fades out over a second, as a closed one does at once. A closed or confirmed admonition stays hidden until the runbook is shown again: when it's reloaded, or opened again.
+
+## Don't show again
+
+Let readers hide the admonition for good:
+
+```mdx
+<Admonition
+    type="info"
+    title="Welcome!"
+    description="This is your first time running this runbook."
+    confirmationText="I've read the introduction"
+    allowPermanentHide={true}
+    storageKey="welcome-message"
+/>
+```
+
+When the reader ticks "Don't show me this again" and confirms, the admonition stays hidden every time they open this runbook again, on this computer. Runbooks keeps the hide in its settings, under the runbook's file and the `storageKey`:
+
+- **One runbook only.** An admonition in another runbook with the same `storageKey` still shows. Within a runbook, admonitions that share a `storageKey` are hidden together.
+- **The runbook's file.** A runbook moved or copied to another folder shows its admonitions again. So does a runbook opened from a URL, since Runbooks downloads it to a new folder each time.
+- **Up to 16 runbooks, with up to 16 hidden admonitions each.** Past that, the runbook hidden in longest ago, or a runbook's oldest hide, is forgotten, and its admonitions show again. So are the runbooks hidden in longest ago when the settings would pass the 64 KiB the file may hold, which very long paths can do. The hide just made is never the one forgotten.
+- **Windows hiding at once.** Two windows that hide an admonition at the same moment each keep theirs.
+- **Agents.** An agent that reads Runbooks' settings sees no runbook in `hiddenInRunbooks`: the paths name the runbooks you opened and where you keep them.
+
+When Runbooks cannot keep a hide, the admonition stays on screen and says so: "Runbooks could not keep this note hidden, so it shows again next time", with the reason, such as a settings file that a newer version of Runbooks wrote.
+
+To show the hidden admonitions again, quit Runbooks and remove `hiddenInRunbooks` from `settings.json` in its user data folder.
+
+<Aside>
+Earlier versions kept the hide in the window's storage, under the `storageKey` alone, so it hid admonitions with that key in every runbook. Those hides aren't carried over.
+</Aside>
+
+## Testing
+
+A [runbook test](/authoring/testing/) step can name an admonition by its `id`. It expects `success` when the admonition is configured, or `config_error`, with `error_contains`, when it isn't:
+
+```yaml
+steps:
+  - block: welcome
+    expect: success
+```
+
+:::tip[See it in action]
+The [admonition feature demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/admonition) shows each type, an admonition written in markdown, and both ways to dismiss one.
+:::

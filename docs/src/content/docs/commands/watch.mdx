@@ -7,28 +7,28 @@ import { Aside } from '@astrojs/starlight/components';
 Watch mode reloads the runbook in the app each time you save `runbook.mdx`. It is meant for runbook authors.
 
 <Aside type="caution">
-Each reload rebuilds the [executable registry](/security/execution-model/#executable-registry) from the files on disk, so after a reload the app executes the current version of your commands and scripts. Pass `--disable-live-file-reload` to keep executing the versions that were present when the runbook was opened in this app session (opening another runbook and coming back rebuilds the registry).
+Each reload reads the runbook and every file its blocks name from disk, and the session [stays trusted](/security/execution-model/#trust), so after a reload the app runs the current version of your commands, scripts and templates. Pass `--disable-live-file-reload` to keep running the files as Runbooks first read them: each reload then reads `runbook.mdx` only.
 
-Only changes to `runbook.mdx` itself trigger a reload. After you change a script that a `<Command>`, `<Check>` or `<Finish>` block runs from a file, the block shows a "Script changed" notice with the diff and keeps executing the version it loaded. Click **Reload script** in the notice to execute the new version, or save `runbook.mdx`, even unchanged: the reload rebuilds the registry and those blocks re-read their scripts, so each block shows the script it will execute. With `--disable-live-file-reload`, an unchanged save keeps the registry, so reload each changed script from its block. After you change a template or another file the runbook uses, change something in `runbook.mdx`, or close and reopen the runbook, to load it.
+Only a save of `runbook.mdx` itself reloads. After you change a file a block names, such as a script or a template, the block shows a "Script changed" notice with the diff and keeps running the version Runbooks holds. Click **Reload script** in the notice to run the new version, or save `runbook.mdx`, even unchanged, to read every file again. With `--disable-live-file-reload`, a save of `runbook.mdx` reads no other file, so reload each changed file from its block.
 </Aside>
 
 ## Activating watch mode
 
-Pass `--watch` when you launch the app from the command line:
+Pass `--watch` and the runbook's source when you start the Runbooks app from the command line. `runbooks open --watch <source>` does that, with the [installed command](/intro/installation/#installing-the-runbooks-command); or start the app itself, as [Starting the app without the `runbooks` command](/commands/open/#starting-the-app-without-the-runbooks-command) says. From a checkout:
 
 ```bash
-runbooks open --watch RUNBOOK_SOURCE
+mise x node -- npx electron app-out/main/index.js --watch /path/to/runbook
 ```
 
 Then edit `runbook.mdx` in your editor and save it. The app shows the change about 300ms later.
 
 Watch mode stays on for every runbook you open until you quit the app.
 
-`--watch` and `--disable-live-file-reload` are read only when they start the app. If Runbooks is already running, a second `runbooks` command opens the runbook in the existing window with that window's modes, whatever flags it passes. To change modes, quit Runbooks first.
+`--watch` and `--disable-live-file-reload` are read only when they start the app. If Runbooks is already running, starting it again with another source opens that runbook in the existing window with that window's modes, whatever flags it passes. To change modes, quit Runbooks first.
 
 ## Arguments
 
-`RUNBOOK_SOURCE` is a local path or remote URL that points to a `runbook.mdx` file or to the directory that contains one. See [`runbooks open`](/commands/open/#remote-sources) for the remote URL formats.
+`<source>` is a local path or remote URL that points to a `runbook.mdx` file or to the directory that contains one. See [`runbooks open`](/commands/open/#remote-sources) for the remote URL formats.
 
 <Aside type="note">
 For a remote runbook, Runbooks watches the local copy it downloaded. It does not detect changes to the remote repository.
@@ -36,21 +36,47 @@ For a remote runbook, Runbooks watches the local copy it downloaded. It does not
 
 ## Flags
 
-`--disable-live-file-reload` keeps the executable registry that was built when the runbook was opened in this app session. Opening another runbook and coming back rebuilds it. Reloads still update what the app shows, but Runbooks keeps executing the original commands and scripts, and blocks whose script has changed show a "Script changed" warning. A block that runs a script file offers to [reload that script](/security/execution-model/#reloading-a-changed-script-file) from the warning.
+`--disable-live-file-reload`, with `--watch`, keeps the files a runbook's blocks name as Runbooks first read them. Each save of `runbook.mdx` still reloads it, so an edited inline `command` runs after the reload. A block whose file changed on disk shows a "Script changed" notice and keeps running the version Runbooks holds, until you [reload it](/security/execution-model/#reloading-a-changed-file) from the notice. Without `--watch` the flag changes nothing.
+
+## What a reload keeps
+
+A reload keeps each block you left alone as it was: a script's last run, with its log and outputs, a form's values once you submitted it, and an auth block's sign-in. It also keeps a block whose `title` or `description` you changed, and one where you changed only text it shows, as the table below lists.
+
+Any other change to a block starts it over, because what it ran or signed in to may no longer be what the runbook says:
+
+- A script block forgets its last run and its outputs, so the blocks that read them wait for it again. A change to the script file it runs starts it over too.
+- A form keeps the values of the fields it still has, for you to submit again.
+- An auth block drops the sign-in it gave, and looks for one again: it tries the one it had only if it still fits the new props, so a sign-in never carries over to an account, project or role the block now pins, nor from a source its `detectCredentials` no longer lists.
+
+What an agent asked to run is withdrawn on every reload, in a block it keeps too, so the agent asks again.
+
+Besides `title` and `description`, these blocks keep what they had when you change only the props listed. A block not listed keeps it through a change to its `title` or `description` only.
+
+| Block | Props you can change and keep it |
+| --- | --- |
+| `<AzureAuth>` | `tenants` |
+| `<Check>` | `successMessage`, `warnMessage`, `failMessage`, `runningMessage` |
+| `<Command>` | `successMessage`, `failMessage`, `runningMessage` |
+| `<DirPicker>` | `pathLabel`, `pathLabelDescription` |
+| `<Finish>` | `successMessage`, `warnMessage`, `failMessage`, `runningMessage` |
+| `<Prerequisites>` | `successMessage`, `warnMessage`, `failMessage`, `runningMessage` |
+
+Every other prop starts the block over, even one it also shows, such as the tool list of a `<Prerequisites>` block, the `dirLabels` of a `<DirPicker>` block, or the `src` and `height` of an `<Iframe>` block.
 
 ## Technical details
 
 ### File watching
 
-- Runbooks watches the directory that contains your runbook file with `chokidar`, so it still sees editors that save by replacing the file.
-- It does not watch subdirectories, such as cloned repositories or generated output.
-- It reacts only to write and create events for the runbook file. Changes to other files in the directory are ignored.
-- It waits 300ms after the last event, so an editor that saves a file several times triggers one reload.
-- Script files that blocks run are watched separately, with or without `--watch`. A change to one never reloads the runbook: its block shows the "Script changed" notice.
+- Runbooks watches the folder that holds your runbook file, and the folder of each file a block names, so it still sees editors that save by replacing a file. It watches a folder a block names, such as a template's, whole.
+- It doesn't watch other subfolders, such as cloned repositories or generated output.
+- It waits 300 ms after the last change, so an editor that saves a file several times gives one reload.
+- Once its watch is ready, it reads the runbook and the files its blocks name again, and takes any that changed while the watch was starting as a save, so a save made just as the runbook opens isn't lost.
+- The files that blocks name are watched with or without `--watch`. A change to one never reloads the runbook: its block shows the "Script changed" notice.
+- If the system refuses a watch, Runbooks stops watching and says so. On Linux, the message says how to raise the limit on file watches.
 
 ### Reloading
 
-- When the file changes, the main process sends a `watch:file-change` IPC event to the renderer.
-- The renderer reloads the runbook, which re-reads the file and rebuilds the executable registry unless `--disable-live-file-reload` is set.
-- A reload keeps the [session](/commands/sessions/). Environment variables that blocks exported, and the directory a block moved to with `cd`, stay as they were.
-- The blocks resume from the [session's history](/commands/sessions/#the-sessions-history), so a reload keeps the values you typed, each script's last run, cloned repositories and sign-ins. A reload that changes the runbook stops a script that is running, and its block then says the run did not finish.
+- A save of `runbook.mdx` reloads the session's runbook in the engine, and the window shows the new one.
+- A reload keeps the [session](/commands/sessions/) and its trust. Each block keeps what it had, or starts over, as [What a reload keeps](#what-a-reload-keeps) says.
+- While a block runs, the reload waits until none does, and the window says which blocks it waits for.
+- A saved runbook that has errors, or can't be read, doesn't replace the one on screen: the window keeps showing the runbook as it was, and says why.

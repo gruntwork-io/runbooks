@@ -1,0 +1,21 @@
+# DirPicker, misconfigured
+
+Each of these is a configuration error, which shows in the block's place.
+
+`no_root` names no root to pick a folder in.
+
+<DirPicker title="Pick the environment folder" id="no_root" />
+
+`two_roots` names a folder and a block.
+
+<DirPicker title="Pick the environment folder" id="two_roots" rootDir="." gitCloneId="setup" />
+
+`above` names a folder above the runbook's.
+
+<DirPicker title="Pick the environment folder" id="above" rootDir="../other" />
+
+`not_a_repository` names a block that makes no repository: `setup` runs a command.
+
+<Command id="setup" command="true" />
+
+<DirPicker title="Pick the environment folder" id="not_a_repository" gitCloneId="setup" />

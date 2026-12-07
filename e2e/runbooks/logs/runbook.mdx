@@ -1,0 +1,13 @@
+---
+title: Search and save a log
+---
+
+# Search and save a log
+
+`count` writes 301 lines, more than the window follows of a run (200), so a search and a download reach lines the window's page doesn't hold.
+
+<Command
+  id="count"
+  command={`log_info "counting"
+for i in $(seq 1 300); do echo "step $i"; done`}
+/>

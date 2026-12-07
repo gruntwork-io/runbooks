@@ -1,0 +1,18 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: root-dir
+    inputs:
+      target.path: production/us-east-1
+    steps:
+      - block: target
+        expect: success
+      - block: show
+        expect: success
+        assertions:
+          - type: output_equals
+            block: show
+            output: seen
+            value: production/us-east-1/terragrunt.hcl

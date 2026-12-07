@@ -1,0 +1,116 @@
+diff --git a/testdata/kitchen-sink/checks/verify-workdir.sh b/testdata/kitchen-sink/checks/verify-workdir.sh
+index ef0dbdd5..19e3c19b 100755
+--- a/testdata/kitchen-sink/checks/verify-workdir.sh
++++ b/testdata/kitchen-sink/checks/verify-workdir.sh
+@@ -1,10 +1,11 @@
+ #!/bin/bash
+ CWD="$(pwd)"
++# A cd lasts only for its own script, so this starts in the working directory.
+ # macOS symlinks /tmp to /private/tmp
+-if [ "$CWD" = "/tmp" ] || [[ "$CWD" == /private/tmp* ]]; then
++if [ "$CWD" = "/tmp" ] || [ "$CWD" = "/private/tmp" ]; then
++    echo "FAIL: Working directory is $CWD: the cd in change-dir carried over"
++    exit 1
++else
+     echo "OK: Working directory is $CWD"
+     exit 0
+-else
+-    echo "FAIL: Working directory is $CWD, expected /tmp"
+-    exit 1
+ fi
+diff --git a/testdata/kitchen-sink/runbook.mdx b/testdata/kitchen-sink/runbook.mdx
+index 30b718d0..130217be 100644
+--- a/testdata/kitchen-sink/runbook.mdx
++++ b/testdata/kitchen-sink/runbook.mdx
+@@ -443,7 +443,7 @@ port: {{ .inputs.int_field }}
+ 
+ ---
+ 
+-## 10. Environment & Working Directory Persistence
++## 10. Passing Environment Variables, and `cd`
+ 
+ ### Set Environment Variables
+ 
+@@ -451,19 +451,20 @@ port: {{ .inputs.int_field }}
+   id="set-env"
+   path="scripts/use-env-persistence.sh"
+   title="Set Environment Variables"
+-  description="Exports `KS_ENV_VAR` and `KS_COUNTER`. These should persist to subsequent blocks."
+-  successMessage="Environment variables exported!"
++  description="Writes `KS_ENV_VAR` and `KS_COUNTER` to `$RUNBOOK_ENV`. Blocks that name this one in `envFrom` get them."
++  successMessage="Environment variables written!"
+ />
+ 
+ ### Verify Environment Persistence
+ 
+ <Check
+   id="verify-env"
++  envFrom={["set-env"]}
+   path="checks/verify-env.sh"
+-  title="Verify Env Vars Persisted"
+-  description="Checks that `KS_ENV_VAR` and `KS_COUNTER` from the previous block are available."
+-  successMessage="Environment variables persisted!"
+-  failMessage="Environment variables did NOT persist. Run the block above first."
++  title="Verify Env Vars Passed"
++  description="Names the block above in `envFrom`, and checks that `KS_ENV_VAR` and `KS_COUNTER` arrived."
++  successMessage="Environment variables passed!"
++  failMessage="Environment variables did NOT arrive."
+ />
+ 
+ ### Change Working Directory
+@@ -472,8 +473,8 @@ port: {{ .inputs.int_field }}
+   id="change-dir"
+   path="scripts/change-workdir.sh"
+   title="Change Working Directory"
+-  description="Changes the working directory to `/tmp`."
+-  successMessage="Working directory changed to /tmp!"
++  description="Changes the working directory to `/tmp`, for its own script only."
++  successMessage="Changed to /tmp for this script."
+ />
+ 
+ ### Verify Working Directory Persistence
+@@ -482,9 +483,9 @@ port: {{ .inputs.int_field }}
+   id="verify-workdir"
+   path="checks/verify-workdir.sh"
+   title="Verify Working Directory"
+-  description="Confirms the working directory is still `/tmp`."
+-  successMessage="Working directory persisted!"
+-  failMessage="Working directory did not persist."
++  description="Confirms it starts in the working directory, not in `/tmp`."
++  successMessage="Started in the working directory."
++  failMessage="Still in /tmp: the cd carried over."
+ />
+ 
+ ---
+@@ -545,8 +546,9 @@ variables:
+ <Command
+   id="merged-inputs-cmd"
+   inputsId={["defaults-merge", "overrides-merge"]}
++  outputs={["color", "size"]}
+   env={{ COLOR: "{{ .inputs.color }}", SIZE: "{{ .inputs.size }}" }}
+-  command='echo "Color: $COLOR, Size: $SIZE"'
++  command='echo "Color: $COLOR, Size: $SIZE"; echo "color=$COLOR" >> "$RUNBOOK_OUTPUT"; echo "size=$SIZE" >> "$RUNBOOK_OUTPUT"'
+   title="Merged Inputs"
+   description="Uses `inputsId` as an array. Color comes from first, size should show the override value."
+ />
+@@ -632,6 +634,7 @@ These render the authentication UI. Skip if you don't have credentials -- the bl
+ 
+ <GitHubPullRequest
+   id="pr-test"
++  repository="clone-test"
+   gitAuthId="gh-auth-test"
+   title="Create a Pull Request"
+   description="Tests the GitHubPullRequest block rendering."
+diff --git a/testdata/kitchen-sink/scripts/use-env-persistence.sh b/testdata/kitchen-sink/scripts/use-env-persistence.sh
+index 360e5de7..9526f814 100755
+--- a/testdata/kitchen-sink/scripts/use-env-persistence.sh
++++ b/testdata/kitchen-sink/scripts/use-env-persistence.sh
+@@ -1,5 +1,4 @@
+ #!/bin/bash
+-export KS_ENV_VAR="kitchen-sink-value"
+-export KS_COUNTER=42
+-echo "Exported KS_ENV_VAR=$KS_ENV_VAR"
+-echo "Exported KS_COUNTER=$KS_COUNTER"
++echo "KS_ENV_VAR=kitchen-sink-value" >> "$RUNBOOK_ENV"
++echo "KS_COUNTER=42" >> "$RUNBOOK_ENV"
++echo "Wrote KS_ENV_VAR and KS_COUNTER to \$RUNBOOK_ENV"

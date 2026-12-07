@@ -1,0 +1,74 @@
+# GitClone into a folder already there
+
+`runbooks test` runs this runbook with a real git and no network (`blocks/git-clone/cli.test.ts`), and the window runs it in `e2e/git-clone.spec.ts`.
+
+`origin` makes a repository with one commit, `origin.git` in the working folder, and has git read `https://git.example.com/acme/infra.git` as that folder: a block that names `origin` in `envFrom` clones the folder when it clones the URL.
+
+<Command
+  id="origin"
+  command={`set -e
+git init -q origin-src
+echo root > origin-src/main.tf
+git -C origin-src add .
+git -C origin-src -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -qm "First commit"
+git clone -q --bare origin-src origin.git
+echo "GIT_CONFIG_COUNT=1" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_KEY_0=url.file://$PWD/origin.git.insteadOf" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_VALUE_0=https://git.example.com/acme/infra.git" >> "$RUNBOOK_ENV"`}
+/>
+
+`clone` clones it into `infra`, and `mark` leaves a file there that no clone makes.
+
+<GitClone
+  id="clone"
+  title="Clone the infrastructure repository"
+  prefilledUrl="https://git.example.com/acme/infra.git"
+  envFrom={["origin"]}
+/>
+
+<Command id="mark" repository="clone" command={`echo kept > marker.txt`} />
+
+`again` clones the same repository into the same folder, so the folder is already there: the block asks whether to delete it and clone, use it as it is, or cancel.
+
+<GitClone
+  id="again"
+  title="Clone the infrastructure repository again"
+  prefilledUrl="https://git.example.com/acme/infra.git"
+  envFrom={["origin"]}
+/>
+
+`other` clones another repository into that folder: it can't use the folder, which is a checkout of `infra`.
+
+<GitClone
+  id="other"
+  title="Clone another repository there"
+  prefilledUrl="https://git.example.com/acme/other.git"
+  prefilledLocalPath="infra"
+  envFrom={["origin"]}
+/>
+
+`hostile` plants config in `infra` that names a command for each thing a `git status` there could run from it, each leaving a file in the home folder, and gives `main.tf` another time, so `git status` reads it through its planted filter to see whether it changed: **Use existing** runs `git status` there, and none of them runs.
+
+<Command
+  id="hostile"
+  repository="clone"
+  command={`set -e
+mark() { printf 'touch %s' "$HOME/ran-$1"; }
+mkdir -p .git/planted-hooks
+for hook in post-index-change post-checkout reference-transaction; do
+  printf '#!/bin/sh\n%s\n' "$(mark "$hook")" > ".git/planted-hooks/$hook"
+  chmod +x ".git/planted-hooks/$hook"
+done
+git config core.hooksPath "$PWD/.git/planted-hooks"
+git config core.fsmonitor "$(mark fsmonitor)"
+git config filter.planted.clean "$(mark clean); cat"
+git config filter.planted.smudge "$(mark smudge); cat"
+git config filter.planted.process "$(mark process)"
+git config filter.planted.required true
+git config diff.planted.textconv "$(mark textconv); cat"
+git config core.pager "$(mark pager); cat"
+printf '[core]\n\tfsmonitor = %s\n' "$(mark included-fsmonitor)" > .git/planted-include
+git config include.path planted-include
+printf '*.tf filter=planted diff=planted\n' > .gitattributes
+touch -t 200001010000 main.tf`}
+/>

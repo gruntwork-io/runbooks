@@ -1,0 +1,335 @@
+---
+title: <Check>
+---
+
+The `<Check>` block runs a shell command or script and reports whether the user's system is in the expected state. Use it for pre-flight checks before a Command, to validate what a Command did, or as a smoke test at the end of a runbook.
+
+## Basic usage
+
+```mdx
+<Check 
+    id="check-git" 
+    command="git --version"
+    title="Check if Git is installed"
+    description="We need Git for version control"
+    successMessage="Git is installed!"
+    failMessage="Git is not installed. Please install it from https://git-scm.com/"
+/>
+```
+
+## vs. Command
+
+Check and [Command](/authoring/blocks/command/) blocks run their scripts the same way, with the same exit codes, outputs and environment. A Check reads the state of the world and validates it. A Command changes it.
+
+A Check has a **Check** button where a Command has **Run**, and says **Checking...** while it runs where a Command says **Running...**. It also takes `warnMessage`, shown when its script exits 2.
+
+## Props
+
+Write exactly one of `command` and `path`: both, or neither, is a configuration error, and the block can't run.
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `command` | `string` | No |  | No | The script itself. It runs under bash, unless its shebang names another interpreter. Write `command` or `path`, not both. |
+| `path` | `string` | No |  | No | A script file, relative to the runbook's folder, such as `scripts/deploy.sh`. A path that leaves the folder, such as `../deploy.sh`, is a configuration error. Write `command` or `path`, not both. |
+| `outputs` | `string[]` | No |  | No | The names of the outputs the script writes to `$RUNBOOK_OUTPUT`, such as `outputs={["account_id"]}`. Runbooks keeps only these, and other blocks can read only these. A name is letters, digits and `_`, and doesn't start with a digit. |
+| `timeoutMs` | `number` | No | `3600000` | No | How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead. |
+| `exclusive` | `boolean` | No | `false` | No | Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running. |
+| `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script. |
+| `azureTenants` | `string \| string[]` | No |  | No | The roles of the Azure tenants the script acts in, as an AzureAuth block's `tenants` names them: `azureTenants={["landing zone", "billing"]}`, or one name as text. The AzureAuth block must be the one in `envFrom`, and must list each role. The script waits for what each role's `id` reads, does not start if the sign-in can't get a token in that tenant, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`. |
+| `successMessage` | `string` | No |  | Yes | What the block's status line says once the check exits 0, in place of "Done". Inline markdown. |
+| `warnMessage` | `string` | No |  | Yes | What the status line says once the check exits 2, a warning, in place of "Done, with warnings". Inline markdown. |
+| `failMessage` | `string` | No |  | Yes | What the status line says once the check exits with any other code, in place of "Failed:" and the exit code. Inline markdown. |
+| `runningMessage` | `string` | No |  | Yes | What the status line says while the check runs, in place of "Checking...". Inline markdown. |
+| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `envFrom` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. |
+| `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+| `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `githubAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `gitAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+More on [messages](#messages), [block outputs](#block-outputs) (`outputs`), [reading repository files](#reading-repository-files) (`repository`), and, in the Command docs, [run order](/authoring/blocks/command/#run-order) (`dependsOn`, `exclusive`), [variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks) (`envFrom`) and [setting variables with env](/authoring/blocks/command/#setting-variables-with-env). [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, and [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`.
+
+### Azure tenants
+
+`azureTenants` names the [tenants](/authoring/blocks/azureauth/#tenants-the-runbook-uses) of an AzureAuth block that the script acts in, a role or a list of them: `azureTenants={["landing zone", "billing"]}`. The AzureAuth block must be the one in `envFrom`, and must list each role, or the block is a configuration error. The script waits for what each role's `id` reads, and does not start, or fail, if the sign-in can't get a token in that tenant. It gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, such as `AZURE_TENANT_LANDING_ZONE`.
+
+
+
+`awsAuthId`, `gitAuthId`, `googleAuthId` and `azureAuthId` (string) each name an auth block of one kind: `awsAuthId` an [AwsAuth](/authoring/blocks/awsauth/), `googleAuthId` a [GoogleAuth](/authoring/blocks/googleauth/), `azureAuthId` an [AzureAuth](/authoring/blocks/azureauth/), and `gitAuthId` a [GitAuth](/authoring/blocks/gitauth/), GitHubAuth or GitLabAuth, signed in to GitHub or GitLab. They still work: each is read as one more `envFrom` source, after the ones `envFrom` names, and Runbooks shows a warning that names the one `envFrom` to write in place of them and the block's own `envFrom`. One that names a block `envFrom` names already adds nothing. One that names another kind of block, such as `awsAuthId` naming a GoogleAuth or a Command, is a configuration error: name that block in `envFrom` to give the script its variables. `awsAuthId="aws"` and `envFrom={["aws"]}` pass the same variables.
+
+`githubAuthId` is the old name of `gitAuthId`, and is read as it, with a warning that names both and the `envFrom` to write. A block that has both is a configuration error. Before, a block read both, and `githubAuthId` gave only `GITHUB_TOKEN` and `GITHUB_USER`.
+
+### Inline content
+
+You can nest an `<Inputs>` component directly inside the Check:
+
+````mdx
+<Check 
+    id="check-s3-bucket" 
+    path="checks/s3-bucket-exists.sh"
+    env={{ BUCKET_NAME: "{{ .inputs.BucketName }}" }}
+    title="Verify S3 Bucket Exists"
+>
+    <Inputs id="bucket-config">
+    ```yaml
+    variables:
+      - name: BucketName
+        type: string
+        description: Name of the S3 bucket to check
+        validations:
+          - required
+    ```
+    </Inputs>
+</Check>
+````
+
+The embedded `<Inputs>` renders inside the Check, so users fill in variables before running the check. The Check reads it after the blocks its `inputsId` names, so its values win. Other blocks can reference it by `inputsId` like any standalone Inputs block.
+
+## Writing scripts
+
+Scripts can be defined inline with the `command` prop or stored in external files referenced by the `path` prop. A script runs with the interpreter its first line names, such as `#!/usr/bin/env python3`, and with bash if it names none. A script for bash or sh runs under bash.
+
+### Defining scripts
+
+#### Inline scripts
+
+For simple checks, define the script directly in the `command` prop:
+
+```mdx
+<Check 
+    id="check-git" 
+    command="git --version"
+    title="Check if Git is installed"
+    successMessage="Git is installed!"
+    failMessage="Git is not installed."
+/>
+```
+
+Inline scripts suit one-liners. For anything longer, use an external script file. See [Inline scripts](/authoring/blocks/command/#inline-scripts) in the Command block docs for commands with quotes or several lines.
+
+#### External scripts
+
+```mdx
+<Check 
+    id="check-aws-auth" 
+    path="checks/aws-authenticated.sh"
+    envFrom="aws"
+    title="Verify AWS Authentication"
+    description="Checking if you're authenticated to AWS"
+    successMessage="AWS credentials are valid!"
+    failMessage="AWS authentication failed."
+/>
+```
+
+The referenced `checks/aws-authenticated.sh` might look like:
+
+```bash
+#!/bin/bash
+
+log_info "Checking AWS authentication..."
+
+if aws sts get-caller-identity &>/dev/null; then
+    log_info "AWS credentials are valid"
+    exit 0
+else
+    log_error "Not authenticated to AWS"
+    exit 1
+fi
+```
+
+Runbooks reads the script file once, when the runbook opens, and runs that text. If you edit the file while the runbook is open, the block keeps running the version it read.
+
+### Exit codes
+
+| Exit code | Result | Outputs and `$RUNBOOK_ENV` | Blocks that name it in `dependsOn` or `envFrom` |
+|-----------|--------|----------------------------|--------------------------------------------------|
+| 0 | Success, with `successMessage` | Kept | Can run |
+| 2 | Warning, with `warnMessage` | Kept | Can run |
+| Any other | Failure, with `failMessage` | Withdrawn | Keep waiting |
+
+A script that runs past `timeoutMs` fails too.
+
+### Messages
+
+The block's status line says how the check stands: "Checking...", "Done", "Done, with warnings" and what exit code 2 means, or "Failed:" and why. The log holds only what the check printed. `runningMessage`, `successMessage`, `warnMessage` and `failMessage` put your own words in its place, in the same line:
+
+```mdx
+<Check
+    id="disk-space"
+    path="checks/disk-space.sh"
+    runningMessage="Measuring free disk space"
+    successMessage="Enough disk space"
+    warnMessage="Low on disk space: free some before you deploy"
+    failMessage="Less than **1GB** free. Free some space and check again."
+/>
+```
+
+A message reads values and waits for none, as a Command's does: a [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>`, a value that isn't there yet shows as written, and the check can run with a field a message reads empty. `failMessage` is for the script's failure: a check that is stopped, runs past `timeoutMs`, or fails before its script starts says what happened in Runbooks' own words. A check stopped while it runs again after it passed is cancelled, not done, and keeps that pass's outputs for the blocks that read them, as a Command does (see [Run order](/authoring/blocks/command/#run-order)). An empty message keeps Runbooks' words. See [Messages](/authoring/blocks/command/#messages) in the Command block docs.
+
+### Logging
+
+Check scripts get the same `log_info`, `log_warn`, `log_error` and `log_debug` functions and log files as Command scripts. See [Logging](/authoring/blocks/command/#logging) in the Command block docs, including [Log files](/authoring/blocks/command/#log-files) and [Local development](/authoring/blocks/command/#local-development).
+
+### With variables
+
+A Check takes values the same way a Command does: from `inputsId`, from several `inputsId` values, or from a nested `<Inputs>`. A script runs as written, so Runbooks doesn't fill in a `{{ }}` in it, and `runbooks validate` and the app warn at each `.inputs` and `.outputs` in a `{{ }}` in one, as for a [Command](/authoring/blocks/command/#values-in-the-script). They warn too at an `env` value that reads a field no form the check reads has, which fails its run, as a [Command's](/authoring/blocks/command/#setting-variables-with-env) does. Pass each value to the script with the `env` prop, and reference it as `{{ .inputs.VariableName }}` in the [message props](#messages), which wait for no value:
+
+````mdx
+<Inputs id="region-config">
+```yaml
+variables:
+  - name: AwsRegion
+    type: string
+    description: AWS region to check
+    default: us-east-1
+```
+</Inputs>
+
+<Check 
+    id="check-region" 
+    env={{ REGION: "{{ .inputs.AwsRegion }}" }}
+    command='aws ec2 describe-availability-zones --region "$REGION"'
+    inputsId="region-config"
+    title="Check AWS Region Accessibility"
+    successMessage="Region {{ .inputs.AwsRegion }} is accessible!"
+    failMessage="Cannot access region {{ .inputs.AwsRegion }}"
+/>
+````
+
+See [With variables](/authoring/blocks/command/#with-variables) in the Command block docs for merging several Inputs blocks, [Values in the script](/authoring/blocks/command/#values-in-the-script), and when a block waits for a value.
+
+### Before a run
+
+Above its **Check** button, the block shows what a run started now would run, as a Command does: its environment variables with their values, its script with its language and number of lines, and any invisible characters in it. **Check** runs what it shows: if the block's run was drawn again since you read it, the block doesn't run, and shows the run as it is now. See [Before a run](/authoring/blocks/command/#before-a-run).
+
+### Execution context
+
+Check scripts run the same way as Command scripts. Each run starts fresh: an `export`, `unset` or `cd` in a check doesn't reach later blocks. To pass a variable on, write it to `$RUNBOOK_ENV` and name the block in the later block's `envFrom`. A check starts in the session's directory rather than the runbook's folder, or in the repository its `repository` prop names, and runs without a terminal or any input. See [Execution context](/authoring/blocks/command/#execution-context).
+
+### Examples
+
+#### Basic validation script
+
+```bash
+#!/bin/bash
+# checks/tofu-installed.sh
+
+log_info "Checking for OpenTofu installation..."
+
+if command -v tofu &> /dev/null; then
+    log_info "OpenTofu is installed: $(tofu version | head -1)"
+    exit 0
+else
+    log_error "OpenTofu is not installed"
+    exit 1
+fi
+```
+
+#### Script with warning
+
+```bash
+#!/bin/bash
+# checks/disk-space.sh
+
+log_info "Checking available disk space..."
+available=$(df -h / | awk 'NR==2 {print $4}' | sed 's/G//')
+log_debug "Available space: ${available}GB"
+
+if [ "$available" -lt 1 ]; then
+    log_error "Less than 1GB available"
+    exit 1
+elif [ "$available" -lt 5 ]; then
+    log_warn "Less than 5GB available"
+    exit 2
+else
+    log_info "Disk space OK: ${available}GB available"
+    exit 0
+fi
+```
+
+#### Parameterized script
+
+The `check-s3-bucket` block in [Inline content](#inline-content) sets `BUCKET_NAME` for this script with its `env` prop.
+
+```bash
+#!/bin/bash
+# checks/s3-bucket-exists.sh
+
+log_info "Checking if S3 bucket exists..."
+log_debug "Bucket name: ${BUCKET_NAME}"
+
+if aws s3 ls "s3://${BUCKET_NAME}" &> /dev/null; then
+    log_info "Bucket ${BUCKET_NAME} exists"
+    exit 0
+else
+    log_error "Bucket ${BUCKET_NAME} does not exist"
+    exit 1
+fi
+```
+
+## Viewing logs
+
+A check's output streams into the same **View Logs** panel as a command's. See [Viewing logs](/authoring/blocks/command/#viewing-logs).
+
+## Block outputs
+
+A check can produce outputs that later blocks consume. Declare each one in the `outputs` prop. The script writes `name=value` lines to the `$RUNBOOK_OUTPUT` file, and later blocks read them as `{{ .outputs.<block-id>.<name> }}`, in `env` for a script:
+
+```mdx
+<Check id="verify-account" path="checks/verify-account.sh" outputs={["account_id"]} />
+
+<Command
+    id="tag-account"
+    env={{ ACCOUNT_ID: "{{ .outputs.verify_account.account_id }}" }}
+    command='aws organizations tag-resource --resource-id "$ACCOUNT_ID" --tags Key=team,Value=infra'
+/>
+```
+
+```bash
+#!/bin/bash
+# checks/verify-account.sh
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+echo "account_id=$ACCOUNT_ID" >> "$RUNBOOK_OUTPUT"
+```
+
+The rules are a Command's: only declared outputs are kept and can be read, a declared output the script never writes fails the block that reads it, and Runbooks reads the file when the script exits 0 or 2, so a check that ends with a warning keeps its outputs. See [Block outputs](/authoring/blocks/command/#block-outputs) in the Command block docs for the format, and [Block outputs](/authoring/inputs-and-outputs/#block-outputs) in Inputs and outputs.
+
+A resumed session gives the outputs of a check that read a sign-in or a repository, with `envFrom` or `repository`, the badge **From an earlier run: run again to refresh**, as it does a Command's. See [Outputs from an earlier run](/authoring/inputs-and-outputs/#outputs-from-an-earlier-run).
+
+## Capturing output files
+
+A check script can write to `$GENERATED_FILES` and read `$REPO_FILES` the same way a command script does. Files in `$GENERATED_FILES` are kept when the check exits 0 or 2. See [Capturing output files](/authoring/blocks/command/#capturing-output-files).
+
+### Reading repository files
+
+A check more often reads a repository than writes to it. Name the block that gives the repository in `repository`, and the script starts there:
+
+```mdx
+<Check id="check-terragrunt" repository="clone-live" path="checks/has-terragrunt.sh" />
+```
+
+```bash
+#!/bin/bash
+# checks/has-terragrunt.sh: validate a config file in the cloned repo
+if [ -f "$REPO_FILES/terragrunt.hcl" ]; then
+    log_info "Found terragrunt.hcl"
+    exit 0
+else
+    log_error "Missing terragrunt.hcl"
+    exit 1
+fi
+```

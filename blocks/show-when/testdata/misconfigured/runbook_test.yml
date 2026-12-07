@@ -1,0 +1,46 @@
+version: 1
+
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+
+tests:
+  - name: misconfigured
+    steps:
+      - block: no_comparison
+        expect: config_error
+        error_contains: "set one of `equals`, `notEquals` or `in`"
+      - block: inside_broken
+        expect: success
+      - block: two_comparisons
+        expect: config_error
+        error_contains: "not `equals` and `notEquals`"
+      - block: bad_output
+        expect: config_error
+        error_contains: "the `output` prop of <ShowWhen>"
+      - block: bad_when_unknown
+        expect: config_error
+        error_contains: 'it is "show" or "hide"'
+      - block: no_block
+        expect: config_error
+        error_contains: "pik"
+      - block: no_key
+        expect: config_error
+        error_contains: "REGION"
+      - block: names_itself
+        expect: config_error
+        error_contains: "its own result"
+      - block: bad_status
+        expect: config_error
+        error_contains: "the `showWhenBlock` prop of <Command>"
+      - block: not_a_task
+        expect: config_error
+        error_contains: "fine"
+      - block: inside_fine
+        expect: hidden
+      - block: pick
+        expect: success
+      - block: fine
+        expect: success
+      - block: inside_fine
+        expect: success

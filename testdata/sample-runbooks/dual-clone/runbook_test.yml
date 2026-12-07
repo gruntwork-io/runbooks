@@ -10,21 +10,33 @@ tests:
       cd-subdir changes directory and verify-cwd runs in the drifted CWD
       (CWD propagation works end-to-end). Backend coverage for the UI test
       that used to live in web/e2e/test-sample-runbooks.spec.ts.
+    # clone-after-cd reads testdata/test-fixtures/git-remotes/infra.bundle, not the network: see its README.
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/../../test-fixtures/git-remotes/infra.bundle.insteadOf
+      GIT_CONFIG_VALUE_0: https://git.example.invalid/acme/infra.git
+    inputs:
+      clone-after-cd.gitUrl: https://git.example.invalid/acme/infra.git
     steps:
       - block: cd-subdir
         expect: success
       - block: verify-cwd
         expect: success
+      # Issue #94: after cd-subdir's cd, the clone still goes in the working
+      # folder, not in subdir.
       - block: clone-after-cd
-        expect: skip
+        expect: success
+        assertions:
+          - type: output_matches
+            block: clone-after-cd
+            output: clone_path
+            pattern: "/infra$"
+          - type: file_exists
+            path: "../infra/README.md"
+          - type: dir_not_exists
+            path: "../subdir/infra"
     assertions:
       - type: output_matches
         block: verify-cwd
         output: cwd
         pattern: "/subdir$"
-
-    # TODO: issue #94 regression (GitClone after cd resolves paths relative to
-    # initial workDir, not drifted CWD) — currently covered only via the
-    # Playwright overwrite-dialog test. Restoring a backend assertion here
-    # requires pre-test fixture support (a local bare repo) which isn't yet
-    # available in runbooks-test. Tracked as gap #4 in the E2E reshuffle plan.

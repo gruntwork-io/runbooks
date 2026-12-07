@@ -1,0 +1,343 @@
+---
+title: <GitClone>
+---
+
+The `<GitClone>` block brings a git repository into a runbook: it clones one into the session's working folder, or uses a checkout already there. Later blocks that name it in `repository`, such as a [Command](/authoring/blocks/command/), start in the repository, with its path in `$REPO_FILES`.
+
+It works with any git host: GitHub, GitLab, a self-hosted instance, or anything else git can clone over HTTPS or SSH.
+
+## Basic usage
+
+```mdx
+<GitClone
+  id="infra"
+  title="Clone the infrastructure repository"
+  prefilledUrl="https://github.com/acme/infrastructure-live"
+/>
+```
+
+The block shows a form with the repository's URL filled in. When the user clicks **Clone**, it clones the repository into a folder named for it, `infrastructure-live`, in the session's working folder, and says **Cloning** while git runs. The log shows git's progress, and the block is done once the clone is.
+
+Nothing runs before the user trusts the runbook and clicks **Clone**: opening a runbook runs no git.
+
+```mdx
+<Command
+  id="plan"
+  title="Plan the changes"
+  repository="infra"
+  command="terragrunt plan"
+/>
+```
+
+`plan` waits for `infra`, then starts in the clone.
+
+## The form
+
+The block's form has these fields. The `prefilled*` props set their starting values, and the user can change each one before clicking **Clone**, as an [AI agent](/commands/mcp/) can with `set_inputs`. A `prefilled*` prop can read the values of the forms `inputsId` names, as `prefilledUrl="https://github.com/acme/{{ .inputs.repo }}"` does: the field starts from the value it comes to.
+
+- **Source**: two tabs, **Clone from remote** and **Use local checkout**. See [Using a local checkout](#using-a-local-checkout).
+- **Git URL**: the repository to clone. Required. When the block's git credential is signed in to GitHub or GitLab, a [repository browser](#browsing-repositories) sits under it.
+- In **Additional Settings**, folded until the user opens it, or open from the start when `prefilledRef`, `prefilledRepoPath` or `prefilledLocalPath` gives a value:
+  - **Ref**: the branch or tag to clone. Empty: the repository's default branch.
+  - **Repo Path**: one folder of the repository to check out, such as `modules/vpc`. Empty: all of it. See [Cloning one folder](#cloning-one-folder).
+  - **Local Path**: where the clone goes, in the session's working folder, such as `infra-live`. Empty: a folder named for the repository.
+  - **Adopt Checkout**: a checkout of the repository elsewhere on this machine, by its full path, to clone instead of **Git URL**, with no network. Only the user sets it, in the window. Empty: the block clones **Git URL**. See [Adopting a checkout](#adopting-a-checkout).
+
+**Local Checkout** and **Adopt Checkout** each have a **Browse…** button beside them, which opens the system's folder dialog. The folder the user picks goes in the field as if typed, and is checked as a typed path is. For **Local Checkout**, the dialog opens in the session's working folder, and a folder picked there goes in relative to it; one picked anywhere else goes in whole, and the field's error says to adopt it instead. A path with a control character in it, such as a line break, isn't entered: the field would show another path than the one it holds, so the block says so under the field, and the user picks another. Only the user can use **Browse…**: an [AI agent](/commands/mcp/) can't open the dialog.
+
+The URL must be HTTPS (or HTTP), such as `https://github.com/acme/infra`, or SSH in git's short form, such as `git@github.com:acme/infra.git` or `gitlab@gitlab.example.com:group/sub/infra.git`, and must name an owner and a repository. Any other URL, such as a `file://` URL or a path, fails the run before any git runs.
+
+A ref that starts with `-` fails the run, since no git ref does, and so does a Repo Path that is absolute or has a `..` part.
+
+## Browsing repositories
+
+When the block names a git credential with `gitAuthId`, and that block is signed in to GitHub or GitLab, a button under **Git URL** opens a repository browser: **Browse GitHub repositories** for a GitHub sign-in, **Browse GitLab projects** for GitLab's. The user picks instead of typing the URL and the ref.
+
+```mdx
+<GitAuth id="git" title="Sign in to GitHub or GitLab" />
+
+<GitClone
+  id="infra"
+  title="Clone the infrastructure repository"
+  gitAuthId="git"
+/>
+```
+
+The browser has three lists, each searchable:
+
+1. **Organization** on GitHub, or **Group** on GitLab: the organizations the account belongs to, or its personal namespace, marked **personal**, and every group it is a member of, subgroups included.
+2. **Repository** on GitHub, or **Project** on GitLab: the repositories or projects of the one picked, a private one with a lock. On GitLab, a project is shown by its path inside the group.
+3. **Ref**: the repository's branches, then its tags, with the default branch marked **default**.
+
+Picking a repository fills **Git URL** with its HTTPS URL and clears **Ref**, and **Ref** takes the repository's default branch once the refs are listed. A repository with no commits has none, so **Ref** stays empty. Picking the repository that is already chosen keeps the **Ref**. Picking a ref fills **Ref**.
+
+The browser starts on the owner and repository of the runbook's own `prefilledUrl` when it is on the sign-in's host, and leaves **Git URL** and **Ref** as they are until the user picks. Its **Git URL** box suggests the sign-in's own instance, such as `https://gitlab.example.com/group/project.git`, where it would suggest `https://github.com/org/repo.git`.
+
+A list shows at most 500 entries, a repository's branches and tags 500 of each. Past that, the list says so, and typing in its search box asks GitHub or GitLab for the matches, once the typing settles. The calls go to the host the sign-in is for, with the sign-in's token, which the window never holds. A GitLab sign-in at an `http://` instance, which a [GitAuth](/authoring/blocks/gitauth/#hosts) block signs in to only with `allowPlainHttp`, is browsed over `http://` too, so each call sends the token unencrypted, where a clone sends it only over HTTPS. Each call stops after 60 seconds, and at most four run at once. Each list is asked for again each time the browser opens, so a repository made since shows; the owner, repository and ref picked stay. A list that can't be read, such as one a GitLab token without the `read_api` scope is refused, says why under its box.
+
+It lists by the provider the sign-in names, never by the host's name, so a self-hosted GitHub Enterprise or GitLab instance works as `github.com` does. A block that names no `gitAuthId`, or one signed in to another provider, has no browser: the user types the URL and the ref. A `GITHUB_TOKEN` or `GITLAB_TOKEN` among the block's variables clones private repositories (see [Private repositories](#private-repositories)) but isn't browsed with.
+
+Only the user browses. An [AI agent](/commands/mcp/) sets **Git URL** and **Ref** with `set_inputs`, and has no tool to list what the account can see: that is the user's to choose from.
+
+## Where the clone goes
+
+The clone goes in a folder inside the session's working folder. With no Local Path, the folder is named for the repository, or `repo` when the repository's name is no folder of its own, such as `.git`. A Local Path that leads out of the working folder, such as `../infra` or `/tmp/infra`, or is the working folder itself, such as `.`, fails the run before any git runs. So does a folder that leads out of it through a symbolic link.
+
+A Local Path that names the folder git keeps a repository in, such as `.git` or `infra/.git` in any case, fails the run too: a clone there would make the folder above it a repository whose config git runs commands from. On Windows that includes `git~1`, and `.git` with trailing dots or spaces. In `prefilledLocalPath` or `prefilledRepoDir`, such a path is a configuration error.
+
+If the folder is already there when the user clicks **Clone**, nothing runs, and the block says **Local path already exists** and asks what to do with it. The question names the folder on a line of its own, in the session's working folder, as `session/infra`, its whole path on hover:
+
+- **Delete & Clone** deletes the folder, with everything in it, and clones in its place. It deletes before it clones, as before, so a clone that then fails, as for a network error, leaves no folder at all. The folder's `.git` goes first, whole, so a delete that stops part of the way, as at a file the user may not delete, never leaves a checkout: the run fails with the reason, part of the folder may be gone by then, and **Use existing** refuses what is left.
+- **Use existing** keeps the folder and uses it as the clone's result: the outputs are the ones a clone gives, from **Git URL**, and the blocks that name the block with `repository` start in it. The folder must be a checkout of the same repository: its top folder, with commits, and with a remote that names the repository **Git URL** names, on the same host, with the same owner and name, case, scheme, user, port and `.git` aside. The block reads the remote as the checkout's own config stores it. Nothing is fetched, and **Ref** and **Repo Path** aren't checked out: the checkout is used as it is. A folder that doesn't qualify fails the run, saying what the block found there, and stays as it is. Using it needs Git 2.38 or later, as a [local checkout](#using-a-local-checkout) does. The log names the branch the checkout has, and how many files in it changed or aren't tracked, as `git status` lists them: they stay as they are.
+- **Cancel** leaves the folder, and the block, as they were.
+
+The answer is about the folder the question names. If that changes before the answer arrives, because **Local Path** changed, the folder went, or someone else answered or cancelled first, the block deletes and uses nothing: it asks again about the folder in its way, or, with none there, says so, and **Clone** runs it.
+
+The block asks only about a folder inside the session's working folder: a Local Path that leads out of it, as written or through a symbolic link, fails the run before anything is deleted. The block checks that at the start and again just before it deletes, every link followed: if a folder on the way became a link out of the working folder by then, the run fails and deletes nothing. A swap after that check, while the delete runs, still leads the rest of the delete out, as Node has no way to delete a folder that refuses to follow a link on the way; only a program running as the user, that may write in the working folder, can make one. An [AI agent](/commands/mcp/#a-blocks-question) can't delete the folder: **Delete & Clone** is the user's only. The agent may use it, cancel, or wait for the user to choose. When an agent's run asked the question, the window shows the block's page, the question says so, and Delete & Clone or Use existing also approves that run, while Cancel denies it. A [runbook test](#testing) says which with `answer`.
+
+A clone that fails, or that the user stops, leaves nothing behind: the block removes the folder it was cloning into, which it made itself just before, checked inside the working folder again first. When a failed clone's folder can't be removed, as for a file the user may not delete, the run's message goes on to say that the folder is still there, in whole or in part, where, and why, for the user to delete it. If a folder is there by then, though the block found none or deleted it, something else made it: the run fails, and the block clones nothing and deletes nothing.
+
+## Cloning one folder
+
+With `prefilledRepoPath` (or **Repo Path**), the block makes a sparse clone: git fetches the repository's history without the files, then checks out only that folder. The sparse checkout is in cone mode, so the files at the top of the repository are checked out too.
+
+```mdx
+<GitClone
+  id="vpc"
+  title="Clone the VPC module"
+  prefilledUrl="https://github.com/acme/modules"
+  prefilledRepoPath="modules/vpc"
+  prefilledLocalPath="modules-vpc"
+/>
+```
+
+## Private repositories
+
+For an HTTPS URL, the block sends a token when it has one for the URL's host:
+
+1. The git credential that `gitAuthId` names, such as a [GitAuth](/authoring/blocks/gitauth/) block's, when it signed in to the URL's host. It is sent to no other host.
+2. Otherwise, a `GITHUB_TOKEN` or `GITLAB_TOKEN` among the block's variables, such as an auth block's that it names in `envFrom`. `GITHUB_TOKEN` goes only to `GITHUB_HOST`, or to `github.com` when that isn't set or is empty, and `GITLAB_TOKEN` only to `GITLAB_HOST`, or to `gitlab.com` when that isn't set or is empty.
+
+```mdx
+<GitClone
+  id="infra"
+  title="Clone the infrastructure repository"
+  prefilledUrl="https://github.com/acme/infrastructure-live"
+  envFrom={["github"]}
+/>
+```
+
+The token is sent as an HTTP header that lasts as long as each git command: it isn't in the URL, on git's command line, or in the clone's `.git/config`, and git doesn't fall back to the user's own credential helper. It goes to GitHub as `x-access-token` and to GitLab as `oauth2`, by the provider it is for, whatever the host's name.
+
+No token goes over plain HTTP, to another host, or with an SSH URL: an SSH clone uses the user's SSH keys and `~/.ssh/config`.
+
+No log line or message shows the token the clone sends. Where git's words echo it, such as a host's `remote:` lines, it shows as `[REDACTED]`, as an `Authorization` header's credentials, the value of a `token=` parameter, the password in a URL's `user:password@` and a GitHub or GitLab token known by its prefix, such as a GitHub token's `ghp_`, do. So does one an invisible character splits, such as a U+200B.
+
+While the block `gitAuthId` or `envFrom` names isn't signed in, this one waits for it. If that block can't give the run its token as the run starts, such as a sign-in that has just expired, the run fails, and its message links to that block, which the link scrolls to. A clone git refuses fails in git's words, with no link.
+
+Git runs without the token variables gh and glab read: `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, `OAUTH_TOKEN` and `CI_JOB_TOKEN`. A credential helper of the user's, such as `gh auth git-credential`, may answer any host with a token from its environment, so a host the block sends no token to doesn't get one that way. The helper still answers with the login it saved. A local checkout's git runs without them too.
+
+### SSH
+
+Git runs SSH without prompts. A host whose key isn't in `known_hosts` fails the clone, and the message says how to trust it, such as `ssh-keyscan github.com >> ~/.ssh/known_hosts`. A key with a passphrase works through the SSH agent.
+
+A sign-in's token goes only to an HTTPS URL, so an SSH URL on the host of the block's git credential uses the user's SSH keys, not the sign-in. A note under **Git URL** says so: "This URL uses your SSH keys, not your GitHub sign-in. Use the HTTPS URL to clone with the sign-in." Its **Use HTTPS URL** button puts the same repository's HTTPS URL in **Git URL**, as `git@gitlab.com:group/sub/project.git` becomes `https://gitlab.com/group/sub/project.git`, on the sign-in's host with its web port; there is no button for a path that has no HTTPS counterpart, such as `git@gitlab.com:/srv/git/project.git`. When such a clone fails for access, because no key is accepted or the host's key isn't known, its failure says the same, so an [AI agent](/commands/mcp/) sees it too.
+
+## Using a local checkout
+
+A user may already have the repository: a long-lived `infrastructure-live` checkout, or one an earlier block cloned. With the **Use local checkout** source, the block uses that checkout instead of cloning: it runs no clone, and nothing is fetched, pulled or changed. Its button says **Use This Repo**, and the block says **Selecting** while it checks the folder.
+
+```mdx
+<GitClone
+  id="live"
+  title="Use your infrastructure-live checkout"
+  prefilledRepoDir="infrastructure-live"
+/>
+```
+
+- The checkout goes in the session's working folder, as a clone does. **Local Checkout** (and `prefilledRepoDir`) is its folder there, relative to the working folder. An absolute path, or one that leads out of the working folder, is refused: as a prop, it is a configuration error. Typed in the form, an absolute path is the field's error, and the block doesn't run; one that leads out of the working folder fails the run before any git runs. A checkout elsewhere is [adopted](#adopting-a-checkout) instead, and both errors for an absolute path say so.
+- It must be the checkout's top folder, the one that holds `.git`. A folder inside a checkout fails the run, and the message names the top folder.
+- It needs Git 2.38 or later, checked before any git looks at the folder. An older Git doesn't honour `safe.bareRepository` (see [Git and a folder's own config](#git-and-a-folders-own-config)), so the run fails and names the version it found.
+
+Setting `prefilledRepoDir` starts the block on the local source. `source` chooses the starting source, and `hideSourceSelect` hides the choice, so the block stays on that source:
+
+```mdx
+<GitClone id="repo" title="Use your checkout" source="local" hideSourceSelect />
+
+<GitClone
+  id="repo"
+  title="Clone the infrastructure repository"
+  source="clone"
+  hideSourceSelect
+  prefilledUrl="https://github.com/acme/infra"
+/>
+```
+
+## Adopting a checkout
+
+A user may have the repository checked out somewhere else on their machine, such as `~/src/infrastructure-live`. With **Adopt Checkout**, in a clone's **Additional Settings**, the block clones that checkout instead of **Git URL**, into the clone's folder in the session's working folder, with no network: no host is asked. git clones it as it clones a URL, through its `upload-pack` (`git clone --no-local`): it packs the objects the checkout's branches and tags reach, and the clone checks and indexes them. No file of the checkout's is copied or linked into the clone, so nothing a script does to the clone's files, such as `chmod -R`, reaches the checkout, and a file a checkout links into its `.git` never reaches the clone. That takes longer than copying the files would, as git packs every object and checks it again, and much longer when the checkout's objects are loose: git writes a commit's objects loose and packs them later. On an Apple M4 Max with Git 2.54, a checkout of 150 MiB took 0.75 seconds to clone with its objects packed and 4.1 seconds with them loose, against 0.12 and 0.16 for a copy of its files. On another Apple M-series Mac, one of 600 MiB took 2.7 seconds packed and 47 to 49 seconds loose, against 0.4 and 0.5. Run `git repack -Ad` in the checkout first to make it fast: it packs the loose objects and keeps every one. Not `git gc`, which deletes the loose objects no branch, tag or reflog reaches once they are two weeks old, such as a commit dropped by a reset, nor `git repack -ad`, which deletes the packed ones.
+
+- **Adopt Checkout** is the checkout's full path, such as `/Users/you/src/infrastructure-live`. Only the user sets it, in the window: the block has no prop for it, and an [AI agent](/commands/mcp/)'s `set_inputs` doesn't enter it. Empty, the block clones **Git URL**.
+- The checkout must be one of the repository **Git URL** names: its top folder, with commits, and with a remote that names that repository, as its own config stores it, as for [**Use existing**](#where-the-clone-goes).
+- A partial clone, such as a sparse clone, lacks files its commits name, so it fails the run before anything is cloned. A checkout is one when any config git reads there names a promisor remote: its own, a file it includes, its worktree's, or yours. git reads each `remote.<name>.promisor` itself, so any value it takes as true counts, `1`, `2` and `on` among them. A `remote.<name>.partialCloneFilter` or an `extensions.partialClone` counts whatever its value. It is one too when a pack in it came from a promisor remote, whatever its config says. A checkout that lacks an object all the same fails the clone, as git packs the objects: the log names the one git could not read, the message says to adopt a full checkout or clone from **Git URL**, and the clone is removed. Refusing a partial clone first is what keeps a Git without the fix for CVE-2024-32004 from fetching what the checkout lacks, with the command the checkout's own config names for it (`remote.<name>.uploadpack`).
+- Its clone has only the [time limit](#limits), 10 minutes, not the 2 GiB and 100,000 files and folders a clone from **Git URL** stops at: you picked the checkout and can see its size, where a remote's is unknown until git has written it. The clone goes in the session's working folder, in Runbooks' own data, and can be as large as the checkout. To use a checkout without that copy, move it into the clone's folder and choose [**Use existing**](#where-the-clone-goes) instead.
+- The clone checks out **Ref**, or else the branch the checkout has, and only **Repo Path** when it is set. **Ref** must be a branch or a tag the checkout has as its own, as `git branch` and `git tag` list them there. A branch it has only from a remote, such as `origin/dev`, or a commit's hash, fails the run with git's `Remote branch <ref> not found in upstream origin`.
+- Its `origin` is the checkout's remote that names the repository **Git URL** names: the checkout's `origin` when that one does, else the first that does, without a password or token its URL holds: an https URL's user and password, any URL's password, query and fragment. So pushes from the clone go to that repository, never to a path on disk or another host the checkout's `origin` names. The log says which remote it took. The outputs are a clone's, from **Git URL**.
+- In the clone, `origin/<branch>` is the checkout's own branch, not the host's: it holds the checkout's commits, pushed or not. So `git status` in the clone can say it is up to date with `origin/main` while the host lacks a commit both have. The first `git fetch` in the clone, from the host its `origin` now names, sets them to the host's.
+- Changes the checkout has that aren't committed aren't cloned. The log says how many files there changed or aren't tracked: they stay there.
+- The block writes nothing in the checkout and never deletes it. A checkout that is the clone's folder, is in it or holds it, every link followed, fails the run before anything is deleted. With the clone's folder already there, **Delete & Clone** checks the checkout first, then deletes the folder and adopts; **Use existing** uses the folder and adopts nothing, and its log says it left **Adopt Checkout** aside.
+- A shallow checkout's clone is shallow too.
+- Submodules aren't cloned: their folders are empty in the clone, as after any clone without `--recurse-submodules`.
+- A checkout that borrows objects from another repository on the disk (`objects/info/alternates`) gives the clone those objects, packed with the rest: the clone borrows nothing.
+- No git the block runs in the checkout runs a command the checkout's config names (see [Git and a folder's own config](#git-and-a-folders-own-config)).
+- A checkout another user owns fails the run before anything is cloned: git won't run in it, and the message says so.
+- It needs Git 2.38 or later, as every use of a checkout on disk does (see [Git and a folder's own config](#git-and-a-folders-own-config)), Ubuntu 24.04's 2.43.0 among them. On a Git without the fixes for CVE-2024-32021 and CVE-2024-32004, a checkout made to turn a clone against its user is stopped as the block finds it: a clone through `upload-pack` copies and links no file of the checkout's, a partial clone is refused before any clone, and so is another user's checkout. A checkout changed after the block checks it and before git clones it is not checked again.
+
+## A repository with no commits
+
+A repository nobody has pushed to has no branch to check out. Cloning one, or using a checkout with no commits, fails the run: "The repository has no commits yet. Push a first commit to its default branch (main), then run this block again." The block gives no outputs, and a clone leaves no folder behind.
+
+## Limits
+
+A clone goes in the session's working folder, in Runbooks' own data, and a remote's size is unknown until git has written it, so Runbooks bounds what one clone from **Git URL** may take there. A run stops, and fails, at:
+
+- **10 minutes**, for the whole run: a sparse clone's steps and an [adopted checkout](#adopting-a-checkout)'s clone included. The block says only that it timed out: the ways round below fit a slow clone too. In a [runbook test](#testing), the test's `timeout` limits the run instead.
+- **2 GiB** in the clone's folder, `.git` included, counted as the sum of its files' sizes.
+- **100,000 files and folders** in the clone's folder, `.git` included.
+- **A path longer than the system opens** in the clone's folder: 1,024 bytes on macOS, 4,096 on Linux. Runbooks opens each folder by its whole path, so it can't measure what is under a longer one. The message names the start of the path, from the clone's folder, with each control or invisible character in it written as its code point, such as `<U+202E>`.
+
+An adopted checkout's clone has only the time limit: you picked the checkout and can see its size. Its clone can be as large as the checkout, in Runbooks' data.
+
+Runbooks measures the folder of a clone from **Git URL** each second while git runs, and once more as git ends. A clone past any of these bounds is stopped, its folder is removed as for any clone that fails, and the run's message names the bound and the ways round below that fit the clone: "The clone passed 2 GiB, the most Runbooks takes for one clone. To clone less, set Repo Path to the one folder you need. Or clone the repository into `<folder>` yourself, then run the block again and choose Use existing, which uses the folder as it is." A clone can pass 2 GiB by what git writes in the second before it is stopped.
+
+For a repository past a limit:
+
+- Clone only the folder you need, with **Repo Path** (see [Cloning one folder](#cloning-one-folder)): git then fetches the history without its files, and only the files it checks out.
+- Or put a checkout in the clone's folder yourself: clone the repository there, or move a checkout you have there, then run the block and choose [**Use existing**](#where-the-clone-goes). Runbooks doesn't measure a folder it uses as it is.
+- Or [adopt](#adopting-a-checkout) a checkout you have elsewhere on this machine: its clone isn't measured, but it is a second copy, in Runbooks' data.
+
+## Outputs
+
+Once a clone is done, the block says **Clone complete** in green in place of its form, with how many files it downloaded and its **Local path** in the session's working folder, which the button beside it copies in full. **Reset** brings the form back.
+
+Once a [local checkout](#using-a-local-checkout) is in use, the block says **Using local checkout** in the same green in place of its form, with how many files the checkout tracks, its **Remote** (the URL its config names, without a password or token, left out when it has none) and its **Repository path** in the session's working folder, which the button beside it copies in full. **Reset** brings the form back, and is how a user stops using the checkout: the blocks that read the block's outputs or its repository wait for it again, and the folder stays. **Use existing** clones nothing and has no summary: the block keeps its form.
+
+Below the log, **View Outputs** lists the outputs, as every block's does, closed until the user opens it (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)). A clone in the session's working folder shows there as `session/infra`, with its whole path on hover.
+
+The block always gives all of these, each empty when it doesn't apply, so a script can test one with `[ -n "$REPO_ID" ]`:
+
+| Output | Value |
+|--------|-------|
+| `clone_path` | The repository's folder, an absolute path. |
+| `repo_owner` | The owner, group or namespace in the URL, such as `acme` or `group/sub`. For a local checkout, from its `origin` remote, or its first remote when it has no `origin`. Empty when there is no remote, or the URL names no owner. |
+| `repo_name` | The repository's name, such as `infra`, read the same way. |
+| `org_id` | Empty. See [What changed](#what-changed). |
+| `repo_id` | Empty. See [What changed](#what-changed). |
+
+Later blocks read them as `{{ .outputs.<id>.clone_path }}`. A block that names this one in `repository` gets the path as `$REPO_FILES` too, and a [GitPullRequest](/authoring/blocks/gitpullrequest/) with an empty **Base Branch** merges into the branch this block checked out. A clone from **Git URL** checks out the branch **Ref** names, or the repository's default branch when **Ref** is empty. A clone of an [adopted checkout](#adopting-a-checkout) checks out **Ref**, or else the branch the checkout was on. A [local checkout](#using-a-local-checkout) gives the branch it is on, and so does **Use existing**, which doesn't check **Ref** out: a **Ref** you set isn't the base branch then. A tag or a commit gives no branch.
+
+## In a resumed session
+
+A [resumed session](/commands/sessions/#resuming-a-session) shows the block as it was, with its outputs, and then checks that its repository is still there: a git checkout whose top folder is the one the block cloned or selected. If it isn't, the block starts over, as **Reset** starts it: its outputs are withdrawn, and the blocks that read them or its repository wait for it again. The block then says **This block's repository is gone**, and why:
+
+- there is no folder there;
+- it is a file, not a folder;
+- git finds no repository there;
+- git finds it inside another checkout, which it names.
+
+The message stays until the block runs again or is reset. When the check can't tell, because git can't run, is older than 2.38 or can't read the folder's config, or the folder can't be read, the block keeps its repository.
+
+## Git and a folder's own config
+
+A repository's own config can name commands that git runs: `core.fsmonitor` is run by commands that look at the files, such as `git ls-files`. A checkout the user didn't make with this block, or a folder of repository files committed in another repository, can carry such config. So every git the block runs, for a clone and for a local checkout, runs with:
+
+- `core.fsmonitor=false`, so git runs no command a folder's config names to watch files;
+- `safe.bareRepository=explicit`, so git doesn't take a folder that only holds repository files (`HEAD`, `objects/`, `refs/`) for a repository.
+
+They are passed through the environment, after any git config the block's variables pass, so they win over the folder's config and over the block's own variables.
+
+For a local checkout, the block first reads the config git finds in the folder, and turns off each command the checkout's own config names: its hooks (`core.hooksPath` is your own, or none), a filter's `clean`, `smudge` and `process` (the filter is then required, so git refuses a file that needs it rather than reading it without), a signing program, and a credential helper (yours stay). Your own global and system config still applies. It does the same for each submodule git would enter, nested ones too, as it finds them in the checkout's index (`git ls-files`): an index of any size git lists within 5 seconds, with at most 1,000 submodules, at most 8 deep. On an Apple M4 Max with Git 2.54, the index of a checkout of 4 million files took 1.6 to 1.7 seconds to read. If git can't read the checkout's config or index, or a submodule's, or takes more than 5 seconds to, or the checkout holds more submodules than that, the run fails before any other git runs there. The error says which git failed and what it said, or which of these limits Runbooks stopped at. A submodule whose path isn't UTF-8 text fails the run the same way, since Runbooks can't name its folder to read its config, and the error gives the path as `git ls-files` prints it.
+
+For an [adopted checkout](#adopting-a-checkout), the block does the same for each git it runs in the checkout. Its clone runs as a clone from **Git URL** does: git gives the `upload-pack` it starts in the checkout none of that config, and `upload-pack` runs no command the checkout's config names, but the one that fetches what a partial clone lacks, which is why a partial clone is refused. The checkout's config isn't cloned, so git runs in the clone as in any clone.
+
+## Props
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `gitAuthId` | `string` | No |  | No | ID of a git credential block, such as a GitAuth, whose token the clone sends when it signed in to the URL's host: only to that host, and only over HTTPS. The block can't run until that block is done. |
+| `prefilledUrl` | `string` | No |  | No | The form's starting Git URL: the repository to clone, such as `https://github.com/acme/infra` or `git@github.com:acme/infra.git`. |
+| `prefilledRef` | `string` | No |  | No | The form's starting Ref: the branch or tag to clone. Empty: the repository's default branch. |
+| `prefilledRepoPath` | `string` | No |  | No | The form's starting Repo Path: the one folder of the repository to check out, such as `modules/vpc`, in a sparse clone. Empty or `.`: all of it. An absolute path, or one with a `..` part, is a configuration error. |
+| `prefilledLocalPath` | `string` | No |  | No | The form's starting Local Path: where the clone goes, relative to the session's working folder, such as `infra-live`. Empty: a folder named for the repository. An absolute path, one that leads out of the working folder or is the working folder itself, or one that names a `.git` folder is a configuration error. |
+| `prefilledRepoDir` | `string` | No |  | No | The form's starting Local Checkout: the top folder of a checkout already in the session's working folder, relative to it, refused as `prefilledLocalPath` is. One that holds a folder starts the block on the local source. A checkout anywhere else is adopted: the person sets Adopt Checkout to its full path. |
+| `source` | `"clone" \| "local"` | No |  | No | The source the block starts on: `"clone"`, to clone from the remote, or `"local"`, to use a checkout already in the working folder. Without it, `"local"` when `prefilledRepoDir` holds a folder, else `"clone"`. |
+| `hideSourceSelect` | `boolean` | No | `false` | No | Whether the form hides its Source field, so the block stays on the source it starts on. |
+| `showFileTree` | `boolean` | No |  | No | Accepted, and has no effect yet: the window has no file workspace. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `envFrom` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. |
+| `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+| `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `githubAuthId` | `string` | No |  | No | Deprecated: the old name of `gitAuthId`, read as it, with a warning. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+More on [private repositories](#private-repositories) (`gitAuthId`, and a `GITHUB_TOKEN` or `GITLAB_TOKEN` that `envFrom` or `env` gives, which the clone sends as its token and git doesn't get), [cloning one folder](#cloning-one-folder) (`prefilledRepoPath`), [where the clone goes](#where-the-clone-goes) (`prefilledLocalPath`) and [using a local checkout](#using-a-local-checkout) (`prefilledRepoDir`, `source`, `hideSourceSelect`). [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks) covers `envFrom`, [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env) covers `env`, [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, and [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`.
+
+### Deprecated props
+
+`githubAuthId` (string), the old name of `gitAuthId`, is read as it, and Runbooks shows a warning that names the `gitAuthId` to write instead. A block that has both is a configuration error.
+
+## Instruction mode
+
+In [instruction mode](/intro/instruction-mode/), the block shows the clone as a command to run by hand, `git clone [--branch <ref>] -- <url> [<local path>]`, from its props, where `--` keeps git from reading a URL or path that starts with `-` as an option, with a note to use a sparse checkout when `prefilledRepoPath` is set. A block on the local source shows `cd <prefilledRepoDir>` instead, with a leading `~/` left for the shell to expand. A password in the URL isn't shown. A value that can't be pasted safely, one with a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or over 4,096 characters, is left out of the command, and the block says why.
+
+## Testing
+
+In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, with the test's working folder: `success` once the clone is done, `fail` when it fails. A test clones over the network, as the app does, unless git is told to read the URL as a local folder or a git bundle, with `url.<folder>.insteadOf` passed in `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`: from the test case's `env`, with a bundle kept beside the runbook (see [Testing GitClone blocks](/authoring/testing/#testing-gitclone-blocks)), or from a Command's `$RUNBOOK_ENV` that the block names in `envFrom`. A block without a `prefilledUrl` gets its URL from the test's `inputs`, as `<id>.gitUrl`.
+
+A clone into a folder that is already there, such as one an earlier step made, fails its step unless the step says what to do with the folder: `answer: delete` to delete it and clone, or `answer: use` to use it as it is (see [Where the clone goes](#where-the-clone-goes)).
+
+A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the test's `inputs` give its full path, as `<id>.adoptCheckout`. A test file can't name a folder its run makes, so the checkout is one made before the test runs.
+
+## What changed
+
+- The block needs a `title`. Before, it defaulted to "Clone Repository".
+- A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Before, the block used `gitAuthId`.
+- `awsAuthId`, `googleAuthId` and `azureAuthId` work as more `envFrom` sources, each with a warning that gives the `envFrom` to write. Before, the block took only `gitAuthId` and `githubAuthId`.
+- The clone's settings are a form: the user edits **Ref**, **Repo Path** and **Local Path** in **Additional Settings** and clicks **Clone**. On the local source the same button says **Use This Repo**, as before.
+- **Clone** stays clickable while the only problem is the form's own fields: clicking it clones nothing, shows each field's message, and says how many there are. Before, it was off while **Git URL** was empty.
+- A clone into a folder that is already there asks to **Delete & Clone**, **Use existing** or **Cancel**. Before, it offered **Delete & Clone** and **Cancel**. **Use existing** is new: it uses a checkout of the same repository as the clone's result.
+- After a run, the block offers **Clone** (or **Use This Repo**) and **Reset**. **Clone** runs it again at once, so a clone into the folder it made asks what to do with the folder. **Reset** starts the block over: the blocks that read its outputs or its repository wait for it again, and the folder stays. Before, the block offered one button, **Clone again**, or **Stop using this repo** on the local source, which started it over as **Reset** does.
+- A local checkout must be in the session's working folder, named relative to it. Before, `prefilledRepoDir` and **Browse…** took any folder, an absolute path included. A checkout anywhere else is adopted instead: **Adopt Checkout** clones it into the working folder, with no network (see [Adopting a checkout](#adopting-a-checkout)).
+- A local checkout must be its top folder. Before, any folder inside a checkout worked.
+- A local checkout needs Git 2.38 or later. Before, Git 2.31 to 2.37 worked too, with a check of their own for folders of repository files.
+- A local checkout with more than 1,000 submodules, nested ones included, with submodules nested more than 8 deep, or with a submodule whose path isn't UTF-8 text, fails the run, as does one whose config or index git can't read within 5 seconds (see [Git and a folder's own config](#git-and-a-folders-own-config)). Before, the block read neither.
+- `prefilledLocalPath` and `prefilledRepoDir` that leave the working folder, and a `prefilledRepoPath` that leaves the repository, are configuration errors. Before, they failed when the user clicked.
+- A Local Path, `prefilledLocalPath` or `prefilledRepoDir` that names a `.git` folder is refused, and a repository named `.git` clones into `repo`. Before, the block cloned into such a folder.
+- A repository with no commits fails the run. Before, the block offered **Create default branch**, which pushed an empty commit to the remote.
+- A run stops at 10 minutes, and a clone from **Git URL** at 2 GiB, 100,000 files and folders, or a path longer than the system opens; an adopted checkout's clone has only the time limit (see [Limits](#limits)). Before, a clone had no limit.
+- A credential `gitAuthId` names is sent only when it signed in to the clone URL's host. For another host, the block uses a `GITHUB_TOKEN` or `GITLAB_TOKEN` among its variables, as for a block that names none. Before, the named block's token was used.
+- Git runs without the token variables gh and glab read (see [Private repositories](#private-repositories)). Before, git ran with them, so a credential helper that reads one could send it to any host.
+- `org_id` and `repo_id` are always given, and always empty: the block can't ask GitHub for them yet. Before, a GitHub clone with a token gave them.
+- The help beside **Ref** no longer ends with a tip to use the GitHub or GitLab browser above it.
+- The [repository browsers](#browsing-repositories) list the account the block's `gitAuthId` names, by its provider. Before, the GitHub browser listed whatever GitHub token the session held, from any block or from the environment, and was hidden for an account in no organization, and the GitLab browser needed the block linked to a GitLab sign-in. A block with no `gitAuthId` has no browser now. A list is at most 500 long and searches the host past that, where GitHub's was not cut. Each list is asked for again each time the browser opens; before, the organizations or groups were kept once loaded. The path preview under **Local Path** isn't there.
+- The note about an [SSH URL](#ssh) on the sign-in's host is there as before, and a clone by SSH that fails for access repeats it in its failure.
+- `showFileTree` has no effect: the window has no file workspace yet.
+- An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `clone` and `use_local_checkout` actions.
+- In a resumed session, a repository whose folder git now finds inside another checkout is gone. Before, the block kept it.
+- In a resumed session, a check that can't tell (an older Git, a config git can't read, a folder that can't be read) keeps the repository. Before, the block started over.
+- In a resumed session, the block doesn't check which branch the repository is on. Before, it said when the repository was on another branch than the one it cloned or found.
+- A run that fails because the block `gitAuthId` or `envFrom` names can't give it its token links to that block (see [Private repositories](#private-repositories)). Before, the error named no block.
+- The message that the repository is gone goes when the block runs again. Before, it stayed until a run succeeded.

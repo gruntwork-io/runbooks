@@ -1,162 +1,105 @@
 ---
 title: Shell execution context
-description: How Runbooks runs scripts and keeps environment state between blocks
+description: What a script runs with, where it starts, and what it can pass to later blocks
 ---
 
-## Environment persists between blocks
+## Each run starts fresh
 
-Scripts in Check and Command blocks share one session. When a Bash script exits with code 0 or 2, Runbooks applies its environment changes to the session, and later blocks see them.
+Every run of a `<Command>`, `<Check>` or `<Finish>` script is a new process. What a script changes in its own shell ends with it:
 
-| What persists | Example |
-|---------------|---------|
-| Environment variables | `export AWS_PROFILE=prod` stays set for later blocks |
-| Working directory | `cd /path/to/project` changes where later scripts run |
-| Unset variables | `unset DEBUG` removes the variable for later blocks |
+| What the script does | What later blocks see |
+|----------------------|-----------------------|
+| `export AWS_PROFILE=prod` or `unset DEBUG` | Nothing. Write `NAME=value` to `$RUNBOOK_ENV`, and name the block in their `envFrom`. |
+| `os.environ["VAR"] = "value"` in Python | Nothing. A script in any language can write to `$RUNBOOK_ENV`. |
+| `cd /path/to/project` | Nothing. Each script starts in the [session's directory](/commands/sessions/), or in the repository its block names. |
+| Writes `key=value` to `$RUNBOOK_OUTPUT` | An output, once the script exits 0 or 2 |
+| Writes `NAME=value` to `$RUNBOOK_ENV` | A variable, in the blocks that name it in `envFrom`, once the script exits 0 or 2 |
+| Leaves files in `$GENERATED_FILES` | Files in the generated folder, once the script exits 0 or 2 |
+| Writes plans as JSON to `$RUNBOOK_PLAN_DIR` | Nothing. Its own block shows what they will change, once the script exits, whatever its exit code, or its time limit stops it |
+| Writes files anywhere else, such as in `$REPO_FILES` | The files on disk, whatever its exit code |
 
-Changes made by a script that exits with any other code, times out or is cancelled are discarded.
+Earlier versions of Runbooks kept a Bash script's exports, unsets and `cd` for every later block. See [Migrating](/authoring/migrating/), and [Environment variables](/authoring/inputs-and-outputs/#environment-variables) for `$RUNBOOK_ENV` and `envFrom`.
 
-### Bash scripts only
+## A run's environment
 
-:::caution[Environment persistence requires Bash]
-Only scripts with a `#!/bin/bash` or `#!/bin/sh` shebang, or no shebang, can change the session. Scripts in other languages can read the session's environment variables, but a change such as `os.environ["VAR"] = "value"` in Python does not reach later blocks.
-:::
+Runbooks builds each run's environment when the run starts, from these layers, a later one winning:
 
-| Script type | Can read env vars | Can set persistent env vars |
-|-------------|-------------------|-----------------------------|
-| Bash (`#!/bin/bash`) | Yes | Yes |
-| Sh (`#!/bin/sh`) | Yes | Yes |
-| Python (`#!/usr/bin/env python3`) | Yes | No |
-| Ruby (`#!/usr/bin/env ruby`) | Yes | No |
-| Node.js (`#!/usr/bin/env node`) | Yes | No |
-| Other interpreters | Yes | No |
+1. The environment Runbooks started with, less every variable a sign-in block gives a run, such as `AWS_ACCESS_KEY_ID`, `GOOGLE_APPLICATION_CREDENTIALS` and `GITHUB_TOKEN`, and less the names Runbooks keeps for itself.
+2. The variables of each block the block's `envFrom` names, in order: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials.
+3. The block's [`env`](/authoring/blocks/command/#setting-variables-with-env) prop.
+4. The [variables Runbooks sets](#built-in-environment-variables) for the run.
 
-Runbooks wraps each Bash script in Bash code that writes the environment and working directory to temporary files when the script exits. That wrapper cannot run under another interpreter, and a child process cannot change its parent's environment.
-
-Because the wrapper is Bash code, scripts with a `#!/bin/sh` shebang run under `bash`. On Debian and Ubuntu, `sh` is `dash`, which can't run the wrapper. Bash runs POSIX `sh` scripts as they are. For `#!/bin/sh` scripts Runbooks also turns on Bash's `xpg_echo` option, so `echo "a\nb"` prints two lines, as `sh` does on macOS, Debian and Ubuntu. Scripts with a `#!/bin/bash` shebang keep Bash's default, where `echo` prints `\n` literally unless you pass `-e`.
-
-### Multiline environment variables
-
-Values with embedded newlines, such as RSA keys and JSON, persist across blocks unchanged. Runbooks captures the environment with NUL-terminated output (`env -0`).
-
-```bash
-#!/bin/bash
-export SSH_KEY="-----BEGIN RSA PRIVATE KEY-----
-MIIEpAIBAAKCAQEA...
------END RSA PRIVATE KEY-----"
-
-export JSON_CONFIG='{
-  "database": "postgres",
-  "settings": { "timeout": 30 }
-}'
-```
-
-### `trap` handlers
-
-Scripts can set their own `EXIT` trap for cleanup.
-
-```bash
-#!/bin/bash
-TEMP_DIR=$(mktemp -d)
-trap "rm -rf $TEMP_DIR" EXIT
-
-# Your script logic...
-export RESULT="computed value"
-```
-
-Runbooks captures the environment in its own `EXIT` handler, so it intercepts `trap` calls that name `EXIT` and saves your handler. The usual `trap` forms all work: `trap -- cleanup EXIT`, `trap cleanup INT EXIT` (the `INT` handler is installed as usual), and resets such as `trap - EXIT` or `trap EXIT`. When your script exits:
-
-1. Your trap handler runs.
-2. Runbooks captures the environment and working directory.
-3. The script exits with its original exit code.
-
-### One session per runbook
-
-The app has one window and one session. Every script in a runbook shares it. Runbooks saves the session, and opening the runbook again resumes it, even after you restart the app. See [Sessions](/commands/sessions/). To reset the environment, use the session controls in the UI. To start the runbook over, choose **File > Reset Session**. To go back to an earlier session, choose **File > Switch Session…**.
+So a script gets a sign-in block's variables, such as `AWS_ACCESS_KEY_ID` or `GITHUB_TOKEN`, only from a sign-in block it names in `envFrom`, even when the terminal that started Runbooks had one set. Runbooks removes only those variables, and no files: an `AWS_PROFILE` or `GH_CONFIG_DIR` the terminal set stays, and `aws`, `gh`, `gcloud` and `az` still find their own logins and config files. See [Credentials reach only the blocks that name them](/authoring/migrating/#credentials-reach-only-the-blocks-that-name-them). The first three layers have a size limit: see [Execution context](/authoring/blocks/command/#execution-context).
 
 ### Starting environment
 
-The session starts from the environment the Runbooks app was started with.
+The first layer is the environment the Runbooks app was started with. If you start it from a terminal, scripts see that terminal's variables, such as its `PATH`, but for the sign-in blocks' variables above. If you start it from Finder, the Dock or a desktop entry, on macOS or Linux, Runbooks runs your login shell once as it starts and takes its variables, so scripts get the `PATH` and the variables your shell profile sets.
 
-If you start Runbooks from a terminal or an SSH session, it uses that terminal's environment as it is. A variable you set on the command line that starts Runbooks, such as `AWS_PROFILE=prod`, is the value your scripts see.
+### When PATH is read again
 
-If you start Runbooks from Finder, the Dock or a desktop launcher on macOS or Linux, it first runs your login shell once as `$SHELL -ilc` and copies the environment that shell ends up with. Because the shell is both a login and an interactive shell, it reads your profile and rc files, so your `PATH` and the variables they export are available to scripts.
+On macOS and Linux, however you started it, Runbooks reads `PATH` again from your login shell:
 
-On Windows, Runbooks uses the environment it was started with.
+- each time its window comes to the front;
+- before each [Prerequisites](/authoring/blocks/prerequisites/) check, **Check again** too, which waits for the read.
 
-A [resumed session](/commands/sessions/#resuming-a-session) starts from that same environment, and then gets back the variables its scripts and auth blocks had set or unset when it was last open.
+It adds the folders your login shell's `PATH` has and Runbooks' doesn't to the end of the `PATH` every script starts with. It removes and reorders none, and changes no other variable. So a tool you install in a terminal, even into a folder your profile only now puts on `PATH`, is found once you come back to Runbooks. An AWS, Google Cloud or Azure sign-in block finds it too on **Check again**, which opens the block's credential provider again with `PATH` as it is then. A block that is signed in keeps the provider it has.
 
-When a [\<Prerequisites\>](/authoring/blocks/prerequisites/) block can't find a tool, Runbooks runs your login shell again, on macOS and Linux, to read `PATH`. It adds the directories that `PATH` has and the session's doesn't to the end of the session's `PATH`, and of the environment later sessions start from. See [Tools installed after Runbooks started](/authoring/blocks/prerequisites/#tools-installed-after-runbooks-started).
+One read runs at a time. A read asked for while one runs, by the window or by a check, starts when that one ends, and a check waits for it, so it sees what changed before you clicked. A login shell that doesn't finish within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. A read that is stopped or fails leaves `PATH` as it was. A Prerequisites check that waited for it says so under its block's description and in its log, and looks on the `PATH` from before; the app's log says why too.
 
-Scripts start in the [session's directory](/commands/sessions/), not in the folder that contains the runbook. A script that changes directory moves later scripts with it, as [How script changes are applied](#how-script-changes-are-applied) describes.
+The window says so too, in a notice at the top: why the read failed, that scripts keep the `PATH` from before, and what a read needs: `SHELL` names a login shell that is installed, and `$SHELL -ilc env` finishes soon in a terminal and prints your environment, `PATH` among it, without much else. It shows once for each failure, which lasts until a read ends well. While your login shell keeps failing, coming back to Runbooks doesn't bring back a notice you closed, nor does opening another runbook. The notice goes once a read ends well, and the next read that fails shows it again.
 
-### How script changes are applied
-
-When a Bash script exits with code 0 or 2, Runbooks applies only what that script changed:
-
-- Variables the script exported or changed are set to their new values.
-- Variables the script unset are removed from the session.
-- The working directory changes only if the script changed directory.
-
-Everything else in the session is left as it is. If the session changed while the script was running, for example because an auth block added credentials, those changes are kept and the script's changes are applied on top of them. If the script and something else both changed the same variable, the script's value wins.
-
-If you open a different runbook while a script is running, the finished script's changes are discarded. The same applies to a sign-in or a `<GitClone>` still in progress when you switch: its credentials and checkout are not added to the new runbook's session. Sign in or clone again from the new runbook.
-
-[Switching sessions](/commands/sessions/#switching-sessions) with **File > Switch Session…** stops a running script instead. Runbooks asks first.
+On Windows, Runbooks doesn't read `PATH` again: restart it to pick up a changed `PATH`.
 
 ### Running scripts at the same time
 
-You can click Run on a block while another block's script is still going, and both keep running. Runbooks holds a block back when it can tell the block has to wait: the block uses the outputs of a block that is running, names a block in `dependsOn` that hasn't succeeded, or would overlap with an `exclusive` block. See [Run order](/authoring/blocks/command/#run-order).
+You can click Run on a block while another block's script is still going, and both keep running. Runbooks holds a block back while it has to wait: it reads the outputs of a block that is running, a block its `dependsOn` or `envFrom` names isn't done, or it would overlap with an `exclusive` block. See [Run order](/authoring/blocks/command/#run-order).
 
-Runbooks can't tell that one script reads a variable or a directory another script sets. A script gets the session as it stood when you clicked Run, and Runbooks applies its changes when it finishes, so two scripts running together don't see each other's changes. If a script needs what an earlier block exported, name the earlier block in its `dependsOn`. When overlapping scripts set the same variable, or both change directory, the last one to finish wins.
-
-Runbooks discards the environment changes of a script you stop.
+Two scripts running at once share no variables and no directory, only the files on disk. A block that names another in `envFrom` gets what that block's latest run wrote.
 
 ## Built-in environment variables
 
-Runbooks sets the following environment variables for every script:
+Runbooks sets these for every script, and keeps their names for itself: `env` can't set them, and a script can't write them to `$RUNBOOK_ENV`.
 
 | Variable | Description |
 |----------|-------------|
-| `GENERATED_FILES` | Path to a temporary directory where scripts can write files to be captured. Files written here appear in the **Generated files** tab when the script exits with code 0 or 2. |
-| `REPO_FILES` | Path to the active git worktree: the one selected in the workspace's repository dropdown, which is the first one added, whether by a clone or a [local checkout](/authoring/blocks/gitclone/#using-a-local-checkout), until you select another. Unset until a `<GitClone>` block has added a repository. |
-| `RUNBOOK_OUTPUT` | Path to a file where scripts can write `key=value` pairs to produce [block outputs](/authoring/blocks/command/#block-outputs) for later blocks. Write `sensitive:key=value` to mask a credential in the UI (see [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs)). |
-| `RUNBOOK_PLAN_DIR` | Path to a temporary directory where scripts can write OpenTofu plans as JSON, such as with Terragrunt's `--json-out-dir`. The block shows what they will change (see [Showing a plan](/authoring/blocks/command/#showing-a-plan)). |
+| `RUNBOOK_OUTPUT` | Path to a file where the script writes `key=value` lines, its [block outputs](/authoring/inputs-and-outputs/#producing-outputs). Write `sensitive:key=value` to hide a credential (see [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs)). |
+| `RUNBOOK_ENV` | Path to a file where the script writes `NAME=value` lines, the [variables](/authoring/inputs-and-outputs/#environment-variables) the blocks that name it in `envFrom` get. |
+| `GENERATED_FILES` | Path to an empty folder of the run's own. What the script leaves there is copied to the generated folder when it exits 0 or 2. |
+| `REPO_FILES` | Path to the repository the block names with `repository`. Unset in a block that names none. |
+| `RUNBOOK_PLAN_DIR` | Path to an empty folder of the run's own, where the script writes OpenTofu plans as JSON, such as with Terragrunt's `--json-out-dir`. The block shows what they will change (see [Showing a plan](/authoring/blocks/command/#showing-a-plan)). |
 
-Each script also gets log files. The `log_info`, `log_warn`, `log_error` and `log_debug` functions append to `RUNBOOK_LOG`, and each of their lines names its level. `RUNBOOK_INFO_LOG`, `RUNBOOK_WARN_LOG`, `RUNBOOK_ERROR_LOG` and `RUNBOOK_DEBUG_LOG` take lines that don't name a level, which show up at the file's level. Any command or script can append to them all, and their lines appear in the block's logs as the script writes them. The files are deleted when the run ends. See [Log files](/authoring/blocks/command/#log-files).
+Each script also gets log files. The `log_info`, `log_warn`, `log_error` and `log_debug` functions append to `RUNBOOK_LOG`, and each of their lines names its level. `RUNBOOK_INFO_LOG`, `RUNBOOK_WARN_LOG`, `RUNBOOK_ERROR_LOG` and `RUNBOOK_DEBUG_LOG` take lines that don't name a level, which show up at the file's level. The files are deleted when the run ends. See [Log files](/authoring/blocks/command/#log-files).
+
+Every name that starts with `RUNBOOK_` is kept for Runbooks, not only these.
 
 ### Capturing output files
 
-Write files to `$GENERATED_FILES` to save them to the generated files directory:
+Write files to `$GENERATED_FILES` to save them to the generated folder:
 
 ```bash
 #!/bin/bash
-# Generate a config and capture it
 tofu output -json > "$GENERATED_FILES/outputs.json"
 
-# Create subdirectories as needed
 mkdir -p "$GENERATED_FILES/config"
 echo '{"env": "production"}' > "$GENERATED_FILES/config/settings.json"
 ```
 
-Files are captured only when the script exits with code 0 or 2. If the script fails, files written to `$GENERATED_FILES` are discarded.
+Files are copied only when the script exits 0 or 2. Symbolic links aren't copied. See [Writing to generated files](/authoring/blocks/command/#writing-to-generated-files).
 
-See [Capturing output files](/authoring/blocks/command/#capturing-output-files) for more.
+### Changing a repository's files
 
-### Modifying cloned repositories
+A block that names a [`<GitClone>`](/authoring/blocks/gitclone/) block with `repository` starts in that repository, and `$REPO_FILES` holds its path:
 
-If a `<GitClone>` block has cloned a repository, use `$REPO_FILES` to modify files in it:
+```mdx
+<Command id="add-setting" repository="clone-repo" path="scripts/add-setting.sh" />
+```
 
 ```bash
 #!/bin/bash
-if [ -n "${REPO_FILES:-}" ]; then
-    echo "Modifying files in cloned repo: $REPO_FILES"
-    echo "new config" >> "$REPO_FILES/settings.hcl"
-else
-    echo "No git worktree available"
-fi
+echo "new config" >> "$REPO_FILES/settings.hcl"
 ```
 
-Writes to `$REPO_FILES` go straight to the checkout on disk, whatever the script's exit code. They show up in the **Changed files** tab.
+Writes to `$REPO_FILES` go straight to the checkout on disk, whatever the script's exit code.
 
 ## Non-interactive shell
 
@@ -164,11 +107,11 @@ Scripts run in a non-interactive shell, which limits what they can use:
 
 | Feature | Available | Notes |
 |---------|-----------|-------|
-| Environment variables | Yes | The session's environment, including changes from earlier blocks |
+| Environment variables | Yes | The run's environment, as [built above](#a-runs-environment) |
 | Binaries in `$PATH` | Yes | `git`, `aws`, `tofu` and so on |
 | Shell aliases | No | `ll`, `la`, custom aliases |
 | Shell functions | No | `nvm`, `rvm`, `assume` and so on |
-| RC files | No | Scripts do not source `.bashrc` or `.zshrc`. On a desktop launch Runbooks reads them once at startup for exported variables only (see [Starting environment](#starting-environment)). |
+| RC files | No | Scripts do not source `.bashrc` or `.zshrc` |
 | A terminal (TTY) | No | Tools may turn off colors and progress bars, and a `sudo` password prompt fails |
 | Standard input | No | Input is empty, so `read` and confirmation prompts get no answer. Use non-interactive flags such as `-auto-approve` or `-y` |
 
@@ -226,10 +169,12 @@ If a script starts with a shebang such as `#!/bin/bash` or `#!/usr/bin/env pytho
 | Shebang | Interpreter |
 |---------|-------------|
 | `#!/bin/bash` | Bash |
-| `#!/bin/sh` | Bash (see [Bash scripts only](#bash-scripts-only)) |
+| `#!/bin/sh` | Bash, with its `xpg_echo` option on |
 | `#!/bin/zsh` | Zsh |
 | `#!/usr/bin/env python3` | Python 3 |
 | `#!/usr/bin/env node` | Node.js |
+
+A script for bash or sh runs under `bash`, which first loads the [logging functions](/authoring/blocks/command/#logging). Bash runs POSIX `sh` scripts as they are. For a `#!/bin/sh` script Runbooks turns on Bash's `xpg_echo` option, so `echo "a\nb"` prints two lines, as `sh` does on macOS, Debian and Ubuntu. A `#!/bin/bash` script keeps Bash's default, where `echo` prints `\n` as written unless you pass `-e`.
 
 Start each script with a shebang so the interpreter does not depend on the default:
 
@@ -243,21 +188,13 @@ set -e
 
 The Runbooks repository has demo runbooks for these features.
 
-[`runbook-execution-model`](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/runbook-execution-model) covers environment persistence:
+[`runbook-execution-model`](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/runbook-execution-model) covers passing variables between blocks:
 
-- Setting and reading environment variables across blocks
-- Working directory persistence
-- Multiline environment variables (RSA keys, JSON)
-- Non-Bash scripts reading persistent environment variables
+- Writing variables to `$RUNBOOK_ENV` and reading them through `envFrom`
+- Multiline values (RSA keys, JSON)
+- A Python script reading the variables, and its `os.environ` changes going nowhere
+- A `cd` that doesn't carry over to the next block
 
-[`capture-files-from-scripts`](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/capture-files-from-scripts) covers file capture:
+[`capture-files-from-scripts`](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/capture-files-from-scripts) covers using `$GENERATED_FILES` to capture generated files.
 
-- Using `$GENERATED_FILES` to capture generated files
-- Creating OpenTofu configs from environment variables set in earlier blocks
-
-[`file-workspace`](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/file-workspace) covers the file workspace:
-
-- Cloning a repository with `<GitClone>` and browsing its files
-- Using `$REPO_FILES` to modify files in a cloned repo
-- Writing templates directly into a worktree with `target="worktree"`
-- Viewing changes in the **Changed files** diff view
+[`file-workspace`](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/file-workspace) covers cloning a repository with `<GitClone>` and using `$REPO_FILES` to change its files.

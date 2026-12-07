@@ -1,0 +1,14 @@
+{
+  "version": "0.17.1",
+  "cli": {
+    "darwin-arm64": "ee8ed8271f972abfb2431141cde2ac5e8ab333879b5687538f6dff140732f7a7",
+    "darwin-amd64": "238b100b2a53a0328ff5144779c671a66d20f832408a48eef337b897fcdc59b1",
+    "linux-arm64": "6aca8be3a454522c6b4f7a0bdccbf0a64d429234817bae38f11dbc40c3c0956f",
+    "linux-amd64": "1575dfeb81f16b5b8b8e7852e896ce3b720e3f5398a455bfe6bff9866489ff1e",
+    "windows-amd64": "ea78a958e308a605c3e4b3e6ff016aeb584c1f2696d534eb2e5b1ab3ad701f64"
+  },
+  "wasm": {
+    "boilerplate-full.wasm.br": "4394227f0abc99da3970052f0848d278f97b59ed5b4efa3efe69aad995e2d6b4",
+    "wasm_exec.js": "0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14"
+  }
+}

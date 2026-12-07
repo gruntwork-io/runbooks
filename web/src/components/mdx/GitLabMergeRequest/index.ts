@@ -1,1 +1,0 @@
-export { GitLabMergeRequest } from "./GitLabMergeRequest"

@@ -1,0 +1,34 @@
+# Pages in a runbook
+
+Each frame names its page and where it comes from, and loads the page only
+after a click on **Load page**.
+
+A site, at a height in pixels:
+
+<Iframe id="docs" src="https://runbooks.gruntwork.io/authoring/blocks/command/" title="Command block docs" height={600} />
+
+A site at half the window's height, with no title:
+
+<Iframe id="half" src="https://runbooks.gruntwork.io/authoring/runbook-structure/" height="50vh" />
+
+A site on this machine:
+
+<Iframe id="dev_server" src="http://localhost:5173/" title="Dev server" />
+
+A page from the runbook's assets folder, with the stylesheet and the script
+next to it:
+
+<Iframe id="local" src="./assets/site/index.html" title="Local site" height={260} />
+
+A title that shows a form's value:
+
+<Inputs id="config">
+```yaml
+variables:
+  - name: Environment
+    type: string
+    default: staging
+```
+</Inputs>
+
+<Iframe id="dashboard" inputsId="config" src="https://example.com/dashboard" title="Dashboard for {{ .inputs.Environment }}" />

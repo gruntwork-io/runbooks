@@ -1,0 +1,17 @@
+# GitAuth, from prefixed variables
+
+`github` reads only the `APP_` variables, so it never runs gh, and no token of the machine's reaches it. `runbooks test`, and the app and `runbooks mcp` with the fake providers on, take its token at face value; otherwise the app and `runbooks mcp` check it with github.com.
+
+<GitHubAuth
+  id="github"
+  title="Sign in to GitHub"
+  detectCredentials={[{ env: { prefix: "APP_" } }]}
+/>
+
+`deploy` gets the token through `envFrom`.
+
+<Command
+  id="deploy"
+  envFrom={["github"]}
+  command={`test "$GITHUB_TOKEN" = fake-github-token-0001 || exit 7`}
+/>

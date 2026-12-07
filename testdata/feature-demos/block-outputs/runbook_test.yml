@@ -45,6 +45,8 @@ tests:
         fuzz:
           type: enum
           options: [engineering, product]
+      # path: the folder select-dir picks, so its step runs and gives PATH
+      select-dir.path: "infra/prod"
 
     # steps:
     #   # Note: Order matters! Blocks that produce outputs must run before
@@ -106,20 +108,24 @@ tests:
       #   block: account-config
       #   min_count: 1
 
-      # A sensitive: output is stored under its plain key with its real value
+      # A sensitive: output is stored under its plain key. A test can't read
+      # its value, only that it exists: the length below shows it is real
       - type: output_exists
         block: fetch-api-token
         output: api_user
-      - type: output_matches
+      - type: output_exists
         block: fetch-api-token
         output: api_token
-        pattern: "^demo-[0-9]+-token$"
       # A downstream script's template gets the real token (demo-<10-digit
       # timestamp>-token, 21 characters), not <redacted> (10)
       - type: output_equals
         block: use-api-token
         output: token_length
         value: "21"
+      - type: output_equals
+        block: select-dir
+        output: PATH
+        value: infra/prod
 
     # cleanup:
     #   - command: rm -rf /tmp/test-resources

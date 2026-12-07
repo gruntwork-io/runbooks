@@ -1,0 +1,15 @@
+#!/bin/sh
+# A stand-in for mise: answers what this runbook's scripts ask, records each
+# call, and reaches no network.
+set -eu
+. "$(dirname "$0")/../record.sh"
+record mise "$@"
+
+case "${1:-} ${2:-}" in
+  "ls-remote opentofu") printf '%s\n' 1.10.5 1.10.6 1.10.7 ;;
+  "ls-remote terragrunt") printf '%s\n' 0.93.9 0.93.10 0.93.11 ;;
+  *)
+    echo "mise ERROR stub: unknown command: $*" >&2
+    exit 1
+    ;;
+esac

@@ -12,7 +12,8 @@ and talks to git and your git host for you.
 In instruction mode, Runbooks performs no actions. Nothing is executed, no
 credentials are captured, and no files, clones, or pull requests are written.
 The runbook renders top to bottom with the same prose, and each block shows the
-command or step to perform by hand, with a button to copy it.
+command or step to perform by hand. A click selects a command whole, and a copy
+of it is the command as written.
 
 ## When to use it
 
@@ -42,7 +43,7 @@ banner at the top of every runbook says that nothing runs automatically.
 
 | Block | Interactive | Instruction mode |
 |---|---|---|
-| Command, Check | Run button. The app executes the script. | The block's title, or "Run this command:" or "Run this check:" if it has none, with the resolved command in a copy block. A nested `<Inputs>` stays a form above the command. File-backed scripts keep the source viewer. The block's [`env`](/authoring/blocks/command/#passing-values-as-environment-variables) variables appear as `export` lines before the command, or in a copy block of their own before a script. |
+| Command, Check | Run button. The app executes the script. | The block's title, or "Run this command:" or "Run this check:" if it has none, with the resolved command in a copy block. A nested `<Inputs>` stays a form above the command. File-backed scripts keep the source viewer. The block's [`env`](/authoring/blocks/command/#setting-variables-with-env) variables appear as `export` lines before the command, or in a copy block of their own before a script. |
 | Finish | Finish button. Runs the optional final check, then celebrates and shows the next steps. | The block's title, "Finish this runbook" unless you set another, with the final check in a copy block, if the block has one, and the next steps, always shown. Ticking **Mark as done** celebrates and [marks the session finished](/commands/sessions/#finishing-a-session). |
 | Prerequisites | Check button. Looks for each tool on PATH and checks its version. | The block's title, or "Make sure these tools are installed:" if it has none, with each tool's version and install hint, and the commands that check them in a copy block. |
 | AwsAuth | SSO, profile, or key UI. Captures credentials. | "Log into AWS in the `<account>` account", with the configured SSO details. No capture. |
@@ -79,6 +80,14 @@ such as `<bucket>`:
   step yourself, then paste the value in. The command updates as you type. A
   [sensitive output](/authoring/inputs-and-outputs/#sensitive-outputs) always
   gets a field, even if its step already ran, so the command never shows it.
+
+## Invisible characters in a command
+
+A value filled into a command, such as a file's name from a block's prop, can hold characters that draw as nothing, or that change how the text around them reads. They are the Unicode format characters, such as U+202E, which reverses the text after it, and U+200B, a zero-width space; the default-ignorable ones, such as the Hangul filler U+3164; and the control characters, such as backspace, but not the tab, the line feed or the carriage return.
+
+The command shows each one in its place by its code point, such as `U+202E`, highlighted, and a run of one character once, with how many, such as `U+200B ×2`. Hover a mark to see where it is. Past 1,000 marks the command stops and says so.
+
+Copying a command copies the characters themselves, not the marks, so what you paste is what Runbooks would run. Look for marks before you paste: the characters are in the paste, drawn as nothing, and can change what a terminal reads. Copying part of a command copies that part, and all of a mark you select any of. A selection that runs on past the command into other text copies the marks as text, such as `U+202E`, not the characters.
 
 ## Tracking your progress
 

@@ -1,0 +1,273 @@
+---
+title: <Prerequisites>
+---
+
+The `<Prerequisites>` block lists the tools a runbook needs and checks that each one is installed: on PATH, at the version the runbook asks for, and able to run. It lists each tool with its install hint, and the command it runs to read the tool's version, so the user sees what the check runs before they trust the runbook.
+
+Put it near the top of the runbook, before the blocks that use the tools.
+
+## Basic usage
+
+````mdx
+<Prerequisites id="tools" title="Tools this runbook needs">
+
+```yaml
+tools:
+  - git
+  - name: tofu
+    version: ">= 1.6"
+    install: "[Install OpenTofu](https://opentofu.org/docs/intro/install/)"
+  - name: gh
+    description: Opens the pull request at the end of the runbook.
+    optional: true
+    install: Run `brew install gh`.
+```
+
+</Prerequisites>
+````
+
+The block lists the tools. When the user clicks **Check the tools**, it looks for each one, and says how the check went: every tool installed, only optional ones missing (a warning), or a required one missing or out of date (a failure). It marks each tool with what it found, under the tool's name: the version it read and where the tool is, or what is wrong, and the install hint of each tool with a problem. A failed check marks its tools too. The log has a line for each tool as well. Once a check has ended, the button says **Check again**.
+
+## vs. Check
+
+A [Check](/authoring/blocks/check/) can test anything, but you write the script, including the version comparison and the message for each tool. A Prerequisites block takes a list of tools and does the rest: it finds each one as a script would, compares versions, and logs each tool's result. It runs no script of yours: what it runs is the tool list, which the block shows.
+
+## Props
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `successMessage` | `string` | No |  | Yes | What the line above the tools says once every tool is found, in place of "The tools this runbook needs are installed.". Inline markdown. |
+| `warnMessage` | `string` | No |  | Yes | What the line above the tools says once only optional tools are missing or out of date, in place of "The required tools are installed. Some optional ones are missing or out of date.". Inline markdown. |
+| `failMessage` | `string` | No |  | Yes | What the line above the tools says once the check fails, as it does when a required tool is missing or out of date, or when the check is stopped, in place of "Install or update the tools marked below, then check again.". Inline markdown. |
+| `runningMessage` | `string` | No |  | Yes | What the line above the tools says while the check runs, in place of "Checking the tools...". Inline markdown. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `envFrom` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. |
+| `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+| `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `githubAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `gitAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+The tools are the [tool list](#the-tool-list) inside the block, not a prop. `inputsId` names the forms whose values `env` and the tool list's text read, and `envFrom` names a block whose variables the check runs with, such as a Command that installs a tool and writes its folder to `PATH` in `$RUNBOOK_ENV`: see [Tools a runbook installs](#tools-a-runbook-installs). More on [run order](/authoring/blocks/command/#run-order) (`dependsOn`) in the Command docs. [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`, and the Command docs' [deprecated props](/authoring/blocks/command/#deprecated-props) the deprecated names.
+
+### The tool list
+
+The block's content is a YAML code fence with a `tools:` list, and nothing else. Each entry is a tool's name, a map with these keys, or an [`anyOf` list](#alternatives) of tools any one of which will do:
+
+| Key | Description |
+|-----|-------------|
+| `name` | Required. The command to look for on PATH, such as `tofu`. It starts with a letter or digit, and has only letters, digits, `.`, `_`, `+` and `-`, so it can't be a path. |
+| `description` | What the runbook uses the tool for. |
+| `version` | The versions the runbook works with, such as `">= 1.6"`. See [Version constraints](#version-constraints). Quote it: YAML reads an unquoted `1.10` as the number 1.1. |
+| `versionArgs` | The arguments that make the tool print its version, as a list such as `[version, --client]`, or a string that is split at spaces. Defaults to `--version` for a tool with a `version`. Give it to a tool without a `version` to publish the version it prints and to check that the tool runs. The arguments run as written: one that reads a value, such as `{{ .inputs.context }}`, is a configuration error, and so is one the block couldn't show in the command it runs and gives to paste: one with a control character, a character the window doesn't show, such as U+202E, or over 4,096 characters. The error names the argument. A line break is fine: a script given with `-c` keeps its lines, inside the command's quotes. A template that is the tool's own, such as `--format "{{ .Client.Version }}"` for `docker version`, is kept as written. |
+| `install` | How to install the tool. |
+| `optional` | `true` for a tool the runbook can do without. A missing or outdated optional tool makes the check warn. Default `false`. |
+
+A tool's `description` and `install`, and an `anyOf` list's `description`, support inline markdown. A value they read, such as `{{ .inputs.mirror }}`, is filled in as text, so it can't add a link or formatting, and waiting for it doesn't hold the check back.
+
+Every mistake in the list, such as a key that isn't one of these or a version constraint Runbooks can't read, is a configuration error at its own line, and the block can't run.
+
+### Alternatives
+
+When any one of several tools will do, list them under `anyOf`. A runbook that opens a pull request with `gh` on GitHub, or a merge request with `glab` on GitLab, needs only the one for the user's Git host:
+
+```yaml
+tools:
+  - git
+  - anyOf:
+      - name: gh
+        install: "[Install the GitHub CLI](https://cli.github.com/)"
+      - name: glab
+        install: "[Install the GitLab CLI](https://gitlab.com/gitlab-org/cli#installation)"
+    description: Opens the pull request on GitHub, or the merge request on GitLab.
+```
+
+The block shows the tools under **Any one of these**. The check meets the list when it finds one of them, at the right version if that tool has a `version`. The log says of the others that the tool it found is installed instead.
+
+Each tool under `anyOf` is a name or a map with the keys above, except `optional`. The `anyOf` entry itself has:
+
+| Key | Description |
+|-----|-------------|
+| `anyOf` | Required. The tools, two or more. A list can't hold another `anyOf` list. |
+| `description` | What the runbook uses the tools for. |
+| `optional` | `true` when the runbook can do without all of them. A list none of whose tools is found then makes the check warn. Default `false`. |
+
+Each tool in the list publishes its own [outputs](#outputs), so a later block can tell which one is installed from the `<tool>_path` that isn't empty:
+
+```mdx
+<Command
+  id="open-pr"
+  env={{ GH_CLI_PATH: "{{ .outputs.tools.gh_path }}" }}
+  command={`if [ -n "$GH_CLI_PATH" ]; then
+  gh pr create --fill
+else
+  glab mr create --fill
+fi`}
+/>
+```
+
+## How the check works
+
+When the user clicks **Check the tools**, Runbooks:
+
+1. Reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of PATH: see [Tools a runbook installs](#tools-a-runbook-installs).
+2. Looks for each tool on PATH, with the check's environment and working directory, the way a script finds a command (`type -P` in bash). Only an executable file counts, not a shell function or alias.
+3. Runs each tool it found that has a `version` or `versionArgs`, with its version arguments, at most four at once. Each tool gets 15 seconds. A tool whose version command exits with a non-zero code, or doesn't finish, is broken, whatever it printed. A version manager's shim, such as mise's, can be on PATH and still fail to run a tool, and its error can name a version.
+4. Reads the first version number in what each tool that ran printed, on stdout or stderr. A version number is two or more numbers joined by dots, such as `1.8.2`.
+5. Compares each version with the tool's constraint.
+
+The check runs only when the user clicks **Check the tools**, or **Check again** after a check. Opening the runbook runs nothing, and neither does resuming its [session](/commands/sessions/): a resumed session shows the last check's marks, a failed check's too, as it ended. While the check runs, **Cancel** stops it.
+
+### What it runs
+
+The check runs no script of the runbook's. Bash looks the tools up with a script of Runbooks' own, which takes the tool names as its arguments, then runs each tool at the path it found with the tool's `versionArgs` as its arguments, and nothing else. So it runs only what the tool list says, which is part of the runbook you trust. The block shows each tool's version command, such as `kubectl version --client`, before you trust the runbook, and the [trust prompt](/authoring/opening-runbooks/#trusting-a-runbook) lists each Prerequisites block among the blocks that may run commands and scripts on your computer.
+
+A tool's `versionArgs` can run more than a version check: `name: bash` with `versionArgs: [-c, "…"]` runs that script. The block shows it as `bash -c '…'`, each of the script's lines on a line of its own, so read the commands it shows before you trust a runbook.
+
+### The log
+
+The log stays closed while the check runs, as the tool list shows what it found, and so does **View Outputs**: open either from its bar. The block keeps its size from the check to its result.
+
+The log has a line for each tool, tagged `[INFO]` when it's found, `[WARN]` when an optional one isn't, and `[ERROR]` when a required one isn't: where it found the tool and the version it read, or what went wrong. When a tool printed no version number, the log quotes the first line it printed. For a broken tool, it quotes the first three lines it printed. The last line sums the check up.
+
+A tool with neither `version` nor `versionArgs` is only looked for on PATH, since not every tool takes `--version`. To check that such a tool runs, give it `versionArgs`, such as `-V` for `ssh`.
+
+### Version constraints
+
+`version` takes the syntax of OpenTofu's `required_version`:
+
+| Constraint | Versions |
+|------------|----------|
+| `1.6.0` or `= 1.6.0` | Exactly 1.6.0 |
+| `!= 1.6.0` | Any but 1.6.0 |
+| `> 1.6`, `>= 1.6`, `< 2.0`, `<= 2.0` | Newer or older than the version |
+| `~> 1.6` | 1.6 or newer, up to but not including 2.0: only the last number given can go up |
+| `~> 1.6.2` | 1.6.2 or newer, up to but not including 1.7 |
+
+Separate conditions with commas to require all of them, as in `">= 1.6, < 2.0"`. Versions compare number by number, and a missing number counts as 0, so `1.6` is the same version as `1.6.0`. Only the numbers count: a tool that prints `1.7.0-beta1` is at version 1.7.0, and a constraint can't name a pre-release.
+
+### Status
+
+The block marks each tool with what the check found, and its line says the version and where the tool is, or what is wrong. Before the first check, each tool's mark is a grey dot. A broken tool's line shows what its version command printed. A tool's install hint shows only while it has a problem. An `anyOf` list's mark is its own: found when the check found one of its tools, whose others are marked not needed, with no problem and no install hint.
+
+A tool is one of:
+
+- **Found**: on PATH, at a version that meets its constraint if it has one.
+- **Missing**: not on PATH.
+- **Wrong version**: on PATH, at a version that doesn't meet its constraint.
+- **Unknown version**: on PATH, and its version command succeeded, but it printed no version number to compare with its `version`. The log quotes what it printed.
+- **Broken**: on PATH, but its version command exited with a non-zero code, didn't finish within 15 seconds, or couldn't run. The log quotes what it printed.
+
+The block succeeds when every tool is found, counting an `anyOf` list as found when one of its tools is. It warns when only optional tools or lists aren't found. A required one that isn't found fails it, and the block's error names the tools to install or update.
+
+## Tools a runbook installs
+
+The check looks on the PATH it runs with: the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`.
+
+Before each check, **Check again** too, Runbooks reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of the PATH every script starts with. It does the same each time its window comes to the front. So a tool you install yourself, in a terminal, is found when you check again, even into a folder your shell profile only now puts on PATH. One read runs at a time: a check that starts while one runs waits for the next, which starts when that one ends, so it sees what changed before you clicked. A check can wait up to about 20 seconds for a slow login shell.
+
+A login shell that hasn't finished within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. When PATH can't be read again, the check looks on the PATH from before, and the block says so under its description as the check starts: **The run used the PATH from before**, and why, such as "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds." Its log says so too. The tools still decide whether the check passes. The block's note goes when it runs again or is reset, and a resumed session doesn't show it. The window shows a notice too, until a read ends well or you dismiss it: see [When PATH is read again](/security/shell-execution-context/#when-path-is-read-again).
+
+A block that installs a tool into a folder of its own, not one your login shell's PATH has, should put that folder on PATH in `$RUNBOOK_ENV`, and the Prerequisites block should name it in `envFrom`:
+
+````mdx
+<Command
+  id="install-tools"
+  command={`mkdir -p bin
+curl -fsSL https://example.com/tool -o bin/tool && chmod +x bin/tool
+echo "PATH=$PWD/bin:$PATH" >> "$RUNBOOK_ENV"`}
+/>
+
+<Prerequisites id="tools" title="Tools this runbook needs" envFrom={["install-tools"]}>
+
+```yaml
+tools:
+  - name: tool
+    version: ">= 1.0"
+```
+
+</Prerequisites>
+````
+
+On Windows, Runbooks doesn't read PATH again: restart Runbooks to find a tool installed into a new folder on PATH.
+
+## Outputs
+
+A check that succeeds or warns publishes outputs for later blocks:
+
+| Output | Value |
+|--------|-------|
+| `<tool>_path` | Where the tool is, or empty when it isn't on PATH |
+| `<tool>_version` | The version the check read, or empty when it couldn't read one. Only for a tool with a `version` or `versionArgs`. |
+| `<tool>_error` | How the tool's version command failed, or empty when it ran. Only for a tool with a `version` or `versionArgs`. |
+
+Each of a tool's outputs is published, empty when it doesn't apply, so a block that reads one runs whether the tool was found or not. To tell, test it in the script, as in `[ -n "$TOFU_VERSION" ]`.
+
+`<tool>` is the tool's name with each character that isn't a letter, a digit or `_` turned into `_`, so `session-manager-plugin` publishes `session_manager_plugin_path`. A name that starts with a digit gets a `_` in front. Two tools whose names come out the same, such as `docker-compose` and `docker_compose`, are a configuration error.
+
+```mdx
+<Command
+  id="show-tofu"
+  env={{ TOFU_VERSION: "{{ .outputs.tools.tofu_version }}" }}
+  command='echo "Using tofu $TOFU_VERSION"'
+/>
+```
+
+A check that fails publishes no outputs, so the blocks that read them wait, as they do for a failed Check. See [Block outputs](/authoring/inputs-and-outputs/#block-outputs).
+
+## Run order
+
+Other blocks can name a Prerequisites block in `dependsOn`, so they can't run until its check succeeds or warns:
+
+```mdx
+<Command id="deploy" dependsOn="tools" command="tofu apply" />
+```
+
+The check runs commands, so it can't start while an `exclusive` block runs, and an `exclusive` block can't start while the check runs. See [Run order](/authoring/blocks/command/#run-order).
+
+## Instruction mode
+
+In [instruction mode](/intro/instruction-mode/), the block lists the tools with their version constraints and every install hint, each tool marked with a grey dot as no check has run, and shows commands that check them: the version command of each tool the block reads a version of, and `command -v <name>` for the others. An `anyOf` list's commands are on one line, joined with `||`, so the line succeeds when any of its tools is installed.
+
+## Testing
+
+`runbooks test` checks the tools the same way, on the PATH the test runs with: the environment `runbooks test` started with, the test's `env`, and what the blocks named in `envFrom` exported. The step's status is the check's: `success` when every tool is found, `warn` when only optional ones aren't, and `fail` when a required one isn't.
+
+```yaml
+tests:
+  - name: tools
+    steps:
+      - block: tools
+        expect: success
+        assertions:
+          - type: output_matches
+            block: tools
+            output: tofu_version
+            pattern: ^1\.
+```
+
+## What changed
+
+- The block needs a `title`. Before, it defaulted to "Tools this runbook needs".
+- The check reads PATH again from your login shell before every check, and says under the block's description when it couldn't; the window says so too, in a notice at the top, until a read ends well or you dismiss it. Before, it read PATH again only when a tool was missing, and said so only in its log. Runbooks also reads it again each time its window comes to the front, for every script.
+- The check runs with the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. Before, it ran with the session's environment, which held every variable earlier blocks exported.
+- `awsAuthId`, `googleAuthId`, `azureAuthId`, `githubAuthId` and `gitAuthId` work as more `envFrom` sources, each with a warning that gives the `envFrom` to write. Before, the block had none of these props.
+- The block shows each tool's version command, before the runbook is trusted. Before, the commands showed only in instruction mode.
+- An argument in `versionArgs` that reads a value is a configuration error. Before, it reached the tool as text.
+- An argument in `versionArgs` with a control character, a character the window doesn't show, such as U+202E, or over 4,096 characters is a configuration error, which names it. Before, the check ran it.
+- Every mistake in the tool list is reported, each at its own line. Before, the block showed the first.
+- Each of a tool's outputs is published, empty when it doesn't apply: `<tool>_version` and `<tool>_error` for each tool with a `version` or `versionArgs`. Before, `<tool>_version` was published only for a tool found on PATH, and `<tool>_error` only for a broken tool, so a block that read one waited.
+- The button says **Check the tools** before the first check, in place of **Check**. After a check it says **Check again**, as before.

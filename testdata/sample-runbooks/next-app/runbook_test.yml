@@ -1,6 +1,6 @@
 # Test configuration for next-app runbook
-# This runbook is heavily network-dependent (GitHub, npm), so tests skip
-# the external steps and validate what can be tested locally.
+# This runbook is heavily network-dependent (GitHub, npm). With no GitHub
+# token, gh-auth finds none, and every block that needs it waits.
 
 version: 1
 
@@ -10,23 +10,26 @@ settings:
 
 tests:
   - name: skip-without-credentials
-    description: All blocks skip gracefully when no GitHub credentials or network access is available
+    description: With no GitHub credentials, every block behind gh-auth is blocked
     env:
       GITHUB_TOKEN: ""
       GH_TOKEN: ""
       RUNBOOKS_GITHUB_TOKEN: ""
+    # create-repo's form has its values, so it waits for gh-auth alone.
+    inputs:
+      repo-inputs.GithubOrgName: test-org
     steps:
       - block: check-bun
-        expect: skip
+        expect: success
       - block: gh-auth
         expect: skip
       - block: create-repo
-        expect: skip
+        expect: blocked
       - block: clone-repo
-        expect: skip
+        expect: blocked
       - block: create-next-app
-        expect: skip
+        expect: blocked
       - block: welcome-card
-        expect: skip
+        expect: blocked
       - block: create-pr
-        expect: skip
+        expect: blocked

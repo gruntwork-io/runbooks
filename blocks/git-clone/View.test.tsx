@@ -1,0 +1,217 @@
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { Schema } from "effect"
+import { renderToStaticMarkup } from "react-dom/server"
+import { BlockStatus } from "@runbooks/blocks-core/status"
+import { codePointName } from "@runbooks/core/protocol"
+import { installClipboard, installDom } from "@runbooks/ui/test-dom"
+import type { CloneFindings } from "./findings.ts"
+
+// The view draws with Radix and cmdk, which decide as they load whether there
+// is a page: it loads once a page is installed (test-dom.ts), so that no test
+// after this one finds a popover that never opens. Its copy button is clicked
+// in the same page.
+const uninstall = installDom()
+afterAll(uninstall)
+const { GitCloneView } = await import("./View.tsx")
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+afterEach(cleanup)
+
+// What GitClone's view draws from its status and what its run found. The view
+// in the window, with the frame's task view below it, is e2e/git-clone.spec.ts's.
+
+const status = Schema.decodeUnknownSync(BlockStatus)
+const DONE = status({ _tag: "Done", outcome: "success" })
+const FOUND = { files: 13, path: "/work/s1/target-repo", inWorkingFolder: "target-repo" }
+const REMOTE = "https://git.example.com/acme/infra.git"
+/** What a local checkout's run finds: the same, and that it cloned nothing, with its remote. */
+const LOCAL_FOUND = { ...FOUND, local: { remote: REMOTE } }
+const LOCAL_WITHOUT_REMOTE = { ...FOUND, local: {} }
+const MARKDOWN = "<p>Clone the repository.</p>"
+
+/** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E, a tab and a line break each as ‹U+XXXX›. */
+const oneLine = (text: string) =>
+  text.replace(/[\u202E\t\n]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
+
+const drawn = (shown: BlockStatus | undefined, findings: CloneFindings | undefined) =>
+  renderToStaticMarkup(
+    <GitCloneView
+      status={shown}
+      oneLine={oneLine}
+      instructionMode={false}
+      act={() => {}}
+      lookup={() => () => {}}
+      slot={() => null}
+      {...(findings === undefined ? {} : { findings })}
+    >
+      <p>Clone the repository.</p>
+    </GitCloneView>,
+  )
+
+/** The text of each paragraph in `markup`, its tags left out. */
+const lines = (markup: string) =>
+  Array.from(markup.matchAll(/<p[^>]*>(.*?)<\/p>/g), ([, inner]) =>
+    (inner ?? "").replace(/<[^>]+>/g, ""),
+  )
+
+describe("GitClone's view", () => {
+  it("draws its markdown, then today's green summary once a clone is done: a check, Clone complete, how many files, and the local path in the working folder, the whole of it on hover and copied by its button", () => {
+    const markup = drawn(DONE, FOUND)
+    expect(markup.startsWith(MARKDOWN)).toBe(true)
+    expect(markup).toContain(
+      '<div role="status" class="mb-3 flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4">',
+    )
+    expect(lines(markup)).toEqual([
+      "Clone the repository.",
+      "Clone complete",
+      "Downloaded 13 files",
+      "Local path:session/target-repo",
+    ])
+    expect(markup).toContain('title="/work/s1/target-repo"')
+    expect(markup).toContain('aria-label="Copy full path"')
+    // A check, a folder and the copy button's icon.
+    expect(markup.match(/<svg/g)).toHaveLength(3)
+  })
+
+  it("draws today's panel for a local checkout, in the same green: a check, Using local checkout, how many files it tracks, its remote, and its path in the working folder, the whole of it on hover and copied by its button", () => {
+    const markup = drawn(DONE, LOCAL_FOUND)
+    expect(markup.startsWith(MARKDOWN)).toBe(true)
+    expect(markup).toContain(
+      '<div role="status" class="mb-3 flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4">',
+    )
+    expect(lines(markup)).toEqual([
+      "Clone the repository.",
+      "Using local checkout",
+      "13 tracked files",
+      `Remote: ${REMOTE}`,
+      "Repository path:session/target-repo",
+    ])
+    expect(markup).toContain('title="/work/s1/target-repo"')
+    expect(markup).toContain('aria-label="Copy full path"')
+    // A check, a folder and the copy button's icon.
+    expect(markup.match(/<svg/g)).toHaveLength(3)
+    // It cloned nothing: none of a clone's words.
+    expect(markup).not.toContain("Clone complete")
+    expect(markup).not.toContain("Downloaded")
+    expect(markup).not.toContain("Local path:")
+  })
+
+  it("says a local checkout's one file as one, leaves out a count git didn't give, and its remote when it has none", () => {
+    expect(lines(drawn(DONE, { ...LOCAL_FOUND, files: 1 }))).toContain("1 tracked file")
+    const { files: _, ...uncounted } = LOCAL_FOUND
+    expect(drawn(DONE, uncounted)).not.toContain("tracked")
+    expect(lines(drawn(DONE, LOCAL_WITHOUT_REMOTE))).toEqual([
+      "Clone the repository.",
+      "Using local checkout",
+      "13 tracked files",
+      "Repository path:session/target-repo",
+    ])
+  })
+
+  it("draws no Remote row when the remote is empty, as when it has none: a checkout whose origin has an empty URL gives an empty remote", () => {
+    const shown = lines(drawn(DONE, { ...FOUND, local: { remote: "" } }))
+    expect(shown).toEqual(lines(drawn(DONE, LOCAL_WITHOUT_REMOTE)))
+    expect(shown.some((line) => line.startsWith("Remote:"))).toBe(false)
+  })
+
+  it("draws a local checkout's remote as the frame draws one line, and marks it in its tooltip, as its path is", () => {
+    const remote = "https://git.example.com/ac\u202Eme/in\tfra.git"
+    const markedRemote = { ...FOUND, local: { remote } }
+    const markup = drawn(DONE, markedRemote)
+    expect(markup).not.toMatch(/[\u202E\t\n]/u)
+    expect(lines(markup)).toContain(
+      "Remote: https://git.example.com/ac‹U+202E›me/in‹U+0009›fra.git",
+    )
+    expect(markup).toContain('title="https://git.example.com/ac[U+202E]me/in[U+0009]fra.git"')
+  })
+
+  it("shows the clone's whole path when it has no label in the working folder", () => {
+    const { inWorkingFolder: _, ...unlabelled } = FOUND
+    expect(lines(drawn(DONE, unlabelled))).toContain("Local path:/work/s1/target-repo")
+  })
+
+  it("draws the clone's path, labelled or whole, as the frame draws one line, and marks it in each tooltip", () => {
+    const path = "/work/s1/ta\u202Erget\trepo\nx"
+    const marked = "/work/s1/ta[U+202E]rget[U+0009]repo[U+000A]x"
+    for (const [found, shown] of [
+      [
+        { path, inWorkingFolder: "ta\u202Erget\trepo\nx" },
+        "session/ta‹U+202E›rget‹U+0009›repo‹U+000A›x",
+      ],
+      [{ path }, "/work/s1/ta‹U+202E›rget‹U+0009›repo‹U+000A›x"],
+    ] as const) {
+      const markup = drawn(DONE, found)
+      expect(markup).not.toMatch(/[\u202E\t\n]/u)
+      expect(lines(markup)).toContain(`Local path:${shown}`)
+      expect(markup).toContain(`title="${marked}"`)
+      expect(markup).toContain(`title="Copy full path: ${marked}"`)
+    }
+  })
+
+  it("draws its summary's words in the green that reads at 4.5:1 on its surface (theme.test.ts), not the brighter one", () => {
+    const markup = drawn(DONE, FOUND)
+    expect(markup.match(/text-success-muted-foreground/g)).toHaveLength(5)
+    expect(markup).not.toMatch(/text-success[" ]/)
+  })
+
+  it("says one file as one, and leaves out a count git didn't give", () => {
+    expect(lines(drawn(DONE, { ...FOUND, files: 1 }))).toContain("Downloaded 1 file")
+    const { files: _, ...uncounted } = FOUND
+    expect(drawn(DONE, uncounted)).not.toContain("Downloaded")
+  })
+
+  it("draws only its markdown before a clone, while one runs, after a failed one or one done with warnings, and when nothing was cloned", () => {
+    for (const [shown, findings] of [
+      [undefined, undefined],
+      [status({ _tag: "Idle" }), undefined],
+      [status({ _tag: "Running" }), undefined],
+      [status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } }), FOUND],
+      [status({ _tag: "Done", outcome: "warning" }), FOUND],
+      [DONE, undefined],
+    ] as const)
+      expect(drawn(shown, findings)).toBe(MARKDOWN)
+  })
+})
+
+describe("GitClone's copy button", () => {
+  const copyButton = () => screen.getByRole("button", { name: "Copy full path" })
+
+  it("puts the clone's real path on the clipboard, each invisible character, tab and line break in it, not the marked text its tooltip shows", async () => {
+    const written = installClipboard()
+    const path = "/work/s1/ta\u202Erget\trepo\nx"
+    render(
+      <GitCloneView
+        status={DONE}
+        oneLine={oneLine}
+        instructionMode={false}
+        act={() => {}}
+        lookup={() => () => {}}
+        slot={() => null}
+        findings={{ path }}
+      >
+        <p>Clone the repository.</p>
+      </GitCloneView>,
+    )
+    expect(copyButton().title).toContain("[U+202E]")
+    await act(async () => void fireEvent.click(copyButton()))
+    expect(written).toEqual([path])
+  })
+
+  it("puts the whole path on the clipboard for a clone in the working folder, not the `session/` label the summary shows", async () => {
+    const written = installClipboard()
+    render(
+      <GitCloneView
+        status={DONE}
+        oneLine={oneLine}
+        instructionMode={false}
+        act={() => {}}
+        lookup={() => () => {}}
+        slot={() => null}
+        findings={FOUND}
+      >
+        <p>Clone the repository.</p>
+      </GitCloneView>,
+    )
+    await act(async () => void fireEvent.click(copyButton()))
+    expect(written).toEqual([FOUND.path])
+  })
+})

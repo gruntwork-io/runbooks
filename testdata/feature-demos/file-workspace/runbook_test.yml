@@ -1,5 +1,6 @@
 # Test configuration for file-workspace demo
 # Tests the worktree workspace, generated files workspace, and both together.
+# The clone reads test-remotes/infra-live.bundle, not GitHub: see its README.
 
 version: 1
 
@@ -10,15 +11,35 @@ settings:
 tests:
   - name: full-workspace-flow
     description: Clone a repo, modify and generate into worktree, then generate standalone files
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/infra-live.bundle.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/gruntwork-io/runbooks-infrastructure-live-example
+      # A dead proxy: a clone the mapping misses fails, and never reaches GitHub.
+      HTTPS_PROXY: http://127.0.0.1:9
+      https_proxy: http://127.0.0.1:9
+      NO_PROXY: ""
+      no_proxy: ""
     inputs:
       env-config.AccountName: "dev-sandbox"
       env-config.Environment: "dev"
-      deploy-notes.AccountName: "dev-sandbox"
-      deploy-notes.Environment: "dev"
     steps:
       # Part 1: Worktree workspace
       - block: clone-infra
         expect: success
+        assertions:
+          - type: output_matches
+            block: clone-infra
+            output: clone_path
+            pattern: "/infra-live$"
+          - type: output_equals
+            block: clone-infra
+            output: repo_owner
+            value: gruntwork-io
+          - type: output_equals
+            block: clone-infra
+            output: repo_name
+            value: runbooks-infrastructure-live-example
       - block: modify-repo
         expect: success
       - block: account-config
@@ -38,6 +59,8 @@ tests:
       - type: file_contains
         path: "../infra-live/root.hcl"
         contains: "custom_bucket_prefix"
+      - type: file_not_exists
+        path: "../infra-live/CODEOWNERS"
       # Template was generated into the worktree
       - type: file_exists
         path: "../infra-live/docs/account.hcl"
@@ -57,25 +80,47 @@ tests:
         path: "deploy-notes.md"
         contains: "Deployment Notes"
 
-  - name: generated-only
-    description: Generate files without cloning (no network required)
+  - name: staging-account
+    description: The same flow with a staging account's inputs, which reach the clone and both generated files
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/infra-live.bundle.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/gruntwork-io/runbooks-infrastructure-live-example
+      # A dead proxy: a clone the mapping misses fails, and never reaches GitHub.
+      HTTPS_PROXY: http://127.0.0.1:9
+      https_proxy: http://127.0.0.1:9
+      NO_PROXY: ""
+      no_proxy: ""
+    # deploy-notes reads env-config's AccountName and Environment, read-only.
     inputs:
       env-config.AccountName: "test-account"
       env-config.Environment: "staging"
-      deploy-notes.AccountName: "test-account"
-      deploy-notes.Environment: "staging"
     steps:
       - block: clone-infra
-        expect: skip
+        expect: success
+        assertions:
+          - type: output_matches
+            block: clone-infra
+            output: clone_path
+            pattern: "/infra-live$"
       - block: modify-repo
-        expect: skip
+        expect: success
       - block: account-config
-        expect: skip
+        expect: success
       - block: generate-config
         expect: success
       - block: deploy-notes
         expect: success
     assertions:
+      - type: file_contains
+        path: "../infra-live/root.hcl"
+        contains: "custom_bucket_prefix"
+      - type: file_contains
+        path: "../infra-live/docs/account.hcl"
+        contains: 'environment  = "staging"'
+      - type: file_contains
+        path: "../infra-live/docs/account.hcl"
+        contains: "test-account"
       - type: file_exists
         path: "deploy-config.yaml"
       - type: file_exists

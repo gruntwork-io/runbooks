@@ -1,0 +1,1455 @@
+/**
+ * A run's environment. The engine tests run toy tasks
+ * that note the environment they were given; a credential source is tested
+ * through its seam with a toy handle, and `credentials.test.ts` runs one in
+ * a session. Four tests are today's security regression tests for the
+ * script environment allowlist, by name.
+ */
+import { describe, expect, it } from "bun:test"
+import { Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
+import { BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
+import type { BlockStatus } from "@runbooks/blocks-core/status"
+import type { CredentialEnv, CredentialValue } from "../credential/provider.ts"
+import {
+  type EnvSession,
+  revealed,
+  type UseEnvSession,
+  withEnvSession,
+} from "../test-utils/envSessions.ts"
+import { FileWriteError } from "../errors/index.ts"
+import { hashOf } from "../domain/files/generated.ts"
+import { Engine } from "./engine.ts"
+import { FileSystem } from "../services/FileSystem.ts"
+import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asTask } from "../test-utils/views.ts"
+import {
+  type BaseEnvironment,
+  baseEnvironment,
+  buildRunEnv,
+  type CredentialHandle,
+  credentialSource,
+  type EnvSource,
+  leftOutOfBase,
+  providerEnvironment,
+  type RunEnvLayers,
+  taskSource,
+  withLiveEnvironment,
+  withReserved,
+} from "./env.ts"
+import { type EventEnvelope, type FileChange, LIMITS } from "./protocol.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const blockId = Schema.decodeSync(BlockId)
+
+// ---------------------------------------------------------------------------
+// Through the engine
+// ---------------------------------------------------------------------------
+
+/** The view of `block`, which the test made a task, as it is now. */
+const taskView = (rb: EnvSession, block: string) => Effect.map(rb.view(block), asTask)
+
+/** Each spawn a `Shell` block made, with the env it handed the spawner. */
+let spawns: RecordedSpawn[] = []
+
+/** A trusted session of `runbook`, its engine given `processEnvironment`. */
+const withSession = <A>(
+  runbook: string,
+  processEnvironment: Readonly<Record<string, string>>,
+  use: UseEnvSession<A>,
+): Promise<A> => {
+  const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
+  spawns = spawner.calls
+  return withEnvSession(
+    {
+      file: RUNBOOK,
+      workingFolders: "/work",
+      processEnvironment,
+      fileSystem: makeTestFileSystem({ [RUNBOOK]: runbook }),
+      spawner: spawner.layer,
+    },
+    use,
+  )
+}
+
+const done: BlockStatus = { _tag: "Done", outcome: "success" }
+
+/** An app environment with the toy GitLogin's credentials and a reserved name in it. */
+const AMBIENT = {
+  PATH: "/usr/bin:/bin",
+  HOME: "/home/someone",
+  GITHUB_TOKEN: "ghp_ambient",
+  GITLAB_TOKEN: "glpat_ambient",
+  RUNBOOK_OUTPUT: "/outer/run/output",
+  GENERATED_FILES: "/outer/run/files",
+}
+
+describe("the live environment over the base", () => {
+  it("sets what it gives a value, unsets what it gives undefined, and keeps out what the base leaves out", () => {
+    const leftOut = leftOutOfBase(TOY_REGISTRY)
+    const base = baseEnvironment(
+      { PATH: "/usr/bin", SSL_CERT_FILE: "/etc/corp.pem", GIT_SSL_CAINFO: "/etc/corp.pem" },
+      TOY_REGISTRY,
+    )
+    const live = withLiveEnvironment(
+      base,
+      {
+        SSL_CERT_FILE: "/data/custom-ca-bundle.pem",
+        GIT_SSL_CAINFO: undefined,
+        GITHUB_TOKEN: "ghp_live",
+        RUNBOOK_OUTPUT: "/elsewhere",
+      },
+      leftOut,
+    )
+    expect(
+      Object.fromEntries([...live].map(([name, value]) => [name, Redacted.value(value)])),
+    ).toEqual({ PATH: "/usr/bin", SSL_CERT_FILE: "/data/custom-ca-bundle.pem" })
+    // The base itself is unchanged.
+    expect(Redacted.value(base.get("GIT_SSL_CAINFO")!)).toBe("/etc/corp.pem")
+  })
+
+  it("is read as each run starts, so a change reaches the next run of an open session", async () => {
+    let bundle: string | undefined = undefined
+    const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
+    spawns = spawner.calls
+    const envs = await withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: { PATH: "/usr/bin:/bin", SSL_CERT_FILE: "/etc/corp.pem" },
+        liveEnvironment: {
+          now: Effect.sync(() => ({ SSL_CERT_FILE: bundle ?? "/etc/corp.pem" })),
+          freshPath: Effect.succeedNone,
+        },
+        fileSystem: makeTestFileSystem({
+          [RUNBOOK]: '<Run id="a" command="a" />\n\n<Run id="b" command="b" />',
+        }),
+        spawner: spawner.layer,
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("a")).toEqual(done)
+          bundle = "/data/custom-ca-bundle.pem"
+          expect(yield* rb.run("b")).toEqual(done)
+          return [rb.envOf("a"), rb.envOf("b")]
+        }),
+    )
+    expect(envs).toEqual([
+      { PATH: "/usr/bin:/bin", SSL_CERT_FILE: "/etc/corp.pem" },
+      { PATH: "/usr/bin:/bin", SSL_CERT_FILE: "/data/custom-ca-bundle.pem" },
+    ])
+  })
+})
+
+describe("PATH read again for a run (TaskBlock.freshPath)", () => {
+  const ENVIRONMENT = { PATH: "/usr/bin:/bin" }
+  const TWO = '<Fresh id="f" command="f" />\n\n<Run id="r" command="r" />'
+
+  /**
+   * An entry point whose reads of PATH, once `released` lets them end, give
+   * each of `reads` in turn, and the last again after it. A read that ends
+   * well (none) adds /opt/new. `asked` says a run asked.
+   */
+  const entryPoint = (...reads: ReadonlyArray<Option.Option<{ readonly message: string }>>) => {
+    let path = ENVIRONMENT.PATH
+    let asks = 0
+    const asked = Deferred.makeUnsafe<void>()
+    const released = Deferred.makeUnsafe<void>()
+    return {
+      asks: () => asks,
+      asked,
+      released,
+      liveEnvironment: {
+        now: Effect.sync(() => ({ PATH: path })),
+        freshPath: Effect.gen(function* () {
+          const notRead = reads[Math.min(asks, reads.length - 1)] ?? Option.none()
+          asks++
+          yield* Deferred.succeed(asked, undefined)
+          yield* Deferred.await(released)
+          if (Option.isNone(notRead)) path = `${ENVIRONMENT.PATH}:/opt/new`
+          return notRead
+        }),
+      },
+    }
+  }
+
+  const WHY = { message: "Runbooks couldn't read PATH again from your login shell: zsh exited." }
+
+  /**
+   * What the engine says under the block of a run whose PATH wasn't read
+   * again. The window's own notice of a failed read is "PATH wasn't read
+   * again".
+   */
+  const NOTICE = { heading: "The run used the PATH from before", message: WHY.message }
+
+  /** What it says in the run's log. */
+  const LOGGED = `${WHY.message} The run used the PATH from before.`
+
+  /** The `NoticesChanged` events of `events`, by block. */
+  const noticesChanged = (events: ReadonlyArray<EventEnvelope>) =>
+    events.flatMap(({ event }) => (event._tag === "NoticesChanged" ? [event.block] : []))
+
+  const session = <A>(live: ReturnType<typeof entryPoint> | undefined, use: UseEnvSession<A>) =>
+    withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: ENVIRONMENT,
+        ...(live === undefined ? {} : { liveEnvironment: live.liveEnvironment }),
+        fileSystem: makeTestFileSystem({ [RUNBOOK]: TWO }),
+        spawner: makeRecordingSpawner(() => ({ lines: [], exitCode: 0 })).layer,
+      },
+      use,
+    )
+
+  it("waits for the entry point's read before the run starts, which then has the folders it added and says nothing of PATH; a block that doesn't ask waits for none", async () => {
+    const live = entryPoint(Option.none())
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.start("f")
+        yield* Deferred.await(live.asked)
+        // Running, and waiting on the read: the block's own run hasn't started.
+        const waiting = { status: yield* rb.status("f"), started: rb.inputOf("f") !== undefined }
+        yield* Deferred.succeed(live.released, undefined)
+        const ended = yield* rb.wait("f")
+        expect(yield* rb.run("r")).toEqual(done)
+        const views = { fresh: yield* taskView(rb, "f"), other: yield* taskView(rb, "r") }
+        return {
+          waiting,
+          ended,
+          views,
+          fresh: rb.inputOf("f"),
+          other: rb.inputOf("r"),
+          events: yield* rb.close,
+        }
+      }),
+    )
+    expect(seen.waiting).toEqual({ status: { _tag: "Running" }, started: false })
+    expect(seen.ended).toEqual(done)
+    expect(Redacted.value(seen.fresh!.env["PATH"]!)).toBe("/usr/bin:/bin:/opt/new")
+    // The Run after it gets the read's PATH too, but asked for none.
+    expect(live.asks()).toBe(1)
+    expect(Redacted.value(seen.other!.env["PATH"]!)).toBe("/usr/bin:/bin:/opt/new")
+    expect(seen.views.fresh.notices).toBeUndefined()
+    expect(seen.views.other.notices).toBeUndefined()
+    expect(noticesChanged(seen.events)).toEqual([])
+  })
+
+  it("runs with the PATH from before when the read fails, and says so as the run starts, under the block and in its log; its run is told nothing", async () => {
+    const live = entryPoint(Option.some(WHY))
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        expect(yield* rb.run("f")).toEqual(done)
+        return { input: rb.inputOf("f"), view: yield* taskView(rb, "f"), events: yield* rb.close }
+      }),
+    )
+    expect(Redacted.value(seen.input!.env["PATH"]!)).toBe("/usr/bin:/bin")
+    expect(seen.input).not.toHaveProperty("pathNotRead")
+    expect(seen.view.notices).toEqual([NOTICE])
+    expect(seen.view.log?.lines).toContainEqual({
+      stream: "stderr",
+      text: LOGGED,
+      at: expect.anything(),
+    })
+    // Said as the run starts: before the run's end.
+    const said = seen.events.findIndex(({ event }) => event._tag === "NoticesChanged")
+    const ended = seen.events.findIndex(
+      ({ event }) => event._tag === "BlockStatusChanged" && event.status._tag === "Done",
+    )
+    expect(noticesChanged(seen.events)).toEqual([blockId("f")])
+    expect(said).toBeLessThan(ended)
+  })
+
+  it("cuts the notice's message past its limit with an ellipsis, as a question's texts are cut", async () => {
+    const why = {
+      message: `Runbooks couldn't read PATH again: ${"x".repeat(LIMITS.maxNoticeChars)}`,
+    }
+    const live = entryPoint(Option.some(why))
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        expect(yield* rb.run("f")).toEqual(done)
+        return yield* taskView(rb, "f")
+      }),
+    )
+    const message = `${why.message.slice(0, LIMITS.maxNoticeChars - 1)}…`
+    expect(seen.notices).toEqual([{ heading: NOTICE.heading, message }])
+    expect(message).toHaveLength(LIMITS.maxNoticeChars)
+  })
+
+  it("marks each invisible character of the reason in the notice, keeping its line breaks, as every client gets it", async () => {
+    const why = {
+      message: "Runbooks couldn't read PATH again: zsh said \u202elivé\u200b.\nTry again.",
+    }
+    const live = entryPoint(Option.some(why))
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        expect(yield* rb.run("f")).toEqual(done)
+        return yield* taskView(rb, "f")
+      }),
+    )
+    expect(seen.notices).toEqual([
+      {
+        heading: NOTICE.heading,
+        message: "Runbooks couldn't read PATH again: zsh said [U+202E]livé[U+200B].\nTry again.",
+      },
+    ])
+  })
+
+  it("says nothing of PATH once a later run's read ends well, and nothing after a reset", async () => {
+    const live = entryPoint(Option.some(WHY), Option.none())
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        yield* rb.run("f")
+        const failed = yield* taskView(rb, "f")
+        yield* rb.run("f")
+        const read = yield* taskView(rb, "f")
+        return { failed, read, events: yield* rb.close }
+      }),
+    )
+    expect(seen.failed.notices).toEqual([NOTICE])
+    expect(seen.read.notices).toBeUndefined()
+    // Said, then gone as the next run starts.
+    expect(noticesChanged(seen.events)).toEqual([blockId("f"), blockId("f")])
+
+    const failing = entryPoint(Option.some(WHY))
+    const reset = await session(failing, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(failing.released, undefined)
+        yield* rb.run("f")
+        yield* rb.reset("f")
+        return { view: yield* taskView(rb, "f"), events: yield* rb.close }
+      }),
+    )
+    expect(reset.view.notices).toBeUndefined()
+    expect(noticesChanged(reset.events)).toEqual([blockId("f"), blockId("f")])
+  })
+
+  it("stops while it waits for the read when the person stops it, as a run does, and its own run never starts", async () => {
+    const live = entryPoint(Option.none())
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.start("f")
+        yield* Deferred.await(live.asked)
+        const stopped = yield* rb.stop("f")
+        return { stopped, started: rb.inputOf("f") !== undefined }
+      }),
+    )
+    expect(seen.stopped).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    expect(seen.started).toBe(false)
+  })
+
+  it("runs at once with the PATH it has where the entry point reads none, as the CLI's", async () => {
+    const fresh = await session(undefined, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.run("f")).toEqual(done)
+        return rb.inputOf("f")
+      }),
+    )
+    expect(Redacted.value(fresh!.env["PATH"]!)).toBe("/usr/bin:/bin")
+  })
+})
+
+describe("the base environment", () => {
+  // Today's electron/main/ipc/session-env.test.ts guard "strips inherited AWS
+  // credentials for a runbook with <AwsAuth>, and only for it". Ambient
+  // credentials are now stripped for every runbook, so "and only for it"
+  // no longer holds and the name says what does.
+  it("strips inherited credentials for every runbook, with a credential block or without one", async () => {
+    const withLogin = '<GitLogin id="git" />\n\n<Run id="a" command="a" />'
+    const without = '<Run id="a" command="a" />'
+    for (const runbook of [withLogin, without]) {
+      const env = await withSession(runbook, AMBIENT, (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("a")).toEqual(done)
+          return rb.envOf("a")
+        }),
+      )
+      expect(env).toEqual({ PATH: "/usr/bin:/bin", HOME: "/home/someone" })
+    }
+  })
+
+  it("strips the names of a credential block an alias locks, and keeps every other name", () => {
+    const registry = {
+      Still: TOY_REGISTRY.Run,
+      GitHubLogin: TOY_REGISTRY.GitHubLogin,
+      GitLogin: TOY_REGISTRY.GitLogin,
+    }
+    const base = baseEnvironment({ ...AMBIENT, GITHUB_TOKENS: "kept" }, registry)
+    expect(Array.from(base.keys()).sort()).toEqual(["GITHUB_TOKENS", "HOME", "PATH"])
+    expect(baseEnvironment(AMBIENT, { Still: TOY_REGISTRY.Run }).has("GITHUB_TOKEN")).toBe(true)
+  })
+
+  it("strips the names of a chooser's credential variant", () => {
+    const shown = { ...TOY_REGISTRY.Note, name: "Login" }
+    const login = { ...TOY_REGISTRY.CloudLogin, name: "Login" }
+    const registry = {
+      Login: defineChooser({
+        name: "Login",
+        since: "0.3.0",
+        variants: [shown, login],
+        choose: (written) => ("account" in written ? login : shown),
+      }),
+    }
+    const base = baseEnvironment({ ...AMBIENT, CLOUD_TOKEN: "tok", CLOUD_ACCOUNT: "1" }, registry)
+    expect(Array.from(base.keys()).sort()).toEqual(["GITHUB_TOKEN", "GITLAB_TOKEN", "HOME", "PATH"])
+  })
+})
+
+describe("a provider's environment", () => {
+  const base = baseEnvironment({ ...AMBIENT, CLOUD_TOKEN: "tok-ambient" }, TOY_REGISTRY)
+  const shown = (env: BaseEnvironment) =>
+    Object.fromEntries(Array.from(env, ([name, value]) => [name, Redacted.value(value)]))
+
+  it("is the base environment and the block's own names, taken back from the process's", () => {
+    const env = providerEnvironment(base, { ...AMBIENT, CLOUD_TOKEN: "tok-ambient" }, [
+      "CLOUD_TOKEN",
+      "CLOUD_ACCOUNT",
+    ])
+    expect(shown(env)).toEqual({
+      PATH: "/usr/bin:/bin",
+      HOME: "/home/someone",
+      CLOUD_TOKEN: "tok-ambient",
+    })
+  })
+
+  it("holds no other credential block's names, and no reserved name, even one the block declares", () => {
+    const env = providerEnvironment(base, AMBIENT, ["GITLAB_TOKEN", "RUNBOOK_OUTPUT"])
+    expect(shown(env)).toEqual({
+      PATH: "/usr/bin:/bin",
+      HOME: "/home/someone",
+      GITLAB_TOKEN: "glpat_ambient",
+    })
+    expect(providerEnvironment(base, AMBIENT, []).has("GITHUB_TOKEN")).toBe(false)
+  })
+})
+
+describe("a run's environment", () => {
+  it("is the base, then each envFrom source in the order written, then its own env", async () => {
+    const runbook = (order: string) =>
+      [
+        '<Run id="first" command="first" args={["X=first", "ONLY_FIRST=1"]} />',
+        '<Run id="second" command="second" args={["X=second", "ONLY_SECOND=2"]} />',
+        `<Run id="c" command="c" envFrom={${order}} env={{ MINE: "own", ONLY_FIRST: "own" }} />`,
+      ].join("\n\n")
+    const run = (order: string) =>
+      withSession(runbook(order), { PATH: "/usr/bin", X: "base" }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("first")
+          yield* rb.run("second")
+          expect(yield* rb.run("c")).toEqual(done)
+          return rb.envOf("c")
+        }),
+      )
+    expect(await run('["first", "second"]')).toEqual({
+      PATH: "/usr/bin",
+      X: "second",
+      ONLY_FIRST: "own",
+      ONLY_SECOND: "2",
+      MINE: "own",
+    })
+    expect((await run('["second", "first"]'))["X"]).toBe("first")
+  })
+
+  it("gives a block only what its sources exported, not what they got from theirs", async () => {
+    const runbook = [
+      '<Run id="a" command="a" args={["FROM_A=a"]} />',
+      '<Run id="b" command="b" envFrom={["a"]} args={["FROM_B=b"]} />',
+      '<Run id="c" command="c" envFrom={["b"]} />',
+    ].join("\n\n")
+    await withSession(runbook, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("a")
+        yield* rb.run("b")
+        yield* rb.run("c")
+        expect(rb.envOf("b")).toEqual({ FROM_A: "a" })
+        expect(rb.envOf("c")).toEqual({ FROM_B: "b" })
+      }),
+    )
+  })
+
+  it("waits for each source to be done, and again once one is reset", async () => {
+    const runbook = [
+      '<Run id="a" command="a" args={["X=1"]} />',
+      '<Run id="c" command="c" envFrom={["a"]} />',
+    ].join("\n\n")
+    await withSession(runbook, {}, (rb) =>
+      Effect.gen(function* () {
+        const waiting: BlockStatus = {
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("a"), capability: "env" }],
+        }
+        expect(yield* rb.status("c")).toEqual(waiting)
+        yield* rb.run("a")
+        expect(yield* rb.status("c")).toEqual({ _tag: "Idle" })
+        yield* rb.reset("a")
+        expect(yield* rb.status("c")).toEqual(waiting)
+      }),
+    )
+  })
+
+  // A credential block gives a run its variables only while it is Ready.
+  // This one's provider does not exist, so it is Unavailable.
+  it("waits for a credential block it names", async () => {
+    const runbook = '<GitLogin id="git" />\n\n<Run id="c" command="c" envFrom={["git"]} />'
+    await withSession(runbook, AMBIENT, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("git", "Unavailable")
+        expect(yield* rb.status("c")).toEqual({
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("git"), capability: "env" }],
+        })
+      }),
+    )
+  })
+
+  it("takes what a source's latest run exported", async () => {
+    const runbook = [
+      '<Run id="a" command="a" args={["X=run #"]} />',
+      '<Run id="c" command="c" envFrom={["a"]} />',
+    ].join("\n\n")
+    await withSession(runbook, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("a")
+        yield* rb.run("c")
+        expect(rb.envOf("c")).toEqual({ X: "run 1" })
+        yield* rb.run("a")
+        yield* rb.run("c")
+        expect(rb.envOf("c")).toEqual({ X: "run 2" })
+      }),
+    )
+  })
+
+  // Today's electron/main/ipc/session-env.test.ts guard, by name. There is no
+  // session environment now: what a block gets for its run reaches no other.
+  it("does not write a run's block-scoped env overrides into the session", async () => {
+    const runbook = [
+      '<Run id="src" command="src" args={["TOKEN=from-src"]} />',
+      '<Run id="a" command="a" envFrom={["src"]} env={{ STAGE: "dev" }} args={["OWN=a"]} />',
+      '<Run id="later" command="later" dependsOn={["a"]} />',
+    ].join("\n\n")
+    await withSession(runbook, { PATH: "/usr/bin" }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("src")
+        yield* rb.run("a")
+        yield* rb.run("later")
+        expect(rb.envOf("a")).toEqual({ PATH: "/usr/bin", TOKEN: "from-src", STAGE: "dev" })
+        expect(rb.envOf("later")).toEqual({ PATH: "/usr/bin" })
+      }),
+    )
+  })
+
+  it("never lets a source set a name Runbooks sets for every run", async () => {
+    const runbook = [
+      '<Run id="a" command="a" args={["RUNBOOK_OUTPUT=/elsewhere", "REPO_FILES=/x", "OK=1"]} />',
+      '<Run id="c" command="c" />',
+    ].join("\n\n")
+    await withSession(runbook, AMBIENT, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.run("a")).toMatchObject({
+          _tag: "Failed",
+          error: {
+            _tag: "TaskFailed",
+            message: [
+              "The script wrote what Runbooks cannot read, so the run failed.",
+              "$RUNBOOK_ENV line 1: RUNBOOK_OUTPUT is a variable Runbooks sets for every script.",
+              "$RUNBOOK_ENV line 2: REPO_FILES is a variable Runbooks sets for every script.",
+            ].join("\n"),
+          },
+        })
+        // The app's RUNBOOK_OUTPUT is not the run's: the engine's file is.
+        expect(yield* rb.run("c")).toEqual(done)
+        expect(rb.runFilesOf("c")).toEqual({
+          RUNBOOK_OUTPUT: expect.stringMatching(/^runbooks-run-\w+\/output$/),
+          RUNBOOK_ENV: expect.stringMatching(/^runbooks-run-\w+\/env$/),
+          GENERATED_FILES: expect.stringMatching(/^runbooks-run-\w+\/files$/),
+          RUNBOOK_PLAN_DIR: expect.stringMatching(/^runbooks-run-\w+\/plans$/),
+        })
+      }),
+    )
+  })
+
+  it("gives a task that starts no process no environment", async () => {
+    await withSession('<Still id="s" command="s" />', AMBIENT, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.run("s")).toEqual(done)
+        expect(rb.envOf("s")).toEqual({})
+      }),
+    )
+  })
+
+  // A run that fails for a token it read from its environment names the
+  // block that gave it, so the window can link to it.
+  it("tells the run which block gave each variable a source gave, and no block for the base environment's or the block's own", async () => {
+    const runbook = [
+      '<Run id="first" command="first" args={["X=one", "Y=1", "OWN=first"]} />',
+      '<Run id="second" command="second" args={["X=two"]} />',
+      '<Run id="c" command="c" envFrom={["first", "second"]} env={{ OWN: "own" }} />',
+    ].join("\n\n")
+    await withSession(runbook, { BASE: "base" }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("first")
+        yield* rb.run("second")
+        yield* rb.run("c")
+        expect(Object.fromEntries(rb.inputOf("c")?.envSources ?? [])).toEqual({
+          X: blockId("second"),
+          Y: blockId("first"),
+        })
+      }),
+    )
+  })
+
+  it("warns once per run for each variable two sources set, naming both and no value", async () => {
+    const runbook = [
+      '<Run id="first" command="first" args={["X=secret-one", "Y=1"]} />',
+      '<Run id="second" command="second" args={["X=secret-two"]} />',
+      '<Run id="c" command="c" envFrom={["first", "second"]} />',
+    ].join("\n\n")
+    const events = await withSession(runbook, { BASE: "secret-base" }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("first")
+        yield* rb.run("second")
+        yield* rb.run("c")
+        return yield* rb.close
+      }),
+    )
+    const warnings = events.flatMap(({ event }) => (event._tag === "Warning" ? [event] : []))
+    expect(warnings.map(({ warning }) => [warning.code, warning.location.prop])).toEqual([
+      ["envConflict", "envFrom"],
+    ])
+    expect(warnings[0]?.warning.location.block).toEqual({ tag: "Run", id: "c" })
+    expect(warnings[0]?.warning.message).toContain("X")
+    expect(warnings[0]?.warning.message).toContain("first")
+    expect(warnings[0]?.warning.message).toContain("second")
+    const log = JSON.stringify(events)
+    for (const secret of ["secret-one", "secret-two", "secret-base"])
+      expect(log).not.toContain(secret)
+  })
+
+  it("holds at most 60 characters of the block's id in the location of that warning", async () => {
+    const id = "c".repeat(100_000)
+    const runbook = [
+      '<Run id="first" command="first" args={["X=one"]} />',
+      '<Run id="second" command="second" args={["X=two"]} />',
+      `<Run id="${id}" command="c" envFrom={["first", "second"]} />`,
+    ].join("\n\n")
+    const events = await withSession(runbook, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("first")
+        yield* rb.run("second")
+        yield* rb.run(id)
+        return yield* rb.close
+      }),
+    )
+    const warnings = events.flatMap(({ event }) => (event._tag === "Warning" ? [event] : []))
+    expect(warnings.map(({ warning }) => warning.code)).toEqual(["envConflict"])
+    expect(warnings[0]?.warning.location.block).toEqual({ tag: "Run", id: `${"c".repeat(60)}…` })
+  })
+
+  it("is the whole environment a block hands its process", async () => {
+    await withSession(
+      '<Shell id="s" label="s" script="true" env={{ OWN: "own" }} />',
+      AMBIENT,
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("s")).toEqual(done)
+          expect(spawns.map(({ env }) => env)).toEqual([
+            {
+              PATH: "/usr/bin:/bin",
+              HOME: "/home/someone",
+              OWN: "own",
+              RUNBOOK_OUTPUT: expect.stringMatching(/\/output$/),
+              RUNBOOK_ENV: expect.stringMatching(/\/env$/),
+              GENERATED_FILES: expect.stringMatching(/\/files$/),
+              RUNBOOK_PLAN_DIR: expect.stringMatching(/\/plans$/),
+            },
+          ])
+        }),
+    )
+  })
+
+  it("holds every value redacted until the block reads it", async () => {
+    await withSession(
+      '<Run id="c" command="c" env={{ OWN: "secret-own" }} />',
+      { BASE: "secret-base" },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("c")
+          const env = rb.inputOf("c")?.env ?? {}
+          expect(Object.values(env).every(Redacted.isRedacted)).toBe(true)
+          expect(JSON.stringify(env)).not.toContain("secret")
+        }),
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Its own env's values
+// ---------------------------------------------------------------------------
+
+/** A form whose region would run a command if a shell read it as code. */
+const CONFIG = [
+  '<Form id="config">',
+  "```yaml",
+  "- name: region",
+  "  type: string",
+  '  default: "us-east-1; $(touch pwned)"',
+  "- name: count",
+  "  type: int",
+  "  default: 3",
+  "- name: tags",
+  "  type: map",
+  "  default: { env: prod }",
+  "```",
+  "</Form>",
+].join("\n")
+
+describe("a run's env values", () => {
+  it("fill in each {{ }} from the forms the block reads and the outputs it names", async () => {
+    const runbook = [
+      CONFIG,
+      `<Script id="s" label="s" writesOutput={["k=it's"]} declares={["k"]} />`,
+      [
+        '<Run id="c" command="c" inputsId={["config"]} env={{',
+        '  REGION: "{{ .inputs.region }}",',
+        '  COUNT: "{{ .inputs.count }}",',
+        '  ENV: "{{ .inputs.tags.env }}",',
+        '  URL: "s3://{{ .outputs.s.k }}/logs",',
+        "  FORMAT: '{{ \"{{\" }}.Names}}',",
+        '  TRIMMED: "a  {{- .inputs.count -}}  b",',
+        "}} />",
+      ].join("\n"),
+    ].join("\n\n")
+    await withSession(runbook, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("s")
+        expect(yield* rb.run("c")).toEqual(done)
+        expect(rb.envOf("c")).toEqual({
+          REGION: "us-east-1; $(touch pwned)",
+          COUNT: "3",
+          ENV: "prod",
+          URL: "s3://it's/logs",
+          FORMAT: "{{.Names}}",
+          TRIMMED: "a3b",
+        })
+      }),
+    )
+  })
+
+  it("take a number or boolean as its text", async () => {
+    await withSession('<Run id="c" command="c" env={{ PORT: 8080, DEBUG: true }} />', {}, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.run("c")).toEqual(done)
+        expect(rb.envOf("c")).toEqual({ PORT: "8080", DEBUG: "true" })
+      }),
+    )
+  })
+
+  it("make the block wait for each output they read, as a reference in its script did", async () => {
+    const runbook = [
+      '<Script id="s" label="s" writesOutput={["k=v"]} declares={["k"]} />',
+      '<Run id="c" command="c" env={{ K: "{{ .outputs.s.k }}" }} />',
+    ].join("\n\n")
+    await withSession(runbook, {}, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.status("c")).toEqual({
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("s"), capability: "run" }],
+        })
+        yield* rb.run("s")
+        expect(yield* rb.run("c")).toEqual(done)
+        expect(rb.envOf("c")).toEqual({ K: "v" })
+      }),
+    )
+  })
+
+  it("fail the run before it starts when a field or output is not there, naming each variable and no value", async () => {
+    const runbook = [
+      CONFIG,
+      '<Script id="s" label="s" writesOutput={["secret_k=hunter2"]} declares={["secret_k", "never"]} />',
+      [
+        '<Run id="c" command="c" inputsId={["config"]} env={{',
+        '  TOKEN: "{{ .outputs.s.secret_k }}",',
+        '  NOPE: "{{ .inputs.nope }}",',
+        '  REGION: "{{ .inputs.region }}",',
+        '  LATER: "{{ .outputs.s.never }}",',
+        "}} />",
+      ].join("\n"),
+    ].join("\n\n")
+    await withSession(runbook, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("s")
+        const status = yield* rb.run("c")
+        expect(status).toMatchObject({ _tag: "Failed", error: { _tag: "TaskFailed" } })
+        const message =
+          status?._tag === "Failed" ? (status.error as { message: string }).message : ""
+        expect(message).toContain(
+          "NOPE in env: `{{ .inputs.nope }}` names no field of the forms this block reads",
+        )
+        expect(message).toContain(
+          "LATER in env: `{{ .outputs.s.never }}` names an output block s has not given.",
+        )
+        expect(rb.inputOf("c")).toBeUndefined()
+        const events = yield* rb.close
+        expect(JSON.stringify([status, events])).not.toContain("hunter2")
+        expect(message).not.toContain("touch pwned")
+      }),
+    )
+  })
+
+  it("give the process a sensitive output it reads, and keep it out of every view and event", async () => {
+    const runbook = [
+      '<Script id="s" label="s" writesOutput={["secret_token=hunter2"]} declares={["secret_token"]} />',
+      '<Shell id="c" label="c" script="true" env={{ AUTH: "Bearer {{ .outputs.s.secret_token }}" }} />',
+    ].join("\n\n")
+    await withSession(runbook, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("s")
+        expect(yield* rb.run("c")).toEqual(done)
+        expect(spawns.map(({ env }) => env?.["AUTH"])).toEqual(["Bearer hunter2"])
+        const given = rb.inputOf("c")?.env["AUTH"]
+        expect(given !== undefined && Redacted.isRedacted(given)).toBe(true)
+        const views = [yield* rb.view("s"), yield* rb.view("c")]
+        const events = yield* rb.close
+        expect(JSON.stringify([views, events])).not.toContain("hunter2")
+      }),
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The layers, and a credential source through its seam
+// ---------------------------------------------------------------------------
+
+const GIT = blockId("git")
+const value = (
+  name: string,
+  given: string,
+  to: CredentialValue["to"] = ["env"],
+): CredentialValue => ({
+  name,
+  value: Redacted.make(given),
+  sensitive: true,
+  to,
+  file: false,
+})
+
+/** A toy credential block's handle: it gives `values`, or fails with `error`. */
+const toyHandle = (
+  values: ReadonlyArray<CredentialValue>,
+  error?: CredentialError,
+): CredentialHandle => ({
+  env:
+    error === undefined
+      ? Effect.succeed<CredentialEnv>({ values, expiresAt: Option.none() })
+      : Effect.fail(error),
+})
+
+/** A credential block that lists no roles. */
+const NO_ROLES = () => new Map<string, string>()
+
+/** The toy GitLogin through its seam, declaring what the toy registry's GitLogin does. */
+const gitLogin = (values: ReadonlyArray<CredentialValue>, block = GIT): EnvSource =>
+  credentialSource(block, TOY_REGISTRY.GitLogin.envNames, toyHandle(values), NO_ROLES)
+
+/** Builds a run's environment from `layers`, no variable of its own `env` reading a sensitive value unless they say. */
+const build = (
+  layers: Omit<RunEnvLayers, "sensitive"> & { readonly sensitive?: RunEnvLayers["sensitive"] },
+) =>
+  Effect.runPromise(
+    Effect.result(
+      Effect.map(buildRunEnv({ sensitive: new Set(), ...layers }), ({ env, conflicts }) => ({
+        env: revealed(env),
+        conflicts,
+      })),
+    ),
+  )
+
+describe("a run's generated files", () => {
+  /**
+   * A session of `runbook` on a filesystem whose files the test can read
+   * after, where copying a file named `full` fails, as on a full disk.
+   */
+  const withFiles = <A>(runbook: string, use: UseEnvSession<A>, full?: string) => {
+    const files: Record<string, string> = { [RUNBOOK]: runbook }
+    const base = testFileSystem(files)
+    const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
+    return withEnvSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        processEnvironment: {},
+        fileSystem: Layer.succeed(FileSystem, {
+          ...base,
+          copyFile: (src: string, dest: string) =>
+            full !== undefined && dest.endsWith(`/${full}`)
+              ? Effect.fail(new FileWriteError({ path: dest, cause: "no space left" }))
+              : base.copyFile(src, dest),
+        }),
+        spawner: spawner.layer,
+      },
+      use,
+    ).then((result) => ({ result, files }))
+  }
+
+  it("are copied into the generated folder once the run ends well, and the block lists each", async () => {
+    const { result, files } = await withFiles(
+      '<Script id="s" label="s" writesGenerated={["main.tf=resource", "vpc/vpc.tf=module"]} />',
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("s")).toEqual(done)
+          const generated = rb.inputOf("s")?.roots.generated ?? ""
+          const first = (yield* taskView(rb, "s")).files
+          expect(yield* rb.run("s")).toEqual(done)
+          const again = (yield* taskView(rb, "s")).files
+          const events = yield* rb.close
+          return { generated, first, again, events }
+        }),
+    )
+    const { generated, first, again, events } = result
+    expect(first).toEqual([
+      { path: `${generated}/main.tf`, change: "created" },
+      { path: `${generated}/vpc/vpc.tf`, change: "created" },
+    ])
+    // A rerun lists its own files: the same paths, now replaced.
+    expect(again).toEqual([
+      { path: `${generated}/main.tf`, change: "modified" },
+      { path: `${generated}/vpc/vpc.tf`, change: "modified" },
+    ])
+    expect(files[`${generated}/main.tf`]).toBe("resource")
+    expect(files[`${generated}/vpc/vpc.tf`]).toBe("module")
+    const told = events.flatMap(({ event }) => (event._tag === "FilesChanged" ? [event.files] : []))
+    expect(told).toEqual([first ?? [], again ?? []])
+  })
+
+  it("are what a person reads of the session's generated folder, with their text, each added until they review it", async () => {
+    const { result } = await withFiles(
+      '<Script id="s" label="s" writesGenerated={["main.tf=resource", "vpc/vpc.tf=module"]} />',
+      (rb) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const [opened] = yield* engine.listSessions
+          if (opened === undefined) return yield* Effect.die("The session is not open.")
+          const { session } = opened
+          const before = yield* engine.getGeneratedFiles({ session })
+          expect(yield* rb.run("s")).toEqual(done)
+          const after = yield* engine.getGeneratedFiles({ session })
+          yield* engine.reviewGeneratedFiles({
+            session,
+            files: [{ path: "main.tf", hash: hashOf("resource") }],
+          })
+          const reviewed = yield* engine.getGeneratedFiles({ session })
+          // A rerun that writes the same text changes no mark.
+          expect(yield* rb.run("s")).toEqual(done)
+          const rerun = yield* engine.getGeneratedFiles({ session })
+          return {
+            generated: rb.inputOf("s")?.roots.generated ?? "",
+            before,
+            after,
+            reviewed,
+            rerun,
+          }
+        }),
+    )
+    const { generated, before, after, reviewed, rerun } = result
+    expect(before).toEqual({ folder: generated, files: [] })
+    const main = {
+      path: "main.tf",
+      size: 8,
+      content: { _tag: "Text" as const, text: "resource" },
+      hash: hashOf("resource"),
+    }
+    const vpc = {
+      path: "vpc/vpc.tf",
+      size: 6,
+      content: { _tag: "Text" as const, text: "module" },
+      hash: hashOf("module"),
+    }
+    expect(after).toEqual({
+      folder: generated,
+      files: [
+        { ...main, review: { _tag: "Added" as const } },
+        { ...vpc, review: { _tag: "Added" as const } },
+      ],
+    })
+    expect(reviewed.files).toEqual([main, { ...vpc, review: { _tag: "Added" as const } }])
+    expect(rerun).toEqual(reviewed)
+  })
+
+  it("are not copied from a run that failed, and the block lists none", async () => {
+    const { result, files } = await withFiles(
+      '<Script id="s" label="s" writesGenerated={["main.tf=resource"]} ends={[1]} />',
+      (rb) =>
+        Effect.gen(function* () {
+          expect((yield* rb.run("s"))?._tag).toBe("Failed")
+          return {
+            generated: rb.inputOf("s")?.roots.generated ?? "",
+            view: yield* taskView(rb, "s"),
+          }
+        }),
+    )
+    expect(result.view.files).toBeUndefined()
+    expect(Object.keys(files).filter((file) => file.startsWith(result.generated))).toEqual([])
+  })
+
+  it("are copied from a run that warned (exit 2), as its outputs are kept", async () => {
+    const { result } = await withFiles(
+      '<Script id="s" label="s" writesGenerated={["main.tf=resource"]} ends={[2]} />',
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
+    )
+    expect(result.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
+    expect(result.files?.map(({ change }) => change)).toEqual(["created"])
+  })
+
+  it("lists what a copy that stopped part way had copied, and fails the run", async () => {
+    const { result } = await withFiles(
+      '<Script id="s" label="s" writesGenerated={["a.txt=a", "b.txt=b"]} />',
+      (rb) =>
+        Effect.gen(function* () {
+          const status = yield* rb.run("s")
+          const generated = rb.inputOf("s")?.roots.generated ?? ""
+          const view = yield* taskView(rb, "s")
+          return { status, generated, view, events: yield* rb.close }
+        }),
+      "b.txt",
+    )
+    const { status, generated, view, events } = result
+    expect(status?._tag === "Failed" ? status.error.message : status).toBe(
+      "Runbooks could not copy b.txt from $GENERATED_FILES into the generated folder.",
+    )
+    const listed: ReadonlyArray<FileChange> = [{ path: `${generated}/a.txt`, change: "created" }]
+    expect(view.files).toEqual(listed)
+    expect(
+      events.flatMap(({ event }) => (event._tag === "FilesChanged" ? [event.files] : [])),
+    ).toEqual([listed])
+  })
+
+  it("keeps the first paths at the limit, says so, and still takes a later change to one", async () => {
+    const { result: view } = await withFiles(
+      `<Script id="s" label="s" reports={${LIMITS.maxRunFiles + 1}} />`,
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
+    )
+    expect(view.files).toHaveLength(LIMITS.maxRunFiles)
+    expect(view.files?.[0]).toEqual({ path: "/reported/0", change: "modified" })
+    expect(view.files?.at(-1)).toEqual({
+      path: `/reported/${LIMITS.maxRunFiles - 1}`,
+      change: "created",
+    })
+    expect(view.filesTruncated).toBe(true)
+  })
+
+  it("says so when it copied more files than it lists", async () => {
+    const { result: view } = await withFiles(
+      `<Script id="s" label="s" leavesMany={${LIMITS.maxRunFiles + 1}} />`,
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
+    )
+    expect(view.files).toHaveLength(LIMITS.maxRunFiles)
+    expect(view.filesTruncated).toBe(true)
+  })
+
+  it("does not say a list at the limit was cut when it was not", async () => {
+    const { result: view } = await withFiles(
+      `<Script id="s" label="s" reports={${LIMITS.maxRunFiles}} />`,
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
+    )
+    expect(view.files).toHaveLength(LIMITS.maxRunFiles)
+    expect(view.filesTruncated).toBeUndefined()
+  })
+
+  it("$REPO_FILES is the repository a task names, and is unset for a task that names none", async () => {
+    const { result } = await withFiles(
+      [
+        '<Clone id="clone" url="https://example.com/infra.git" />',
+        '<Script id="in" label="in" repository="clone" />',
+        '<Script id="out" label="out" />',
+      ].join("\n\n"),
+      (rb) =>
+        Effect.gen(function* () {
+          for (const block of ["clone", "in", "out"]) expect(yield* rb.run(block)).toEqual(done)
+          return { in: rb.runFilesOf("in"), out: rb.runFilesOf("out"), cwd: rb.inputOf("in")?.cwd }
+        }),
+    )
+    expect(result.in["REPO_FILES"]).toBe(result.cwd)
+    expect(result.in["REPO_FILES"]).toMatch(/^\/work\//)
+    expect(result.out["REPO_FILES"]).toBeUndefined()
+  })
+})
+
+describe("a credential source", () => {
+  // The next three are today's guards, by name: two from
+  // src/domain/exec/executor.test.ts and one from
+  // electron/main/ipc/session-env.test.ts. The block's provider takes the
+  // place of the auth block's override, and the base environment the
+  // session's. They run on the layers: the session builds them before it
+  // resolves a path or starts the block, so a refused source runs nothing.
+  // `credentials.test.ts` runs the first in a session too.
+  it("refuses names no auth block passes, before creating or spawning anything", async () => {
+    const result = await build({
+      base: baseEnvironment({ PATH: "/usr/bin" }, TOY_REGISTRY),
+      sources: [
+        gitLogin([
+          value("GITHUB_TOKEN", "ghp_block"),
+          value("PATH", "/tmp/evil-bin"),
+          value("BASH_ENV", "/tmp/evil.sh"),
+          value("ENV", "/tmp/evil.sh"),
+          value("LD_PRELOAD", "/tmp/evil.so"),
+          value("DYLD_INSERT_LIBRARIES", "/tmp/evil.dylib"),
+          value("NODE_OPTIONS", "--require /tmp/evil.js"),
+          value("RUNBOOK_ERROR_LOG", "/elsewhere"),
+        ]),
+      ],
+      own: {},
+    })
+    expect(Result.isFailure(result) && result.failure).toMatchObject({ _tag: "TaskFailed" })
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message).toContain(
+      "BASH_ENV, DYLD_INSERT_LIBRARIES, ENV, LD_PRELOAD, NODE_OPTIONS, PATH, RUNBOOK_ERROR_LOG",
+    )
+    for (const given of ["evil", "ghp_block"]) expect(message).not.toContain(given)
+  })
+
+  it("refuses an override that isn't an auth block's, and runs nothing", async () => {
+    // AWS_ACCESS_KEY_ID is a credential variable, but not one GitLogin declares.
+    const result = await build({
+      base: new Map(),
+      sources: [gitLogin([value("GITHUB_TOKEN", "t"), value("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")])],
+      own: {},
+    })
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      _tag: "TaskFailed",
+      message: "git gave AWS_ACCESS_KEY_ID, which it does not declare, so the run did not start.",
+    })
+  })
+
+  it("passes every auth block's vars over the session's", async () => {
+    const result = await build({
+      base: baseEnvironment(AMBIENT, TOY_REGISTRY),
+      sources: [gitLogin([value("GITHUB_TOKEN", "ghp_block"), value("GITLAB_TOKEN", "")])],
+      own: {},
+    })
+    expect(Result.isSuccess(result) && result.success.env).toEqual({
+      PATH: "/usr/bin:/bin",
+      HOME: "/home/someone",
+      GITHUB_TOKEN: "ghp_block",
+      GITLAB_TOKEN: "",
+    })
+  })
+
+  it("unsets each name it declares and did not return, so an earlier source's cannot pair with it", async () => {
+    const result = await build({
+      base: new Map(),
+      sources: [
+        gitLogin([value("GITHUB_TOKEN", "a"), value("GITLAB_TOKEN", "a")], blockId("one")),
+        gitLogin([value("GITHUB_TOKEN", "b")], blockId("two")),
+      ],
+      own: {},
+    })
+    expect(Result.isSuccess(result) && result.success.env).toEqual({ GITHUB_TOKEN: "b" })
+  })
+
+  it("gives the run only the values its provider sends to the environment", async () => {
+    const result = await build({
+      base: new Map(),
+      sources: [gitLogin([value("GITHUB_TOKEN", "t"), value("GITLAB_TOKEN", "o", ["output"])])],
+      own: {},
+    })
+    expect(Result.isSuccess(result) && result.success.env).toEqual({ GITHUB_TOKEN: "t" })
+  })
+
+  // An expired sign-in gets its own words, so the person knows what
+  // happened and which block to sign in again at.
+  it("fails the run for an expired sign-in in plain words, naming the block and the kind", async () => {
+    const expired = new CredentialError({ kind: "expired", message: "The token has expired." })
+    const result = await build({
+      base: new Map(),
+      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], expired), NO_ROLES)],
+      own: {},
+    })
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      _tag: "TaskFailed",
+      message:
+        "The login at git has expired or is about to. Sign in again there, then run this block again.",
+      credential: { block: "git", kind: "expired" },
+    })
+  })
+
+  it("fails the run with the provider's words for any other kind, naming the block and the kind", async () => {
+    const down = new CredentialError({ kind: "network", message: "The network is down." })
+    const result = await build({
+      base: new Map(),
+      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], down), NO_ROLES)],
+      own: {},
+    })
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      _tag: "TaskFailed",
+      message: "git could not give the run its credentials: The network is down.",
+      credential: { block: "git", kind: "network" },
+    })
+  })
+
+  // The status marked these; the run's failure drew them raw.
+  it("marks each invisible or control character in the provider's words, as the block's status does", async () => {
+    const hostile = new CredentialError({
+      kind: "network",
+      message: "Down\u202eevil\u200b\u001b[2J",
+    })
+    const result = await build({
+      base: new Map(),
+      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], hostile), NO_ROLES)],
+      own: {},
+    })
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      message: "git could not give the run its credentials: Down[U+202E]evil[U+200B][U+001B][2J",
+    })
+  })
+})
+
+describe("the layers", () => {
+  // Today's src/domain/exec/executor.test.ts test, by name: the session's
+  // environment is the base now, the auth block's a credential source. The
+  // runbook's own vars are the reserved names: no layer sets one.
+  it("sets the block's env over the session's and the auth block's, under the runbook's own vars", async () => {
+    const result = await build({
+      base: baseEnvironment(
+        { PATH: "/usr/bin", BUCKET: "session-bucket", RUNBOOK_OUTPUT: "/elsewhere" },
+        TOY_REGISTRY,
+      ),
+      sources: [
+        gitLogin([value("GITHUB_TOKEN", "ghp_auth")]),
+        taskSource(blockId("task"), new Map([["BUCKET", Redacted.make("task-bucket")]])),
+      ],
+      own: { BUCKET: Redacted.make("block-bucket"), GITHUB_TOKEN: Redacted.make("ghp_own") },
+    })
+    expect(Result.isSuccess(result) && result.success).toEqual({
+      env: { PATH: "/usr/bin", BUCKET: "block-bucket", GITHUB_TOKEN: "ghp_own" },
+      conflicts: [],
+    })
+  })
+
+  it("sets the names Runbooks sets for every run over every layer, and no layer sets one", async () => {
+    const { env } = await Effect.runPromise(
+      buildRunEnv({
+        base: baseEnvironment({ RUNBOOK_ENV: "/app/env", GENERATED_FILES: "/app" }, TOY_REGISTRY),
+        sources: [
+          taskSource(
+            blockId("a"),
+            new Map([
+              ["RUNBOOK_ENV", Redacted.make("/source/env")],
+              ["REPO_FILES", Redacted.make("/source/files")],
+              ["OK", Redacted.make("1")],
+            ]),
+          ),
+          credentialSource(
+            GIT,
+            ["RUNBOOK_LOG", "TOKEN"],
+            toyHandle([value("RUNBOOK_LOG", "/credential/log"), value("TOKEN", "t")]),
+            NO_ROLES,
+          ),
+        ],
+        own: {},
+        sensitive: new Set(),
+      }),
+    )
+    expect(revealed(env)).toEqual({ OK: "1", TOKEN: "t" })
+    expect(revealed(withReserved(env, { RUNBOOK_ENV: "/run/env" }))).toEqual({
+      OK: "1",
+      TOKEN: "t",
+      RUNBOOK_ENV: "/run/env",
+    })
+  })
+
+  it("gives the variables of a credential block's roles beside its provider's values, each an empty text where its role names no target, and over the machine's own", async () => {
+    const { env } = await Effect.runPromise(
+      buildRunEnv({
+        base: new Map([["AZURE_TENANT_BILLING", Redacted.make("from the machine")]]),
+        sources: [
+          credentialSource(
+            GIT,
+            ["GITHUB_TOKEN"],
+            toyHandle([value("GITHUB_TOKEN", "t")]),
+            () =>
+              new Map([
+                ["AZURE_TENANT_LANDING_ZONE", "tenant-1"],
+                ["AZURE_TENANT_BILLING", ""],
+              ]),
+          ),
+        ],
+        own: {},
+        sensitive: new Set(),
+      }),
+    )
+    expect(revealed(env)).toEqual({
+      GITHUB_TOKEN: "t",
+      AZURE_TENANT_LANDING_ZONE: "tenant-1",
+      AZURE_TENANT_BILLING: "",
+    })
+  })
+
+  it("names each variable two sources set, and the later source, whose value the run gets", async () => {
+    const result = await build({
+      base: new Map(),
+      sources: [
+        taskSource(blockId("a"), new Map([["X", Redacted.make("1")]])),
+        gitLogin([value("GITHUB_TOKEN", "t")]),
+        taskSource(
+          blockId("b"),
+          new Map([
+            ["X", Redacted.make("2")],
+            ["GITHUB_TOKEN", Redacted.make("u")],
+          ]),
+        ),
+      ],
+      own: { X: Redacted.make("own") },
+    })
+    expect(Result.isSuccess(result) && result.success).toEqual({
+      env: { X: "own", GITHUB_TOKEN: "u" },
+      conflicts: [
+        { name: "X", earlier: blockId("a"), later: blockId("b") },
+        { name: "GITHUB_TOKEN", earlier: GIT, later: blockId("b") },
+      ],
+    })
+  })
+})
+
+describe("the environment's size", () => {
+  // Counted as a process is started with it: each variable is NAME=value
+  // in UTF-8, its NUL, and an 8-byte pointer. macOS's execve takes 1 MiB
+  // (kern.argmax) of that and the arguments together; 64 KiB of it is left
+  // for the arguments and the variables Runbooks sets after.
+  const LIMIT = 1024 * 1024 - 64 * 1024
+
+  /** `count` variables of `bytes` each, named by the block, from task `block`. */
+  const writes = (block: string, count: number, bytes: number): EnvSource =>
+    taskSource(
+      blockId(block),
+      new Map(
+        Array.from({ length: count }, (_, i) => [
+          `${block.toUpperCase()}_${i}`,
+          Redacted.make("v".repeat(bytes)),
+        ]),
+      ),
+    )
+
+  it("fails a run past what a process can be started with, naming its size, the limit and the sources that gave most", async () => {
+    const result = await build({
+      base: new Map([["PATH", Redacted.make("/usr/bin")]]),
+      sources: [
+        writes("small", 1, 10),
+        writes("m1", 7, 100_000),
+        writes("m2", 7, 120_000),
+        writes("m3", 7, 110_000),
+      ],
+      own: {},
+    })
+    // PATH 22 bytes, SMALL_0 27, and m1, m2 and m3 7 variables each of
+    // 4 + 1 + value + 1 + 8: 2,310,343 in all.
+    const failure = Result.isFailure(result) ? result.failure : undefined
+    expect(failure?._tag).toBe("TaskFailed")
+    const message = failure?.message ?? ""
+    expect(message).toContain("2310343 bytes")
+    expect(message).toContain(`${LIMIT} bytes`)
+    expect(message).toMatch(/m2 \(840098 bytes\).*m3 \(770098 bytes\).*m1 \(700098 bytes\)/)
+    expect(message).not.toContain("small")
+  })
+
+  it("takes an environment at the limit, and refuses one a byte past it", async () => {
+    // Seven variables of 2 + 1 + 131,068 + 1 + 8 bytes, and one of the rest.
+    const rest = LIMIT - 7 * 131_080 - (2 + 1 + 1 + 8)
+    const at = (last: number) =>
+      build({
+        base: new Map(),
+        sources: [
+          taskSource(
+            blockId("a"),
+            new Map(
+              Array.from({ length: 8 }, (_, i) => [
+                `V${i}`,
+                Redacted.make("v".repeat(i < 7 ? 131_068 : last)),
+              ]),
+            ),
+          ),
+        ],
+        own: {},
+      })
+    expect(Result.isSuccess(await at(rest))).toBe(true)
+    expect(Result.isFailure(await at(rest + 1))).toBe(true)
+  })
+
+  it("takes a base variable past the per-variable bound, which the machine itself started with, and counts it in the whole", async () => {
+    // macOS has no per-variable bound, so a person's own environment can hold one.
+    const big = Redacted.make("x".repeat(200_000))
+    expect(
+      Result.isSuccess(await build({ base: new Map([["BIG", big]]), sources: [], own: {} })),
+    ).toBe(true)
+    const result = await build({
+      base: new Map([["BIG", big]]),
+      sources: [writes("m1", 7, 120_000)],
+      own: {},
+    })
+    // BIG is 3 + 1 + 200,000 + 1 + 8 bytes, and m1 7 variables of 4 + 1 + 120,000 + 1 + 8.
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message).toContain("1040111 bytes")
+    expect(message).toContain("the base environment (200013 bytes)")
+    expect(message).not.toContain("BIG")
+  })
+
+  it("fails a run with a variable no process can take, naming the variable and where it came from", async () => {
+    // Linux's execve refuses a string past 131,072 bytes: NAME=value and its NUL.
+    const result = await build({
+      base: new Map(),
+      sources: [],
+      own: { HUGE: Redacted.make("€".repeat(50_000)) },
+    })
+    const failure = Result.isFailure(result) ? result.failure : undefined
+    expect(failure?._tag).toBe("TaskFailed")
+    const message = failure?.message ?? ""
+    expect(message).toContain("HUGE in env is 150006 bytes")
+    expect(message).toContain("131072 bytes")
+    expect(message).not.toContain("€")
+  })
+
+  it("names a variable that reads a sensitive value past the bound, but not its size", async () => {
+    // SECRET is 6 + 1 + 140,000 + 1 bytes; PLAIN_0, from a task, 7 + 1 + 140,000 + 1.
+    const result = await build({
+      base: new Map(),
+      sources: [writes("plain", 1, 140_000)],
+      own: { SECRET: Redacted.make("s".repeat(140_000)) },
+      sensitive: new Set(["SECRET"]),
+    })
+    const message = Result.isFailure(result) ? result.failure.message : ""
+    expect(message).toContain(
+      "SECRET in env is over the 131072 bytes a process can take for one variable, as NAME=value with its NUL. It reads a sensitive value, so its size is not told.",
+    )
+    expect(message).toContain("PLAIN_0 from plain is 140009 bytes")
+    expect(message).not.toContain("140008")
+    expect(message).not.toContain("140000")
+  })
+
+  it("fails a run past what a process can be started with, telling no size that counts a variable that reads a sensitive value", async () => {
+    // The block's env: 8 variables of 2 + 1 + 120,000 + 1 + 8 bytes, one reading a sensitive value.
+    const own = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => [`V${i}`, Redacted.make("v".repeat(120_000))]),
+    )
+    const layers = {
+      base: new Map([["PATH", Redacted.make("/usr/bin")]]),
+      sources: [writes("m1", 1, 100_000)],
+      own,
+    }
+    const told = await build({ ...layers, sensitive: new Set(["V3"]) })
+    const plain = await build(layers)
+    const message = Result.isFailure(told) ? told.failure.message : ""
+    // With m1's 4 + 1 + 100,000 + 1 + 8 bytes and PATH's 22, the whole is 1,060,132.
+    expect(Result.isFailure(plain) ? plain.failure.message : "").toContain(
+      "The run's environment is 1060132 bytes, over the 983040 bytes a process can be started with. Most of it came from the block's env (960096 bytes), m1 (100014 bytes) and the base environment (22 bytes).",
+    )
+    expect(message).toContain(
+      "The run's environment is over the 983040 bytes a process can be started with. Most of it came from the block's env, m1 (100014 bytes) and the base environment (22 bytes). A variable in it reads a sensitive value, so no size that counts it is told.",
+    )
+    expect(message).not.toContain("1060132")
+    expect(message).not.toContain("960096")
+  })
+})

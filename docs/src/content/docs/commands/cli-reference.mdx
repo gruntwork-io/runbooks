@@ -1,0 +1,263 @@
+---
+title: Command line reference
+sidebar:
+  order: 6
+---
+
+This page lists what a script or a CI job can rely on when it runs `runbooks`: each command's flags and environment variables, the reports `--output json` writes, and the exit codes.
+
+## Rules every command follows
+
+- **Data goes to stdout.** Reports go to stdout. Everything else, such as progress, warnings and why a command failed, goes to stderr.
+- **`--output json` is the format for scripts.** A command that fails still writes its report, with the reason in `failure`.
+- **Flags that set behavior have a variable.** Each command's table names them. The flag wins over its variable, and the variable wins over the default. A variable for an on/off flag takes `true` or `false`, and also `1` or `0`, `yes` or `no`, and `on` or `off`. A value a variable holds that the flag would refuse is refused too, naming the variable and the value, such as `Invalid value for RUNBOOKS_OUTPUT: "xml"`.
+- **Nothing prompts.** No command waits for the keyboard.
+
+`runbooks --help`, or `--help` after a command, prints its flags. `runbooks --version` prints the version. Every command also takes `--log-level LEVEL`, the least level of log line it prints (`all`, `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `none`), and `runbooks --completions SHELL` prints a completion script for `bash`, `zsh`, `fish`, `sh`, `powershell` or `pwsh`.
+
+## `runbooks test`
+
+Runs the tests in each runbook's `runbook_test.yml`. [Testing runbooks](/authoring/testing/) covers what a test file holds.
+
+```bash
+runbooks test [flags] <paths...>
+```
+
+Each path is a runbook file or a folder. End a folder with `/...` to test every runbook under it.
+
+| Flag | Variable | Default | What it does |
+|------|----------|---------|--------------|
+| `--verbose`, `-v` | `RUNBOOKS_VERBOSE` | off | Prints every step's log, not only a failed step's, and each test case's inputs before it runs. |
+| `--test NAME` | | every test case | Runs only the test case with this name. |
+| `--output FORMAT` | `RUNBOOKS_OUTPUT` | `text` | Writes the report as `text` for people, `junit` for CI test reports, or `json` for scripts. |
+| `--output-file FILE` | | stdout | Writes the report to this file. If the file can't be written, the report goes to stdout and the error to stderr. |
+| `--max-parallel N` | `RUNBOOKS_MAX_PARALLEL` | `1` | Tests this many runbooks at once, at least 1. Each runbook's tests still run in order. |
+| `--fuzz-seed SEED` | `RUNBOOKS_FUZZ_SEED` | a new seed for each run | Draws fuzz inputs from this seed. A report names the seed it used, and passing that seed draws the same values again. An empty `--fuzz-seed` is refused. An empty `RUNBOOKS_FUZZ_SEED` counts as unset. |
+
+The first Ctrl-C or SIGTERM stops the test run. The running block is cancelled, nothing after it runs, and the report says `Cancelled`. A second one ends the command at once and kills the processes its scripts started.
+
+## `runbooks validate`
+
+Prints the configuration errors and warnings that parsing each runbook finds, each with its file, line and column. It reads each runbook and the files its blocks name, and runs nothing.
+
+It opens no session, so it misses the errors the engine finds when a runbook opens: a form's fields, read from the files its blocks name (a `boilerplate.yml` that names a field twice, for one), an output that names a field its form doesn't have, and a key of a field that isn't a map, such as `{{ .inputs.region.name }}` of a string field. A runbook with only those is `valid`. The app reports them when it opens the runbook. `runbooks test` opens each runbook, so it finds them too: each fails a test case that has no `config_error` step.
+
+It does read each form's fields to check the fields an `env` value reads (`unknownField`), and checks no `env` value that reads a form whose fields it can't read.
+
+```bash
+runbooks validate [flags] <paths...>
+```
+
+The paths are the same as for `runbooks test`.
+
+| Flag | Variable | Default | What it does |
+|------|----------|---------|--------------|
+| `--output FORMAT` | `RUNBOOKS_OUTPUT` | `text` | Writes the report as `text` for people or `json` for scripts. |
+
+`RUNBOOKS_OUTPUT` is one variable for both commands, so a CI job can set it once. `validate` writes no JUnit, so it reads `junit` in the variable as `text`, and it refuses `--output junit`.
+
+A runbook with warnings and no errors is valid. The first path that names nothing, or a runbook that can't be read, stops the command, and the report holds the runbooks checked before it.
+
+A runbook's own words reach a terminal, so `text` writes each character a reader doesn't see in them, such as one that reverses the text after it (U+202E), as its code point, `[U+202E]`. That holds for a message, the path of a runbook, a test's name, a failed step's log, whose colors stay, and each line of the log that `runbooks test` streams to stderr when it prints every step's log, colors kept. A name a message quotes, such as an `env` variable's, is put in quotes with each such character written as `<U+202E>`, and cut at 60 characters. `json` and `junit` are data for programs: a message there marks only what Runbooks quotes of the runbook, and a test's name, a log and the other words stay as written.
+
+## `runbooks mcp`
+
+Serves the MCP tools on stdio until the client closes stdin, then exits `0`. A message over 4 MiB closes the connection, and it exits `2`. [AI agents (MCP)](/commands/mcp/) covers the tools and how to connect an agent.
+
+```bash
+runbooks mcp [flags] [runbooks...]
+```
+
+Without `--app`, it opens and trusts each runbook you name, as you, before it serves anything. If one doesn't open, it says why on stderr, serves nothing, and fails.
+
+| Flag | Variable | Default | What it does |
+|------|----------|---------|--------------|
+| `--app` | `RUNBOOKS_APP` | off | Forwards each call to the running app, and so to every session open in it, instead of serving with an engine of its own. Name no runbooks with it: the app opens its own. |
+| `--user-data-dir DIR` | `RUNBOOKS_USER_DATA_DIR` | the app's folder | With `--app`, the app's user data folder, when you started the app with `--user-data-dir`. Without `--app`, the command refuses it and fails. |
+
+## `runbooks open`
+
+The `runbooks` command the app installs starts the app, which opens the runbook: `runbooks open <source>` and `runbooks <source>` do the same. This CLI, `runbooks-test` in a packaged app's `bin` folder or run from source, has no `open` yet: `runbooks open` and a bare `runbooks <source>` each exit 1 with `runbooks open is not built yet: start the Runbooks app with the runbook's path on its command line.` The flags below are the command's, for when this CLI builds it; the installed command passes them to the app, which reads `--watch` and `--disable-live-file-reload` and ignores the rest. [open](/commands/open/) covers the sources it takes.
+
+```bash
+runbooks open [flags] [<source>]
+```
+
+| Flag | Variable | Default | What it does |
+|------|----------|---------|--------------|
+| `--runbook SOURCE` | | | The runbook to open, as a flag, for when this CLI builds `open`. The app has no such flag, but `--runbook SOURCE` opens it, because `SOURCE` is then the first word that doesn't start with `-`. `--runbook=SOURCE` shows the welcome screen. Write the source as an argument. |
+| `--watch` | | off | Reloads the runbook each time you save it. See [watch mode](/commands/watch/). |
+| `--disable-live-file-reload` | | off | With `--watch`, reloads the runbook but not the scripts it names. |
+| `--no-telemetry` | | off | Has no effect: Runbooks sends no usage data. |
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | It did what was asked: every test passed, every runbook is valid, or the MCP client closed stdin. `--help` and `--version` exit 0 too. |
+| `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, `--test` named no test case, a flag was wrong, a runbook given to `runbooks mcp` didn't open, runbooks were given with `--app`, or `--user-data-dir` without it. With `--output json`, the report's `failure` says which. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
+| `2` | `runbooks mcp` closed the connection on a message over 4 MiB, which it refuses, and served no more. The 4 MiB is what it holds unread at once, a message not yet ended and the chunk read after it, so a message just under 4 MiB can reach it. |
+| `130` | A second Ctrl-C ended `runbooks test` before it wrote its report, so there is no report. This is 128 plus the signal's number, as a shell reports a process that a signal ended. |
+| `143` | A second SIGTERM ended `runbooks test` before it wrote its report, so there is no report. |
+
+If a second Ctrl-C or SIGTERM comes after the report is written, the code is `0` or `1`, as above.
+
+## Reports
+
+A report's `version` is `1`. A field that has no value is left out, not set to `null`. A runbook's path is absolute. Durations are in whole milliseconds.
+
+A command line that is refused still gets its report when it asked for JSON, with `--output json` or `RUNBOOKS_OUTPUT=json`. The report has no runbooks, and `failure` is `BadFlag`.
+
+### `runbooks test --output json`
+
+```json
+{
+  "version": 1,
+  "outcome": "passed",
+  "runbooks": [
+    {
+      "path": "/work/runbooks/setup-vpc/runbook.mdx",
+      "durationMillis": 191,
+      "errors": [],
+      "warnings": [],
+      "tests": [
+        {
+          "name": "end-to-end",
+          "outcome": "passed",
+          "durationMillis": 189,
+          "steps": [
+            {
+              "block": "setup",
+              "expected": "success",
+              "actual": "success",
+              "passed": true,
+              "durationMillis": 64,
+              "outputs": { "region": { "_tag": "Shown", "value": "us-east-1" } },
+              "assertions": [{ "type": "output_equals", "passed": true }]
+            }
+          ],
+          "assertions": []
+        }
+      ]
+    }
+  ],
+  "summary": { "runbooks": 1, "passed": 1, "failed": 0, "skipped": 0, "warnings": 0 }
+}
+```
+
+| Field | What it holds |
+|-------|---------------|
+| `version` | `1`. |
+| `outcome` | `passed` when no test case failed and there is no `failure`, otherwise `failed`. |
+| `runbooks` | Each runbook tested. |
+| `summary` | The number of `runbooks` tested, the test cases `passed`, `failed` and `skipped`, and the configuration `warnings`. |
+| `fuzzSeed` | The seed the fuzz inputs were drawn from, when a test case it ran draws any. Pass it to `--fuzz-seed` to draw the same values. |
+| `failure` | Why the command couldn't do what was asked, beyond a test failing. See [Failures](#failures). |
+
+#### A runbook
+
+| Field | What it holds |
+|-------|---------------|
+| `path` | The runbook file. |
+| `durationMillis` | How long its tests took. |
+| `errors` | Its [configuration errors](#configuration-errors-and-warnings), the engine's among the parser's, as the app lists them, or the parser's alone if no test case opened the runbook. A runbook with an error that stops it opening fails each of its test cases before any block runs. So does one with an error in a block, for each test case that has no `config_error` step: the first to fail lists the errors as the app does, such as `[Command] Line 5: …`, and each later one says it has the same. A test case with a `config_error` step expects the errors and its steps judge it. The report lists the errors in file order, whether or not a step runs the block. |
+| `warnings` | Its configuration warnings. |
+| `tests` | Its test cases, as `runbook_test.yml` names them. |
+
+#### A test case
+
+| Field | What it holds |
+|-------|---------------|
+| `name` | The test case's name. |
+| `outcome` | `passed`, `failed` or `skipped`. |
+| `durationMillis` | How long it took. |
+| `message` | Why it failed, when it did. |
+| `steps` | Its steps, up to the first that failed. |
+| `assertions` | The assertions it makes after its steps, when every step passed. |
+
+#### A step
+
+| Field | What it holds |
+|-------|---------------|
+| `block` | The block's id. |
+| `expected` | What the step expects of the block: `success`, `fail`, `warn`, `blocked`, `ready`, `skip`, `hidden` or `config_error`. |
+| `actual` | What the block did: one of the `expected` values, or `idle` (it didn't run), `running` (it was still running), `cancelled`, `timeout`, `shown` (a step expected `hidden`, and the block shows), or `missing` (the runbook has no block with that id). |
+| `passed` | Whether the block did what the step expects. The step's assertions run only when it did. |
+| `exitCode` | The script's exit code, when the block ran one. |
+| `durationMillis` | How long it took. |
+| `message` | Why the step failed, or what the block said, such as the code its script exited with. |
+| `outputs` | The block's outputs, by name: `{ "_tag": "Shown", "value": "..." }`, or `{ "_tag": "Hidden" }` for a sensitive output. A block cancelled after an earlier success lists that success's outputs, which the blocks that read it still use. |
+| `log` | The step's log, when the step failed or with `--verbose`. |
+| `assertions` | The step's assertions: each one's `type` as `runbook_test.yml` writes it, whether it `passed`, and a `message` when it failed. |
+
+### `runbooks validate --output json`
+
+```json
+{
+  "version": 1,
+  "outcome": "invalid",
+  "runbooks": [
+    {
+      "path": "/work/runbooks/setup-vpc/runbook.mdx",
+      "errors": [
+        {
+          "_tag": "ConfigError",
+          "code": "duplicateId",
+          "message": "<Command> on line 3 already has the id \"a\". Each block needs its own id.",
+          "location": {
+            "file": "/work/runbooks/setup-vpc/runbook.mdx",
+            "span": { "start": { "line": 5, "column": 1 }, "end": { "line": 5, "column": 40 } },
+            "block": { "tag": "Command", "id": "a" },
+            "prop": "id"
+          }
+        }
+      ],
+      "warnings": []
+    }
+  ]
+}
+```
+
+| Field | What it holds |
+|-------|---------------|
+| `version` | `1`. |
+| `outcome` | `valid` when no runbook has an error and there is no `failure`, otherwise `invalid`. |
+| `runbooks` | Each runbook checked: its `path`, its `errors` and its `warnings`. |
+| `failure` | Why the command couldn't do what was asked. See [Failures](#failures). |
+
+### Configuration errors and warnings
+
+Both reports give each runbook's configuration errors and warnings the same way.
+
+| Field | What it holds |
+|-------|---------------|
+| `_tag` | `ConfigError` or `ConfigWarning`. |
+| `code` | The kind of problem, such as `duplicateId` or `unknownProp`. |
+| `message` | What is wrong, for a person. |
+| `location` | Where it is: the `file`, the `span` from `start` to `end`, each a `line` and a `column` counted from 1, and the `block` (its `tag` and `id`, each cut at 60 characters with `…` after, in an error and in a warning, as a message cuts a name) and `prop` when there is one. |
+| `expected` | What was expected, for an error, such as `a block id`. |
+| `received` | The kind of value that was given, for an error: text, a number, a list, an object, true, false or null. Never the value itself, as a prop may hold a secret. |
+| `suggestion` | The likely fix: the nearest name, such as a block id or prop name, chosen from at most 500 candidates: with more, there is none. A `deprecatedProp` warning has none, since its `message` gives the `envFrom` to write. |
+| `rest` | For an error, how many errors it counts: only the one that counts the errors a runbook leaves out, as in `And 50 more errors from here on, not listed one by one.` Absent on every other error. |
+
+A runbook lists its first 100 errors and its first 100 warnings, each in file order. With more, one more of that kind, at the first of the rest, counts them: `And 50 more errors from here on, not listed one by one.` or `And 50 more ignored settings from here on, not listed one by one.` Errors that refuse the runbook rank ahead of the others, whatever their place in the file, so a refused runbook lists the error that refuses it. Of more than 100 of them, it lists the first 100 and counts the rest. A block whose errors are all in the rest shows that count in its place, and doesn't run.
+
+`runbooks validate` lists the errors the parser finds. The app, `runbooks test` and an AI agent also get the errors the engine finds when the runbook opens, which share the 100: the parser's come first, and the engine's fill what is left, with a count of their own.
+
+### Failures
+
+`failure` names why a command couldn't do what was asked. Its `_tag` is one of these.
+
+| Failure | Fields | When |
+|---------|--------|------|
+| `NoRunbooks` | `patterns` | No runbook matched the paths given. |
+| `PathNotFound` | `path` | A path names no file or folder. |
+| `Unreadable` | `path`, `message` | A runbook exists but couldn't be read. |
+| `TooManyFiles` | `path`, `limit` | A folder given with `/...` holds more files and folders than the command looks through. |
+| `TestCaseNotFound` | `name`, `runbooks` | `--test` named a test case that none of the runbooks tested has. |
+| `BadFlag` | `flag`, `message` | The command line was refused: `flag` is the flag as written, or the variable whose value was refused, and `message` says why. |
+| `Cancelled` | | Ctrl-C or SIGTERM stopped `runbooks test`: the running block was cancelled, and nothing after it ran. |
+
+### JUnit
+
+`runbooks test --output junit` writes one `<testsuite>` for each runbook, named by its path, and one `<testcase>` for each test case, with the runbook's folder name as its `classname`. A failed test case has a `<failure>` with its message and the failed step's log. A skipped one has `<skipped/>`. A runbook's configuration errors and warnings are in its suite's `<system-err>`. When the test cases draw fuzz inputs, each suite has a `fuzzSeed` property.

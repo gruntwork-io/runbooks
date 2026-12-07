@@ -1,0 +1,25 @@
+# GitAuth, offering some sign-in methods
+
+`runbooks test` takes a token at face value: it reads the environment, sends the token nowhere, and never runs gh or glab.
+
+`methods` lists the sign-in methods the block offers, in the order its tabs show them. `token_only` offers a Personal Access Token alone, on GitHub.
+
+<GitHubAuth id="token_only" title="A token only" methods={["pat"]} detectCredentials={false} />
+
+GitLab signs in with a Personal Access Token only, so a GitLab block lists `pat` alone, and a block that lets the person choose GitLab lists it too. `both` opens on the token, the first it lists.
+
+<GitLabAuth id="lab" title="Sign in to GitLab" methods={["pat"]} detectCredentials={false} />
+
+<GitAuth id="both" title="The token first" methods={["pat", "oauth"]} detectCredentials={false} />
+
+`methods` doesn't change detection: `found` offers Sign in with GitHub alone, and still takes the token in the environment.
+
+<GitHubAuth id="found" title="Sign in with GitHub" methods={["oauth"]} detectCredentials={["env"]} />
+
+`deploy` gets `found`'s token through `envFrom`.
+
+<Command
+  id="deploy"
+  envFrom={["found"]}
+  command={`test "$GITHUB_TOKEN" = fake-github-token-0001 || exit 7`}
+/>

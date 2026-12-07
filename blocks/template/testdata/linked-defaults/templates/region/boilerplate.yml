@@ -1,0 +1,38 @@
+variables:
+  - name: ProjectName
+    description: The project's name
+    default: acme
+  - name: BucketName
+    description: The state bucket, named for the project unless you name it
+    default: "{{ .ProjectName }}-state"
+  - name: AccountId
+    description: The account to deploy to, the one found above unless you name one
+    default: "{{ .outputs.whoami.account_id }}"
+  - name: Environment
+    type: enum
+    options: [dev, prod]
+    default: dev
+  - name: InstanceSize
+    description: Large in prod, small elsewhere
+    default: '{{ if eq .Environment "prod" }}large{{ else }}small{{ end }}'
+  - name: Location
+    type: enum
+    description: Where to deploy, from the regions listed
+    options: "{{ fromJson .outputs.list_regions.regions }}"
+    default: eastus
+  - name: AllowedLocations
+    type: list
+    description: Where else it may run
+    x-options: "{{ .outputs.list_regions.regions }}"
+    default: [westus2]
+  - name: Tier
+    type: enum
+    options:
+      - value: standard
+        label: Standard (zone-redundant)
+      - basic
+    default: standard
+  - name: Tags
+    type: map
+    default:
+      "{{ .ProjectName }}:env": "{{ .Environment }}"

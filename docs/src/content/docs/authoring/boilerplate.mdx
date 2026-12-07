@@ -2,7 +2,7 @@
 title: Boilerplate Templates
 ---
 
-import { Aside, FileTree } from '@astrojs/starlight/components';
+import { FileTree } from '@astrojs/starlight/components';
 
 [Gruntwork Boilerplate](https://github.com/gruntwork-io/boilerplate) generates files and folders from templates. Runbooks takes two things from it: the `boilerplate.yml` schema that `<Inputs>` and `<Template>` build their forms from, and the Go template syntax that `<Template>`, `<TemplateInline>`, `<Command>`, and `<Check>` render.
 
@@ -109,12 +109,12 @@ Each variable supports these properties:
 | Property | Required | Description |
 |----------|----------|-------------|
 | `name` | Yes | Variable name, referenced as `{{ .inputs.Name }}`, or as `{{ .Name }}` in the files a `<Template>` renders |
-| `type` | No | Data type: `string`, `int`, `float`, `bool`, `enum`, `list`, `map` (defaults to `string`). Write it in lowercase. The form shows a field of any other type as text, but Boilerplate rejects it, so a `<Template>` that uses it fails |
+| `type` | No | Data type: `string`, `int`, `float`, `bool`, `enum`, `list`, `map` (defaults to `string`). Write it in lowercase. The form reads it in any case, so `type: Enum` shows a dropdown, but Boilerplate rejects any case but lowercase, so a `<Template>` that renders it fails. The form shows a field of any other type as text |
 | `description` | No | Help text shown under the field. It can use markdown. See [Field descriptions](#field-descriptions) |
 | `default` | No | Default value. Once a field's value differs from it, a **Reset** button next to the field's name puts it back |
 | `options` | For `enum` | The dropdown's options: a list, or a block output that holds one. See [Options](#options) |
 | `validations` | No | [Validation rules](#validations) |
-| `sensitive` | No | For a `string`, masks the field like a password input, with a button to show the value |
+| `sensitive` | No | Hides the field's value. A `string`, `int`, `float` or `enum` field is a password box, which says "Hidden: it is sensitive." once the field has a value: the window never gets the value back. The window can't enter a sensitive `bool`, `list` or `map` yet. Text a block shows that reads the field shows `<redacted>`, as for a [sensitive output](/authoring/inputs-and-outputs/#sensitive-outputs). A script's log shows what the script prints, as printed, so a script that prints the value shows it: give the script the value through [`env`](/authoring/blocks/command/#setting-variables-with-env), and don't print it |
 | `order` | No | An integer that places the field in the form, lowest first. See [Field order](#field-order) |
 
 ### Field descriptions
@@ -132,7 +132,7 @@ variables:
       - **caf**: four subscriptions, as Microsoft's [Cloud Adoption Framework](https://learn.microsoft.com/azure/cloud-adoption-framework/ready/landing-zone/) recommends.
 ```
 
-Links open in your browser. A description shows in the same small, muted text whether it uses markdown or not, so a one-line description without any looks as it always has.
+Links open in your browser. A description shows in the same small, muted text whether it uses markdown or not, so a one-line description without any looks as it always has. A description over 1,000 characters shows as plain text, its markdown marks as you wrote them.
 
 Only that markdown renders. HTML, such as `<name>`, shows as you wrote it, and so does a line that markdown would make a heading, quote, horizontal rule or code block. Images are left out.
 
@@ -195,19 +195,17 @@ variables:
       "{{ .ProjectName }}:Team": DevOps
 ```
 
-Runbooks fills these in, using whatever the other fields hold at that moment, in two places: when it renders the body of a `<Template>` or `<TemplateInline>` block, and when a `<Command>` or `<Check>` script reads the variable through `inputsId`.
-
-Other block props that use the variable through `{{ .inputs.X }}`, like `<GitClone>`'s `prefilledUrl` or `<TemplateInline>`'s `outputPath`, get the expression as written, not the value it resolves to. Give those props a variable with a plain default.
+Runbooks fills these in, using whatever the other fields hold at that moment, for every block that reads the form: a `<Template>`'s or `<TemplateInline>`'s files, a `<Command>`'s or `<Check>`'s `env`, and any prop that reads the variable through `{{ .inputs.X }}`, like `<GitClone>`'s `prefilledUrl`. A value typed with `{{ }}` in it is filled in the same way: see [Typed values](/authoring/blocks/inputs/#typed-values).
 
 The form doesn't show the `{{ }}` syntax. It shows a linked default as its text, with a chip for each variable or block output it uses. A chip shows the value it links to, with a link icon, and follows that field as you edit it. Here `BucketName` shows an `acme` chip followed by `-state`. A default that does more than insert a variable or an output shows as one chip with the value it comes to, so `InstanceSize` shows `small` until you pick `prod`. In a `<Template>`, a default can also use the values the block gets through `inputsId`.
 
-Until a chip's value is known, it names what it links to instead: a variable, labelled the way its field is, or an output, as `create_account.account_id`. A chip for a default that does more says what it's based on, like **Based on Environment**. A chip for a block output that hasn't been produced yet is yellow; hover over it to see which block has to run first. If no block on the page has the id the default names, the value can never be filled in: the chip is red, the field shows an error, the block is red and won't generate until you replace the value, and the error is counted in the runbook's error summary.
+Until a chip's value is known, it names what it links to instead: a variable, labelled the way its field is, or an output, as `create_account.account_id`. A chip for a default that does more says what it's based on, like **Based on Environment**. A chip for a block output that hasn't been produced yet is yellow, and links to the block that produces it: click it, or press Enter on it, and the window scrolls to that block and moves the focus there. If no block in the runbook has the id the default names, that's a configuration error: the block shows it, naming the id, and doesn't work until you fix it. A chip whose value can't be worked out, such as an output its block finished without, is red, and the field shows why.
 
-A sensitive field shows one chip that names the variables its default uses, never its text or its value. A chip for a sensitive variable shows only its name, and one for a sensitive output shows `<redacted>`.
+A sensitive field shows no chips, and never its default's text or its value. A chip for a sensitive variable or output shows only its name.
 
 To change a linked value:
 
-- **Enter a value for a chip.** Click the chip and it turns into a field, in its place, where you can type another value. Press Enter, or click away after changing it, to use it. Press Escape to get the chip back. The field then uses that value everywhere it used the chip's variable or output, and the rest stays linked. A value entered for an output means the field no longer waits for, or needs, the block that produces it.
+- **Enter a value for a chip.** Click a grey chip, or the pencil beside a yellow one, and it turns into a field, in its place, where you can type another value. Press Enter, or click away after changing it, to use it. Press Escape to get the chip back. The field then uses that value everywhere it used the chip's variable or output, and the rest stays linked. A value entered for an output means the field no longer waits for, or needs, the block that produces it.
 - **Reset goes back to the link.** A value you entered stays in its field, where you can change it, with a reset button next to it that brings the chip back.
 - **Click the X** to clear the whole value and type your own.
 - **Click Reset** next to the field's name to go back to the default, as the runbook wrote it, chips and all.
@@ -280,7 +278,7 @@ Dropdown select from predefined options. Without a `default`, the dropdown start
 
 ### Options
 
-An option is a string, shown and stored as it is, or, from Runbooks 0.31, a `value` with a `label`, shown as its label and stored as its value. A list can mix the two:
+An option is a string, shown and stored as it is, or a `value` with a `label`, shown as its label and stored as its value. A list can mix the two:
 
 ```yaml
 - name: InstanceSize
@@ -297,10 +295,6 @@ An option is a string, shown and stored as it is, or, from Runbooks 0.31, a `val
 Templates get the value, so `{{ .InstanceSize }}` renders `small`. Labels work the same way in a `list`'s [`x-options`](#x-options), where the picker's search matches both labels and values.
 
 #### Options from a block's output
-
-<Aside type="note">
-Options from a block's output need Runbooks 0.31 or later. To keep an earlier version from opening the runbook, [require a version of Runbooks](/authoring/runbook-structure/#requiring-a-version-of-runbooks).
-</Aside>
 
 When the options live somewhere that changes, such as the regions a cloud account can use, a script can list them and the field can read them. Write the options as a reference to a block's output, instead of a list:
 
@@ -423,7 +417,7 @@ Only an `<Inputs>` block's `boilerplate.yml` can use this form. Boilerplate itse
 | `alphanumeric` | Only letters and numbers allowed |
 | `countrycode2` | Must be a valid two-letter country code (ISO 3166-1 alpha-2) |
 | `semver` | Must be a valid semantic version (e.g., `1.0.0`, `2.1.3-beta`) |
-| `length(min, max)` | Value must be between `min` and `max` characters long |
+| `length(min, max)` | Value must be between `min` and `max` bytes long: a list's items and a map's entries are counted instead |
 | `regex("pattern")` | Value must match the given regular expression pattern |
 
 #### Parameterized validations
@@ -443,8 +437,8 @@ Only an `<Inputs>` block's `boilerplate.yml` can use this form. Boilerplate itse
 The form checks these rules as you type and shows the one a value breaks on the field, with a message such as "Must be 1 to 64 characters long" or "Must match ^[a-z][a-z0-9-]+$". Generate and Submit stay blocked until the value passes. [`runbooks test`](/authoring/testing/) checks the values it sets the same way.
 
 - `length(min, max)` counts bytes, as Boilerplate does, so a character such as `é` counts as two. On a `list` it counts the items, and on a `map` the entries. A bound of `0` sets no limit.
-- `regex(...)` takes the pattern in double quotes, where `\"` is a quote and `\\` a backslash and other backslashes are kept, so `\d` works as written. In backticks, as in ``regex(`^"[a-z]+"$`)``, the pattern is taken as is. The pattern uses Go's syntax and matches anywhere in the value, so add `^` and `$` to match all of it.
-- A malformed rule, such as `length(5, 1)`, or a pattern Go can't compile, such as one with a lookahead, is reported as an error in the block.
+- `regex(...)` takes the pattern in double quotes, where `\"` is a quote and `\\` a backslash and other backslashes are kept, so `\d` works as written. In backticks, as in ``regex(`^"[a-z]+"$`)``, the pattern is taken as is. The pattern uses Go's syntax and matches anywhere in the value, so add `^` and `$` to match all of it. It is checked as Go checks it, so `\s` is an ASCII space and `.` matches everything but a newline. Matching takes time in proportion to the value, where a JavaScript pattern's can double with each character. It also grows with the pattern's size, counted as below, so a value is checked only when its characters times that size are at most 4,000,000: a pattern that counts 100 checks 40,000 characters, and the largest only 488. A longer value is an error on its field, "is too long to check against" the pattern, and not checked.
+- A malformed rule, such as `length(5, 1)`, or a pattern Go can't compile, such as one with a lookahead, is reported as an error in the block, in Go's words. So is a pattern too large to check: a repeat counts once for each repetition, so `x{1000}` counts about 1,000, and a pattern may count up to 8,192. A pattern whose repeats nest or add up to far more is refused from its text, without being compiled. All the patterns of a runbook together may count up to 65,536, in the order Runbooks reads them, the forms written in the runbook first and then those in files: the one that takes the total over, and each after it, is an error naming its field. A pattern written twice counts once.
 
 In an `<Inputs>` block, the object form can give either rule its own message:
 
@@ -453,6 +447,21 @@ validations:
   - type: regex("^[a-z0-9]{3,24}$")
     message: Use 3 to 24 lowercase letters and digits
 ```
+
+The object form also takes the rule's name as its `type`, with the arguments beside it:
+
+```yaml
+  - name: ProjectSlug
+    type: string
+    validations:
+      - type: regex
+        regex: ^[a-z][a-z0-9-]+$
+      - type: length
+        min: 3
+        max: 40
+```
+
+A `length` needs both `min` and `max`, finite numbers with `min` at most `max`, and counts as `length(min, max)` does. A `regex` pattern uses Go's syntax too, and matches anywhere in the value unless it is anchored with `^` and `$`: a pattern written for JavaScript, such as one with a lookahead, is a [configuration error](/authoring/blocks/inputs/#configuration-errors). Either written another way is one too, and so is a pattern of more than 4,096 characters, or one too large to check, as above.
 
 ## Template syntax
 
@@ -620,7 +629,7 @@ The fields of a folded section keep their values, and the block uses them as it 
 
 ### `x-locked`
 
-`x-locked: true` shows a field read-only, marked **(locked)**. Its value is the variable's `default`, or in a `<Template>`, the value the block [imports through `inputsId`](/authoring/blocks/template/#variable-categories). Nobody filling in the form can change it.
+`x-locked: true` shows a field read-only, marked **(locked)**. Its value is the variable's `default`, or in a `<Template>`, the value the block [imports through `inputsId`](/authoring/blocks/template/#whats-different-from-earlier-versions). Nobody filling in the form can change it.
 
 A locked `default` that [uses other variables or block outputs](#defaults-that-use-other-variables) still follows them. This field shows the provider that the `<GitAuth>` block with the id `git-auth` signed in to, from its [`GIT_PROVIDER` output](/authoring/blocks/gitauth/#block-outputs):
 
@@ -743,9 +752,11 @@ On a `list` variable, `x-schema` makes the list a fixed-length tuple. Its keys a
 
 The form renders one input per element, in position order.
 
+A list is either a multi-select or a tuple, so an `x-schema` beside [`x-options`](#x-options) does nothing, and Runbooks shows a warning at its line: remove one of them. An `x-schema` on a variable that isn't a `list` or a `map`, or one with no keys on a `list`, does nothing either, with a warning.
+
 ### `x-schema-instance-label`
 
-Sets the label for each entry of a schema-based map. It defaults to "Entry name":
+Sets the label for each entry of a schema-based map. It defaults to "Entry name". On a variable that isn't a `map` it does nothing, and Runbooks shows a warning at its line:
 
 ```yaml
 - name: AWSAccounts

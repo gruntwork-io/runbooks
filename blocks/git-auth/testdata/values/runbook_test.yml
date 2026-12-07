@@ -1,0 +1,45 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  # GH_HOST binds the enterprise token to the host the form gives.
+  - name: the form's host
+    env:
+      GH_ENTERPRISE_TOKEN: fake-ghes-token-0001
+      GH_HOST: github.example.com
+    steps:
+      - block: where
+        expect: success
+      - block: github
+        expect: success
+      - block: deploy
+        expect: success
+  # Another host: the token is bound to github.example.com, so it isn't sent there.
+  - name: another host
+    inputs:
+      where.Host: other.example.com
+    env:
+      GH_ENTERPRISE_TOKEN: fake-ghes-token-0001
+      GH_HOST: github.example.com
+    steps:
+      - block: where
+        expect: success
+      - block: github
+        expect: skip
+      - block: deploy
+        expect: blocked
+  # A value that isn't a host: the block shows the error, and signs in to nothing.
+  - name: not a host
+    inputs:
+      where.Host: "not a host"
+    env:
+      GH_ENTERPRISE_TOKEN: fake-ghes-token-0001
+      GH_HOST: github.example.com
+    steps:
+      - block: where
+        expect: success
+      - block: github
+        expect: fail
+      - block: deploy
+        expect: blocked

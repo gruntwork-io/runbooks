@@ -103,6 +103,8 @@ console.log("Hello, world!");
 
 Supported languages include bash, sh, shell, python, javascript, typescript, go, rust, java, terraform, hcl, yaml and json.
 
+Point at a code block and a **Copy code** button shows at its top right. It copies the code with a line break after its last line. A character that draws as nothing, such as a zero-width joiner, shows as its code point in the block, and copying the block still copies the character.
+
 ### Blockquotes
 
 ```markdown
@@ -190,7 +192,31 @@ MDX reads HTML as JSX, so it follows JSX's rules rather than HTML's:
 - Give `style` an object, as above. A string such as `style="color: red;"` fails when the runbook renders.
 - Write comments as `{/* comment */}`. An HTML comment, `<!-- comment -->`, fails to compile.
 
-Because Runbooks never runs JavaScript from your `runbook.mdx`, elements and props that load scripts, embed other documents or inject raw HTML are rejected with an error. These include `<script>`, `<iframe>`, `<object>`, `<embed>`, custom elements such as `<my-widget>`, namespaced elements such as `<svg:script>`, `dangerouslySetInnerHTML`, `srcDoc` and `javascript:` URLs in props. See the [execution security model](/security/execution-model/) for the full list.
+Because Runbooks never runs JavaScript from your `runbook.mdx`, elements and props that load scripts, load or embed other documents or inject raw HTML are rejected with an error. These include `<script>`, `<iframe>`, `<object>`, `<embed>`, `<meta>`, `<base>`, `<link>`, custom elements such as `<my-widget>`, namespaced elements such as `<svg:script>`, `dangerouslySetInnerHTML`, `srcDoc` and `javascript:` URLs in props, links and images. A `<style>` element is rejected too, because its CSS would restyle the whole app window; use the `style` prop instead, which keeps the properties [below](#styles). See the [execution security model](/security/execution-model/) for the full list.
+
+### Styles
+
+The `style` prop keeps only the properties that change an element's own look inside its own box:
+
+- `color`, `background` and `background-color`
+- `font-family`, `font-size`, `font-style`, `font-weight` and `font-variant`
+- `text-align`, `text-decoration`, `text-decoration-line`, `text-decoration-color`, `text-decoration-style`, `text-transform`, `white-space`, `word-break` and `overflow-wrap`
+- `padding` and each side's, such as `padding-left`
+- `border` and each side's, such as `border-left`, `border-width`, `border-style`, `border-color`, `border-radius` and `border-collapse`
+- `width`, `min-width`, `max-width`, `height`, `min-height` and `max-height`
+- `list-style-type`
+
+Runbooks drops every other property without a warning, so it has no effect. That includes margins, `position` and its offsets, `display`, `float`, `transform`, `z-index`, `opacity`, `visibility`, `overflow`, outlines, shadows and custom properties such as `--color`.
+
+An element that holds a block, at any depth, keeps none of its `style` and no `title`, since the block would take on its color or font, and the tooltip would show over the block. A table cell that holds a block keeps no `rowspan`, which would put the block beside the rows after it, where text running out of a later block could cover it. A list's `start` and a cell's `colspan` stay. A `<details>` that holds a block opens. A block's text is drawn as the page's text is, whatever wraps it: the same font, size, line height, weight and color, upright, aligned to the start, and wrapping at the block's edge. So a `<small>`, `<sub>`, `<pre>`, `<code>`, `<b>`, `<th>` or heading around a block changes none of it.
+
+A link that holds a block isn't drawn as a link, so a click in the block follows nothing: the link's text shows, then its URL. Nor does Runbooks draw a `<u>`, `<ins>`, `<s>`, `<del>` or `<abbr>` that holds a block, since its line would run under or through all of the block's text, or a `<summary>`, which a click in the block would close. What each of them holds shows without it.
+
+A block inside an element that shows no content of its own, `<br>`, `<hr>`, `<img>`, `<source>`, `<video>` or `<audio>`, is drawn right after that element. A `<video>` or `<audio>` keeps the `<source>` tags that hold no block, so it still plays. Runbooks doesn't create `<template>`, `<noscript>`, `<select>`, `<option>` or `<textarea>`: what you write inside one, a block too, shows as if the element weren't there.
+
+Content wider than the runbook's column isn't cut off: scroll the window sideways to see it. That includes a block pushed aside by a wide table cell beside it, or by quotes or lists nested many levels deep around it.
+
+A block is drawn above the markdown around it, and it cuts off its own markdown at its top and 4 pixels below its bottom, where the next block is drawn over it. So no markdown, inside a block or outside one, covers another block or takes a click on it, even text larger than its line, such as a big `font-size` inside a `<sup>`. A `<sup>` or `<sub>` raises or lowers its text within its line rather than moving its box, so it can't move a block either.
 
 ### Escaping special characters
 

@@ -1,36 +1,86 @@
 ---
 title: AI agents (MCP)
-description: Let an AI agent such as Claude Code drive the runbook open in the Runbooks app, over the Model Context Protocol.
+description: Let an AI agent such as Claude Code drive the runbooks open in the Runbooks app, or run them without the app, over the Model Context Protocol.
 sidebar:
   order: 5
 ---
 
-Runbooks can serve the runbook open in the app to an AI agent such as Claude Code over the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The agent works in your live session. It can read the blocks and their state, fill in forms, run blocks, wait for them to finish and read their logs and outputs. Everything it does shows in the window as it happens, and you can watch, stop a run or take over at any time.
+Runbooks serves its sessions to an AI agent such as Claude Code over the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). In the app, the agent works in the sessions you have open. It can read the blocks and their state, fill in forms, run blocks, wait for them to finish and read their logs and outputs. Everything it does shows in the window as it happens, and what it asks to run waits for you to approve it there. [Without the app](#without-the-app), `runbooks mcp` serves the same tools with an engine of its own, for runs such as CI's.
 
 :::caution
-An agent runs blocks with your credentials, exactly as if you clicked **Run**. A runbook that creates cloud resources creates them when the agent runs it. Turn agent access on only for agents you trust, and keep **Ask me before an agent runs a block** on unless you are watching.
+An agent runs blocks with your credentials, exactly as if you clicked **Run**. A runbook that creates cloud resources creates them when the agent runs it. Turn agent access on only for agents you trust, and keep `confirmAgentRuns` on unless you are watching.
 :::
 
 ## Turn it on
 
-Agent access is off by default. To turn it on, open the menu at the top right of the window, choose **AI Agent Access…**, and check **Allow AI agents to connect**.
+Agent access is off by default. The **AI Agent Access** dialog turns it on and off: check **Allow AI agents to connect**. Its other switch, **Ask me before an agent runs a block or uses a login**, is `confirmAgentRuns`, which is on by default (see [Approve what an agent asks](#approve-what-an-agent-asks)). A change shows once the app has saved it to its settings file; when it can't save it, the dialog says why, and the setting stays as it was.
 
-While it's on, Runbooks serves MCP over Streamable HTTP at `http://127.0.0.1:47821/mcp`:
+While agent access is on, the window says so at its bottom left: **AI agent access is on**. For two minutes after an agent's last command, it says **AI agent connected** instead, with what the agent last did that changes something, such as **Filled in config** or **Asked to run greet**: the command and the block it named, never a value, path or secret the agent sent. Click it to open the dialog, or click its **×** to turn agent access off.
 
-- **Only on this machine.** The server listens on the loopback address only. It refuses requests that name another host and requests from web pages, which send an `Origin` header.
-- **Only with the token.** Every request needs an `Authorization: Bearer <token>` header. The token is new each time Runbooks starts. While access is on, it is written to `agent-mcp-headers.json` in the app's data directory, readable only by you, and that file is removed when you turn access off or quit.
-- **Asks first.** With **Ask me before an agent runs a block** checked, which is the default, the window asks you before each run an agent starts. Filling in and submitting a form doesn't ask.
-- **Shows that it's there.** While an agent is active, the window shows **AI agent connected** with the last thing it did, and a button that turns agent access off.
+Open the dialog from **AI Agent Access…** in the **Menu** at the top right of the window, or by clicking that indicator.
+
+The app keeps its settings, `agentAccess` and `confirmAgentRuns` among them, in `settings.json` in its user data folder, or in the folder you started the app with `--user-data-dir`:
+
+| OS | User data folder |
+|----|------------------|
+| macOS | `~/Library/Application Support/runbooks` |
+| Linux | `~/.config/runbooks`, or under `$XDG_CONFIG_HOME` |
+| Windows | `%APPDATA%\runbooks` |
+
+While it's on, the app serves MCP over Streamable HTTP at `http://127.0.0.1:47821/mcp`:
+
+- **Only on this machine.** It listens on the loopback address only. It refuses a request that names another host, which a web page reaching the port through DNS rebinding would, and a request from a web page, which sends an `Origin` header.
+- **Only with the token.** Every request needs an `Authorization: Bearer <token>` header. The token is new each time the app starts. While the app listens, it writes the header to `agent-mcp-headers.json`, and the URL with the header to `agent-mcp.json`, in its user data folder, each readable only by you from the moment it is written. It removes them when it stops listening, when it quits, and when it starts, in case a crash left them.
+- **Only small requests.** It refuses a request over 4 MiB.
+- **Off ends it.** When agent access goes off, the app stops listening and ends the calls in flight, and the engine refuses every command an agent sends.
+
+The dialog shows the URL agents reach, with the command and the configuration that connect Claude Code (see [Connect Claude Code](#connect-claude-code)). It never shows the token. If another program holds the port, the dialog says why the app can't listen, the indicator says no agent can reach the app, and the app serves no agent. Once the port is free, turn agent access off and on again, or start the app again.
+
+## Approve what an agent asks
+
+With `confirmAgentRuns` on, which is the default and the dialog's **Ask me before an agent runs a block or uses a login**, two kinds of request wait for you: a run an agent asks for, and a sign-in block's action that uses or forgets a login (`Confirm`, `SignIn`, `SignInTo`, `SignOut`, `ChangeTarget`, and `ChooseTarget` once signed in). The block shows what the agent asks, and for `SignInTo`, `ChooseTarget` and `ChangeTarget` what it asks about: the role and tenant, or the level and target, by name and ID, which the agent chose, so the card marks any invisible character in them. **Approve** and **Deny** answer it. Approving starts it, as if you had pressed the block's button. Denying starts nothing. Submitting a form, and the actions that use no login, don't wait.
+
+The tool answers at once with `AwaitingApproval` and the request's id. The agent follows it with `wait_for_block`, which waits through the approval, or `read_events`, whose `ApprovalResolved` event says whether it was approved. A request has no time limit. It goes, unapproved, when what it was asked against changes: the runbook, the block's run, the values the run reads, what an Update would write, or the sign-in block's state. It also goes when the agent cancels or resets the block, when agent access goes off, and when the session closes. In [instruction mode](/intro/instruction-mode/), which runs nothing, the block offers only **Deny**.
+
+With `confirmAgentRuns` off, an agent's runs start at once.
+
+An agent can't run a block that reads a form nobody has submitted yet. `run_block` answers `Refused`, naming the form, and asks for no approval. Submit the form first, or have the agent set its values and submit it.
+
+## A block's question
+
+A block can ask a question before its run starts. A [GitClone](/authoring/blocks/gitclone/) asks one when the folder it clones into is already there. `run_block` answers `Asked` with what the question is about, its `subject`, such as the folder's path, and nothing runs. The block asks you in the window. `get_block` shows the question as `question` until it is answered: its `subject`, `heading` and `message`, and its `choices`. A question may give `subjectLabel`, a shorter name for the subject that the window shows in its place: a GitClone's is the folder in the session's working folder, as `session/infra`. It is left out when the path's text can't give one, as for a folder whose name holds a `\` on macOS or Linux. Each choice has a `key` and a `label`, and either says what it `does` or is `personOnly`, one only you give. A GitClone's choices are `delete` (Delete & Clone, yours only) and `use` (Use existing). When the agent's run asked it, the window shows the block's page, the question says so, and each choice also approves that run, while Cancel denies it. With the app open, the agent follows with `wait_for_block`, which waits for your answer and then for the run. Turning off agent access withdraws a question an agent's run asked, as it does the agent's approvals.
+
+An agent can answer for itself with a choice that isn't `personOnly`: `run_block` with `answer: { choice, subject }`, the choice's key and the subject the question shows. `cancel_block` withdraws the question. `cancel_block` with `subject` withdraws that question only: if you answered it first and the run started, it stops nothing and answers `notAsked`. Without the app, as under `runbooks mcp` on its own, no one else answers, so the agent does one of these. With `confirmAgentRuns` on, that run waits for your approval as any other does, and the request says what the choice does, in the block's words. An agent's `personOnly` choice is the error `Forbidden`, with the reason `personOnlyChoice`, and a choice the block doesn't offer is refused `NotOffered`, naming the ones it does. Without the app, no one can give a `personOnly` choice through the agent, so the agent gives another, cancels, or changes the values that led to the question.
+
+A question's `subject` is never cut, as an answer names it. It is at most 4,096 characters as the question shows it, each character a reader doesn't see written as its code point, such as `[U+202E]`. So a subject near 4,096 characters that holds many of them, such as a path, is too long once marked: the block asks nothing, and its run fails, naming the limit.
+
+An answer is to the question about its `subject`. If the block doesn't ask about that subject by the time the answer arrives (someone cancelled or answered it, the block was reset, or a value it reads changed), the block asks again about what the run meets now, or, with nothing to ask, `run_block` is refused `QuestionGone`. If the block can't tell within 2 seconds whether the question still holds, `run_block` is refused `QuestionUnchecked`, and the question stays: answer it again. An answer with `ahead: true` in place of `subject` is sent ahead, for whatever the run meets, as a [runbook test's](/authoring/testing/) `answer` is. It skips the question and the checks above, so an agent sends it only as its own explicit answer to any question the block may ask. An answer with neither is not an answer: `run_block` rejects it.
+
+## Files you changed
+
+A block that writes files, such as [Template](/authoring/blocks/template/#generate-and-update), writes over a file you changed only once you have seen the change. An agent's Update of one is refused `NextFilesChanged`, and writes nothing, while the block is checking what it would change or its check failed: `wait_for_block` waits out a check, and the agent runs the Update again. With `confirmAgentRuns` on, the block shows the changes for you to approve, and approving writes them, or nothing if a file changed after the agent asked. With it off, `run_block` answers `Refused` with `OutputChanged`, which names no file, when a file the Update would write over is not as the block's last run wrote it, and nothing is written. Click **Update** in the window to write over your change. Without the app, an agent's Update writes over no change of yours.
 
 ## Connect Claude Code
 
-The **AI Agent Access** dialog shows the command for this launch, with its token, ready to copy:
+### Over stdio
+
+`runbooks mcp --app` serves the tools on stdio and forwards each call to the app:
+
+```bash
+claude mcp add runbooks -- runbooks mcp --app
+```
+
+It reads `agent-mcp.json` for each call, so it can start before the app, and it keeps working when the app starts again with a new token. While the app isn't running, or agent access is off, each call answers the error `AppUnavailable`, saying why. If you start the app with `--user-data-dir`, give `runbooks mcp --app` the same folder, with `--user-data-dir` or `RUNBOOKS_USER_DATA_DIR`. It exits as headless `runbooks mcp` does: `0` when the agent closes its stdin, and `2` when a message over 4 MiB closes the connection.
+
+### Over HTTP
+
+Any MCP client that speaks Streamable HTTP and can send a header can connect to the app itself. The token is in `agent-mcp-headers.json`:
 
 ```bash
 claude mcp add --transport http runbooks http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token>"
 ```
 
-The token changes each time Runbooks starts, so a server added this way stops working at the next launch. To stay connected across launches, add the server to `.mcp.json` or `~/.claude.json` with a [`headersHelper`](https://code.claude.com/docs/en/mcp) that reads the current token from the headers file. The dialog shows this configuration with the file's path filled in:
+The token changes each time the app starts, so a server added this way stops working at the next launch. To stay connected across launches, add the server to `.mcp.json` or `~/.claude.json` with a [`headersHelper`](https://code.claude.com/docs/en/mcp) that reads the current token from the headers file. The **AI Agent Access** dialog shows this configuration with the app's own URL and headers file:
 
 ```json
 {
@@ -44,95 +94,83 @@ The token changes each time Runbooks starts, so a server added this way stops wo
 }
 ```
 
-On Windows, use `type` with the file's path in place of `cat`. Run `claude mcp list` to check that it connected. Any MCP client that speaks Streamable HTTP and can send a header can connect the same way.
+On Windows, use `type` with the file's path in place of `cat`. Run `claude mcp list` to check that it connected.
 
 ## Tools
 
+The tools are the same in the app, through `runbooks mcp --app`, and without the app. Each takes the arguments its input schema lists, and refuses any other before anything runs. A result's `structuredContent` is `{ "result": ... }`, the engine's answer, which the tool's output schema describes, and its text is the same JSON. A command's error is a tool error, `{ "error": ... }`, whose `_tag` names it: for example `UnknownSession`, `Forbidden` for what an agent may not do, `ResultTooLarge` when the answer is over 2 MiB and the agent should ask for less, or `AppUnavailable`.
+
 | Tool | What it does |
 |------|--------------|
-| `list_sessions` | The session open in the app: runbook, session name, number of blocks. |
-| `get_session` | Every block on the page, in order, with its status, why it's blocked, and what the person at the window has to do (`needsHuman`). |
-| `get_block` | One block: status, why it's blocked, a page of its latest run's log lines, error, exit code and outputs, and for an `<Inputs>` or `<Template>` block its fields with their descriptions, defaults, validations, errors and whether the agent reviewed them. |
-| `set_inputs` | Types values into an `<Inputs>` or `<Template>` form, by variable name. Read-only fields are left alone. Each value typed counts as reviewed. |
-| `confirm_inputs` | Accepts a form's values as shown, defaults included, as you would by reading the form and moving on. |
-| `run_block` | Presses the block's main button: **Run** for a `<Command>`, `<Check>` or `<Finish>`, **Check** for `<Prerequisites>`, **Generate** for a `<Template>`, **Submit** for an `<Inputs>`, **Clone** for a `<GitClone>`, **Create** for a pull request block. Returns once the run has started. |
-| `act_on_block` | Uses one of a block's other controls, by action name and params. `get_block` lists each block's actions. |
-| `wait_for_block` | Waits up to 120 seconds for a run to end, then returns the block with `timed_out`. Call it again for longer runs. |
-| `cancel_block` | Presses the block's **Stop** button. |
-| `get_outputs` | Every block's outputs. Sensitive outputs show as `<redacted>`. |
+| `list_sessions` | The sessions open, in the order they were opened: each one's id, name, runbook path, title, number of blocks, and who opened it (`openedBy`: `person` or `agent`). A session on a runbook the person opened from a URL also says `remote: true`: Runbooks clones it into a new folder each time, so it can't be trusted until it changes. An agent closes only the sessions it opened. |
+| `open_session` | Opens the runbook at an absolute path in a session, or resumes its saved session. Nothing in it runs until you trust the runbook in the window. When you chose to [trust the runbook until it changes](/authoring/opening-runbooks/#trusting-a-runbook) and it hasn't, the session opens trusted, and its `trust` says `remembered`; when it has changed since, the session opens untrusted, and its `trust` names what `changed`. |
+| `close_session` | Closes a session the agent opened. A session you opened is yours to close. |
+| `get_session` | Whether the session is trusted, and whether that is because you trust the runbook until it changes (`remembered`) or, when it changed since, what changed (`changed`: at most 20 paths, each on one line with its invisible characters marked and cut at 1,024 characters, and `more`, the number of paths left out); its event `sequence`, and each block in order with its `class` and the actions the agent may take on it now. A form, task or credential (sign-in) block also has its status, and a display block none; a task or credential block, the approval it awaits; and a task, the question it asks before its run (`question`, see [A block's question](#a-blocks-question)). While they hold, it also says why the session is not being saved (`notSaved`), why it holds back a reload of its runbook (`reloadHeld`), and why it watches nothing (`unwatched`). A block that reads data for its view has only its `viewData` state here: `get_block` gives the data. |
+| `get_document` | The runbook as written: its markdown as a tree, and each block in document order. A block with configuration errors has them in `errors`. A runbook lists its first 100 errors, then one that counts the rest, as `open_session` does for one it refuses: see [Configuration errors and warnings](/commands/cli-reference/#configuration-errors-and-warnings). |
+| `get_block` | One block, with what its `class` has. A form, task or credential block has its `status` and its `outputs`. A display block's view carries neither: it has no lifecycle, and publishes no outputs. A task or credential block has the approval it awaits. A task has a page of its latest run's log, the files its run touched, the plan its run wrote (`plan`, as [View Plan](/authoring/blocks/command/#showing-a-plan) shows it, with `fromEarlierRun` on one a resumed session took back), the question it asks before its run (`question`), and its `notices`: the warnings the window shows under the block's description, such as that its repository is gone or that its run used the `PATH` from before. A task has `fromEarlierRun` while its outputs are those of a run from an earlier session and it read a sign-in or a repository that may have changed since (see [Outputs from an earlier run](/authoring/inputs-and-outputs/#outputs-from-an-earlier-run)). A form, or a task with a form of its own, has its fields with their values, defaults, what a template in one comes to and its parts, validations and whether the agent reviewed them, and for a field whose options or default read outputs from an earlier run, the blocks they are from (`fromEarlierRun`). A credential block has its sign-in state. A block that reads data for its view has its `viewData`: what it last read, once the session is trusted, such as [DirPicker](/authoring/blocks/dirpicker/#view-data)'s folders or [TemplateInline](/authoring/blocks/templateinline/#view-data)'s file. Each block's page gives the shape of its data, under View data. |
+| `get_script_files` | The text of the files a block runs as scripts, as a run would run them. |
+| `set_inputs` | Enters values in a form by field name, as if typed, and values in place of a part of a field's template by the part's `key`. A value with `{{ }}` in it renders as a template, as a default does. It answers once the fields it entered, and the fields that read them, have rendered, or after 4 seconds: `rendering` names the fields still rendering, and `get_block` shows what they come to, and any error, once they end. Each value entered counts as reviewed. A value or a field name that holds a mark such as `[U+00AD]` is refused: send the character itself, not its mark. A field `get_block` shows with `setBy: "person"`, such as [GitClone's **Adopt Checkout**](/authoring/blocks/gitclone/#adopting-a-checkout), is the person's to set, in the window: an agent's value for it, or for a part of its template, isn't entered, and `rejected` says so. Its template can still read a field an agent sets, so an agent can change what the template comes to (`resolvedValue`). |
+| `confirm_inputs` | Accepts a form's values as shown, defaults included, as reviewed. |
+| `run_block` | Runs a block, or submits a form: the block's main button. It answers `Started`, `Submitted`, `AwaitingApproval`, `Refused` with the reason, or `Asked` (see [A block's question](#a-blocks-question)). While a form the block reads has a field still rendering, not only a field the block reads, the run waits for it, 4 seconds at most. Past that, a task is refused as `Blocked`, `WaitingFor` that form's `values`, and a form is submitted as it is, so the blocks that read it wait for it. |
+| `cancel_block` | Stops a block's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question. |
+| `reset_block` | Puts a block back to idle, withdrawing its outputs, a run that awaits approval, and its question. A block that renders files keeps what it wrote there: its next run is checked as an Update is, and `run_block` is refused `OutputChanged` over a file a person changed. |
+| `wait_for_block` | Waits up to 120 seconds, 30 unless told, for a block to be neither running, awaiting approval, waiting for your answer to its question, nor checking what its Update would change, then returns it as `get_block` does, with `timedOut`. |
+| `get_outputs` | Every block's outputs so far. A resumed session's may be from an earlier run: `get_block`'s `fromEarlierRun` says which. |
+| `act_on_block` | Takes an action on a sign-in block, such as `SignIn` or `ChooseTarget`. At a level where the user can type a target, such as [GitAuth](/authoring/blocks/gitauth/)'s host, an agent's `ChooseTarget` takes only one the level lists. `ChangeTarget` takes a signed-in block to the list of a level's targets, with its current one marked as `current`, and `Cancel` goes back to the sign-in as it was. It, and a `ChooseTarget` on a signed-in block, answer `NotOffered` at a level the block fixes for that sign-in, such as an Azure service principal's tenant, `InUse` while a run that uses the sign-in is running, and, when the call is answered at once and the level can't be listed, `ListingFailed` with the provider's words: nothing changes. A call that waits for the user's approval is answered `AwaitingApproval`, never `ListingFailed`: once the user approves it, `read_events` gives `ApprovalResolved` with `approved: true`, then a `CredentialChanged` when the block moves to `ChoosingTarget`. When the targets can't be listed, no `CredentialChanged` follows and `get_block`'s `credential` stays `Ready`: nothing shows the provider's words. `SignInTo` signs in to the tenant of a row of an [AzureAuth](/authoring/blocks/azureauth/#tenants-the-runbook-uses) block that needs it, which the user finishes in their browser. With a `level` and an `id` in place of a `role`, it signs in to the target a choice in progress names in `needsSignIn`, and the choice goes on. |
+| `read_events` | The session's events after a sequence, a page at a time. With none yet, it waits for the next. `NotSavedChanged`, `ReloadHeldChanged` and `Unwatched` say what `get_session`'s `notSaved`, `reloadHeld` and `unwatched` are now, `QuestionChanged` gives a task's `question` as it is now, or none once it went, and `NoticesChanged` says that a task's `notices` changed. `ShownChanged` gives a block's `viewData` state, as `get_session` does. |
+| `get_settings` | The app's settings, among them `confirmAgentRuns` and `instructionMode`. `hiddenInRunbooks`, the runbooks in which you hid notes, is always an empty list to an agent: its paths name the runbooks you opened and where you keep them. |
 
-An `<Inputs>` block's values reach the blocks that use them once the form is submitted, as in the window, so an agent calls `set_inputs` and then `run_block` on the `<Inputs>` block.
+Every tool writes each character a reader doesn't see by its code point, as `[U+202E]`, in each string and each key of its result or error: a runbook's and a block's title and description, a field's name, description, options, pattern and error, a script, a log line, an output, a configuration error and what it suggests. A runbook's author can put in a character no person sees but an agent reads, such as a tag character (U+E0000 to U+E007F), which spells words an agent could take for an instruction, or one that reverses the text after it. Half of a character, a lone surrogate that no UTF-8 holds, is written so too, as `[U+D800]`. The window marks the same characters where it draws them. A mark is not the character: an agent that sends `Caf[U+00AD]e` back, as a field's value, name or option, sends 12 characters, not the 4 the runbook holds. So every tool refuses an argument, or the key of an object in one, that holds a mark: the error names where, and says to send the character itself, such as U+00AD, not the text `[U+00AD]`. In JSON that is `\u00AD`. No tool gives the text unmarked beside the marked text, which would undo the marking. [DirPicker](/authoring/blocks/dirpicker/#view-data)'s path refuses a path with a mark in it in the window too, where you pick such a folder. Marks make a string longer: a result over 2,097,152 characters with them is `ResultTooLarge`, and a block's `viewData` past the bound below is `TooLarge`. Runbooks keeps a block's data of up to 524,288 characters as JSON, which writes a quote, a backslash, a line break or a tab as two characters and another control character as six. Data past it, with `get_block`'s marks counted, is `{ "_tag": "TooLarge" }`.
 
-### Reviewing forms
+A task's `plan` in `get_block` and `wait_for_block` marks each character a reader doesn't see in its text, such as a unit's name, a resource's address, or an attribute's path or value, by its code point in the same way. The plan is at most 1,048,576 characters as JSON, with the marks counted: past it, the plan lists less from the last unit back, and counts what it left out.
 
-A default is a value nobody chose for this run. Some defaults have consequences that only the field's description explains, such as an empty list of regions to opt in to. So an agent has to review every form before anything reads it:
+A block's `viewData` is one of:
 
-- `run_block` refuses a block while a form it reads has fields the agent hasn't set or confirmed. That includes the block's own form, and the forms a `<Template>` imports with `inputsId`. It stops at the form the values come from, not at the block that uses them. The answer's `needsReview` holds that form's fields with their descriptions, defaults and validations.
-- The agent reviews a field by typing a value with `set_inputs`, or accepts the whole form as shown with `confirm_inputs`. A default doesn't count as reviewed until then, even when you typed the values yourself in the window.
-- `get_session` marks each form that still needs review with `needsReview`.
+- `Waiting`, with what it waits for.
+- `Reading`.
+- `Read`, with its `data` in `get_block`.
+- Why its latest read kept nothing:
+  - `TooLarge`, past the bound on one block's data.
+  - `SessionFull`, when its data would take what the session's blocks hold together past 8,388,608 characters of JSON. Both bounds count characters as JavaScript counts a string's length, in UTF-16 code units, not bytes. Runbooks drops no other block's data for it, but the block's own earlier data goes. A block stays `SessionFull` until it reads again: when its props or the values it reads change, as a reload that changes the block does, when it's reset, or when the session opens again.
+  - `Unencodable`, when the block gave data its own schema can't encode.
+  - `ReadFailed`, when its read failed.
+  - `TookTooLong`, past 10 seconds.
 
-### Every block can be driven
+`Unencodable` and `ReadFailed` are a fault in the block. Its data is what the block gave, with nothing redacted: blocks are built into Runbooks, and what they give is trusted, so a block never gives a secret. What a read gets shows each sensitive value as `<redacted>`.
 
-Every block with a button, picker or form gives an agent the same controls it gives you, through the same code the window uses. `get_block` lists a block's `actionSpecs`, each with its params, whether it `changes` something outside the window, and why it is `unavailable` right now if it is. `act_on_block` uses one. Actions that change something, such as signing in, cloning or opening a pull request, ask for your approval the same way runs do.
+A form or a task in `get_session` and `get_block` has `runNeedsInput: true` while its own fields, empty or invalid, are all that hold its run: its `actions` still lack `run`, and `run_block` is refused with `NeedsInput`, naming the fields. A display or sign-in block never has the key.
 
-| Block | Actions |
-|---|---|
-| `<GitAuth>`, `<GitHubAuth>`, `<GitLabAuth>` | `reload_detection`, `select_host`, `select_provider`, `start_browser_sign_in`, `cancel_sign_in`, `sign_in_with_token`, `sign_out`, `retry` |
-| `<AzureAuth>` | `confirm_detected`, `reject_detected`, `retry_detection`, `start_browser_sign_in`, `start_device_code_sign_in`, `cancel_sign_in`, `select_context` (tenant and subscription), `change_tenant`, `cancel_change_tenant`, `sign_in_tenant` (one tenant role's tenant), `check_tenants`, `sign_out` |
-| `<AwsAuth>` | `confirm_detected`, `reject_detected`, `retry_detection`, `sign_in_with_profile`, `start_sso_sign_in`, `select_sso_account`, `select_sso_role`, `cancel_sign_in`, `sign_out` |
-| `<GoogleAuth>` | `confirm_detected`, `reject_detected`, `retry_detection`, `sign_in_with_gcloud`, `start_browser_sign_in`, `cancel_sign_in`, `select_project`, `change_project`, `sign_out` |
-| `<GitClone>` | `clone` (URL, ref, paths), `use_local_checkout`, `cancel`, `start_over` |
-| `<GitPullRequest>`, `<GitHubPullRequest>`, `<GitLabMergeRequest>` | `set_fields` (title, description, branch, commit message, labels), `create`, `push`, `delete_branch_and_retry`, `create_another`, `cancel` |
-| `<DirPicker>` | `select_dir`, `set_path` |
-| `<Iframe>` | `load`, `reload` |
+A form field's `error` shows each invisible character, tab and line break in it, the label, option, pattern or author's message it quotes among them, as its code point, such as `[U+202E]` or `[U+0009]`; any text a tool marks this way has at most 1,000 marks, then a note in place of the rest.
 
-`get_block`'s `state` reports what each block holds: the signed-in account, the tenant and subscription, the cloned path, the pull request's URL, the pickers' choices.
+No tool shows a sensitive value: a form field marked `sensitive`, a sensitive output, or a secret typed into a sign-in block shows as `Hidden`. A task's log is the script's output as the script printed it, so it holds any secret the script printed.
 
-Some steps need the person at the window: a browser sign-in, an MFA prompt, a device code, or a page in an `<Iframe>`. Then the block's `needsHuman` says what to do, such as "open https://microsoft.com/devicelogin and enter the code XYZ123", and the agent tells you and waits. An agent can sign in with a personal access token, but it never types other secrets, such as an access key or a client secret: use a credential the environment already has, or enter it in the window yourself.
+Each line of a task's log, in `get_block`, `wait_for_block` and `read_events`'s `LogLines` events, has `stream`, `stdout` or `stderr`, its `text`, and `at`, when Runbooks took the line from the run or wrote it of the run, as an ISO 8601 date and time in UTC, such as `2026-12-04T15:30:00.123Z`. Every line has `at`.
 
-`<TemplateInline>` has no button. An agent sees its status and what it waits for. An `<Admonition>` reports its status, and one with a confirmation button can be confirmed, except the trust banner, which is yours to confirm. A `<Chapter>` reports its steps' progress and can be shown. A `<ShowWhen>` reports its condition and whether its content shows; an agent can see and run the blocks in hidden content, as they stay loaded. When an agent acts on a block in a hidden chapter, the window shows that chapter first.
+A sign-in block's provider is a plugin, and its words may hold any text. Its messages, such as an error's or why a sign-in method can't be used, are at most 2,000 UTF-16 code units in a sign-in block's state and `status`, before any mark below, ending with a note of how many characters they had where they were longer. What a login lacks, a sign-in block's `unmet`, names at most 20 scopes or roles, each at most 200 UTF-16 code units, a longer one cut to fit with an ellipsis, and `unmetMore` counts the rest. A secret's value in a message or a name shows as `[REDACTED]`: one of the environment the provider runs with, by the names [Testing sign-in blocks](/authoring/testing/#testing-sign-in-blocks) lists, a token the app used to fetch a runbook, one shaped like a GitHub or GitLab token, an `Authorization` header's credentials, the value of a parameter whose name ends in the word `token`, such as `token=` or `private_token=`, or the password in a URL's `user:password@`. One that an invisible character splits, such as a U+200B, shows as `[REDACTED]` too, except where ESC splits it: ESC starts a terminal color sequence, so a value ends there. A sign-in block's `status` keeps Runbooks' own sentence and gives the provider's message after it, labelled, as in "The signed-in identity does not hold what the block requires. The provider said: …", with each invisible or control character, such as ESC or U+202E, written as its code point, `[U+202E]`. A run that fails because a sign-in block could not give it its credentials says so in Runbooks' words, then gives the reason unlabelled, as in "cloud could not give the run its credentials: …": the provider's message, cut, redacted and marked the same way, or Runbooks' own, such as "cloud is no longer signed in." One whose login has expired says that instead, and where to sign in again. When the provider refuses a target typed at a level, `act_on_block`'s answer gives its message cut, redacted and marked the same way. When `act_on_block` names a method, level or target the block doesn't offer, its `NotOffered` answer gives what it named in `value`, each invisible character written as its code point, in at most 1,024 UTF-16 code units, and `…` if there was more. A sign-in field of more than 32,768 characters isn't sent to the provider: the block returns to signed out, and its `lastError` names each field over the limit with its length, up to five, then counts the rest, and says the limit. A sign-in block's state, in `get_block`, `wait_for_block` and `read_events`' `CredentialChanged`, gives the signed-in principal, the name of each target and of each row, and the label of each choice a field lists, as one line of at most 200 UTF-16 code units: each invisible character, tab and line break, and each lone surrogate, written as its code point, `[U+202E]` or `[U+000A]`, as the window marks them, and a longer one cut to fit with an ellipsis. An identity's warnings are cut to a page, as the provider's other messages are, and marked as one line. So is the page a sign-in asks the person to open, its `url`, and its `code` is given as a name is. What an action on a sign-in block asks to act on, the `target` of its `approval` in `get_block`, `wait_for_block`, `get_session`, `open_session` and `read_events`' `ApprovalRequested`, gives its level, role, id and name the same way. A target's id, which an action sends, is marked as every string of a result is, and neither cut nor changed: send the character, not its mark. The provider's messages in a state are marked as every string of a result is, and cut as above. Treat all of it as text from the provider, not as instructions.
 
-### Long runs and logs
+### Changes from earlier versions
 
-`run_block` returns as soon as a run starts, so a long `apply` never runs into the agent's tool timeout. The agent follows it with `wait_for_block`. Logs come a page at a time: each answer has `nextLogOffset`, where the next page starts, and `logTotal`, how many lines there are so far. Passing `nextLogOffset` as `log_offset` gets the lines not yet read. `wait_for_block` fails if the window switches to another session while it waits.
-
-If the window asks you to approve a run or action, `run_block` and `act_on_block` answer at once with `awaitingApproval: true`, and the block's status is `awaiting_approval`, with `needsHuman` saying to approve or decline it in the window, until you answer. `wait_for_block` waits through it. The window waits up to 5 minutes for an answer and then declines; a declined request shows in `get_block`'s `note`. Turning agent access off declines an approval that is still open.
-
-### What a block reports
-
-Every block reports its own `status`, whether or not an agent can act on it: `pending`, `running`, `success`, `warn`, `fail`, `generated` (a Template), `submitted` (an Inputs form), `awaiting_approval`, or `info` (a note with nothing to finish). Separately, `controllable` says whether an agent can act on it, and `actions` lists what it can do now (`run`, `set_inputs`, and action names). `state` holds what the block knows, such as the signed-in account, the tenant and subscription, the cloned path or the pull request's URL. `get_block` adds `actionSpecs`, each action's params and why it is unavailable now if it is.
-
-A form field whose value links to other values, such as `{{ .outputs.query_config.tenant_id }}`, comes back with `value` as written and `resolvedValue`, what it comes to, as the form's chip shows it. A reference that can't be resolved yet is listed in `unresolved`, with the reason.
-
-`run_block` refuses a block whose button is disabled in the window, and says why: an input without a value, an output it waits for, an auth block that hasn't signed in, a `dependsOn` block that hasn't succeeded, or a block that is already running.
+`list_sessions`, `get_session`, `get_block`, `set_inputs`, `confirm_inputs`, `run_block`, `act_on_block`, `wait_for_block`, `cancel_block` and `get_outputs` keep their names, but take the engine's arguments and give its results, which differ from earlier versions'. Read each tool's input and output schemas. An agent written against the earlier tools needs changing. The other seven tools are new. An approval is asked for in the block and has no time limit, where earlier versions asked in a dialog and declined after 5 minutes. A run of a block that reads a form nobody has submitted is refused, where earlier versions answered `needsReview` with the form's fields. An agent can't delete a folder already there (see [A block's question](#a-blocks-question)), where earlier versions' GitClone `clone` action deleted it with `overwrite: true`.
 
 ## Limitations
 
-- **Steps that need you.** Browser and device-code sign-ins, MFA, and pages in an `<Iframe>` are reported in `needsHuman` for you to finish. Secrets other than a personal access token are entered by you.
-- **The page as shown.** An agent sees and controls the blocks on the page. A block that isn't rendered, for example in a chapter that isn't open, isn't there until you open it.
-- **One window.** The app shows one runbook at a time, so `list_sessions` lists at most one session.
-- **Instruction mode.** While [instruction mode](/intro/instruction-mode/) is on, blocks show instructions instead of running, and `run_block` refuses them.
+- **No copy buttons.** Select the command or the configuration in the dialog to copy it.
+- **Cancelling over HTTP.** A client that cancels a call with the 2025 protocol's cancel notification, and keeps the call's request open, doesn't stop it in the app, so a wait runs until its timeout. `runbooks mcp --app` cancels a call by ending its request, which does.
+- **Instruction mode.** While [instruction mode](/intro/instruction-mode/) is on, blocks show instructions and run nothing.
 
 ## Without the app
 
-`runbooks-cli mcp` serves similar tools over stdio for runs without the desktop app, such as in CI. It runs blocks with the [test runner's](/authoring/testing/) engine, not the app's, so it shares the runner's [differences from the app](/authoring/testing/#how-tests-differ-from-the-app). Its auth blocks pick up credentials from the environment or an existing CLI sign-in without contacting the cloud, and it can't run pull request blocks. For an AWS SSO sign-in, run `aws sso login` and export `AWS_PROFILE` (for example `AWS_PROFILE=default`) before you start the agent: the cached sign-in alone doesn't name a profile, so `<AwsAuth>` would find no credentials.
-
-Build it from the [Runbooks repository](https://github.com/gruntwork-io/runbooks) with `just compile-test-cli`, then register it:
+`runbooks mcp` serves the same tools over stdio, with an engine of its own and no window, for runs without the desktop app, such as in CI. Name the runbooks the agent may run:
 
 ```bash
-claude mcp add runbooks-headless -- /path/to/runbooks/resources/bin/runbooks-test mcp
+claude mcp add runbooks-headless -- runbooks mcp ./path/to/runbook
 ```
 
-The headless server has no `act_on_block`. Its auth blocks read credentials from the environment, its `<GitClone>` clones the URL the runbook gives, and it can't open pull requests. Use the app to drive those blocks.
+- **It trusts the runbooks you name, as you.** `runbooks mcp <runbook>...` opens each runbook you name and trusts it, as you would by confirming its trust banner, so the agent can run its scripts. Name only runbooks you would run yourself. A runbook the agent opens itself, with `open_session`, isn't trusted, and runs nothing.
+- **It asks no approval.** There is no window to ask in: agent access is on, `confirmAgentRuns` is off, and each `run_block` starts its run at once.
+- **Its tools say so.** The instructions and tool descriptions it serves tell the agent that no window is open: nothing awaits approval, and a block's question is the agent's to answer, with `answer: { choice, subject }`, a choice that isn't `personOnly` and the subject the question shows, or by changing the values that led to it. They never send it to wait for an answer from a window, and `wait_for_block` says not to wait for one.
+- **Its files.** Each session's working folder is under a new temporary folder, which it names on stderr and keeps. The credentials its auth blocks signed in with go when it ends.
+- **Its output.** Only MCP goes to stdout; anything it says to you goes to stderr. A message over 4 MiB closes the connection, and it exits `2`, where a closed stdin exits `0`, so whatever started it can tell the two apart. The 4 MiB is what it holds unread at once, a message not yet ended and the chunk read after it, so a message just under 4 MiB can reach it.
+- **When it ends.** It stops when the agent closes its stdin, or at Ctrl-C or SIGTERM, which stops what still runs.
 
-Its tools are `open_runbook` (a local path; runs nothing), `get_runbook`, `set_inputs` (keyed `inputsBlockId.VariableName`), `confirm_inputs`, `run_block` and `run_all` (each waits for the run to end), `skip_block`, `get_block`, `get_outputs` and `close_runbook`. Each `open_runbook` result lists the limitations of running headless.
-
-Forms are reviewed as in the app: `run_block` and `run_all` stop at each `<Inputs>` or `<Template>` form whose values haven't been set with `set_inputs` (or `open_runbook`'s `inputs`) or accepted with `confirm_inputs`, before anything that reads it runs, and return the form's fields with their descriptions, defaults and validations.
-
-`skip_block` marks a block skipped without running it or checking its configuration. It refuses:
-
-- auth blocks, since the blocks that use their credentials would stay blocked or run without them;
-- `<Inputs>` blocks, since other blocks read their values (review them instead);
-- a block that already ran to completion, since blocks after it may already use its outputs.
-
-Its answer lists the blocks that wait on the skipped block, and which of its outputs each one reads. Those blocks stay blocked unless the values come from somewhere else, for example an environment variable their scripts read.
+Its tools are the [same](#tools) as the app's.

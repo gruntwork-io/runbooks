@@ -18,10 +18,16 @@ If that release is newer than yours, Runbooks tells you, downloads it from GitHu
 
 These requests go to GitHub, not to Gruntwork. GitHub sees your IP address, as it does for any request. electron-updater also sends an `x-user-staging-id` header with a random ID that it creates once and keeps in a file named `.updaterId` in the Runbooks data folder. The ID is not derived from your machine or your account. GitHub counts how often each release file is downloaded, and Gruntwork can see those counts but not who made the downloads.
 
-A build you run from source with `just dev` does not check for updates. There is no setting to turn the check off.
+An app that isn't packaged, such as one you run from source with `just dev`, does not check for updates. There is no setting to turn the check off.
 
-The update check is in [`electron/main/updater.ts`](https://github.com/gruntwork-io/runbooks/blob/main/electron/main/updater.ts).
+The update check is in [`packages/app-main/src/system/updater.ts`](https://github.com/gruntwork-io/runbooks/blob/main/packages/app-main/src/system/updater.ts).
+
+## `gh` and `glab`
+
+When Runbooks itself runs `gh` or `glab`, to find a login for a sign-in block or to check which version you have, it turns off their update notices, and `glab`'s telemetry: it sets `GH_NO_UPDATE_NOTIFIER=1` for `gh`, and `GLAB_CHECK_UPDATE=false` and `GLAB_SEND_TELEMETRY=false` for `glab`. It doesn't set them for a runbook's scripts: set them in a block's [`env`](/authoring/blocks/command/#setting-variables-with-env) to turn them off there.
 
 ## The `--no-telemetry` flag
 
-Runbooks still accepts the `--no-telemetry` flag and the `RUNBOOKS_TELEMETRY_DISABLE` environment variable, so existing launch commands keep working. Neither has any effect, because there is nothing to turn off.
+`runbooks open` takes the `--no-telemetry` flag so existing launch commands keep working. It has no effect, because there is nothing to turn off. The installed `runbooks` command passes it to the app, which ignores it (see [open](/commands/open/#starting-the-app-without-the-runbooks-command)).
+
+Earlier versions also read the `RUNBOOKS_TELEMETRY_DISABLE` environment variable. This version doesn't read it, so it has no effect either.

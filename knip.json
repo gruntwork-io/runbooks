@@ -1,32 +1,42 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "electron/main/index.ts",
-    "electron/preload/index.ts",
-    "electron/preload/embed.ts",
-    "web/src/main.tsx",
-    "cli/index.ts",
     "scripts/*.ts",
+    "scripts/plugins/lock.ts",
+    "scripts/cli/compile.ts",
+    "scripts/docs/write-props-tables.ts",
+    "scripts/docs/site-pages.ts",
     ".github/scripts/**/*.mjs",
-    "{src,electron,cli,scripts,test}/**/*.test.ts"
+    "scripts/**/*.test.ts",
+    "{packages,blocks,baseline}/**/*.test.{ts,tsx}",
+    "packages/cli/src/main.ts!",
+    "packages/app-main/src/{main,preload,embedPreload}.ts!",
+    "packages/cli/src/writeTestFileSchema.ts",
+    "packages/cli/src/contract.ts",
+    "packages/core/src/plugin/transport.ts",
+    "blocks/fakes.ts",
+    "packages/platform-node/src/fixtures/*.ts",
+    "packages/ui/src/{app-modal,command,dialog,dropdown-menu,markdown-children,popover}.tsx",
+    "packages/ui/src/{clipboard,cn,button/index,test-dom}.ts",
+    ".claude/skills/release/capture.ts"
   ],
-  "project": ["{src,electron,web,cli,scripts,test}/**/*.{ts,tsx}", ".github/scripts/**/*.mjs"],
-  "ignore": ["docs/**", "testdata/**", "test/fixtures/**"],
+  "project": [
+    "{scripts,e2e}/**/*.{ts,tsx}",
+    ".github/scripts/**/*.mjs",
+    "baseline/**/*.{ts,tsx}",
+    "{packages,blocks}/**/*.{ts,tsx}!",
+    "packages/*/src/{test-utils,integration}/**/*.ts",
+    "packages/app-renderer/src/{fakeMain,testDom}.ts",
+    ".claude/skills/**/*.ts"
+  ],
+  "ignore": ["docs/**", "testdata/**"],
   "ignoreExportsUsedInFile": true,
-  "ignoreIssues": {
-    "web/src/components/ui/**": ["exports", "types"],
-    "web/src/types/boilerplateVariable.ts": ["enumMembers"]
-  },
-  "ignoreBinaries": ["script", "osascript", "check"],
+  "ignoreBinaries": ["script", "osascript", "check", "cwebp", "ffmpeg"],
   "ignoreDependencies": ["tailwindcss", "tw-animate-css"],
-  "vitest": {
-    "config": ["web/vitest.config.ts", "vitest.integration.config.ts"]
+  "electron-vite": {
+    "config": ["electron.vite.app.config.ts"]
   },
   "playwright": {
-    "config": [
-      "playwright.config.ts",
-      "web/playwright.config.ts",
-      "electron/e2e/playwright.config.ts"
-    ]
+    "config": ["e2e/playwright.config.ts", "e2e/playwright.packaged.config.ts"]
   }
 }

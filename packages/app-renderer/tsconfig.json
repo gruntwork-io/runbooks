@@ -1,0 +1,38 @@
+// The app's window. It runs in a sandboxed renderer, so it gets the
+// DOM and no Node or Bun globals: `types` lists none.
+//
+// Its `paths` replace tsconfig.packages.json's: the window imports the core's
+// protocol only, the blocks' view map only, and the UI kit
+// (scripts/packages.test.ts), so any other package export fails the compile
+// with TS2307. Their own imports resolve with their packages' options.
+//
+// Its tests run under bun test, and tsconfig.test.json checks them with
+// Bun's types and these paths.
+{
+  "extends": "../../tsconfig.packages.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "lib": ["ES2022", "DOM"],
+    "types": [],
+    "jsx": "react-jsx",
+    "declarationDir": "../../node_modules/.tmp/packages/app-renderer",
+    "tsBuildInfoFile": "../../node_modules/.tmp/packages/app-renderer.tsbuildinfo",
+    "paths": {
+      "@runbooks/core/protocol": ["../core/src/engine/protocol.ts"],
+      "@runbooks/blocks/viewMap": ["../../blocks/viewMap.ts"],
+      "@runbooks/ui/app-modal": ["../ui/src/app-modal.tsx"],
+      "@runbooks/ui/button": ["../ui/src/button/index.ts"],
+      "@runbooks/ui/clipboard": ["../ui/src/clipboard.ts"],
+      "@runbooks/ui/cn": ["../ui/src/cn.ts"],
+      "@runbooks/ui/command": ["../ui/src/command.tsx"],
+      "@runbooks/ui/dialog": ["../ui/src/dialog.tsx"],
+      "@runbooks/ui/dropdown-menu": ["../ui/src/dropdown-menu.tsx"],
+      "@runbooks/ui/markdown-children": ["../ui/src/markdown-children.tsx"],
+      "@runbooks/ui/popover": ["../ui/src/popover.tsx"],
+      "@runbooks/ui/test-dom": ["../ui/src/test-dom.ts"]
+    }
+  },
+  "references": [{ "path": "../core" }, { "path": "../../blocks" }, { "path": "../ui" }],
+  "include": ["**/*"],
+  "exclude": ["**/*.test.ts", "**/*.test.tsx"]
+}

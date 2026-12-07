@@ -1,0 +1,226 @@
+---
+title: <GitPullRequest>
+---
+
+The `<GitPullRequest>` block opens a GitHub pull request or a GitLab merge request with the changes a runbook made in a repository. It commits the changes in the repository that `repository` names, such as a [GitClone](/authoring/blocks/gitclone/)'s, to a new branch, pushes the branch, and opens the request from it.
+
+`<GitHubPullRequest>` and `<GitLabMergeRequest>` are the same block, each locked to its provider. See [GitHubPullRequest and GitLabMergeRequest](#githubpullrequest-and-gitlabmergerequest).
+
+## Basic usage
+
+```mdx
+<GitClone
+  id="infra"
+  title="Clone the infrastructure repository"
+  prefilledUrl="https://github.com/acme/infrastructure-live"
+  envFrom={["github"]}
+/>
+
+<Command
+  id="change"
+  title="Add the VPC module"
+  repository="infra"
+  command="mkdir -p modules/vpc && cp ../vpc.tf modules/vpc/main.tf"
+/>
+
+<GitPullRequest
+  id="pr"
+  title="Open a pull request"
+  provider="github"
+  repository="infra"
+  envFrom={["github"]}
+  dependsOn={["change"]}
+  prefilledPullRequestTitle="Add the VPC module"
+/>
+```
+
+`github` is a block that signs in to GitHub and gives `GITHUB_TOKEN`. The block shows a form with the request's title filled in. When the user clicks **Create Pull Request**, it commits the repository's changes to a new branch, pushes the branch to `origin`, and opens the pull request, saying **Creating Pull Request...** while it runs. The log says what it is doing, and ends with the request's number and URL. With `provider="gitlab"`, the button is **Create Merge Request**.
+
+Nothing runs before the user trusts the runbook and clicks the button: opening a runbook runs no git and calls no API.
+
+## The repository
+
+`repository` names the block whose repository the request is opened from, such as a GitClone. It is required: a `<GitPullRequest>` without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the run fails before it commits anything.
+
+The request is opened on the host of the repository's `origin` remote, for the owner and repository its URL names, such as `acme/infrastructure-live` or, on GitLab, `group/sub/infra`. A repository with no `origin` fails the run. On GitHub, so does an `origin` that names no GitHub owner and repository, before anything is committed: an owner's name holds only letters, digits, `-` and `_`, and a repository's only letters, digits, `.`, `-` and `_`, and is neither `.` nor `..`.
+
+## The form
+
+The block's form has these fields. The `prefilled*` props set their starting values, and the user can change each one before clicking the button, as an [AI agent](/commands/mcp/) can with `set_inputs`. A `prefilled*` prop can read the values of the forms `inputsId` names, as `prefilledBranchName="feature/{{ .inputs.module }}"` does: the field starts from the value it comes to.
+
+- **PR Title** (**MR Title** on GitLab): the request's title. Required.
+- **PR Description** (**MR Description**): the request's description, in markdown, in a box of several lines.
+- **Labels**: labels to apply, one per entry. They must already exist in the repository.
+- In **Customize commit**, folded until the user opens it:
+  - **Branch Name**: the new branch the changes are committed to and pushed. Empty: `runbook/<the time, in seconds>`, such as `runbook/1764400000`, a new one each run.
+  - **Commit Message**: Empty: "Changes from runbook".
+  - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out. For a GitClone that clones from **Git URL**, that is the branch its **Ref** names, or the repository's default branch with no **Ref**. For a clone of an adopted checkout, it is **Ref**, or else the branch the checkout was on. For a local checkout and for **Use existing**, it is the branch the checkout is on, whatever **Ref** says, as **Use existing** doesn't check **Ref** out. When that block checked out a tag or a commit, the run fails and asks for it, and so it does when the block's git is older than 2.22, which can't say which branch is checked out.
+  - **Replace Existing Branch**: delete a local branch of the same name, if there is one, before making the branch. See [Running it again](#running-it-again).
+
+A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` starts a new line.
+
+A branch name git wouldn't take for a new branch fails the run before any git runs, and the message says why: one that starts with `-`, holds a space, `..`, `~`, `^`, `:`, `?`, `*`, `[` or `\`, or ends with `.lock`, for example. In `prefilledBranchName`, such a name is a configuration error.
+
+## Values in the title and description
+
+The `title` and `description` can show a form's values and other blocks' outputs. `{{ .inputs.name }}` is a field of a form block that `inputsId` names, such as an [Inputs](/authoring/blocks/inputs/) block, and `{{ .outputs.<id>.<key> }}` is an output of the block with that id:
+
+```mdx
+<GitPullRequest
+  id="pr"
+  title="Open a pull request for {{ .inputs.ModuleName }}"
+  description="Opens it from the clone at {{ .outputs.infra.clone_path }}."
+  repository="infra"
+  inputsId="module"
+  envFrom={["github"]}
+/>
+```
+
+The block doesn't wait for them: a value that isn't there yet, such as an output of a block that hasn't run, shows as written, and the text fills in as the values come. The title and description show as plain text, the values in them too. The `prefilled*` props read values as well: see [The form](#the-form).
+
+## What a run does
+
+1. It checks, before changing anything: the provider and its token (see [The token](#the-token)), on GitHub that `origin` names a GitHub owner and repository (see [The repository](#the-repository)), the branch names, and the changes it would commit. A change that is in a `.git` folder, or a symbolic link that leads into one, such as `x -> .git/config` or `x -> .git/hooks/pre-commit` before that hook exists, fails the run: a branch that carries it would let a later write through it change git's config or hooks. So does a symbolic link Runbooks can't follow, such as two links that point at each other, since where it leads can't be told. A link to a file that isn't there yet, outside `.git`, is committed.
+2. It stages every change in the repository, except a folder that is a repository of its own, which it leaves out and names in the log.
+3. It makes the branch from the one checked out, and commits. When git has no identity of its own (no `user.name` and `user.email`), the commit's author is the user the token signs in as, which the run asks the provider for before step 2: see [The token](#the-token).
+4. It pushes the branch to `origin`, with the token.
+5. It opens the request with the labels. On GitHub, the labels are applied once the pull request is open, and a label that can't be applied leaves it open, and the log says so.
+
+The block's outputs are the request's number and URL. The branch stays checked out.
+
+The branch can't be the base branch, or one of `main`, `master`, `develop`, `dev`, `staging`, `release`, `prod` and `production`. With no changes and no commits the base branch doesn't have, the run fails with "Nothing to commit".
+
+A push that `origin` doesn't answer, such as an SSH connection that stalls, stops after 10 minutes, and the run fails. A push only goes to a remote host: git refuses to push to a repository on this machine. The other gits the run starts are stopped too, and the run fails saying which: one that reads the repository, after 60 seconds, and the one that stages and the one that commits, after 10 minutes. So is one that prints more than Runbooks holds: 65,536 characters or 1,000 lines of an answer, such as a branch name or a URL, and 134,217,728 characters or 1,000,000 lines of the list of the repository's changes. What staging and committing print isn't held, so no amount of it stops them.
+
+When the provider's certificate fails as the request is opened, the branch is pushed already, since git checks certificates by its own rules. The run fails and says which of two problems it is, then quotes the error: a certificate no authority Runbooks trusts signed, which adding your organization's CA certificate with **Custom CA Certificate…** fixes (see [Custom CA certificates](/security/custom-ca-certificates/)), as does installing it in your operating system's trust store, or a certificate that has expired or was issued for another host, which only the host's administrator can fix, unless it is this computer's date and time that are wrong. Before it fails on an untrusted certificate, the run reads the trust store again and tries once more, so a certificate installed there since Runbooks started needs no restart. When the store can't be read again, the message says to restart Runbooks after installing it there. Once it is fixed, run the block again with the **Branch Name** the message names, so the run picks up on the pushed branch and opens its request. In `runbooks mcp`, the message says to set `NODE_EXTRA_CA_CERTS` to the CA certificate file instead, then run it again: start the server again, as it reads the variable only as it starts.
+
+## The token
+
+The block pushes and calls the provider's API with the token of the login `gitAuthId` names (see below), or else a token from its variables, such as an auth block's that it names in `envFrom`:
+
+- On GitHub, `GITHUB_TOKEN`. It is for `GITHUB_HOST`, or for `github.com` when that isn't set.
+- On GitLab, `GITLAB_TOKEN`. It is for `GITLAB_HOST`, or for `gitlab.com`.
+
+The provider is `provider` when the block sets it. Without it, the provider is the `gitAuthId` login's, or else the one whose token the block has. With both tokens, or neither, the run fails and says to set `provider`. The block never guesses the provider from the host's name: a GitHub Enterprise or self-managed GitLab host can be named anything.
+
+The token goes only to the host it is for, and only when that is the host of the repository's `origin`. The run fails before the token is sent anywhere when `origin` is on another host, uses plain `http://`, or names no host the block can read, and the message says which host the token is for. For a GitHub Enterprise Server host, the API is `https://<host>/api/v3`. A GitLab merge request is opened on the GitLab instance `origin` is on: an SSH remote such as `git@gitlab.example.com:group/infra.git` maps to `https://gitlab.example.com`.
+
+The push sends the token as an HTTP header that lasts as long as the push: it isn't in the URL, on git's command line, or in the repository's `.git/config`. It goes to GitHub as `x-access-token` and to GitLab as `oauth2`. An SSH `origin` pushes with the user's SSH keys, and the token is only sent to the API.
+
+`gitAuthId` names a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block. The block waits for it, then sends its login's token, for the host the login is for, in place of its variables' token. A login of another provider than the request's fails the run, and the message names the block and both providers: a `<GitHubPullRequest>` whose `gitAuthId` names a GitLab login, for example. The block doesn't fall back to its variables' token then. Nor does it when the login is for another host than `origin`'s: the message says to name a login for `origin`'s host in `gitAuthId`, since `GITHUB_HOST` or `GITLAB_HOST` changes nothing while `gitAuthId` names a login.
+
+When the run fails for the token, its message links to the block that gave it, the one `gitAuthId` names or the one in `envFrom` that set the variable, and the link scrolls to that block: a login of another provider, a token for another host than `origin`'s, a token the provider's API refuses, and a sign-in that can't give the token as the run starts, such as one that has just expired (see [GitAuth's Expiring tokens](/authoring/blocks/gitauth/#expiring-tokens)). The provider refuses a token with an HTTP 401, for one it doesn't take, such as an expired or revoked token: the message says to sign in again. With a 403, the token may not open the request in that repository, or lacks a permission or scope it needs: the message says to sign in with a token that may. Either quotes the provider's words. A token that no block gave, from the block's own `env` or Runbooks' environment, links to none, and the message says to give the block another. A rate limit, an HTTP 429 or GitHub's 403 with its rate-limit headers, is no fault of the token's: the message says to wait, and about how long when the provider's answer says (its `Retry-After`, or GitHub's `x-ratelimit-reset`), and links to none. A push git refuses fails in git's words, with no link. A refusal of the request comes after the push, so each message says to run the block again with the same **Branch Name**.
+
+No message, log line or output shows the token. A message leaves out the provider's words when they hold it, and shows `[REDACTED]` in its place in git's words, as a log line and `PR_URL` do. An `Authorization` header's credentials, the value of a `token=` parameter, the password in a URL's `user:password@` and a GitHub or GitLab token known by its prefix, such as a GitHub token's `ghp_`, show as `[REDACTED]` too, as does one an invisible character splits, such as a U+200B.
+
+Before anything is committed, the run asks the provider who the token signs in as, for the commit's author when git has no identity of its own. A token the provider refuses there, with an HTTP 401, fails the run then, with the message and link above, and nothing is committed or pushed. Any other failure of that question, such as no answer or a 403, leaves the commit to git's own identity, and the run goes on.
+
+## Running it again
+
+A run that opened a request is done. Running it again with an empty **Branch Name** opens another request from a new `runbook/<seconds>` branch, made from the branch that is checked out, so the new request has the first one's commits too. That needs new changes: with no file changed, the first request's commits are all on `origin` already, so the run fails and says a request from the new branch would only repeat them.
+
+To add changes to a request the block opened, run it again with the same **Branch Name**. The run picks up on that branch, commits the new changes and pushes them, so they are part of the open request. The provider then says a request for the branch already exists, and the run looks up the request open from that branch of the same repository into **Base Branch**. It gives that request's number and URL as `PR_ID` and `PR_URL`, and leaves its title, description and labels as they are. These are the outputs a request the run opens gives, so only the log tells the two apart: its last line starts with **Updated** for a request taken, and **Opened** for one opened.
+
+When the lookup finds none, the run ends with a warning, with no outputs, and the commits are still on the branch. A request open from a fork's branch of the same name, or into another base branch, isn't the block's, so it isn't taken. When the provider refuses the lookup for the token, with an HTTP 401 or 403, or rate-limits it, the run fails as a refused request does: the message links to the block that gave the token, or says how long to wait (see [The token](#the-token)). When the lookup fails for another reason, such as no answer, the warning gives the reason and says to run the block again with the same **Branch Name** to look again.
+
+When the branch is there but isn't checked out, for example one an earlier runbook left, the run fails, and says to set **Replace Existing Branch** or choose another **Branch Name**. With **Replace Existing Branch**, the run deletes the local branch first, with `git branch -d`, which refuses a branch with commits that are on no other branch: choose another name then. The branch that is checked out is never deleted: the run picks up on it instead.
+
+## Outputs
+
+| Output | Value |
+|--------|-------|
+| `PR_ID` | The pull request's number, or the merge request's `iid`, such as `42`. |
+| `PR_URL` | The request's web URL, such as `https://github.com/acme/infra/pull/42`. |
+
+Later blocks read them as `{{ .outputs.<id>.PR_URL }}`.
+
+## GitHubPullRequest and GitLabMergeRequest
+
+`<GitHubPullRequest>` is `<GitPullRequest provider="github">`, and `<GitLabMergeRequest>` is `<GitPullRequest provider="gitlab">`. They take the same props, except `provider`: setting it on one is a configuration error. Their forms, buttons and instructions are the provider's.
+
+```mdx
+<GitLabMergeRequest
+  id="mr"
+  title="Open a merge request"
+  repository="infra"
+  envFrom={["gitlab"]}
+  prefilledPullRequestTitle="Add the VPC module"
+/>
+```
+
+The `prefilledPullRequest*` props fill a merge request's fields too.
+
+## Props
+
+Every `<GitPullRequest>` needs `repository`: one without it is a configuration error. `<GitHubPullRequest>` and `<GitLabMergeRequest>` take the same props, but not `provider`: see [GitHubPullRequest and GitLabMergeRequest](#githubpullrequest-and-gitlabmergerequest).
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `repository` | `string` | Yes |  | No | ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the block fails before it commits anything. |
+| `provider` | `"github" \| "gitlab"` | No |  | No | Where the request is opened: `"github"`, a pull request, or `"gitlab"`, a merge request. Without it, the provider of the login `gitAuthId` names, else the one whose token the block has: with both tokens, or neither, the run fails. GitHubPullRequest and GitLabMergeRequest lock it: setting it on one is a configuration error. |
+| `gitAuthId` | `string` | No |  | No | ID of a git credential block, such as a GitAuth, whose login's token the push and the API call use, in place of a token from the block's variables. A login of another provider than the request's, or for another host than `origin`'s, fails the run. The block can't run until that block is done. |
+| `prefilledPullRequestTitle` | `string` | No |  | No | The form's starting PR Title (MR Title on GitLab). A `\n` in it starts a new line. |
+| `prefilledPullRequestDescription` | `string` | No |  | No | The form's starting PR Description (MR Description on GitLab), in markdown. A `\n` in it starts a new line. |
+| `prefilledPullRequestLabels` | `string[]` | No |  | No | The form's starting Labels, the labels to apply to the request, such as `prefilledPullRequestLabels={["infra"]}`. They must already exist in the repository. |
+| `prefilledBranchName` | `string` | No |  | No | The form's starting Branch Name: the new branch the changes are committed to and pushed. Empty: `runbook/<the time, in seconds>`, a new one each run. A name git wouldn't take for a new branch is a configuration error. |
+| `prefilledCommitMessage` | `string` | No |  | No | The form's starting Commit Message. Empty: "Changes from runbook". A `\n` in it starts a new line. |
+| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
+| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
+| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
+| `envFrom` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, whose variables a run gets: what a script wrote to `$RUNBOOK_ENV`, or a sign-in block's credentials. Later IDs override earlier ones, and each may appear once. The block can't run until each one is done. |
+| `env` | `{ [key: string]: string \| number \| boolean }` | No |  | No | Variables a run gets, by name, such as `env={{ REGION: "{{ .inputs.Region }}", DEBUG: true }}`. A value is a string, a number or a boolean, and can read inputs and outputs. Variables `envFrom` gives are overridden. |
+| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
+| `awsAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `googleAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `azureAuthId` | `string` | No |  | No | Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning. |
+| `githubAuthId` | `string` | No |  | No | Deprecated: the old name of `gitAuthId`, read as it, with a warning. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+More on [the repository](#the-repository) (`repository`), [the token](#the-token) (`provider`, `gitAuthId`, `envFrom`), [the form](#the-form) (the `prefilled*` props) and [values in the title and description](#values-in-the-title-and-description) (`title`, `description`, `inputsId`). [Variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks) covers `envFrom`, [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env) covers `env`, [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, and [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`.
+
+### Deprecated props
+
+`githubAuthId` (string), the old name of `gitAuthId`, is read as it, and Runbooks shows a warning that names the `gitAuthId` to write instead. A block that has both is a configuration error.
+
+## Instruction mode
+
+In [instruction mode](/intro/instruction-mode/), the block shows the command to open the request by hand, from its props: `gh pr create --title … --body … --label …`, or `glab mr create --title … --description … --label …` on GitLab, with a note to commit and push the branch first. A value that can't be pasted safely is replaced with a placeholder, or its `--label` left out, and the block says why: one with a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or over 4,096 characters. The note names a label it leaves out by its first 40 characters, in code, with each such character written as `<U+XXXX>`. A line break in the title or body is kept: it's text inside the quotes.
+
+## Testing
+
+A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs it. Give its step `expect: ready` to check that it would run: its `gitAuthId` block has signed in, its `repository` and the blocks it waits for have finished, and its fields are filled. Give it `expect: blocked` to check that it waits, such as for its `gitAuthId` block when that block finds no login, or `expect: skip`. Any other expectation is an error in the test file.
+
+## What changed
+
+- The block needs a `title`. Before, it defaulted to "Create Pull Request" or "Create Merge Request". The aliases need one too.
+- A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Before, the block used `gitAuthId`.
+- `awsAuthId`, `googleAuthId` and `azureAuthId` work as more `envFrom` sources, each with a warning that gives the `envFrom` to write. Before, the block took only `gitAuthId` and `githubAuthId`.
+- The block needs `repository`, naming the block whose repository it opens the request from. Before, it used the workspace's active repository, the first one a GitClone added until the user picked another.
+- Without `provider`, the provider is the `gitAuthId` login's, or else the one whose token the block has, and with both tokens or none the run fails. Before, it came from the `gitAuthId` block, then the host of the repository's `origin` (`github.com`, `*.ghe.com`, `gitlab.com`), then GitHub.
+- The token is the `gitAuthId` login's, or else the provider's from the block's variables, as GitClone's is. A login of another provider fails the run. Before, the named block's token was used, and without one the session's token for the provider; and a named block for another provider than the locked one was a blocking error shown in the form.
+- **PR Description** is a plain box of several lines. Before, it had Write and Preview tabs.
+- The form has no **What files will be committed?** disclosure. Before, it showed how many files the request would commit, with the lines added and removed, before the request was opened.
+- **Labels** is a list the user types. Before, it was a dropdown of the repository's labels, fetched from the provider, and hidden when the repository had none.
+- **Branch Name** starts empty, and an empty one is `runbook/<the time, in seconds>` when the run starts. Before, the form started with `runbook/<the time>` filled in.
+- An empty **Commit Message** is "Changes from runbook". Before, it was `Changes from runbook "<the runbook's name>"`.
+- A change that leads into a `.git` folder, or a symbolic link Runbooks can't follow, fails the run before anything is committed. Before, the block committed it.
+- A branch name git wouldn't take fails the run before any git runs, and in `prefilledBranchName` it is a configuration error. Before, git refused it when the user clicked.
+- On GitHub, an `origin` that names no GitHub owner and repository, such as `git@github.com:../../user/keys.git`, fails the run before anything is committed. Before, the block pushed the branch, then sent the request, with the token, to whatever API path the owner and repository made.
+- **Git Push** is gone: to add changes to the request, run the block again with the same **Branch Name**. Before, **Git Push** pushed commits made since the request was opened, without committing.
+- "Delete branch and retry" is **Replace Existing Branch**, and "create another" is running the block again with an empty **Branch Name**, which needs new changes: see [Running it again](#running-it-again).
+- A request already open from the branch that Runbooks can't find, from that branch of the same repository into the base branch, ends the run with a warning that says why. Before, the block showed it as an error.
+- A certificate error from the provider's API says whether adding a CA certificate fixes it, and the **Branch Name** to run again with. Before, the block showed the API's error alone.
+- A push that stalls stops after 10 minutes. Before, it waited until the user stopped it.
+- The other gits a run starts stop after 60 seconds, or 10 minutes for staging and committing, and one that prints more than 65,536 characters or 1,000 lines as an answer, or 134,217,728 characters or 1,000,000 lines as a list of changes. Before, they had no limit.
+- A run that fails for its token links to the block that gave it (see [The token](#the-token)). Before, the error named no block.
+- A token the provider refuses with an HTTP 403 says so, and what a 403 means, where it gave the provider's words alone. A rate limit says to wait, and blames no sign-in. See [The token](#the-token).
+- A token the provider refuses (an HTTP 401) when the run asks who it signs in as fails the run before anything is committed, with the link to the block that gave it. Before, the run went on and committed as git's own identity, which on a machine with none failed in git's words.
+- An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `push` and `delete_branch_and_retry` actions.

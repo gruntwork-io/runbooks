@@ -1,0 +1,35 @@
+# Misconfigured frames
+
+A frame loads an https:// site, an http:// one on this machine, or a page in
+the runbook's assets folder, at the address as written. A misconfigured one
+shows its error in its place.
+
+<Iframe id="no_src" title="No page" />
+
+<Iframe id="plain_http" src="http://example.com/" />
+
+<Iframe id="outside_assets" src="./assets/../secrets.txt" />
+
+<Iframe id="templated" inputsId="config" src="https://{{ .inputs.Host }}/" />
+
+<Iframe id="bad_height" src="https://example.com/" height="calc(100vh - 10px)" />
+
+Only a page in the runbook's assets folder sets outputs, each named once,
+and `outputs` is a list of their names:
+
+<Iframe id="site_outputs" src="https://example.com/" outputs={["region"]} />
+
+<Iframe id="twice" src="./assets/picker/index.html" outputs={["region", "region"]} />
+
+<Iframe id="not_a_list" src="./assets/picker/index.html" outputs="region" />
+
+<Inputs id="config">
+```yaml
+variables:
+  - name: Host
+    type: string
+    default: example.com
+```
+</Inputs>
+
+<Iframe id="fine" src="https://example.com/" title="The runbook's other blocks still work" />

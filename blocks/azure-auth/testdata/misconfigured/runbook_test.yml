@@ -1,0 +1,58 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    steps:
+      - block: bad_tab
+        expect: config_error
+        error_contains: '"cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal)'
+      - block: no_methods
+        expect: config_error
+        error_contains: "it lists no method"
+      - block: unknown_method
+        expect: config_error
+        error_contains: 'it names "browser", which the block has no method for'
+      - block: tab_left_out
+        expect: config_error
+        error_contains: 'it is "cli", which methods leaves out'
+      - block: cli_left_out
+        expect: config_error
+        error_contains: '"cli" finds a login for Azure CLI, which methods leaves out'
+      - block: untitled
+        expect: config_error
+        error_contains: "<AzureAuth> needs the `title` prop."
+      - block: blank
+        expect: config_error
+        error_contains: "the `title` prop of <AzureAuth>: it holds no text"
+      - block: two_blocks
+        expect: config_error
+        error_contains: "it names more than one block"
+      - block: no_detection
+        expect: config_error
+        error_contains: "detectCredentials"
+      - block: bad_prefix
+        expect: config_error
+        error_contains: "a prefix is upper-case letters, digits and `_`"
+      - block: adc
+        expect: config_error
+        error_contains: "detectCredentials"
+      - block: roles_as_text
+        expect: config_error
+        error_contains: "requiredRoles"
+      - block: role_unnamed
+        expect: config_error
+        error_contains: "requiredRoles"
+      - block: bad_cloud
+        expect: config_error
+        error_contains: 'it is "public" or "usgovernment"'
+      - block: misspelled
+        expect: config_error
+        error_contains: 'names "create_ss", and no block has that id'
+      - block: from_form
+        expect: config_error
+        error_contains: 'names <Inputs id="config">, which doesn''t run'
+      - block: from_sign_in
+        expect: config_error
+        error_contains: 'names <AzureAuth id="off">, which doesn''t run'

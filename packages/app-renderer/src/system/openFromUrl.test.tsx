@@ -1,0 +1,249 @@
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { Effect, Exit, Scope } from "effect"
+import { makeEngineClient } from "../engine.ts"
+import { type FakeMain, dies, fails, fakeMain } from "../fakeMain.ts"
+import { installDom } from "../testDom.ts"
+
+// The Open from URL dialog (openFromUrl.tsx) in the window (app.tsx), over
+// a main with no runbook open that answers OpenFromUrl as each test says.
+const uninstall = installDom()
+afterAll(uninstall)
+const { App } = await import("../app.tsx")
+const { makeWindowCommands } = await import("../palette/windowCommands.ts")
+const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+
+const scopes: Scope.Closeable[] = []
+afterEach(async () => {
+  cleanup()
+  for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10)
+  })
+})
+
+const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
+const WELCOME = "Open a runbook to get started."
+
+/** A main with no runbook open, which answers OpenFromUrl with `opening`'s answer for its source. */
+const mainOpening = (opening: (source: string) => unknown = () => null) =>
+  fakeMain((tag, payload) => {
+    if (tag === "ListSessions") return []
+    if (tag === "OpenFromUrl") return opening((payload as { readonly source: string }).source)
+    return undefined
+  }, STREAMS)
+
+/** The window over `main`, once it shows the welcome screen. */
+async function windowOver(main: FakeMain) {
+  const user = userEvent.setup()
+  const scope = await Effect.runPromise(Scope.make())
+  scopes.push(scope)
+  const engine = await Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
+  render(<App engine={engine} commands={makeWindowCommands(engine)} version="0.31.0" />)
+  await screen.findByRole("heading", { name: WELCOME })
+  return user
+}
+
+/** Has main send the window `command`, once the window watches for them. */
+async function sendWindow(main: FakeMain, command: string) {
+  await waitFor(() =>
+    expect(main.asked.some(({ tag }) => tag === "WatchWindowCommands")).toBe(true),
+  )
+  await act(async () => {
+    main.stream("WatchWindowCommands", [{ command }])
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10)
+    })
+  })
+}
+
+const dialog = () => screen.queryByRole("dialog", { name: "Open from URL" })
+const field = () => screen.getByRole("textbox", { name: "Runbook URL" })
+const openButton = () => screen.getByRole("button", { name: /^(Open|Cloning\.\.\.)$/ })
+
+/** The sources the window sent main to open, in order. */
+const sources = (main: FakeMain) =>
+  main.asked.flatMap(({ tag, payload }) =>
+    tag === "OpenFromUrl" ? [(payload as { readonly source: string }).source] : [],
+  )
+
+/** The window with the dialog opened by File > Open from URL… (the `openFromUrl` window command). */
+async function opened(main: FakeMain) {
+  const user = await windowOver(main)
+  await sendWindow(main, "openFromUrl")
+  await waitFor(() => expect(dialog()).not.toBeNull())
+  return user
+}
+
+describe("the Open from URL dialog", () => {
+  it("opens on File > Open from URL…, in today's words, its field focused and empty, and Escape closes it", async () => {
+    const main = mainOpening()
+    const user = await opened(main)
+    const shown = within(dialog() as HTMLElement)
+    expect(
+      shown.getByText(/Paste a GitHub or GitLab link to a runbook directory or runbook\.mdx file/),
+    ).toBeDefined()
+    expect(shown.getByText("github.com/org/repo//path?ref=main")).toBeDefined()
+    await waitFor(() => expect(document.activeElement).toBe(field()))
+    expect(field()).toHaveProperty("value", "")
+    expect(field().getAttribute("placeholder")).toBe(
+      "https://github.com/org/repo/tree/main/path/to/runbook",
+    )
+    expect(openButton()).toHaveProperty("disabled", true)
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(dialog()).toBeNull())
+    expect(sources(main)).toEqual([])
+  })
+
+  it("opens from the welcome screen's Open from URL", async () => {
+    const user = await windowOver(mainOpening())
+    await user.click(screen.getByRole("button", { name: /^Open from URL/ }))
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(field()))
+  })
+
+  it("opens from the palette's Open from URL…, listed under Runbook after Open Runbook… with File > Open from URL…'s shortcut", async () => {
+    const user = await windowOver(mainOpening())
+    await user.keyboard("{Control>}k{/Control}")
+    const palette = screen.getByRole("dialog", { name: "Command Palette" })
+    const rows = within(palette)
+      .getAllByRole("option")
+      .map((option) => option.textContent)
+    const at = rows.indexOf("Open Runbook…Ctrl+O")
+    expect(rows[at + 1]).toBe("Open from URL…Ctrl+Shift+O")
+    await user.keyboard("gitlab{Enter}")
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    expect(screen.queryByRole("dialog", { name: "Command Palette" })).toBeNull()
+  })
+
+  it("sends main the link without its spaces, on Open or Enter, says Cloning... until main answers, then closes", async () => {
+    let answer: (value: unknown) => void = () => {}
+    const main = mainOpening(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    )
+    const user = await opened(main)
+    await user.type(field(), "   ")
+    expect(openButton()).toHaveProperty("disabled", true)
+    await user.keyboard("{Enter}")
+    await user.type(field(), "github.com/org/repo//runbooks/vpc ")
+    await user.click(openButton())
+    await waitFor(() => expect(sources(main)).toEqual(["github.com/org/repo//runbooks/vpc"]))
+    expect(openButton().textContent).toBe("Cloning...")
+    expect(openButton()).toHaveProperty("disabled", true)
+    expect(field()).toHaveProperty("disabled", true)
+    answer(null)
+    await waitFor(() => expect(dialog()).toBeNull())
+
+    await sendWindow(main, "openFromUrl")
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    expect(field()).toHaveProperty("value", "")
+    await user.type(field(), "github.com/org/other{Enter}")
+    await waitFor(() =>
+      expect(sources(main)).toEqual(["github.com/org/repo//runbooks/vpc", "github.com/org/other"]),
+    )
+  })
+
+  it("shows main's words for a source it can't open under the field until the field changes, and Open sends it again", async () => {
+    const main = mainOpening((source) =>
+      fails({
+        _tag: "RemoteSourceError",
+        url: source,
+        message:
+          "unsupported URL format: use a GitHub or GitLab link to a runbook directory or runbook.mdx",
+      }),
+    )
+    const user = await opened(main)
+    await user.type(field(), "not a url{Enter}")
+    const alert = await screen.findByRole("alert")
+    expect(alert.textContent).toBe(
+      "unsupported URL format: use a GitHub or GitLab link to a runbook directory or runbook.mdx",
+    )
+    expect(dialog()).not.toBeNull()
+    expect(openButton().textContent).toBe("Open")
+    expect(field()).toHaveProperty("disabled", false)
+    await user.type(field(), "!")
+    expect(screen.queryByRole("alert")).toBeNull()
+    await user.click(openButton())
+    await screen.findByRole("alert")
+    expect(sources(main)).toEqual(["not a url", "not a url!"])
+  })
+
+  it("says a link over 4096 characters is too long and sends main nothing, and sends one of 4096", async () => {
+    const main = mainOpening()
+    const user = await opened(main)
+    const longest = `github.com/org/repo//${"a".repeat(4096 - "github.com/org/repo//".length)}`
+    await user.click(field())
+    await user.paste(`${longest}b`)
+    await user.keyboard("{Enter}")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "A link is at most 4096 characters; this one has 4097.",
+    )
+    expect(sources(main)).toEqual([])
+    expect(field()).toHaveProperty("disabled", false)
+    await user.keyboard("{Backspace}")
+    expect(screen.queryByRole("alert")).toBeNull()
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(sources(main)).toEqual([longest]))
+  })
+
+  it("counts a link's length without the spaces around it, and sends a 4096-character one with them", async () => {
+    const main = mainOpening()
+    const user = await opened(main)
+    const longest = `github.com/org/repo//${"a".repeat(4096 - "github.com/org/repo//".length)}`
+    await user.click(field())
+    await user.paste(`  ${longest}  `)
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(sources(main)).toEqual([longest]))
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("says so when the engine refuses or fails, rather than main's words", async () => {
+    let answers = [
+      fails({ _tag: "Forbidden", command: "OpenFromUrl", origin: "agent", reason: "personOnly" }),
+      dies({ name: "Error", message: "boom" }),
+    ]
+    const main = mainOpening(() => {
+      const [next, ...rest] = answers
+      answers = rest
+      return next
+    })
+    const user = await opened(main)
+    await user.type(field(), "github.com/org/repo{Enter}")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The engine doesn't take OpenFromUrl from this window, so nothing was opened.",
+    )
+    await user.click(openButton())
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toStartWith(
+        "The engine failed, so nothing was opened:",
+      ),
+    )
+  })
+
+  it("stops the clone on Cancel: main hears the request interrupted, and its late answer shows nothing", async () => {
+    let answer: (value: unknown) => void = () => {}
+    const main = mainOpening(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    )
+    const user = await opened(main)
+    await user.type(field(), "github.com/org/slow{Enter}")
+    await waitFor(() => expect(sources(main)).toEqual(["github.com/org/slow"]))
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(dialog()).toBeNull())
+    await waitFor(() => expect(main.interrupted).toEqual(["OpenFromUrl"]))
+    answer(fails({ _tag: "RemoteSourceError", url: "github.com/org/slow", message: "too late" }))
+
+    await sendWindow(main, "openFromUrl")
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    await act(() => Bun.sleep(20))
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(field()).toHaveProperty("value", "")
+    expect(openButton().textContent).toBe("Open")
+  })
+})

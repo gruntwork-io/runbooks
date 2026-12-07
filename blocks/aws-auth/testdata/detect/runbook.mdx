@@ -1,0 +1,25 @@
+# AwsAuth, detected
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake AWS provider (`blocks/aws-auth/fake.ts`), which knows the secret key `fake-aws-secret-0001`, an IAM user with no role, and the role session key `fake-aws-role-0001`.
+
+`aws` looks in the environment, and pins nothing, so the person confirms the login it finds.
+
+<AwsAuth id="aws" title="Sign in to AWS" description="Use the **staging** keys." />
+
+`prod` reads only the `PROD_` variables, and pins its account and role, so a login in them, such as a role session's keys, needs no confirmation. An IAM user's keys have no role, so it refuses them.
+
+<AwsAuth
+  title="Sign in to AWS"
+  id="prod"
+  detectCredentials={[{ env: { prefix: "PROD_" } }]}
+  ssoAccountId="111111111111"
+  ssoRoleName="Admin"
+/>
+
+`deploy` gets `aws`'s keys through `envFrom`, and only through it, with the access key id they were found with, and no session token or expiry, which they lack. The block sets no region, so a login it found gets the plugin's `us-east-1`.
+
+<Command
+  id="deploy"
+  envFrom={["aws"]}
+  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-secret-0001 && test "$AWS_ACCESS_KEY_ID" = AKIAFAKE0001 && test -z "$AWS_SESSION_TOKEN" && test -z "$AWS_CREDENTIAL_EXPIRATION" && test "$AWS_REGION" = us-east-1 || exit 7`}
+/>

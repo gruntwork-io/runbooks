@@ -1,0 +1,39 @@
+#!/bin/sh
+# A stand-in for Terragrunt: runs the plan and apply this runbook's scripts
+# ask for, records each call with the branch and the unit folder it ran in,
+# and reaches no network. As Terragrunt with an S3 backend does, it refuses
+# a folder with no terragrunt.hcl, and a run with no AWS credentials or
+# with credentials that aren't the login's: the test credentials under
+# RUNBOOKS_TEST_, as the aws stand-in takes them.
+set -eu
+. "$(dirname "$0")/../record.sh"
+record terragrunt "$@"
+
+if [ ! -f terragrunt.hcl ]; then
+  echo "ERROR: Could not find a terragrunt.hcl file in $PWD" >&2
+  exit 1
+fi
+if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+  echo "ERROR: Error finding AWS credentials: no valid credential sources found" >&2
+  exit 1
+fi
+if [ "$AWS_ACCESS_KEY_ID" != "${RUNBOOKS_TEST_AWS_ACCESS_KEY_ID:-}" ] ||
+  [ "$AWS_SECRET_ACCESS_KEY" != "${RUNBOOKS_TEST_AWS_SECRET_ACCESS_KEY:-}" ] ||
+  [ "${AWS_SESSION_TOKEN:-}" != "${RUNBOOKS_TEST_AWS_SESSION_TOKEN:-}" ]; then
+  echo "ERROR: SignatureDoesNotMatch: The request signature we calculated does not match the signature you provided." >&2
+  exit 1
+fi
+record terragrunt ran on: "$(git rev-parse --abbrev-ref HEAD)" "$(git rev-parse --show-prefix)"
+
+case "$*" in
+  "run --backend-bootstrap --non-interactive -- plan")
+    echo "Plan: 4 to add, 0 to change, 0 to destroy."
+    ;;
+  "run --backend-bootstrap --non-interactive -- apply -auto-approve")
+    echo "Apply complete! Resources: 4 added, 0 changed, 0 destroyed."
+    ;;
+  *)
+    echo "terragrunt stub: no answer for: terragrunt $*" >&2
+    exit 1
+    ;;
+esac

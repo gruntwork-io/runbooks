@@ -1,0 +1,39 @@
+# GitAuth, its provider from a form
+
+`runbooks test` takes a token at face value: it reads the environment, sends the token nowhere, and never runs gh or glab.
+
+`where` asks which provider the repositories are on. It has no default, so `git` waits for an answer.
+
+<Inputs id="where">
+```yaml
+variables:
+  - name: GitProvider
+    type: string
+    description: github or gitlab
+```
+</Inputs>
+
+`git` signs in to the provider `where` names, and only to it: `github` or `gitlab`. Any other answer fails the block, naming it.
+
+<GitAuth
+  id="git"
+  inputsId="where"
+  title="Sign in to {{ .inputs.GitProvider }}"
+  provider="{{ .inputs.GitProvider }}"
+  hideProviderSelect
+  detectCredentials={["env"]}
+/>
+
+`deploy` gets `git`'s token through `envFrom`: the token of the provider `where` names, and not the other's.
+
+<Command
+  id="deploy"
+  inputsId="where"
+  envFrom={["git"]}
+  env={{ ANSWER: "{{ .inputs.GitProvider }}" }}
+  command={`case "$ANSWER" in
+github) test "$GITHUB_TOKEN" = "fake-github-""token-0001" && test -z "\${GITLAB_TOKEN:-}" ;;
+gitlab) test "$GITLAB_TOKEN" = "fake-gitlab-""token-0001" && test -z "\${GITHUB_TOKEN:-}" ;;
+*) false ;;
+esac || exit 7`}
+/>

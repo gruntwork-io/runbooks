@@ -6,10 +6,8 @@
     "bun.lock",
     "docs/**",
     "testdata/**",
-    "test/fixtures/**",
     "resources/**",
     "build/**",
-    "web/src/css/github-markdown.css",
     "**/*.md",
     "**/*.mdx"
   ]

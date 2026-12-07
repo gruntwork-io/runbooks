@@ -1,0 +1,74 @@
+# Chapters
+
+A runbook in three chapters, each a part of it with a title. Content
+outside every chapter, like this introduction, shows with each of them.
+
+<Chapter id="set_up" title="Set up">
+
+## Name the app
+
+<Inputs id="app">
+```yaml
+variables:
+  - name: AppName
+    type: string
+    description: The name of the app to deploy
+    default: hello-world
+```
+</Inputs>
+
+## Prepare a workspace
+
+This block writes an output, `workspace`, that a block in the next chapter reads.
+
+<Command
+  id="prepare"
+  inputsId="app"
+  title="Prepare a workspace"
+  outputs={["workspace"]}
+  env={{ APP_NAME: "{{ .inputs.AppName }}" }}
+  command='echo "workspace=/tmp/$APP_NAME" >> "$RUNBOOK_OUTPUT" && echo "Workspace ready."'
+/>
+
+</Chapter>
+
+<Chapter id="deploy_it" inputsId="app" title="Deploy {{ .inputs.AppName }}">
+
+## Deploy the app
+
+Chapters only group the runbook's content. A block can use the inputs and
+outputs of blocks in any other chapter, so this one reads the name from the
+*Set up* chapter's form and the workspace its command prepared. The
+chapter's title shows the name too.
+
+<Command
+  id="deploy"
+  inputsId="app"
+  title="Deploy the app"
+  outputs={["source"]}
+  env={{ APP_NAME: "{{ .inputs.AppName }}", WORKSPACE: "{{ .outputs.prepare.workspace }}" }}
+  command='echo "Deploying $APP_NAME from $WORKSPACE" && echo "source=$WORKSPACE" >> "$RUNBOOK_OUTPUT"'
+/>
+
+</Chapter>
+
+<Chapter id="verify_it" title="Verify">
+
+## Check the deployment
+
+<Check
+  id="verify"
+  inputsId="app"
+  title="Check that the app is up"
+  outputs={["status"]}
+  env={{ SOURCE: "{{ .outputs.deploy.source }}" }}
+  command='echo "status=up from $SOURCE" >> "$RUNBOOK_OUTPUT"'
+/>
+
+<Finish id="finish" title="Finish the runbook">
+
+You've moved through every chapter.
+
+</Finish>
+
+</Chapter>

@@ -1,0 +1,147 @@
+diff --git a/blocks/index.ts b/blocks/index.ts
+index 23ef028354c977acf63f02c689895bfd5fac81ba..fd117e3c7948d0db8ba4a3326714cffca09abc51 100644
+--- a/blocks/index.ts
++++ b/blocks/index.ts
+@@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
+ export { showWhen as ShowWhen } from "./show-when/block.ts"
+ export { template as Template } from "./template/block.ts"
+ export { templateInline as TemplateInline } from "./template-inline/block.ts"
++export { toyForm as ToyForm } from "./toy-form/block.ts"
+diff --git a/blocks/toy-form/block.ts b/blocks/toy-form/block.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..27d37ca5cda36a9c6a182f06101604d554b43540
+--- /dev/null
++++ b/blocks/toy-form/block.ts
+@@ -0,0 +1,47 @@
++/**
++ * ToyForm: the baseline gate's form block (baseline/gate/toyBlock.ts),
++ * added in this folder and its registry line, then taken out again, to
++ * show that a form needs nothing else to run in the app, `runbooks test`
++ * and `runbooks mcp`. It has one required text field, named by its
++ * `field` prop, which it gives as a value and as its output `value` once
++ * submitted. It has no view of its own: the form's class view draws it.
++ */
++import { Effect, Schema } from "effect"
++import { defineForm } from "@runbooks/blocks-core/contract"
++
++const ToyFormProps = Schema.Struct({
++  field: Schema.NonEmptyString.annotate({
++    description:
++      "The name of the form's one text field, which the person must fill in. Other blocks read it as `{{ .inputs.<field> }}`, and as the form's output `value`.",
++  }),
++})
++export type ToyFormProps = typeof ToyFormProps.Type
++
++export const toyForm = defineForm({
++  name: "ToyForm",
++  since: "0.1.0",
++  class: "form",
++  props: ToyFormProps,
++  children: { kind: "none" },
++  references: {},
++  runbookFiles: () => [],
++  provides: ["values"],
++  effects: [],
++  outputs: (p) => ({ value: { field: p.field } }),
++  fields: (p) =>
++    Effect.succeed({
++      fields: [
++        {
++          name: p.field,
++          type: "string",
++          description: "",
++          required: true,
++          validations: [{ kind: "required" }],
++          sensitive: false,
++          locked: false,
++          hidden: false,
++        },
++      ],
++      sections: [],
++    }),
++})
+diff --git a/blocks/toy-form/docs.mdx b/blocks/toy-form/docs.mdx
+new file mode 100644
+index 0000000000000000000000000000000000000000..513ff59f170d8b44e0a3580a9904b151891e6a65
+--- /dev/null
++++ b/blocks/toy-form/docs.mdx
+@@ -0,0 +1,28 @@
++---
++title: <ToyForm>
++---
++
++The `<ToyForm>` block is the baseline gate's own form block. It is never shipped: the gate adds it, checks that the app, `runbooks test` and `runbooks mcp` run it, and takes it out again.
++
++```mdx
++<ToyForm id="who" field="Name" />
++```
++
++It has one text field, named by `field`, which the person must fill in. Once it is submitted, other blocks read the field as `{{ .inputs.Name }}`, and as the output `value`.
++
++## Props
++
++{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
++
++| Prop | Type | Required | Default | Shown | Description |
++| --- | --- | --- | --- | --- | --- |
++| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `field` | `string` | Yes |  | No | The name of the form's one text field, which the person must fill in. Other blocks read it as `{{ .inputs.<field> }}`, and as the form's output `value`. |
++| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
++| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
++| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
++| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
++
++**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
++
++{/* End of the props table. */}
+diff --git a/blocks/toy-form/testdata/fills/runbook.mdx b/blocks/toy-form/testdata/fills/runbook.mdx
+new file mode 100644
+index 0000000000000000000000000000000000000000..1dde99c2ab87a7582a6b0ab6068fbfbb3a107dcd
+--- /dev/null
++++ b/blocks/toy-form/testdata/fills/runbook.mdx
+@@ -0,0 +1,13 @@
++# ToyForm
++
++The baseline gate's form block. `greet` reads its field as a value and as its output.
++
++<ToyForm id="who" field="Name" />
++
++<Command
++  id="greet"
++  inputsId="who"
++  env={{ NAME: "{{ .inputs.Name }}", VALUE: "{{ .outputs.who.value }}" }}
++  outputs={["said"]}
++  command={`echo "said=$NAME/$VALUE" >> "$RUNBOOK_OUTPUT"`}
++/>
+diff --git a/blocks/toy-form/testdata/fills/runbook_test.yml b/blocks/toy-form/testdata/fills/runbook_test.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..b5dd3563907ee9446d53fd1f07f04c63c140cbc1
+--- /dev/null
++++ b/blocks/toy-form/testdata/fills/runbook_test.yml
+@@ -0,0 +1,26 @@
++version: 1
++
++settings:
++  timeout: 1m
++  use_temp_working_dir: true
++
++tests:
++  - name: fills
++    inputs:
++      who.Name: toy
++    steps:
++      - block: who
++        expect: success
++      - block: greet
++        expect: success
++        assertions:
++          - type: output_equals
++            block: greet
++            output: said
++            value: toy/toy
++  - name: needs its field
++    steps:
++      - block: who
++        expect: fail
++      - block: greet
++        expect: blocked

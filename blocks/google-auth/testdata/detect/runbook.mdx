@@ -1,0 +1,57 @@
+# GoogleAuth, detected
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake Google provider (`blocks/google-auth/fake.ts`), which knows the service account key `fake-google-key-0001`, and always finds a login in the Application Default Credentials and in gcloud's configuration.
+
+`google` looks in the environment, then the Application Default Credentials, as a block with no `detectCredentials` does. It pins nothing, so the person confirms the login it finds.
+
+<GoogleAuth id="google" title="Sign in to Google Cloud" description="Use the **staging** project's key." />
+
+`prod` reads only the `PROD_` variables, and pins its project, so a login that comes with it needs no confirmation.
+
+<GoogleAuth
+  id="prod"
+  title="Sign in to production"
+  detectCredentials={[{ env: { prefix: "PROD_" } }]}
+  project="fake-project-prod"
+/>
+
+`admin` requires a scope the Application Default Credentials' login lacks, so it goes past them to gcloud's configuration, whose login comes with the project it pins.
+
+<GoogleAuth
+  id="admin"
+  title="Sign in with the admin scope"
+  detectCredentials={["adc", "gcloud"]}
+  scopes={["https://www.googleapis.com/auth/admin.directory.user.readonly"]}
+  project="fake-project-dev"
+/>
+
+`minted` waits for `mint_key`, whose outputs hold a key, as a script that creates one would, marked sensitive.
+
+<Command
+  id="mint_key"
+  outputs={["GOOGLE_CREDENTIALS"]}
+  command={`echo "sensitive:GOOGLE_CREDENTIALS=fake-google-key-0001" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+<GoogleAuth
+  id="minted"
+  title="Sign in with the new key"
+  detectCredentials={[{ block: "mint_key" }]}
+  project="fake-project-prod"
+/>
+
+`deploy` gets `prod`'s credentials file, its account and its project through `envFrom`, and only through it. It checks, as the plugin gives them, that the two variables for the file name one file, and that the key itself is not a variable of its run.
+
+<Command
+  id="deploy"
+  envFrom={["prod"]}
+  command={`test -r "$GOOGLE_APPLICATION_CREDENTIALS" && test "$CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE" = "$GOOGLE_APPLICATION_CREDENTIALS" && test "$CLOUDSDK_CORE_ACCOUNT" = fake-deployer@fake-project-prod.iam.gserviceaccount.com && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod && test "$CLOUDSDK_CORE_PROJECT" = fake-project-prod && test -z "$GOOGLE_CREDENTIALS" || exit 7`}
+/>
+
+`project` reads the project `prod` publishes, an output any block may read.
+
+<Command
+  id="project"
+  env={{ PROJECT: "{{ .outputs.prod.GOOGLE_CLOUD_PROJECT }}" }}
+  command={`test "$PROJECT" = fake-project-prod || exit 7`}
+/>

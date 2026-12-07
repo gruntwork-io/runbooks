@@ -4,27 +4,20 @@ sidebar:
   order: 1
 ---
 
-Runbooks is a desktop app. Launch it from its app icon or with the `runbooks` command, which takes a local path or a remote URL as the runbook source.
+Runbooks is a desktop app. Start it with a local path or a remote URL on its command line, and it opens that runbook. The [`runbooks` command](/intro/installation/#installing-the-runbooks-command) the app installs starts it that way: `runbooks open <source>`. The CLI in the app's `bin` folder has no `open` yet: there, `runbooks open`, and `runbooks` with no command, print "not built yet" and exit 1.
 
 - [`runbooks open`](/commands/open/) opens a runbook in the desktop app.
 - [Watch mode](/commands/watch/) reloads a runbook while you author it.
 - [Sessions](/commands/sessions/) covers what Runbooks saves for each runbook and how it resumes.
 - [AI agents (MCP)](/commands/mcp/) lets an AI agent such as Claude Code drive the runbook open in the app.
+- [Command line reference](/commands/cli-reference/) lists what scripts and CI can rely on: each command's flags and variables, its reports and its exit codes.
 
 ## Launching from the command line
 
-```bash
-runbooks open ./path/to/runbook
-```
-
-Run `runbooks` with no arguments to resume the [session](/commands/sessions/#resuming-a-session) you last launched from the current directory.
+Run `runbooks open <source>`, or start the app itself with the runbook's source, as [Starting the app without the `runbooks` command](/commands/open/#starting-the-app-without-the-runbooks-command) says. The app opens the runbook in its most recent [session](/commands/sessions/#resuming-a-session). Started with no source, it shows the welcome screen. When the runbook doesn't open, such as for a path with nothing there, the app shows the welcome screen with a notice above it that says why, and writes the reason to standard error. See [`runbooks open`](/commands/open/#what-it-does).
 
 ## Remote URLs
 
-You can open a runbook from a remote URL without downloading its files first.
-
-```bash
-runbooks open https://github.com/org/repo/tree/main/runbooks/launch-rds
-```
+You can open a runbook from a remote URL, such as `https://github.com/org/repo/tree/main/runbooks/launch-rds`, without downloading its files first: give the URL as the source.
 
 See [`runbooks open`](/commands/open/#remote-sources) for supported URL formats and authentication for private repos.

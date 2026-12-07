@@ -1,0 +1,792 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Layer, Option, Redacted, Stream } from "effect"
+import { MAX_TARGET_CHARS } from "@runbooks/blocks-core/contract"
+import type { ProviderConfig } from "../../credential/provider.ts"
+import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
+import { Environment } from "../../services/Environment.ts"
+import { FileSystem } from "../../services/FileSystem.ts"
+import { GitHubClient, type GitHubClientShape } from "../../services/GitHubClient.ts"
+import { GitLabClient, type GitLabClientShape } from "../../services/GitLabClient.ts"
+import { SystemTrust, type SystemTrustShape } from "../../services/SystemTrust.ts"
+import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
+import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
+import { gitCredentialProvider } from "./live.ts"
+import { MinPollSeconds } from "./provider.ts"
+
+// The app's git provider over clients of the test's own: what each host's
+// answer means for the block, and that gh runs with the provider's
+// environment. The real clients over a stand-in are in
+// packages/platform-node/src/integration/credential/git.test.ts.
+
+/** A GitHub client whose validation answers `answer`; the rest is never called. */
+const github = (
+  answer: Effect.Effect<{ readonly user: { readonly login: string } }, GitHubApiError>,
+) => ({ validateToken: () => answer }) as unknown as GitHubClientShape
+const gitlab = (
+  answer: Effect.Effect<{ readonly user: { readonly login: string } }, GitLabApiError>,
+) => ({ validateToken: () => answer }) as unknown as GitLabClientShape
+
+const config = (environment: Record<string, string> = {}): ProviderConfig => ({
+  stateDir: "/state/s1/git",
+  environment: new Map(
+    Object.entries(environment).map(([name, value]) => [name, Redacted.make(value)]),
+  ),
+  caBundleFile: Option.none(),
+  proxy: Option.none(),
+  settings: {},
+})
+
+const opened = (
+  clients: {
+    readonly github?: GitHubClientShape
+    readonly gitlab?: GitLabClientShape
+    /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
+    readonly trust?: SystemTrustShape
+  },
+  environment: Record<string, string> = {},
+  spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 1 })),
+  files: Record<string, string> = {},
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.flatMap(gitCredentialProvider, (construct) => construct(config(environment))),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            GitHubClient,
+            clients.github ?? github(Effect.succeed({ user: { login: "octocat" } })),
+          ),
+          Layer.succeed(
+            GitLabClient,
+            clients.gitlab ?? gitlab(Effect.succeed({ user: { login: "tanuki" } })),
+          ),
+          spawner.layer,
+          Layer.succeed(FileSystem, testFileSystem(files, ["/home/app"])),
+          clients.trust === undefined ? Layer.empty : Layer.succeed(SystemTrust, clients.trust),
+          Layer.succeed(Environment, {
+            get: (key) => Effect.succeed(key === "GITHUB_TOKEN" ? "fake-app-token" : undefined),
+            getAll: () => Effect.succeed({ GITHUB_TOKEN: "fake-app-token", PATH: "/app/bin" }),
+            platform: "linux",
+          }),
+        ),
+      ),
+    ),
+  )
+
+/** The kind a token sign-in at `provider`'s default host ends with. */
+const signInKind = async (provider: Awaited<ReturnType<typeof opened>>, at: "github" | "gitlab") =>
+  Option.match(await signInError(provider, at), {
+    onNone: () => "succeeded",
+    onSome: (error) => error.kind,
+  })
+
+/** The token every sign-in here gives. */
+const TOKEN = "fake-token-0001"
+
+/** The error a token sign-in at `provider`'s default host ends with, if any. */
+const signInError = async (
+  provider: Awaited<ReturnType<typeof opened>>,
+  at: "github" | "gitlab",
+  token = TOKEN,
+) => {
+  const result = await Effect.runPromise(
+    Effect.result(
+      Stream.runDrain(
+        provider.signIn(
+          "pat",
+          { token: Redacted.make(token) },
+          { pins: { provider: at }, requirements: [] },
+        ),
+      ),
+    ),
+  )
+  return result._tag === "Failure" ? Option.some(result.failure) : Option.none()
+}
+
+describe("the app's git provider", () => {
+  it("answers a token the host refuses as accessDenied, a TLS failure as tlsError, no answer as network, a bad host as invalidParams", async () => {
+    const answers = [
+      [new GitHubApiError({ status: 401, message: "Bad credentials" }), "accessDenied"],
+      [new GitHubApiError({ status: 403, message: "Forbidden" }), "accessDenied"],
+      [
+        new GitHubApiError({ status: 0, message: "self-signed certificate", kind: "tls" }),
+        "tlsError",
+      ],
+      [new GitHubApiError({ status: 0, message: "unknown CA", kind: "server-cert" }), "tlsError"],
+      [new GitHubApiError({ status: 0, message: "ECONNREFUSED", kind: "network" }), "network"],
+      [new GitHubApiError({ status: 502, message: "Bad Gateway" }), "network"],
+      [new GitHubApiError({ status: 400, message: "invalid GitHub host" }), "invalidParams"],
+      [new GitHubApiError({ status: 404, message: "Not Found" }), "internal"],
+    ] as const
+    const kinds = []
+    for (const [error] of answers)
+      kinds.push(await signInKind(await opened({ github: github(Effect.fail(error)) }), "github"))
+    expect(kinds).toEqual(answers.map(([, kind]) => kind))
+    const gitlabRefused = await opened({
+      gitlab: gitlab(Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" }))),
+    })
+    expect(await signInKind(gitlabRefused, "gitlab")).toBe("accessDenied")
+  })
+
+  // A rate limit read as "refused the token", the
+  // sibling of the pull request block's 403. GitHub gives one as a 403
+  // with its rate-limit headers, both forges as a 429 (forgeHttp.ts).
+  it("answers a rate limit as network, saying to wait, never that the host refused the token", async () => {
+    const onGitHub = Option.getOrThrow(
+      await signInError(
+        await opened({
+          github: github(
+            Effect.fail(
+              new GitHubApiError({
+                status: 403,
+                message: '{"message":"API rate limit exceeded for user ID 1."}',
+                rateLimited: true,
+                retryAfterMillis: 12 * 60_000,
+              }),
+            ),
+          ),
+        }),
+        "github",
+      ),
+    )
+    const onGitLab = Option.getOrThrow(
+      await signInError(
+        await opened({
+          gitlab: gitlab(
+            Effect.fail(
+              new GitLabApiError({ status: 429, message: "Retry later", rateLimited: true }),
+            ),
+          ),
+        }),
+        "gitlab",
+      ),
+    )
+    expect([onGitHub, onGitLab].map(({ kind, message }) => [kind, message])).toEqual([
+      [
+        "network",
+        'GitHub at github.com takes no more requests for now: {"message":"API rate limit exceeded for user ID 1."}. Wait about 12 minutes, then Check again or sign in again.',
+      ],
+      [
+        "network",
+        "GitLab at https://gitlab.com takes no more requests for now: Retry later. Wait, then Check again or sign in again.",
+      ],
+    ])
+  })
+
+  /** The app's trust, whose reads of the store find nothing new. */
+  const APP_TRUST: SystemTrustShape = {
+    reread: Effect.succeedNone,
+    caBundleFile: Effect.succeedNone,
+  }
+
+  /** The error a GitLab sign-in gives when its check fails on a certificate of `kind`. */
+  const failing = async (kind: "tls" | "server-cert", message: string, trust?: SystemTrustShape) =>
+    Option.getOrThrow(
+      await signInError(
+        await opened({
+          gitlab: gitlab(Effect.fail(new GitLabApiError({ status: 0, message, kind }))),
+          ...(trust === undefined ? {} : { trust }),
+        }),
+        "gitlab",
+      ),
+    )
+
+  it("says how to fix each certificate failure in the app: add the authority for an untrusted chain, the host's administrator for its own certificate", async () => {
+    const untrusted = await failing(
+      "tls",
+      "unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+      APP_TRUST,
+    )
+    expect(untrusted.kind).toBe("tlsError")
+    // The host, what is wrong, where to add the authority, and the step after.
+    expect(untrusted.message).toStartWith(
+      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
+    )
+    expect(untrusted.message).toContain(
+      `Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux`,
+    )
+    expect(untrusted.message).toContain("or install it in the system's trust store")
+    expect(untrusted.message).toContain("then Check again or sign in again.")
+    expect(untrusted.message).toEndWith(
+      "Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    )
+    const wrong = await failing(
+      "server-cert",
+      "Hostname/IP does not match certificate's altnames: Host: gitlab.com. is not in the cert's altnames: DNS:proxy.example (ERR_TLS_CERT_ALTNAME_INVALID)",
+      APP_TRUST,
+    )
+    expect(wrong.kind).toBe("tlsError")
+    expect(wrong.message).toStartWith("GitLab at https://gitlab.com: its certificate is invalid:")
+    expect(wrong.message).toContain("Adding a CA certificate won't fix it")
+    expect(wrong.message).toContain("check this computer's date and time")
+    expect(wrong.message).toContain("ask the host's administrator to fix its certificate")
+    expect(wrong.message).toContain("then Check again or sign in again.")
+    expect(wrong.message).toContain("Error: Hostname/IP does not match")
+    expect(wrong.message).not.toContain("Custom CA Certificate")
+  })
+
+  it("says how to fix them in `runbooks mcp`, which gives no SystemTrust: NODE_EXTRA_CA_CERTS, then run it again, and no menu or Check again", async () => {
+    const untrusted = await failing(
+      "tls",
+      "unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    )
+    expect(untrusted.kind).toBe("tlsError")
+    expect(untrusted.message).toStartWith(
+      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
+    )
+    expect(untrusted.message).toContain(
+      "Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file, then run it again.",
+    )
+    expect(untrusted.message).toEndWith(
+      "Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    )
+    const wrong = await failing("server-cert", "certificate has expired (CERT_HAS_EXPIRED)")
+    expect(wrong.message).toStartWith("GitLab at https://gitlab.com: its certificate is invalid:")
+    expect(wrong.message).toContain("check this computer's date and time")
+    expect(wrong.message).toContain("then run it again.")
+    expect(wrong.message).toEndWith("Error: certificate has expired (CERT_HAS_EXPIRED)")
+    for (const message of [untrusted.message, wrong.message]) {
+      expect(message).not.toContain("Custom CA Certificate")
+      expect(message).not.toContain("Check again")
+    }
+  })
+
+  describe("with the system's trust store read again, as the app's main gives it", () => {
+    /** A GitLab whose certificate is trusted once a read of the store finds its authority. */
+    const corporate = (read: () => Option.Option<{ readonly message: string }>) => {
+      const counted = { validations: 0, reads: 0 }
+      let trusted = false
+      const client = {
+        validateToken: () =>
+          Effect.suspend(() => {
+            counted.validations += 1
+            return trusted
+              ? Effect.succeed({ user: { login: "tanuki" } })
+              : Effect.fail(
+                  new GitLabApiError({
+                    status: 0,
+                    message: "unable to get local issuer certificate",
+                    kind: "tls",
+                  }),
+                )
+          }),
+      } as unknown as GitLabClientShape
+      const trust: SystemTrustShape = {
+        reread: Effect.sync(() => {
+          counted.reads += 1
+          const notRead = read()
+          if (Option.isNone(notRead)) trusted = true
+          return notRead
+        }),
+        caBundleFile: Effect.succeedNone,
+      }
+      return { counted, clients: { gitlab: client, trust } }
+    }
+
+    it("signs in once the store holds the host's authority: read again after the certificate failure, then tried once more", async () => {
+      const { counted, clients } = corporate(() => Option.none())
+      expect(await signInKind(await opened(clients), "gitlab")).toBe("succeeded")
+      expect(counted).toEqual({ validations: 2, reads: 1 })
+    })
+
+    it("says to restart Runbooks after installing in the store when the store couldn't be read again, and doesn't try again", async () => {
+      const { counted, clients } = corporate(() =>
+        Option.some({ message: "the read didn't finish in time" }),
+      )
+      const error = Option.getOrThrow(await signInError(await opened(clients), "gitlab"))
+      expect(error.kind).toBe("tlsError")
+      expect(error.message).toStartWith(
+        "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
+      )
+      expect(error.message).toContain(
+        `Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, then Check again or sign in again.`,
+      )
+      expect(error.message).toContain(
+        "If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (the read didn't finish in time).",
+      )
+      expect(error.message).toEndWith("Error: unable to get local issuer certificate")
+      expect(counted).toEqual({ validations: 1, reads: 1 })
+    })
+
+    it("reads the store again for GitHub's device flow too: its start and its polls", async () => {
+      const untrusted = new GitHubApiError({ status: 0, message: "self-signed", kind: "tls" })
+      const started = {
+        deviceCode: "fake-device-code-0002",
+        userCode: "ABCD-1234",
+        verificationUri: "https://github.com/login/device",
+        interval: 0,
+        expiresIn: 900,
+      }
+      for (const [step, client] of [
+        ["start", { startOAuthDeviceFlow: () => Effect.fail(untrusted) }],
+        [
+          "poll",
+          {
+            startOAuthDeviceFlow: () => Effect.succeed(started),
+            pollOAuthToken: () => Effect.fail(untrusted),
+          },
+        ],
+      ] as const) {
+        let reads = 0
+        const trust: SystemTrustShape = {
+          reread: Effect.sync(() => {
+            reads += 1
+            return Option.some({ message: "the read didn't finish in time" })
+          }),
+          caBundleFile: Effect.succeedNone,
+        }
+        const provider = await opened({ github: client as unknown as GitHubClientShape, trust })
+        const result = await Effect.runPromise(
+          Effect.result(
+            Stream.runDrain(
+              provider.signIn("oauth", {}, { pins: { provider: "github" }, requirements: [] }),
+            ),
+          ).pipe(Effect.provide(Layer.succeed(MinPollSeconds, 0))),
+        )
+        if (result._tag === "Success") throw new Error(`the sign-in succeeded at its ${step}`)
+        expect(result.failure.kind).toBe("tlsError")
+        expect(result.failure.message).toContain("restart Runbooks")
+        expect(reads).toBe(1)
+      }
+    })
+
+    it("doesn't read the store again for a certificate that is itself wrong", async () => {
+      let reads = 0
+      const trust: SystemTrustShape = {
+        reread: Effect.sync(() => {
+          reads += 1
+          return Option.none()
+        }),
+        caBundleFile: Effect.succeedNone,
+      }
+      const expired = gitlab(
+        Effect.fail(
+          new GitLabApiError({
+            status: 0,
+            message: "certificate has expired",
+            kind: "server-cert",
+          }),
+        ),
+      )
+      expect(await signInKind(await opened({ gitlab: expired, trust }), "gitlab")).toBe("tlsError")
+      expect(reads).toBe(0)
+    })
+  })
+
+  it("shows no host's answer that echoes the token, redacts other tokens in one, and cuts a long one", async () => {
+    // The clients put the host's answer, as it came, in the error's message.
+    const answering = (status: number, kind?: "tls") => (body: (token: string) => string) => ({
+      github: {
+        validateToken: (token: string) =>
+          Effect.fail(new GitHubApiError({ status, message: body(token), ...(kind && { kind }) })),
+      } as unknown as GitHubClientShape,
+      gitlab: {
+        validateToken: (token: string) =>
+          Effect.fail(new GitLabApiError({ status, message: body(token) })),
+      } as unknown as GitLabClientShape,
+    })
+    const echo = (token: string) => `{"message":"no such token: ${token}"}`
+    const messages: Array<string> = []
+    for (const answer of [answering(400), answering(404), answering(502), answering(0, "tls")])
+      for (const at of ["github", "gitlab"] as const) {
+        const error = await signInError(await opened(answer(echo)), at)
+        messages.push(Option.getOrThrow(error).message)
+      }
+    expect(messages).toHaveLength(8)
+    for (const message of messages) {
+      expect(message).not.toContain(TOKEN)
+      expect(message).toContain("held a secret the app sent it, so the app does not show it")
+    }
+    const other = "glpat-abcdefghijklmnopqrstu"
+    const [redacted, long, plain] = await Promise.all(
+      [
+        () => `the token ${other} is someone else's`,
+        () => `<html>\n${"x".repeat(5000)}</html>`,
+        () => "404 Project Not Found",
+      ].map(async (body) =>
+        Option.getOrThrow(await signInError(await opened(answering(404)(body)), "gitlab")),
+      ),
+    )
+    expect(redacted?.message).toBe(
+      "GitLab at https://gitlab.com: the token [REDACTED] is someone else's",
+    )
+    expect(long?.message.length).toBeLessThan(300)
+    expect(long?.message).not.toContain("\n")
+    expect(plain?.message).toBe("GitLab at https://gitlab.com: 404 Project Not Found")
+    // The cut never leaves half of a character past U+FFFF.
+    const astral = Option.getOrThrow(
+      await signInError(
+        await opened(answering(404)(() => `${"x".repeat(199)}\u{1f600} and more`)),
+        "gitlab",
+      ),
+    )
+    expect(astral.message).toBe(`GitLab at https://gitlab.com: ${"x".repeat(199)}\u{2026}`)
+  })
+
+  it("shows a host's answer without the control characters a terminal acts on", async () => {
+    // OSC 52, which sets a terminal's clipboard, a color, a backspace, DEL and C1's 8-bit CSI.
+    const body =
+      "refused\r\n\tby\u001b]52;c;ZmFrZS1jbGlwLTAwMDE=\u0007 \u001b[31mred\u001b[0m\b\u007f\u009b2J done"
+    const error = Option.getOrThrow(
+      await signInError(
+        await opened({
+          gitlab: {
+            validateToken: () => Effect.fail(new GitLabApiError({ status: 404, message: body })),
+          } as unknown as GitLabClientShape,
+        }),
+        "gitlab",
+      ),
+    )
+    const codes = Array.from({ length: error.message.length }, (_, at) =>
+      error.message.charCodeAt(at),
+    )
+    expect(codes.filter((code) => code < 0x20 || (code >= 0x7f && code <= 0x9f))).toEqual([])
+    expect(error.message).toBe(
+      "GitLab at https://gitlab.com: refused by]52;c;ZmFrZS1jbGlwLTAwMDE= [31mred[0m2J done",
+    )
+    // A token split by a control, a space, a line break, a zero-width space, a
+    // default-ignorable character a font draws as nothing (the combining
+    // grapheme joiner, the Hangul filler, a variation selector), the emoji
+    // colour selector U+FE0F, which the shared rule passes, or the blank
+    // Braille pattern is still the token.
+    for (const separator of [
+      "\u0007",
+      " ",
+      "\n",
+      "\u200b",
+      "\u034f",
+      "\u3164",
+      "\ufe00",
+      "\ufe0f",
+      "\u2800",
+    ]) {
+      const split = Option.getOrThrow(
+        await signInError(
+          await opened({
+            gitlab: {
+              validateToken: (token: string) =>
+                Effect.fail(
+                  new GitLabApiError({
+                    status: 404,
+                    message: `no such token: ${token.slice(0, 4)}${separator}${token.slice(4)}`,
+                  }),
+                ),
+            } as unknown as GitLabClientShape,
+          }),
+          "gitlab",
+        ),
+      )
+      expect([separator, split.message]).toEqual([
+        separator,
+        "GitLab at https://gitlab.com: (what it said held a secret the app sent it, so the app does not show it)",
+      ])
+    }
+    // A format character goes from what is shown: a bidi override would reorder the line.
+    const reordered = Option.getOrThrow(
+      await signInError(
+        await opened({
+          gitlab: {
+            validateToken: () =>
+              Effect.fail(
+                new GitLabApiError({ status: 404, message: "not \u202efound\u200b here" }),
+              ),
+          } as unknown as GitLabClientShape,
+        }),
+        "gitlab",
+      ),
+    )
+    expect(reordered.message).toBe("GitLab at https://gitlab.com: not found here")
+    // And a token that holds one, as fetch quotes a header value it refuses.
+    const pasted = "fake-pasted\u0007token-0002"
+    const refused = Option.getOrThrow(
+      await signInError(
+        await opened({
+          github: {
+            validateToken: (token: string) =>
+              Effect.fail(
+                new GitHubApiError({
+                  status: 0,
+                  message: `Header 'authorization' has invalid value: 'Bearer ${token}'`,
+                  kind: "network",
+                }),
+              ),
+          } as unknown as GitHubClientShape,
+        }),
+        "github",
+        pasted,
+      ),
+    )
+    expect(refused.message).not.toContain("fake-pasted")
+    expect(refused.message).toContain("held a secret the app sent it, so the app does not show it")
+  })
+
+  it("shows no device flow answer that echoes the device code it was polled with", async () => {
+    const deviceCode = "fake-device-code-0001"
+    const client = {
+      startOAuthDeviceFlow: () =>
+        Effect.succeed({
+          deviceCode,
+          userCode: "ABCD-1234",
+          verificationUri: "https://github.com/login/device",
+          interval: 0,
+          expiresIn: 900,
+        }),
+      pollOAuthToken: (_clientId: string, code: string) =>
+        Effect.fail(new GitHubApiError({ status: 400, message: `no such device code: ${code}` })),
+    } as unknown as GitHubClientShape
+    const provider = await opened({ github: client })
+    const result = await Effect.runPromise(
+      Effect.result(
+        Stream.runDrain(
+          provider.signIn("oauth", {}, { pins: { provider: "github" }, requirements: [] }),
+        ),
+      ).pipe(Effect.provide(Layer.succeed(MinPollSeconds, 0))),
+    )
+    if (result._tag === "Success") throw new Error("the sign-in succeeded")
+    expect(result.failure.kind).toBe("invalidParams")
+    expect(result.failure.message).not.toContain(deviceCode)
+    expect(result.failure.message).toContain(
+      "held a secret the app sent it, so the app does not show it",
+    )
+  })
+
+  it("quotes a device flow start's refusal, a call that sends the host no secret", async () => {
+    const client = {
+      startOAuthDeviceFlow: () =>
+        Effect.fail(new GitHubApiError({ status: 404, message: "Not Found" })),
+    } as unknown as GitHubClientShape
+    const provider = await opened({ github: client })
+    const result = await Effect.runPromise(
+      Effect.result(
+        Stream.runDrain(
+          provider.signIn("oauth", {}, { pins: { provider: "github" }, requirements: [] }),
+        ),
+      ),
+    )
+    if (result._tag === "Success") throw new Error("the sign-in succeeded")
+    expect(result.failure.message).toBe("GitHub at github.com: Not Found")
+  })
+
+  it("takes the expiry a host gives as the login's, and refuses one that has passed", async () => {
+    const later = await opened({
+      github: github(
+        Effect.succeed({ user: { login: "octocat" }, expiresAt: "2999-01-01T00:00:00.000Z" }),
+      ),
+    })
+    expect(await signInKind(later, "github")).toBe("succeeded")
+    const env = await Effect.runPromise(later.env)
+    expect(Option.map(env.expiresAt, (at) => at.epochMilliseconds)).toEqual(
+      Option.some(Date.parse("2999-01-01T00:00:00.000Z")),
+    )
+    const past = await opened({
+      github: github(
+        Effect.succeed({ user: { login: "octocat" }, expiresAt: "2001-01-01T00:00:00.000Z" }),
+      ),
+    })
+    expect(await signInKind(past, "github")).toBe("expired")
+  })
+
+  it("reads no RUNBOOKS_GITHUB_TOKEN, which only runbooks test takes as a login", async () => {
+    const provider = await opened({}, { RUNBOOKS_GITHUB_TOKEN: "fake-ci-token-0001" })
+    const found = await Effect.runPromise(
+      provider.detect([{ kind: "env", prefix: Option.none() }], { pins: {}, requirements: [] }),
+    )
+    expect(found).toEqual(Option.none())
+  })
+
+  it("sends glab's gitlab.com token to http://gitlab.com never: glab isn't asked, and nothing is checked", async () => {
+    const spawner = makeRecordingSpawner((command, args) =>
+      command === "glab" && args.slice(0, 3).join(" ") === "config get token"
+        ? { lines: [{ line: "fake-glab-token-0001", source: "stdout" }], exitCode: 0 }
+        : { lines: [], exitCode: 1 },
+    )
+    const checked: Array<string | undefined> = []
+    const client = {
+      validateToken: (_token: string, host?: string) => {
+        checked.push(host)
+        return Effect.succeed({ user: { login: "tanuki" } })
+      },
+    } as unknown as GitLabClientShape
+    const provider = await opened({ gitlab: client }, { HOME: "/home/person" }, spawner)
+    const found = await Effect.runPromise(
+      provider.detect([{ kind: "named", name: "cli" }], {
+        pins: { provider: "gitlab", host: "http://gitlab.com" },
+        requirements: [],
+      }),
+    )
+    expect(found).toEqual(Option.none())
+    expect(spawner.calls).toEqual([])
+    expect(checked).toEqual([])
+  })
+
+  it("runs gh with the provider's environment, without its token variables, and never the app's own", async () => {
+    const spawner = makeRecordingSpawner((command, args) =>
+      command === "gh" && args.join(" ") === "auth token --hostname github.com"
+        ? { lines: [{ line: "fake-cli-token-0001", source: "stdout" }], exitCode: 0 }
+        : { lines: [], exitCode: 1 },
+    )
+    const provider = await opened(
+      {},
+      { PATH: "/usr/bin", HOME: "/home/person", GITHUB_TOKEN: "fake-env-token-0001" },
+      spawner,
+    )
+    const found = await Effect.runPromise(
+      provider.detect([{ kind: "named", name: "cli" }], {
+        pins: { provider: "github", host: "github.com" },
+        requirements: [],
+      }),
+    )
+    expect(Option.map(found, (each) => each.source)).toEqual(Option.some("cli"))
+    const [call] = spawner.calls
+    expect(call?.env?.PATH).toBe("/usr/bin")
+    expect(call?.env?.HOME).toBe("/home/person")
+    expect(call?.env?.GITHUB_TOKEN).toBeUndefined()
+    expect(JSON.stringify(spawner.calls)).not.toContain("fake-app-token")
+    expect(JSON.stringify(spawner.calls)).not.toContain("/app/bin")
+  })
+})
+
+describe("the app's git provider, with glab logged into gitlab.com and a self-hosted instance", () => {
+  /** The instance, as `instanceUrl="https://gitlab.corp.example"` pins it (block.test.ts). */
+  const CORP = "https://gitlab.corp.example"
+  /** The token GitLab takes, at CORP only. */
+  const CORP_TOKEN = "fake-corp-glab-token-0001"
+  /** glab's gitlab.com token, which GitLab no longer takes. */
+  const STALE = "fake-stale-glab-token-0001"
+  /** glab's config.yml, which lists the hosts it is logged into. */
+  const GLAB_CONFIG = {
+    "/home/person/.config/glab-cli/config.yml":
+      "hosts:\n    gitlab.com:\n        api_protocol: https\n    gitlab.corp.example:\n        api_protocol: https\n",
+  }
+
+  /** glab, answering `config get token --host H` with `tokens[H]`, and with nothing for another host. */
+  const glab = (tokens: Readonly<Record<string, string>>) =>
+    makeRecordingSpawner((command, args) => {
+      const host = args[4]
+      const token =
+        command === "glab" &&
+        args.slice(0, 4).join(" ") === "config get token --host" &&
+        host !== undefined
+          ? tokens[host]
+          : undefined
+      return {
+        lines: token === undefined ? [] : [{ line: token, source: "stdout" as const }],
+        exitCode: 0,
+      }
+    })
+
+  /** The app's provider over `tokens`' glab, and the hosts GitLab was asked to check a token at. */
+  const withGlab = async (tokens: Readonly<Record<string, string>>) => {
+    const spawner = glab(tokens)
+    const checked: Array<string | undefined> = []
+    const client = {
+      validateToken: (token: string, host?: string) => {
+        checked.push(host)
+        return token === CORP_TOKEN && host === CORP
+          ? Effect.succeed({ user: { login: "tanuki" } })
+          : Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" }))
+      },
+    } as unknown as GitLabClientShape
+    const provider = await opened(
+      { gitlab: client },
+      { HOME: "/home/person" },
+      spawner,
+      GLAB_CONFIG,
+    )
+    /** Each command run, as typed. */
+    const asked = () => spawner.calls.map((call) => [call.command, ...call.args].join(" "))
+    return { provider, checked, asked }
+  }
+
+  const detectAt = (
+    provider: Awaited<ReturnType<typeof opened>>,
+    pins: { readonly [level: string]: string },
+  ) =>
+    Effect.runPromise(
+      Effect.result(provider.detect([{ kind: "named", name: "cli" }], { pins, requirements: [] })),
+    )
+
+  it("asks glab only for the instance a block pins: gitlab.com's token is never read or sent", async () => {
+    const { provider, checked, asked } = await withGlab({
+      "gitlab.com": STALE,
+      "gitlab.corp.example": CORP_TOKEN,
+    })
+    const result = await detectAt(provider, { provider: "gitlab", host: CORP })
+    if (result._tag === "Failure") throw new Error(`detection failed: ${result.failure.message}`)
+    expect(
+      Option.map(result.success, ({ identity, source }) => [
+        source,
+        identity.targets.host?.id,
+        identity.principal,
+      ]),
+    ).toEqual(Option.some(["cli", CORP, "tanuki"]))
+    expect(asked()).toEqual(["glab config get token --host gitlab.corp.example"])
+    expect(checked).toEqual([CORP])
+  })
+
+  it("goes past gitlab.com's token GitLab refuses to the next host glab is logged into, for a block that pins no host", async () => {
+    const { provider, checked, asked } = await withGlab({
+      "gitlab.com": STALE,
+      "gitlab.corp.example": CORP_TOKEN,
+    })
+    const result = await detectAt(provider, { provider: "gitlab" })
+    if (result._tag === "Failure") throw new Error(`detection failed: ${result.failure.message}`)
+    expect(
+      Option.map(result.success, ({ identity, source }) => [
+        source,
+        identity.targets.host?.id,
+        identity.principal,
+      ]),
+    ).toEqual(Option.some(["cli", CORP, "tanuki"]))
+    expect(asked()).toEqual([
+      "glab config get token --host gitlab.com",
+      "glab config get token --host gitlab.corp.example",
+    ])
+    expect(checked).toEqual(["https://gitlab.com", CORP])
+  })
+
+  it("names a pinned instance URL longer than MAX_TARGET_CHARS cut, in its refusal and in checked", async () => {
+    // A name of 251, within DNS's 253: its URL is 259.
+    const long = `https://${`${"x".repeat(60)}.`.repeat(4)}example`
+    const result = await detectAt((await withGlab({ [long.slice(8)]: STALE })).provider, {
+      provider: "gitlab",
+      host: long,
+    })
+    if (result._tag === "Success") throw new Error("detection found a login")
+    const cut = `${long.slice(0, MAX_TARGET_CHARS - 1)}…`
+    expect(result.failure.checked).toEqual({ refused: [cut], unchecked: [] })
+    expect(result.failure.message).toBe(`GitLab at ${cut} refused the token.`)
+  })
+
+  it("names each host whose token was refused, in the order tried, and never a token", async () => {
+    const REVOKED = "fake-revoked-glab-token-0001"
+    const refusal = async (
+      tokens: Readonly<Record<string, string>>,
+      pins: { readonly [level: string]: string },
+    ) => {
+      const result = await detectAt((await withGlab(tokens)).provider, pins)
+      if (result._tag === "Success") throw new Error("detection found a login")
+      return result.failure
+    }
+    const pinned = await refusal(
+      { "gitlab.com": CORP_TOKEN, "gitlab.corp.example": REVOKED },
+      { provider: "gitlab", host: CORP },
+    )
+    const unpinned = await refusal(
+      { "gitlab.com": STALE, "gitlab.corp.example": REVOKED },
+      { provider: "gitlab" },
+    )
+    expect([pinned.kind, unpinned.kind]).toEqual(["accessDenied", "accessDenied"])
+    expect([pinned.checked, unpinned.checked]).toEqual([
+      { refused: [CORP], unchecked: [] },
+      { refused: ["https://gitlab.com", CORP], unchecked: [] },
+    ])
+    expect(pinned.message).toContain("GitLab at https://gitlab.corp.example ")
+    expect(pinned.message).not.toContain("gitlab.com")
+    expect(unpinned.message).toContain("GitLab at https://gitlab.com ")
+    expect(unpinned.message).toContain(CORP)
+    for (const shown of [Bun.inspect(pinned), Bun.inspect(unpinned)])
+      for (const token of [CORP_TOKEN, STALE, REVOKED]) expect(shown).not.toContain(token)
+  })
+})

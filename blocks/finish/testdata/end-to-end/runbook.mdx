@@ -1,0 +1,43 @@
+# Finish, end to end
+
+`runbooks test` runs this runbook with its runbook_test.yml (`blocks/finish/cli.test.ts`), and the window runs it block by block (`e2e/finish.spec.ts`). Each block checks something Finish promises, so a Finish that breaks one fails the test.
+
+`setup` gives a variable for the final checks below to read.
+
+<Command id="setup" command={`echo "FROM_SETUP=ready" >> "$RUNBOOK_ENV"`} />
+
+`done` has no final check: Finish runs nothing, and the runbook is finished.
+
+<Finish id="done" title="Finish without a final check">
+
+Next: tell your team.
+
+</Finish>
+
+`checked` runs a final check. It gets `FROM_SETUP` through `envFrom`, logs with the helpers, and gives an output.
+
+<Finish
+  id="checked"
+  title="Finish once the setup ran"
+  envFrom={["setup"]}
+  outputs={["state"]}
+  command={`test "$FROM_SETUP" = ready || exit 9
+log_info "the setup ran"
+echo "state=$FROM_SETUP" >> "$RUNBOOK_OUTPUT"`}
+>
+
+Next: open a pull request.
+
+</Finish>
+
+`warned` runs a final check script that ends in a warning, exit code 2, which doesn't finish the runbook, so its next steps stay hidden.
+
+<Finish id="warned" title="Finish with a warning" path="checks/final.sh" warnMessage="Finished, with something to look at">
+
+Next: look at what it warned about.
+
+</Finish>
+
+`failed` exits 1, so its final check fails.
+
+<Finish id="failed" title="Finish with a failing check" command="exit 1" />

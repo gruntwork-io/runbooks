@@ -11,13 +11,13 @@
 #
 #   export RUNBOOKS_TEST_GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json
 #   export RUNBOOKS_TEST_CLOUDSDK_CORE_PROJECT=my-project
-#   just build && resources/bin/runbooks-test test testdata/feature-demos/google-auth -v
+#   bun packages/cli/src/main.ts test testdata/feature-demos/google-auth -v
 #
 # Or point it at your existing Application Default Credentials:
 #
 #   gcloud auth application-default login
 #   export GOOGLE_CLOUD_PROJECT=my-project
-#   just build && resources/bin/runbooks-test test testdata/feature-demos/google-auth -v
+#   bun packages/cli/src/main.ts test testdata/feature-demos/google-auth -v
 
 version: 1
 
@@ -30,8 +30,8 @@ tests:
   # Test 1: Skip when no credentials - validates the graceful skip path.
   # This is the only test that runs in CI.
   - name: skip-without-credentials
-    description: With no Google Cloud credentials in the env, google-auth skips
-      and the googleAuthId-dependent steps skip too.
+    description: With no Google Cloud credentials in the env, google-auth finds
+      none, and the googleAuthId-dependent steps are blocked.
 
     env:
       # Credential sources (standard names)
@@ -63,10 +63,10 @@ tests:
         expect: skip
 
       - block: verify-identity
-        expect: skip
+        expect: blocked
 
       - block: check-google-auth
-        expect: skip
+        expect: blocked
 
   # Test 2: Basic auth with env_prefix - validates the env_prefix feature.
   # Requires real Google Cloud credentials; not run in CI.

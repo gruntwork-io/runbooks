@@ -1,0 +1,24 @@
+# A clone the run's token isn't for
+
+`cli.test.ts` runs this runbook with a credential helper in the home's git config that answers every host with the `GITHUB_TOKEN` in its environment, as `gh auth git-credential` does for github.com, and with `$FORGE` naming a host on 127.0.0.1 that answers every request 401. Without `$FORGE`, git goes to 127.0.0.1:9, where nothing listens.
+
+`github` stands in for a block that signs in to a GitHub Enterprise host: it gives a fake `GITHUB_TOKEN` for `ghe.example.com`. It also has git read `https://forge.example/`, the clone's host, as `$FORGE`.
+
+<Command
+  id="github"
+  title="Sign in to a GitHub Enterprise host"
+  command={`echo "GITHUB_TOKEN=fake-token-for-ghe-only-71f3" >> "$RUNBOOK_ENV"
+echo "GITHUB_HOST=ghe.example.com" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_COUNT=1" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_KEY_0=url.https://\${FORGE:-127.0.0.1:9}/.insteadOf" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_VALUE_0=https://forge.example/" >> "$RUNBOOK_ENV"`}
+/>
+
+`clone` clones from a host the token isn't for, so it sends no token, and the host's 401 fails it.
+
+<GitClone
+  id="clone"
+  title="Clone from another host"
+  prefilledUrl="https://forge.example/acme/infra.git"
+  envFrom={["github"]}
+/>

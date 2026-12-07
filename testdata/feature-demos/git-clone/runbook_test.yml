@@ -20,7 +20,7 @@ tests:
         path: "../runbooks-docs"
 
   - name: skip-without-credentials
-    description: Auth block skips when no credentials; dependent clone blocks also skip
+    description: Auth block finds no credentials; the dependent clone block is blocked
     env:
       GITHUB_TOKEN: ""
       GH_TOKEN: ""
@@ -29,16 +29,56 @@ tests:
       - block: gh-auth
         expect: skip
       - block: clone-github
-        expect: skip  # Skipped because githubAuthId dependency was skipped
+        expect: blocked  # gitAuthId names gh-auth, which found no token
 
   - name: generic-clone-public-repo
-    description: Clone a public repo without any GitHub authentication
+    description: Clone a repo by a URL the test enters, without any GitHub authentication
+    # The clones read testdata/test-fixtures/git-remotes/infra.bundle, not the network: see its README.
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/../../test-fixtures/git-remotes/infra.bundle.insteadOf
+      GIT_CONFIG_VALUE_0: https://git.example.invalid/acme/infra.git
+    inputs:
+      clone-generic.gitUrl: https://git.example.invalid/acme/infra.git
     steps:
       - block: clone-generic
-        expect: skip  # No prefilledUrl set, so block is skipped in test mode
+        expect: success
+        assertions:
+          - type: output_matches
+            block: clone-generic
+            output: clone_path
+            pattern: "/infra$"
+          - type: output_equals
+            block: clone-generic
+            output: repo_owner
+            value: acme
+          - type: output_equals
+            block: clone-generic
+            output: repo_name
+            value: infra
+          - type: file_exists
+            path: "../infra/README.md"
 
   - name: clone-with-show-file-tree-false
-    description: Clone helper repo with showFileTree disabled
+    description: Clone helper repo with showFileTree disabled, into the folder the test enters
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/../../test-fixtures/git-remotes/infra.bundle.insteadOf
+      GIT_CONFIG_VALUE_0: https://git.example.invalid/acme/infra.git
+    inputs:
+      clone-helper.gitUrl: https://git.example.invalid/acme/infra.git
+      clone-helper.localPath: helper
     steps:
       - block: clone-helper
-        expect: skip  # No prefilledUrl set, so block is skipped in test mode
+        expect: success
+        assertions:
+          - type: output_matches
+            block: clone-helper
+            output: clone_path
+            pattern: "/helper$"
+          - type: output_equals
+            block: clone-helper
+            output: repo_name
+            value: infra
+          - type: file_exists
+            path: "../helper/README.md"

@@ -1,0 +1,614 @@
+/**
+ * Trusting a runbook until it changes: a person's choice, kept by the
+ * runbook's path and the hashes of what it held, that trusts each session
+ * that opens on it as it was, and names what changed when it is not.
+ */
+import { describe, expect, it } from "bun:test"
+import { Effect, Layer, Logger, Schema } from "effect"
+import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
+import { ContentHash } from "../document/contentHash.ts"
+import type { DocumentHash } from "../document/document.ts"
+import { FileSystem } from "../services/FileSystem.ts"
+import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
+import {
+  type MemorySessionDatabase,
+  memorySessionDatabase,
+} from "../test-utils/TestSessionDatabase.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { Engine } from "./engine.ts"
+import {
+  Caller,
+  LIMITS,
+  type Origin,
+  type SessionId,
+  type TrustChange,
+  type TrustChanges,
+} from "./protocol.ts"
+import { trustChangesOf } from "./rememberedTrust.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const blockId = Schema.decodeSync(BlockId)
+const toPath = Schema.decodeSync(RunbookPath)
+const contentHash = Schema.decodeSync(ContentHash)
+const hashOf = (digit: string) => contentHash(`sha256:${digit.repeat(64)}`)
+
+/** A runbook of one toy `<Run>` for each script it names. */
+const runbookOf = (...scripts: ReadonlyArray<string>) =>
+  scripts.map((script) => `<Run id="${script.replace(".sh", "")}" path="${script}" />`).join("\n\n")
+
+const FILES = {
+  [RUNBOOK]: runbookOf("deploy.sh", "check.sh"),
+  "/rb/deploy.sh": "echo deploy\n",
+  "/rb/check.sh": "echo check\n",
+}
+
+/** A machine's files and sessions database, which outlive each start of the app. */
+interface Machine {
+  readonly files: Record<string, string>
+  readonly database: MemorySessionDatabase
+}
+
+const machine = (): Machine => ({ files: { ...FILES }, database: memorySessionDatabase() })
+
+/**
+ * One start of the app on `on`, for `origin`: an engine for `program`, closed
+ * with its sessions when it ends. Gives what `program` gave, and each
+ * warning logged.
+ */
+const start = async <A, E>(
+  on: Machine,
+  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  origin: Origin = "person",
+) => {
+  const warnings: string[] = []
+  const logger = Logger.make(({ logLevel, message }) => {
+    if (logLevel === "Warn")
+      warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
+  })
+  const result = await Effect.runPromise(
+    program.pipe(
+      Effect.provide(
+        Engine.layer({
+          registry: TOY_REGISTRY,
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment: {},
+        }),
+      ),
+      Effect.provide(testCredentialProviders({}, [])),
+      Effect.provide(testSettingsStore({ agentAccess: true })),
+      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(testSessionStore({ database: on.database })),
+      Effect.provide(Layer.succeed(FileSystem, testFileSystem(on.files, ["/rb"]))),
+      Effect.provideService(Caller, { origin }),
+      Effect.provide(Logger.layer([logger])),
+    ),
+  )
+  return { result, warnings }
+}
+
+/** Opens the runbook, and gives its session's view. */
+const open = Effect.gen(function* () {
+  const result = yield* (yield* Engine).openSession({ path: RUNBOOK })
+  if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join("\n"))
+  return result.session
+})
+
+/** Trusts the session for the hash it holds now, until its runbook changes with `remember`. */
+const trust = (session: SessionId, remember?: boolean) =>
+  Effect.gen(function* () {
+    const engine = yield* Engine
+    const { hash } = (yield* engine.getSession({ session })).trust
+    return yield* engine.trustSession({
+      session,
+      hash,
+      ...(remember === undefined ? {} : { remember }),
+    })
+  })
+
+const trustOf = (session: SessionId) =>
+  Effect.map(
+    Effect.flatMap(Engine, (engine) => engine.getSession({ session })),
+    (view) => view.trust,
+  )
+
+/** Starts the session over as a new one, as File > Reset Session does, and gives the new one's view. */
+const reset = (session: SessionId) =>
+  Effect.gen(function* () {
+    const result = yield* (yield* Engine).resetSession({ session })
+    if (result._tag !== "Opened") throw new Error("The reset session did not open.")
+    return result.session
+  })
+
+/** What changed, as a session names it: each file by its path, and `more` past the bound. */
+const named = (
+  files: ReadonlyArray<readonly [string, TrustChange["change"]]>,
+  more = 0,
+): TrustChanges => {
+  const [first, ...rest] = files.map(([path, change]) => ({ path, change }))
+  if (first === undefined) throw new Error("Name at least one file.")
+  return { _tag: "Named", files: [first, ...rest], more }
+}
+
+describe("trusting a runbook until it changes", () => {
+  it("opens each new session of the runbook as it is trusted, saying the trust is remembered; a trust not remembered is the session's alone", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const first = yield* open
+        yield* trust(first.session)
+        const once = yield* trustOf(first.session)
+        const asked = yield* reset(first.session)
+        const trusted = yield* trust(asked.session, true)
+        const remembered = yield* trustOf(asked.session)
+        const next = yield* reset(asked.session)
+        return { once, asked: asked.trust, trusted, remembered, next: next.trust }
+      }),
+    )
+    const hash = result.once.hash
+    expect(result).toEqual({
+      once: { trusted: true, hash },
+      asked: { trusted: false, hash },
+      trusted: { _tag: "Trusted" },
+      remembered: { trusted: true, hash, remembered: true },
+      next: { trusted: true, hash, remembered: true },
+    })
+    expect(on.database.rememberedTrust().map(({ runbook }) => runbook)).toEqual([RUNBOOK])
+  })
+
+  it("asks again once a script changed, naming it; then names the runbook, each file added and each removed", async () => {
+    const on = machine()
+    await start(
+      on,
+      Effect.flatMap(open, (view) => trust(view.session, true)),
+    )
+    on.files["/rb/deploy.sh"] = "echo deploy v2\n"
+    const script = await start(on, open)
+    on.files[RUNBOOK] = runbookOf("check.sh", "new.sh")
+    on.files["/rb/new.sh"] = "echo new\n"
+    const files = await start(on, open)
+    expect(script.result.trust).toEqual({
+      trusted: false,
+      hash: script.result.trust.hash,
+      changed: named([["deploy.sh", "changed"]]),
+    })
+    expect(files.result.trust).toEqual({
+      trusted: false,
+      hash: files.result.trust.hash,
+      changed: named([
+        ["runbook.mdx", "changed"],
+        ["deploy.sh", "removed"],
+        ["new.sh", "added"],
+      ]),
+    })
+  })
+
+  it("says nothing changed once the person trusts it again, and remembers it as it is now only when asked", async () => {
+    const on = machine()
+    await start(
+      on,
+      Effect.flatMap(open, (view) => trust(view.session, true)),
+    )
+    on.files["/rb/deploy.sh"] = "echo deploy v2\n"
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const { session } = yield* open
+        yield* trust(session)
+        const once = yield* trustOf(session)
+        const asked = yield* reset(session)
+        yield* trust(asked.session, true)
+        return { once, asked: asked.trust, remembered: yield* trustOf(asked.session) }
+      }),
+    )
+    const hash = result.once.hash
+    expect(result).toEqual({
+      once: { trusted: true, hash },
+      asked: { trusted: false, hash, changed: named([["deploy.sh", "changed"]]) },
+      remembered: { trusted: true, hash, remembered: true },
+    })
+  })
+
+  it("opens a session an agent opens on the runbook as the person trusted it trusted too, saying the trust is remembered", async () => {
+    const on = machine()
+    await start(
+      on,
+      Effect.gen(function* () {
+        const { session } = yield* open
+        yield* trust(session, true)
+        const [row] = on.database.rememberedTrust()
+        // Only what is remembered trusts the next session: no saved session's trust does.
+        yield* (yield* Engine).forgetTrust({ session })
+        if (row !== undefined) on.database.putRememberedTrust(row)
+      }),
+    )
+    expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None"])
+    const { result } = await start(on, open, "agent")
+    expect(result.trust).toEqual({ trusted: true, hash: result.trust.hash, remembered: true })
+  })
+
+  it("refuses an agent's trust, with or without remember, and its forget: an agent can't trust, so it remembers nothing", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session, trust: state } = yield* open
+        const refusals = yield* Effect.all([
+          Effect.flip(engine.trustSession({ session, hash: state.hash, remember: true })),
+          Effect.flip(engine.trustSession({ session, hash: state.hash })),
+          Effect.flip(engine.forgetTrust({ session })),
+        ])
+        return { refusals, trust: yield* trustOf(session) }
+      }),
+      "agent",
+    )
+    expect(
+      result.refusals.map((error) => [error._tag, "command" in error && error.command]),
+    ).toEqual([
+      ["Forbidden", "TrustSession"],
+      ["Forbidden", "TrustSession"],
+      ["Forbidden", "ForgetTrust"],
+    ])
+    expect(result.trust.trusted).toBe(false)
+    expect(on.database.rememberedTrust()).toEqual([])
+  })
+
+  it("forgets the runbook's trust: its open session stays trusted, no longer remembered, and each session after asks", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const { session } = yield* open
+        yield* trust(session, true)
+        yield* (yield* Engine).forgetTrust({ session })
+        const stillOpen = yield* trustOf(session)
+        const next = yield* reset(session)
+        return { open: stillOpen, next: next.trust }
+      }),
+    )
+    const hash = result.open.hash
+    expect(result).toEqual({
+      open: { trusted: true, hash },
+      next: { trusted: false, hash },
+    })
+    expect(on.database.rememberedTrust()).toEqual([])
+    const again = await start(on, open)
+    expect(again.result.trust).toEqual({ trusted: false, hash })
+    expect(on.database.sessions().map(({ trusted }) => trusted._tag)).toEqual(["None", "None"])
+  })
+
+  it("keeps a session trusted when the database refuses to remember, its trust not remembered, and says why", async () => {
+    const on = machine()
+    on.database.failing.add("putRememberedTrust")
+    const { result, warnings } = await start(
+      on,
+      Effect.gen(function* () {
+        const { session } = yield* open
+        return { trusted: yield* trust(session, true), trust: yield* trustOf(session) }
+      }),
+    )
+    expect(result).toEqual({
+      trusted: { _tag: "Trusted" },
+      trust: { trusted: true, hash: result.trust.hash },
+    })
+    expect(warnings).toEqual(["The session store could not putRememberedTrust: disk error"])
+  })
+
+  it("forgets nothing when the database refuses, and says why", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const { session } = yield* open
+        yield* trust(session, true)
+        on.database.failing.add("forgetTrust")
+        const refused = yield* Effect.flip((yield* Engine).forgetTrust({ session }))
+        return { refused, trust: yield* trustOf(session) }
+      }),
+    )
+    expect(result.refused).toMatchObject({
+      _tag: "TrustNotForgotten",
+      message: "The session store could not forgetTrust: disk error",
+    })
+    expect(result.trust).toEqual({ trusted: true, hash: result.trust.hash, remembered: true })
+    expect(on.database.rememberedTrust()).toHaveLength(1)
+  })
+
+  it("trusts nothing for a remembered hash that differs from the runbook's only at its end, says it changed, and once trusted does not call it remembered", async () => {
+    const on = machine()
+    const row = await start(
+      on,
+      Effect.gen(function* () {
+        const { session } = yield* open
+        yield* trust(session, true)
+        const [remembered] = on.database.rememberedTrust()
+        // Only what is remembered may trust the next session: no saved session's trust does.
+        yield* (yield* Engine).forgetTrust({ session })
+        return remembered
+      }),
+    ).then(({ result }) => result)
+    if (row === undefined) throw new Error("Nothing was remembered.")
+    const hashes = JSON.parse(row.hashes) as { readonly combined: string }
+    const end = hashes.combined.endsWith("0") ? "1" : "0"
+    const combined = `${hashes.combined.slice(0, -1)}${end}`
+    on.database.putRememberedTrust({ ...row, hashes: JSON.stringify({ ...hashes, combined }) })
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const { session, trust: opened } = yield* open
+        // Trusted for this session only, it is not the trust remembered.
+        yield* trust(session)
+        return { opened, trusted: yield* trustOf(session) }
+      }),
+    )
+    const { hash } = result.opened
+    expect(result).toEqual({
+      opened: { trusted: false, hash, changed: { _tag: "Unnamed" } },
+      trusted: { trusted: true, hash },
+    })
+  })
+
+  it("keeps no trust until it changes for a remote runbook, whose next open is another clone: each session on it says it is remote", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const launched = yield* engine.launchRunbook({ path: RUNBOOK, remote: true })
+        if (launched._tag !== "Opened") throw new Error("The remote runbook did not open.")
+        const { session } = launched.session
+        const trusted = yield* trust(session, true)
+        const trustAfter = yield* trustOf(session)
+        const next = yield* reset(session)
+        return { trusted, trustAfter, listed: yield* engine.listSessions, next: next.session }
+      }),
+    )
+    const { hash } = result.trustAfter
+    expect(result.trusted).toEqual({ _tag: "Trusted" })
+    expect(result.trustAfter).toEqual({ trusted: true, hash })
+    expect(on.database.rememberedTrust()).toEqual([])
+    // The reset session is on the same clone, and remote too.
+    expect(result.listed.map(({ session, remote }) => [session, remote])).toEqual([
+      [result.next, true],
+    ])
+    // A launch that is not remote opens a session that says nothing of it.
+    const local = await start(
+      machine(),
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        yield* engine.launchRunbook({ path: RUNBOOK })
+        return yield* engine.listSessions
+      }),
+    )
+    expect(local.result.map((summary) => "remote" in summary)).toEqual([false])
+  })
+
+  it("keeps the 256 remote runbooks opened last, the one opened first going past them", async () => {
+    const on = machine()
+    // One more than the 256.
+    const clones = Array.from({ length: 257 }, (_, n) => `/rb/clone${n}.mdx`)
+    for (const clone of clones) on.files[clone] = "# Remote\n"
+    const [first = "", second = ""] = clones
+    const last = clones.at(-1) ?? ""
+    /** Launches `clone`, remote or not, and gives whether its session says it is remote, closed again. */
+    const launch = (clone: string, remote?: true) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const launched = yield* engine.launchRunbook({
+          path: clone,
+          ...(remote === undefined ? {} : { remote }),
+        })
+        if (launched._tag !== "Opened") throw new Error(`${clone} did not open.`)
+        const [listed] = yield* engine.listSessions
+        yield* engine.closeSession({ session: launched.session.session })
+        return listed?.remote === true
+      })
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        // Opened again later, a runbook is among those opened last.
+        for (const clone of [second, ...clones]) yield* launch(clone, true)
+        return yield* Effect.forEach([first, second, last], (clone) =>
+          Effect.map(launch(clone), (remote) => [clone, remote] as const),
+        )
+      }),
+    )
+    expect(result).toEqual([
+      [first, false],
+      [second, true],
+      [last, true],
+    ])
+  })
+
+  it("keeps a remote runbook remote while a session on it is open, however many remote runbooks were launched since: trusting it remembers nothing", async () => {
+    const on = machine()
+    const others = Array.from({ length: 257 }, (_, n) => `/rb/clone${n}.mdx`)
+    for (const clone of others) on.files[clone] = "# Remote\n"
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const launch = (path: string) =>
+          Effect.gen(function* () {
+            const launched = yield* engine.launchRunbook({ path, remote: true })
+            if (launched._tag !== "Opened") throw new Error(`${path} did not open.`)
+            return launched.session.session
+          })
+        // The first stays open.
+        const first = yield* launch(RUNBOOK)
+        for (const clone of others) yield* engine.closeSession({ session: yield* launch(clone) })
+        const listed = yield* engine.listSessions
+        const trusted = yield* trust(first, true)
+        return { first, listed, trusted }
+      }),
+    )
+    expect(result.listed.map(({ session, remote }) => [session, remote])).toEqual([
+      [result.first, true],
+    ])
+    expect(result.trusted).toEqual({ _tag: "Trusted" })
+    expect(on.database.rememberedTrust()).toEqual([])
+  })
+
+  it("keeps every remote runbook that has a session open, past the bound, the last launched among them", async () => {
+    const on = machine()
+    const clones = Array.from({ length: 258 }, (_, n) => `/rb/clone${n}.mdx`)
+    for (const clone of clones) on.files[clone] = "# Remote\n"
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        for (const path of clones) yield* engine.launchRunbook({ path, remote: true })
+        return yield* engine.listSessions
+      }),
+    )
+    expect(result.map(({ path, remote }) => [path, remote])).toEqual(
+      clones.map((path) => [path, true]),
+    )
+  })
+
+  it("trusts nothing for a remembered trust it can't read, and says why", async () => {
+    const on = machine()
+    on.database.putRememberedTrust({ runbook: RUNBOOK, hashes: "{", at: 0 })
+    const { result, warnings } = await start(on, open)
+    expect(result.trust).toEqual({ trusted: false, hash: result.trust.hash })
+    expect(warnings).toEqual([
+      `The trust remembered for ${RUNBOOK} could not be read, so it trusts nothing: opening the runbook asks again.`,
+    ])
+  })
+
+  it("remembers nothing new when the person takes a changed script with Reload: the session stays trusted, no longer remembered, and a new one asks", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        yield* trust(session, true)
+        const before = on.database.rememberedTrust()
+        yield* (yield* FileSystem).writeFile("/rb/deploy.sh", "echo deploy v2\n")
+        yield* engine.filesChanged(session, [toPath("deploy.sh")])
+        const shown = (yield* engine.getBlock({ session, block: blockId("deploy") })).filesOnDisk
+        if (shown === undefined) throw new Error("deploy shows no files on disk")
+        const reloaded = yield* engine.reloadFiles({
+          session,
+          block: blockId("deploy"),
+          hash: shown.hash,
+        })
+        const after = yield* trustOf(session)
+        const next = yield* reset(session)
+        return { before, reloaded, after, next: next.trust }
+      }),
+    )
+    expect(result.reloaded).toEqual({ _tag: "Reloaded" })
+    expect(on.database.rememberedTrust()).toEqual(result.before)
+    expect(result.after).toEqual({ trusted: true, hash: result.after.hash })
+    expect(result.next).toEqual({
+      trusted: false,
+      hash: result.after.hash,
+      changed: named([["deploy.sh", "changed"]]),
+    })
+  })
+
+  it("keeps a session trusted through a watcher's reload, no longer remembered: the person has not read what it took", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const { session } = yield* open
+        yield* trust(session, true)
+        yield* (yield* FileSystem).writeFile(RUNBOOK, `${FILES[RUNBOOK]}\n\nEdited.`)
+        yield* engine.reloadRunbook(session, "read")
+        return yield* trustOf(session)
+      }),
+    )
+    expect(result).toEqual({ trusted: true, hash: result.hash })
+  })
+})
+
+describe("what changed since a person trusted a runbook until it changed", () => {
+  /** The hashes of a runbook and its files, each named by the digit its hash repeats. */
+  const hashes = (
+    runbook: string,
+    files: Readonly<Record<string, string>>,
+    combined: string,
+  ): DocumentHash => ({
+    runbook: hashOf(runbook),
+    files: Object.fromEntries(
+      Object.entries(files).map(([path, digit]) => [toPath(path), hashOf(digit)]),
+    ),
+    combined: hashOf(combined),
+  })
+
+  it(`names the first ${LIMITS.maxTrustChanges} in path order, the runbook first, and counts the rest`, () => {
+    const count = LIMITS.maxTrustChanges + 3
+    const names = Array.from({ length: count }, (_, n) => `s${String(n).padStart(2, "0")}.sh`)
+    // Held last first, so only a sort puts them in path order.
+    const held = [...names].reverse()
+    const then = hashes("a", Object.fromEntries(held.map((name) => [name, "1"])), "c")
+    const now = hashes("b", Object.fromEntries(held.map((name) => [name, "2"])), "d")
+    expect(trustChangesOf(RUNBOOK, then, now)).toEqual(
+      named(
+        [
+          ["runbook.mdx", "changed"],
+          ...names.slice(0, LIMITS.maxTrustChanges - 1).map((path) => [path, "changed"] as const),
+        ],
+        count + 1 - LIMITS.maxTrustChanges,
+      ),
+    )
+  })
+
+  it(`names each path as one line, each invisible character, tab and line break marked, cut to ${LIMITS.maxTrustChangePathChars} characters but never inside a mark`, () => {
+    const max = LIMITS.maxTrustChangePathChars
+    const files = {
+      "a\u200bb.sh": "1",
+      "deploy\u202efdp.sh": "1",
+      "two\tparts\n.sh": "1",
+      [`${"x".repeat(100_000)}.sh`]: "1",
+      // Its mark would end past the cut, so the cut comes before it.
+      [`${"y".repeat(max - 5)}\u202e${"y".repeat(10)}.sh`]: "1",
+    }
+    const then = hashes("a", files, "c")
+    const now = hashes("b", Object.fromEntries(Object.keys(files).map((key) => [key, "2"])), "d")
+    expect(trustChangesOf("/rb/run\u202ebook.mdx", then, now)).toEqual({
+      _tag: "Named",
+      files: [
+        { path: "run[U+202E]book.mdx", change: "changed" },
+        { path: "a[U+200B]b.sh", change: "changed" },
+        { path: "deploy[U+202E]fdp.sh", change: "changed" },
+        { path: "two[U+0009]parts[U+000A].sh", change: "changed" },
+        { path: `${"x".repeat(max - 1)}…`, change: "changed" },
+        { path: `${"y".repeat(max - 5)}…`, change: "changed" },
+      ],
+      more: 0,
+    })
+  })
+
+  it(`names a path of exactly ${LIMITS.maxTrustChangePathChars} characters whole, and cuts one a character longer`, () => {
+    const max = LIMITS.maxTrustChangePathChars
+    const files = { ["a".repeat(max)]: "1", ["b".repeat(max + 1)]: "1" }
+    const then = hashes("a", files, "c")
+    const now = hashes("a", Object.fromEntries(Object.keys(files).map((key) => [key, "2"])), "d")
+    expect(trustChangesOf(RUNBOOK, then, now)).toEqual(
+      named([
+        ["a".repeat(max), "changed"],
+        [`${"b".repeat(max - 1)}…`, "changed"],
+      ]),
+    )
+  })
+
+  it("can't name a file when only the hash of them all changed", () => {
+    const then = hashes("a", { "deploy.sh": "1" }, "c")
+    expect(trustChangesOf(RUNBOOK, then, { ...then, combined: hashOf("f") })).toEqual({
+      _tag: "Unnamed",
+    })
+  })
+})

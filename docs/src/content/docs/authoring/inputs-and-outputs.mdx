@@ -8,9 +8,11 @@ Every runbook has a global context, a shared set of key-value pairs that blocks 
 
 Values enter the global context in two ways. [Input providers](#input-providers) such as `<Inputs>` and `<Template>` collect values from the user through a form, and consumer blocks pull them in with the [`inputsId` prop](#wiring-blocks-with-inputsid). Other blocks, such as `<Command>`, `<Check>`, `<GitClone>` and `<DirPicker>`, publish results that later blocks read through the [`outputs` namespace](#block-outputs).
 
+A script can also pass [environment variables](#environment-variables) to the scripts of the blocks that name it in `envFrom`.
+
 ## Variables
 
-Reference a variable in templates, scripts, and block props as `{{ .inputs.VarName }}`. A block gets the values from the input providers it names with [`inputsId`](#wiring-blocks-with-inputsid). For example:
+Reference a variable in templates, in block props and in the `env` of a script block as `{{ .inputs.VarName }}`. A block gets the values from the input providers it names with [`inputsId`](#wiring-blocks-with-inputsid). For example:
 
 `````mdx
 <Inputs id="account">
@@ -31,7 +33,7 @@ variables:
 />
 `````
 
-When this block runs, Runbooks fills in `{{ .inputs.Email }}` and `{{ .inputs.AccountName }}` with the values entered in the `account` form, such as `alice@example.com` and `my-account`, and the command gets them as the environment variables `EMAIL` and `ACCOUNT_NAME`. See [Passing values as environment variables](/authoring/blocks/command/#passing-values-as-environment-variables). A script can also reference `{{ .inputs.Email }}` itself, which inserts the value into the script's source; see [Templates in the script](/authoring/blocks/command/#templates-in-the-script).
+When this block runs, Runbooks fills in `{{ .inputs.Email }}` and `{{ .inputs.AccountName }}` with the values entered in the `account` form, such as `alice@example.com` and `my-account`, and the command gets them as the environment variables `EMAIL` and `ACCOUNT_NAME`. See [Setting variables with env](/authoring/blocks/command/#setting-variables-with-env). A script runs as written: a `{{ .inputs.Email }}` in its own text stays that text. See [Values in the script](/authoring/blocks/command/#values-in-the-script).
 
 ### Boilerplate variables
 
@@ -47,7 +49,7 @@ The [Boilerplate templates](/authoring/boilerplate/) page covers the syntax, var
 
 #### Template syntax
 
-Reference inputs as `{{ .inputs.VarName }}` and outputs as `{{ .outputs.blockId.outputName }}`. In the files a `<Template>` renders, and in variable defaults that are themselves templates, every input is also available at the root of the context, so templates written for the Boilerplate CLI can keep using `{{ .VarName }}`. Everywhere else, such as Command and Check scripts, `<TemplateInline>` content and block props, `{{ .VarName }}` fails. Write `{{ .inputs.VarName }}` there.
+Reference inputs as `{{ .inputs.VarName }}` and outputs as `{{ .outputs.blockId.outputName }}`. In the files a `<Template>` renders, in `<TemplateInline>` content, and in variable defaults that are themselves templates, every input is also available at the root of the context, so templates written for the Boilerplate CLI can keep using `{{ .VarName }}`. In `env` values and block props, write `{{ .inputs.VarName }}`.
 
 <Aside type="caution">
 `inputs` and `outputs` are reserved and cannot be variable names in `boilerplate.yml`.
@@ -98,7 +100,7 @@ variables:
 <Command id="create-dir" inputsId="config" env={{ PROJECT: "{{ .inputs.ProjectName }}" }} command='mkdir "$PROJECT"' />
 `````
 
-Values reach a block only through `inputsId` or a nested `<Inputs>`. A Command or Check that references `{{ .inputs.* }}` without either shows a **Configuration Required** message in place of its button.
+Values reach a block only through `inputsId` or a nested `<Inputs>`. A Command or Check whose `env` reads a field that no form it reads has fails its run before the script starts, and the error names the variable.
 
 A block waits until every input it references has a value, and an empty field counts as no value. To let a field stay empty, give its variable a `default`, such as `default: ""`, and leave it out of `required`. The block then runs with an empty string.
 
@@ -165,15 +167,61 @@ For complex data (lists, maps), serialize as JSON:
 echo 'users=["alice","bob","charlie"]' >> "$RUNBOOK_OUTPUT"
 ```
 
-Runbooks sets `$RUNBOOK_OUTPUT` before the script runs, and reads the file when the script exits with code 0 or 2. Each line is one output:
+Runbooks sets `$RUNBOOK_OUTPUT` before the script runs, and reads the file when the script exits with code 0 or 2 (see [Exit codes](#exit-codes)). Each line is one output:
 
-- The key starts with a letter or underscore and contains only letters, digits and underscores. Runbooks ignores a line with any other key, such as `account-id=...`, and a line without an `=`.
-- The value is everything after the first `=`, up to the end of the line. Put a multi-line value on one line, for example as JSON or base64.
+- The key starts with a letter or underscore and contains only letters, digits and underscores.
+- The value is everything after the first `=`, up to the end of the line.
+- For a value with line breaks, write `key<<EOF`, then the value's lines, then `EOF` on a line of its own.
 - When a script writes the same key more than once, the last value wins.
+
+A line Runbooks can't read, such as `account-id=...` or one without an `=`, fails the run, and the error names the line. A Command, Check or Finish keeps only the outputs its `outputs` prop declares. See [Block outputs](/authoring/blocks/command/#block-outputs) for the limits.
+
+### Exit codes
+
+A script's exit code decides whether its outputs and its [environment variables](#environment-variables) count:
+
+| Exit code | Result | Outputs and `$RUNBOOK_ENV` | Blocks that wait for it |
+|-----------|--------|----------------------------|-------------------------|
+| 0 | Success | Kept | Can run |
+| 2 | Warning | Kept | Can run |
+| Any other, or past `timeoutMs` | Failure | Withdrawn | Keep waiting |
+
+Exit 2 when the script did its job but the person should look at something, such as a disk that is filling up. The block says "Done, with warnings", or a Check's `warnMessage`, and a [runbook test](/authoring/testing/) of it expects `warn`:
+
+```mdx
+<Check
+  id="disk-space"
+  title="Check the free disk space"
+  command='echo "Less than 10 GB free"; exit 2'
+  warnMessage="Running low on disk space"
+/>
+```
+
+This works the same for a Command, a Check and a Finish. Earlier versions of Runbooks showed a Command that exited 2 as failed, and the blocks after it kept waiting. See [Migrating](/authoring/migrating/).
 
 Other blocks publish outputs of their own, which their pages list: the auth blocks, such as [`<AwsAuth>`](/authoring/blocks/awsauth/) and [`<GitAuth>`](/authoring/blocks/gitauth/), [`<GitClone>`](/authoring/blocks/gitclone/), [`<GitPullRequest>`](/authoring/blocks/gitpullrequest/) and its wrappers, [`<DirPicker>`](/authoring/blocks/dirpicker/), and an [`<Iframe>`](/authoring/blocks/iframe/) whose local page sets outputs.
 
 A [`<Prerequisites>`](/authoring/blocks/prerequisites/) block publishes where it found each tool and the versions it read, such as `{{ .outputs.<block_id>.tofu_version }}`. See [Outputs](/authoring/blocks/prerequisites/#outputs).
+
+### Seeing a block's outputs
+
+Once a block that gives outputs is done, **View Outputs** under its log says how many it gave and lists them under a **Name** and **Value** heading: each name, its value, and a button that copies the value. A path in the session's working folder shows from `session`, as `session/infra`, with the whole path on hover, and the button copies the whole path. Clicking the bar folds the list, and clicking it again opens it. A [GitClone](/authoring/blocks/gitclone/)'s list starts folded. **Copy JSON**, beside it, copies every output as one JSON object. A sign-in block lists its outputs the same way, under the block.
+
+A [sensitive output](#sensitive-outputs) shows `••••••••` in place of its value, with no copy button, and a screen reader reads it as "Sensitive value hidden". **Copy JSON** gives it as `<redacted>`.
+
+### Outputs from an earlier run
+
+A block's outputs come back with it when Runbooks [resumes a session](/commands/sessions/#resuming-a-session). Azure, a git host and a repository can change between sessions, so the outputs of a script that read one may describe it as it no longer is. Runbooks gives those outputs the badge **From an earlier run: run again to refresh**, on the block, under its status, and on its **View Outputs** bar. A [`<Command>`](/authoring/blocks/command/), [`<Check>`](/authoring/blocks/check/) or [`<Finish>`](/authoring/blocks/finish/) whose outputs came back from an earlier session gets the badge when it:
+
+- names an [`<AzureAuth>`](/authoring/blocks/azureauth/), [`<GitAuth>`](/authoring/blocks/gitauth/), [`<GitHubAuth>`](/authoring/blocks/githubauth/) or [`<GitLabAuth>`](/authoring/blocks/gitlabauth/) block in `envFrom`, or in the old `azureAuthId`, `gitAuthId` or `githubAuthId`;
+- names a [`<GitClone>`](/authoring/blocks/gitclone/) block in `repository`, so the script works in that repository;
+- reads an output of one of those blocks, or of a script that reads one, in `env`.
+
+An `<AwsAuth>` or `<GoogleAuth>` sign-in, `dependsOn` and an `inputsId` give a block no badge. A block with no outputs has nothing to mark.
+
+A form field whose `default` or typed value reads such outputs, or whose options come from them, says so under its control: **From an earlier run of `<block>`. Run it again to refresh.** The name links to the block. A value you enter in place of a [chip](/authoring/boilerplate/#defaults-that-use-other-variables) no longer reads the block's outputs, so the line names only the blocks the field's other chips or its options still read, and goes when none does.
+
+Nothing waits for the badge. The block still runs, the outputs are still read, and so are the blocks and fields that use them. The badge goes when the block runs again, since a block's outputs are withdrawn while it runs. A block stopped while it ran again keeps its earlier outputs and the badge, and a reset removes both. A block that read the outputs of a block with the badge keeps its own badge when that block runs again, until it runs itself, since its own outputs were made from the earlier ones. An AI agent reads the badge as `fromEarlierRun` in `get_block`, and the field's line as `fromEarlierRun` on the field, which names the blocks.
 
 ### Sensitive outputs
 
@@ -189,37 +237,31 @@ The prefix isn't part of the key. The second output above is named `AWS_SECRET_A
 
 Runbooks hands a sensitive output's real value only to what uses it:
 
-- A Command, Check or Finish script that references it in a template runs with the real value.
+- A Command, Check or Finish whose [`env`](/authoring/blocks/command/#setting-variables-with-env) reads it runs its script with the real value.
 - A [`<Template>`](/authoring/blocks/template/), or a [`<TemplateInline>`](/authoring/blocks/templateinline/) with `generateFile`, writes the real value into the file it generates.
-- An auth block's `detectCredentials` block source reads the real value.
-- The copy button on the output's row in **View Outputs** copies the real value.
-- The [test CLI](/authoring/testing/)'s `output_equals` and `output_matches` assertions compare the real value.
+- A sign-in block's `detectCredentials` block source reads the real value.
 
-Everywhere Runbooks only shows the value, it masks it:
+Everywhere Runbooks only shows a value, a sensitive one is hidden. That goes for a [sensitive form field](/authoring/boilerplate/#variable-properties) as much as for a sensitive output:
 
-- **View Outputs** shows `••••••••`, and **Copy JSON** writes `"<redacted>"`.
-- The script view of a Command or Check that references the output shows `<redacted>` in its place, though the script runs with the real value.
-- A `<TemplateInline>` without `generateFile` shows `<redacted>` in its preview.
-- A block prop that references the output, such as a title, a description, a clone URL or a pull request's title and body, gets `<redacted>`.
-- The test CLI prints `<redacted>` in its `--verbose` output, in the rendered output of a `<TemplateInline>` and in the message of a failed `output_equals` or `output_matches` assertion.
+- The block's list of outputs, under its log, shows `••••••••` in place of the value, and **Copy JSON** gives `<redacted>` (see [Seeing a block's outputs](#seeing-a-blocks-outputs)).
+- Text a block shows, such as its `title`, `description` or messages, shows `<redacted>` in its place. So does a `<TemplateInline>` preview, in the file and in its name.
+- A [runbook test](/authoring/testing/) can't read it: an `output_equals` or `output_matches` assertion on it fails, saying the output is sensitive.
 
-An empty sensitive output reveals nothing, so wherever `<redacted>` would stand in for it, it stays empty. An `{{ if }}` on it then takes the same branch in the script view as when the script runs.
+An empty sensitive value reveals nothing, so wherever `<redacted>` would stand in for it, it stays empty.
 
-`<redacted>` only stands in for the value, so a template that processes the value can't process `<redacted>`. For example, the script view of `{{ (fromJson .outputs.<block_id>.credentials).user }}` shows a render error that explains this, though the script runs with the real value. A `<TemplateInline>` preview of it shows the same error.
+`<redacted>` only stands in for the value, so a template that processes the value can't process `<redacted>`. For example, a `<TemplateInline>` preview of `{{ (fromJson .outputs.<block_id>.credentials).user }}` fails, though Generate would write the file.
 
-[Instruction mode](/intro/instruction-mode/) treats a sensitive output like one that hasn't been produced yet, even if its step already ran. The command shows a `<name>` placeholder, with a field to paste the value into.
-
-Auth blocks mark their own secrets the same way, including a credential they read from a block that marked it `sensitive:`. [`<AwsAuth>`](/authoring/blocks/awsauth/) publishes `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` as sensitive outputs. [`<GitAuth>`](/authoring/blocks/gitauth/), [`<GitHubAuth>`](/authoring/blocks/githubauth/) and [`<GitLabAuth>`](/authoring/blocks/gitlabauth/) publish their token as one when their outputs include it, which they do for a personal access token or a `{ block }` source. So `{{ .outputs.<auth_block_id>.AWS_SECRET_ACCESS_KEY }}` is masked like any other sensitive output.
+Sign-in blocks publish identity, not keys: [`<AwsAuth>`](/authoring/blocks/awsauth/) publishes its region and the credentials' expiry, and [`<GitAuth>`](/authoring/blocks/gitauth/) the provider, the user and the host. Their keys and tokens reach a script only through `envFrom`. See [Credentials from sign-in blocks](#credentials-from-sign-in-blocks).
 
 Once any line marks a key `sensitive:`, that output stays sensitive, even if a later line writes the same key without the prefix. The prefix is lowercase and comes first on the line.
 
 <Aside type="caution">
 Runbooks can't mask what your scripts and templates produce from the real value:
 
-- A block's log shows everything its script prints, so don't `echo` a sensitive value, in the script that produces it or in one that uses it.
-- A file that a `<Template>` or a `<TemplateInline>` with `generateFile` writes holds the real value, and the block's preview and the generated files show it.
+- A block's log shows everything its script prints, as printed: in the window, in `runbooks test -v`, and to an agent over MCP. Runbooks hides secrets in its own messages, not in a script's output, so don't `echo` a sensitive value, in the script that produces it or in one that uses it.
+- A file that a `<Template>` or a `<TemplateInline>` with `generateFile` writes holds the real value, and so does the generated file wherever it is shown.
 
-To use a credential in later blocks without writing it anywhere, pass it through an auth block such as [`<AwsAuth>`](/authoring/blocks/awsauth/). For a credential no auth block handles, `export` it in the producing script, and later Command and Check scripts read it from the environment (see [Shell Execution Context](/security/shell-execution-context/)).
+To use a credential in later blocks without writing it anywhere, pass it through an auth block such as [`<AwsAuth>`](/authoring/blocks/awsauth/). For a credential no auth block handles, write it to [`$RUNBOOK_ENV`](#environment-variables) in the producing script, and name that block in the `envFrom` of each block whose script needs it.
 </Aside>
 
 ### Consuming outputs
@@ -236,7 +278,7 @@ For example, a Command whose `id` is `create-account` that outputs `account_id` 
 {{ .outputs.create_account.account_id }}
 ```
 
-This syntax works in the `env` prop and the scripts of `<Command>`, `<Check>` and `<Finish>` blocks, `<Template>` files, and `<TemplateInline>` content. In a form, a variable's `default` can use an output (see [Defaults that use other variables](/authoring/boilerplate/#defaults-that-use-other-variables)), and so can a dropdown's `options` or a multi-select's `x-options`, which list what a script output (see [Options from a block's output](/authoring/boilerplate/#options-from-a-blocks-output)).
+This syntax works in the `env` prop of `<Command>`, `<Check>` and `<Finish>` blocks, `<Template>` files, and `<TemplateInline>` content. A block can read only an output its block declares: a Command, Check or Finish lists its outputs in its `outputs` prop. In a form, a variable's `default` can use an output (see [Defaults that use other variables](/authoring/boilerplate/#defaults-that-use-other-variables)), and so can a dropdown's `options` or a multi-select's `x-options`, which list what a script output (see [Options from a block's output](/authoring/boilerplate/#options-from-a-blocks-output)).
 
 To show part of a runbook only while an output has a given value, such as the GitHub or GitLab steps after a `<GitAuth>` block, wrap it in a [`<ShowWhen>`](/authoring/blocks/showwhen/) block.
 
@@ -252,9 +294,9 @@ A prop that sets text and accepts `{{ .outputs.* }}`, such as a block's `title`,
 />
 ```
 
-An output that doesn't exist yet counts as empty, so this title says "Pull Request" until the `git_auth` block runs. A sensitive output counts as `<redacted>`. Other functions, such as `hasKey`, aren't evaluated in these props, so an `{{ if }}` that uses one is shown as written.
+An output that doesn't exist yet counts as empty, so this title says "Pull Request" until the `git_auth` block runs. A bare reference such as `{{ if .inputs.NotifyByEmail }}` takes the `{{ else }}` branch when its value is `false`, `0`, or an empty string, list or map, as it does in a `<Template>`. A string field that holds the text `false` or `0` takes the `{{ if }}` branch. A bare reference decides on a sensitive value too, so the text shown tells the window and an agent whether it is `false`, `0` or empty. In `eq` and `ne`, a sensitive field or output counts as `<redacted>`. Other functions, such as `hasKey`, aren't evaluated in these props, so an `{{ if }}` that uses one is shown as written.
 
-An output often holds text from outside the runbook, such as a PR title or an API response. To use one in a script, pass it with [`env`](/authoring/blocks/command/#passing-values-as-environment-variables): the script gets the value as data, so nothing in it runs, whatever it holds.
+An output often holds text from outside the runbook, such as a PR title or an API response. To use one in a script, pass it with [`env`](/authoring/blocks/command/#setting-variables-with-env): the script gets the value as data, so the shell runs nothing in it, whatever it holds.
 
 ```mdx
 <Command
@@ -280,13 +322,11 @@ Use `fromJson` to parse JSON output values, then `range` to iterate:
 
 ### Output dependencies
 
-When a block references outputs from a block that hasn't run yet, a warning names the blocks that need to run first (click a name to scroll to that block), the Run or Generate button is disabled, and the template shows the raw `{{ }}` syntax.
+When a block references outputs from a block that isn't done, it says "Waiting for:" and names that block, with a link to it, and its Run or Generate button is disabled. Text it shows keeps the `{{ }}` of an output that isn't there yet as written.
 
-A Command or Check block's button is also disabled while the upstream block is running again. See [Run order](/authoring/blocks/command/#run-order).
+A Command or Check block's button is also disabled while the upstream block is running again. If that run is stopped, the upstream block says "Cancelled", and it keeps the outputs its earlier run gave: the block can run with them. See [Run order](/authoring/blocks/command/#run-order). A field whose options come from an output waits for its block too.
 
-A Command, Check or Finish block that reads an output through its `env` prop lets you enter the value yourself instead, and then doesn't wait for the upstream block. See [Entering an output by hand](/authoring/blocks/command/#entering-an-output-by-hand). So does a form field whose default uses an output: see [Defaults that use other variables](/authoring/boilerplate/#defaults-that-use-other-variables). A field whose options come from an output waits for its block too, and shows which one.
-
-After a block runs, **View Outputs** below the log viewer lists its outputs in a table. [Sensitive outputs](#sensitive-outputs) are masked there.
+**Undo Submit** on a form that gives outputs, a [`<DirPicker>`](/authoring/blocks/dirpicker/) or an [`<Iframe>`](/authoring/blocks/iframe/) with outputs, withdraws them until the form is submitted again, and keeps its values. The blocks that read them wait again: one that already ran keeps its result, and can run again only once the form is submitted. An [`<Inputs>`](/authoring/blocks/inputs/) block gives values, not outputs, and other blocks keep getting them after Undo Submit (see [When other blocks get the values](/authoring/blocks/inputs/#when-other-blocks-get-the-values)).
 
 <Aside type="note">
 Block outputs are saved in the runbook's [session](/commands/sessions/). When the runbook reloads or the session resumes, blocks that ran publish their outputs again, except an `<Iframe>`. See [Resuming a session](/commands/sessions/#resuming-a-session).
@@ -294,29 +334,27 @@ Block outputs are saved in the runbook's [session](/commands/sessions/). When th
 
 ### Outputs a block emits only sometimes
 
-Some outputs exist only some of the time. `<GitClone>` publishes `org_id` and `repo_id` only when it can look the repository up on GitHub, and a script can write an output only when it has something to report. Templates treat a missing key as an error, so a block that reads such an output waits until the output exists, which may be never.
+A script can write an output only when it has something to report. A block that reads an output waits for its block to be done, not for the output. Once that block is done without it:
 
-To read an output that may be missing, check for it with `hasKey` and read it only inside that branch:
+- A Command, Check or Finish whose `env` reads it fails its run before the script starts, and the error names the variable.
+- A `<Template>` or `<TemplateInline>` that reads it outside a `hasKey` guard fails.
+
+In a template, check for the output with `hasKey` and read it only inside that branch:
 
 ```
-{{ if hasKey .outputs.clone_repo "org_id" }}
-org_id = "{{ .outputs.clone_repo.org_id }}"
+{{ if hasKey .outputs.lookup_org "org_id" }}
+org_id = "{{ .outputs.lookup_org.org_id }}"
 {{ end }}
 ```
 
-When every reference to an output sits inside such a branch, the block waits for the upstream block to run, but not for that output. The branch is skipped when the output is missing. If the upstream block later withdraws its outputs, for example when a `<GitClone>` is reset or a `<Command>` fails, the block waits again.
-
-A guard covers only the branch it opens. A reference anywhere else makes the block wait for the output again, whether it comes after `{{ end }}`, in an `{{ else }}` branch, or in another file of the same template. These forms count as a guard:
+The branch is skipped when the output is missing. A guard covers only the branch it opens: a reference after `{{ end }}`, in an `{{ else }}` branch, or in another file of the same template reads the output unguarded. These forms count as a guard:
 
 - `{{ if hasKey .outputs.<block_id> "<output>" }}`, or `$.outputs` in place of `.outputs` inside `range` or `with`
 - `{{ if and (hasKey .outputs.<block_id> "<output>") ... }}`, which also guards the arguments of `and` that follow it
 - The `{{ else }}` branch of `{{ if not (hasKey .outputs.<block_id> "<output>") }}`
 
-Other forms aren't recognized, such as a guard on a variable (`{{ if hasKey $repo "org_id" }}`), so the block waits for the output.
-
 <Aside type="caution">
-- **The upstream block has to publish at least one output.** A `<Command>` that succeeded without writing any outputs looks the same as one that failed, so a block that reads its outputs only behind guards keeps waiting.
-- **Guards work only where the template engine renders.** That covers `<Command>` and `<Check>` scripts and their `env` values, `<Template>` files and `<TemplateInline>` content. Each `env` value is its own template, so a guard in one doesn't cover a reference in another or in the script. Props the app fills in itself can't evaluate `if`, so every output they reference is required: the `prefilled*` props of `<GitClone>` and `<GitPullRequest>`, and the `outputPath` of `<TemplateInline>`.
+Guards work only where Boilerplate renders: `<Template>` files and `<TemplateInline>` content. An `env` value can't hold `{{ if }}`, and a script's own text isn't filled, so a script block can't read an output its block may not write. Have the upstream script write the output every time, empty when it has nothing to report. Text a block shows doesn't evaluate `hasKey`: an `{{ if }}` that uses it is shown as written.
 </Aside>
 
 ### Combining inputs and outputs
@@ -331,12 +369,54 @@ environment = "{{ .inputs.Environment }}"
 account_id  = "{{ .outputs.create_account.account_id }}"
 ```
 
+## Environment variables
+
+A script passes environment variables to later scripts by writing `NAME=value` lines to the file `$RUNBOOK_ENV` names. A block that names it in `envFrom` runs with them. Here the first block passes `DEMO_PROJECT` to the second:
+
+```mdx
+<Command
+  id="set-initial-env"
+  command='echo "DEMO_PROJECT=runbooks-env-demo" >> "$RUNBOOK_ENV"'
+/>
+
+<Check
+  id="verify-env-vars"
+  envFrom="set-initial-env"
+  command='test "$DEMO_PROJECT" = runbooks-env-demo'
+/>
+```
+
+- **Only the blocks that name it get them.** A block that names `set-initial-env` only in `dependsOn` gets nothing from it. A block passes on only what its own script wrote, not what it got through its own `envFrom`.
+- **The block waits for each one.** It can run once every block its `envFrom` names is done: a script that exited 0 or 2, or a sign-in block that is signed in. If one of them fails later, it waits again.
+- **`envFrom` takes an ID or a list of IDs,** such as `envFrom={["login", "aws"]}`, read in that order. When two of them set the same variable, the later one's value wins, and Runbooks shows a warning that names both. Naming a block twice is a configuration error.
+- **The format is that of `$RUNBOOK_OUTPUT`.** See [Producing outputs](#producing-outputs). A line that sets a name Runbooks keeps for itself, such as `RUNBOOK_OUTPUT`, fails the run. Runbooks treats every value in `$RUNBOOK_ENV` as sensitive.
+- **Runbooks reads it when the script exits 0 or 2.** See [Exit codes](#exit-codes).
+- **Any interpreter can write it.** A Python script appends to the file at `os.environ["RUNBOOK_ENV"]`.
+
+An `export` in a Bash script, or a change to `os.environ` in Python, ends with its own script. Earlier versions of Runbooks kept a Bash script's exports for every later block. See [Migrating](/authoring/migrating/).
+
+Use an output for a value that other blocks show or that a template reads, and `$RUNBOOK_ENV` for one that only later scripts need. [Execution context](/authoring/blocks/command/#execution-context) lists everything else a script runs with.
+
+### Credentials from sign-in blocks
+
+Name a sign-in block in `envFrom` to give a script its credentials:
+
+```mdx
+<AwsAuth id="aws" title="Sign in to AWS" />
+
+<Command id="list-buckets" envFrom="aws" command="aws s3 ls" />
+```
+
+Runbooks reads the credentials when the run starts. A script whose block names no sign-in block gets none of their variables: Runbooks removes the variables the sign-in blocks give, such as `AWS_ACCESS_KEY_ID` and `GITHUB_TOKEN`, from the environment it started with, even when you set them in the terminal that started it. A sign-in block can still find a login there and pass it on. Runbooks removes only those variables, and no files, so an `AWS_PROFILE` the terminal set stays, and `aws`, `gh`, `gcloud` and `az` still find their own logins. See [Credentials reach only the blocks that name them](/authoring/migrating/#credentials-reach-only-the-blocks-that-name-them).
+
+`awsAuthId`, `googleAuthId`, `azureAuthId`, `gitAuthId` and `githubAuthId` still work: each is read as one more `envFrom` source, with a warning that names the `envFrom` to write. See [Deprecated props](/authoring/blocks/command/#deprecated-props) and [Migrating](/authoring/migrating/).
+
 ## Example
 
 The [block-outputs feature demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/block-outputs) passes inputs and outputs between Command, Check, Template, and TemplateInline blocks.
 
-To run it directly:
+To run it directly, run `runbooks open` with its URL as the source, or start the Runbooks app with it, as [Starting the app without the `runbooks` command](/commands/open/#starting-the-app-without-the-runbooks-command) says:
 
 ```bash
-runbooks open https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/block-outputs
+https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/block-outputs
 ```

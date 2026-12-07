@@ -1,0 +1,23 @@
+# DirPicker, rooted in the runbook's folder
+
+Each block here checks something DirPicker promises, so a DirPicker that breaks one fails the test.
+
+`target` picks a folder in the runbook's folder: an environment, `production` or `staging`, then a region in it. Its path is relative to that folder. In the window the dropdowns pick it; a test gives the path.
+
+<DirPicker
+  title="Pick the environment folder"
+  id="target"
+  rootDir="."
+  dirLabels={["Environment", "Region"]}
+  pathLabel="Target Path"
+  pathLabelDescription="The folder `show` reads."
+/>
+
+`show` reads the path through `{{ .outputs.target.PATH }}`, so it waits until `target` has a path.
+
+<Command
+  id="show"
+  env={{ TARGET: "{{ .outputs.target.PATH }}" }}
+  outputs={["seen"]}
+  command={`echo "seen=$TARGET/terragrunt.hcl" >> "$RUNBOOK_OUTPUT"`}
+/>

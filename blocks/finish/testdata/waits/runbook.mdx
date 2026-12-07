@@ -1,0 +1,5 @@
+# A final check that waits
+
+The window runs this runbook in `e2e/finish.spec.ts`: the final check waits for the file `$FINISH_GO_FILE` names, so the window shows it running until the test makes that file. Its runbook_test.yml names a file that is there, so `runbooks test` passes it at once (`blocks/finish/cli.test.ts`).
+
+<Finish id="waits" title="Finish once the file is there" command={`until [ -e "$FINISH_GO_FILE" ]; do sleep 0.1; done`} />

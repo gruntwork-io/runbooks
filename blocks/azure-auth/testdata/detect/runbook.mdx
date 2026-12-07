@@ -1,0 +1,68 @@
+# AzureAuth, detected
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake Azure provider (`blocks/azure-auth/fake.ts`), which knows the client secret `fake-azure-secret-0001`, a service principal's in the tenant Fake Contoso, and always finds an `az` login with the Reader role only.
+
+`azure` looks in the environment, then the `az` login, as a block with no `detectCredentials` does. It pins nothing, so the person confirms the login it finds.
+
+<AzureAuth id="azure" title="Sign in to Azure" description="Use the **management** subscription." />
+
+`ci` reads only the `CI_` variables, and pins its tenant and subscription, so a login that reaches them needs no confirmation.
+
+<AzureAuth
+  id="ci"
+  title="Sign in as the CI service principal"
+  detectCredentials={[{ env: { prefix: "CI_" } }]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+/>
+
+`owner` requires the Owner role, which the `az` login lacks, so it goes past it to the `CI_` variables, whose service principal holds it.
+
+<AzureAuth
+  id="owner"
+  title="Sign in as an Owner"
+  detectCredentials={["cli", { env: { prefix: "CI_" } }]}
+  requiredRoles={[{ role: "Owner" }]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+/>
+
+`as_owner` checks that `owner` signed in as the service principal, with its secret, and not as the `az` login.
+
+<Command
+  id="as_owner"
+  envFrom={["owner"]}
+  command={`test "$ARM_CLIENT_SECRET" = fake-azure-secret-0001 || exit 7`}
+/>
+
+`created` waits for `create_sp`, whose outputs hold a client secret, as a script that creates a service principal would, marked sensitive.
+
+<Command
+  id="create_sp"
+  outputs={["ARM_CLIENT_SECRET"]}
+  command={`echo "sensitive:ARM_CLIENT_SECRET=fake-azure-secret-0001" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+<AzureAuth
+  id="created"
+  title="Sign in as the new service principal"
+  detectCredentials={[{ block: "create_sp" }]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+/>
+
+`deploy` gets `ci`'s secret, tenant and subscription through `envFrom`, and only through it.
+
+<Command
+  id="deploy"
+  envFrom={["ci"]}
+  command={`test "$ARM_CLIENT_SECRET" = fake-azure-secret-0001 && test "$AZURE_TENANT_ID" = 00000000-0000-0000-0000-0000000c0501 && test "$AZURE_SUBSCRIPTION_ID" = 00000000-0000-0000-0000-00000000a001 || exit 7`}
+/>
+
+`subscription` reads the subscription `ci` publishes, an output any block may read.
+
+<Command
+  id="subscription"
+  env={{ SUBSCRIPTION: "{{ .outputs.ci.AZURE_SUBSCRIPTION_ID }}" }}
+  command={`test "$SUBSCRIPTION" = 00000000-0000-0000-0000-00000000a001 && test -z "$ARM_CLIENT_SECRET" || exit 7`}
+/>

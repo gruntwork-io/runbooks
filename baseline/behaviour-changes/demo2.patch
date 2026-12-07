@@ -1,0 +1,25 @@
+diff --git a/testdata/sample-runbooks/demo2/runbook.mdx b/testdata/sample-runbooks/demo2/runbook.mdx
+index a2f87efff..f42cb8cdc 100644
+--- a/testdata/sample-runbooks/demo2/runbook.mdx
++++ b/testdata/sample-runbooks/demo2/runbook.mdx
+@@ -14,7 +14,7 @@ Before we get started, let's make sure your local system is ready to go.
+ 
+ <Admonition type="info" title="Pre-flight checks" description="Let's make sure your local system is ready to go." />
+ 
+-<Prerequisites id="check-tools">
++<Prerequisites id="check-tools" title="Tools this runbook needs">
+ ```yaml
+ tools:
+   - name: gh
+diff --git a/testdata/sample-runbooks/demo2/runbook_test.yml b/testdata/sample-runbooks/demo2/runbook_test.yml
+index 7e5b467e8..5a6577bed 100644
+--- a/testdata/sample-runbooks/demo2/runbook_test.yml
++++ b/testdata/sample-runbooks/demo2/runbook_test.yml
+@@ -132,6 +132,7 @@ tests:
+       infra-live-elements-inputs.CatalogRepositories:
+         - "gruntwork-io/terraform-aws-service-catalog"
+       infra-live-elements-inputs.CatalogTags: ""
++      mise-config-inputs.OpenTofuVersion: "latest"
+       mise-config-inputs.TerragruntVersion: "latest"
+       test1.Name: "Ada"
+       infrastructure-live-root-repo-inputs.GithubOrgName: "acme-org"

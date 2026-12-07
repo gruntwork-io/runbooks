@@ -1,0 +1,19 @@
+// baseline/ checks the new tree against the frozen baseline. It is not a
+// package: it reaches the new tree's packages by name.
+{
+  "extends": "../tsconfig.packages.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "tsBuildInfoFile": "../node_modules/.tmp/baseline.tsbuildinfo"
+  },
+  "references": [
+    { "path": "../packages/core" },
+    { "path": "../blocks/core" },
+    { "path": "../blocks" },
+    { "path": "../packages/cli" },
+    { "path": "../packages/platform-node" }
+  ],
+  "include": ["**/*"]
+}

@@ -1,0 +1,49 @@
+version: 1
+
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+
+tests:
+  - name: github
+    description: |
+      Before the provider is picked, both setup steps show. Once it is
+      GitHub, the GitLab steps hide, the nested one too.
+    inputs:
+      provider.Provider: github
+    steps:
+      - block: provider
+        expect: success
+      - block: gitlab-step
+        expect: success
+      - block: pick-provider
+        expect: success
+      - block: github-step
+        expect: success
+      - block: gitlab-step
+        expect: hidden
+      - block: gitlab-extra
+        expect: hidden
+
+  - name: gitlab
+    description: |
+      Without steps, every block runs in document order. The GitHub step is
+      hidden, as the provider is GitLab, and passes as hidden.
+    inputs:
+      provider.Provider: gitlab
+
+  - name: nested
+    description: |
+      A block in a ShowWhen inside another shows only while both hold: the
+      outer one hides until the provider is picked.
+    inputs:
+      provider.Provider: gitlab
+    steps:
+      - block: gitlab-extra
+        expect: hidden
+      - block: provider
+        expect: success
+      - block: pick-provider
+        expect: success
+      - block: gitlab-extra
+        expect: success

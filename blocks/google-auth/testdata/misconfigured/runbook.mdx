@@ -1,0 +1,58 @@
+# GoogleAuth, misconfigured
+
+Each of these is a configuration error, which shows in the block's place.
+
+<GoogleAuth title="Sign in to Google Cloud" id="bad_tab" defaultTab="keys" />
+
+<GoogleAuth id="untitled" />
+
+<GoogleAuth id="blank" title="  " />
+
+<GoogleAuth id="two_blocks" title="Two block sources" detectCredentials={[{ block: "keys" }, { block: "other_keys" }]} />
+
+<GoogleAuth id="no_detection" title="Detection on" detectCredentials={true} />
+
+<GoogleAuth id="bad_prefix" title="A lower-case prefix" detectCredentials={[{ env: { prefix: "prod_" } }]} />
+
+`no_methods` lists no sign-in method, `unknown_method` names one GoogleAuth doesn't have, `tab_left_out` opens on a tab its `methods` leaves out, and `adc_left_out` looks in the Application Default Credentials, gcloud's own login, though it doesn't offer gcloud Config.
+
+<GoogleAuth id="no_methods" title="No method" methods={[]} />
+
+<GoogleAuth id="unknown_method" title="An unknown method" methods={["oauth", "adc"]} />
+
+<GoogleAuth id="tab_left_out" title="A tab left out" methods={["oauth"]} defaultTab="gcloud" />
+
+<GoogleAuth id="adc_left_out" title="gcloud's login left out" methods={["oauth"]} detectCredentials={["env", "adc"]} />
+
+<GoogleAuth id="half_a_client" title="An OAuth client ID alone" oauthClientId="fake-client.apps.example" />
+
+<GoogleAuth id="two_clients" title="An OAuth client two ways" oauthClientId="fake-client.apps.example" oauthClientSecret="fake-not-a-secret" oauthClientFile="~/client_secret.json" />
+
+`misspelled` names `impersonate_ss`, and the block is `impersonate_sa`.
+
+<GoogleAuth id="misspelled" title="A misspelled source" detectCredentials={[{ block: "impersonate_ss" }]} />
+
+`off` turns detection off, so it waits for the person to sign in.
+
+<GoogleAuth id="off" title="Sign in to Google Cloud" detectCredentials={false} defaultTab="gcloud" />
+
+`from_form` names a form, and `from_sign_in` another sign-in block: neither runs, so neither has outputs that hold a login.
+
+<Inputs id="config">
+```yaml
+variables:
+  - name: Project
+    type: string
+    default: fake-project-dev
+```
+</Inputs>
+
+<GoogleAuth id="from_form" title="From a form" detectCredentials={[{ block: "config" }]} />
+
+<GoogleAuth id="from_sign_in" title="From a sign-in block" detectCredentials={[{ block: "off" }]} />
+
+<Command id="keys" command="true" />
+
+<Command id="other_keys" command="true" />
+
+<Command id="impersonate_sa" command="true" />

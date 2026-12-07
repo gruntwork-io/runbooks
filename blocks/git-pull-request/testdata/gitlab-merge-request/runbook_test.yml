@@ -1,0 +1,50 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  # GITLAB_TOKEN is a fake, which runbooks test takes at face value and
+  # sends nowhere. Every proxy variable is a dead proxy, so a clone the
+  # mapping misses fails without leaving the machine.
+  - name: ready
+    env:
+      GITLAB_TOKEN: fake-gitlab-token-0001
+      GITLAB_HOST: ""
+      HTTPS_PROXY: http://127.0.0.1:9
+      https_proxy: http://127.0.0.1:9
+      NO_PROXY: ""
+      no_proxy: ""
+    inputs:
+      mr.MRTitle: Add the VPC module
+    steps:
+      - block: origin
+        expect: success
+      - block: infra
+        expect: success
+      - block: gitlab
+        expect: success
+      # It pushes, so a test never runs it: the step checks that it would.
+      - block: mr
+        expect: ready
+  # No GitLab token anywhere: gitlab finds no login, and the merge request
+  # waits for it alone, as its clone is done.
+  - name: no-login
+    env:
+      GITLAB_TOKEN: ""
+      GITLAB_ACCESS_TOKEN: ""
+      OAUTH_TOKEN: ""
+      HTTPS_PROXY: http://127.0.0.1:9
+      https_proxy: http://127.0.0.1:9
+      NO_PROXY: ""
+      no_proxy: ""
+    inputs:
+      mr.MRTitle: Add the VPC module
+    steps:
+      - block: origin
+        expect: success
+      - block: infra
+        expect: success
+      - block: gitlab
+        expect: skip
+      - block: mr
+        expect: blocked

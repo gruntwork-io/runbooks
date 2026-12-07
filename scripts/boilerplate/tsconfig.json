@@ -1,0 +1,15 @@
+// scripts/boilerplate/ holds the boilerplate recipes' script. It is not a
+// package: it reaches the platforms the app is built for by name, and the
+// plugin recipes' downloads (scripts/plugins/lock.ts), which reach the
+// lock's reader.
+{
+  "extends": "../../tsconfig.packages.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "tsBuildInfoFile": "../../node_modules/.tmp/scripts-boilerplate.tsbuildinfo"
+  },
+  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/platform-node" }],
+  "include": ["**/*"]
+}

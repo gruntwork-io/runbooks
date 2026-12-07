@@ -1,0 +1,85 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: misconfigured
+    steps:
+      - block: no_methods
+        expect: config_error
+        error_contains: "it lists no method"
+      - block: unknown_method
+        expect: config_error
+        error_contains: 'it names "device", which the block has no method for'
+      - block: tab_left_out
+        expect: config_error
+        error_contains: 'it is "pat", which methods leaves out'
+      - block: gitlab_left_out
+        expect: config_error
+        error_contains: 'it leaves out "pat", and the person may choose GitLab'
+      - block: oauth_on_gitlab
+        expect: config_error
+        error_contains: 'it names "oauth", and the block signs in to GitLab'
+      - block: untitled
+        expect: config_error
+        error_contains: "<GitAuth> needs the `title` prop."
+      - block: blank
+        expect: config_error
+        error_contains: "the `title` prop of <GitHubAuth>: it holds no text"
+      - block: bad_host
+        expect: config_error
+        error_contains: "not a GitHub host"
+      - block: instance_on_github
+        expect: config_error
+        error_contains: "instanceUrl names a GitLab instance"
+      - block: bad_instance
+        expect: config_error
+        error_contains: "not a GitLab instance URL"
+      - block: plain_http
+        expect: config_error
+        error_contains: "it names http://gitlab.corp.example, a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true}"
+      - block: plain_http_allowed
+        expect: skip
+      - block: plain_http_github
+        expect: config_error
+        error_contains: "it does nothing on GitHub"
+      - block: plain_http_https
+        expect: config_error
+        error_contains: "it allows plain http only for an http:// instance the block pins, and this block pins https://gitlab.corp.example: remove it"
+      - block: urls
+        expect: success
+      - block: url_from_form
+        expect: skip
+      - block: locked
+        expect: config_error
+        error_contains: "provider"
+      - block: two_blocks
+        expect: config_error
+        error_contains: "it names more than one block"
+      - block: bad_prefix
+        expect: config_error
+        error_contains: "a prefix is upper-case letters"
+      - block: bad_tab
+        expect: config_error
+        error_contains: 'it is "oauth" (Sign in with GitHub) or "pat"'
+      - block: tabs
+        expect: success
+      - block: tab_from_form
+        expect: fail
+      - block: misspelled
+        expect: config_error
+        error_contains: 'names "make_token", and no block has that id'
+      - block: from_sign_in
+        expect: config_error
+        error_contains: "off"
+  # A token in the environment, which `off` would find if it looked: it doesn't.
+  - name: detection off
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+    steps:
+      - block: off
+        expect: skip
+      # The runbook's errors are on purpose: a case expects them with a `config_error` step.
+      - block: bad_prefix
+        expect: config_error
+        error_contains: "a prefix is upper-case letters"

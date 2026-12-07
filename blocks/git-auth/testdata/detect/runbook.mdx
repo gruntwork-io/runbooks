@@ -1,0 +1,76 @@
+# GitAuth, detected
+
+`runbooks test` signs these blocks in with the `git` provider that takes a token at face value: it reads the environment and a block's outputs, sends the token nowhere, and never runs gh or glab. The app checks each token with its host.
+
+Each script spells the token it makes or checks in two pieces, such as `"fake-github-""token-0001"`, so the token itself is nowhere in this runbook: a test can look for it in what the window shows, and find it only if a block leaked it.
+
+`github` looks in the environment, then gh's login, as a block with no `detectCredentials` does. GitHubAuth locks its provider to GitHub.
+
+<GitHubAuth id="github" title="Sign in to GitHub" description="Use a token that can read the **infra** repositories." />
+
+`corp` signs in to a self-hosted GitLab. It reads only the `CORP_` variables, and a token goes only to the host `CORP_GITLAB_HOST` names, over https.
+
+<GitLabAuth
+  id="corp"
+  title="Sign in to the company GitLab"
+  instanceUrl="https://gitlab.corp.example"
+  detectCredentials={[{ env: { prefix: "CORP_" } }]}
+/>
+
+`minted` waits for `mint_token`, whose outputs hold a token, as a script that creates one would, marked sensitive.
+
+<Command
+  id="mint_token"
+  outputs={["GITHUB_TOKEN"]}
+  command={`echo "sensitive:GITHUB_TOKEN=fake-minted-""token-0001" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+<GitAuth
+  id="minted"
+  title="Sign in with the new token"
+  provider="github"
+  hideProviderSelect
+  detectCredentials={[{ block: "mint_token" }]}
+/>
+
+`lab` waits for `mint_lab`, whose outputs hold a GitLab token and the instance it is for, `LAB_HOST` when the environment sets it. `lab` pins no instance, so one over plain `http://` gives it no token: only a block that pins that instance with `instanceUrl` and sets `allowPlainHttp` sends a token over http.
+
+<Command
+  id="mint_lab"
+  outputs={["GITLAB_TOKEN", "GITLAB_HOST"]}
+  command={`echo "sensitive:GITLAB_TOKEN=fake-gitlab-""token-0001" >> "$RUNBOOK_OUTPUT"
+echo "GITLAB_HOST=\${LAB_HOST:-gitlab.lab.example}" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+<GitLabAuth id="lab" title="Sign in to the lab's GitLab" detectCredentials={[{ block: "mint_lab" }]} />
+
+`deploy` gets `github`'s token and host through `envFrom`, and only through it.
+
+<Command
+  id="deploy"
+  envFrom={["github"]}
+  command={`test "$GITHUB_TOKEN" = "fake-github-""token-0001" && test "$GITHUB_HOST" = github.com && test "$GH_HOST" = github.com || exit 7`}
+/>
+
+`release` gets `corp`'s token and the instance's host.
+
+<Command
+  id="release"
+  envFrom={["corp"]}
+  command={`test "$GITLAB_TOKEN" = "fake-gitlab-""token-0001" && test "$GITLAB_HOST" = gitlab.corp.example || exit 7`}
+/>
+
+`unnamed` names neither block, so it gets neither token, whatever the machine's environment holds.
+
+<Command
+  id="unnamed"
+  command={`test -z "$GITHUB_TOKEN" && test -z "$GITLAB_TOKEN" || exit 7`}
+/>
+
+`host` reads the host `github` publishes, an output any block may read. The token is never an output.
+
+<Command
+  id="host"
+  env={{ HOST: "{{ .outputs.github.GITHUB_HOST }}", PROVIDER: "{{ .outputs.github.GIT_PROVIDER }}" }}
+  command={`test "$HOST" = github.com && test "$PROVIDER" = github || exit 7`}
+/>

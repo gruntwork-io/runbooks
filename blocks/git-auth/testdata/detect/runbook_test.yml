@@ -1,0 +1,59 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: found
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+      CORP_GITLAB_TOKEN: fake-gitlab-token-0001
+      CORP_GITLAB_HOST: gitlab.corp.example
+    steps:
+      - block: github
+        expect: success
+      - block: corp
+        expect: success
+      - block: mint_token
+        expect: success
+      - block: minted
+        expect: success
+      - block: mint_lab
+        expect: success
+      - block: lab
+        expect: success
+      - block: deploy
+        expect: success
+      - block: release
+        expect: success
+      - block: unnamed
+        expect: success
+      - block: host
+        expect: success
+  # A token bound to another host is not sent to the instance: the CORP_
+  # token names gitlab.com, so corp finds nothing.
+  - name: a token for another host
+    env:
+      CORP_GITLAB_TOKEN: fake-gitlab-token-0001
+    steps:
+      - block: corp
+        expect: skip
+      - block: release
+        expect: blocked
+  - name: nothing in the environment
+    steps:
+      - block: github
+        expect: skip
+      - block: deploy
+        expect: blocked
+  # A token sent over http:// goes unencrypted, so only a block that pins
+  # the instance and sets allowPlainHttp gets one there. mint_lab's
+  # outputs name an instance over http://, in any case, which lab doesn't
+  # pin, so lab finds no token.
+  - name: an instance over plain http
+    env:
+      LAB_HOST: HTTP://gitlab.lab.example
+    steps:
+      - block: mint_lab
+        expect: success
+      - block: lab
+        expect: skip

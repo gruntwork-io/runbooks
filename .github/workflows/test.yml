@@ -5,16 +5,128 @@ on:
     branches: [main]
   pull_request:
 
+# A newer head of a pull request supersedes the checks of the one before:
+# a stack's restack pushes every head at once, and each old run would hold
+# a runner. A push to main has a group of its own commit, so it runs whole.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
+  # On a stack of pull requests only the tip tests (scripts/stack-tip.ts): a
+  # pull request below it passes on the tip's run, whose tree holds it. A push,
+  # a fork's pull request, one whose head is main, and one whose tip doesn't
+  # hold its head test in full.
+  stack-tip:
+    name: Stack tip
+    runs-on: ubuntu-latest
+    # A hung gh fails the job, and CI Summary fails with it, rather than every
+    # test job waiting out GitHub's six hours.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      covered-by: ${{ steps.decide.outputs.covered-by }}
+    steps:
+      - name: Checkout the gate's script
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/stack-tip.ts
+            mise.toml
+            mise.lock
+          sparse-checkout-cone-mode: false
+
+      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          install_args: bun
+          # install_args gives this cache a key of its own, saved in each pull
+          # request's scope (94 MiB on #1062) to spare a bun download.
+          cache: false
+
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ] || [ "$SAME_REPO" != true ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif decision=$(bun scripts/stack-tip.ts decide "$GITHUB_REPOSITORY" "$HEAD_REF" "$HEAD_SHA"); then
+            echo "$decision"
+            echo "$decision" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The gate could not decide, so this run tests."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The tip's run cancels each run below it that is still testing a head the
+  # tip's head holds: one from when that pull request was the tip. A run of a
+  # head it doesn't hold is that head's only test, and is left. A fork's token
+  # can't cancel, so a fork's pull request doesn't try.
+  cancel-below:
+    name: Cancel the runs below
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout the gate's script
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/stack-tip.ts
+            mise.toml
+            mise.lock
+          sparse-checkout-cone-mode: false
+
+      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          install_args: bun
+          # install_args gives this cache a key of its own, saved in each pull
+          # request's scope (94 MiB on #1062) to spare a bun download.
+          cache: false
+
+      - name: Cancel the runs below
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          WORKFLOW: ${{ github.workflow }}
+        run: bun scripts/stack-tip.ts cancel-below "$GITHUB_REPOSITORY" "$WORKFLOW" "$BASE_REF" "$HEAD_SHA"
+
   lint-typecheck:
     name: Lint & Typecheck
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # check-plugin-schemas and check-plugin-pins each read a release's SHA256SUMS,
+    # and check-boilerplate-pins a release from GitHub's API, with 4 tries of 5
+    # minutes on a stalling host. The job takes under 2 minutes.
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -33,48 +145,134 @@ jobs:
       - name: Typecheck
         run: bun check
 
+      - name: Plugin schemas are the pinned release's
+        run: just check-plugin-schemas
+
+      - name: Plugin pins are the pinned release's
+        run: just check-plugin-pins
+
+      # The API's unauthenticated rate limit is per address, which the runners share.
+      - name: Boilerplate pins are the pinned release's
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: just check-boilerplate-pins
+
   test-unit:
     name: Unit Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # fetch-boilerplate asks for each of its 3 files up to 4 times, 5 minutes a
+    # try. The job took 18 to 22 minutes on this tree's runs, most of it the
+    # author-text guard and the memory and time tests.
+    timeout-minutes: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Run backend unit tests
-        run: just test-backend
-
-      - name: Run web unit tests
-        run: just test-web
-
-      - name: Run TLS integration tests (Node runner)
-        run: just test-integration
+      # test-unit fetches the vendored boilerplate first (fetch-boilerplate):
+      # the cold-render tests run the CLI itself
+      # (packages/platform-node/src/integration/layers/boilerplateCli.test.ts).
+      - name: Run unit tests
+        run: just test-unit
 
   test-build:
     name: Build Verification
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # The job takes under 30 seconds. Its installs have no time limit of their own.
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build Electron app
+      - name: Build the app
         run: just build
 
-  test-e2e:
-    name: E2E Tests
+  test-plugins:
+    name: Plugin Binaries
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # fetch-plugins gives each of a binary's 4 tries 5 minutes, so a stalling
+    # release host could hold the job an hour. It takes under half a minute.
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # The host's platform, as a developer's `just fetch-plugins` would pick it.
+      - name: Fetch the plugin binaries the lock pins
+        run: just fetch-plugins
+
+      - name: Check them against the lock
+        run: just check-plugins linux-amd64
+
+  # The CLI of every platform resources/boilerplate.lock pins, each
+  # downloaded and checked against its hash. The other jobs fetch only this
+  # runner's, so a bad pin for another platform would first fail in a release
+  # run. Each fetch replaces the last one's CLI in resources/bin, so nothing
+  # else runs here.
+  test-boilerplate:
+    name: Boilerplate Binaries
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # fetch-boilerplate asks for each file up to 4 times, 5 minutes a try, so a
+    # stalling release host could hold the job for over an hour.
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Fetch the CLI of every platform the lock pins
+        run: |
+          for platform in $(jq -r '.cli | keys[]' resources/boilerplate.lock); do
+            just fetch-boilerplate "${platform%-*}" "${platform#*-}"
+          done
+
+  test-e2e:
+    name: E2E Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # Electron's installer has no time limit, and fetch-boilerplate asks for each
+    # of its 3 files up to 4 times, 5 minutes a try. The job takes 5 to 18 minutes.
+    timeout-minutes: 40
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -89,8 +287,18 @@ jobs:
           # binary or chrome-sandbox). Run install.js to populate the download cache,
           # then extract the cached zip ourselves with unzip (synchronous, complete).
           rm -rf node_modules/electron/dist node_modules/electron/path.txt
-          node node_modules/electron/install.js || true
-          zip="$(ls -1 "$HOME"/.cache/electron/*/electron-*-linux-x64.zip | head -n1)"
+          # install.js asks GitHub's release CDN once, and the CDN answers with an
+          # error at times (618), so ask again until the zip is cached: up to 3
+          # more times, 1, 2 then 4 seconds apart, as _electron-binary does. Only
+          # the installed version's zip counts: a cached zip of another one is stale.
+          version="$(jq -r .version node_modules/electron/package.json)"
+          for wait in 1 2 4 0; do
+            node node_modules/electron/install.js || true
+            if ls "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" >/dev/null 2>&1; then break; fi
+            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times, or node is missing." >&2; exit 1; fi
+            sleep "$wait"
+          done
+          zip="$(ls -1 "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" | head -n1)"
           rm -rf node_modules/electron/dist
           mkdir -p node_modules/electron/dist
           unzip -q "$zip" -d node_modules/electron/dist
@@ -114,22 +322,26 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ steps.pw-version.outputs.version }}
 
+      # The browser's libraries and Xvfb come from the runner's apt mirror, in
+      # bounded tries (.github/scripts/ci/apt-tries.sh); the browser comes from
+      # Playwright's own download, as the runner user.
+      - name: Install Playwright system deps
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh bunx playwright install-deps chromium
+
       - name: Install Playwright browsers
         if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --with-deps chromium
-
-      - name: Install Playwright system deps
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: bunx playwright install-deps chromium
-
-      - name: Build Electron app
-        run: just build
+        run: bunx playwright install chromium
 
       - name: Install Xvfb
-        run: sudo apt-get install -y xvfb
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
 
-      - name: Run E2E tests
-        run: xvfb-run --auto-servernum just test-e2e-run
+      - name: Run the app's E2E tests
+        # Without -noreset, Xvfb resets when its last client leaves and closes
+        # a launch still connecting as the other worker's app quits
+        # (e2e/x-server.ts). The screen is xvfb-run's default.
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just test-e2e
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -137,28 +349,110 @@ jobs:
         with:
           name: playwright-results
           path: |
-            web/test-results/
-            electron/e2e/test-results/
+            e2e/test-results/
           retention-days: 30
           if-no-files-found: ignore
 
-  test-runbooks:
-    name: Runbook Tests
+  # The app as a release packages it, unsigned and as a folder (`just
+  # package-local`): the Playwright specs tagged @packaged against its
+  # executable, and its runbooks-test on fixtures that use the bin and wasm
+  # folders beside it. A packaged app refuses the fake credential providers,
+  # the agent test port, Linux's hardcoded session key and the test trash
+  # folder, so the specs that need them run only in E2E Tests
+  # (e2e/playwright.packaged.config.ts).
+  test-e2e-packaged:
+    name: Packaged E2E Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
+    # package-local's fetch-boilerplate and fetch-plugins ask for each file up
+    # to 4 times, 5 minutes a try. electron-builder asks for Electron up to
+    # 4 times, 10 minutes a try, again on a 5xx or the CDN's 618, so the job
+    # needs no retry of its own as E2E Tests' install.js does. apt has no
+    # time limit of its own, so its installs run in bounded tries
+    # (.github/scripts/ci/apt-tries.sh).
+    timeout-minutes: 40
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Compile test CLI
-        run: just compile-test-cli
+      - name: Package the app
+        run: just package-local
+
+      # The specs keep Chromium's sandbox on (e2e/fixtures.ts), and an
+      # unpacked package's chrome-sandbox is the runner user's.
+      - name: Fix the package's chrome-sandbox permissions
+        run: |
+          sudo chown root:root out/linux-unpacked/chrome-sandbox
+          sudo chmod 4755 out/linux-unpacked/chrome-sandbox
+
+      # The libraries Chromium needs, which Electron needs too, in bounded
+      # tries (.github/scripts/ci/apt-tries.sh).
+      - name: Install Playwright system deps
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh bunx playwright install-deps chromium
+
+      - name: Install Xvfb
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
+
+      - name: Run the specs tagged @packaged against the package
+        # As E2E Tests runs them: without -noreset, Xvfb resets when its last
+        # client leaves and closes a launch still connecting (e2e/x-server.ts).
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just test-e2e-packaged
+
+      - name: Run the package's runbooks-test on fixtures
+        if: ${{ !cancelled() }}
+        run: just check-packaged-cli out/linux-unpacked/resources/bin
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-packaged-results
+          path: |
+            e2e/test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # `runbooks test` over every fixture in testdata/, through the
+  # baseline gate's fixture runner (baseline/gate/fixtures.ts): it applies the
+  # behaviour-change patches to a copy of testdata/ and runs packages/cli from
+  # source with this job's environment, so the test credentials reach the
+  # runbooks. The sign-in blocks run the real plugin binaries.
+  test-runbooks:
+    name: Runbook Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # The gate gives its run 45 minutes, fetch-plugins could take an hour on
+    # a stalling release host, and so could fetch-boilerplate.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Fetch the boilerplate CLI and the plugin binaries
+        run: |
+          just fetch-boilerplate
+          just fetch-plugins
 
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
@@ -181,39 +475,150 @@ jobs:
       - name: Run runbook tests
         env:
           RUNBOOKS_GITHUB_TOKEN: ${{ secrets.RUNBOOKS_GITHUB_TOKEN }}
-        run: resources/bin/runbooks-test test testdata/...
+        run: bun baseline/gate/fixtures.ts
 
   test-runbooks-app-token:
     name: Runbook Tests (GitHub App Token)
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # It runs one fixture, but fetch-plugins could take an hour on a stalling
+    # release host, and so could fetch-boilerplate.
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Compile test CLI
-        run: just compile-test-cli
+      - name: Fetch the boilerplate CLI and the plugin binaries
+        run: |
+          just fetch-boilerplate
+          just fetch-plugins
 
       - name: Run GitHub auth flows with installation token
         env:
-          # No RUNBOOKS_GITHUB_TOKEN: force the executor's fallback chain
-          # (RUNBOOKS_GITHUB_TOKEN -> GITHUB_TOKEN -> GH_TOKEN) to land on the
-          # ghs_ installation token, exercising validateInstallationToken.
+          # No RUNBOOKS_GITHUB_TOKEN: the GitHub sign-in's sources
+          # (RUNBOOKS_GITHUB_TOKEN -> GITHUB_TOKEN -> GH_TOKEN) land on the
+          # job's ghs_ installation token, which verify-auth.sh checks against
+          # GitHub's installation endpoint, as validateInstallationToken does.
           GITHUB_TOKEN: ${{ github.token }}
-        run: resources/bin/runbooks-test test testdata/feature-demos/github-auth/...
+        run: bun baseline/gate/fixtures.ts testdata/feature-demos/github-auth
 
-  test-docs:
-    name: Documentation Tests
+  # The baseline gate's other parts (baseline/gate/): the map of the old e2e
+  # specs, the fakes, and the toy blocks, which add themselves to the tree,
+  # run in the typecheck, lint, `runbooks test`, `runbooks mcp` and the
+  # window, then take themselves out. The fixtures run in Runbook Tests, and
+  # the window's CSP check (e2e/window.spec.ts) in E2E Tests.
+  baseline-gate:
+    name: Baseline Gate
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # fetch-boilerplate's curls, Electron's installer and apt have no time
+    # limit, so each of those steps has its own: 10 minutes each, apt's in
+    # three tries of 2 minutes (.github/scripts/ci/apt-tries.sh). The job
+    # took 78 s in run 46902805737, 49 s of it the toy block's step, so 35
+    # is those 30 minutes and room for the rest.
+    timeout-minutes: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # gate-toy-block's recipe fetches it too, and finds it here.
+      - name: Fetch the vendored boilerplate CLI
+        timeout-minutes: 10
+        run: just fetch-boilerplate
+
+      - name: Ensure Electron binary is installed
+        timeout-minutes: 10
+        run: |
+          # As E2E Tests does: install.js fills the download cache, and unzip
+          # extracts the cached zip, as install.js's own extraction is left
+          # half-done in CI. Up to 4 tries, 1, 2 then 4 seconds apart, and
+          # only the installed version's zip counts.
+          rm -rf node_modules/electron/dist node_modules/electron/path.txt
+          version="$(jq -r .version node_modules/electron/package.json)"
+          for wait in 1 2 4 0; do
+            node node_modules/electron/install.js || true
+            if ls "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" >/dev/null 2>&1; then break; fi
+            if [ "$wait" = 0 ]; then echo "The Electron download failed 4 times, or node is missing." >&2; exit 1; fi
+            sleep "$wait"
+          done
+          zip="$(ls -1 "$HOME"/.cache/electron/*/"electron-v$version-linux-x64.zip" | head -n1)"
+          rm -rf node_modules/electron/dist
+          mkdir -p node_modules/electron/dist
+          unzip -q "$zip" -d node_modules/electron/dist
+          printf 'electron' > node_modules/electron/path.txt
+          test -f node_modules/electron/dist/chrome-sandbox
+
+      # The window's specs keep Chromium's sandbox on (e2e/fixtures.ts).
+      - name: Fix Electron chrome-sandbox permissions
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+
+      - name: Install Xvfb
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
+
+      # Each gate runs unless the run was cancelled, even after a step before
+      # it failed (a gate, or a setup step only the window needs), so one run
+      # reports them all.
+      - name: The e2e specs' map
+        if: ${{ !cancelled() }}
+        run: just gate-e2e-specs
+
+      - name: The fakes
+        if: ${{ !cancelled() }}
+        run: just gate-fakes
+
+      - name: The toy blocks' lines outside their folders
+        if: ${{ !cancelled() }}
+        run: just gate-toy-block-count
+
+      - name: The toy blocks in the checks, runbooks test, runbooks mcp and the window
+        if: ${{ !cancelled() }}
+        # As E2E Tests runs the app's specs: without -noreset, Xvfb
+        # resets when its last client leaves and closes a launch still
+        # connecting (e2e/x-server.ts).
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just gate-toy-block
+
+      - name: Upload the toy blocks' window results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: baseline-gate-toy-block
+          path: e2e/test-results/toy-block/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  test-docs:
+    name: Documentation Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # The job takes under 40 seconds. Its installs have no time limit of their own.
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -224,29 +629,57 @@ jobs:
     name: CI Summary
     needs:
       [
+        stack-tip,
         lint-typecheck,
         test-unit,
         test-build,
+        test-plugins,
+        test-boilerplate,
         test-e2e,
+        test-e2e-packaged,
         test-runbooks,
         test-runbooks-app-token,
+        baseline-gate,
         test-docs,
       ]
     runs-on: ubuntu-latest
     if: always()
+    # It reads the other jobs' results in a shell script, in a few seconds.
+    timeout-minutes: 5
     steps:
       - name: Check results
         env:
+          STACK_TIP_RESULT: ${{ needs.stack-tip.result }}
+          TESTED: ${{ needs.stack-tip.outputs.run }}
+          COVERED_BY: ${{ needs.stack-tip.outputs.covered-by }}
           LINT_RESULT: ${{ needs.lint-typecheck.result }}
           UNIT_RESULT: ${{ needs.test-unit.result }}
           BUILD_RESULT: ${{ needs.test-build.result }}
+          PLUGINS_RESULT: ${{ needs.test-plugins.result }}
+          BOILERPLATE_RESULT: ${{ needs.test-boilerplate.result }}
           E2E_RESULT: ${{ needs.test-e2e.result }}
+          PACKAGED_E2E_RESULT: ${{ needs.test-e2e-packaged.result }}
           RUNBOOKS_RESULT: ${{ needs.test-runbooks.result }}
           RUNBOOKS_APP_RESULT: ${{ needs.test-runbooks-app-token.result }}
+          BASELINE_GATE_RESULT: ${{ needs.baseline-gate.result }}
           DOCS_RESULT: ${{ needs.test-docs.result }}
         run: |
-          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$DOCS_RESULT"; do
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+          if [ "$STACK_TIP_RESULT" != success ]; then
+            echo "CI failed: the Stack tip job did not decide whether this run tests."
+            exit 1
+          fi
+          # Covered only on a whole decision: run=false and the line naming the tip.
+          if [ "$TESTED" = false ] && [ -n "$COVERED_BY" ]; then
+            echo "$COVERED_BY"
+            exit 0
+          fi
+          if [ "$TESTED" != true ]; then
+            echo "CI failed: the Stack tip job gave run='$TESTED', neither true nor false with a covered-by line."
+            exit 1
+          fi
+          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$BOILERPLATE_RESULT" "$E2E_RESULT" "$PACKAGED_E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$BASELINE_GATE_RESULT" "$DOCS_RESULT"; do
+            # Each test job runs on run=true alone, so a skipped one is a failure too.
+            if [ "$result" != "success" ]; then
               echo "CI failed!"
               exit 1
             fi

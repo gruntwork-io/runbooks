@@ -1,0 +1,112 @@
+---
+title: <Chapter>
+---
+
+The `<Chapter>` block splits a long runbook into chapters, which Runbooks shows one at a time. Use it for a runbook that's best worked through in phases, such as setting up, deploying, and checking a service. A chapter runs nothing and isn't a step of the runbook's progress itself: the blocks inside it are.
+
+## Basic usage
+
+```mdx
+# Deploy the service
+
+This runbook sets up the service, deploys it, and checks that it's up.
+
+<Chapter title="Set up">
+
+## Configure the service
+
+<Inputs id="service" path="templates/service" />
+
+</Chapter>
+
+<Chapter title="Deploy">
+
+## Deploy
+
+<Command id="deploy" path="scripts/deploy.sh" inputsId="service" />
+
+</Chapter>
+
+<Chapter title="Verify">
+
+## Check the service
+
+<Check id="health" command="curl --fail https://my-service.example.com/health" />
+
+</Chapter>
+```
+
+Leave a blank line after the opening tag and before the closing tag, so that the content between them is read as markdown.
+
+Write each `<Chapter>` at the top level of the runbook. A `<Chapter>` inside another block or another chapter shows a configuration error, with its content under it, where it is.
+
+## Moving between chapters
+
+In a runbook with two or more chapters, the chapter on screen starts with a bar that stays at the top of the runbook as you scroll it:
+
+- **Contents** opens the table of contents, which lists every chapter by number and title, with how many of its [steps](/authoring/blocks/#progress) are done, such as "1/3". A chapter whose steps are all done gets a check mark. Pick a chapter to go to it.
+- The bar names the chapter on screen, such as "Chapter 2 of 3 · Deploy".
+- The **‹** and **›** buttons go to the previous and next chapters.
+
+Each chapter ends with links to the previous and next chapters.
+
+A runbook with no chapters, or with only one, has none of these: it shows all of its content at once, as it would without the block.
+
+A runbook opens at its first chapter, and so does a new or resumed session. When the runbook reloads, as it does when you edit it, the chapter on screen stays on screen, or the last chapter does if the runbook now has fewer.
+
+## Content outside chapters
+
+Content outside every chapter shows with each of them, where it is in the runbook. Put the runbook's title and introduction above the first chapter, so they head every chapter. A block outside the chapters, such as a `<Prerequisites>` above the first one, is on screen whichever chapter is.
+
+## Blocks in chapters
+
+Chapters only change what's on screen. A hidden chapter's blocks stay loaded, so:
+
+- Block IDs are shared by the whole runbook: each must be unique across every chapter.
+- A block can use the [inputs and outputs](/authoring/inputs-and-outputs/) of a block in any other chapter, and the credentials of a sign-in block in another chapter.
+- A block keeps its state while another chapter is on screen: a form keeps its values, and a command that's running keeps running.
+- Each block in a chapter is a [step](/authoring/blocks/#progress) of the runbook, as it would be outside one.
+
+A link to something in another chapter goes to that chapter first, then scrolls to it. A link a block shows to a block, such as the link to a block it's waiting for, also puts the keyboard focus on the block when the block is in another chapter. On the chapter on screen it only scrolls to the block, except for the yellow chip a form shows for an output it waits for, such as an [Inputs](/authoring/blocks/inputs/) block's, which focuses the block there too. A link you write in the text to something in another chapter leaves the focus where it was. When an agent asks you to approve a block in another chapter, that chapter comes on screen, with the block in view.
+
+Find in page (**Cmd+F** on macOS, or **Ctrl+F** on Windows and Linux) searches the chapter on screen and the content outside the chapters.
+
+## Props
+
+{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
+
+| Prop | Type | Required | Default | Shown | Description |
+| --- | --- | --- | --- | --- | --- |
+| `title` | `string` | Yes |  | Yes | The chapter's name, in plain text, which the chapter bar and Contents show. One without it, or with a blank one, is a configuration error, and the chapter is named by its number, such as "Chapter 2". It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
+| `inputsId` | `string \| string[]` | No |  | Yes | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
+
+**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
+
+{/* End of the props table. */}
+
+A chapter's configuration error shows with its line, and its content under it. A chapter needs an `id` only for a [runbook test](/authoring/testing/) to name it.
+
+The `title` is plain text. It can show a form's values and other blocks' outputs, as an [`<Admonition>`](/authoring/blocks/admonition/#values-in-the-text)'s text can: `{{ .inputs.name }}` is a field of an Inputs block that `inputsId` names, and `{{ .outputs.<id>.<key> }}` is an output of the block with that id.
+
+```mdx
+<Chapter title="Deploy {{ .inputs.AppName }}" inputsId="app">
+```
+
+## Instruction mode
+
+Chapters show the same in [instruction mode](/intro/instruction-mode/).
+
+## Testing
+
+[Runbook tests](/authoring/testing/) run the blocks in document order, whichever chapter each one is in, and a step can use the outputs of a block in an earlier chapter. A step can name a chapter by its `id`. It expects `success` when the chapter is configured, or `config_error`, with `error_contains`, when it isn't:
+
+```yaml
+steps:
+  - block: set_up
+    expect: success
+```
+
+:::tip[See it in action]
+The [chapters feature demo](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/chapters) splits a runbook into three chapters, with a command in one chapter that reads the output of a command in another.
+:::

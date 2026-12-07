@@ -216,6 +216,7 @@ variables:
 
 <Command
   id="setup-outputs"
+  outputs={["account_id", "region", "project_name"]}
   path="scripts/setup-outputs.sh"
   title="Setup Block Outputs"
   description="Runs a script that writes key=value pairs to `$RUNBOOK_OUTPUT`"
@@ -263,6 +264,7 @@ The `setup-outputs` command above wrote outputs. Now let's consume them downstre
 
 <Command
   id="cmd-inline-inputs"
+  outputs={["result"]}
   path="scripts/mixed-inputs-outputs.sh"
   env={{
     GREETING: "{{ .inputs.Greeting }}",
@@ -293,6 +295,7 @@ The `setup-outputs` command above wrote outputs. Now let's consume them downstre
 
 <Command
   id="list-complex-data"
+  outputs={["users", "teams"]}
   path="scripts/list-complex-data.sh"
   title="Produce Complex Outputs"
   description="Outputs JSON lists and maps via `$RUNBOOK_OUTPUT`"
@@ -588,14 +591,14 @@ These render the authentication UI. Skip if you don't have credentials -- the bl
   successMessage="AWS command ran!"
 />
 
-### Command with githubAuthId
+### Command with gitAuthId
 
 <Command
   id="gh-cmd"
   command="echo 'GitHub auth context would be active here'"
   title="GitHub-Authenticated Command"
   description="This command is gated on GitHub authentication."
-  githubAuthId="gh-auth-test"
+  gitAuthId="gh-auth-test"
   successMessage="GitHub command ran!"
 />
 
@@ -629,7 +632,7 @@ These render the authentication UI. Skip if you don't have credentials -- the bl
 
 <GitHubPullRequest
   id="pr-test"
-  githubAuthId="gh-auth-test"
+  gitAuthId="gh-auth-test"
   title="Create a Pull Request"
   description="Tests the GitHubPullRequest block rendering."
   prefilledPullRequestTitle="Test PR from Kitchen Sink"

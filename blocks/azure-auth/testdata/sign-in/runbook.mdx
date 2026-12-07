@@ -1,0 +1,33 @@
+# AzureAuth, signed in by hand
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source and the app's dev mode sign these blocks in against the fake Azure provider (`blocks/azure-auth/fake.ts`). None looks for credentials, so the person signs in.
+
+`cli` opens on the **Azure CLI** tab. The fake's browser sign-in reaches two tenants, so the person chooses one, then a subscription in it, or none.
+
+<AzureAuth id="cli" title="Sign in to Azure" detectCredentials={false} />
+
+`device` opens on the **Device Code** tab, which shows a page to open and a code to enter there. Its tenant is filled in.
+
+<AzureAuth
+  id="device"
+  title="Sign in with a device code"
+  description="Sign in from another device, such as a phone, at /very/long/path/that/goes/on/and/on/without/any/spaces/to/break/it/at/the/edge/of/the/window/so/it/has/to/wrap/inside/its/block."
+  defaultTab="device_code"
+  tenantId="00000000-0000-0000-0000-0000000fab01"
+  detectCredentials={false}
+/>
+
+`sp` opens on the **Service Principal** tab, its tenant filled in, and requires the Owner role. The fake knows one client secret and one federated token; the window's tests check that no message the window gets holds either, so this page doesn't name them.
+
+<AzureAuth
+  id="sp"
+  title="Azure Authentication (Optional)"
+  defaultTab="service_principal"
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  requiredRoles={[{ role: "Owner", scope: "/subscriptions/00000000-0000-0000-0000-00000000a001" }]}
+  detectCredentials={false}
+/>
+
+`deploy` gets `sp`'s credentials through `envFrom`, and checks it has a tenant without saying more.
+
+<Command id="deploy" envFrom={["sp"]} command={`test -n "$AZURE_TENANT_ID" || exit 7`} />

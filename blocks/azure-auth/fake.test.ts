@@ -1,0 +1,290 @@
+import { describe, expect, it } from "bun:test"
+import { type FakeAnswer, openFake, refusalOf } from "@runbooks/core/test-utils/fakePluginCalls"
+import { AZURE_FAKE } from "./fake.ts"
+
+// What the Azure fake answers to a call a block never sends, or to a value
+// it never builds, in the words of the Azure plugin's refusals.
+// The refusal texts that are the plugin's are copied from its source at
+// runbooks-plugins 6cb860a: crates/credential-azure/src/{cloud,params,plugin}.rs and
+// crates/transport/src/{plugin,serve}.rs.
+
+const invalid = (message: string) => ({ kind: "invalidParams", message })
+const refused = async (answer: Promise<FakeAnswer>) => refusalOf(await answer)
+const NOT_A_TENANT = "must be a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
+
+describe("the Azure fake's refusal of a call's pins and requirements", () => {
+  it("names every problem in one refusal, led by the call, pins by level then requirements", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    const level = (name: string) =>
+      `pins.${name} is not a level: the levels are tenant and subscription`
+    expect(await refused(session.detect([{ kind: "env" }], { pins: { zone: "x" } }))).toEqual(
+      invalid(`detect: ${level("zone")}`),
+    )
+    expect(await refused(session.signIn("cli", {}, { pins: { zone: "x" } }))).toEqual(
+      invalid(`signIn: ${level("zone")}`),
+    )
+    expect(
+      await refused(
+        session.detect([{ kind: "env" }], {
+          pins: { zone: "x", tenant: "not a tenant", aaa: "y", subscription: "s" },
+          requirements: [
+            { kind: "scopes", scopes: ["a"] },
+            { kind: "roles", roles: [{ role: "Owner" }, { role: " " }] },
+          ],
+        }),
+      ),
+    ).toEqual(
+      invalid(
+        `detect: ${level("aaa")}; pins.tenant ${NOT_A_TENANT}, not "not a tenant"; ${level("zone")}; requirements of kind scopes are not supported: Azure checks roles; a required role has no name`,
+      ),
+    )
+  })
+
+  it("takes a tenant pin that is a GUID or a domain, and a blank pin as none", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    // The plugin shows the pin without the white space at its ends.
+    for (const [pin, shown] of [
+      ["contoso", "contoso"],
+      ["-contoso.com", "-contoso.com"],
+      ["contoso..com", "contoso..com"],
+      ["--tenant", "--tenant"],
+      ["00000000-0000-0000-0000-00000000000", "00000000-0000-0000-0000-00000000000"],
+      [" bad value\n", "bad value"],
+    ] as const)
+      expect(await refused(session.detect([], { pins: { tenant: pin } }))).toEqual(
+        invalid(`detect: pins.tenant ${NOT_A_TENANT}, not "${shown}"`),
+      )
+    for (const pin of [
+      "",
+      "  ",
+      "00000000-0000-0000-0000-0000000C0501",
+      "Contoso.onmicrosoft.com",
+      "a-b.c",
+    ])
+      expect(await session.detect([], { pins: { tenant: pin } })).toEqual({
+        result: { found: false },
+      })
+  })
+})
+
+describe("the Azure fake's refusal of detection sources", () => {
+  const prefix = (shown: string) =>
+    `the env source's prefix must be capital letters, digits and underscores, starting with a letter and ending with _, such as CI_, not ${shown}`
+  const named = (shown: string) => `source ${shown} is not one this plugin names: it names "cli"`
+
+  it("refuses a prefix that is not capital letters, digits and underscores ending in one, whole and quoted", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    for (const bad of ["prod", "PROD", "1PROD_", "_", 'P"_', "P".repeat(70)])
+      expect(await refused(session.detect([{ kind: "env", prefix: bad }]))).toEqual(
+        invalid(`detect: ${prefix(`"${bad.replace('"', '\\"')}"`)}`),
+      )
+    expect(
+      await session.detect([
+        { kind: "env", prefix: "" },
+        { kind: "env", prefix: "CI_" },
+        { kind: "values", values: {}, from: "keys" },
+      ]),
+    ).toEqual({ result: { found: false } })
+  })
+
+  it("names every source it can't read, in the order given, in one refusal", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    expect(
+      await refused(
+        session.detect([
+          { kind: "env", prefix: "a" },
+          { kind: "named", name: "zzz" },
+          { kind: "named", name: "cli" },
+          { kind: "env", prefix: "B" },
+        ]),
+      ),
+    ).toEqual(invalid(`detect: ${prefix('"a"')}; ${named('"zzz"')}; ${prefix('"B"')}`))
+    expect(await refused(session.detect([{ kind: "named", name: 'a"b\n' }]))).toEqual(
+      invalid(`detect: ${named('"a\\"b\\n"')}`),
+    )
+  })
+})
+
+describe("the Azure fake's refusal of a sign-in's fields", () => {
+  const CLIENT = "00000000-0000-0000-0000-0000000a9901"
+  const TENANT = "00000000-0000-0000-0000-0000000c0501"
+  const sp = (fields: { readonly [name: string]: string }) =>
+    refused(openFake(AZURE_FAKE).then(({ session }) => session.signIn("service_principal", fields)))
+  const signIn = (message: string) => invalid(`signIn: ${message}`)
+
+  it("names every field its method lacks, sorted, with the method's own, ahead of anything else", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    expect(await refused(session.signIn("cli", { bbb: "2", aaa: "1" }))).toEqual(
+      signIn("the cli method has no field aaa, bbb; its fields are tenantId"),
+    )
+    expect(await refused(session.signIn("device_code", { aaa: "1" }))).toEqual(
+      signIn("the device_code method has no field aaa; its fields are tenantId"),
+    )
+    expect(await sp({ zz: "1", clientId: "x" })).toEqual(
+      signIn(
+        "the service_principal method has no field zz; its fields are clientId, tenantId, clientSecret, clientCertificatePath, federatedToken",
+      ),
+    )
+  })
+
+  it("refuses a tenant that is neither a GUID nor a domain, without the white space around it", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    const bad = (shown: string) => signIn(`fields.tenantId ${NOT_A_TENANT}, not ${shown}`)
+    expect(await refused(session.signIn("cli", { tenantId: " bad tenant " }))).toEqual(
+      bad('"bad tenant"'),
+    )
+    expect(await refused(session.signIn("device_code", { tenantId: "bad" }))).toEqual(bad('"bad"'))
+    // It leads the other problems of a service principal, which are named together.
+    expect(await sp({ clientId: "x", tenantId: " x y ", clientSecret: "s" })).toEqual(bad('"x y"'))
+  })
+
+  it("names what a service principal lacks all at once: its client, its tenant, and a secret, certificate or token", async () => {
+    const lacks = signIn(
+      "fields.clientId is required; fields.tenantId is required for a service principal; a service principal needs fields.clientSecret, fields.clientCertificatePath or fields.federatedToken",
+    )
+    expect(await sp({})).toEqual(lacks)
+    expect(await sp({ clientId: " ", tenantId: " ", clientSecret: " " })).toEqual(lacks)
+    expect(await sp({ clientId: " x ", clientSecret: "s" })).toEqual(
+      signIn(
+        `fields.clientId must be the app's client ID, a GUID, not "x"; fields.tenantId is required for a service principal`,
+      ),
+    )
+  })
+
+  it("takes only one of a secret, a certificate and a federated token, and a certificate that is a PEM file's absolute path", async () => {
+    const both = signIn(
+      "fill in only one of fields.clientSecret, fields.clientCertificatePath and fields.federatedToken",
+    )
+    const base = { clientId: CLIENT, tenantId: TENANT }
+    expect(await sp({ ...base, clientSecret: "s", federatedToken: "t" })).toEqual(both)
+    expect(
+      await sp({
+        ...base,
+        clientSecret: "s",
+        federatedToken: "t",
+        clientCertificatePath: "/c.pem",
+      }),
+    ).toEqual(both)
+    expect(await sp({ ...base, clientCertificatePath: " rel.pem " })).toEqual(
+      signIn("fields.clientCertificatePath must be an absolute path, not rel.pem"),
+    )
+    for (const path of ["/a/b.P12", "b.pfx"])
+      expect(await sp({ ...base, clientCertificatePath: path })).toEqual(
+        signIn(
+          `fields.clientCertificatePath: The Azure CLI takes a PEM certificate, not ${path}. Convert it with openssl pkcs12 -in <file> -out <file>.pem -nodes.`,
+        ),
+      )
+  })
+})
+
+describe("the Azure fake's refusal of the block's settings", () => {
+  const configured = async (settings: { readonly [name: string]: string }) =>
+    refusalOf((await openFake(AZURE_FAKE, { settings })).configured)
+
+  it("names every setting it lacks, sorted, ahead of the value of cloud", async () => {
+    expect(await configured({ foo: "1", bar: "2", cloud: "mars" })).toEqual(
+      invalid("configure: Azure has no setting bar, foo: its only setting is cloud"),
+    )
+    expect(await configured({ "a b": "1" })).toEqual(
+      invalid(
+        "configure: Azure has no setting (a name that is not an identifier): its only setting is cloud",
+      ),
+    )
+  })
+
+  it("takes the cloud public or usgovernment only, as written, showing a value only if it is an identifier", async () => {
+    const cloud = (shown: string) =>
+      invalid(`configure: settings.cloud must be public or usgovernment, not ${shown}`)
+    expect(await configured({ cloud: "mars" })).toEqual(cloud('"mars"'))
+    expect(await configured({ cloud: "" })).toEqual(cloud('""'))
+    expect(await configured({ cloud: "Public" })).toEqual(cloud('"Public"'))
+    expect(await configured({ cloud: "us gov" })).toEqual(
+      cloud('"(a name that is not an identifier)"'),
+    )
+    for (const taken of ["public", "usgovernment"])
+      expect(await configured({ cloud: taken })).toMatchObject({
+        result: { methods: expect.any(Array) },
+      })
+  })
+})
+
+describe("the Azure fake's words for reach, signInTo and a block that is not signed in", () => {
+  const TENANT = "00000000-0000-0000-0000-0000000c0501"
+  const callOf = async (method: string, params: unknown) => {
+    const { session } = await openFake(AZURE_FAKE)
+    return refused(session.call(method, params))
+  }
+
+  it("says a level without reach as the plugin does, showing it only if it is an identifier", async () => {
+    expect(await callOf("reach", { level: "subscription", ids: [TENANT] })).toEqual(
+      invalid("reach: level subscription does not offer reach: only tenant does"),
+    )
+    expect(await callOf("signInTo", { level: "a b", id: TENANT })).toEqual(
+      invalid(
+        "signInTo: level (a name that is not an identifier) does not offer reach: only tenant does",
+      ),
+    )
+  })
+
+  it("refuses more ids than a reach takes, and an id past the schema's length, in the plugin's words", async () => {
+    // 100 ids pass the count, and the call goes on to need a sign-in.
+    expect(await callOf("reach", { level: "tenant", ids: Array(100).fill(TENANT) })).toEqual({
+      kind: "notSignedIn",
+      message: "This block isn't signed in to Azure. Sign in first.",
+    })
+    expect(await callOf("reach", { level: "tenant", ids: Array(101).fill(TENANT) })).toEqual(
+      invalid("reach: ids holds 101 ids, more than 100"),
+    )
+    expect(await callOf("reach", { level: "tenant", ids: ["x".repeat(257)] })).toEqual(
+      invalid("the params of reach do not match credential.schema.json#/$defs/reachParams"),
+    )
+  })
+
+  it("refuses params it can't read in the plugin's words, which name the method's params in the schema", async () => {
+    expect(await callOf("reach", { level: "tenant", ids: TENANT })).toEqual(
+      invalid("the params of reach do not match credential.schema.json#/$defs/reachParams"),
+    )
+    expect(await callOf("signInTo", { level: "tenant" })).toEqual(
+      invalid("the params of signInTo do not match credential.schema.json#/$defs/signInToParams"),
+    )
+  })
+
+  it("refuses a signInTo for what is no tenant, or from a service principal, in the plugin's words", async () => {
+    const tenant = (shown: string) =>
+      invalid(
+        `signInTo: id is ${shown}, not a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com`,
+      )
+    expect(await callOf("signInTo", { level: "tenant", id: "contoso" })).toEqual(tenant("contoso"))
+    expect(await callOf("signInTo", { level: "tenant", id: "x y" })).toEqual(
+      tenant("(a name that is not an identifier)"),
+    )
+    const { session } = await openFake(AZURE_FAKE)
+    await session.signIn("service_principal", {
+      clientId: "00000000-0000-0000-0000-0000000a9901",
+      tenantId: TENANT,
+      clientSecret: "fake-azure-secret-0001",
+    })
+    expect(await refused(session.call("signInTo", { level: "tenant", id: TENANT }))).toEqual(
+      invalid(
+        "signInTo: a service principal signs in to its own tenant, with no person to sign in again",
+      ),
+    )
+  })
+
+  it("says the block is not signed in as the plugin does", async () => {
+    for (const method of ["env", "targets", "select"])
+      expect(
+        await callOf(
+          method,
+          method === "targets"
+            ? { level: "tenant" }
+            : method === "select"
+              ? { targets: { tenant: TENANT } }
+              : {},
+        ),
+      ).toEqual({
+        kind: "notSignedIn",
+        message: "This block isn't signed in to Azure. Sign in first.",
+      })
+  })
+})

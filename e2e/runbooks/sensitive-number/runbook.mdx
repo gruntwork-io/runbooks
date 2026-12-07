@@ -1,0 +1,28 @@
+# A sensitive number
+
+`pin` is a sensitive whole number, typed in a password box. `note` is a
+plain field, whose change shows when the engine has read what came before.
+
+<Inputs id="secrets">
+```yaml
+variables:
+  - name: pin
+    type: int
+    description: A sensitive whole number
+    sensitive: true
+  - name: note
+    type: string
+    description: A plain note
+    default: first
+```
+</Inputs>
+
+`show` reads the number, and gives one more than it.
+
+<Command
+  id="show"
+  inputsId="secrets"
+  env={{ PIN: "{{ .inputs.pin }}" }}
+  outputs={["pin_plus_one"]}
+  command={`echo "pin_plus_one=$((PIN + 1))" >> "$RUNBOOK_OUTPUT"`}
+/>

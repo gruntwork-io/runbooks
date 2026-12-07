@@ -2,73 +2,161 @@ name: Build and Release
 
 # Manual release flow (modeled on gruntwork-io/terragrunt's release.yml):
 #
-#   1. A maintainer creates a DRAFT GitHub release for the version, targeting a
-#      specific commit (not a branch). The draft holds the release notes.
-#   2. They run this workflow via "Run workflow", passing that version.
-#   3. `validate` confirms the draft exists, the tag is strict semver, and the
-#      draft targets a full commit SHA (so no new commits can slip in between
-#      draft creation and publishing).
+#   1. A maintainer runs this workflow via "Run workflow" (or
+#      `gh workflow run release.yml -f version=vX.Y.Z -f commit=<full SHA>`),
+#      passing the version and the full SHA of the commit to release.
+#   2. `validate` refuses anything but a proper release before it creates
+#      anything, each refusal an error annotation that names the input:
+#      - the version is vX.Y.Z;
+#      - the commit is the full SHA of a commit in this repository, so no
+#        later commit can slip in between the draft and its publishing;
+#      - main holds the commit (GitHub's compare of it with main is
+#        `identical` or `ahead`);
+#      - package.json's version at the commit is the version without its v,
+#        so the uptick PR merged;
+#      - the version is the next patch, minor or major of the highest
+#        published vX.Y.Z release by semver (no draft, no prerelease), and
+#        has no published release or tag;
+#      - CI (test.yml) concluded success on a push to main at the commit;
+#      - the app at the commit keeps its data in the released app's folder,
+#        `runbooks`, which the app imports each user's settings from: users
+#        who update would start with none of them (APP_USER_DATA in
+#        packages/platform-node/src/mcp/contract.ts).
+#   3. `validate` then creates the DRAFT release of the version, targeting
+#      the commit, with GitHub's generated notes from the highest published
+#      release on. A rerun of the same version and commit reuses its draft,
+#      so a failed build can run again; a draft of the version that targets
+#      another commit is refused.
 #   4. The per-platform `build-*` jobs build and package from that exact commit.
-#   5. `upload-assets` attaches the binaries + checksums to the draft release.
-#   6. The maintainer publishes the draft from the Releases page when ready.
+#   5. `upload-assets` deletes any assets an earlier run left on the draft,
+#      then attaches the binaries + checksums.
+#   6. The maintainer writes the notes and publishes the draft from the
+#      Releases page when ready.
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build (must match an existing draft release, e.g. v1.0.2)"
+        description: "Version to release, vX.Y.Z (e.g. v1.0.2)"
+        required: true
+        type: string
+      commit:
+        description: "Full 40-character SHA of the commit to release"
         required: true
         type: string
 
-permissions:
-  contents: write
+# One run of a version at a time, so two can't each create a draft of it. A
+# second run waits rather than cancel a build under way.
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+# No job holds a permission it doesn't name: each sets its own.
+permissions: {}
 
 jobs:
-  # Validate the release is an existing release with a valid semver tag,
-  # targeting an explicit commit SHA.
+  # Refuse anything but a proper release, then create the draft release of
+  # the version, targeting the commit, or reuse the one an earlier run made.
   validate:
     name: Validate Release
     runs-on: ubuntu-latest
+    # About three times its run: at most 14 s in the last four releases,
+    # before the gates, which add about 6 s.
+    timeout-minutes: 2
+    permissions:
+      contents: write # gh release create makes the draft, and the releases API shows drafts only to a token that can write
+      actions: read # the Actions API lists CI's runs at the commit
     outputs:
-      version: ${{ steps.resolve.outputs.version }}
-      ref: ${{ steps.resolve.outputs.ref }}
+      version: ${{ inputs.version }}
+      commit: ${{ inputs.commit }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Resolve version and ref
-        id: resolve
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/scripts/release/resolve-version-ref.sh
+        with:
+          persist-credentials: false
 
       - name: Validate semver
         env:
-          VERSION: ${{ steps.resolve.outputs.version }}
+          VERSION: ${{ inputs.version }}
         run: .github/scripts/release/validate-semver.sh "$VERSION"
 
       - name: Enforce commit SHA target
         env:
-          REF: ${{ steps.resolve.outputs.ref }}
-        run: .github/scripts/release/enforce-commit-sha.sh "$REF"
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-commit-sha.sh "$COMMIT"
+
+      - name: Enforce the commit is on main
+        env:
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-commit-on-main.sh "$COMMIT"
+
+      # Read at the release's commit: the checkout is the ref the workflow was
+      # started from.
+      - name: Enforce package.json's version
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-package-version.sh "$VERSION" "$COMMIT"
+
+      - name: Enforce an uptick from the published releases
+        id: uptick
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-uptick.sh "$VERSION"
+
+      - name: Enforce CI passed at the commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-ci-passed.sh "$COMMIT"
+
+      # Read at the release's commit: the checkout is the ref the workflow was
+      # started from.
+      - name: Enforce the released app's data folder
+        env:
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-app-user-data.sh "$COMMIT"
+
+      # Last, so a refused run leaves no draft behind. GitHub's generated
+      # notes, from the highest published release on, are the raw material
+      # the release notes replace.
+      - name: Create or reuse the draft release
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          PREVIOUS: ${{ steps.uptick.outputs.previous }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/create-draft.sh
 
   build-macos:
     name: Build macOS
     needs: validate
     runs-on: macos-latest
+    # Notarization on Apple's side has no known upper bound: on a slow day
+    # this job can pass its limit and fail, and a rerun reuses the draft.
+    timeout-minutes: 43 # three times its longest of the last four releases, 858 s
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.validate.outputs.ref }}
+          persist-credentials: false
+          ref: ${{ needs.validate.outputs.commit }}
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build Electron app
+      # app-out/, which package.json's `main` and `build.files` name. Both
+      # arches package the same build: it is JavaScript.
+      - name: Build the app
         run: just build
 
       # Build both arches in a single job, one arch at a time. This must NOT be
@@ -78,6 +166,12 @@ jobs:
       #      (fetch-boilerplate deletes the alternate). Each arch must be
       #      packaged with its matching boilerplate, so we re-fetch between
       #      passes — a both-at-once build would bundle the wrong-arch CLI.
+      #      So is `resources/bin/runbooks-test`, which compile-test-cli compiles
+      #      again for each pass.
+      #      The plugin binaries are arch-specific too: fetch-plugins
+      #      replaces them per pass, and check-plugins refuses the pass if
+      #      resources/bin, or the built app, holds any plugin binary that
+      #      resources/plugins.lock does not pin for that arch.
       #   2. A matrix had each job build BOTH arches anyway (the package.json
       #      `mac.target` arch arrays override the `--arm64`/`--x64` flag), so
       #      every artifact was produced twice under two artifact bundles. The
@@ -97,23 +191,41 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.MACOS_AC_PROVIDER }}
         run: |
           set -euo pipefail
+          # electron-builder alone gets the signing and notarizing secrets:
+          # every other command here runs the repository's code, compile-test-cli's
+          # Bun among them. They move out of the environment into `signing`,
+          # which `package` exports in a subshell that runs only
+          # electron-builder: exported, not passed as arguments, so they never
+          # show in the process list.
+          signing=(
+            APPLE_ID="$APPLE_ID"
+            APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD"
+            APPLE_TEAM_ID="$APPLE_TEAM_ID"
+          )
           # Only enable code signing when a certificate is actually configured.
           # An empty CSC_LINK is treated by electron-builder as a file path that
           # resolves to the project root, failing with "<projectDir> not a file".
           if [ -n "$MACOS_CERTIFICATE" ]; then
-            export CSC_LINK="$MACOS_CERTIFICATE"
-            export CSC_KEY_PASSWORD="$MACOS_CERTIFICATE_PASSWORD"
+            signing+=(CSC_LINK="$MACOS_CERTIFICATE" CSC_KEY_PASSWORD="$MACOS_CERTIFICATE_PASSWORD")
           else
             echo "No MACOS_CERTIFICATE secret set; building an unsigned macOS app."
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            signing+=(CSC_IDENTITY_AUTO_DISCOVERY=false)
           fi
+          unset MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          package() { (export "${signing[@]}" && mise x node -- npx electron-builder "$@"); }
 
           # arm64 pass (boilerplate arch arm64). `--publish never`: the
           # upload-assets job is the sole uploader; electron-builder must not
           # also push to the release (its implicit tag-publish caused duplicate,
           # racing uploads of identically named assets).
           just fetch-boilerplate darwin arm64
-          mise x node -- npx electron-builder --mac --arm64 --publish never
+          just fetch-plugins darwin-arm64
+          just check-plugins darwin-arm64
+          just compile-test-cli darwin arm64
+          package --mac --arm64 --publish never
+          # Signing must leave the plugin binaries as their release signed
+          # them (mac.signIgnore), or their pinned hashes no longer match.
+          just check-plugins darwin-arm64 out/mac-arm64/Runbooks.app/Contents/Resources/bin
 
           # Preserve the arm64 auto-update manifest: the x64 pass below rewrites
           # latest-mac.yml from scratch with only its own artifacts (electron-
@@ -123,7 +235,20 @@ jobs:
 
           # x64 pass (boilerplate arch amd64). Cross-built on the arm64 runner.
           just fetch-boilerplate darwin amd64
-          mise x node -- npx electron-builder --mac --x64 --publish never
+          just fetch-plugins darwin-amd64
+          just check-plugins darwin-amd64
+          # Bun downloads its x64 runtime to compile for it on this runner.
+          # The cross-compiled CLI keeps a signature codesign calls invalid
+          # ("code or signature have been modified"), where the arm64 one is
+          # ad-hoc linker-signed: electron-builder's signing replaces it, so
+          # only a signed release's Intel CLI has a valid one. Bun's x64
+          # runtime, here as on Linux and Windows, needs SSE4.2 (Intel Nehalem
+          # or AMD Bulldozer, or newer) and runs AVX2 code only on a CPU that
+          # has it, as Bun 1.4.3's docs say (bun-types' docs/installation.mdx);
+          # not tried on a CPU without AVX2.
+          just compile-test-cli darwin amd64
+          package --mac --x64 --publish never
+          just check-plugins darwin-amd64 out/mac/Runbooks.app/Contents/Resources/bin
 
           # Merge the arm64 entries back into the now-x64-only latest-mac.yml so
           # the published manifest lists both arches. electron-updater picks the
@@ -136,6 +261,13 @@ jobs:
           mise x node -- node .github/scripts/release/merge-mac-latest.mjs \
             out/latest-mac.yml out/latest-mac-arm64.yml out/latest-mac.yml
           rm -f out/latest-mac-arm64.yml
+
+      # The packaged CLI finds the boilerplate CLI, the WASM and the plugins
+      # beside it. It passes its environment to the scripts it runs, so this
+      # step holds no secret. The runner is arm64, so only the arm64 pass's
+      # CLI runs; the x64 pass writes out/mac and leaves out/mac-arm64.
+      - name: Check the packaged CLI
+        run: just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 
       # Fail the build loudly if any artifact is corrupt, instead of shipping a
       # bad file with a matching checksum (the original failure mode).
@@ -165,26 +297,48 @@ jobs:
     name: Build Linux
     needs: validate
     runs-on: ubuntu-latest
+    timeout-minutes: 7 # three times its longest of the last four releases, 131 s
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.validate.outputs.ref }}
+          persist-credentials: false
+          ref: ${{ needs.validate.outputs.commit }}
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build Electron app
+      # app-out/, which package.json's `main` and `build.files` name.
+      - name: Build the app
         run: just build
 
       - name: Fetch boilerplate
         run: just fetch-boilerplate linux amd64
 
+      - name: Fetch plugins
+        run: just fetch-plugins linux-amd64
+
+      # Nothing but the binaries resources/plugins.lock pins may be bundled.
+      - name: Check plugins before packaging
+        run: just check-plugins linux-amd64
+
+      - name: Compile the CLI
+        run: just compile-test-cli linux amd64
+
       # `--publish never`: the upload-assets job is the sole uploader.
       - name: Package for Linux
         run: mise x node -- npx electron-builder --linux --publish never
+
+      - name: Check the packaged plugins
+        run: just check-plugins linux-amd64 out/linux-unpacked/resources/bin
+
+      # It finds the boilerplate CLI, the WASM and the plugins beside it.
+      - name: Check the packaged CLI
+        run: just check-packaged-cli out/linux-unpacked/resources/bin
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -200,27 +354,55 @@ jobs:
     name: Build Windows
     needs: validate
     runs-on: windows-latest
+    timeout-minutes: 12 # three times its longest of the last four releases, 237 s
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.validate.outputs.ref }}
+          persist-credentials: false
+          ref: ${{ needs.validate.outputs.commit }}
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build Electron app
+      # app-out/, which package.json's `main` and `build.files` name.
+      - name: Build the app
+        shell: bash
         run: just build
 
       - name: Fetch boilerplate
         shell: bash
         run: just fetch-boilerplate windows amd64
 
+      - name: Fetch plugins
+        shell: bash
+        run: just fetch-plugins windows-amd64
+
+      # Nothing but the binaries resources/plugins.lock pins may be bundled.
+      - name: Check plugins before packaging
+        shell: bash
+        run: just check-plugins windows-amd64
+
+      - name: Compile the CLI
+        shell: bash
+        run: just compile-test-cli windows amd64
+
       # `--publish never`: the upload-assets job is the sole uploader.
       - name: Package for Windows
         run: mise x node -- npx electron-builder --win --publish never
+
+      - name: Check the packaged plugins
+        shell: bash
+        run: just check-plugins windows-amd64 out/win-unpacked/resources/bin
+
+      # It finds the boilerplate CLI, the WASM and the plugins beside it.
+      - name: Check the packaged CLI
+        shell: bash
+        run: just check-packaged-cli out/win-unpacked/resources/bin
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -236,11 +418,15 @@ jobs:
     name: Upload Release Assets
     needs: [validate, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 7 # three times its longest of the last four releases, 137 s
+    permissions:
+      contents: write # gh release upload attaches the installers to the draft
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.validate.outputs.ref }}
+          persist-credentials: false
+          ref: ${{ needs.validate.outputs.commit }}
 
       - name: Check if release exists
         id: check_release
@@ -262,6 +448,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
           CLOBBER: "true"
         run: .github/scripts/release/upload-assets.sh artifacts
 

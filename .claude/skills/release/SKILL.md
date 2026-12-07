@@ -1,98 +1,198 @@
 ---
 name: release
-description: Cut a Runbooks release - uptick package.json, create the draft GitHub release pinned to a commit, run the Build and Release workflow, and write the release notes with recordings and screenshots while it builds. Use when asked to release, cut, ship or uptick a version, or to write release notes.
+description: Cut a Runbooks release - check main is ready, open the uptick PR, run the Build and Release workflow, which makes the draft release pinned to a commit and attaches the installers, check the draft, and write the release notes with stills and recordings taken from the app. Use when asked to release, cut, ship or uptick a version, or to write release notes.
 ---
 
 # Releasing Runbooks
 
-A release is a draft GitHub release that pins one commit, plus a manually run workflow (`.github/workflows/release.yml`) that builds that commit and attaches the installers to the draft. A maintainer publishes the draft by hand; publishing creates the tag.
+A release is a GitHub release pinned to one commit of `main`. The Build and Release workflow (`.github/workflows/release.yml`), started by hand with a version and a commit, refuses anything but a proper release, creates the draft release of the version targeting the commit, builds the app for macOS, Linux and Windows from that commit, and attaches the installers to the draft. The maintainer publishes the draft, which creates the tag. `docs/src/content/docs/development/workflow.md` ("Releasing") describes the workflow.
 
-Work through the steps in order. Steps 1 to 4 are quick; step 5 fills the roughly 30 minutes the build takes.
+Do the steps in order. `X.Y.Z` is the new version, `vX.Y.Z` its tag, `vPREV` the last published tag, and `<sha>` the full 40-character lowercase SHA of the commit released.
 
-**Ask before each outward-facing action**: opening the uptick PR, creating the draft, starting the workflow, and writing notes into the draft. Never publish the release, and never merge the uptick PR. Those are the maintainer's.
+**Wait for the maintainer's go before each outward step**: pushing and opening a PR (the plugin bump of step 1.5, the macOS floor's, the uptick), starting the workflow (which both creates the draft and starts the build), rerunning its jobs or CI's, deleting a draft, and writing the notes into the draft. Never merge a PR and never publish the release: both are the maintainer's.
 
-Throughout, `X.Y.Z` is the new version and `vX.Y.Z` its tag.
+Work in worktrees of your own (`git worktree add`), never in a checkout another session may be using.
 
-## 1. Uptick the version in package.json
+## 1. Before starting
 
-Pick the version with the user if they didn't give one: a patch for fixes only, a minor otherwise.
+Stop and report the first check that fails.
 
-1. Fetch, then branch `chore/uptick-X.Y.Z` from `origin/main` in a fresh worktree. Don't switch the main checkout's branch.
-2. Change `"version"` in `package.json`. That is the whole commit: `bun.lock` doesn't record the version.
-3. Commit as `chore: uptick to X.Y.Z`, push, and open a PR with the same title. In the body, list the PRs merged since the last release (`git log --oneline vPREV..origin/main`).
-4. If Electron's major version changed since the last release, check that `MINIMUM_DARWIN_VERSION` in `.github/scripts/release/merge-mac-latest.mjs` still matches Electron's macOS floor (`LSMinimumSystemVersion` in `Electron.app/Contents/Info.plist`; macOS 13 = Darwin 22, 14 = 23, 15 = 24, 26 = 25). Raise it in its own PR before releasing if not.
-5. Wait for CI and for the maintainer to merge.
+1. **The maintainer said go.** Ask, unless they asked for this release themselves.
+2. **The version.** Find the last release and what changed since:
 
-## 2. Create the draft release
+   ```bash
+   git fetch origin
+   gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName'        # vPREV
+   gh release list --limit 10 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName'
+   git log --oneline vPREV..origin/main
+   ```
 
-Create it only once the uptick is on `main`.
+   The second command lists drafts: a draft already there for the version you pick is a release someone else started, and the workflow reuses it only for the commit it targets, so ask. Pick `X.Y.Z` with the maintainer: the next patch for fixes only, the next minor for anything new or changed. The workflow accepts only the next patch, minor or major of the highest published `vX.Y.Z` release by semver, not a draft and not a prerelease, and only a version with no published release or tag.
+3. **The uptick worktree.** `git worktree add <dir> -b chore/uptick-X.Y.Z origin/main`. Run the next two checks in `<dir>`.
+4. **`main` is green.** CI runs on each push to `main`:
 
-```bash
-gh release create vX.Y.Z --draft --title vX.Y.Z --target <full 40-char SHA> --notes ""
-```
+   ```bash
+   gh run list --workflow test.yml --branch main --event push --commit "$(git rev-parse HEAD)" --json status,conclusion,url
+   ```
 
-The title is the tag. The notes come in step 5.
+   It must show `"status":"completed"` and `"conclusion":"success"`. While it runs, wait.
+5. **The plugins.** `resources/plugins.lock` pins the plugin release the app runs, and the pins must be that release's:
 
-## 3. Point it at the commit to build
+   ```bash
+   just check-plugin-pins                                           # exit 0
+   grep '"version"' resources/plugins.lock | sort -u               # the pinned plugin version
+   gh release list -R gruntwork-io/runbooks-plugins --exclude-drafts --limit 1
+   ```
 
-The draft's target is what gets built, so it must be a **full commit SHA**. The workflow rejects a branch name or a short SHA, so that no later commit can slip into the release.
+   If the last command lists a newer plugin release than the lock pins, ask the maintainer whether this release needs it. If it does, it lands first, in its own PR (`just bump-plugins <version>`), and this step starts again.
 
-- The usual target is the uptick's merge commit: `git rev-parse origin/main` right after it merges. Confirm the SHA with the user if `main` has moved past it.
-- Check that the commit carries the new version. The workflow doesn't, and the installers and auto-update manifests take their version from it:
+## 2. The uptick PR
 
-  ```bash
-  git show <SHA>:package.json | grep '"version"'
-  gh release view vX.Y.Z --json targetCommitish,isDraft
-  ```
-
-- To retarget an existing draft: `gh release edit vX.Y.Z --target <SHA>`.
-
-## 4. Start the build
-
-```bash
-gh workflow run release.yml -f version=vX.Y.Z
-sleep 5 && gh run list --workflow release.yml --limit 1 --json databaseId,status,url
-```
-
-The input is the tag with its `v`. The workflow file itself comes from `main`; the code it builds comes from the draft's target.
-
-`validate` checks the draft, the semver tag and the SHA target. `build-macos`, `build-linux` and `build-windows` then run in parallel, and `upload-assets` attaches the results. Watch it in the background (`gh run watch <id> --exit-status`) and go on to step 5.
-
-When it finishes, the draft should hold 11 assets:
-
-- `Runbooks-X.Y.Z-mac-arm64.dmg` and `.zip`, `Runbooks-X.Y.Z-mac-x64.dmg` and `.zip`
-- `Runbooks-X.Y.Z-linux-x86_64.AppImage`, `Runbooks-X.Y.Z-linux-amd64.deb`
-- `Runbooks-X.Y.Z-win-x64.exe`
-- `latest-mac.yml`, `latest-linux.yml`, `latest.yml`, `SHA256SUMS`
+The uptick changes only `"version"` in `package.json`: `bun.lock` doesn't hold it, and the build reads it from `package.json`. To see what the last one changed, diff the commit vPREV targets with its parent:
 
 ```bash
-gh release view vX.Y.Z --json assets --jq '.assets[].name'
+t=$(gh release view vPREV --json targetCommitish --jq .targetCommitish)
+git diff --stat "$t^1" "$t"                                  # package.json | 2 +-
 ```
 
-If a job fails, read its log (`gh run view <id> --log-failed`) and report it. A re-run is safe: uploads overwrite. If the fix needs a new commit, retarget the draft (step 3) and run the workflow again.
+1. Set `"version": "X.Y.Z"` in `<dir>/package.json`. `git -C <dir> diff --stat` must show `package.json | 2 +-` and nothing else.
+2. If Electron changed major version since vPREV, check the macOS floor first (below).
+3. Commit as `chore: uptick to X.Y.Z`. On the maintainer's go, push and open the PR with that title. Its body says "Bumps the app version to X.Y.Z for the next release." and lists the PRs merged since vPREV, as `- title (#N)`, with no `@login`: GitHub notifies each account a PR body names. This turns GitHub's generated notes into that list, dropping their "by @login in URL" and their "New Contributors":
 
-## 5. Write the release notes while it builds
+   ```bash
+   gh api repos/gruntwork-io/runbooks/releases/generate-notes \
+     -f tag_name=vX.Y.Z -f target_commitish=main -f previous_tag_name=vPREV --jq .body \
+     | tr -d '\r' \
+     | sed -nE 's|^\* (.*) by @[^ ]+ in https://github\.com/gruntwork-io/runbooks/pull/([0-9]+)$|- \1 (#\2)|p'
+   ```
+
+   `tr` takes out carriage returns first: a release body GitHub returns, such as `gh release view`'s, ends its lines with CRLF, and the `sed` matches none of them. Then `grep -c @` on the list must print 0: put a title that holds an `@`, such as a dependency's `@types/node`, in backticks.
+
+4. Wait for its CI to pass and for the maintainer to merge it. `<sha>` is the commit the merge made on `main`, which `git rev-parse origin/main` also prints right after the merge:
+
+   ```bash
+   gh pr view <number> --json state,mergeCommit --jq '[.state, .mergeCommit.oid] | @tsv'   # MERGED  <sha>
+   git fetch origin && git show <sha>:package.json | grep '"version"'                       # "version": "X.Y.Z"
+   ```
+
+   Then wait for CI's push run on `main` at `<sha>` to conclude `success`: step 1.4's command with `--commit <sha>`. The workflow refuses the commit until it has.
+
+### The macOS floor
+
+`.github/scripts/release/merge-mac-latest.mjs` writes `MINIMUM_DARWIN_VERSION` into `latest-mac.yml`, and an installed app on an older macOS isn't offered the update. It must match the oldest macOS the Electron in the release runs on.
+
+```bash
+git diff vPREV origin/main -- package.json | grep '"electron"'    # no output: Electron is unchanged, nothing to do
+just _electron-binary
+plutil -extract LSMinimumSystemVersion raw node_modules/electron/dist/Electron.app/Contents/Info.plist
+```
+
+macOS 13 is Darwin 22, 14 is 23, 15 is 24, 26 is 25. If the floor is above `MINIMUM_DARWIN_VERSION`, raise it, as a full `x.y.z` string such as `'23.0.0'`, in its own PR, merged before the uptick.
+
+## 3. Start the build
+
+On the maintainer's go, start the workflow. This one step creates the draft release and starts the build:
+
+```bash
+before=$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+gh workflow run release.yml -f version=vX.Y.Z -f commit=<sha>
+gh run list --workflow release.yml --limit 5 --json databaseId,headSha,url \
+  --jq ".[] | select(.databaseId > $before) | [.headSha, .url] | @tsv"
+```
+
+Don't add `--ref`: the run takes `main`'s copy of the workflow, and builds `<sha>`. The last command prints the head commit and URL of each run started since `before`, the URL's last part its id; GitHub can take a few seconds to list a new run, so until it prints one, run it again. `--limit 1` alone, right after the dispatch, can list the previous release's run.
+
+When it prints more than one, another person started a run too: take the one whose head commit is `<sha>`. A dispatched run's head is `main`'s tip when it started, not its `commit` input, so it is `<sha>` only while nothing has merged since the uptick. When none matches, add `--user "$(gh api user --jq .login)"` to the last command, which then lists only the runs of the account `gh` signs in as.
+
+Its Validate Release job checks these in order, before it creates anything. A refused run creates nothing; its error annotation names the input, its value and what was expected (`gh run view <run id> --log-failed`):
+
+| Gate | Fix when it refuses |
+| --- | --- |
+| `version` is `vX.Y.Z`, with no pre-release or build suffix | Pass it with its `v`, as `v0.36.0`. |
+| `commit` is the full 40-character lowercase SHA of a commit in this repository | Pass `<sha>` as `gh pr view` printed it, never a branch or a short SHA. |
+| `main` holds the commit | Pass the uptick's merge commit, not its PR branch's head. |
+| `package.json` at the commit holds `X.Y.Z` | The uptick hasn't merged, or the commit is older than it: pass its merge commit. |
+| `version` is the next patch, minor or major of the highest published `vX.Y.Z`, with no published release or tag | Pass one of the three versions the annotation lists. One already published or tagged needs a new uptick to another version. |
+| CI (`test.yml`) concluded `success` on a push to `main` at the commit | No such run: pass a commit that was `main`'s head when CI ran. One under way or failed: wait for it, or rerun it on the maintainer's go, then start again. |
+| `APP_USER_DATA` in `packages/platform-node/src/mcp/contract.ts` at the commit is `"runbooks"`; an older commit that lacks the file is refused here too | Stop and tell the maintainer: a PR to `main` must set it back, and the release is of a commit after it. |
+
+Last, it creates the draft release `vX.Y.Z`, titled `vX.Y.Z`, targeting `<sha>`, with GitHub's generated notes from `vPREV` on, which step 7 replaces. If drafts of the version are already there:
+
+- One that targets `<sha>` is reused.
+- One that targets another commit is refused, naming both. Run with the draft's commit to build it again, or, on the maintainer's go, `gh release delete vX.Y.Z` and run again.
+- Two or more are refused. On the maintainer's go, delete all but the one to build.
+
+## 4. Watch it and check the draft
+
+```bash
+gh run watch <run id> --exit-status      # in the background; exits 0 once every job passed
+```
+
+A second run of the same version waits for the first to finish; it doesn't cancel it. GitHub keeps one waiting run of a version, though: a third run cancels the second while it waits. Upload Release Assets attaches only to a draft that still targets `<sha>`: if the draft is published or retargeted during the build, it uploads nothing. Never pass `--target` to `gh release edit`.
+
+Build macOS, which packages both architectures one after the other, takes longest. To see how long the last release's jobs took:
+
+```bash
+id=$(gh run list --workflow release.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run view "$id" --json jobs --jq '.jobs[] | "\(.name)\t\(((.completedAt | fromdate) - (.startedAt | fromdate)) / 60 | floor) min"'
+```
+
+Write the notes (step 5) meanwhile.
+
+When it passes, check the draft:
+
+```bash
+gh release view vX.Y.Z --json isDraft,targetCommitish,name --jq '[.isDraft, .targetCommitish, .name] | @tsv'   # true  <sha>  vX.Y.Z
+v=X.Y.Z
+diff <(gh release view "v$v" --json assets --jq '.assets[].name' | sort) <(printf '%s\n' \
+  "Runbooks-$v-mac-arm64.dmg" "Runbooks-$v-mac-arm64.zip" "Runbooks-$v-mac-x64.dmg" "Runbooks-$v-mac-x64.zip" \
+  "Runbooks-$v-linux-x86_64.AppImage" "Runbooks-$v-linux-amd64.deb" "Runbooks-$v-win-x64.exe" \
+  latest-mac.yml latest-linux.yml latest.yml SHA256SUMS | sort)                         # no output: the 11 assets, no more
+gh release download "v$v" -p SHA256SUMS -O - | wc -l                                     # 7, one per installer
+gh release download "v$v" -p latest-mac.yml -O - | grep -E 'url:|minimumSystemVersion' # both arches, and the floor
+```
+
+If a job fails, read `gh run view <run id> --log-failed` and report the failing step with its lines. Then, on the maintainer's go:
+
+- `gh run rerun <run id> --failed` runs the failed jobs again ("Re-run failed jobs"). A new run with the same version and commit works too: it reuses the draft. Upload Release Assets deletes every asset an earlier run left on the draft before it uploads.
+- A fix that needs a new commit: merge it to `main` and wait for its CI, then `gh release delete vX.Y.Z`, since the draft targets the old commit, and start the workflow with the new `<sha>`.
+
+### Not proven before a release
+
+CI packages only the Linux app, as a folder (`electron-builder --dir`), and tests that. Nothing before the release build makes or runs these, so a green build doesn't prove them:
+
+- The signed and notarized macOS app.
+- The Windows package. The release job builds it and runs `check-packaged-cli` on its CLI, but nobody has run the app on Windows hardware.
+- The installers: `--dir` writes no dmg, zip, AppImage, deb or nsis.
+- The Intel Mac's CLI, which the release never runs either (`check-packaged-cli` runs on the arm64 pass only), and whose cross-compiled signature is valid only once electron-builder signs it.
+
+Tell the maintainer these are unproven, so they can install from the draft's assets and try them before publishing.
+
+## 5. Write the release notes
 
 ### Gather the changes
 
 ```bash
-git log --oneline vPREV..<SHA>
-gh api repos/gruntwork-io/runbooks/releases/generate-notes \
-  -f tag_name=vX.Y.Z -f target_commitish=<SHA> -f previous_tag_name=vPREV --jq .body
+git log --oneline vPREV..<sha>
+gh release view vX.Y.Z --json body --jq .body
+git show <sha>:.github/release-notes/unreleased.md
 ```
 
-The second command gives GitHub's PR list, which goes at the bottom of the notes. Read each user-facing PR's description and diff rather than trusting its title. A commit pushed straight to `main` has no PR, so the generated list misses it: add it by hand.
+- `unreleased.md` holds entries written ahead, with the changes that make them: start from them. The first PR after the release empties it, down to its comment.
+- The second command gives the notes the workflow put on the draft: GitHub's list of the PRs since `vPREV`, which goes under "All changes", and its Full Changelog line. Read each user-facing PR's description and diff, not only its title. A commit pushed straight to `main` has no PR: add it by hand.
 
 ### Format
 
-Match the last few releases (`gh release view vPREV --json body --jq .body`). Keep the notes succinct, and write for someone who uses or authors runbooks, not for a contributor.
+Match the last releases (`gh release view vPREV --json body --jq .body`). Keep the notes short, and write for someone who uses or writes runbooks, not for a contributor.
 
 ````markdown
 ## 🛠️ Behavior Changes        (only if something existing now acts differently; goes first)
 
+- One line for each change, and what to write instead. (#120)
+
 ## ✨ New Features
 
-### Feature named for what the user can now do
+### Named for what the user can now do
 
 ```mdx
 <the smallest snippet that shows it>
@@ -100,7 +200,7 @@ Match the last few releases (`gh release view vPREV --json body --jq .body`). Ke
 
 One short paragraph: what it does, where it works, the limits worth knowing. [Docs](https://runbooks.gruntwork.io/...) (#123)
 
-📎 feature-name.mp4
+📎 feature-name.png
 
 ### Also new
 
@@ -120,34 +220,50 @@ One short paragraph: what it does, where it works, the limits worth knowing. [Do
 **Full Changelog**: https://github.com/gruntwork-io/runbooks/compare/vPREV...vX.Y.Z
 ````
 
-- Leave out sections with nothing in them. Dependency bumps, tests, CI and refactors appear only under "All changes".
-- Check each Docs link against `docs/src/content/docs/` at the release commit, including the anchor.
-- Put several PRs in one entry when they make one feature: `(#394, #395)`. GitHub doesn't link a range such as `#362–#365`, so list each number.
-- If a feature needs the new version to open a runbook that uses it, say so.
+- Leave out a section with nothing in it. Dependency bumps, tests, CI and refactors appear only under "All changes".
+- Put several PRs in one entry when they make one feature: `(#394, #395)`. GitHub doesn't link a range such as `#362–#365`: list each number.
+- If a runbook that uses a feature needs this version to open, say so, as v0.35.0's "A runbook that uses `tenants`, `azureTenants` or `cloud` needs this version."
 
-### Media
+### Check the docs links
 
-Every GUI change a reader would want to see gets media:
+Each `[Docs](...)` link must reach a page, and its `#anchor` a heading on it, in the docs at `<sha>`. In the worktree built for the pictures (media.md), build the docs site and check the notes against it:
 
-| Change | Media |
+```bash
+cd docs && bun install --frozen-lockfile && bun run build && cd ..
+.claude/skills/release/check-doc-links.sh <notes file>    # "checked N links", exit 0
+```
+
+It prints each link that fails, as `no page:` or `no anchor:`, and exits 1.
+
+## 6. Pictures
+
+Each change a reader would want to see gets a picture:
+
+| Change | Picture |
 | --- | --- |
-| The feature is an interaction: several steps, state that changes over time, something that folds, moves or updates as you type | A recording (`.mp4`) |
-| The change shows in one frame: a new dialog, field, label, layout or style | A screenshot (`.png`) |
-| No visible change, or a fix whose "after" looks like any other screen | None |
+| An interaction: several steps, state that changes over time, something that folds, moves or updates as you type | A recording (`.mp4`) |
+| It shows in one frame: a new field, label, layout or style | A still (`.png`) |
+| Nothing visible, or a fix whose "after" looks like any other screen | None |
 
-Capture from a build of the release commit, never from a dev build with unreleased changes. [media.md](media.md) has the capture method and its pitfalls: read it before recording.
+Read [media.md](media.md) before taking any: it builds the release commit and runs `capture.ts`, which launches the app with its window never shown, a mock keychain, its own user data and an empty home folder, and signs auth blocks in against the fakes. It refuses a picture whose text holds the machine's home folder, user name or host name: a still's block as it is shot, and a recording's whole page, text and field values, at every change from before its first frame to after its last. It knows no other private data, and reads only the app's own page, not an iframe's page, a shadow root, a canvas or an image, so look at every picture yourself too (media.md, "No private data"). A capture stopped with Ctrl-C once the app is up closes it and writes nothing; media.md says what a stop while it starts may leave. Keep the files in the scratch folder: never commit them or attach them to the release.
 
-Save the files under one directory in the scratchpad, named after the feature (`auto-collapse.mp4`, `custom-ca.png`). Watch every recording and look at every screenshot before handing them over: check that nothing personal shows (home paths, account names, tokens) and that a person could follow each action.
+## 7. Hand over
 
-### Hand over
+1. Write the notes to a file in the scratch folder, with a `📎 <file name>` line where each picture goes.
+2. Show the maintainer the notes, and each picture's full path and size.
+3. On their go, replace the draft's generated notes with yours and check it is still the same draft:
 
-GitHub has no API for the inline media a release body uses, so the maintainer drags the files in. `gh release upload` is wrong for this: it would list them among the downloads.
+   ```bash
+   gh release edit vX.Y.Z --notes-file <file>
+   gh release view vX.Y.Z --json isDraft,targetCommitish,name --jq '[.isDraft, .targetCommitish, .name] | @tsv'   # true  <sha>  vX.Y.Z
+   ```
 
-1. Write the notes to a file in the scratchpad, with a `📎 <file name>` line where each media file goes.
-2. Show the user the notes and the full paths of the media files.
-3. Once they approve, set the notes on the draft: `gh release edit vX.Y.Z --notes-file <file>`. Check afterwards that it is still a draft with the same target.
-4. Tell the user what is left for them: drag each file onto its 📎 line in the release editor, confirm the 11 assets are attached, and publish.
+4. Report to the maintainer:
+   - the draft's URL (`gh release view vX.Y.Z --json url --jq .url`), its commit, and the workflow run's URL and result;
+   - the asset check's output from step 4;
+   - the unproven list above;
+   - what is left for them: drag each picture onto its 📎 line in the draft's editor and delete the line, install from the draft's assets and try what is unproven, and publish.
 
 ## After publishing
 
-Nothing in the repo changes. Installed apps pick the release up from `latest*.yml` through auto-update. If fixes are needed after the tag exists, they ship as a patch release: start again from step 1.
+Installed apps pick the release up through `latest*.yml`. The first PR after it empties `.github/release-notes/unreleased.md`. A fix after the tag ships as a patch release: start again at step 1.

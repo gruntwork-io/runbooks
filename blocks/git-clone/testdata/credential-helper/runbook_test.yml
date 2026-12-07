@@ -1,0 +1,14 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: credential-helper
+    steps:
+      - block: github
+        expect: success
+      - block: clone
+        expect: fail
+        assertions:
+          - type: dir_not_exists
+            path: ../infra

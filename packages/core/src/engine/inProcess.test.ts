@@ -1,0 +1,2936 @@
+import { describe, expect, it, spyOn } from "bun:test"
+import { readFileSync } from "node:fs"
+import { inspect } from "node:util"
+import {
+  Cause,
+  DateTime,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Queue,
+  Redacted,
+  Result,
+  Schema,
+  SchemaGetter,
+  SchemaIssue,
+  SchemaRepresentation,
+  Scope,
+  Stream,
+  SubscriptionRef,
+} from "effect"
+import { FetchHttpClient, HttpEffect } from "effect/http"
+import { type Rpc, RpcClient, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
+import {
+  BlockId,
+  CredentialError,
+  defineCredential,
+  defineDisplay,
+  defineForm,
+  defineTask,
+  type OutputDecls,
+  PropError,
+  type TaskError,
+  type TaskEvent,
+  TaskFailed,
+} from "@runbooks/blocks-core/contract"
+import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
+import * as configErrorModule from "../document/configError.ts"
+import { MAX_ERRORS } from "../document/configError.ts"
+import { MAX_NESTING } from "../document/mdx.ts"
+import { CliInstaller } from "../domain/system/cliInstaller.ts"
+import { PathPicker } from "../domain/system/pathPicker.ts"
+import { FirstLaunch } from "../domain/system/firstLaunch.ts"
+import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
+import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
+import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
+import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
+import { Engine, type LiveEnvironment } from "./engine.ts"
+import { EngineHandlers } from "./handlers.ts"
+import { makeInProcessClient } from "./inProcess.ts"
+import {
+  AgentAccessMiddleware,
+  ApprovalId,
+  Caller,
+  CallerMiddleware,
+  DocumentView,
+  type EngineClient,
+  type EngineCommand,
+  type EngineServed,
+  EngineProtocol,
+  type BlockView,
+  type EventEnvelope,
+  Forbidden,
+  LIMITS,
+  type LoginPathState,
+  PERSON_ONLY,
+  SessionId,
+  type SessionView,
+  type SettingsChange,
+  type ShownView,
+} from "./protocol.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+/** What a client buffers of a stream unless a call says otherwise: effect's default. */
+const STREAM_BUFFER = 16
+const blockId = Schema.decodeSync(BlockId)
+const sessionId = Schema.decodeSync(SessionId)
+
+type Script = () => Stream.Stream<TaskEvent<string>, TaskError>
+
+/** What a toy `<Finds>` finds: a count, which its schema encodes as text. */
+const Found = Schema.Struct({
+  count: Schema.FiniteFromString,
+  note: Schema.optionalKey(Schema.String),
+})
+
+/** The characters of a one-digit count's findings as JSON, but its note's: the note is the rest. */
+const NOTE_OVERHEAD = JSON.stringify({ count: "6", note: "" }).length
+
+const finding = (count: number, note?: string): TaskEvent<never, typeof Found.Type> => ({
+  _tag: "Findings",
+  findings: note === undefined ? { count } : { count, note },
+})
+
+/** What each `<Finds command>` run gives. */
+const FINDERS: Readonly<
+  Record<string, () => Stream.Stream<TaskEvent<never, typeof Found.Type>, TaskError>>
+> = {
+  twice: () => Stream.make(finding(1), finding(2)),
+  fails: () =>
+    Stream.concat(
+      Stream.make(finding(3)),
+      Stream.fail(new TaskFailed({ message: "the check failed" })),
+    ),
+  hangs: () =>
+    Stream.concat(
+      Stream.make(finding(4), { _tag: "Log", stream: "stdout", line: "found 4" } as const),
+      Stream.never,
+    ),
+  fits: () => Stream.make(finding(6, "x".repeat(LIMITS.maxFindingsChars - NOTE_OVERHEAD))),
+  large: () => Stream.make(finding(5, "x".repeat(LIMITS.maxFindingsChars - NOTE_OVERHEAD + 1))),
+  infinite: () => Stream.make(finding(Number.POSITIVE_INFINITY)),
+  thenLarge: () => Stream.make(finding(7), finding(8, "x".repeat(LIMITS.maxFindingsChars))),
+  // Each of its runs finds the count of runs before it, but none after its second.
+  counts: (() => {
+    let runs = 0
+    return () => {
+      runs += 1
+      return runs <= 2 ? Stream.make(finding(runs)) : Stream.empty
+    }
+  })(),
+}
+
+/** The toy registry, with `<Run>` running the script its `command` names. An output whose key starts with `secret` is sensitive. */
+const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
+  ...TOY_REGISTRY,
+  Run: defineTask({
+    ...TOY_REGISTRY.Run,
+    outputs: (p) =>
+      Object.fromEntries(
+        (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
+      ),
+    run: (p) => scripts[p.command ?? ""]?.() ?? Stream.empty,
+  }),
+  /** A credential block whose instruction is a line of text and a link. */
+  CloudLogin: defineCredential({
+    ...TOY_REGISTRY.CloudLogin,
+    instruction: (p) => [
+      { kind: "text", markdown: `Sign in to the account ${p.account ?? "you use"}.` },
+      { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
+    ],
+  }),
+  /** A task whose runs find a count (`FINDERS`), as Prerequisites' find each tool. */
+  Finds: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Finds",
+    findings: Found,
+    run: (p) => FINDERS[p.command ?? ""]?.() ?? Stream.empty,
+  }),
+  /**
+   * A task that finds nothing, whose run gives what it found all the same:
+   * a block's bug its types rule out, which the engine must still handle.
+   */
+  FindsUndeclared: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "FindsUndeclared",
+    run: () =>
+      Stream.make({ _tag: "Findings", findings: { count: "1" } } as unknown as TaskEvent<never>),
+  }),
+  /** A task whose schema encodes a count as a number, which JSON can't hold when it isn't finite. */
+  FindsNumber: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "FindsNumber",
+    findings: Schema.Struct({ count: Schema.Number }),
+    run: () => Stream.make({ _tag: "Findings", findings: { count: Number.NaN } } as const),
+  }),
+  /**
+   * A task whose schema encodes a count as a bigint, which isn't JSON: a
+   * block's bug its types rule out (`TaskBlock.findings` encodes JSON), which
+   * the engine must still handle.
+   */
+  FindsBigInt: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "FindsBigInt",
+    findings: Schema.Struct({ count: Schema.BigInt }) as unknown as Schema.Codec<
+      { readonly count: bigint },
+      Schema.Json
+    >,
+    run: () => Stream.make({ _tag: "Findings", findings: { count: 1n } } as const),
+  }),
+  /** A task with its own words for its run, as Check has. */
+  Probe: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Probe",
+    labels: { run: "Probe", running: "Probing", again: "Probe again" },
+  }),
+  /**
+   * A task with a form of its own, a target and a sensitive token, whose
+   * words for its run say each value they are given, as GitClone's source
+   * field picks its words.
+   */
+  Deploys: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Deploys",
+    fields: () =>
+      Effect.succeed(
+        toyFormSpec([
+          { name: "target", type: "string" },
+          { name: "token", type: "string", sensitive: true },
+        ]),
+      ),
+    labels: (_p, values) => ({
+      run: `Deploy (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
+      running: "Deploying",
+    }),
+  }),
+  /**
+   * A task with a form of its own whose defaults link to `greet`'s outputs,
+   * a sensitive one and another, and whose words say each value they are
+   * given, as Deploys' do.
+   */
+  Ships: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Ships",
+    fields: () =>
+      Effect.succeed(
+        toyFormSpec([
+          { name: "key", type: "string", default: "{{ .outputs.greet.secret_token }}" },
+          { name: "note", type: "string", default: "{{ .outputs.greet.greeting }}!" },
+        ]),
+      ),
+    labels: (_p, values) => ({
+      run: `Ship (${Array.from(values, ([name, value]) => `${name}=${JSON.stringify(Redacted.value(value))}`).join(", ")})`,
+      running: "Shipping",
+    }),
+  }),
+  /** An alias of Probe, which has its words. */
+  Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
+  /** A task whose words for its run come from its props, as a pull request block's provider picks them. */
+  Opens: defineTask({
+    name: "Opens",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])) }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: [],
+    outputs: (): OutputDecls<string> => ({}),
+    run: () => Stream.empty,
+    instruction: () => [],
+    labels: (p) =>
+      p.provider === "gitlab"
+        ? { run: "Create Merge Request", running: "Creating Merge Request..." }
+        : { run: "Create Pull Request", running: "Creating Pull Request..." },
+  }),
+  /** An alias of Opens with its provider locked, as a merge request alias locks it. */
+  OpensOnGitLab: {
+    name: "OpensOnGitLab",
+    since: "0.1.0",
+    of: "Opens",
+    locked: { provider: "gitlab" },
+  },
+  /** A task whose `doneMessage` is its message once done with a pass, as Command's `successMessage` is. */
+  Tells: defineTask({ ...TOY_REGISTRY.Run, name: "Tells", messages: { success: "doneMessage" } }),
+  /** An alias of Tells, which has its messages. */
+  Teller: { name: "Teller", since: "0.1.0", of: "Tells", locked: { shell: "sh" } },
+  /** A task with a picture of its own, as Command's terminal. */
+  Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "square-terminal" }),
+  /** An alias of Pictured, which has its picture. */
+  PicturedAlias: { name: "PicturedAlias", since: "0.1.0", of: "Pictured", locked: { shell: "sh" } },
+  /** A task whose run finishes the session, as Finish's does. */
+  Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
+  /** An alias of Wrap, whose runs finish it too. */
+  Wrapper: { name: "Wrapper", since: "0.1.0", of: "Wrap", locked: { shell: "sh" } },
+  /** A task that folds its form once done, and its outputs, as GitClone does, one of them named twice. */
+  Folds: defineTask({ ...TOY_REGISTRY.Run, name: "Folds", folds: ["form", "outputs", "form"] }),
+  /** An alias of Folds, which folds them too. */
+  Folder: { name: "Folder", since: "0.1.0", of: "Folds", locked: { shell: "sh" } },
+  /** A task that names no part to fold. */
+  FoldsNone: defineTask({ ...TOY_REGISTRY.Run, name: "FoldsNone", folds: [] }),
+  /** A task whose instruction prints each value it reads, as a careless block's might. */
+  Says: defineTask({
+    name: "Says",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({}),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: [],
+    outputs: (): OutputDecls<string> => ({}),
+    run: () => Stream.empty,
+    instruction: (_p, reads) => [
+      {
+        kind: "text",
+        markdown: Array.from(
+          reads.values,
+          ([name, value]) => `${name}=${JSON.stringify(value)}`,
+        ).join(" "),
+      },
+    ],
+  }),
+  /** A task whose instruction is its `markdown` prop, as written. */
+  Writes: defineTask({
+    name: "Writes",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ markdown: Schema.String }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: [],
+    outputs: (): OutputDecls<string> => ({}),
+    run: () => Stream.empty,
+    instruction: (p) => [{ kind: "text", markdown: p.markdown }],
+  }),
+  /** A display block whose prop is a number written as text, as a client is sent it. */
+  Gauge: defineDisplay({
+    name: "Gauge",
+    since: "0.1.0",
+    class: "display",
+    props: Schema.Struct({ count: Schema.NumberFromString }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: [],
+    effects: [],
+  }),
+  /** A task whose schema decodes its prop and cannot encode it again: a bug in a block. */
+  OneWay: defineTask({
+    name: "OneWay",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({
+      value: Schema.String.pipe(
+        Schema.decodeTo(Schema.String, {
+          decode: SchemaGetter.passthrough(),
+          encode: SchemaGetter.forbiddenEncoding,
+        }),
+      ),
+    }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: [],
+    outputs: (): OutputDecls<string> => ({}),
+    run: () => Stream.empty,
+    instruction: () => [],
+  }),
+  /** A display block whose schema encodes its prop as a `Date`, which JSON cannot carry: a bug in a block. */
+  Dated: defineDisplay({
+    name: "Dated",
+    since: "0.1.0",
+    class: "display",
+    props: Schema.Struct({
+      at: Schema.Unknown.pipe(
+        Schema.decodeTo(Schema.String, {
+          decode: SchemaGetter.transform(String),
+          encode: SchemaGetter.transform(() => new Date(0)),
+        }),
+      ),
+    }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: [],
+    effects: [],
+  }),
+  /** A form whose `count` fields each have a problem, as a `boilerplate.yml` of that many wrong fields has. */
+  ManyBad: defineForm({
+    name: "ManyBad",
+    since: "0.1.0",
+    class: "form",
+    props: Schema.Struct({ count: Schema.Number, file: Schema.optionalKey(Schema.String) }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["values"],
+    effects: [],
+    outputs: () => ({}),
+    fields: ({ count, file = "form.yml" }) =>
+      Effect.fail([
+        new PropError({
+          prop: "path",
+          message: "Problem 1",
+          at: { file, line: 1, column: 1 },
+        }),
+        ...Array.from(
+          { length: count - 1 },
+          (_, index) =>
+            new PropError({
+              prop: "path",
+              message: `Problem ${index + 2}`,
+              at: { file, line: index + 2, column: 1 },
+            }),
+        ),
+      ]),
+  }),
+  /** A form whose fields cannot be read, as a template whose `boilerplate.yml` is missing. */
+  BadForm: defineForm({
+    name: "BadForm",
+    since: "0.1.0",
+    class: "form",
+    props: Schema.Struct({}),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["values"],
+    effects: [],
+    outputs: () => ({}),
+    fields: () =>
+      Effect.fail([
+        new PropError({ prop: "path", message: "There is no boilerplate.yml at ./gone." }),
+      ]),
+  }),
+})
+
+const CLOUD_INFO: ProviderInfo = {
+  methods: [
+    {
+      name: "keys",
+      label: "Access keys",
+      fields: [
+        { name: "accessKey", label: "Access key", required: true, secret: false },
+        { name: "secretKey", label: "Secret key", required: true, secret: true },
+      ],
+    },
+  ],
+  levels: [],
+  sources: [],
+  requirements: [],
+  names: ["CLOUD_TOKEN", "CLOUD_ACCOUNT", "account", "token"],
+}
+
+/** A cloud provider that finds nothing, signs in with keys, and gives `tok-SECRET` as a hidden output. */
+const cloud = (signedInWith: Array<Readonly<Record<string, Redacted.Redacted<string>>>>) => ({
+  cloud: (_config: ProviderConfig) => ({
+    info: CLOUD_INFO,
+    signIn: (_method: string, fields: Readonly<Record<string, Redacted.Redacted<string>>>) => {
+      signedInWith.push(fields)
+      return Stream.make({
+        _tag: "SignedIn" as const,
+        identity: { principal: "ada", kind: "user" as const, method: "keys", targets: {} },
+      })
+    },
+    env: Effect.succeed({
+      values: [
+        {
+          name: "account",
+          value: Redacted.make("111"),
+          sensitive: false,
+          to: ["output" as const],
+          file: false,
+        },
+        {
+          name: "token",
+          value: Redacted.make("tok-SECRET"),
+          sensitive: true,
+          to: ["output" as const],
+          file: false,
+        },
+      ],
+      expiresAt: Option.none(),
+    }),
+  }),
+})
+
+interface Harness {
+  readonly runbook: string
+  readonly scripts?: Readonly<Record<string, Script>>
+  readonly signedInWith?: Array<Readonly<Record<string, Redacted.Redacted<string>>>>
+  /** The settings as a person set them: none, so agent access is off, by default. */
+  readonly settings?: SettingsChange
+  /** What the entry point sets over the environment, and its reads of PATH: none by default. */
+  readonly liveEnvironment?: LiveEnvironment
+}
+
+/** What a test that drives the engine as an agent sets: agents may. */
+const AGENTS_ALLOWED: SettingsChange = { agentAccess: true }
+
+/** The engine, served by `EngineHandlers`, for a folder that holds `runbook` at `/rb/runbook.mdx`. */
+const served = ({
+  runbook,
+  scripts = {},
+  signedInWith = [],
+  settings = {},
+  liveEnvironment,
+}: Harness) =>
+  EngineHandlers.pipe(
+    Layer.provideMerge(
+      Engine.layer({
+        registry: registryWith(scripts),
+        appVersion: "0.31.0",
+        workingFolders: "/work",
+        stateFolders: "/state",
+        processEnvironment: {},
+        ...(liveEnvironment === undefined ? {} : { liveEnvironment }),
+      }),
+    ),
+    Layer.provideMerge(testSettingsStore(settings)),
+    Layer.provideMerge(makeTestBoilerplate()),
+    Layer.provideMerge(makeTestGitClient()),
+    Layer.provide(testCredentialProviders(cloud(signedInWith), [])),
+    Layer.provide(testSessionStore()),
+    Layer.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),
+  )
+
+/** Runs `use` with a client for each origin it names, against one engine. */
+const withClients = <A, E>(
+  harness: Harness,
+  use: (clients: {
+    readonly person: EngineClient
+    readonly agent: EngineClient
+  }) => Effect.Effect<A, E, Scope.Scope>,
+): Promise<A> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const person = yield* makeInProcessClient("person")
+      const agent = yield* makeInProcessClient("agent")
+      return yield* use({ person, agent })
+    }).pipe(Effect.scoped, Effect.provide(served(harness))),
+  )
+
+const opened = (client: EngineClient) =>
+  Effect.gen(function* () {
+    const result = yield* client.OpenSession({ path: RUNBOOK })
+    if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join("\n"))
+    return result.session
+  })
+
+/**
+ * Reads `stream` from its first item: returns once that has arrived, so
+ * what the test does next is read too. The effect it returns gives every
+ * item, once the stream ends.
+ */
+const subscribed = <A, E>(
+  subscribe: Effect.Effect<Queue.Dequeue<A, E | Cause.Done>, never, Scope.Scope>,
+) =>
+  Effect.gen(function* () {
+    const queue = yield* subscribe
+    const first = yield* Queue.take(queue)
+    return Effect.map(Stream.runCollect(Stream.fromQueue(queue)), (rest) => [first, ...rest])
+  })
+
+/**
+ * A person's watch of window commands, as a queue, once it is open: until
+ * it hears one, it may not be yet, so this sends `find` until it does.
+ */
+const windowWatch = (person: EngineClient) =>
+  Effect.gen(function* () {
+    const watched = yield* person.WatchWindowCommands(undefined, { asQueue: true })
+    let heard = Option.none<unknown>()
+    while (Option.isNone(heard)) {
+      yield* person.SendWindowCommand({ command: "find" })
+      heard = yield* Queue.take(watched).pipe(Effect.timeoutOption(Duration.seconds(1)))
+    }
+    return watched
+  })
+
+/** As `windowWatch`, main's watch of app commands, sending `openRunbook` until it hears one. */
+const appWatch = (person: EngineClient) =>
+  Effect.gen(function* () {
+    const watched = yield* person.WatchAppCommands(undefined, { asQueue: true })
+    let heard = Option.none<unknown>()
+    while (Option.isNone(heard)) {
+      yield* person.SendAppCommand({ command: "openRunbook" })
+      heard = yield* Queue.take(watched).pipe(Effect.timeoutOption(Duration.seconds(1)))
+    }
+    return watched
+  })
+
+/** Where `schema` holds a `Schema.Redacted`, as paths into its representation. */
+const redactedIn = (schema: Schema.Top): ReadonlyArray<string> => {
+  const found: Array<string> = []
+  const seen = new Set<object>()
+  const walk = (node: unknown, path: string): void => {
+    if (typeof node !== "object" || node === null || seen.has(node)) return
+    seen.add(node)
+    if ("id" in node && node.id === "effect/schema/Redacted") found.push(path)
+    for (const [key, inner] of Object.entries(node)) walk(inner, `${path}.${key}`)
+  }
+  walk(SchemaRepresentation.toRepresentation(schema.ast), "")
+  return found
+}
+
+/** The defect a call died with, as a client sees it. */
+const defectOf = <A, E>(exit: Exit.Exit<A, E>): unknown =>
+  Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+
+const FORM = [
+  '<Form id="config">',
+  "```yaml",
+  "- name: region",
+  "  type: string",
+  "  default: us-east-1",
+  "- name: password",
+  "  type: string",
+  "  sensitive: true",
+  "```",
+  "</Form>",
+].join("\n")
+
+const RUNBOOK_TEXT = [
+  FORM,
+  '<Run id="greet" command="greet" outputs={["greeting", "secret_token"]} />',
+  '<Run id="hang" command="hang" />',
+  '<CloudLogin id="cloud" detect={false} />',
+].join("\n\n")
+
+const greet: Script = () =>
+  Stream.make(
+    { _tag: "Log", stream: "stdout", line: "hello" },
+    { _tag: "Log", stream: "stderr", line: "warn" },
+    { _tag: "Output", key: "greeting", value: "hi" },
+    { _tag: "Output", key: "secret_token", value: "s3cr3t-value" },
+  )
+
+const hang: Script = () => Stream.never
+
+describe("the in-process transport", () => {
+  it("opens, lists, shows and closes sessions, and answers a fault as a typed error", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        expect(view.trust.trusted).toBe(false)
+        expect(view.blocks.map((b) => b.block)).toEqual(
+          ["config", "greet", "hang", "cloud"].map((id) => blockId(id)),
+        )
+        expect(yield* person.ListSessions()).toEqual([
+          { session: view.session, name: view.name, path: RUNBOOK, blocks: 4, openedBy: "person" },
+        ])
+        expect(yield* person.GetSession({ session: view.session })).toEqual(view)
+
+        const missing = yield* Effect.flip(person.OpenSession({ path: "/rb/missing.mdx" }))
+        expect(missing).toMatchObject({ _tag: "RunbookUnreadable", path: "/rb/missing.mdx" })
+
+        yield* person.CloseSession({ session: view.session })
+        expect(yield* person.ListSessions()).toEqual([])
+        expect(yield* Effect.flip(person.GetSession({ session: view.session }))).toMatchObject({
+          _tag: "UnknownSession",
+          session: view.session,
+        })
+      }),
+    )
+  })
+
+  it("reloads no files of a block that shows none changed on disk, and names a block the session lacks", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        const { hash } = yield* person.GetDocument({ session })
+        expect(yield* person.ReloadFiles({ session, block: blockId("greet"), hash })).toEqual({
+          _tag: "NotShown",
+        })
+        const gone = yield* Effect.flip(
+          person.ReloadFiles({ session, block: blockId("gone"), hash }),
+        )
+        expect(gone).toMatchObject({ _tag: "UnknownBlock", session, block: "gone" })
+        expect(yield* person.GetSession({ session })).toEqual(view)
+      }),
+    )
+  })
+
+  it("reads a block's script files for a person and an agent alike, from the document the session holds, and names a block it lacks", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        const { hash } = yield* person.GetDocument({ session })
+        for (const client of [person, agent]) {
+          // The toy `<Run>` declares no scripts.
+          expect(yield* client.GetScriptFiles({ session, block: blockId("greet") })).toEqual({
+            document: hash,
+            files: [],
+          })
+          const gone = yield* Effect.flip(
+            client.GetScriptFiles({ session, block: blockId("gone") }),
+          )
+          expect(gone).toMatchObject({ _tag: "UnknownBlock", session, block: "gone" })
+        }
+        const closed = sessionId("closed")
+        expect(
+          yield* Effect.flip(person.GetScriptFiles({ session: closed, block: blockId("greet") })),
+        ).toMatchObject({ _tag: "UnknownSession", session: closed })
+        expect(yield* person.GetSession({ session })).toEqual(view)
+      }),
+    )
+  })
+
+  // A reload keeps the session's trust, so an agent that wrote a script could reload it trusted.
+  it("refuses an agent's reload of a block's files, which only a person chooses", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        const { hash } = yield* person.GetDocument({ session })
+        for (const block of [blockId("greet"), blockId("gone")])
+          expect(yield* Effect.flip(agent.ReloadFiles({ session, block, hash }))).toMatchObject({
+            _tag: "Forbidden",
+            command: "ReloadFiles",
+            origin: "agent",
+            reason: "personOnly",
+          })
+        expect(yield* person.GetSession({ session })).toEqual(view)
+      }),
+    )
+  })
+
+  it("answers a runbook it refuses with its errors, as a result", async () => {
+    await withClients({ runbook: "<Nope />" }, ({ person }) =>
+      Effect.gen(function* () {
+        const result = yield* person.OpenSession({ path: RUNBOOK })
+        expect(result._tag).toBe("Invalid")
+      }),
+    )
+  })
+
+  it("opens a session that reloads its runbook, keeping its trust, only for a person", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        for (const watch of ["runbook", "runbookAndFiles"] as const)
+          expect(yield* Effect.flip(agent.OpenSession({ path: RUNBOOK, watch }))).toMatchObject({
+            _tag: "Forbidden",
+            command: "OpenSession",
+            origin: "agent",
+            reason: "watchReloads",
+          })
+        expect(yield* person.ListSessions()).toEqual([])
+        for (const watch of ["off", "notice"] as const)
+          expect((yield* agent.OpenSession({ path: RUNBOOK, watch }))._tag).toBe("Opened")
+        expect((yield* person.OpenSession({ path: RUNBOOK, watch: "runbookAndFiles" }))._tag).toBe(
+          "Opened",
+        )
+      }),
+    )
+  })
+
+  it("lists who opened each session, as its OpenSession's caller was", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const persons = yield* opened(person)
+        const agents = yield* opened(agent)
+        const openers = Effect.map(person.ListSessions(), (all) =>
+          all.map(({ session, openedBy }) => [session, openedBy]),
+        )
+        expect(yield* openers).toEqual([
+          [persons.session, "person"],
+          [agents.session, "agent"],
+        ])
+        // An agent's list says the same.
+        expect((yield* agent.ListSessions()).map(({ openedBy }) => openedBy)).toEqual([
+          "person",
+          "agent",
+        ])
+        yield* person.CloseSession({ session: persons.session })
+        const again = yield* opened(person)
+        expect(yield* openers).toEqual([
+          [agents.session, "agent"],
+          [again.session, "person"],
+        ])
+      }),
+    )
+  })
+
+  it("lets an agent close a session an agent opened, and no other; a person closes either", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const persons = yield* opened(person)
+        const agents = yield* opened(agent)
+        const sessions = Effect.map(person.ListSessions(), (all) => all.map((s) => s.session))
+        expect(yield* Effect.flip(agent.CloseSession({ session: persons.session }))).toEqual(
+          new Forbidden({ command: "CloseSession", origin: "agent", reason: "openedByPerson" }),
+        )
+        expect(yield* sessions).toEqual([persons.session, agents.session])
+        yield* agent.CloseSession({ session: agents.session })
+        expect(yield* sessions).toEqual([persons.session])
+        const again = yield* opened(agent)
+        yield* person.CloseSession({ session: again.session })
+        yield* person.CloseSession({ session: persons.session })
+        expect(yield* sessions).toEqual([])
+      }),
+    )
+  })
+
+  it("runs a block, streams its events, and pages its log", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, scripts: { greet } }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const target = { session: view.session, block: blockId("greet") }
+        const recording = yield* subscribed(
+          person.Events({ session: view.session }, { asQueue: true }),
+        )
+        expect(yield* person.RunBlock(target)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Blocked", by: [{ _tag: "Untrusted" }] },
+        })
+        expect(
+          yield* person.TrustSession({ session: view.session, hash: view.trust.hash }),
+        ).toEqual({ _tag: "Trusted" })
+        const started = yield* person.RunBlock(target)
+        if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
+        const done = yield* person.WaitForBlock({ ...target, timeoutMillis: 5000 })
+        expect(done.timedOut).toBe(false)
+        expect(statusOf(done.block)).toEqual({ _tag: "Done", outcome: "success" })
+
+        const page = asTask(yield* person.GetBlock({ ...target, logOffset: 1, logLimit: 1 }))
+        expect(page.log).toEqual({
+          run: started.run,
+          offset: 1,
+          total: 2,
+          lines: [{ stream: "stderr", text: "warn", at: expect.anything() }],
+        })
+        const shown = {
+          greeting: { _tag: "Shown", value: "hi" },
+          secret_token: { _tag: "Hidden" },
+        } as const
+        expect(page.outputs).toEqual(shown)
+        expect(yield* person.GetOutputs({ session: view.session })).toEqual({ greet: shown })
+
+        yield* person.ResetBlock(target)
+        expect(statusOf(yield* person.GetBlock(target))).toEqual({ _tag: "Idle" })
+
+        yield* person.CloseSession({ session: view.session })
+        const events = yield* recording
+        const tags = events.map(({ event }) => event._tag)
+        expect(tags).toContain("TrustChanged")
+        expect(tags).toContain("LogLines")
+        expect(tags).toContain("OutputsPublished")
+        expect(tags).toContain("OutputsWithdrawn")
+        expect(tags.at(-1)).toBe("SessionClosed")
+        expect(events.map(({ sequence }) => sequence)).toEqual(events.map((_, i) => i))
+        expect(events.every((e) => e.session === view.session)).toBe(true)
+      }),
+    )
+  })
+
+  it("cancels a run, and names the block or class a command does not apply to", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, scripts: { hang } }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const on = (block: string) => ({ session: view.session, block: blockId(block) })
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        expect((yield* person.RunBlock(on("hang")))._tag).toBe("Started")
+        expect(yield* person.CancelBlock(on("hang"))).toBe("cancelled")
+        expect(yield* person.CancelBlock(on("hang"))).toBe("notRunning")
+
+        expect(yield* Effect.flip(person.GetBlock(on("nope")))).toMatchObject({
+          _tag: "UnknownBlock",
+          block: "nope",
+        })
+        expect(yield* Effect.flip(person.CancelBlock(on("config")))).toMatchObject({
+          _tag: "WrongClass",
+          class: "form",
+          expected: ["task"],
+        })
+      }),
+    )
+  })
+
+  it("carries a failed run's error and an unavailable credential's error as the values they are", async () => {
+    const fail: Script = () => Stream.fail(new TaskFailed({ message: "exit 2", exitCode: 2 }))
+    await withClients(
+      { runbook: '<Run id="bad" command="fail" />\n\n<GitLogin id="git" />', scripts: { fail } },
+      ({ person }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          const on = (block: string) => ({ session: view.session, block: blockId(block) })
+          yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+          yield* person.RunBlock(on("bad"))
+          const failed = (yield* person.WaitForBlock({ ...on("bad"), timeoutMillis: 5000 })).block
+          expect(statusOf(failed)).toEqual({
+            _tag: "Failed",
+            error: new TaskFailed({ message: "exit 2", exitCode: 2 }),
+          })
+          const git = asCredential(
+            (yield* person.WaitForBlock({ ...on("git"), timeoutMillis: 5000 })).block,
+          )
+          expect(git.credential).toMatchObject({ _tag: "Unavailable" })
+          expect(git.credential?._tag === "Unavailable" && git.credential.error).toBeInstanceOf(
+            CredentialError,
+          )
+        }),
+    )
+  })
+
+  it("enters and confirms values, counting an agent's as reviewed, and shows a sensitive one hidden", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(agent)
+        const config = { session: view.session, block: blockId("config") }
+        const set = yield* agent.SetValues({
+          ...config,
+          values: { password: "hunter2", nope: "x" },
+        })
+        expect(set.rejected).toHaveProperty("nope")
+        expect(set.unreviewed).toEqual(["region"])
+        const fields = yield* agent.ConfirmValues(config)
+        expect(fields.map((f) => [f.name, f.reviewed])).toEqual([
+          ["region", true],
+          ["password", true],
+        ])
+        expect(fields.find((f) => f.name === "password")?.value).toEqual({ _tag: "Hidden" })
+        expect(JSON.stringify(yield* agent.GetBlock(config))).not.toContain("hunter2")
+      }),
+    )
+  })
+
+  it("signs in with a secret that crosses one way, in, and shows the credential's secret output hidden", async () => {
+    const signedInWith: Array<Readonly<Record<string, Redacted.Redacted<string>>>> = []
+    await withClients({ runbook: RUNBOOK_TEXT, signedInWith }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const cloudBlock = { session: view.session, block: blockId("cloud") }
+        const recording = yield* subscribed(
+          person.Events({ session: view.session }, { asQueue: true }),
+        )
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        const signedOut = yield* person.WaitForBlock({ ...cloudBlock, timeoutMillis: 5000 })
+        expect(asCredential(signedOut.block).credential?._tag).toBe("SignedOut")
+
+        const fields = { accessKey: Redacted.make("AKIA-ID"), secretKey: Redacted.make("hunter2") }
+        expect(
+          yield* person.ActOnCredential({
+            ...cloudBlock,
+            action: { _tag: "SignIn", method: "keys", fields },
+          }),
+        ).toEqual({ _tag: "Accepted" })
+        const ready = yield* person.WaitForBlock({ ...cloudBlock, timeoutMillis: 5000 })
+        expect(asCredential(ready.block).credential?._tag).toBe("Ready")
+        const outputs = yield* person.GetOutputs({ session: view.session })
+        expect(outputs.cloud).toEqual({
+          account: { _tag: "Shown", value: "111" },
+          token: { _tag: "Hidden" },
+        })
+
+        yield* person.CloseSession({ session: view.session })
+        const events = yield* recording
+        const seen = JSON.stringify([events, ready, outputs])
+        expect(seen).not.toContain("hunter2")
+        expect(seen).not.toContain("tok-SECRET")
+      }),
+    )
+    expect(signedInWith).toHaveLength(1)
+    const [fields] = signedInWith
+    expect(Redacted.isRedacted(fields?.secretKey)).toBe(true)
+    expect(fields?.secretKey === undefined ? "" : Redacted.value(fields.secretKey)).toBe("hunter2")
+  })
+
+  it("holds a typed secret only in a command, as a Redacted crosses in clear", () => {
+    // The JSON codecs every transport uses send a Redacted's value as it is.
+    const secret = Redacted.make("hunter2")
+    expect(Schema.encodeSync(Schema.toCodecJson(Schema.Redacted(Schema.String)))(secret)).toBe(
+      "hunter2",
+    )
+    const rpcs = [...EngineProtocol.requests.values()]
+    const answers = rpcs.flatMap((rpc) => {
+      const { successSchema: success, errorSchema: error } = rpc
+      const schemas = RpcSchema.isStreamSchema(success)
+        ? [success.success, success.error, error]
+        : [success, error]
+      return schemas.flatMap((schema) => redactedIn(schema).map((at) => `${rpc._tag}${at}`))
+    })
+    expect(answers).toEqual([])
+    const commands = rpcs.filter((rpc) => redactedIn(rpc.payloadSchema).length > 0)
+    expect(commands.map((rpc) => rpc._tag)).toEqual(["ActOnCredential"])
+  })
+
+  it("relays each window command a person sends to a person's watch, in order, and refuses an agent both", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const watched = yield* windowWatch(person)
+        yield* person.SendWindowCommand({ command: "commandPalette" })
+        yield* person.SendWindowCommand({ command: "customCa" })
+        expect(yield* Queue.take(watched)).toEqual({ command: "commandPalette" })
+        expect(yield* Queue.take(watched)).toEqual({ command: "customCa" })
+        expect(yield* Effect.flip(agent.SendWindowCommand({ command: "find" }))).toEqual(
+          new Forbidden({ command: "SendWindowCommand", origin: "agent", reason: "personOnly" }),
+        )
+        expect(yield* Effect.flip(Stream.runCollect(agent.WatchWindowCommands()))).toEqual(
+          new Forbidden({ command: "WatchWindowCommands", origin: "agent", reason: "personOnly" }),
+        )
+      }),
+    )
+  })
+
+  it("relays each app command a person sends to a person's watch, in order, and refuses an agent both", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const watched = yield* appWatch(person)
+        yield* person.SendAppCommand({ command: "installCli" })
+        yield* person.SendAppCommand({ command: "chooseCustomCa" })
+        expect(yield* Queue.take(watched)).toEqual({ command: "installCli" })
+        expect(yield* Queue.take(watched)).toEqual({ command: "chooseCustomCa" })
+        expect(yield* Effect.flip(agent.SendAppCommand({ command: "installCli" }))).toEqual(
+          new Forbidden({ command: "SendAppCommand", origin: "agent", reason: "personOnly" }),
+        )
+        expect(yield* Effect.flip(Stream.runCollect(agent.WatchAppCommands()))).toEqual(
+          new Forbidden({ command: "WatchAppCommands", origin: "agent", reason: "personOnly" }),
+        )
+      }),
+    )
+  })
+
+  it("keeps window and app commands apart: a watch of one hears nothing sent to the other", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const windows = yield* windowWatch(person)
+        const apps = yield* appWatch(person)
+        yield* person.SendAppCommand({ command: "uninstallCli" })
+        yield* person.SendWindowCommand({ command: "preferences" })
+        expect(yield* Queue.take(apps)).toEqual({ command: "uninstallCli" })
+        expect(yield* Queue.take(windows)).toEqual({ command: "preferences" })
+        expect(yield* Queue.poll(apps)).toEqual(Option.none())
+        expect(yield* Queue.poll(windows)).toEqual(Option.none())
+      }),
+    )
+  })
+
+  it("tells a person whether main's reads of PATH fail, now and at each change, and refuses an agent", async () => {
+    const reads = Effect.runSync(SubscriptionRef.make<LoginPathState>({ _tag: "Read" }))
+    const liveEnvironment: LiveEnvironment = {
+      now: Effect.succeed({}),
+      freshPath: Effect.succeedNone,
+      reads: SubscriptionRef.changes(reads),
+    }
+    const failing: LoginPathState = {
+      _tag: "NotRead",
+      failure: 1,
+      message: "Runbooks couldn't read PATH again from your login shell: /bin/zsh printed no PATH.",
+    }
+    await withClients(
+      { runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED, liveEnvironment },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const watched = yield* person.WatchLoginPath(undefined, { asQueue: true })
+          expect(yield* Queue.take(watched)).toEqual({ _tag: "Read" })
+          yield* SubscriptionRef.set(reads, failing)
+          expect(yield* Queue.take(watched)).toEqual(failing)
+          yield* SubscriptionRef.set(reads, { _tag: "Read" })
+          expect(yield* Queue.take(watched)).toEqual({ _tag: "Read" })
+          // A watch opened while the reads fail hears so first.
+          yield* SubscriptionRef.set(reads, { ...failing, failure: 2 })
+          const later = yield* person.WatchLoginPath(undefined, { asQueue: true })
+          expect(yield* Queue.take(later)).toEqual({ ...failing, failure: 2 })
+          expect(yield* Effect.flip(Stream.runCollect(agent.WatchLoginPath()))).toEqual(
+            new Forbidden({ command: "WatchLoginPath", origin: "agent", reason: "personOnly" }),
+          )
+        }),
+    )
+  })
+
+  it("tells a person PATH is read, and nothing more, where the entry point reads no PATH again", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const watched = yield* person.WatchLoginPath(undefined, { asQueue: true })
+        expect(yield* Queue.take(watched)).toEqual({ _tag: "Read" })
+        // The stream stays open, and says nothing more.
+        expect(yield* Queue.take(watched).pipe(Effect.timeoutOption(Duration.millis(50)))).toEqual(
+          Option.none(),
+        )
+      }),
+    )
+  })
+
+  it("reads a person the custom CA file the settings name, and refuses an agent", async () => {
+    const ca = readFileSync(
+      new URL("../../../../testdata/test-fixtures/tls/ca.pem", import.meta.url),
+      "utf8",
+    )
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        expect(yield* person.GetCustomCa()).toEqual({ certificates: [] })
+        yield* person.ChangeSettings({ changes: { caBundleFile: "/certs/ca.pem" } })
+        const view = yield* person.GetCustomCa()
+        expect(view.path).toBe("/certs/ca.pem")
+        expect(view.certificates.map(({ subject }) => subject)).toEqual([
+          "Runbooks TLS Test Fixture CA",
+        ])
+        yield* person.ChangeSettings({ changes: { caBundleFile: "/certs/gone.pem" } })
+        expect(yield* person.GetCustomCa()).toEqual({
+          path: "/certs/gone.pem",
+          certificates: [],
+          error: "The file isn't there anymore.",
+        })
+        expect(yield* Effect.flip(agent.GetCustomCa())).toEqual(
+          new Forbidden({ command: "GetCustomCa", origin: "agent", reason: "personOnly" }),
+        )
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          EngineHandlers.pipe(
+            Layer.provideMerge(
+              Engine.layer({
+                registry: registryWith({}),
+                appVersion: "0.31.0",
+                workingFolders: "/work",
+                stateFolders: "/state",
+                processEnvironment: {},
+              }),
+            ),
+            Layer.provideMerge(testSettingsStore(AGENTS_ALLOWED)),
+            Layer.provideMerge(makeTestBoilerplate()),
+            Layer.provideMerge(makeTestGitClient()),
+            Layer.provide(testCredentialProviders(cloud([]), [])),
+            Layer.provide(testSessionStore()),
+            Layer.provide(makeTestFileSystem({ [RUNBOOK]: RUNBOOK_TEXT, "/certs/ca.pem": ca })),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("opens a person's runbook from a URL with main's RemoteRunbooks, answers why it can't, and refuses an agent", async () => {
+    const asked: Array<string> = []
+    const main = RemoteRunbooks.of({
+      open: (source) =>
+        Effect.suspend(() => {
+          asked.push(source)
+          return source === "github.com/org/gone"
+            ? Effect.fail(
+                new RemoteSourceError({
+                  url: source,
+                  message: "authentication required for github.com/org/gone",
+                }),
+              )
+            : Effect.void
+        }),
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        yield* person.OpenFromUrl({ source: "github.com/org/repo//runbooks/vpc" })
+        expect(yield* Effect.flip(person.OpenFromUrl({ source: "github.com/org/gone" }))).toEqual(
+          new RemoteSourceError({
+            url: "github.com/org/gone",
+            message: "authentication required for github.com/org/gone",
+          }),
+        )
+        expect(yield* Effect.flip(agent.OpenFromUrl({ source: "github.com/org/repo" }))).toEqual(
+          new Forbidden({ command: "OpenFromUrl", origin: "agent", reason: "personOnly" }),
+        )
+        expect(asked).toEqual(["github.com/org/repo//runbooks/vpc", "github.com/org/gone"])
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(RemoteRunbooks, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("opens nothing from a URL with no app's main, saying so with the source's credentials left out", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const refused = yield* Effect.flip(
+          person.OpenFromUrl({ source: "https://user:hunter2@github.com/org/repo" }),
+        )
+        expect(refused).toBeInstanceOf(RemoteSourceError)
+        expect(refused).toMatchObject({ url: "https://github.com/org/repo" })
+        expect(JSON.stringify(refused)).not.toContain("hunter2")
+        expect(yield* person.ListSessions()).toEqual([])
+      }),
+    )
+  })
+
+  it("installs the runbooks command for a person with main's CliInstaller, answers why it couldn't, and refuses an agent", async () => {
+    const reasons = [undefined, "A development build can't install it."]
+    let installs = 0
+    const main = CliInstaller.of({
+      install: Effect.suspend(() => {
+        const reason = reasons[installs++]
+        return reason === undefined
+          ? Effect.void
+          : Effect.fail(new CliInstallError({ message: reason }))
+      }),
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        yield* person.InstallCli()
+        expect(yield* Effect.flip(person.InstallCli())).toEqual(
+          new CliInstallError({ message: "A development build can't install it." }),
+        )
+        expect(yield* Effect.flip(agent.InstallCli())).toEqual(
+          new Forbidden({ command: "InstallCli", origin: "agent", reason: "personOnly" }),
+        )
+        expect(installs).toBe(2)
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(CliInstaller, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("installs no runbooks command with no app's main, saying so", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        expect(yield* Effect.flip(person.InstallCli())).toEqual(
+          new CliInstallError({
+            message: "Only the Runbooks app installs the 'runbooks' command.",
+          }),
+        )
+      }),
+    )
+  })
+
+  it("picks a path for a person with main's PathPicker, passing the kind and where to start, answers why none came, and refuses an agent", async () => {
+    const asked: Array<unknown> = []
+    const answers = [
+      Effect.succeed({ _tag: "Picked" as const, path: "/work/s1/infra" }),
+      Effect.succeed({ _tag: "Cancelled" as const }),
+      Effect.fail(new PickPathError({ message: "The dialog couldn't open: no window." })),
+    ]
+    const main = PathPicker.of({
+      pick: (request) => {
+        asked.push(request)
+        return answers[asked.length - 1] ?? Effect.die("asked once too often")
+      },
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        expect(yield* person.PickPath({ kind: "folder", startIn: "/work/s1" })).toEqual({
+          _tag: "Picked",
+          path: "/work/s1/infra",
+        })
+        expect(yield* person.PickPath({ kind: "file" })).toEqual({ _tag: "Cancelled" })
+        expect(yield* Effect.flip(person.PickPath({ kind: "folder" }))).toEqual(
+          new PickPathError({ message: "The dialog couldn't open: no window." }),
+        )
+        expect(yield* Effect.flip(agent.PickPath({ kind: "folder" }))).toEqual(
+          new Forbidden({ command: "PickPath", origin: "agent", reason: "personOnly" }),
+        )
+        // The agent's pick showed no dialog.
+        expect(asked).toEqual([
+          { kind: "folder", startIn: "/work/s1" },
+          { kind: "file" },
+          { kind: "folder" },
+        ])
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(PathPicker, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("shows no dialog to pick a path with no app's main, saying so", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        expect(yield* Effect.flip(person.PickPath({ kind: "folder" }))).toEqual(
+          new PickPathError({ message: "Only the Runbooks app shows a dialog to pick a path." }),
+        )
+      }),
+    )
+  })
+
+  it("gives a person why the app's own launch did not open once, with main's FirstLaunch, and refuses an agent", async () => {
+    const notice = {
+      type: "error",
+      message: "Runbooks could not open /work/missing",
+      detail: "There is no file or folder there.",
+    } as const
+    let kept: typeof notice | null = notice
+    const main = FirstLaunch.of({
+      takeNotice: Effect.sync(() => {
+        const taken = kept
+        kept = null
+        return taken
+      }),
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        expect(yield* Effect.flip(agent.TakeLaunchNotice())).toEqual(
+          new Forbidden({ command: "TakeLaunchNotice", origin: "agent", reason: "personOnly" }),
+        )
+        // The agent's ask took nothing.
+        expect(yield* person.TakeLaunchNotice()).toEqual(notice)
+        expect(yield* person.TakeLaunchNotice()).toBeNull()
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(FirstLaunch, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("gives no launch notice with no app's main", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        expect(yield* person.TakeLaunchNotice()).toBeNull()
+      }),
+    )
+  })
+
+  it("lets a person answer an approval and refuses an agent", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const answer = {
+          session: view.session,
+          approval: Schema.decodeSync(ApprovalId)("a1"),
+          approve: true,
+        }
+        expect(yield* Effect.flip(person.ResolveApproval(answer))).toMatchObject({
+          _tag: "UnknownApproval",
+        })
+        expect(yield* Effect.flip(agent.ResolveApproval(answer))).toMatchObject({
+          _tag: "Forbidden",
+          command: "ResolveApproval",
+          origin: "agent",
+          reason: "personOnly",
+        })
+      }),
+    )
+  })
+
+  it("reads, changes and watches the settings, a person only changing them", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        expect((yield* person.GetSettings()).settings.theme).toBe("system")
+        const watched = yield* person.WatchSettings(undefined, { asQueue: true })
+        expect((yield* Queue.take(watched)).settings.theme).toBe("system")
+        expect(
+          yield* Effect.flip(agent.ChangeSettings({ changes: { theme: "dark" } })),
+        ).toMatchObject({
+          _tag: "Forbidden",
+          command: "ChangeSettings",
+          origin: "agent",
+          reason: "personOnly",
+        })
+        const changed = yield* person.ChangeSettings({ changes: { theme: "dark" } })
+        expect(changed._tag).toBe("Changed")
+        expect((yield* Queue.take(watched)).settings.theme).toBe("dark")
+      }),
+    )
+  })
+})
+
+const DOCUMENT = [
+  "---",
+  "title: Deploy",
+  "---",
+  "# Deploy",
+  "Some *markdown* first.",
+  '<Note title="Heads up">\n\nRead **this** first.\n\n</Note>',
+  '<Bash id="greet" title="Say hi" description="Greets the world" autoCollapse={true} command="echo hi" />',
+  '<Run id="broken" args="not-a-list" />',
+  '<BadForm id="gone" />',
+  '<Gauge id="gauge" count="3" />',
+  '<OneWay id="oneway" value="x" />',
+  '<Run id="after" command="ok" dependsOn="greet" />',
+  '<Dated at="noon" />',
+].join("\n\n")
+
+/** What a person or agent could read of `value`: as JSON, and as `console.log` prints it. */
+const printed = (value: unknown): ReadonlyArray<string> => [
+  JSON.stringify(value),
+  inspect(value, { depth: null }),
+]
+
+const SECRET_DEFAULT = "fake-secret-default-5d1e"
+const SECRET_VALUE = "fake-secret-value-8b2c"
+const SECRET_SIGN_IN_DEFAULT = "fake-secret-sign-in-3a9f"
+
+describe("a task's words for its run", () => {
+  /** Each of `ids`' words for its run, as its view says them. */
+  const labelsIn = (
+    person: EngineClient,
+    session: SessionView["session"],
+    ids: ReadonlyArray<string>,
+  ) =>
+    Effect.forEach(ids, (id) =>
+      Effect.map(person.GetBlock({ session, block: blockId(id) }), (block) =>
+        "labels" in block ? block.labels : undefined,
+      ),
+    )
+
+  it("are in its view, an alias's its block's, and none for a block without or a misconfigured one", async () => {
+    const runbook = [
+      FORM,
+      '<Probe id="tools" command="x" />',
+      '<Prober id="more-tools" command="x" />',
+      '<Bash id="greet" command="echo hi" />',
+      '<Probe id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { session } = yield* opened(person)
+        const probing = { run: "Probe", running: "Probing", again: "Probe again" }
+        expect(
+          yield* labelsIn(person, session, ["config", "tools", "more-tools", "greet", "broken"]),
+        ).toEqual([undefined, probing, probing, undefined, undefined])
+        // The document says none: they are the view's, which follows the values they read.
+        const { blocks } = yield* person.GetDocument({ session })
+        expect(blocks.filter((block) => "labels" in block)).toEqual([])
+      }),
+    )
+  })
+
+  it("come from its props, an alias's from the props it locks", async () => {
+    const runbook = [
+      '<Opens id="on-github" />',
+      '<Opens id="on-gitlab" provider="gitlab" />',
+      '<OpensOnGitLab id="locked" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { session } = yield* opened(person)
+        const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
+        const mergeRequest = { run: "Create Merge Request", running: "Creating Merge Request..." }
+        expect(yield* labelsIn(person, session, ["on-github", "on-gitlab", "locked"])).toEqual([
+          pullRequest,
+          mergeRequest,
+          mergeRequest,
+        ])
+      }),
+    )
+  })
+
+  it("follow its own form's values now, but a sensitive field's, and no value it reads from another block", async () => {
+    const runbook = [FORM, '<Deploys id="deploy" inputsId="config" />'].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        const [before] = yield* labelsIn(person, session, ["deploy"])
+        // Typed into its own form, before trust too: the target, and a token no client is sent.
+        yield* person.SetValues({
+          session,
+          block: blockId("deploy"),
+          values: { target: "eu-west-1", token: "FAKESECRET1234" },
+        })
+        const [typed] = yield* labelsIn(person, session, ["deploy"])
+        // The event the window reads the block again on names it.
+        const page = yield* person.ReadEvents({ session, after: view.sequence ?? 0, limit: 1000 })
+        expect(page.events.map(({ event }) => event)).toContainEqual(
+          expect.objectContaining({ _tag: "FieldsChanged", block: "deploy" }),
+        )
+        // A form it reads, submitted: its words don't follow it, as the window would not.
+        yield* person.TrustSession({ session, hash: view.trust.hash })
+        yield* person.SetValues({
+          session,
+          block: blockId("config"),
+          values: { region: "eu-west-1", password: "hunter2" },
+        })
+        yield* person.RunBlock({ session, block: blockId("config") })
+        const [submitted] = yield* labelsIn(person, session, ["deploy"])
+        expect([before, typed, submitted]).toEqual([
+          { run: 'Deploy (target="")', running: "Deploying" },
+          { run: 'Deploy (target="eu-west-1")', running: "Deploying" },
+          { run: 'Deploy (target="eu-west-1")', running: "Deploying" },
+        ])
+      }),
+    )
+  })
+
+  it("never say a sensitive output its own form's default links to, nor does any view or agent answer", async () => {
+    const runbook = [
+      '<Run id="greet" command="greet" outputs={["greeting", "secret_token"]} />',
+      '<Ships id="ship" />',
+    ].join("\n\n")
+    await withClients(
+      { runbook, scripts: { greet }, settings: AGENTS_ALLOWED },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          const { session } = view
+          yield* person.TrustSession({ session, hash: view.trust.hash })
+          yield* person.RunBlock({ session, block: blockId("greet") })
+          yield* person.WaitForBlock({ session, block: blockId("greet"), timeoutMillis: 5000 })
+          // The note links to a plain output, so the words follow it; the key's is sensitive.
+          expect(yield* labelsIn(person, session, ["ship"])).toEqual([
+            { run: 'Ship (note="hi!")', running: "Shipping" },
+          ])
+          const ship = { session, block: blockId("ship") }
+          const [key] = asTask(yield* person.GetBlock(ship)).fields ?? []
+          expect(key?.resolvedValue).toEqual({ _tag: "Hidden" })
+          const seen = JSON.stringify([
+            yield* person.GetBlock(ship),
+            yield* agent.GetBlock(ship),
+            yield* agent.GetDocument({ session }),
+            yield* person.ReadEvents({ session, after: 0, limit: 1000 }),
+          ])
+          expect(seen).toContain("hi!")
+          expect(seen).not.toContain("s3cr3t-value")
+        }),
+    )
+  })
+})
+
+describe("what a task's run found", () => {
+  /** Runs each of `blocks` to its end, in order. */
+  const ranAll = (
+    person: EngineClient,
+    session: SessionView["session"],
+    blocks: ReadonlyArray<string>,
+  ) =>
+    Effect.forEach(blocks, (block) =>
+      Effect.andThen(
+        person.RunBlock({ session, block: blockId(block) }),
+        person.WaitForBlock({ session, block: blockId(block), timeoutMillis: 5000 }),
+      ),
+    )
+
+  /** The block once its run has logged a line: what it gave before the line is recorded by then. */
+  const onceLogged = (
+    person: EngineClient,
+    target: { session: SessionView["session"]; block: BlockId },
+  ) =>
+    Effect.gen(function* () {
+      for (let tries = 0; tries < 500; tries += 1) {
+        const view = asTask(yield* person.GetBlock(target))
+        if ((view.log?.total ?? 0) > 0) return view
+        yield* Effect.sleep(Duration.millis(10))
+      }
+      throw new Error(`${target.block} logged nothing in 5 seconds.`)
+    })
+
+  it("is sent once a run ends, the latest it gave, encoded with its block's schema, a failed or cancelled run's too", async () => {
+    const runbook = ["twice", "fails", "hangs", "counts"]
+      .map((id) => `<Finds id="${id}" command="${id}" />`)
+      .join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const on = (block: string) => ({ session: view.session, block: blockId(block) })
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        expect(asTask(yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
+        yield* ranAll(person, view.session, ["twice", "fails"])
+        const twice = asTask(yield* person.GetBlock(on("twice")))
+        expect(twice.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(twice.findings).toEqual({ count: "2" })
+        const fails = asTask(yield* person.GetBlock(on("fails")))
+        expect(fails.status).toEqual({
+          _tag: "Failed",
+          error: new TaskFailed({ message: "the check failed" }),
+        })
+        expect(fails.findings).toEqual({ count: "3" })
+
+        // Running, it has given what it found, and none is sent until it ends.
+        yield* person.RunBlock(on("hangs"))
+        const running = yield* onceLogged(person, on("hangs"))
+        expect(running.status).toEqual({ _tag: "Running" })
+        expect(running.findings).toBeUndefined()
+        expect(yield* person.CancelBlock(on("hangs"))).toBe("cancelled")
+        const cancelled = asTask(
+          (yield* person.WaitForBlock({ ...on("hangs"), timeoutMillis: 5000 })).block,
+        )
+        expect(cancelled.status).toMatchObject({ _tag: "Failed" })
+        expect(cancelled.findings).toEqual({ count: "4" })
+
+        // The next run drops the last one's, ended or not, and so does a reset.
+        yield* person.RunBlock(on("hangs"))
+        expect((yield* onceLogged(person, on("hangs"))).findings).toBeUndefined()
+        const counts = () =>
+          Effect.map(ranAll(person, view.session, ["counts"]), ([ran]) =>
+            ran === undefined ? undefined : asTask(ran.block).findings,
+          )
+        expect(yield* counts()).toEqual({ count: "1" })
+        expect(yield* counts()).toEqual({ count: "2" })
+        expect(yield* counts()).toBeUndefined()
+        yield* person.ResetBlock(on("twice"))
+        expect(asTask(yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
+      }),
+    )
+  })
+
+  it("keeps none over the limit, none its schema cannot encode, none whose encoding isn't JSON, and none of a block that declares none, and says why in the run's log", async () => {
+    const runbook = [
+      ...["fits", "large", "infinite", "thenLarge"].map(
+        (id) => `<Finds id="${id}" command="${id}" />`,
+      ),
+      '<FindsUndeclared id="undeclared" />',
+      '<FindsNumber id="nan" />',
+      '<FindsBigInt id="bigint" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const on = (block: string) => ({ session: view.session, block: blockId(block) })
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        yield* ranAll(person, view.session, [
+          "fits",
+          "large",
+          "infinite",
+          "thenLarge",
+          "undeclared",
+          "nan",
+          "bigint",
+        ])
+        const fits = asTask(yield* person.GetBlock(on("fits")))
+        expect(JSON.stringify(fits.findings).length).toBe(LIMITS.maxFindingsChars)
+        expect(fits.log?.total).toBe(0)
+        const logOf = (block: Extract<BlockView, { readonly class: "task" }>) =>
+          (block.log?.lines ?? []).map(({ text }) => text).join("\n")
+        for (const block of ["large", "thenLarge"]) {
+          const dropped = asTask(yield* person.GetBlock(on(block)))
+          expect(dropped.status).toEqual({ _tag: "Done", outcome: "success" })
+          expect(dropped.findings).toBeUndefined()
+          expect(logOf(dropped)).toContain(`over the limit of ${LIMITS.maxFindingsChars}`)
+        }
+        const infinite = asTask(yield* person.GetBlock(on("infinite")))
+        expect(infinite.findings).toBeUndefined()
+        expect(logOf(infinite)).toContain("its block could not encode it")
+        const undeclared = asTask(yield* person.GetBlock(on("undeclared")))
+        expect(undeclared.findings).toBeUndefined()
+        expect(logOf(undeclared)).toContain("its block declares no findings")
+        // An encoding that isn't JSON: JSON holds no NaN, and JSON.stringify throws on a bigint.
+        for (const block of ["nan", "bigint"]) {
+          const notJson = asTask(yield* person.GetBlock(on(block)))
+          expect(notJson.status).toEqual({ _tag: "Done", outcome: "success" })
+          expect(notJson.findings).toBeUndefined()
+          expect(logOf(notJson)).toContain("its block could not encode it (Expected JSON value")
+        }
+      }),
+    )
+  })
+})
+
+describe("the session's document", () => {
+  it("runs a chooser's tag as the variant the parser chose: a display block, or a form with its fields", async () => {
+    const runbook = [
+      '<Ask question="Shown?" />',
+      '<Ask id="where" question="Region?" answers={["region"]} />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        const [shown, asked] = (yield* person.GetDocument({ session })).blocks
+        expect([shown?._tag, shown?._tag === "Configured" && shown.class]).toEqual([
+          "Configured",
+          "display",
+        ])
+        expect(asked?._tag === "Configured" && [asked.class, asked.props]).toEqual([
+          "form",
+          { question: "Region?" },
+        ])
+        const where = { session, block: blockId("where") }
+        expect(asForm(yield* person.GetBlock(where)).fields?.map((f) => f.name)).toEqual(["region"])
+        yield* person.SetValues({ ...where, values: { region: "eu-west-1" } })
+        yield* person.TrustSession({ session, hash: view.trust.hash })
+        expect(yield* person.RunBlock(where)).toMatchObject({ _tag: "Submitted" })
+        expect((yield* person.GetOutputs({ session })).where).toEqual({
+          region: { _tag: "Shown", value: "eu-west-1" },
+        })
+      }),
+    )
+  })
+
+  it("keeps a field the block's view sets from an agent: its SetValues is rejected, and its RunBlock waits for the person's value, which needs no review", async () => {
+    const runbook = '<Ask id="where" question="Region?" answers={["region"]} />'
+    await withClients({ runbook, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const where = { session: view.session, block: blockId("where") }
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        const field = asForm(yield* agent.GetBlock(where)).fields?.find((f) => f.name === "region")
+        expect([field?.readOnly, field?.reviewed]).toEqual(["view", true])
+
+        const set = yield* agent.SetValues({ ...where, values: { region: "us-east-1" } })
+        expect(set.rejected).toEqual({
+          region: '"region" is set by the block\'s view in the window, not by an agent.',
+        })
+        expect(yield* agent.RunBlock(where)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "NeedsInput", fields: ["region"] },
+        })
+
+        yield* person.SetValues({ ...where, values: { region: "eu-west-1" } })
+        expect(yield* agent.RunBlock(where)).toMatchObject({ _tag: "Submitted" })
+        expect((yield* agent.GetOutputs({ session: view.session })).where).toEqual({
+          region: { _tag: "Shown", value: "eu-west-1" },
+        })
+      }),
+    )
+  })
+
+  it("gives the tree with each block in place, its encoded props or its errors, and no edges", async () => {
+    await withClients({ runbook: DOCUMENT }, ({ person }) =>
+      Effect.gen(function* () {
+        const session = (yield* opened(person)).session
+        const document = yield* person.GetDocument({ session })
+
+        expect(document.title).toBe("Deploy")
+        const top = document.tree.children ?? []
+        expect(top[0]).toMatchObject({ type: "heading", depth: 1 })
+        expect(top[1]).toMatchObject({ type: "paragraph" })
+        expect(top.filter((node) => node.type === "block").map((node) => node.index)).toEqual([
+          0, 1, 2, 3, 4, 5, 6, 7,
+        ])
+        expect(top[2]).toMatchObject({ type: "block", index: 0, children: [{ type: "paragraph" }] })
+
+        const [note, bash, broken, gone, gauge, oneway, after, dated] = document.blocks
+        expect(note).toMatchObject({
+          _tag: "Configured",
+          index: 0,
+          tag: "Note",
+          class: "display",
+          title: "Heads up",
+          props: { title: "Heads up" },
+        })
+        expect(note).not.toHaveProperty("id")
+        // An alias's locks are in its props, as if the author had written them.
+        expect(bash).toEqual({
+          _tag: "Configured",
+          index: 1,
+          tag: "Bash",
+          block: "Run",
+          class: "task",
+          id: blockId("greet"),
+          span: expect.anything(),
+          title: "Say hi",
+          description: "Greets the world",
+          descriptionTree: {
+            type: "root",
+            children: [
+              { type: "paragraph", children: [{ type: "text", value: "Greets the world" }] },
+            ],
+          },
+          autoCollapse: true,
+          step: true,
+          effects: ["process"],
+          props: { command: "echo hi", shell: "bash" },
+        })
+        // The parser's error, on the node.
+        expect(broken?._tag).toBe("Misconfigured")
+        expect(broken).not.toHaveProperty("props")
+        expect(
+          broken?._tag === "Misconfigured" && broken.errors.map((e) => [e.code, e.location.prop]),
+        ).toEqual([["badProp", "args"]])
+        // The engine's error, found when the session opened.
+        expect(
+          gone?._tag === "Misconfigured" && gone.errors.map((e) => [e.code, e.message]),
+        ).toEqual([["badProp", "There is no boilerplate.yml at ./gone."]])
+        // Encoded with the block's own schema: the text the author wrote, not the number it decodes to.
+        expect(gauge).toMatchObject({ _tag: "Configured", props: { count: "3" } })
+        // Props the block's schema cannot encode: the block does not run, as the window could not show it.
+        const unsent = oneway?._tag === "Misconfigured" ? oneway.errors : []
+        expect(unsent.map((e) => [e.code, e.location.block?.id])).toEqual([["badProp", "oneway"]])
+        // One line, as the CLI prints it, naming the block and where its schema failed.
+        expect(unsent[0]?.message).toContain(
+          '<OneWay>\'s props to the window (Encoding is not supported at ["value"])',
+        )
+        expect(yield* person.RunBlock({ session, block: blockId("oneway") })).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "Misconfigured" },
+        })
+        expect(after).toMatchObject({ _tag: "Configured", props: { command: "ok" } })
+        // Props that encode to more than JSON: that block's error, and the rest of the document is sent.
+        expect(
+          dated?._tag === "Misconfigured" && dated.errors.map((e) => e.message.includes("JSON")),
+        ).toEqual([true])
+        expect(document).not.toHaveProperty("edges")
+
+        expect(
+          yield* Effect.flip(person.GetDocument({ session: sessionId("gone") })),
+        ).toMatchObject({ _tag: "UnknownSession", session: "gone" })
+      }),
+    )
+  })
+
+  it("gives each block's id as the author wrote it beside the normalized one where they differ, a misconfigured block's too", async () => {
+    const runbook = [
+      '<Note title="Heads up">\n\nRead this.\n\n</Note>',
+      '<Bash id="say-hi" command="echo hi" />',
+      '<Run id="broken-run" args="not-a-list" />',
+      '<Bash id="plain" command="echo hi" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(blocks.map((block) => [block._tag, block.id, block.idAsWritten])).toEqual([
+          ["Configured", undefined, undefined],
+          ["Configured", "say_hi", "say-hi"],
+          ["Misconfigured", "broken_run", "broken-run"],
+          ["Configured", "plain", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("names the picture a task's block draws, for an alias its block's, a misconfigured task's too, and none for a block that names none", async () => {
+    const runbook = [
+      FORM,
+      '<Pictured id="pictured" />',
+      '<PicturedAlias id="alias" />',
+      '<Pictured id="broken" args="not-a-list" />',
+      '<Probe id="tools" command="x" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        // Only a task has an icon.
+        expect(
+          blocks.map((block) => [block.tag, block._tag, "icon" in block ? block.icon : undefined]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Pictured", "Configured", "square-terminal"],
+          ["PicturedAlias", "Configured", "square-terminal"],
+          ["Pictured", "Misconfigured", "square-terminal"],
+          ["Probe", "Configured", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("says which blocks are progress steps: no display block or misconfigured one, and every other", async () => {
+    const runbook = [
+      '<Note title="Heads up">\n\nRead this.\n\n</Note>',
+      FORM,
+      '<Bash id="greet" command="echo hi" />',
+      '<CloudLogin id="cloud" detect={false} />',
+      '<Run id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [block.tag, block._tag === "Configured" ? block.step : block._tag]),
+        ).toEqual([
+          ["Note", false],
+          ["Form", true],
+          ["Bash", true],
+          ["CloudLogin", true],
+          ["Run", "Misconfigured"],
+        ])
+      }),
+    )
+  })
+
+  it("says what each configured block may do to the machine, an alias what its block may", async () => {
+    const runbook = [
+      '<Note title="Heads up">\n\nRead this.\n\n</Note>',
+      FORM,
+      '<Bash id="greet" command="echo hi" />',
+      '<Clone id="infra" url="https://example.com/infra.git" />',
+      '<CloudLogin id="cloud" detect={false} />',
+      '<Run id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag === "Configured" ? block.effects : block._tag,
+          ]),
+        ).toEqual([
+          ["Note", []],
+          ["Form", []],
+          ["Bash", ["process"]],
+          ["Clone", ["network"]],
+          ["CloudLogin", ["network", "browser"]],
+          ["Run", "Misconfigured"],
+        ])
+        // A misconfigured block never runs, so trusting the session lets it do nothing.
+        expect(blocks[5]).not.toHaveProperty("effects")
+      }),
+    )
+  })
+
+  it("says which props are a task's messages, an alias's by its block, and none for a block that names none", async () => {
+    const runbook = [
+      FORM,
+      '<Tells id="deploy" doneMessage="Deployed" />',
+      '<Teller id="also" />',
+      '<Run id="plain" doneMessage="Ran" />',
+      '<Tells id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            "messages" in block ? block.messages : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Tells", "Configured", { success: "doneMessage" }],
+          ["Teller", "Configured", { success: "doneMessage" }],
+          ["Run", "Configured", undefined],
+          ["Tells", "Misconfigured", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("says which task's run finishes the session, an alias's by its block, and no other block", async () => {
+    const runbook = [
+      FORM,
+      '<Wrap id="done" />',
+      '<Wrapper id="also-done" />',
+      '<Probe id="tools" command="x" />',
+      '<Wrap id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            "finishesSession" in block ? block.finishesSession : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Wrap", "Configured", true],
+          ["Wrapper", "Configured", true],
+          ["Probe", "Configured", undefined],
+          ["Wrap", "Misconfigured", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("says which parts of its frame a task folds, each once, an alias's by its block, and no other block's", async () => {
+    const runbook = [
+      FORM,
+      '<Folds id="repo" />',
+      '<Folder id="also-repo" />',
+      '<FoldsNone id="plain" />',
+      '<Probe id="tools" command="x" />',
+      '<Folds id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            "folds" in block ? block.folds : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Folds", "Configured", ["form", "outputs"]],
+          ["Folder", "Configured", ["form", "outputs"]],
+          ["FoldsNone", "Configured", undefined],
+          ["Probe", "Configured", undefined],
+          ["Folds", "Misconfigured", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("says what a read of a block's view data may do, a display's or a task's, and no other block's", async () => {
+    const runbook = [
+      FORM,
+      '<Snippet file="a.txt">\n```\na\n```\n</Snippet>',
+      '<Render id="gen" file="b.txt">\n```\nb\n```\n</Render>',
+      '<Probe id="tools" command="x" />',
+      "<Snippet />",
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            "viewDataDoes" in block ? block.viewDataDoes : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Snippet", "Configured", "render the file its template shows"],
+          ["Render", "Configured", "render the file its template shows"],
+          ["Probe", "Configured", undefined],
+          ["Snippet", "Misconfigured", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("carries no runbook text in a YAML error, to an agent or in a refusal", async () => {
+    const secret = "fake-secret-yaml-9d2e"
+    const fenced = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: token",
+      "  sensitive: true",
+      `  default: ${secret}`,
+      "  default: again",
+      "```",
+      "</Form>",
+    ].join("\n")
+    await withClients({ runbook: fenced, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const { session } = yield* opened(person)
+        const document = yield* agent.GetDocument({ session })
+        expect(document.blocks[0]?._tag).toBe("Misconfigured")
+        for (const text of printed(document)) expect(text).not.toContain(secret)
+      }),
+    )
+    const front = [
+      "---",
+      "title: Deploy",
+      `api_key: ${secret}`,
+      "api_key: again",
+      "---",
+      "",
+      "# Deploy",
+    ]
+    await withClients({ runbook: front.join("\n"), settings: AGENTS_ALLOWED }, ({ agent }) =>
+      Effect.gen(function* () {
+        const result = yield* agent.OpenSession({ path: RUNBOOK })
+        expect(result._tag).toBe("Invalid")
+        for (const text of printed(result)) expect(text).not.toContain(secret)
+      }),
+    )
+  })
+
+  it("carries the hash of what it holds: the session's trust hash, which TrustSession takes", async () => {
+    await withClients({ runbook: DOCUMENT }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const document = yield* person.GetDocument({ session: view.session })
+        expect(document.hash).toBe(view.trust.hash)
+        expect(yield* person.TrustSession({ session: view.session, hash: document.hash })).toEqual({
+          _tag: "Trusted",
+        })
+      }),
+    )
+  })
+
+  it("crosses JSON as a transport carries it, and back", async () => {
+    const document = await withClients({ runbook: DOCUMENT }, ({ person }) =>
+      Effect.flatMap(opened(person), ({ session }) => person.GetDocument({ session })),
+    )
+    const json = Schema.toCodecJson(DocumentView)
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(document)))
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(document)
+  })
+
+  it("holds no sensitive field's default or value, and no secret sign-in field's default", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: token",
+      "  type: string",
+      "  sensitive: true",
+      `  default: ${SECRET_DEFAULT}`,
+      "- name: password",
+      "  type: string",
+      "  sensitive: true",
+      "```",
+      "</Form>",
+      `<CloudLogin id="cloud" detect={false} defaults={{ keys: { accessKey: "AKIA-shown", secretKey: "${SECRET_SIGN_IN_DEFAULT}" } }} />`,
+      '<Run id="greet" command="greet" outputs={["greeting", "secret_token"]} />',
+    ].join("\n\n")
+    await withClients({ runbook, scripts: { greet } }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        yield* person.SetValues({
+          session,
+          block: blockId("config"),
+          values: { password: SECRET_VALUE },
+        })
+        yield* person.TrustSession({ session, hash: view.trust.hash })
+        yield* person.RunBlock({ session, block: blockId("greet") })
+        yield* person.WaitForBlock({ session, block: blockId("greet"), timeoutMillis: 5000 })
+        // The engine holds each secret, hidden from every view.
+        expect((yield* person.GetOutputs({ session })).greet?.secret_token).toEqual({
+          _tag: "Hidden",
+        })
+        const fields = asForm(yield* person.GetBlock({ session, block: blockId("config") })).fields
+        expect(fields?.map((f) => [f.name, f.value])).toEqual([
+          ["token", { _tag: "Hidden" }],
+          ["password", { _tag: "Hidden" }],
+        ])
+        const document = yield* person.GetDocument({ session })
+
+        const [config, login, run] = document.blocks
+        expect([config?._tag, login?._tag, run?._tag]).toEqual([
+          "Configured",
+          "Configured",
+          "Configured",
+        ])
+        expect(config).not.toHaveProperty("props")
+        expect(login).not.toHaveProperty("props")
+        for (const text of printed(document))
+          for (const secret of [
+            SECRET_DEFAULT,
+            SECRET_VALUE,
+            SECRET_SIGN_IN_DEFAULT,
+            "s3cr3t-value",
+          ])
+            expect(text).not.toContain(secret)
+      }),
+    )
+  })
+
+  it("sends a block's view its forms' values only when its viewValues says so: a sensitive one <redacted>, an empty one left out, and again once they change", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: greeting",
+      "  type: string",
+      "  default: hello",
+      "- name: replicas",
+      "  type: int",
+      "  default: 2",
+      "- name: token",
+      "  type: string",
+      "  sensitive: true",
+      `  default: ${SECRET_DEFAULT}`,
+      "- name: note",
+      "  type: string",
+      "```",
+      "</Form>",
+      '<Form id="extra">',
+      "```yaml",
+      "- name: greeting",
+      "  type: string",
+      "  default: hi",
+      "- name: empty",
+      "  type: string",
+      "  sensitive: true",
+      // A field whose name is a JavaScript object's own: a key, never a prototype.
+      "- name: __proto__",
+      "  type: string",
+      "  default: proto",
+      "```",
+      "</Form>",
+      '<Ask question="Shared?" inputsId={["config", "extra"]} shares />',
+      '<Ask question="Kept?" inputsId="config" />',
+      '<Ask id="where" question="Region?" answers={["region"]} inputsId="config" shares />',
+      '<Ask question="Alone?" shares />',
+      '<Ask question="Say {{ .inputs.greeting }}?" inputsId="config" shares />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const { session } = view
+        const valuesAt = (shown: ReadonlyArray<ShownView>) =>
+          shown.flatMap((s) => (s.values === undefined ? [] : [[s.index, s.values] as const]))
+        expect(valuesAt(view.shown)).toEqual([
+          // A later form's field wins, and a field that holds nothing is left out.
+          [2, { greeting: "hi", replicas: 2, token: "<redacted>", ["__proto__"]: "proto" }],
+          // A form's own fields are not its forms' values, once set too (below).
+          [4, { greeting: "hello", replicas: 2, token: "<redacted>" }],
+          // A block whose props read a value gets both.
+          [6, { greeting: "hello", replicas: 2, token: "<redacted>" }],
+        ])
+        expect(view.shown.find((s) => s.index === 6)?.props).toEqual({
+          question: "Say hello?",
+          shares: true,
+        })
+        for (const text of printed(view)) expect(text).not.toContain(SECRET_DEFAULT)
+
+        // A form's values reach its readers once it is submitted, as a fill has them.
+        const config = { session, block: blockId("config") }
+        yield* person.SetValues({ ...config, values: { greeting: "bonjour", note: "n" } })
+        yield* person.SetValues({
+          session,
+          block: blockId("where"),
+          values: { region: "eu-west-1" },
+        })
+        // Until then, a reader gets a form as it starts.
+        expect(valuesAt((yield* person.GetSession({ session })).shown)).toEqual(
+          valuesAt(view.shown),
+        )
+        yield* person.TrustSession({ session, hash: view.trust.hash })
+        yield* person.RunBlock(config)
+        const after = yield* person.GetSession({ session })
+        // Each change is logged, as the window follows it.
+        const page = yield* person.ReadEvents({ session, after: view.sequence ?? 0, limit: 1000 })
+        const logged = page.events.flatMap(({ event }) =>
+          event._tag === "ShownChanged" && event.shown.index === 4 ? [event.shown.values] : [],
+        )
+        expect(logged.at(-1)).toEqual({
+          greeting: "bonjour",
+          replicas: 2,
+          token: "<redacted>",
+          note: "n",
+        })
+        expect(valuesAt(after.shown)).toEqual([
+          [
+            2,
+            { greeting: "hi", replicas: 2, token: "<redacted>", note: "n", ["__proto__"]: "proto" },
+          ],
+          [4, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
+          [6, { greeting: "bonjour", replicas: 2, token: "<redacted>", note: "n" }],
+        ])
+      }),
+    )
+  })
+
+  it("sends a form's view only the props it shows, and a credential block's none, beside no secret", async () => {
+    const runbook = [
+      '<Publisher id="pick" outputs={{ PATH: "path" }} label="Pick **one**">',
+      "```yaml",
+      "- name: path",
+      "  type: string",
+      "  sensitive: true",
+      `  default: ${SECRET_DEFAULT}`,
+      "```",
+      "</Publisher>",
+      `<CloudLogin id="cloud" detect={false} note="Signs in" defaults={{ keys: { secretKey: "${SECRET_SIGN_IN_DEFAULT}" } }} />`,
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { session } = yield* opened(person)
+        const document = yield* person.GetDocument({ session })
+        const [pick, login] = document.blocks
+        expect(pick).toMatchObject({
+          _tag: "Configured",
+          props: { label: "Pick **one**" },
+          markdown: {
+            label: {
+              type: "root",
+              children: [
+                {
+                  type: "paragraph",
+                  children: [
+                    { type: "text", value: "Pick " },
+                    { type: "strong", children: [{ type: "text", value: "one" }] },
+                  ],
+                },
+              ],
+            },
+          },
+        })
+        expect(pick?._tag === "Configured" && pick.props).toEqual({ label: "Pick **one**" })
+        expect(login?._tag === "Configured" && login.props).toBeUndefined()
+        expect(login).not.toHaveProperty("markdown")
+        for (const text of printed(document))
+          for (const secret of [SECRET_DEFAULT, SECRET_SIGN_IN_DEFAULT])
+            expect(text).not.toContain(secret)
+      }),
+    )
+  })
+
+  // The session reads each form when it opens, before the person trusts the
+  // runbook, and a form's file may hold a MiB of problems.
+  describe("the errors the engine finds when a session opens", () => {
+    /** The errors of each block of `runbook`, as a window is sent them, and how many errors were built. */
+    const opening = async (runbook: string) => {
+      const Original = configErrorModule.ConfigError
+      const spy = spyOn(configErrorModule, "ConfigError").mockImplementation(((
+        ...args: ConstructorParameters<typeof Original>
+      ) => Reflect.construct(Original, args)) as never)
+      try {
+        return await withClients({ runbook }, ({ person }) =>
+          Effect.gen(function* () {
+            const { session } = yield* opened(person)
+            // Before the client decodes the document it asks for, which builds the errors it is sent.
+            const built = spy.mock.calls.length
+            const { blocks } = yield* person.GetDocument({ session })
+            return {
+              blocks: blocks.map((block) =>
+                block._tag === "Misconfigured" ? block.errors : undefined,
+              ),
+              built,
+            }
+          }),
+        )
+      } finally {
+        spy.mockRestore()
+      }
+    }
+
+    it("lists the first 100 of a form's problems, builds no more, and counts the rest", async () => {
+      const { blocks, built } = await opening('<ManyBad id="many" count={20000} />')
+      expect(built).toBeLessThanOrEqual(MAX_ERRORS + 2)
+      const [errors] = blocks
+      expect(errors).toHaveLength(MAX_ERRORS + 1)
+      expect(errors?.slice(0, MAX_ERRORS).map((error) => error.location.span.start.line)).toEqual(
+        Array.from({ length: MAX_ERRORS }, (_, index) => 1 + index),
+      )
+      expect(errors?.at(-1)?.message).toBe(
+        `And ${20000 - MAX_ERRORS} more errors from here on, not listed one by one.`,
+      )
+    })
+
+    it("lists the parser's errors first, and the engine's in the room that is left", async () => {
+      const bad = Array.from({ length: 60 }, (_, index) => `<Run id="r${index}" args="x" />`)
+      const { blocks } = await opening([...bad, '<ManyBad id="many" count={100} />'].join("\n\n"))
+      const listed = blocks.flatMap((errors) => errors ?? [])
+      expect(new Set(listed).size).toBe(MAX_ERRORS + 1)
+      expect(blocks.at(-1)).toHaveLength(MAX_ERRORS - 60 + 1)
+      expect(blocks.at(-1)?.at(-1)?.message).toBe(
+        "And 60 more errors from here on, not listed one by one.",
+      )
+    })
+
+    it("keeps a form misconfigured whose problems were not listed, and says why", async () => {
+      const { blocks } = await opening(
+        [
+          '<ManyBad id="first" count={150} file="a.yml" />',
+          '<ManyBad id="second" count={5} file="b.yml" />',
+        ].join("\n\n"),
+      )
+      expect(blocks[0]).toHaveLength(MAX_ERRORS + 1)
+      expect(blocks[1]?.map((error) => error.message)).toEqual([
+        `And ${150 - MAX_ERRORS + 5} more errors from here on, not listed one by one.`,
+      ])
+    })
+  })
+})
+
+describe("the in-process transport's caller", () => {
+  it("takes the origin from the client it made, never from what the client sends", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const claim = { session: view.session, hash: view.trust.hash, origin: "person" }
+        const asPerson = { headers: { origin: "person", "x-origin": "person" } }
+        expect(yield* Effect.flip(agent.TrustSession(claim, asPerson))).toMatchObject({
+          _tag: "Forbidden",
+          command: "TrustSession",
+          origin: "agent",
+          reason: "personOnly",
+        })
+        expect((yield* person.GetSession({ session: view.session })).trust.trusted).toBe(false)
+        const change = { changes: { agentAccess: true }, origin: "person" }
+        expect(yield* Effect.flip(agent.ChangeSettings(change, asPerson))).toMatchObject({
+          _tag: "Forbidden",
+          command: "ChangeSettings",
+          origin: "agent",
+          reason: "personOnly",
+        })
+        expect(yield* person.TrustSession(claim)).toEqual({ _tag: "Trusted" })
+      }),
+    )
+  })
+})
+
+describe("agent access", () => {
+  /** Every command an agent can send, each with a payload that would be served. */
+  const everyCommand = (agent: EngineClient, view: SessionView) => {
+    const { session } = view
+    const block = (id: string) => ({ session, block: blockId(id) })
+    const commands: Record<EngineCommand["_tag"], Effect.Effect<unknown, unknown>> = {
+      OpenSession: agent.OpenSession({ path: RUNBOOK }),
+      CloseSession: agent.CloseSession({ session }),
+      ListSessions: agent.ListSessions(),
+      GetSession: agent.GetSession({ session }),
+      GetDocument: agent.GetDocument({ session }),
+      TrustSession: agent.TrustSession({ session, hash: view.trust.hash, remember: true }),
+      ForgetTrust: agent.ForgetTrust({ session }),
+      RenameSession: agent.RenameSession({ session, name: "agent-session" }),
+      ListSavedSessions: agent.ListSavedSessions(),
+      LaunchRunbook: agent.LaunchRunbook({}),
+      GetSessionFolder: agent.GetSessionFolder({ session }),
+      ResumeSession: agent.ResumeSession({ session }),
+      ResetSession: agent.ResetSession({ session }),
+      DeleteSavedSession: agent.DeleteSavedSession({ session }),
+      Events: Stream.runCollect(agent.Events({ session })),
+      ReadEvents: agent.ReadEvents({ session }),
+      GetBlock: agent.GetBlock(block("greet")),
+      GetScriptFiles: agent.GetScriptFiles(block("greet")),
+      GetNextFiles: agent.GetNextFiles(block("greet")),
+      GetGeneratedFiles: agent.GetGeneratedFiles({ session }),
+      ReviewGeneratedFiles: agent.ReviewGeneratedFiles({
+        session,
+        files: [{ path: "README.md" }],
+      }),
+      GetRepositories: agent.GetRepositories({ session }),
+      GetRepositoryChanges: agent.GetRepositoryChanges(block("greet")),
+      GetRepositoryInfo: agent.GetRepositoryInfo(block("greet")),
+      GetRepositoryFolder: agent.GetRepositoryFolder(block("greet")),
+      GetRepositoryFile: agent.GetRepositoryFile({ ...block("greet"), path: "main.tf" }),
+      Lookup: agent.Lookup({ ...block("greet"), request: {} }),
+      SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
+      ConfirmValues: agent.ConfirmValues(block("config")),
+      RunBlock: agent.RunBlock(block("greet")),
+      CancelBlock: agent.CancelBlock(block("hang")),
+      ResetBlock: agent.ResetBlock(block("greet")),
+      ReloadFiles: agent.ReloadFiles({ ...block("greet"), hash: view.trust.hash }),
+      WaitForBlock: agent.WaitForBlock({ ...block("greet"), timeoutMillis: 1 }),
+      GetOutputs: agent.GetOutputs({ session }),
+      ActOnCredential: agent.ActOnCredential({ ...block("cloud"), action: { _tag: "Confirm" } }),
+      ResolveApproval: agent.ResolveApproval({
+        session,
+        approval: Schema.decodeSync(ApprovalId)("a1"),
+        approve: true,
+      }),
+      GetSettings: agent.GetSettings(),
+      ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
+      HideInRunbook: agent.HideInRunbook({ session, key: "welcome" }),
+      WatchSettings: Stream.runCollect(agent.WatchSettings()),
+      WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
+      WatchLoginPath: Stream.runCollect(agent.WatchLoginPath()),
+      SendWindowCommand: agent.SendWindowCommand({ command: "find" }),
+      WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
+      SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
+      WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
+      OpenFromUrl: agent.OpenFromUrl({ source: "github.com/org/repo" }),
+      InstallCli: agent.InstallCli(),
+      PickPath: agent.PickPath({ kind: "folder" }),
+      GetCustomCa: agent.GetCustomCa(),
+      TakeLaunchNotice: agent.TakeLaunchNotice(),
+    }
+    return commands
+  }
+
+  it("refuses every command an agent sends while it is off, as its default is, and changes nothing", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, scripts: { greet } }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        const before = yield* person.GetSession({ session: view.session })
+        const commands = everyCommand(agent, view)
+        expect(Object.keys(commands).sort()).toEqual([...EngineProtocol.requests.keys()].sort())
+        for (const [command, sent] of Object.entries(commands))
+          expect(yield* Effect.flip(sent)).toEqual(
+            new Forbidden({ command, origin: "agent", reason: "agentAccessOff" }),
+          )
+        // No event was logged: no value entered, no run started, nothing closed.
+        expect(yield* person.GetSession({ session: view.session })).toEqual(before)
+        expect((yield* person.GetSettings()).settings.theme).toBe("system")
+      }),
+    )
+  })
+
+  it("is read as each command arrives: an agent is served once a person turns it on, and refused once they turn it off", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const refused = new Forbidden({
+          command: "ListSessions",
+          origin: "agent",
+          reason: "agentAccessOff",
+        })
+        expect(yield* Effect.flip(agent.ListSessions())).toEqual(refused)
+        yield* person.ChangeSettings({ changes: { agentAccess: true } })
+        expect((yield* agent.ListSessions()).map(({ session }) => session)).toEqual([view.session])
+        // A stream an agent started while it was on runs on.
+        const events = yield* agent.Events({ session: view.session }, { asQueue: true })
+        yield* person.ChangeSettings({ changes: { agentAccess: false } })
+        expect(yield* Effect.flip(agent.ListSessions())).toEqual(refused)
+        yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+        const seen: Array<string> = []
+        while (!seen.includes("TrustChanged")) seen.push((yield* Queue.take(events)).event._tag)
+      }),
+    )
+  })
+
+  it("refuses an agent, with access on, exactly the commands PERSON_ONLY lists, as personOnly", async () => {
+    await withClients(
+      { runbook: RUNBOOK_TEXT, scripts: { greet, hang }, settings: AGENTS_ALLOWED },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          const refusedAsPersonOnly: Array<string> = []
+          const personOnly: ReadonlyArray<string> = PERSON_ONLY
+          for (const [command, sent] of Object.entries(everyCommand(agent, view))) {
+            const rpc = EngineProtocol.requests.get(command)
+            if (rpc === undefined) continue
+            // A stream an agent may read runs on: only a person's ends, refused.
+            if (RpcSchema.isStreamSchema(rpc.successSchema) && !personOnly.includes(command))
+              continue
+            const result = yield* Effect.result(sent)
+            const error: unknown = Result.isFailure(result) ? result.failure : undefined
+            if (error instanceof Forbidden && error.reason === "personOnly")
+              refusedAsPersonOnly.push(command)
+          }
+          expect(refusedAsPersonOnly.sort()).toEqual([...PERSON_ONLY].sort())
+        }),
+    )
+  })
+})
+
+describe("hiding a key in a runbook", () => {
+  it("hides it in the runbook the session has open, as the person asks, and names a session it does not have", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const answer = yield* person.HideInRunbook({ session: view.session, key: "welcome" })
+        expect(answer._tag === "Changed" && answer.settings.settings.hiddenInRunbooks).toEqual([
+          { runbook: view.path, keys: ["welcome"] },
+        ])
+        expect((yield* person.GetSettings()).settings.hiddenInRunbooks).toEqual([
+          { runbook: view.path, keys: ["welcome"] },
+        ])
+        expect(
+          yield* Effect.flip(person.HideInRunbook({ session: sessionId("gone"), key: "welcome" })),
+        ).toMatchObject({ _tag: "UnknownSession", session: "gone" })
+      }),
+    )
+  })
+})
+
+describe("the runbooks a person hid keys in", () => {
+  it("are not an agent's to read: its settings have no runbook paths", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        yield* person.HideInRunbook({ session: view.session, key: "welcome" })
+        expect((yield* agent.GetSettings()).settings.hiddenInRunbooks).toEqual([])
+        const watched = yield* agent.WatchSettings().pipe(Stream.take(1), Stream.runCollect)
+        expect(watched.map(({ settings }) => settings.hiddenInRunbooks)).toEqual([[]])
+        expect((yield* agent.GetSettings()).settings.agentAccess).toBe(true)
+      }),
+    )
+  })
+})
+
+describe("the in-process transport's lifetime", () => {
+  it("ends every session's events, every settings watch and every window and app command watch, when the engine closes", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const engineScope = yield* Scope.make()
+        const context = yield* Layer.buildWithScope(served({ runbook: RUNBOOK_TEXT }), engineScope)
+        const client = yield* makeInProcessClient("person").pipe(Effect.provideContext(context))
+        const view = yield* opened(client)
+        const recording = yield* subscribed(
+          client.Events({ session: view.session }, { asQueue: true }),
+        )
+        const watching = yield* subscribed(client.WatchSettings(undefined, { asQueue: true }))
+        const commands = yield* windowWatch(client)
+        const asked = yield* appWatch(client)
+        yield* Scope.close(engineScope, Exit.void)
+        const events = yield* recording.pipe(Effect.timeout(Duration.seconds(2)))
+        expect(events.at(-1)?.event._tag).toBe("SessionClosed")
+        const views = yield* watching.pipe(Effect.timeout(Duration.seconds(2)))
+        expect(views.map(({ settings }) => settings.theme)).toEqual(["system"])
+        const heard = yield* Stream.runCollect(Stream.fromQueue(commands)).pipe(
+          Effect.timeout(Duration.seconds(2)),
+        )
+        expect(heard).toEqual([])
+        const heardByMain = yield* Stream.runCollect(Stream.fromQueue(asked)).pipe(
+          Effect.timeout(Duration.seconds(2)),
+        )
+        expect(heardByMain).toEqual([])
+      }).pipe(Effect.scoped),
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The transport alone, over stand-in handlers
+// ---------------------------------------------------------------------------
+
+const unused = () => Effect.die("not used in this test")
+
+/** A stand-in for every handler. A test overrides the ones it sends; any other dies. */
+const UNUSED = {
+  OpenSession: unused,
+  CloseSession: unused,
+  ListSessions: unused,
+  GetSession: unused,
+  GetDocument: unused,
+  TrustSession: unused,
+  ForgetTrust: unused,
+  RenameSession: unused,
+  ListSavedSessions: unused,
+  LaunchRunbook: unused,
+  GetSessionFolder: unused,
+  ResumeSession: unused,
+  ResetSession: unused,
+  DeleteSavedSession: unused,
+  Events: () => Stream.die("not used in this test"),
+  ReadEvents: unused,
+  GetBlock: unused,
+  GetScriptFiles: unused,
+  GetNextFiles: unused,
+  GetGeneratedFiles: unused,
+  ReviewGeneratedFiles: unused,
+  GetRepositories: unused,
+  GetRepositoryChanges: unused,
+  GetRepositoryInfo: unused,
+  GetRepositoryFolder: unused,
+  GetRepositoryFile: unused,
+  Lookup: unused,
+  SetValues: unused,
+  ConfirmValues: unused,
+  RunBlock: unused,
+  CancelBlock: unused,
+  ResetBlock: unused,
+  ReloadFiles: unused,
+  WaitForBlock: unused,
+  GetOutputs: unused,
+  ActOnCredential: unused,
+  ResolveApproval: unused,
+  GetSettings: unused,
+  ChangeSettings: unused,
+  HideInRunbook: unused,
+  WatchSettings: () => Stream.die("not used in this test"),
+  WatchAgentListener: () => Stream.die("not used in this test"),
+  WatchLoginPath: () => Stream.die("not used in this test"),
+  SendWindowCommand: unused,
+  WatchWindowCommands: () => Stream.die("not used in this test"),
+  SendAppCommand: unused,
+  WatchAppCommands: () => Stream.die("not used in this test"),
+  OpenFromUrl: unused,
+  InstallCli: unused,
+  PickPath: unused,
+  GetCustomCa: unused,
+  TakeLaunchNotice: unused,
+}
+
+/** Stand-in `handlers`, served as `EngineHandlers` is, with the agent access check letting every caller through. */
+const standIn = (handlers: Layer.Layer<Rpc.ToHandler<EngineCommand>>): Layer.Layer<EngineServed> =>
+  Layer.merge(
+    handlers,
+    Layer.succeed(AgentAccessMiddleware)((effect) => effect),
+  )
+
+const SESSION = sessionId("s1")
+
+const envelope = (sequence: number): EventEnvelope => ({
+  session: SESSION,
+  sequence,
+  at: DateTime.makeUnsafe("2026-11-25T12:00:00Z"),
+  event: { _tag: "BlockStatusChanged", block: blockId("a"), status: { _tag: "Running" } },
+})
+
+/**
+ * A client of `handlers` over effect's own HTTP transport, in memory: the
+ * request and response bodies are JSON, as on any serialized path.
+ */
+const overHttp = (handlers: Layer.Layer<EngineServed>) =>
+  Effect.gen(function* () {
+    const httpEffect = yield* RpcServer.toHttpEffect(EngineProtocol).pipe(
+      Effect.provide(handlers),
+      Effect.provideService(CallerMiddleware, (effect) =>
+        Effect.provideService(effect, Caller, { origin: "person" }),
+      ),
+      Effect.provide(RpcSerialization.layerJson),
+    )
+    const serve = HttpEffect.toWebHandler(httpEffect)
+    const fetch = Object.assign(
+      (input: string | URL | Request, init?: RequestInit) =>
+        serve(
+          input instanceof Request ? new Request(input, init) : new Request(input.toString(), init),
+        ),
+      { preconnect: globalThis.fetch.preconnect },
+    )
+    return yield* RpcClient.make(EngineProtocol).pipe(
+      Effect.provide(RpcClient.layerProtocolHttp({ url: "http://engine.test/rpc" })),
+      Effect.provide(RpcSerialization.layerJson),
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+    )
+  })
+
+describe("the in-process transport's encoding", () => {
+  it("refuses an answer its schema cannot encode, as a serialized path does", async () => {
+    // `blocks` is an Int: an engine bug that counted half a block.
+    const handlers = standIn(
+      EngineProtocol.toLayer({
+        ...UNUSED,
+        ListSessions: () =>
+          Effect.succeed([
+            { session: SESSION, name: "rb", path: RUNBOOK, blocks: 1.5, openedBy: "person" },
+          ]),
+      }),
+    )
+    const [inProcess, http] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const local = yield* makeInProcessClient("person").pipe(Effect.provide(handlers))
+        const remote = yield* overHttp(handlers)
+        return [
+          defectOf(yield* Effect.exit(local.ListSessions())),
+          defectOf(yield* Effect.exit(remote.ListSessions())),
+        ] as const
+      }).pipe(Effect.scoped),
+    )
+    expect(String(inProcess)).toContain('Failed to encode response for RPC "ListSessions"')
+    expect(String(inProcess)).toContain('[0]["blocks"]')
+    expect(inProcess).toEqual(http)
+  })
+
+  it("refuses a command its schema cannot encode before it leaves the client, naming the field", async () => {
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* makeInProcessClient("person").pipe(
+          Effect.provide(standIn(EngineProtocol.toLayer(UNUSED))),
+        )
+        return yield* Effect.exit(
+          client.GetBlock({ session: SESSION, block: blockId("a"), logLimit: 6000 }),
+        )
+      }).pipe(Effect.scoped),
+    )
+    // effect's client makes the payload with its schema before it encodes it.
+    const defect = defectOf(exit)
+    const issue = defect instanceof Error ? defect.cause : undefined
+    expect(SchemaIssue.isIssue(issue) && SchemaIssue.makeFormatterDefault()(issue)).toContain(
+      'at ["logLimit"]',
+    )
+  })
+})
+
+describe("the in-process transport's streams", () => {
+  it("reads no further ahead of a stalled reader than its buffer", async () => {
+    let produced = 0
+    const handlers = standIn(
+      EngineProtocol.toLayer({
+        ...UNUSED,
+        Events: () =>
+          Stream.range(0, 9_999).pipe(
+            Stream.rechunk(1),
+            Stream.map((sequence) => {
+              produced++
+              return envelope(sequence)
+            }),
+          ),
+      }),
+    )
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* makeInProcessClient("person").pipe(Effect.provide(handlers))
+        const events = yield* client.Events({ session: SESSION }, { asQueue: true })
+        expect((yield* Queue.take(events)).sequence).toBe(0)
+        yield* Effect.sleep(Duration.millis(50))
+      }).pipe(Effect.scoped),
+    )
+    // The client's buffer (16 by default), the one taken, and the chunk the server holds.
+    expect(produced).toBeLessThanOrEqual(STREAM_BUFFER + 2)
+  })
+
+  it("stops the server's stream when the client's scope closes", async () => {
+    const started = Deferred.makeUnsafe<void>()
+    const stopped = Deferred.makeUnsafe<void>()
+    const handlers = standIn(
+      EngineProtocol.toLayer({
+        ...UNUSED,
+        Events: () =>
+          Stream.fromEffectDrain(Deferred.succeed(started, undefined)).pipe(
+            Stream.concat(Stream.never),
+            Stream.ensuring(Deferred.succeed(stopped, undefined)),
+          ),
+      }),
+    )
+    const ended = await Effect.runPromise(
+      Effect.gen(function* () {
+        const clientScope = yield* Scope.make()
+        const client = yield* makeInProcessClient("person").pipe(
+          Effect.provide(handlers),
+          Scope.provide(clientScope),
+        )
+        // Read outside the client's scope: only the transport can stop the server's side.
+        const reading = yield* Effect.forkChild(
+          Stream.runDrain(client.Events({ session: SESSION })),
+        )
+        yield* Deferred.await(started)
+        yield* Scope.close(clientScope, Exit.void)
+        yield* Deferred.await(stopped).pipe(Effect.timeout(Duration.seconds(1)))
+        return yield* Fiber.await(reading)
+      }),
+    )
+    expect(Exit.isFailure(ended) && Cause.hasInterruptsOnly(ended.cause)).toBe(true)
+  })
+})
+
+describe("a block's instruction", () => {
+  const INSTRUCTED = [
+    [
+      '<Form id="config">',
+      "```yaml",
+      "- name: region",
+      "  type: string",
+      "  default: us-east-1",
+      "- name: token",
+      "  type: string",
+      "  sensitive: true",
+      `  default: ${SECRET_DEFAULT}`,
+      "```",
+      "</Form>",
+    ].join("\n"),
+    '<Bash id="deploy" command="tofu apply" />',
+    '<Says id="says" inputsId="config" />',
+    '<Run id="broken" args="not-a-list" />',
+    '<CloudLogin id="cloud" account="111" detect={false} />',
+  ].join("\n\n")
+
+  it("is in a task's and a credential block's view before the session is trusted", async () => {
+    await withClients({ runbook: INSTRUCTED }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        expect(view.trust.trusted).toBe(false)
+        const on = (block: string) =>
+          person.GetBlock({ session: view.session, block: blockId(block) })
+
+        expect(asTask(yield* on("deploy")).instruction).toEqual([
+          { kind: "code", language: "bash", code: "tofu apply" },
+        ])
+        expect(asCredential(yield* on("cloud")).instruction).toEqual([
+          { kind: "text", markdown: "Sign in to the account 111.", tree: expect.anything() },
+          { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
+        ])
+        expect(yield* on("config")).not.toHaveProperty("instruction")
+        expect(yield* on("broken")).not.toHaveProperty("instruction")
+      }),
+    )
+  })
+
+  it("is built from the values the task reads, each one redacted", async () => {
+    await withClients({ runbook: INSTRUCTED }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const says = asTask(
+          yield* person.GetBlock({ session: view.session, block: blockId("says") }),
+        )
+        expect(says.instruction).toEqual([
+          {
+            kind: "text",
+            markdown: `region="<redacted>" token="<redacted>"`,
+            tree: expect.anything(),
+          },
+        ])
+        for (const text of printed(says)) {
+          expect(text).not.toContain("us-east-1")
+          expect(text).not.toContain(SECRET_DEFAULT)
+        }
+      }),
+    )
+  })
+
+  it("gives a text step's markdown as the tree the window walks, and none when it nests too deep to draw", async () => {
+    const deep = `${"> ".repeat(MAX_NESTING)}deep`
+    const runbook = [
+      '<Writes id="marked" markdown="Run **this** with `tofu`." />',
+      `<Writes id="deep" markdown="${deep}" />`,
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const on = (block: string) =>
+          person.GetBlock({ session: view.session, block: blockId(block) })
+        const text = (value: string) => ({ type: "text", value })
+        expect(asTask(yield* on("marked")).instruction).toEqual([
+          {
+            kind: "text",
+            markdown: "Run **this** with `tofu`.",
+            tree: {
+              type: "root",
+              children: [
+                {
+                  type: "paragraph",
+                  children: [
+                    text("Run "),
+                    { type: "strong", children: [text("this")] },
+                    text(" with "),
+                    { type: "inlineCode", value: "tofu" },
+                    text("."),
+                  ],
+                },
+              ],
+            },
+          },
+        ])
+        expect(asTask(yield* on("deep")).instruction).toEqual([{ kind: "text", markdown: deep }])
+      }),
+    )
+  })
+})
+
+describe("a client following a session", () => {
+  it("starts its events where the session's view ends: every change after it, and none before", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, scripts: { greet } }, ({ person }) =>
+      Effect.gen(function* () {
+        const opening = yield* opened(person)
+        yield* person.TrustSession({ session: opening.session, hash: opening.trust.hash })
+        const view = yield* person.GetSession({ session: opening.session })
+        expect(view.sequence).toBeNumber()
+        const after = view.sequence ?? -1
+        const untilDone = (from: { readonly after?: number }) =>
+          Effect.forkChild(
+            Stream.runCollect(
+              person
+                .Events({ session: view.session, ...from })
+                .pipe(
+                  Stream.takeUntil(
+                    ({ event }) =>
+                      event._tag === "BlockStatusChanged" && event.status._tag === "Done",
+                  ),
+                ),
+            ),
+          )
+        const following = yield* untilDone({ after })
+        // Every event the session keeps, to compare with what the client following the view gets.
+        const everything = yield* untilDone({})
+        expect(
+          (yield* person.RunBlock({ session: view.session, block: blockId("greet") }))._tag,
+        ).toBe("Started")
+        const events = yield* Fiber.join(following)
+        const all = yield* Fiber.join(everything)
+        // The first change after the view is the run starting.
+        expect(events[0]).toMatchObject({
+          sequence: after + 1,
+          event: {
+            _tag: "BlockStatusChanged",
+            block: blockId("greet"),
+            status: { _tag: "Running" },
+          },
+        })
+        expect(events).toEqual(all.filter(({ sequence }) => sequence > after))
+        expect(events.map(({ event }) => event._tag)).not.toContain("TrustChanged")
+      }),
+    )
+  })
+
+  it("gives no sequence for a session that has logged nothing, as one with no block that has a status", async () => {
+    await withClients(
+      { runbook: '<Note title="Heads up">\n\nRead this.\n\n</Note>' },
+      ({ person }) =>
+        Effect.gen(function* () {
+          const opening = yield* opened(person)
+          expect(opening).not.toHaveProperty("sequence")
+          expect(yield* person.GetSession({ session: opening.session })).not.toHaveProperty(
+            "sequence",
+          )
+        }),
+    )
+  })
+})

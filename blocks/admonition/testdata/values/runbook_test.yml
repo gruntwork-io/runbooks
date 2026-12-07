@@ -1,0 +1,13 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: values
+    steps:
+      - block: deploy
+        expect: success
+      - block: heads_up
+        expect: success
+      - block: ship
+        expect: success

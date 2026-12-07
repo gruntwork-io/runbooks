@@ -1,0 +1,74 @@
+# ShowWhen Errors
+
+Each `<ShowWhen>` below has a configuration error but one. A misconfigured
+one shows its error, and what is written inside it still shows and runs.
+
+<Command
+  id="pick"
+  title="Pick a provider"
+  outputs={["PROVIDER"]}
+  command='echo "PROVIDER=github" >> "$RUNBOOK_OUTPUT"'
+/>
+
+<ShowWhen id="no_comparison" output="pick.PROVIDER">
+
+<Command id="inside_broken" title="Runs anyway" command='echo "still here"' />
+
+</ShowWhen>
+
+<ShowWhen id="two_comparisons" output="pick.PROVIDER" equals="github" notEquals="gitlab">
+
+Two comparisons.
+
+</ShowWhen>
+
+<ShowWhen id="bad_output" output="pick" equals="github">
+
+No key.
+
+</ShowWhen>
+
+<ShowWhen id="bad_when_unknown" output="pick.PROVIDER" equals="github" whenUnknown="later">
+
+A whenUnknown it doesn't take.
+
+</ShowWhen>
+
+<ShowWhen id="no_block" output="pik.PROVIDER" equals="github">
+
+No block has that id.
+
+</ShowWhen>
+
+<ShowWhen id="no_key" output="pick.REGION" equals="github">
+
+The block declares no such output.
+
+</ShowWhen>
+
+<ShowWhen id="fine" output="pick.PROVIDER" equals="github" whenUnknown="hide">
+
+<Command id="inside_fine" title="Shows once picked" command='echo "picked"' />
+
+</ShowWhen>
+
+<Command
+  id="names_itself"
+  title="Names itself"
+  showWhenBlock={{ id: "names_itself", status: "fail" }}
+  command='echo "never shown"'
+/>
+
+<Command
+  id="bad_status"
+  title="A status it doesn't take"
+  showWhenBlock={{ id: "pick", status: "done" }}
+  command='echo "never shown"'
+/>
+
+<Command
+  id="not_a_task"
+  title="Names a block with no run"
+  showWhenBlock={{ id: "fine", status: "success" }}
+  command='echo "never shown"'
+/>

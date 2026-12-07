@@ -14,23 +14,15 @@ tests:
     inputs:
       test6-inputs.ProjectName: "my-awesome-project"
       test6-inputs.AuthorName: "Developer"
-      # test2 inputs are required by other blocks; supply safe defaults
-      test2.GithubOrgName: "gruntwork-io"
-      test2.GithubRepoName: "runbooks-infrastructure-live-example"
     steps:
-      # Skip every block except test6-command.
-      - block: test1
-        expect: skip
-      - block: test3-template
-        expect: skip
-      - block: test4-template
-        expect: skip
-      - block: test5
-        expect: skip
+      # Blocks a test doesn't list don't run: test1, test3-template,
+      # test4-template and test5 read test1's inputs, which
+      # template-generates-common-hcl gives and runs them with.
       - block: test6-command
         expect: success
+      # test7-template reads the inputs embedded in test6-command.
       - block: test7-template
-        expect: skip
+        expect: success
 
   - name: template-generates-common-hcl
     description: |
@@ -51,25 +43,40 @@ tests:
       test1.CatalogRepositories:
         - "gruntwork-io/terraform-aws-service-catalog"
       test1.CatalogTags: ""
-      # Required inputs for blocks we skip
+      # test2's inputs, which test3-template, test4-template and test5 read.
+      # test5's form has GithubOrgName too, and shows test2's, read-only.
       test2.GithubOrgName: "gruntwork-io"
       test2.GithubRepoName: "runbooks-infrastructure-live-example"
+      # test5's own form
+      test5.FirstName: "Ada"
     steps:
       - block: test1
         expect: success
       - block: test3-template
-        expect: skip
+        expect: success
       - block: test4-template
-        expect: skip
+        expect: success
       - block: test5
-        expect: skip
+        expect: success
       - block: test6-command
-        expect: skip
+        expect: success
       - block: test7-template
-        expect: skip
+        expect: success
     assertions:
       - type: file_exists
         path: common.hcl
       - type: file_contains
         path: common.hcl
         contains: 'name_prefix    = "demo3_prefix"'
+      # test5 renders templates/temp1: test2's GithubOrgName, which its form
+      # has read-only, test1's OrgNamePrefix, which its form doesn't have,
+      # and its own FirstName.
+      - type: file_contains
+        path: key-vals.yml
+        contains: "GitHubOrgName: gruntwork-io"
+      - type: file_contains
+        path: key-vals.yml
+        contains: "OrgNamePrefix: demo3_prefix"
+      - type: file_contains
+        path: key-vals.yml
+        contains: "First Name: Ada"

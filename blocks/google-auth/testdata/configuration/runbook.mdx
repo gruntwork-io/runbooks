@@ -1,0 +1,31 @@
+# GoogleAuth, choosing a gcloud configuration
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source and the app's dev mode sign these blocks in against the fake Google provider (`blocks/google-auth/fake.ts`), whose machine has three gcloud configurations, `default`, `dev` and `production`. `default` is the active one unless CLOUDSDK_ACTIVE_CONFIG_NAME in the environment names another.
+
+The **gcloud configuration** field lists the configuration a blank field uses first, labelled active, then **No configuration**, then the rest. It opens on the first row, and signs in with it.
+
+<GoogleAuth
+  id="active"
+  title="The active configuration"
+  defaultTab="gcloud"
+  detectCredentials={false}
+/>
+
+A person can choose any row, **No configuration** too, which signs in with the Application Default Credentials alone.
+
+<GoogleAuth
+  id="none"
+  title="No configuration"
+  defaultTab="gcloud"
+  detectCredentials={false}
+/>
+
+`gcloudConfiguration` fills the field in. One the machine lacks shows as a row of its own, and the sign-in fails, saying which and what the machine has.
+
+<GoogleAuth
+  id="missing"
+  title="A configuration the machine lacks"
+  defaultTab="gcloud"
+  gcloudConfiguration="prod"
+  detectCredentials={false}
+/>

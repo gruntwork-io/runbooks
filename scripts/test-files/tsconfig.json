@@ -1,0 +1,20 @@
+// scripts/test-files/ checks the repository's own runbook tests against the
+// rules for them. It is not a package: it reaches the registry, the parser
+// and the test file's reader by name, so it reads a test file as
+// `runbooks test` does.
+{
+  "extends": "../../tsconfig.packages.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "tsBuildInfoFile": "../../node_modules/.tmp/scripts-test-files.tsbuildinfo"
+  },
+  "references": [
+    { "path": "../../blocks/core" },
+    { "path": "../../packages/core" },
+    { "path": "../../blocks" },
+    { "path": "../../packages/cli" }
+  ],
+  "include": ["**/*"]
+}
