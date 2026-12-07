@@ -67,7 +67,9 @@ import {
   type PrivateText,
   privateTextOf,
   refuseLines,
+  removeScratch,
   requireTool,
+  scratchFolder,
   stopPageWatch,
   watchPage,
 } from "./capture-checks.ts"
@@ -154,16 +156,6 @@ export const frameOf = (page: Page, block: string): Locator =>
   page.locator(`[id="${frameIdOf(block)}"]`)
 
 /**
- * Each scratch folder the script holds now, which any exit removes. On a
- * SIGINT, Playwright closes the app and ends the script with
- * process.exit(130), which runs no finally block.
- */
-const FOLDERS = new Set<string>()
-process.on("exit", () => {
-  for (const folder of FOLDERS) fs.rmSync(folder, { recursive: true, force: true })
-})
-
-/**
  * Launches the build in app-out/ with `runbook` open, its window never
  * shown, on a folder of its own under /tmp that holds its user data, with
  * the `theme` setting, and an empty home folder; lays the page out at
@@ -181,8 +173,7 @@ export async function openHidden(
   if (!fs.existsSync(MAIN))
     throw new Error(`No build at ${path.relative(ROOT, MAIN)}: run \`just build\` first.`)
   // Under /tmp, not the per-user temporary folder macOS names, which a block may show.
-  const root = fs.realpathSync(fs.mkdtempSync("/tmp/runbooks-capture-"))
-  FOLDERS.add(root)
+  const root = scratchFolder("/tmp/runbooks-capture-")
   const userData = path.join(root, "user-data")
   // Empty, so a script the runbook runs reads none of your dotfiles, such as git's identity.
   const home = path.join(root, "home")
@@ -195,8 +186,7 @@ export async function openHidden(
   let app: ElectronApplication | undefined
   const close = async () => {
     await app?.close()
-    fs.rmSync(root, { recursive: true, force: true })
-    FOLDERS.delete(root)
+    removeScratch(root)
   }
   try {
     app = await electron.launch({
@@ -370,15 +360,13 @@ export async function stillOf(
   const staged = `${picture.file}.partial`
   if (picture.format === "png") fs.writeFileSync(staged, png)
   else {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-still-"))
-    FOLDERS.add(scratch)
+    const scratch = scratchFolder(path.join(os.tmpdir(), "runbooks-still-"))
     try {
       const source = path.join(scratch, "still.png")
       fs.writeFileSync(source, png)
       execFileSync("cwebp", ["-quiet", "-lossless", "-z", "9", source, "-o", staged])
     } finally {
-      fs.rmSync(scratch, { recursive: true, force: true })
-      FOLDERS.delete(scratch)
+      removeScratch(scratch)
     }
   }
   fs.renameSync(staged, picture.file)
@@ -441,8 +429,7 @@ export async function record(
   act: (pointer: Pointer) => Promise<void>,
 ): Promise<Written> {
   requireTool("ffmpeg", "a recording")
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-recording-"))
-  FOLDERS.add(scratch)
+  const scratch = scratchFolder(path.join(os.tmpdir(), "runbooks-recording-"))
   let cdp: CDPSession | undefined
   try {
     const pointer = await pointerIn(page)
@@ -508,8 +495,7 @@ export async function record(
     return { file, ...RECORDING_PAGE, bytes: fs.statSync(file).size }
   } finally {
     await cdp?.detach().catch(() => undefined)
-    fs.rmSync(scratch, { recursive: true, force: true })
-    FOLDERS.delete(scratch)
+    removeScratch(scratch)
   }
 }
 

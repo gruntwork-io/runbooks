@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import {
@@ -8,7 +8,9 @@ import {
   enabledInTime,
   privateTextOf,
   refuseLines,
+  removeScratch,
   requireTool,
+  scratchFolder,
 } from "../../.claude/skills/release/capture-checks.ts"
 
 /**
@@ -44,9 +46,7 @@ describe("capture.ts's launch", () => {
   })
 
   it("keeps the app's user data and home folder in a folder of its own under /tmp", () => {
-    expect(source).toContain(
-      'const root = fs.realpathSync(fs.mkdtempSync("/tmp/runbooks-capture-"))',
-    )
+    expect(source).toContain('const root = scratchFolder("/tmp/runbooks-capture-")')
     expect(source).toContain('const userData = path.join(root, "user-data")')
     expect(source).toContain('const home = path.join(root, "home")')
     expect(launch).toContain("`--user-data-dir=${userData}`")
@@ -213,5 +213,35 @@ describe("the wait for a block's run button", () => {
 
   it("is the one runButtonOf waits for", () => {
     expect(bodyOf("runButtonOf")).toContain("await enabledInTime(() => button.isEnabled())")
+  })
+})
+
+describe("a capture's scratch folders", () => {
+  let parent = ""
+  beforeEach(() => {
+    parent = realpathSync(mkdtempSync(path.join(tmpdir(), "scratch-folders-")))
+  })
+  afterEach(() => {
+    rmSync(parent, { recursive: true, force: true })
+  })
+
+  it("are removed by process.exit, which runs no finally block, as on a SIGINT through Playwright", () => {
+    const script = [
+      `import { scratchFolder } from ${JSON.stringify(path.join(SKILL, "capture-checks.ts"))}`,
+      `console.log(scratchFolder(${JSON.stringify(path.join(parent, "kept-"))}))`,
+      "process.exit(130)",
+    ].join("\n")
+    const run = Bun.spawnSync([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" })
+    const folder = run.stdout.toString().trim()
+    expect(run.exitCode).toBe(130)
+    expect(folder.startsWith(path.join(parent, "kept-"))).toBe(true)
+    expect(existsSync(folder)).toBe(false)
+  })
+
+  it("is removed at once by removeScratch", () => {
+    const folder = scratchFolder(path.join(parent, "now-"))
+    writeFileSync(path.join(folder, "frame.jpg"), "")
+    removeScratch(folder)
+    expect(existsSync(folder)).toBe(false)
   })
 })

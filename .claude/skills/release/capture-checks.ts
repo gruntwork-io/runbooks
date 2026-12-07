@@ -3,9 +3,11 @@
  * the release skill's tests (scripts/release-skill/) load them without
  * Playwright: the app's environment, how long a run button may stay
  * disabled, the text a picture must not show, the watch that reads the
- * page for it, and the check for the tools a picture is made with.
+ * page for it, the check for the tools a picture is made with, and the
+ * scratch folders any exit removes.
  */
 import { execFileSync } from "node:child_process"
+import fs from "node:fs"
 import { setTimeout as sleep } from "node:timers/promises"
 
 /**
@@ -156,4 +158,27 @@ export function requireTool(tool: "ffmpeg" | "cwebp", picture: string): void {
       `${tool} doesn't run, and ${picture} is made with it: install it (media.md, "Before taking any") and run again.`,
     )
   }
+}
+
+/**
+ * Each scratch folder the script holds now, which any exit removes. On a
+ * SIGINT, Playwright closes the app and ends the script with
+ * process.exit(130), which runs no finally block.
+ */
+const FOLDERS = new Set<string>()
+process.on("exit", () => {
+  for (const folder of FOLDERS) fs.rmSync(folder, { recursive: true, force: true })
+})
+
+/** A new folder whose name starts with `prefix`, as mkdtempSync makes one, which any exit removes. */
+export function scratchFolder(prefix: string): string {
+  const folder = fs.realpathSync(fs.mkdtempSync(prefix))
+  FOLDERS.add(folder)
+  return folder
+}
+
+/** Removes `folder`, which scratchFolder made, now. */
+export function removeScratch(folder: string): void {
+  fs.rmSync(folder, { recursive: true, force: true })
+  FOLDERS.delete(folder)
 }
