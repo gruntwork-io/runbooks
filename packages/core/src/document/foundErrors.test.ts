@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { MAX_ERRORS } from "./configError.ts"
-import { type FoundError, FoundErrors } from "./foundErrors.ts"
+import { type FoundError, FoundErrors, restCount, restMessage } from "./foundErrors.ts"
 
 const RUNBOOK = "demo/runbook.mdx"
 
@@ -171,5 +171,18 @@ describe("FoundErrors", () => {
       { tag: "Run" },
       undefined,
     ])
+  })
+})
+
+describe("the error that counts the rest", () => {
+  it("gives its count, and no other error does", () => {
+    const errors = new FoundErrors(RUNBOOK, 2)
+    for (const line of [1, 2, 3, 4, 5]) errors.add(found(line))
+    const { errors: first, more } = errors.list()
+    expect(restCount(more!.error)).toBe(3)
+    expect(first.map(({ error }) => restCount(error))).toEqual([undefined, undefined])
+    expect(restCount({ message: restMessage(1) })).toBe(1)
+    expect(restCount({ message: `${restMessage(4)} Also this.` })).toBeUndefined()
+    expect(restCount({ message: `x ${restMessage(4)}` })).toBeUndefined()
   })
 })
