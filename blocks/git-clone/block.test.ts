@@ -775,6 +775,34 @@ describe("GitClone's instruction", () => {
     ])
   })
 
+  // A heart, or a digit's keycap, is drawn as it is: its U+FE0F asks for the colour form and hides nothing.
+  it("keeps a value with an emoji or a keycap in it, as the window draws it, and leaves out one with a lone U+FE0F", () => {
+    expect(
+      steps({
+        prefilledUrl: "https://git.example.com/acme/infra",
+        prefilledLocalPath: "in\u2764\uFE0Ffra",
+      }).slice(0, 3),
+    ).toEqual([
+      { kind: "text", markdown: "Clone this repository:" },
+      {
+        kind: "code",
+        language: "bash",
+        code: "git clone -- 'https://git.example.com/acme/infra' 'in\u2764\uFE0Ffra'",
+      },
+    ])
+    expect(steps({ prefilledRepoDir: "~/code/1\uFE0F\u20E3" }).slice(1)).toEqual([
+      { kind: "code", language: "bash", code: "cd ~/'code/1\uFE0F\u20E3'" },
+    ])
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(steps({ prefilledLocalPath: "in\uFE0Ffra" }).slice(2)).toEqual([
+      {
+        kind: "text",
+        markdown: `The command leaves out prefilledLocalPath, as it can't be pasted: it holds U+FE0F, ${why}`,
+      },
+    ])
+  })
+
   /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
   const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
     shell,

@@ -291,6 +291,29 @@ describe("a word of a command a person pastes", () => {
       expect([fine, unsafeShellWord(fine)]).toEqual([fine, undefined])
   })
 
+  // Each character the window draws as itself is a word's own, as namedWord and markedOneLine see it.
+  it("takes a word with U+FE0F after a character that takes it, and refuses one with it anywhere else or with half a character", () => {
+    for (const fine of [
+      "in\u2764\uFE0Ffra",
+      "\u26A0\uFE0F",
+      "\u00A9\uFE0F",
+      "1\uFE0F\u20E3",
+      "#\uFE0F\u20E3",
+      "\u{1F3F3}\uFE0F",
+    ])
+      expect([fine, unsafeShellWord(fine)]).toEqual([fine, undefined])
+    for (const [word, held] of [
+      ["in\uFE0Ffra", "U+FE0F"],
+      ["1\uFE0F", "U+FE0F"],
+      ["a\uD800b", "U+D800"],
+      ["a\uDC00", "U+DC00"],
+    ] as const)
+      expect([word, unsafeShellWord(word)]).toEqual([
+        word,
+        expect.stringContaining(`it holds ${held}, a control or invisible character`),
+      ])
+  })
+
   it("refuses a word over MAX_SHELL_WORD characters, 4096 as the docs say, and takes one that long", () => {
     expect(MAX_SHELL_WORD).toBe(4096)
     expect(unsafeShellWord("a".repeat(4096))).toBeUndefined()
