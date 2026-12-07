@@ -65,6 +65,18 @@ type Answer =
 const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
 
 /**
+ * Each call's arguments, from the fake `gh`'s record: for each call, the
+ * count of its arguments, then each of them, every one ended by a NUL.
+ */
+const argvOf = (file: string): ReadonlyArray<ReadonlyArray<string>> => {
+  const fields = readFileSync(file, "utf8").split("\0")
+  const argv: Array<ReadonlyArray<string>> = []
+  for (let index = 0; index < fields.length - 1; index += 1 + Number(fields[index]))
+    argv.push(fields.slice(index + 1, index + 1 + Number(fields[index])))
+  return argv
+}
+
+/**
  * A release script, run with bash as its step runs it, given `args` and
  * `env` in repository o/r, with a fake `gh` on PATH. The fake answers
  * `gh api <endpoint>` and `gh <command> <subcommand>` from `answers`, with
@@ -73,7 +85,8 @@ const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
  * asks for every page with `--paginate`, when it prints each page in turn.
  * It fails as GitHub does for an endpoint `answers` doesn't hold, and
  * succeeds silently at any other command. It records each call's
- * arguments, a line a call, and the script's step outputs.
+ * arguments, a line a call and as the list gh was given, and the script's
+ * step outputs.
  */
 const runScript = (
   script: string,
@@ -97,6 +110,7 @@ const runScript = (
     "gh",
     [
       'printf \'%s\\n\' "$*" >>"$GH_CALLS"',
+      'printf \'%s\\0\' "$#" "$@" >>"$GH_ARGV"',
       'key="$1 $2"',
       'fields=""',
       'paginate=""',
@@ -117,8 +131,10 @@ const runScript = (
     ].join("\n"),
   )
   const calls = path.join(run, "calls")
+  const argv = path.join(run, "argv")
   const output = path.join(run, "output")
   writeFileSync(calls, "")
+  writeFileSync(argv, "")
   writeFileSync(output, "")
   const result = Bun.spawnSync(["bash", path.join(ROOT, script), ...args], {
     cwd: run,
@@ -128,6 +144,7 @@ const runScript = (
       GITHUB_REPOSITORY: "o/r",
       GITHUB_OUTPUT: output,
       GH_CALLS: calls,
+      GH_ARGV: argv,
       GH_ANSWERS: dir,
       ...env,
     },
@@ -139,6 +156,7 @@ const runScript = (
     code: result.exitCode,
     out: result.stdout.toString(),
     calls: lines(calls),
+    argv: argvOf(argv),
     outputs: Object.fromEntries(
       lines(output).map((line) => [
         line.slice(0, line.indexOf("=")),
@@ -955,12 +973,51 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
     expect({ code, writes: writes(calls) }).toEqual({
       code: 0,
       writes: [
-        "release delete-asset v0.35.1 Runbooks-0.35.1-arm64.dmg --yes",
-        "release delete-asset v0.35.1 Runbooks-0.35.1-x64.dmg --yes",
-        "release delete-asset v0.35.1 SHA256SUMS --yes",
+        "release delete-asset --yes -- v0.35.1 Runbooks-0.35.1-arm64.dmg",
+        "release delete-asset --yes -- v0.35.1 Runbooks-0.35.1-x64.dmg",
+        "release delete-asset --yes -- v0.35.1 SHA256SUMS",
         ...[...BUILT].sort().map((name) => `release upload v0.35.1 ${name} --clobber`),
       ],
     })
+  })
+
+  it("deletes each asset by its whole name, even one with spaces, a newline or a leading -", () => {
+    const names = ["Runbooks 0.35.1.dmg", "Runbooks-0.35.1\n.dmg", "--help", "-y"]
+    const { code, argv } = upload(view({ isDraft: true, targetCommitish: SHA, assets: names }))
+    expect({
+      code,
+      deletes: argv.filter(
+        ([command, subcommand]) => `${command} ${subcommand}` === "release delete-asset",
+      ),
+    }).toEqual({
+      code: 0,
+      // gh reads each argument after -- as an argument, never a flag: it
+      // deletes an asset named --help rather than printing its help.
+      deletes: names.map((name) => ["release", "delete-asset", "--yes", "--", "v0.35.1", name]),
+    })
+  })
+
+  it("refuses a draft with an asset that has no name, before it deletes or uploads anything", () => {
+    const assets: ReadonlyArray<Readonly<Record<string, unknown>>> = [
+      { name: null },
+      {},
+      { name: "" },
+    ]
+    const results = assets.map((asset) => {
+      const result = upload({
+        out: JSON.stringify({
+          isDraft: true,
+          targetCommitish: SHA,
+          assets: [{ name: "SHA256SUMS" }, asset],
+        }),
+      })
+      return {
+        asset,
+        ...refusal(result, ["v0.35.1", "an asset with no name", "Nothing was uploaded or deleted"]),
+        writes: writes(result.calls),
+      }
+    })
+    expect(results).toEqual(assets.map((asset) => ({ asset, ...REFUSED, writes: [] })))
   })
 
   it("uploads to an empty draft without deleting anything", () => {
