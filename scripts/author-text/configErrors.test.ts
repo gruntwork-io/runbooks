@@ -8,14 +8,21 @@ import { parseRunbook, type WrittenProp, writtenProps } from "@runbooks/core/doc
 
 // A configuration error or warning quotes the author's words: a block's id,
 // a prop's name, a value, a reference. A runbook may hold a 200,000-character
-// value or a right-to-left override in any of them, so a message that quotes
-// one as it is fills a terminal, or shows a reader something other than what
-// the runbook says. Each registered tag is parsed with each prop it takes
-// written hostile, with a long id, a dependency cycle, an output no block
-// declares, a prop it doesn't take and the deprecated ids a block still
-// reads. The message, location, suggestion and expected of every error and
-// warning the parse gives must be one line, hold no character a reader
-// doesn't see as it is, and be at most MAX_CHARACTERS long.
+// value, a right-to-left override, a line break or a tab in any of them, so a
+// message that quotes one as it is fills a terminal, runs onto a second
+// line, or shows a reader something other than what the runbook says. Each
+// registered tag is parsed with each prop it takes written hostile, with a
+// long id, a dependency cycle, an output no block declares, a prop it
+// doesn't take and the deprecated ids a block still reads. The message,
+// location, suggestion and expected of every error and warning the parse
+// gives must be one line, hold no tab and no character a reader doesn't see
+// as it is, and be at most MAX_CHARACTERS long.
+//
+// A case that lists no error or warning has no message to check, so it is
+// not a test: a prop that takes any text lists nothing when it is written
+// with a title beside it. A case that is not written for one prop (a long id,
+// a cycle, an output, an unknown prop, a deprecated id) must list one, and
+// fails if it doesn't.
 //
 // It imports the registry, the parser and the invisible-character rule only:
 // it reads what a parse lists, not how a message is built. A message only a
@@ -43,8 +50,8 @@ const LONG = 10_000
 
 const long = (character: string): string => character.repeat(LONG)
 
-/** A right-to-left override and a zero-width space. */
-const MARK = String.fromCodePoint(0x202e, 0x200b)
+/** A right-to-left override, a zero-width space, a line break and a tab. */
+const MARK = String.fromCodePoint(0x202e, 0x200b, 0x0a, 0x09)
 
 /** `character`, the marks, then a long run of it: a text that is both marked and long. */
 const marked = (character: string): string => `${character}${MARK}${long(character)}`
@@ -62,7 +69,7 @@ const VALUES: Readonly<Record<string, string>> = {
   HTTPS: `"HTTPS://${long("s")}{{ .outputs.mint.host }}"`,
   template: `"${OUTPUT_TEMPLATE}"`,
   list: `{["${long("l")}", "ok"]}`,
-  markedList: `{["${marked("l")}", "ok"]}`,
+  markedList: `{[${JSON.stringify(marked("l"))}, "ok"]}`,
 }
 
 /** A block that gives the output `host`, which the values above read. */
@@ -101,47 +108,51 @@ const propsOf = (entries: Registry, entry: Entry): ReadonlyArray<WrittenProp> =>
   return writtenProps(entry)
 }
 
-/** The cases of one registered tag. */
-const casesOf = (tag: string, props: ReadonlyArray<WrittenProp>): ReadonlyArray<Case> => {
-  const cases: Case[] = []
-  for (const prop of props) {
-    if (prop.kind === "id") continue
-    for (const [shape, value] of Object.entries(VALUES)) {
-      const name = `${prop.kind} ${prop.name} ${shape}`
-      cases.push({
-        name,
-        runbook: runbook(MINT, `<${tag} id="${long("b")}" ${prop.name}=${value} />`),
-      })
-      if (prop.name !== "title")
-        cases.push({
-          name: `${name} titled`,
-          runbook: runbook(MINT, `<${tag} id="b" title="t" ${prop.name}=${value} />`),
-        })
-    }
-  }
-  cases.push(
-    { name: "long id", runbook: runbook(`<${tag} id="${long("b")}" />`) },
-    {
-      name: "dependsOn cycle",
-      runbook: runbook(
-        `<${tag} id="${long("a")}" dependsOn={["${long("c")}"]} />`,
-        `<Command id="${long("c")}" command="ls" dependsOn={["${long("a")}"]} />`,
-      ),
-    },
-    {
-      name: "outputs named",
-      runbook: runbook(
-        `<Command id="${long("q")}" command="ls" outputs={["${long("o")}", "ok"]} />`,
-        `<${tag} id="b" title="{{ .outputs.${long("q")}.other }}" />`,
-      ),
-    },
-    {
-      name: "unknown prop name",
-      runbook: runbook(`<${tag} id="b1" ${`p${String.fromCodePoint(0x200c)}${long("a")}`}="v" />`),
-    },
+/** The cases that write one prop of `tag` hostile, once with a long id and once with a title. */
+const propCases = (tag: string, props: ReadonlyArray<WrittenProp>): ReadonlyArray<Case> =>
+  props.flatMap((prop) =>
+    prop.kind === "id"
+      ? []
+      : Object.entries(VALUES).flatMap(([shape, value]) => {
+          const name = `${prop.kind} ${prop.name} ${shape}`
+          const untitled = {
+            name,
+            runbook: runbook(MINT, `<${tag} id="${long("b")}" ${prop.name}=${value} />`),
+          }
+          return prop.name === "title"
+            ? [untitled]
+            : [
+                untitled,
+                {
+                  name: `${name} titled`,
+                  runbook: runbook(MINT, `<${tag} id="b" title="t" ${prop.name}=${value} />`),
+                },
+              ]
+        }),
   )
-  return cases
-}
+
+/** The cases of `tag` that no prop makes: each lists a message for any block. */
+const otherCases = (tag: string): ReadonlyArray<Case> => [
+  { name: "long id", runbook: runbook(`<${tag} id="${long("b")}" />`) },
+  {
+    name: "dependsOn cycle",
+    runbook: runbook(
+      `<${tag} id="${long("a")}" dependsOn={["${long("c")}"]} />`,
+      `<Command id="${long("c")}" command="ls" dependsOn={["${long("a")}"]} />`,
+    ),
+  },
+  {
+    name: "outputs named",
+    runbook: runbook(
+      `<Command id="${long("q")}" command="ls" outputs={["${long("o")}", "ok"]} />`,
+      `<${tag} id="b" title="{{ .outputs.${long("q")}.other }}" />`,
+    ),
+  },
+  {
+    name: "unknown prop name",
+    runbook: runbook(`<${tag} id="b1" ${`p${String.fromCodePoint(0x200c)}${long("a")}`}="v" />`),
+  },
+]
 
 /**
  * The deprecated ids a block still reads: each names a block whose id is
@@ -179,6 +190,21 @@ const problemsOf = (result: ParseResult): ReadonlyArray<Problem> =>
         ...result.document.warnings,
       ]
 
+/** A case, parsed: what it lists, or the error the parser threw, which the test of the case then fails with. */
+interface Listed {
+  readonly name: string
+  readonly problems: ReadonlyArray<Problem> | Error
+}
+
+const listed = ({ name, runbook: source }: Case): Listed => {
+  try {
+    const result = parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" })
+    return { name, problems: problemsOf(result) }
+  } catch (cause) {
+    return { name, problems: new Error(`parsing the case threw: ${String(cause)}`, { cause }) }
+  }
+}
+
 /** Each string `value` holds, with the path to it: a location's file, its block's tag, its prop. */
 const stringsIn = (value: unknown, at: string): ReadonlyArray<readonly [string, string]> =>
   typeof value === "string"
@@ -205,15 +231,17 @@ const excerptOf = (text: string): string => {
 const wrongWith = (text: string): ReadonlyArray<string> => [
   ...(text.length > MAX_CHARACTERS ? [`${text.length} characters`] : []),
   ...(INVISIBLE_CHARACTER.test(text) ? ["an invisible character as it is"] : []),
-  ...(/[\n\r]/.test(text) ? ["a line break"] : []),
+  ...(/[\n\r\t]/.test(text) ? ["a line break or a tab"] : []),
 ]
 
-/** Each way a problem of `runbook` quotes the author's words as it should not, once each. */
-const badTexts = (tag: string, name: string, source: string): ReadonlyArray<string> => [
+/** Each way a problem of case `name` of `tag` quotes the author's words as it should not, once each. */
+const badTexts = (
+  tag: string,
+  name: string,
+  problems: ReadonlyArray<Problem>,
+): ReadonlyArray<string> => [
   ...new Set(
-    problemsOf(
-      parseRunbook(source, registry, { file: "/rb/runbook.mdx", appVersion: "9.9.9" }),
-    ).flatMap((problem) =>
+    problems.flatMap((problem) =>
       textsOf(problem).flatMap(([field, text]) =>
         wrongWith(text).map(
           (wrong) =>
@@ -229,24 +257,37 @@ const FIX =
   "Quote the author's words where this message is built with said() (packages/core/src/domain/boilerplate/said.ts) or markedOneLine/markedOneLineWithin (packages/core/src/document/invisible.ts)."
 
 /**
- * Parses the case's runbook and fails with each text it quotes too much of,
- * unless the case is exempt, when it fails if every text is as it should be.
+ * Fails with each text the case's problems quote too much of, unless the
+ * case is exempt, when it fails if every text is as it should be.
  */
-const check = (tag: string, test: Case): void => {
+const check = (tag: string, test: Listed): void => {
   const name = `${tag} ${test.name}`
-  const bad = badTexts(tag, test.name, test.runbook)
+  if (test.problems instanceof Error) throw test.problems
+  if (test.problems.length === 0)
+    throw new Error(
+      `${name} reaches no message: change the case so the parser lists an error or a warning for it, or drop it`,
+    )
+  const bad = badTexts(tag, test.name, test.problems)
   const exemption = CONFIG_ERROR_EXEMPTIONS.find((entry) => entry.name === name)
   if (exemption === undefined && bad.length > 0) throw new Error(`${bad.join("\n")}\n${FIX}`)
   if (exemption !== undefined && bad.length === 0)
     throw new Error(`remove this entry from CONFIG_ERROR_EXEMPTIONS: ${name} now passes`)
 }
 
+/** Whether a case that writes a prop lists something: one for a prop that takes any text, with a title beside it, doesn't. */
+const reachesMessage = ({ problems }: Listed): boolean =>
+  problems instanceof Error || problems.length > 0
+
 /** The full name of each test below, which an exemption must be one of. */
 const NAMES = new Set<string>()
 
 for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
   describe(tag, () => {
-    for (const test of casesOf(tag, propsOf(registry, entry))) {
+    const tests = [
+      ...propCases(tag, propsOf(registry, entry)).map(listed).filter(reachesMessage),
+      ...otherCases(tag).map(listed),
+    ]
+    for (const test of tests) {
       NAMES.add(`${tag} ${test.name}`)
       it(test.name, () => check(tag, test))
     }
@@ -254,7 +295,7 @@ for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
 }
 
 describe("deprecated ids", () => {
-  for (const test of DEPRECATED_IDS) {
+  for (const test of DEPRECATED_IDS.map(listed)) {
     NAMES.add(`deprecated ids ${test.name}`)
     it(test.name, () => check("deprecated ids", test))
   }
