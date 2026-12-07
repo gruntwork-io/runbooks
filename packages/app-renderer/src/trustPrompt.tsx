@@ -103,32 +103,35 @@ interface Allowed {
 
 /**
  * What trusting lets the blocks of `blocks` do, a row for each set of
- * things. A tag may do what any block of it may: blocks of one tag can
- * differ, as a chooser's props pick its class (TemplateInline's
- * `generateFile` adds "create and change files"). Tags that may do the same
- * set share a row, which names them in the order each first appears, and
- * the rows follow the first appearance of any of their tags. A row's words
- * are its effects in the order `MachineEffect` defines them, then its reads
- * of view data, sorted, so the order blocks list them in changes nothing.
+ * things. A tag may do what any configured block of it may: blocks of one
+ * tag can differ, as a chooser's props pick its class (TemplateInline's
+ * `generateFile` adds "create and change files"). A tag that may do nothing
+ * has no row. Tags that may do the same set share a row, which names them
+ * in the order each first appears in the runbook, by its first block,
+ * whatever that block does, and the rows follow the first appearance of any
+ * of their tags. A row's words are its effects in the order `MachineEffect`
+ * defines them, then its reads of view data, sorted, so the order blocks
+ * list them in changes nothing.
  */
-function allowedOf(blocks: ReadonlyArray<Configured>): ReadonlyArray<Allowed> {
+function allowedOf(blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<Allowed> {
   const tags = new Map<
     string,
     { readonly effects: Set<MachineEffect>; readonly reads: Set<string> }
   >()
   for (const block of blocks) {
-    const does = viewDataDoesOf(block)
-    if (block.effects.length === 0 && does === undefined) continue
     const tag = tags.get(block.tag) ?? { effects: new Set(), reads: new Set() }
-    for (const effect of block.effects) tag.effects.add(effect)
-    if (does !== undefined) tag.reads.add(does)
     tags.set(block.tag, tag)
+    if (block._tag !== "Configured") continue
+    for (const effect of block.effects) tag.effects.add(effect)
+    const does = viewDataDoesOf(block)
+    if (does !== undefined) tag.reads.add(does)
   }
   const rows = new Map<
     string,
     { readonly tags: Array<string>; readonly phrases: ReadonlyArray<string> }
   >()
   for (const [tag, { effects, reads }] of tags) {
+    if (effects.size === 0 && reads.size === 0) continue
     const phrases = [
       ...MachineEffect.literals.filter((effect) => effects.has(effect)).map(allows),
       ...[...reads].sort(),
@@ -221,12 +224,11 @@ export function TrustPrompt({
   const ended = useEnded()
   const following = useContext(FollowingContext)
   if (trust === undefined || trust.trusted || instructionMode || ended !== undefined) return null
-  const configured = (changed?.blocks ?? document.blocks).filter(
-    (block): block is Configured => block._tag === "Configured",
-  )
+  const blocks = changed?.blocks ?? document.blocks
+  const configured = blocks.filter((block): block is Configured => block._tag === "Configured")
   if (!configured.some(waitsForTrust)) return null
   const declaring = configured.filter((block) => block.effects.length > 0)
-  const listed = allowedOf(configured)
+  const listed = allowedOf(blocks)
   return (
     <section className="trust runbook-block" aria-label="Trust this runbook">
       <AlertTriangle />

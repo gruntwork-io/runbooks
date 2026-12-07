@@ -421,7 +421,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * DirPicker's folders are its view data (blocks/dir-picker/block.ts,
    * `viewData`), which the engine reads for any block only once the session
    * is trusted, since a read reaches the person's machine as a run does.
-   * The trust prompt lists the block by what its read does. Today's
+   * The trust prompt lists its tag by what its read does. Today's
    * DirPicker listed as the runbook opened, with no trust
    * (web/src/components/mdx/DirPicker/hooks/useDirPicker.ts, `fetchDirs`).
    */

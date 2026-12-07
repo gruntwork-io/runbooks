@@ -39,8 +39,8 @@ The prompt, "Make sure you trust this runbook", lists what its blocks may do:
 | connect over the network | The sign-in blocks, `<GitClone>`, `<GitPullRequest>` |
 | push changes to remote repositories | `<GitPullRequest>` |
 | open your web browser | The sign-in blocks |
-| render the file its template shows | `<TemplateInline>`, with or without `generateFile` |
 | list the folders under its root folder | `<DirPicker>` |
+| render the file its template shows | `<TemplateInline>`, with or without `generateFile` |
 
 Each line names the tags whose blocks may do the same things, in the order each first appears in the runbook, then those things, in the table's order, such as "`<Command>` `<Check>` `<Finish>` may run commands and scripts on this computer." A tag is on one line, however many blocks of it the runbook holds, and says what any of them may do: a runbook with a `<TemplateInline>` that sets `generateFile` and one that doesn't gets "`<TemplateInline>` may create and change files and render the file its template shows." The prompt names no block by its `id` or `title`: each block says "Waiting for you to trust this runbook." where it shows.
 

@@ -564,7 +564,7 @@ describe("the trust prompt", () => {
     )
   })
 
-  it("lists each block that declares an effect, each effect in plain words, while the session is untrusted", () => {
+  it("lists what the blocks that declare an effect may do, each effect in plain words, while the session is untrusted", () => {
     const shown = page([NOTE, COMMAND, FORM, SIGN_IN, BROKEN])
     expect(shown).toContain('aria-label="Trust this runbook"')
     expect(shown).toContain("Make sure you trust this runbook")
@@ -614,8 +614,17 @@ describe("the trust prompt", () => {
     ])
   })
 
+  // Each tag's first block may do something its last may not, so a set that only its last block gave would miss it.
   it("gives a tag whose blocks differ what any of them may do, each thing once, in that set's row and no other", () => {
     const shown = page([
+      {
+        tag: "Preview",
+        id: "written",
+        effects: ["files"],
+        viewDataDoes: "render the file its template shows",
+      },
+      { tag: "Shell", id: "b", effects: ["process"] },
+      { ...GENERATE, id: "generated" },
       {
         tag: "Preview",
         class: "display",
@@ -623,19 +632,35 @@ describe("the trust prompt", () => {
         viewDataDoes: "render the file its template shows",
       },
       { tag: "Shell", id: "a", effects: ["network"] },
-      { ...GENERATE, id: "generated" },
-      {
-        tag: "Preview",
-        id: "written",
-        effects: ["files"],
-        viewDataDoes: "render the file its template shows",
-      },
-      { tag: "Shell", id: "b", effects: ["process", "network"] },
       { tag: "Shell", id: "quiet", class: "form" },
     ])
     expect(listedIn(shown)).toEqual([
       "<Preview> <Generate> may create and change files and render the file its template shows.",
       "<Shell> may run commands and scripts on this computer and connect over the network.",
+    ])
+  })
+
+  it("places a tag by its first block in the runbook, though that block may do nothing or is misconfigured", () => {
+    const quiet = { tag: "Shell", id: "quiet", class: "form" }
+    expect(listedIn(page([quiet, SIGN_IN, COMMAND]))).toEqual([
+      "<Shell> may run commands and scripts on this computer.",
+      "<CloudAuth> may connect over the network and open your web browser.",
+    ])
+    expect(listedIn(page([BROKEN, SIGN_IN, COMMAND]))).toEqual([
+      "<Shell> may run commands and scripts on this computer.",
+      "<CloudAuth> may connect over the network and open your web browser.",
+    ])
+  })
+
+  it("gives two tags one row when their blocks read the same things in another order, the reads sorted", () => {
+    const reads = (tag: string, first: string, second: string) =>
+      [first, second].map((viewDataDoes) => ({ tag, class: "display", step: false, viewDataDoes }))
+    const renders = "render the file its template shows"
+    const list = "list the folders under its root folder"
+    expect(
+      listedIn(page([...reads("Preview", renders, list), ...reads("Browse", list, renders)])),
+    ).toEqual([
+      "<Preview> <Browse> may list the folders under its root folder and render the file its template shows.",
     ])
   })
 
