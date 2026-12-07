@@ -338,6 +338,17 @@ describe("the reference graph", () => {
       ])
     })
 
+    // The outputs a block declares are the author's words too: a message that lists them quotes each as a name is.
+    it("lists the outputs a block declares, each as a message names a name: its first 60 characters", () => {
+      const long = "o".repeat(100_000)
+      const [found, ...rest] = errors([
+        `<Run id="b" command="ls" outputs={["${long}", "ok"]} />`,
+        '<Run id="a" command="echo {{ .outputs.b.other }}" />',
+      ])
+      expect(rest).toEqual([])
+      expect(found?.message).toEndWith(`It declares: ${"o".repeat(60)}…, ok.`)
+    })
+
     // A cycle names each block of its loop by its id, which the author wrote, of any length: each
     // is quoted as a message quotes a name, so a loop of long ids is not as long as they are.
     it("names each block of a cycle as a message names an id: its first 60 characters", () => {
