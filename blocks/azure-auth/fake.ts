@@ -48,12 +48,13 @@
  * is answered by the domain as written, with no name; a pin by its id, in
  * either case, by the id and the name, as the plugin does. A Tenant ID
  * that names another tenant than the pin is refused, as the plugin refuses
- * it with pinMismatch: the id of a tenant is not its domain.
+ * it with pinMismatch: the id of a tenant is not its domain. It takes a
+ * pin of a subscription by its id or its name, without regard to case, as
+ * the plugin does.
  *
  * Unlike the plugin, it runs no `az`, so it sorts none of the text az gives
  * (the plugin sorts the codes in the block's docs), nor has a 30 second
- * limit for a check, reads no certificate, takes no subscription by its
- * name, checks a role at any scope,
+ * limit for a check, reads no certificate, checks a role at any scope,
  * gives a run a federated token in ARM_CLIENT_SECRET (the plugin gives
  * ARM_USE_CLI and no token), gives ARM_ENVIRONMENT only for a block that
  * names a cloud (the plugin gives the cloud `az` is in), and gives a run
@@ -148,6 +149,7 @@ export const AZURE_FAKE: FakeScript = {
     idPattern:
       "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$",
   },
+  pinnedByName: ["subscription"],
   requirements: ["roles"],
   logins: [
     {

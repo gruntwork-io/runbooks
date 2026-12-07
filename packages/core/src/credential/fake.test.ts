@@ -870,7 +870,7 @@ describe("the fake credential plugin", () => {
           }),
         { script },
       )
-    const naming = { ...FAKE_SCRIPT, pinnedByName: ["account"] }
+    const naming: FakeScript = { ...FAKE_SCRIPT, pinnedByName: ["account"] }
     expect([await answers(naming), await answers(FAKE_SCRIPT)]).toEqual([
       "signed in",
       "pinMismatch",

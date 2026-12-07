@@ -192,6 +192,12 @@ export interface FakeScript {
   readonly levels: ReadonlyArray<Wire.Level>
   /** The targets at each level, by level name. */
   readonly targets: { readonly [level: string]: ReadonlyArray<FakeTarget> }
+  /**
+   * The levels whose pin may be a target's name as well as its id, without
+   * regard to case, as an Azure subscription's is. At any other level a name
+   * is no target, as a tenant's pin is its id or its domain.
+   */
+  readonly pinnedByName?: ReadonlyArray<string>
   /** The detection sources it names itself, each with the token of the login it finds there. */
   readonly named?: { readonly [source: string]: string }
   readonly requirements: ReadonlyArray<Wire.RequirementKind>
@@ -1143,12 +1149,16 @@ const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: strin
 
 const lowerCase = (id: string): string => id.toLowerCase()
 
-/** The target `text` names at `level`, by its id or its domain, without regard to case. */
+/**
+ * The target `text` names at `level`, by its id, its domain, or at a level
+ * `pinnedByName` lists its name, without regard to case.
+ */
 const namedTarget = (script: FakeScript, level: string, text: string): FakeTarget | undefined =>
   script.targets[level]?.find(
     (listed) =>
       lowerCase(listed.id) === lowerCase(text) ||
-      (listed.domain !== undefined && lowerCase(listed.domain) === lowerCase(text)),
+      (listed.domain !== undefined && lowerCase(listed.domain) === lowerCase(text)) ||
+      (script.pinnedByName?.includes(level) === true && lowerCase(listed.name) === lowerCase(text)),
   )
 
 /**
