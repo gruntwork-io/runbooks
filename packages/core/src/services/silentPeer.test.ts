@@ -328,10 +328,14 @@ const check = async (name: string, call: GivesUp | StartsNone) => {
     `${name} started more than ${MAX_PROCESSES} processes, which this test doesn't follow: raise MAX_PROCESSES`,
   ).toBe(false)
   if (call.kind === "starts no process") {
+    expect(
+      outcomes.flatMap((outcome) => outcome.started),
+      `${name} started a process: give it a case that gives up on a silent one`,
+    ).toEqual([])
     const [outcome] = outcomes
     expect(
-      outcomes.length === 0 ? undefined : waitsOnNoProcess(name, outcome!),
-      `${name} must start no process and end`,
+      outcome === undefined ? undefined : waitsOnNoProcess(name, outcome),
+      `${name} must end`,
     ).toBeUndefined()
     return
   }
