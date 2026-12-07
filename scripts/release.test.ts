@@ -785,34 +785,36 @@ describe("Validate Release in release.yml: the released app's data folder", () =
 describe("Upload Release Assets in release.yml: a rerun replaces what an earlier run left", () => {
   const SCRIPT = ".github/scripts/release/upload-assets.sh"
   const BUILT = ["Runbooks-0.35.1-arm64.dmg", "SHA256SUMS", "latest-mac.yml"]
-  /** upload-assets.sh on this run's installers, with the release as `gh release view` shows it. */
-  const upload = (draft: {
+  /** The release as `gh release view` shows it. */
+  const view = (draft: {
     isDraft: boolean
     targetCommitish: string
     assets: ReadonlyArray<string>
-  }) => {
+  }): Answer => ({
+    out: JSON.stringify({ ...draft, assets: draft.assets.map((name) => ({ name })) }),
+  })
+  /** upload-assets.sh on this run's installers, with `gh release view` answering `shown`. */
+  const upload = (shown: Answer) => {
     const artifacts = mkdtempSync(path.join(scratch, "artifacts-"))
     for (const name of BUILT) writeFileSync(path.join(artifacts, name), `${name} of this run`)
     return runScript(
       SCRIPT,
       [artifacts],
       { VERSION: "v0.35.1", COMMIT: SHA, CLOBBER: "true" },
-      {
-        "release view": {
-          out: JSON.stringify({ ...draft, assets: draft.assets.map((name) => ({ name })) }),
-        },
-      },
+      { "release view": shown },
     )
   }
   const writes = (calls: ReadonlyArray<string>) =>
     calls.filter((call) => /^release (upload|delete-asset) /u.test(call))
 
   it("deletes every asset an earlier run left on the draft, then uploads this run's", () => {
-    const { code, calls } = upload({
-      isDraft: true,
-      targetCommitish: SHA,
-      assets: ["Runbooks-0.35.1-arm64.dmg", "Runbooks-0.35.1-x64.dmg", "SHA256SUMS"],
-    })
+    const { code, calls } = upload(
+      view({
+        isDraft: true,
+        targetCommitish: SHA,
+        assets: ["Runbooks-0.35.1-arm64.dmg", "Runbooks-0.35.1-x64.dmg", "SHA256SUMS"],
+      }),
+    )
     expect({ code, writes: writes(calls) }).toEqual({
       code: 0,
       writes: [
@@ -825,7 +827,7 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
 
   it("uploads to an empty draft without deleting anything", () => {
-    const { code, calls } = upload({ isDraft: true, targetCommitish: SHA, assets: [] })
+    const { code, calls } = upload(view({ isDraft: true, targetCommitish: SHA, assets: [] }))
     expect({ code, writes: writes(calls) }).toEqual({
       code: 0,
       writes: [...BUILT].sort().map((name) => `release upload v0.35.1 ${name} --clobber`),
@@ -833,15 +835,25 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
 
   it("refuses a release published, or retargeted, since validate made its draft, changing nothing", () => {
-    const published = upload({ isDraft: false, targetCommitish: SHA, assets: ["SHA256SUMS"] })
+    const published = upload(view({ isDraft: false, targetCommitish: SHA, assets: ["SHA256SUMS"] }))
     expect({
       ...refusal(published, ["v0.35.1", "published"]),
       writes: writes(published.calls),
     }).toEqual({ ...REFUSED, writes: [] })
-    const retargeted = upload({ isDraft: true, targetCommitish: OTHER, assets: ["SHA256SUMS"] })
+    const retargeted = upload(
+      view({ isDraft: true, targetCommitish: OTHER, assets: ["SHA256SUMS"] }),
+    )
     expect({
       ...refusal(retargeted, ["v0.35.1", `targets ${OTHER}`, SHA]),
       writes: writes(retargeted.calls),
+    }).toEqual({ ...REFUSED, writes: [] })
+  })
+
+  it("refuses when it can't read the release, changing nothing", () => {
+    const unread = upload({ fail: "release not found" })
+    expect({
+      ...refusal(unread, ["Could not read the draft release v0.35.1"]),
+      writes: writes(unread.calls),
     }).toEqual({ ...REFUSED, writes: [] })
   })
 
