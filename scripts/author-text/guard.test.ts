@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Stream } from "effect"
 import * as registry from "@runbooks/blocks"
 import * as fakeScripts from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
@@ -18,7 +18,11 @@ import {
 } from "@runbooks/core/test-utils/TestLayer"
 import { testBash } from "@runbooks/core/test-utils/TestBash"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import {
+  type OutputLine,
+  ProcessSpawner,
+  type ProcessSpawnerShape,
+} from "@runbooks/core/services/ProcessSpawner"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { installDom } from "@runbooks/ui/test-dom"
 import { blocksIn, type HostileDocument, hostileDocuments, INVISIBLE, RUNBOOK } from "./hostile.ts"
@@ -48,6 +52,8 @@ const opened: string[] = []
 const ran: string[] = []
 /** The blocks whose document the guard ran a task of, and saw an output the script wrote. */
 const drewOutput: string[] = []
+/** The blocks whose document the guard ran a task of, and saw the path a tool was found at. */
+const drewToolPath: string[] = []
 /** The blocks whose document the guard ran a task of, and saw a unit, an address and a value of the plan it left. */
 const drewPlan: string[] = []
 
@@ -75,6 +81,45 @@ const ONE_LINE = [".block-output-value"]
 
 /** The most characters a tooltip says: a name past them is cut, so a tooltip stays a line. */
 const TOOLTIP_MAX = 200
+
+/**
+ * The end of the path each tool is found at, when a check looks for tools
+ * on PATH: a label then `INVISIBLE`. A folder on PATH is a name a runbook's
+ * author may give, such as a cloned folder.
+ */
+const PATH_LABEL = "tool.path"
+
+/**
+ * `real`, but for bash as a tool check runs it (`bash -c <one line> runbooks
+ * <arguments>`, which reads no script file): its look for tools finds each
+ * at a path that hides characters, and a tool's version command prints what
+ * a script prints and ends as it does (`ending`).
+ */
+function checkingBash(
+  real: ProcessSpawnerShape,
+  prints: ReadonlyArray<OutputLine>,
+  ending: { readonly exit: number },
+): ProcessSpawnerShape {
+  return {
+    spawn: (command, args, options) => {
+      if (args[0] !== "-c" || args[2] !== "runbooks") return real.spawn(command, args, options)
+      // The version command's first argument is the tool's path; the look's are the tools' names.
+      const probe = args[3]?.startsWith("/") === true
+      const lines: ReadonlyArray<OutputLine> = probe
+        ? prints
+        : args.slice(3).map((name) => ({
+            line: `${name}\t/guard/${name}/${PATH_LABEL}${INVISIBLE}`,
+            source: "stdout",
+          }))
+      return Effect.succeed({
+        output: Stream.fromIterable(lines),
+        exitCode: Effect.succeed(probe ? ending.exit : 0),
+        overMemoryLimit: Effect.succeed(false),
+        kill: Effect.void,
+      })
+    },
+  }
+}
 
 /**
  * What a script that leaves a plan in `$RUNBOOK_PLAN_DIR` writes: a unit's
@@ -211,13 +256,14 @@ function drawn(
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
   // Each task runs twice, a failure and then an end that writes its outputs: `exit` is what the next spawn does.
   const ending = { exit: 1 }
+  const prints: ReadonlyArray<OutputLine> = [
+    { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
+    { line: `${RUN_LABELS[1]}${INVISIBLE}`, source: "stderr" },
+  ]
   const scripts = testBash(files, (spawn) => {
     leavePlan(files, spawn.env["RUNBOOK_PLAN_DIR"])
     return {
-      prints: [
-        { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
-        { line: `${RUN_LABELS[1]}${INVISIBLE}`, source: "stderr" },
-      ],
+      prints,
       outputs:
         ending.exit === 0
           ? document.outputs.flatMap((name) => [
@@ -242,7 +288,9 @@ function drawn(
     Layer.provideMerge(makeTestGitClient()),
     Layer.provideMerge(makeTestGitHubClient()),
     Layer.provideMerge(makeTestGitLabClient()),
-    Layer.provideMerge(Layer.succeed(ProcessSpawner, scripts.spawner)),
+    Layer.provideMerge(
+      Layer.succeed(ProcessSpawner, checkingBash(scripts.spawner, prints, ending)),
+    ),
     Layer.provide(
       providerText
         ? hostileProviders(fakeCredentialProviders(fakeScripts))
@@ -284,6 +332,7 @@ function drawn(
         ...RUN_LABELS,
         OUTPUT_LABEL,
         ...PLAN_LABELS,
+        PATH_LABEL,
         ...(providerText ? PROVIDER_LABELS : []),
       ]
       const scan = (phase: string) => {
@@ -485,6 +534,7 @@ describe("a runbook that hides characters in every text a block takes", () => {
       const { raw, shown } = await drawnInBothModes(document)
       if (RUN_LABELS.every((label) => shown.includes(label))) ran.push(document.block.name)
       if (shown.includes(OUTPUT_LABEL)) drewOutput.push(document.block.name)
+      if (shown.includes(PATH_LABEL)) drewToolPath.push(document.block.name)
       if (PLAN_LABELS.every((label) => shown.includes(label))) drewPlan.push(document.block.name)
       expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
         block: document.block.name,
@@ -553,6 +603,10 @@ describe("the guard", () => {
 
   it("ran the scripts of the blocks that declare an output, and drew what they wrote to it", () => {
     expect(drewOutput).toEqual(expect.arrayContaining(["Command", "Check"]))
+  })
+
+  it("ran the check of the blocks that look for tools, and drew the path it found each at", () => {
+    expect(drewToolPath).toEqual(expect.arrayContaining(["Prerequisites"]))
   })
 
   it("ran the scripts of the blocks that run one, and drew the plan they left, to a resource's changes", () => {
