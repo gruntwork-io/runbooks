@@ -123,6 +123,27 @@ test.describe("Command palette", () => {
     await openPalette(page)
   })
 
+  test("the runbook behind it stays put under the wheel, and scrolls again once it closes", async () => {
+    const runbook = page.getByRole("main")
+    const scrolled = () => runbook.evaluate((main) => main.scrollTop)
+    const { width, height } = await page.evaluate(() => ({
+      width: window.innerWidth,
+      height: window.innerHeight,
+    }))
+    // Over the backdrop, in the window's corner, away from the palette.
+    await page.mouse.move(width - 20, height - 20)
+    await openPalette(page)
+    await page.mouse.wheel(0, 600)
+    // Past what the wheel's own scroll takes to land.
+    await page.waitForTimeout(500)
+    expect(await scrolled()).toBe(0)
+
+    await page.keyboard.press("Escape")
+    await expect(palette(page)).toBeHidden()
+    await page.mouse.wheel(0, 600)
+    await expect.poll(scrolled).toBeGreaterThan(0)
+  })
+
   test("the Header menu's Command Palette… item opens it with focus", async () => {
     const menu = page.getByRole("button", { name: "Menu" })
     await menu.click()
