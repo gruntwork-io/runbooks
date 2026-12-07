@@ -32,7 +32,7 @@ let log: string[] = []
 const saved: Record<string, string | undefined> = {}
 
 beforeEach(() => {
-  scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-todays-sessions-")))
+  scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-todays-sessions-1-")))
   userData = path.join(scratch, "runbooks")
   home = path.join(scratch, "home")
   mkdirSync(userData)
