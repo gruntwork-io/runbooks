@@ -26,7 +26,10 @@
  *   the runbook runs reads none of your dotfiles, such as git's identity.
  *   `--env` adds a variable or replaces one, HOME too.
  * - It refuses to write a picture whose text holds your home folder, user
- *   name or host name, and says where it saw it.
+ *   name or host name, and says where it saw it. It reads a still's block
+ *   as it is shot, and a recording's whole page at every change to it,
+ *   from before the first frame to after the last: the text shown and the
+ *   fields' values.
  *
  * It prints the file it wrote, its size in pixels and its size in bytes,
  * tab-separated. Exit codes: 0 written, 1 failed, 2 usage.
@@ -297,10 +300,20 @@ export function privateTextOf(machine: {
   ]
 }
 
-/**
- * Fails, with each line that holds one, the private text masked, if
- * `target`'s text or the values of its fields hold any of `refused`.
- */
+/** Fails, with each of `lines` that holds any of `refused`, the private text masked. */
+function refuseLines(lines: ReadonlyArray<string>, refused: ReadonlyArray<PrivateText>): void {
+  const found = refused.flatMap(({ what, pattern }) =>
+    lines
+      .filter((line) => pattern.test(line))
+      .map((line) => `  your ${what}: ${line.replace(new RegExp(pattern, "gi"), `<${what}>`)}`),
+  )
+  if (found.length > 0)
+    throw new Error(
+      `The picture would show what is private to this machine, so it isn't written:\n${[...new Set(found)].join("\n")}`,
+    )
+}
+
+/** Fails, as refuseLines does, if `target`'s text or the values of its fields hold any of `refused`. */
 async function refusePrivate(target: Locator, refused: ReadonlyArray<PrivateText>): Promise<void> {
   const text = await target.evaluate((element) => {
     const fields = Array.from(element.querySelectorAll("input, textarea"), (field) =>
@@ -309,16 +322,67 @@ async function refusePrivate(target: Locator, refused: ReadonlyArray<PrivateText
     const shown = element instanceof HTMLElement ? element.innerText : (element.textContent ?? "")
     return [shown, ...fields].join("\n")
   })
-  const lines = text.split("\n")
-  const found = refused.flatMap(({ what, pattern }) =>
-    lines
-      .filter((line) => pattern.test(line))
-      .map((line) => `  your ${what}: ${line.replace(new RegExp(pattern, "gi"), `<${what}>`)}`),
+  refuseLines(text.split("\n"), refused)
+}
+
+/**
+ * Watches the page's text, as refusePrivate reads it, for any of `refused`,
+ * from now until the returned function stops the watch and gives each line
+ * seen that held one. A MutationObserver reads it after each change to the
+ * page, in the microtask before the browser can draw the change; an input
+ * event, after each keystroke; and each animation frame reads the fields'
+ * values, which a script can set with no change to the page.
+ */
+async function watchText(
+  page: Page,
+  refused: ReadonlyArray<PrivateText>,
+): Promise<() => Promise<ReadonlyArray<string>>> {
+  await page.evaluate(
+    (patterns) => {
+      const tests = patterns.map(({ source, flags }) => new RegExp(source, flags))
+      const seen = new Set<string>()
+      const read = (text: string) => {
+        for (const line of text.split("\n"))
+          if (tests.some((test) => test.test(line))) seen.add(line)
+      }
+      const values = () =>
+        Array.from(document.querySelectorAll("input, textarea"), (field) =>
+          field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
+            ? field.value
+            : "",
+        ).join("\n")
+      const check = () => read(`${document.body.innerText}\n${values()}`)
+      const observer = new MutationObserver(check)
+      observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      })
+      document.addEventListener("input", check, true)
+      let frame = requestAnimationFrame(function everyFrame() {
+        read(values())
+        frame = requestAnimationFrame(everyFrame)
+      })
+      check()
+      Reflect.set(window, "captureStopWatch", () => {
+        observer.disconnect()
+        document.removeEventListener("input", check, true)
+        cancelAnimationFrame(frame)
+        check()
+        return [...seen]
+      })
+    },
+    refused.map(({ pattern }) => ({ source: pattern.source, flags: pattern.flags })),
   )
-  if (found.length > 0)
-    throw new Error(
-      `The picture would show what is private to this machine, so it isn't written:\n${found.join("\n")}`,
-    )
+  return async () => {
+    const seen: unknown = await page.evaluate(() => {
+      const stop: unknown = Reflect.get(window, "captureStopWatch")
+      return typeof stop === "function" ? stop() : undefined
+    })
+    if (!Array.isArray(seen)) throw new Error("The watch of the page's text was lost.")
+    return seen.filter((line): line is string => typeof line === "string")
+  }
 }
 
 /** Scrolls the runbook so `block`'s top sits just below the title bar, which would cover it. */
@@ -434,6 +498,8 @@ export async function record(
   let cdp: CDPSession | undefined
   try {
     const pointer = await pointerIn(page)
+    // Before the first frame, so no frame shows text the watch hasn't read.
+    const stopWatch = await watchText(page, refused)
     cdp = await page.context().newCDPSession(page)
     const session = cdp
     const frames: Array<{ readonly file: string; readonly at: number }> = []
@@ -452,9 +518,9 @@ export async function record(
     await sleep(HOLD_MS)
     await act(pointer)
     await sleep(HOLD_MS)
-    await refusePrivate(page.locator("body"), refused)
     await session.send("Page.stopScreencast")
     const end = performance.now()
+    refuseLines(await stopWatch(), refused)
     const [first] = frames
     if (!first) throw new Error("The screencast gave no frames.")
     const sequence = path.join(scratch, "sequence")
