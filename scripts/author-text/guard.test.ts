@@ -474,9 +474,9 @@ describe("a runbook that hides characters in every text a block takes", () => {
 const drewProviderText = new Map<string, ReadonlyArray<string>>()
 
 describe("a sign-in block whose provider's text hides characters", () => {
-  // GitAuth's provider is in process, not a plugin: the providers here are the fake plugins'.
+  // The providers here are the fake plugins' (blocks/fakes.ts): a provider served in process, such as GitAuth's, has none.
   const signIns = documents.filter(
-    ({ block }) => block.class === "credential" && block.name !== "GitAuth",
+    ({ block }) => block.class === "credential" && Object.hasOwn(fakeScripts, block.provider),
   )
 
   it("has a sign-in block to open", () => {
