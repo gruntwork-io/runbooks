@@ -1910,6 +1910,10 @@ describe("engine protocol", () => {
       Exit.isSuccess(Schema.decodeUnknownExit(json)(value, { onExcessProperty: "error" }))
     expect(strict({ ...wire, type: "enum", options: ["a"] })).toBe(false)
     const { multiline: _, ...oneLine } = wire
+    // Markdown is a text box's flag, true or absent.
+    expect(strict({ ...wire, markdown: true })).toBe(true)
+    expect(strict({ ...wire, markdown: false })).toBe(false)
+    expect(strict({ ...oneLine, type: "enum", options: ["a"], markdown: true })).toBe(false)
     expect(strict({ ...oneLine, type: "enum", options: ["a"] })).toBe(true)
     expect(strict({ ...oneLine, type: "list", options: ["a"] })).toBe(false)
     expect(strict({ ...oneLine, type: "list", items: { _tag: "Choices", options: ["a"] } })).toBe(

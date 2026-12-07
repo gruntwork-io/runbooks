@@ -118,6 +118,28 @@ describe("Field", () => {
     expect(strict(Field, { ...COMMON, type: "string", multiline: false })).not.toBe("decoded")
   })
 
+  it("takes markdown on a string as true, or absent: false is the same as absent, so it is never written, and no other type has it", () => {
+    const decoded = Schema.decodeUnknownSync(Field)({
+      ...COMMON,
+      type: "string",
+      multiline: true,
+      markdown: true,
+    })
+    expect(decoded.type === "string" && decoded.markdown).toBe(true)
+    expect(
+      Schema.decodeUnknownSync(Field)({ ...COMMON, type: "string", multiline: true }),
+    ).not.toHaveProperty("markdown")
+    expect(strict(Field, { ...COMMON, type: "string", markdown: false })).not.toBe("decoded")
+    expect(
+      strict(Field, {
+        ...COMMON,
+        type: "enum",
+        options: { _tag: "Listed", values: ["a"] },
+        markdown: true,
+      }),
+    ).toContain('at ["markdown"]')
+  })
+
   it("gives an enum options, written out with at least one, or from an output", () => {
     expect(strict(Field, { ...COMMON, type: "enum" })).toContain('at ["options"]')
     expect(

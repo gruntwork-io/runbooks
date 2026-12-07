@@ -348,6 +348,7 @@ export const ToyField = Schema.Union([
     type: Schema.Literal("string"),
     ...toyFields,
     multiline: Schema.optionalKey(Schema.Literal(true)),
+    markdown: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({ type: Schema.Literal("int"), ...toyFields }),
   Schema.Struct({ type: Schema.Literal("float"), ...toyFields }),

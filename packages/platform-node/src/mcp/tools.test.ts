@@ -363,6 +363,19 @@ const PERSONS_TEXT = [
   "</Form>",
 ].join("\n")
 
+/** A form with a pull request's description: several lines, which the window offers Write and Preview of (`Field.markdown`). */
+const DESCRIBED = "/rb/described.mdx"
+const DESCRIBED_TEXT = [
+  '<Form id="pr">',
+  "```yaml",
+  "- name: body",
+  "  type: string",
+  "  multiline: true",
+  "  markdown: true",
+  "```",
+  "</Form>",
+].join("\n")
+
 /** A form whose defaults read its other fields, a sensitive one too, and whose dropdown's options are an output. */
 const LINKED = "/rb/linked.mdx"
 const LINKED_TEXT = [
@@ -638,6 +651,7 @@ const FILES = () =>
       [HOSTILE_SYNTAX]: HOSTILE_SYNTAX_TEXT,
       [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
       [PERSONS]: PERSONS_TEXT,
+      [DESCRIBED]: DESCRIBED_TEXT,
       [LINKED]: LINKED_TEXT,
       [AGAIN]: AGAIN_TEXT,
       [EARLIER]: EARLIER_TEXT,
@@ -1310,6 +1324,16 @@ describe("the MCP tools", () => {
         expect.objectContaining({ name: "region", readOnly: "view" }),
       ])
       expect(block.structured?.result.fields[0]).not.toHaveProperty("value")
+    })
+  })
+
+  it("tells an agent a text field is markdown, in get_block's field", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, DESCRIBED))
+      const block = await call(mcp, "get_block", { session, block: "pr" })
+      expect(block.structured?.result.fields).toEqual([
+        expect.objectContaining({ name: "body", multiline: true, markdown: true }),
+      ])
     })
   })
 

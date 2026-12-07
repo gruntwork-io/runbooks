@@ -408,6 +408,14 @@ export const Field = Schema.Union([
      */
     multiline: Schema.optionalKey(Schema.Literal(true)),
     /**
+     * Its value is markdown, such as a pull request's description: the
+     * window offers Write and Preview of it, the preview drawn as the
+     * window draws any author's markdown (`PreviewMarkdown`). Only with
+     * `multiline`: a one-line box has no preview. The value is still the
+     * text typed, as written. Absent: plain text.
+     */
+    markdown: Schema.optionalKey(Schema.Literal(true)),
+    /**
      * An example of what to type, which the window shows in the empty
      * box, such as `https://github.com/org/repo.git`. Never a value: the
      * field stays empty. Absent: none.

@@ -866,6 +866,11 @@ export const FieldView = Schema.Union([
     ...fieldViewFields,
     /** The window draws it as a box of several lines. */
     multiline: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * The window offers Write and Preview of its text, drawn only with
+     * `multiline` (`Field.markdown`, `PreviewMarkdown`).
+     */
+    markdown: Schema.optionalKey(Schema.Literal(true)),
     /** An example of what to type, shown in the empty box (`Field.placeholder`). */
     placeholder: Schema.optionalKey(Schema.String),
     /**
