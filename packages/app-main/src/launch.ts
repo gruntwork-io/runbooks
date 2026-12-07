@@ -2,7 +2,9 @@
  * The runbook a launch of the app names, and opening it for the person who
  * launched it.
  *
- * - The command line's first argument that is not a switch names it. An
+ * - The command line's first argument that is not a switch names it, but
+ *   for a first `open`, the command the installed `runbooks` passes on
+ *   (`runbooks open ./rb`): a folder named `open` is written `./open`. An
  *   unpackaged run (`electron <entry> ...`) passes the app's entry first,
  *   which is not a runbook. Chromium's and Electron's switches start with
  *   `-`, as `-psn_...` does, which macOS adds to an app it starts.
@@ -103,7 +105,8 @@ export function launchArgument(
   defaultApp: boolean,
 ): string | undefined {
   const positional = argv.slice(1).filter((argument) => !argument.startsWith("-"))
-  return positional[defaultApp ? 1 : 0]
+  const first = defaultApp ? 1 : 0
+  return positional[positional[first] === "open" ? first + 1 : first]
 }
 
 /** The flag that has the app reload a runbook each time it is saved. */

@@ -1525,6 +1525,7 @@ describe("engine protocol", () => {
       | "span"
       | "title"
       | "description"
+      | "descriptionTree"
       | "autoCollapse"
       | "step"
       | "effects"
@@ -1659,7 +1660,7 @@ describe("engine protocol", () => {
       span,
       step: true,
       effects: ["process"],
-      folds: ["form", "outputs"],
+      folds: ["form", "outputs", "log"],
     }
     const wire = JSON.parse(
       JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(clone))),
@@ -1669,7 +1670,7 @@ describe("engine protocol", () => {
       expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...clone, ...other })).toThrow(
         /Expected no excess property\n  at \["folds"\]/,
       )
-    for (const folds of [[], ["log"]])
+    for (const folds of [[], ["tabs"]])
       expect(() => Schema.decodeUnknownSync(json)({ ...clone, folds })).toThrow(/at \["folds"\]/)
   })
 

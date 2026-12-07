@@ -5,8 +5,10 @@ import {
   COLLECTED_OUTPUT_BOUNDS,
   ERROR_TEXT_BOUNDS,
   MAX_WHOLE_LINE_CHARS,
+  characterCount,
   collectOutput,
   drainOutput,
+  drainQuoted,
   linesCut,
   quoteLines,
   scopedSpawner,
@@ -189,6 +191,57 @@ describe("drainOutput", () => {
   })
 })
 
+describe("drainQuoted", () => {
+  const { headLines, tailLines, lineChars } = ERROR_TEXT_BOUNDS
+  const drain = (pieces: ReadonlyArray<OutputLine>) =>
+    Effect.runPromise(drainQuoted(Stream.fromIterable(pieces)))
+  const lines = (source: "stdout" | "stderr", count: number) =>
+    Array.from({ length: count }, (_, i): OutputLine => ({ line: `${source}${i}`, source }))
+
+  it("keeps of stdout, as of stderr, its first lines and its last, and says how many it left out", async () => {
+    const drained = await drain([...lines("stdout", 400_000), ...lines("stderr", 3)])
+    expect(drained.stdout).toHaveLength(headLines + 1 + tailLines)
+    expect(drained.stdout[0]).toBe("stdout0")
+    expect(drained.stdout[headLines]).toBe(`[${400_000 - headLines - tailLines} lines left out]`)
+    expect(drained.stdout.at(-1)).toBe("stdout399999")
+    expect(drained.stderr).toEqual(["stderr0", "stderr1", "stderr2"])
+  })
+
+  it("holds no more of a stdout line than it keeps, however many pieces it comes in", async () => {
+    const whole = "a".repeat(lineChars)
+    const drained = await drain([
+      { line: whole, source: "stdout", continues: true },
+      { line: whole, source: "stdout", continues: true },
+      { line: "b", source: "stdout" },
+      { line: "kept", source: "stdout" },
+      { line: "from a log file", source: "file" },
+    ])
+    expect(drained.stdout).toEqual([`${whole} [${lineChars + 1} more characters]`, "kept"])
+  })
+
+  it("keeps a line left open when output ends mid-line", async () => {
+    const drained = await drain([{ line: "out", source: "stdout", continues: true }])
+    expect(drained).toEqual({ stdout: ["out"], stderr: [] })
+  })
+})
+
+describe("characterCount", () => {
+  it("counts each code point once: a character past U+FFFF is one, though it takes two UTF-16 units", () => {
+    expect(characterCount("")).toBe(0)
+    expect(characterCount("abc")).toBe(3)
+    expect(characterCount("\u00e9\u4e2d")).toBe(2)
+    expect(characterCount("a\u{1f600}b\u{1f600}\u{1f600}")).toBe(5)
+  })
+
+  it("counts a surrogate that is half of no pair as one, as it comes", () => {
+    expect(characterCount("\ud83d")).toBe(1)
+    expect(characterCount("\ude00")).toBe(1)
+    expect(characterCount("\ude00\ud83d")).toBe(2)
+    expect(characterCount("a\ud83d")).toBe(2)
+    expect(characterCount("\ud83d\ud83d\ude00")).toBe(2)
+  })
+})
+
 describe("quoteLines", () => {
   const { headLines, tailLines, lineChars } = ERROR_TEXT_BOUNDS
 
@@ -307,6 +360,22 @@ describe("collectOutput's bounds", () => {
     expect(Result.map(held.result, (out) => out.stdout.length)).toEqual(Result.succeed(lines))
     expect((await collected(linesOf(lines + 1, 0))).result).toEqual(
       Result.fail(new OutputTooLarge({ message: "it printed more than 100,000 lines" })),
+    )
+  })
+
+  it.each([
+    ["a character of one byte", "x"],
+    ["a character of two bytes", "\u00e9"],
+    ["a character past U+FFFF, which JavaScript holds as two UTF-16 units", "\u{1f600}"],
+  ])("counts %s as one character", async (_what, character) => {
+    const bounds = { chars: 10, lines: 2 }
+    const printed = (count: number): OutputLine[] => [
+      { line: character.repeat(count), source: "stdout" },
+    ]
+    // Nine characters and the line's break make 10.
+    expect(Result.isSuccess((await collected(printed(9), bounds)).result)).toBe(true)
+    expect((await collected(printed(10), bounds)).result).toEqual(
+      Result.fail(new OutputTooLarge({ message: "it printed more than 10 characters" })),
     )
   })
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
-import { problemLines } from "./configProblems.ts"
+import { problemLines, shownPath } from "./configProblems.ts"
 
 const location = {
   file: "/work/rb/runbook.mdx",
@@ -36,5 +36,13 @@ describe("problemLines", () => {
       "rb/runbook.mdx:3:7: warning unknownProp: Prop [U+202E]x",
       "    did you mean: y[U+200B]",
     ])
+  })
+})
+
+describe("shownPath", () => {
+  it("writes a line break or tab in a folder's name as its code point, so the path stays on one line", () => {
+    expect(shownPath("/work/a\nb\rc\td/runbook.mdx", "/work")).toBe(
+      "a[U+000A]b[U+000D]c[U+0009]d/runbook.mdx",
+    )
   })
 })

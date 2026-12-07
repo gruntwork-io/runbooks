@@ -56,6 +56,17 @@ export const RunbookErrorCode = Schema.Literals([
   "tooDeep",
   /** The runbook file holds more than `MAX_RUNBOOK_BYTES` (load.ts), so it is not parsed. At its first line. */
   "tooLarge",
+  /**
+   * The runbook takes more to read than a runbook may: its `{...}`
+   * expressions cost more than `MAX_EXPRESSION_WORK` (expressionWork.ts)
+   * allows, at the expression where it ran out, or it holds more list items
+   * or link, emphasis and table characters than `MAX_LIST_ITEMS` and
+   * `MAX_INLINE_MARKS` (markdownWork.ts) allow, at the one past the limit.
+   * MDX reads an expression over again at each closing brace, and
+   * micromark resolves list items and marks in time that grows with the
+   * square of their number, so a runbook of either takes minutes.
+   */
+  "tooSlow",
 ])
 export type RunbookErrorCode = typeof RunbookErrorCode.Type
 

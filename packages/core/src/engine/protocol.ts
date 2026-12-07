@@ -1700,8 +1700,9 @@ export type BlockView = typeof BlockView.Type
  * window only walks it. A value filled into one is text in the tree,
  * never markdown (the contract's Filling): it adds no link, image or
  * HTML. A prop the block's props leave out has none, and so does one
- * that nests more than `MAX_NESTING` levels deep, which the window shows
- * as its text in `props`.
+ * that nests more than `MAX_NESTING` levels deep, or is longer than
+ * `MAX_BLOCK_MARKDOWN_CHARS` as written, which the window shows as its
+ * text in `props`.
  */
 export const MarkdownTrees = Schema.Record(Schema.String, TreeNode)
 export type MarkdownTrees = typeof MarkdownTrees.Type
@@ -1982,6 +1983,14 @@ export const ShownView = Schema.Struct({
   index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
+  /**
+   * With `description`, its tree, filled (`DocumentBlock.descriptionTree`),
+   * each value text in it, never markdown. Absent when it nests too deep
+   * to draw, or is longer than `MAX_BLOCK_MARKDOWN_CHARS` as written, and
+   * then the window shows `description`, not the block's tree. Absent for
+   * a configured display block, whose view draws its own markdown props.
+   */
+  descriptionTree: Schema.optionalKey(TreeNode),
   /**
    * `DocumentBlock.props`, filled: a display block's every prop, but those
    * it keeps as written (`DisplayBlock.asWritten`), which stay so; another
@@ -2347,6 +2356,15 @@ const placedBlock = {
    */
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
+  /**
+   * The description, which the author writes as markdown, as the tree the
+   * window walks (`markdownTree`), as a field's description is: absent
+   * with no description, and when it nests too deep to draw or is longer
+   * than `MAX_BLOCK_MARKDOWN_CHARS`, which the window shows as its text.
+   * Absent for a configured display block, which draws no description
+   * under a header: its view draws its own markdown props (`markdown`).
+   */
+  descriptionTree: Schema.optionalKey(TreeNode),
   autoCollapse: Schema.optionalKey(Schema.Boolean),
 }
 

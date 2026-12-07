@@ -56,6 +56,14 @@ const WORKER_WASM_BYTES = 1024 * 1024 * 1024
  */
 const WORKER_RETIRE_BYTES = 256 * 1024 * 1024
 
+/**
+ * How long a worker may take to say it loaded the WASM, in milliseconds,
+ * before the render waiting on it fails and the worker ends. It loads in
+ * 0.3 to 0.5 s, so a loaded machine has 60 times that. Without a limit, a
+ * worker that never answers leaves every render behind it waiting.
+ */
+const WORKER_START_MILLIS = 30_000
+
 /** A worker, and what it said once it started: whether it loaded the WASM. */
 interface Running {
   readonly worker: Worker
@@ -83,8 +91,9 @@ const decodeReply = Schema.decodeUnknownOption(RenderReply)
  * while the worker loads leaves it loading for the next. One interrupted
  * while it renders ends the worker, and the next render starts a fresh one,
  * as does one after the worker ended on its own, could not load the WASM,
- * stopped Go's program, answered with something it does not send, or grew
- * its memory past `WORKER_RETIRE_BYTES`. `end` ends it.
+ * did not load it in `WORKER_START_MILLIS`, stopped Go's program, answered
+ * with something it does not send, or grew its memory past
+ * `WORKER_RETIRE_BYTES`. `end` ends it.
  */
 const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
   let current: Running | undefined
@@ -228,6 +237,21 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
     }).pipe(
       Effect.flatMap((running) =>
         neverRejects("the WASM worker's start", () => running.started).pipe(
+          Effect.timeoutOption(WORKER_START_MILLIS),
+          Effect.flatMap(
+            Option.match({
+              onNone: () => {
+                retire(running)
+                return Effect.fail(
+                  new WasmError({
+                    message: `The boilerplate WASM's worker did not load within ${WORKER_START_MILLIS / 1000} seconds, and was stopped. Change a value the template reads, or open the runbook again, to render with a new worker.`,
+                    kind: "load",
+                  }),
+                )
+              },
+              onSome: (started) => Effect.succeed(started),
+            }),
+          ),
           Effect.flatMap((started) => {
             if (started._tag === "Loaded")
               return within(

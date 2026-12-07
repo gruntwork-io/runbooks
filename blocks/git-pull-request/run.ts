@@ -38,7 +38,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
-import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
+import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { githubRepoProblem } from "@runbooks/core/domain/git/github-name"
 import { gitHostFromRemoteUrl, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import {
@@ -49,6 +49,7 @@ import {
   type OpenedPullRequest,
 } from "@runbooks/core/domain/git/operations"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { tokenHost } from "@runbooks/core/domain/git/token-host"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
 import {
   certificateFailureText,
@@ -120,9 +121,6 @@ type PullRequestInput = TaskInput<never, string, GitPullRequestReferenced>
 
 /** The commit message a run uses when the form leaves it empty. */
 export const DEFAULT_COMMIT_MESSAGE = "Changes from runbook"
-
-/** The GitLab host a `GITLAB_TOKEN` is for when `GITLAB_HOST` doesn't say, as GitClone reads it. */
-const DEFAULT_GITLAB_HOST = "gitlab.com"
 
 /** What each provider's token is called among the run's variables, and the host it is for. */
 const TOKEN_VARIABLES = {
@@ -231,12 +229,7 @@ const credentialOf = (provider: Provider, input: PullRequestInput) =>
     const bound = variable(input.env, host)
     const credential: Credential = {
       token: value,
-      host:
-        bound === ""
-          ? provider === "github"
-            ? DEFAULT_GITHUB_HOST
-            : DEFAULT_GITLAB_HOST
-          : hostFor(provider, bound),
+      host: tokenHost(provider, bound),
       from: bound === "" ? token : `${token} (for ${host}=${bound})`,
       block: undefined,
       source: input.envSources.get(token),

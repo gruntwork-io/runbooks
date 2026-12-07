@@ -96,6 +96,45 @@ describe("loadRunbook", () => {
     ])
   })
 
+  it("reads the template references in the names of a folder's files, at the start of the file they name", async () => {
+    const files = {
+      [RUNBOOK]:
+        '<Run id="setup" command="make" outputs={["region"]} />\n\n<Run id="plan" path="templates" />',
+      "/rb/templates/{{ .outputs.setup.region }}.tf": "plain\n",
+    }
+    const doc = await loaded(files, ["/rb/templates"])
+    expect(doc.edges).toEqual([
+      {
+        from: 1,
+        to: 0,
+        source: { _tag: "Output", key: "region", guarded: false },
+        file: "/rb/templates/{{ .outputs.setup.region }}.tf",
+        span: { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } },
+      },
+    ])
+  })
+
+  it("refuses a reference in a file's name to a block no runbook has, at the file", async () => {
+    expect(
+      await refused(
+        {
+          [RUNBOOK]: '<Run id="plan" path="templates" />',
+          "/rb/templates/{{ .outputs.setpu.region }}.tf": "plain\n",
+        },
+        ["/rb/templates"],
+      ),
+    ).toEqual([
+      {
+        code: "missingReference",
+        file: "/rb/templates/{{ .outputs.setpu.region }}.tf",
+        line: 1,
+        prop: "path",
+        message:
+          'templates/{{ .outputs.setpu.region }}.tf, a file <Run id="plan"> names, reads {{ .outputs.setpu.region }}, and no block has the id "setpu".',
+      },
+    ])
+  })
+
   it("keeps the text of the files each block names, a folder's under its path, for its form", async () => {
     const files = {
       [RUNBOOK]:

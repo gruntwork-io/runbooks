@@ -136,7 +136,7 @@ test.describe("GitPullRequest in the window", () => {
       await expect(
         prompt.getByRole("listitem").filter({ hasText: "<GitPullRequest> pr" }),
       ).toHaveText(
-        "<GitPullRequest> pr (Open a pull request) may run commands and scripts on this computer, connect over the network, clone and change git repositories and push changes to remote repositories.",
+        "<GitPullRequest> pr Open a pull request may run commands and scripts on this computer, connect over the network, clone and change git repositories and push changes to remote repositories.",
       )
       await trust(page)
 
@@ -356,7 +356,7 @@ test.describe("GitPullRequest in the window", () => {
     await expect(
       prompt.getByRole("listitem").filter({ hasText: "<GitLabMergeRequest> mr" }),
     ).toHaveText(
-      "<GitLabMergeRequest> mr (Open a merge request) may run commands and scripts on this computer, connect over the network, clone and change git repositories and push changes to remote repositories.",
+      "<GitLabMergeRequest> mr Open a merge request may run commands and scripts on this computer, connect over the network, clone and change git repositories and push changes to remote repositories.",
     )
     await trust(page)
     await expect(mr.locator(".form-label")).toHaveText(["MR Title*", "MR Description", "Labels"])
