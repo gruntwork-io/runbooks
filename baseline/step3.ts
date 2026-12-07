@@ -187,7 +187,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     unopened: {
       bits: "It checks the bytes and the executable bit of what Generate wrote, which the window doesn't show: its check script compares them, run through `runbooks test` by blocks/template/cli.test.ts, and over MCP by baseline/step3Fixtures.test.ts. Generate's click is template.spec.ts's.",
       "linked-defaults":
-        "The window draws no field's `resolvedValue` or `unresolved` yet (Follow-ups owed, rows 3o and 3p), and a dropdown whose options wait as a text box: blocks/template/cli.test.ts runs it through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP.",
+        "The window draws no field's `resolvedValue` or `unresolved` yet, and a dropdown whose options wait as a text box: blocks/template/cli.test.ts runs it through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP.",
     },
   },
   "template-inline": {

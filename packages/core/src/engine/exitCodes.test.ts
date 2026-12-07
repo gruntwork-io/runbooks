@@ -1,5 +1,5 @@
 /**
- * How a process task's run ends (work product 2.5): the exit-code table, a
+ * How a process task's run ends: the exit-code table, a
  * timeout and a stop, and what each does to the outputs and environment its
  * script wrote. The first four are named as today's
  * src/domain/exec/executor.test.ts tests.

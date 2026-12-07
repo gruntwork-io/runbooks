@@ -1,5 +1,5 @@
 /**
- * A run's environment (work product 2.4). The engine tests run toy tasks
+ * A run's environment. The engine tests run toy tasks
  * that note the environment they were given; a credential source is tested
  * through its seam with a toy handle, and `credentials.test.ts` runs one in
  * a session. Four tests are today's security regression tests for the
