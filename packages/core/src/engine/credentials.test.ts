@@ -5232,6 +5232,30 @@ describe("a secret in the provider's words", () => {
     expectNoSecret(view)
   })
 
+  it("redacts it from the name of the target a refused login wants the person to sign in to", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      {
+        detect: () =>
+          Effect.fail(
+            credentialError("interactionRequired", "Sign in to it.", {
+              interaction: { level: "account", id: "222222222222", name: `Staging ${OWN}` },
+            }),
+          ),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError?.interaction?.name).toBe(
+            "Staging [REDACTED]",
+          )
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
   it("redacts it from an Unavailable's error, in the state and the status", async () => {
     let view: unknown
     await withSecrets(
