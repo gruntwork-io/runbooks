@@ -57,8 +57,9 @@ function main {
 	# go through a file, as bash drops a NUL from a $(...), removed as soon
 	# as it is read. Not by an EXIT trap: under bash 3.2, an error such as
 	# an unbound variable would then exit with the trap's status, 0.
+	# In TMPDIR, as named: given no template, macOS's mktemp ignores TMPDIR.
 	local names_file
-	if ! names_file=$(mktemp); then
+	if ! names_file=$(mktemp "${TMPDIR:-/tmp}/upload-assets.XXXXXXXX"); then
 		echo "::error::Could not make a temporary file for the asset names of the release $VERSION (the error mktemp printed is above). Nothing was uploaded or deleted."
 		exit 1
 	fi
