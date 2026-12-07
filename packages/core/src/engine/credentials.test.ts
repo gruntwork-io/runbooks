@@ -4864,6 +4864,29 @@ describe("a level with no target", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
   })
 
+  it("refuses a login the provider settles as having no target at an optional level the block pins", async () => {
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" account="111" role="Admin" />', DEPLOY),
+      {
+        cloud: cloud({
+          info: OPTIONAL_ROLE,
+          detect: () => found(who("111", null)),
+          select: () => Effect.succeed(who("111", null)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* settles(rb, "cloud")).toMatchObject({
+            _tag: "SignedOut",
+            lastError: { kind: "pinMismatch" },
+          })
+          expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+          expect((yield* rb.outputs).cloud).toBeUndefined()
+        }),
+    )
+    expect(callsOf("cloud")).not.toContain("env")
+  })
+
   it("changes a Ready block's optional level to no target and back", async () => {
     await withCloud(
       '<CloudLogin id="cloud" account="111" />',
