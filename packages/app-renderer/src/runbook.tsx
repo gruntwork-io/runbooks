@@ -30,7 +30,7 @@
  * A runbook with two or more pages shows one at a time (`pages.tsx`), and
  * a link anywhere on the page, its notes' too, shows the page it goes to.
  */
-import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
+import { type DocumentView, type SessionSummary, didYouMean } from "@runbooks/core/protocol"
 import { PagesContext } from "./blockLink.tsx"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
 import { IssuesBar, WARNINGS_CLASS } from "./issues.tsx"
@@ -76,7 +76,9 @@ export function Runbook({
         {document.warnings.length === 0 ? null : (
           <ul className={WARNINGS_CLASS} aria-label="Warnings">
             {document.warnings.map((warning, index) => (
-              <li key={index}>{`${place(warning.location, session.path)}: ${warning.message}`}</li>
+              <li key={index}>
+                {`${place(warning.location, session.path)}: ${warning.message}${didYouMean(warning)}`}
+              </li>
             ))}
           </ul>
         )}

@@ -10,7 +10,7 @@
  */
 import { AlertTriangle, CheckIcon, Copy, XCircle } from "lucide-react"
 import { useRef, useState } from "react"
-import type { DocumentView } from "@runbooks/core/protocol"
+import { type DocumentView, didYouMean } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { place } from "./place.ts"
@@ -74,12 +74,13 @@ export function IssuesBar({
   const errors = shown.blocks.flatMap((block) =>
     block._tag === "Misconfigured"
       ? block.errors.map(
-          (error) => `[${block.tag}] ${place(error.location, runbook)}: ${error.message}`,
+          (error) =>
+            `[${block.tag}] ${place(error.location, runbook)}: ${error.message}${didYouMean(error)}`,
         )
       : [],
   )
   const warnings = shown.warnings.map(
-    (warning) => `${place(warning.location, runbook)}: ${warning.message}`,
+    (warning) => `${place(warning.location, runbook)}: ${warning.message}${didYouMean(warning)}`,
   )
   const issues = errors.length + warnings.length
   if (issues === 0) return null

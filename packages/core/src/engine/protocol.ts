@@ -158,6 +158,9 @@ export { MAX_FORM_TARGETS } from "../credential/lifecycle.ts"
  */
 export { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 
+/** What a window says after a problem's message when the parser found its likely fix: ` Did you mean "config"?`. */
+export { didYouMean } from "../document/configError.ts"
+
 /** How a mark names a code point, the window's and the engine's alike. */
 export { codePointName } from "../document/invisible.ts"
 
