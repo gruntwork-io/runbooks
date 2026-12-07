@@ -35,12 +35,12 @@
  *   page, a shadow root, a canvas or an image.
  * - It checks that ffmpeg (a recording) or cwebp (a WebP) runs before it
  *   launches the app.
- * - Stopped with a SIGINT, it writes no picture: Playwright's own handlers
- *   close the app, and the script removes its folders and exits 130. A
- *   SIGTERM once the app is up does the same but exits 1, failing on the
- *   closed page. A SIGTERM while the app is still starting can leave its
- *   processes running and the script waiting; media.md says how to find
- *   and end them.
+ * - Stopped with a SIGINT once the app is up, it writes no picture:
+ *   Playwright's own handlers close the app, and the script removes its
+ *   folders and exits 130. A SIGTERM then does the same but exits 1,
+ *   failing on the closed page. A stop while the app is still starting can
+ *   leave its processes running and the script waiting; media.md says how
+ *   to find and end them.
  *
  * It prints the file it wrote, its size in pixels and its size in bytes,
  * tab-separated. Exit codes: 0 written, 1 failed, 2 usage.
