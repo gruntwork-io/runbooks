@@ -107,6 +107,9 @@
  *   sends it to the outputs too.
  * - The configuration field and the list of configurations a refusal gives
  *   keep a name gcloud would not accept; the plugin drops it.
+ * - A `select` of a project the block doesn't pin is refused as "The block
+ *   pins project X, not Y."; the plugin says "The block pins project X, so
+ *   Y can't be selected."
  */
 import {
   type DetectFailure,

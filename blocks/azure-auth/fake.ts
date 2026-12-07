@@ -88,6 +88,8 @@
  * - The plugin refuses with pinMismatch a subscription pin that is not in
  *   the pinned tenant or the login's own; the fake takes a subscription
  *   from any tenant.
+ * - A `select` of a subscription the block doesn't pin is refused naming
+ *   the chosen subscription by its id; the plugin names it by its name.
  */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
