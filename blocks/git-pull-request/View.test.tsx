@@ -431,6 +431,18 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     )
   })
 
+  it("colours the lines added green and the lines deleted red, and the files neither", () => {
+    opened(changes({ files: 3, counted: 3, additions: 12, deletions: 4 }))
+    const paragraph = toggle().nextElementSibling
+    const span = (text: string) =>
+      [...(paragraph?.querySelectorAll("span") ?? [])].find((each) => each.textContent === text)
+    expect(span("+12")?.className).toContain("text-success-muted-foreground")
+    expect(span("+12")?.className).not.toContain("text-destructive")
+    expect(span("\u22124")?.className).toContain("text-destructive")
+    expect(span("\u22124")?.className).not.toContain("text-success")
+    expect(span("3")?.className).not.toMatch(/text-(success|destructive)/)
+  })
+
   // Earlier versions (web/src/components/mdx/GitPullRequest/components/PRForm.tsx
   // at v0.35.0) left out a side of zero, and the parentheses when both were.
   it("says only the side of the lines that is not zero, and no parentheses when neither is, as earlier versions did", () => {
