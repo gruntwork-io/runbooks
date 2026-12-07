@@ -38,9 +38,11 @@ function main {
 		exit 1
 	fi
 
-	# Every release but a draft is published, a prerelease included.
+	# Every release but a draft is published, a prerelease included. -s and
+	# .[][] read the listing whether gh merged its pages into one array or
+	# printed each page's in turn.
 	local published
-	published=$(jq -r --arg version "$version" '[.[] | select((.draft | not) and .tag_name == $version) | .html_url] | first // empty' <<<"$releases")
+	published=$(jq -r -s --arg version "$version" '[.[][] | select((.draft | not) and .tag_name == $version) | .html_url] | first // empty' <<<"$releases")
 	if [[ -n "$published" ]]; then
 		printf '::error::Input version is %s: expected a version with no published release, but %s is already published (%s).\n' "$version" "$version" "$published"
 		exit 1
@@ -60,7 +62,7 @@ function main {
 	# jq compares the arrays of numbers element by element, which is semver's
 	# order for vX.Y.Z.
 	local highest
-	highest=$(jq -r --arg re "$VERSION_RE" '[.[] | select((.draft | not) and (.prerelease | not)) | .tag_name | select(test($re))]
+	highest=$(jq -r -s --arg re "$VERSION_RE" '[.[][] | select((.draft | not) and (.prerelease | not)) | .tag_name | select(test($re))]
 		| max_by(ltrimstr("v") | split(".") | map(tonumber)) // empty' <<<"$releases")
 	if [[ -z "$highest" ]]; then
 		printf '::error::Input version is %s: expected an uptick from the highest published vX.Y.Z release, but %s has no published vX.Y.Z release that is not a prerelease. The repository has releases, so the listing is wrong: check that the token can read them.\n' "$version" "$GITHUB_REPOSITORY"
