@@ -1265,6 +1265,33 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(result.chosen).toBe(BILLING)
   })
 
+  it("answers a pin of a tenant by its id in capitals as it does the id in lower case: the id and the name, not a domain as written", async () => {
+    const [capitals, lower] = await withFake(
+      (provider) =>
+        Effect.all(
+          [BILLING.toUpperCase(), BILLING].map((pin) =>
+            Effect.flip(
+              signIn(
+                provider,
+                "token",
+                { token: TOKEN },
+                { pins: { tenant: pin }, requirements: [] },
+              ),
+            ),
+          ),
+        ),
+      { script: TENANTS },
+    )
+    expect(lower).toMatchObject({
+      kind: "interactionRequired",
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
+    })
+    expect(capitals).toMatchObject({
+      kind: "interactionRequired",
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
+    })
+  })
+
   it("answers interactionRequired to a sign-in without the browser that pins a tenant that wants the person", async () => {
     const kind = await withFake(
       (provider) =>
