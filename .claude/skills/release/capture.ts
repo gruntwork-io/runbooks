@@ -304,19 +304,9 @@ async function refusePrivate(target: Locator, refused: ReadonlyArray<PrivateText
     )
 }
 
-/**
- * Writes a still of `block` to `picture.file`: a PNG at 2x, or that PNG
- * made a lossless WebP by cwebp. The block sits below the title bar, with
- * no pointer over it.
- */
-export async function stillOf(
-  page: Page,
-  block: string,
-  picture: { readonly file: string; readonly format: "png" | "webp" },
-  refused: ReadonlyArray<PrivateText>,
-): Promise<Written> {
-  const frame = frameOf(page, block)
-  await frame.evaluate((element) => {
+/** Scrolls the runbook so `block`'s top sits just below the title bar, which would cover it. */
+export async function scrollTo(page: Page, block: string): Promise<void> {
+  await frameOf(page, block).evaluate((element) => {
     element.scrollIntoView({ block: "start" })
     const below = document.querySelector('[role="banner"]')?.getBoundingClientRect().bottom ?? 0
     let scroller = element.parentElement
@@ -330,6 +320,21 @@ export async function stillOf(
       scroller = scroller.parentElement
     scroller?.scrollBy(0, -(below + 24))
   })
+}
+
+/**
+ * Writes a still of `block` to `picture.file`: a PNG at 2x, or that PNG
+ * made a lossless WebP by cwebp. The block sits below the title bar, with
+ * no pointer over it.
+ */
+export async function stillOf(
+  page: Page,
+  block: string,
+  picture: { readonly file: string; readonly format: "png" | "webp" },
+  refused: ReadonlyArray<PrivateText>,
+): Promise<Written> {
+  const frame = frameOf(page, block)
+  await scrollTo(page, block)
   await page.mouse.move(0, 0)
   await page.evaluate(() => document.fonts.ready)
   await refusePrivate(frame, refused)
@@ -476,7 +481,27 @@ export async function record(
   }
 }
 
-/** What a capture needs from outside: this machine's private text, its home folder, and where lines go. */
+/**
+ * Records the pointer clicking `block`'s Run, Check or Generate button and
+ * the run to its end, with the block scrolled just below the title bar
+ * before the recording starts.
+ */
+async function recordRun(
+  page: Page,
+  block: string,
+  file: string,
+  refused: ReadonlyArray<PrivateText>,
+): Promise<Written> {
+  await scrollTo(page, block)
+  return record(page, file, refused, async (pointer) => {
+    const button = await runButtonOf(page, block)
+    if (!button) throw new Error(`Block ${block} has no Run, Check or Generate button to record.`)
+    await pointer.click(button)
+    await ended(page, block)
+  })
+}
+
+/** What a capture needs from outside:this machine's private text, its home folder, and where lines go. */
 export interface Context {
   readonly home: string
   readonly refused: ReadonlyArray<PrivateText>
@@ -589,18 +614,9 @@ export async function main(argv: ReadonlyArray<string>, context: Context): Promi
     const { page } = opened
     await expectBlocks(page, [...request.run, request.block])
     for (const block of request.run) await runToDone(page, block)
-    const written =
-      picture._tag === "Still"
-        ? await stillOf(page, request.block, picture, context.refused)
-        : await record(page, picture.file, context.refused, async (pointer) => {
-            const button = await runButtonOf(page, request.block)
-            if (!button)
-              throw new Error(
-                `Block ${request.block} has no Run, Check or Generate button to record.`,
-              )
-            await pointer.click(button)
-            await ended(page, request.block)
-          })
+    const written = await (picture._tag === "Still"
+      ? stillOf(page, request.block, picture, context.refused)
+      : recordRun(page, request.block, picture.file, context.refused))
     context.out(`${written.file}\t${written.width}x${written.height}\t${written.bytes}`)
     return EXIT.ok
   } catch (error) {
