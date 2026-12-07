@@ -668,6 +668,15 @@ const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
   },
 }
 
+/** The look of CloudLogin's `keys` method that says `text` in each place its markdown goes. */
+const lookSaying = (text: string): { readonly [method: string]: MethodLook } => ({
+  keys: {
+    description: text,
+    help: [{ question: "Where are my keys?", answer: text }],
+    fields: { accessKey: { help: text } },
+  },
+})
+
 /** CLOUD_LOOKS, its pickers each listing `size` regions. */
 const lookWithPickerOf = (size: number): { readonly [method: string]: MethodLook } => {
   const regions: FieldPicker = {
@@ -722,6 +731,8 @@ const cloudLogin = defineCredential({
     offersChange: Schema.optionalKey(Schema.Boolean),
     /** Draws its methods with `CLOUD_LOOKS`, each picker listing this many regions. */
     pickerSize: Schema.optionalKey(Schema.Number),
+    /** Draws its `keys` method with this text as each markdown of its look. */
+    lookText: Schema.optionalKey(Schema.String),
   }),
   children: { kind: "none" },
   references: {
@@ -764,11 +775,13 @@ const cloudLogin = defineCredential({
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
     ...(p.levelFields === undefined ? {} : { levelFields: p.levelFields }),
-    ...(p.pickerSize === undefined
-      ? p.looks === true
-        ? { methodLooks: CLOUD_LOOKS }
-        : {}
-      : { methodLooks: lookWithPickerOf(p.pickerSize) }),
+    ...(p.lookText !== undefined
+      ? { methodLooks: lookSaying(p.lookText) }
+      : p.pickerSize === undefined
+        ? p.looks === true
+          ? { methodLooks: CLOUD_LOOKS }
+          : {}
+        : { methodLooks: lookWithPickerOf(p.pickerSize) }),
     ...(p.offersChange === true ? { offersChange: true } : {}),
   }),
   instruction: (p) =>

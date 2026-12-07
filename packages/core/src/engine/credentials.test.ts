@@ -83,6 +83,8 @@ import {
 } from "./protocol.ts"
 import type { FormValues } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
+import type { MethodLookView } from "../credential/lifecycle.ts"
+import { MAX_BLOCK_MARKDOWN_CHARS } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -4593,6 +4595,40 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
         secretKey: { placeholder: "wJalrEXAMPLEKEY" },
       },
     })
+  })
+
+  // The look's markdown is the block's words with the values it reads, as a host a block pins
+  // is, so a runbook can make it long: a tree is up to 23 times the size of its text.
+  it("draws the markdown of a look as markdown up to 1,000 characters, and as its text, in a root, past them", async () => {
+    const lookOf = async (text: string) => {
+      const view = await withCloud(
+        runbookOf(`<CloudLogin id="cloud" detect={false} lookText="${text}" />`),
+        { cloud: cloud() },
+        (rb) => rb.until("cloud", "SignedOut"),
+      )
+      const keys = view._tag === "SignedOut" ? view.methods[1]?.look : undefined
+      return { keys, size: JSON.stringify(view).length }
+    }
+    const markdowns = (look: { keys?: MethodLookView | undefined }) => [
+      look.keys?.description,
+      look.keys?.help[0]?.answer,
+      look.keys?.fields["accessKey"]?.help,
+    ]
+    const upTo = "*a* ".repeat(250)
+    expect(upTo).toHaveLength(MAX_BLOCK_MARKDOWN_CHARS)
+    for (const tree of markdowns(await lookOf(upTo)))
+      expect(JSON.stringify(tree)).toContain('"type":"emphasis"')
+    const over = `${upTo}b`
+    expect(markdowns(await lookOf(over))).toEqual(
+      Array.from({ length: 3 }, () => ({
+        type: "root",
+        children: [{ type: "text", value: over }],
+      })),
+    )
+    // The text in a runbook holds at most 3,000 of the characters that make emphasis (`MAX_INLINE_MARKS`).
+    // This one holds 2,800, in 5,600 characters, and is sent three times: as trees it comes to 370 KB.
+    const marks = "*a* ".repeat(1_400)
+    expect((await lookOf(marks)).size).toBeLessThan(25_000)
   })
 
   it("gives a field the picker the block's look lists for it, but not a secret field, or one the provider lists choices for", async () => {
