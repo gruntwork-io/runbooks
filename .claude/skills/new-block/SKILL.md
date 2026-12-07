@@ -96,7 +96,7 @@ bun test --isolate blocks/index.test.ts blocks/views.test.ts
 
 ## 5. Write the docs page
 
-`blocks/<name>/docs.mdx`: front matter `title: <Tag>` (in angle brackets), what it does, an example, a section per behaviour an author needs, then `## Props` with the two table markers copied from `blocks/admonition/docs.mdx`. The site's build copies the page to `/authoring/blocks/<tag in lower case>/` (`scripts/docs/site-pages.ts`) and the sidebar lists it by itself: the Blocks group is generated from that folder. Add no screenshot unless the human asks for one.
+`blocks/<name>/docs.mdx`: front matter `title: <Tag>` (in angle brackets), what it does, an example, a section per behaviour an author needs, then `## Props` with the two table markers copied from `blocks/admonition/docs.mdx`. The site's build copies the page to `/authoring/blocks/<tag in lower case>/` (`scripts/docs/site-pages.ts`) and the sidebar lists it by itself: the Blocks group is generated from that folder. Add no screenshot unless asked to.
 
 ```bash
 just props-tables                 # writes the table from the schema; exits 1 naming a prop with no description
