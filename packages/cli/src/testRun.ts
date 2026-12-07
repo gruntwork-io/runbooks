@@ -44,7 +44,6 @@ import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { blockName } from "@runbooks/core/document/graph"
-import { blockErrorLine } from "@runbooks/core/document/place"
 import {
   type ConditionReads,
   conditionHolds,
@@ -56,7 +55,6 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type BlockView,
-  type DocumentBlock,
   type EngineClient,
   type EngineCommand,
   type EngineEvent,
@@ -83,6 +81,7 @@ import {
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
+import { type DocumentErrors, documentErrors, failedOnErrors } from "./documentErrors.ts"
 
 type AssertionResult = typeof AssertionReport.Type
 import { fuzzValue } from "./fuzz.ts"
@@ -1633,25 +1632,6 @@ export const streamLogs = (
     }
   })
 
-/**
- * Why a test case fails on its runbook's configuration errors: how many, then
- * each as the window lists it, in the runbook at `runbook`.
- */
-const configErrorsFailure = (
-  blocks: ReadonlyArray<Extract<DocumentBlock, { readonly _tag: "Misconfigured" }>>,
-  runbook: string,
-): string => {
-  const lines = blocks.flatMap((block) =>
-    block.errors.map((error) => blockErrorLine(block.tag, error, runbook)),
-  )
-  const count =
-    lines.length === 1 ? "1 configuration error" : `${lines.length} configuration errors`
-  return [
-    `The runbook has ${count}, so no block ran. Fix the errors, or give the test case a \`config_error\` step that expects them.`,
-    ...lines,
-  ].join("\n")
-}
-
 const failedCase = (name: string, started: bigint, message: string) =>
   Effect.map(millisSince(started), (durationMillis): TestCaseReport => ({
     name,
@@ -1725,6 +1705,16 @@ const openInProcess =
       })
     })
 
+/**
+ * What the test cases of one runbook share about its configuration errors:
+ * those its session's document lists, from the first case to open a session,
+ * and whether a failed case has listed them, so the rest need not.
+ */
+interface SharedErrors {
+  errors: DocumentErrors | undefined
+  listed: boolean
+}
+
 /** One test case, begun at `started`, as `runCase` runs it. */
 const runCaseFrom = <R extends Registry, E, Q>(
   started: bigint,
@@ -1732,6 +1722,7 @@ const runCaseFrom = <R extends Registry, E, Q>(
   loaded: Loaded,
   test: TestCase,
   open: OpenCase<E, Q>,
+  shared: SharedErrors,
 ) =>
   Effect.gen(function* () {
     const notBuilt = notBuiltForFile(loaded.testFile) ?? notBuiltForCase(test)
@@ -1749,12 +1740,15 @@ const runCaseFrom = <R extends Registry, E, Q>(
     const misconfigured = (yield* client.GetDocument({ session })).blocks.flatMap((block) =>
       block._tag === "Misconfigured" ? [block] : [],
     )
-    // A case expects the runbook's errors with a step that expects one, and is judged by its steps.
-    if (
-      misconfigured.length > 0 &&
-      !(test.steps ?? []).some((step) => step.expect === "config_error")
-    )
-      return yield* failedCase(test.name, started, configErrorsFailure(misconfigured, loaded.file))
+    if (misconfigured.length > 0) {
+      const errors = (shared.errors ??= documentErrors(misconfigured, loaded.file))
+      // A case expects the runbook's errors with a step that expects one, and is judged by its steps.
+      if (!(test.steps ?? []).some((step) => step.expect === "config_error")) {
+        const message = failedOnErrors(errors, shared.listed)
+        shared.listed = true
+        return yield* failedCase(test.name, started, message)
+      }
+    }
     const configErrors = new Map(
       misconfigured.map(
         (block) => [block.index, block.errors.map((error) => error.message)] as const,
@@ -1857,9 +1851,10 @@ export const runCase = <R extends Registry, E, Q>(
   loaded: Loaded,
   test: TestCase,
   open: OpenCase<E, Q>,
+  shared: SharedErrors = { errors: undefined, listed: false },
 ): Effect.Effect<TestCaseReport, never, FileSystem | Exclude<Q, Scope.Scope>> =>
   Effect.flatMap(Clock.monotonicTimeNanos, (started) =>
-    runCaseFrom(started, options, loaded, test, open).pipe(
+    runCaseFrom(started, options, loaded, test, open, shared).pipe(
       Effect.scoped,
       // Anything the engine or the file system refuses fails this test case, not the run.
       Effect.catchCause((cause) =>
@@ -1883,6 +1878,7 @@ export const runTests = <R extends Registry>(
 > =>
   Effect.gen(function* () {
     const reports: TestCaseReport[] = []
+    const shared: SharedErrors = { errors: undefined, listed: false }
     for (const test of tests) {
       if (yield* Deferred.isDone(options.stop)) {
         reports.push({
@@ -1895,7 +1891,7 @@ export const runTests = <R extends Registry>(
         })
         continue
       }
-      reports.push(yield* runCase(options, loaded, test, openInProcess(options, loaded)))
+      reports.push(yield* runCase(options, loaded, test, openInProcess(options, loaded), shared))
     }
     return reports
   })

@@ -2508,11 +2508,13 @@ tests:
         ["fine only", "failed", []],
         ["every block", "failed", []],
       ])
-      for (const test of runbookReport!.tests) {
-        expect(test.message).toStartWith("The runbook has 2 configuration errors")
-        expect(test.message).toContain(`\n[Script] Line 7: ${twice!.message}`)
-        expect(test.message).toContain(`\n[Script] Line 9: ${broken!.message}`)
-      }
+      // The first case to fail lists the errors, and the next says it has the same.
+      const [first, next] = runbookReport!.tests
+      expect(first!.message).toStartWith("The runbook has 2 configuration errors")
+      expect(first!.message).toContain(`\n[Script] Line 7: ${twice!.message}`)
+      expect(first!.message).toContain(`\n[Script] Line 9: ${broken!.message}`)
+      expect(next!.message).toStartWith("The runbook has the same 2 configuration errors")
+      expect(next!.message).not.toContain("\n")
       expect(seen.runs).toBe(0)
       const text = await runTest(["rb"])
       expect(text.code).toBe(1)
@@ -2581,8 +2583,9 @@ tests:
       // The window lists a runbook's first 100 errors and one that counts the rest,
       // and so does the report: under the runbook's name, and in the first test
       // case that fails on them. Each later case says it has the same.
-      expect(stdout.split("\n").length).toBeLessThan(350)
-      expect(stdout.length).toBeLessThan(100_000)
+      // 406 lines and 27,270 bytes as measured; 250,305 lines and 20.8 MB when each case lists them all.
+      expect(stdout.split("\n").length).toBeLessThan(450)
+      expect(Buffer.byteLength(stdout)).toBeLessThan(50_000)
       expect(stdout.match(/^ {4}\[Script\] /gm)).toHaveLength(100 + 1)
       expect(stdout.match(/^ {4}Error: The runbook has 5000 configuration errors/gm)).toHaveLength(
         1,
