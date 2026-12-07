@@ -153,6 +153,29 @@ describe("Prerequisites' view", () => {
     )
   })
 
+  it("draws the path a tool was found at as one line with each invisible character marked, and a path past Linux's longest cut, in the line and on hover", () => {
+    const found = (path: string) =>
+      drawn(
+        FAILED,
+        {},
+        {},
+        {
+          findings: Schema.decodeUnknownSync(Findings)({
+            tools: { git: { status: "found", path } },
+          }),
+        },
+      )
+    const marked = item(found("/opt/a\u202Eb\nc/git"), "tool-git")
+    expect(marked).toContain(
+      '<code class="font-mono whitespace-nowrap">/opt/a[U+202E]b[U+000A]c/git</code>',
+    )
+    expect(marked).toContain('title="Found at /opt/a[U+202E]b[U+000A]c/git"')
+    expect(marked).not.toMatch(/[\u202E\n]c\/git/u)
+    const long = item(found(`/${"d".repeat(1_000_000)}`), "tool-git")
+    expect(long.length).toBeLessThan(10_000)
+    expect(long).toContain(`${"d".repeat(4_000)}…`)
+  })
+
   it("draws the line in today's colours: info while it runs, then success, warning or destructive", () => {
     const tone = (status: BlockStatus) =>
       /<p class="m-0 min-h-lh text-sm font-semibold ([^"]*)"/.exec(drawn(status))?.[1]

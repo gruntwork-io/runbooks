@@ -32,6 +32,7 @@ import { Check as Tick, Dot, Minus, X } from "lucide-react"
 import type { ReactNode } from "react"
 import { type NestedMarkdownKey, nestedMarkdownKey } from "@runbooks/blocks-core/contract"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
+import { markedOneLineWithin } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { prerequisites } from "./block.ts"
@@ -148,19 +149,29 @@ function resultParts(tool: Tool, found: ToolFinding): readonly [string, string, 
 }
 
 /**
+ * The most characters of a tool's path the line says: Linux's PATH_MAX, so
+ * every path a system opens is there whole. A folder on PATH is a name a
+ * runbook's author may give, so a longer one is cut.
+ */
+const MAX_PATH_SHOWN = 4_096
+
+/**
  * What the check found of a tool, in a line that's there before it has a
  * finding too. A line too long for the block is cut short, with all of it
- * on hover, so a long path doesn't push the tools below it down.
+ * on hover, so a long path doesn't push the tools below it down. The path
+ * is marked where it holds an invisible character, a tab or a line break,
+ * as one line.
  */
 function ResultLine({ tool, found }: { readonly tool: Tool; readonly found?: ToolFinding }) {
   const [before, path, after] = found === undefined ? ["", "", ""] : resultParts(tool, found)
+  const shown = markedOneLineWithin(path, MAX_PATH_SHOWN)
   return (
     <div
       className="h-lh truncate text-xs text-muted-foreground"
-      title={found === undefined ? undefined : `${before}${path}${after}`}
+      title={found === undefined ? undefined : `${before}${shown}${after}`}
     >
       {before}
-      {path === "" ? null : <code className="font-mono whitespace-nowrap">{path}</code>}
+      {path === "" ? null : <code className="font-mono whitespace-nowrap">{shown}</code>}
       {after}
     </div>
   )
