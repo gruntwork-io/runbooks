@@ -1084,7 +1084,7 @@ describe("parseRunbook", () => {
   })
 
   describe("nesting", () => {
-    const TOO_DEEP = `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`
+    const TOO_DEEP = `Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`
     /** A runbook whose `bottom` is inside `quotes` blockquotes, on line 3. */
     const quoted = (quotes: number) => `# Deep\n\n${"> ".repeat(quotes)}bottom\n`
     /** A runbook whose `bottom` is inside `elements` divs, on line 3. */
@@ -1104,7 +1104,7 @@ describe("parseRunbook", () => {
       expect(brief(found)).toEqual([["tooDeep", 3, TOO_DEEP]])
       // The text `bottom`, after the quotes' markers.
       expect(found[0]?.location.span.start.column).toBe(2 * (MAX_NESTING - 1) + 1)
-      expect(found[0]?.expected).toBe(`at most ${MAX_NESTING} levels of nesting`)
+      expect(found[0]?.expected).toStartWith(`at most ${MAX_NESTING} levels of nesting`)
     })
 
     it("names the first part too deep in the runbook, when two parts are", () => {

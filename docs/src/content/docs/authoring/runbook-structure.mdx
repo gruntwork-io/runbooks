@@ -14,7 +14,7 @@ A runbook that would take seconds to read is also refused, at the place where it
 
 The limits count the whole file, so splitting a long table or list across `<Chapter>`s doesn't help. Split a long inventory into more than one runbook, and move the values of a long expression into a file a block names.
 
-The markdown limits check the shapes that were measured. They are not a guarantee that a runbook reads in a moment, and a runbook is not refused for a long run of autolink literals such as `a.b.c.`, for the text after a fence-like line inside a JSX attribute or a `{/* */}` comment, or for the text after a fence in a list item that is never closed. Each of those can take seconds to read.
+The markdown limits check the shapes that were measured. They are not a guarantee that a runbook reads in a moment, and a runbook is not refused for a long run of autolink literals such as `a.b.c.`, for the text after a fence-like line inside a JSX attribute or a `{/* */}` comment, or for the text after a fence that is never closed in a list item, or in a quote in one. Each of those can take seconds to read.
 
 ### Common structure
 

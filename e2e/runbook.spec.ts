@@ -322,7 +322,7 @@ test.describe("a runbook given on the command line", () => {
     await expect
       .poll(output)
       .toContain(
-        `Runbooks could not open ${file}:\n  ${file}:3:${2 * MAX_NESTING + 1}: Nested more than ${MAX_NESTING} levels deep.`,
+        `Runbooks could not open ${file}:\n  ${file}:3:${2 * MAX_NESTING + 1}: Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`,
       )
   })
 })

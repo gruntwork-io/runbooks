@@ -49,9 +49,10 @@ export const RunbookErrorCode = Schema.Literals([
   "versionRequired",
   /**
    * Blocks, elements, quotes or lists nested inside one another past the
-   * depth the parser allows. Nested deeper, the engine and the window run out
-   * of stack showing the runbook, so the parser refuses it before either
-   * walks it.
+   * depth the parser allows, or an expression's `[`, `{` and `(`. Nested
+   * deeper, the engine and the window run out of stack showing the runbook,
+   * and so does the parser reading an expression, so the parser refuses it
+   * before any of them walks it.
    */
   "tooDeep",
   /** The runbook file holds more than `MAX_RUNBOOK_BYTES` (load.ts), so it is not parsed. At its first line. */

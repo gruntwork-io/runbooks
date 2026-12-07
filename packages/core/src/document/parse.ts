@@ -477,9 +477,11 @@ class Parse {
     if ("tooDeep" in parsed) {
       this.error(
         "tooDeep",
-        `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
+        `Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`,
         parsed.tooDeep,
-        { expected: `at most ${MAX_NESTING} levels of nesting` },
+        {
+          expected: `at most ${MAX_NESTING} levels of nesting: each block, element, quote, list, list item and part inside another is a level, and so is each \`[\`, \`{\` and \`(\` inside another in a \`{...}\``,
+        },
       )
       this.stopped = this.invalid()
       return []
