@@ -3,10 +3,11 @@ import { Effect, Layer, Stream } from "effect"
 import * as registry from "@runbooks/blocks"
 import * as fakeScripts from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { ConfigError } from "@runbooks/core/document/configError"
 import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient } from "@runbooks/core/protocol"
+import type { EngineClient, SessionView } from "@runbooks/core/protocol"
 import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -125,6 +126,45 @@ function checkingBash(
     },
   }
 }
+
+/** The labels of what a session says of its runbook on disk and of its saving. */
+const WATCH = {
+  unreadable: "watch.unreadable",
+  invalid: "watch.invalid",
+  unwatched: "watch.unwatched",
+  notSaved: "watch.notSaved",
+} as const
+const WATCH_LABELS = Object.values(WATCH)
+
+/**
+ * The session's view as it is when the runbook on disk can't be taken
+ * (`held`), the system refused a watch and the database refused a save,
+ * each said in words that hide characters.
+ */
+const withWatchNotes =
+  (held: "Unreadable" | "Invalid") =>
+  (view: SessionView): SessionView => ({
+    ...view,
+    reloadHeld:
+      held === "Unreadable"
+        ? { _tag: "Unreadable", message: `${WATCH.unreadable}${INVISIBLE}` }
+        : {
+            _tag: "Invalid",
+            errors: [
+              new ConfigError({
+                code: "badProp",
+                message: `${WATCH.invalid}${INVISIBLE}`,
+                location: {
+                  file: RUNBOOK,
+                  span: { start: { line: 3, column: 1 }, end: { line: 3, column: 2 } },
+                },
+              }),
+            ],
+            warnings: [],
+          },
+    unwatched: { message: `${WATCH.unwatched}${INVISIBLE}` },
+    notSaved: { message: `${WATCH.notSaved}${INVISIBLE}` },
+  })
 
 /**
  * What a script that leaves a plan in `$RUNBOOK_PLAN_DIR` writes: a unit's
@@ -257,6 +297,8 @@ function drawn(
   document: HostileDocument,
   instructionMode: boolean,
   provider?: Hostility,
+  /** How the session's view is altered before the window reads it: what the guard says it holds that the engine, with nothing wrong, wouldn't. */
+  altered?: (view: SessionView) => SessionView,
 ): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
   // Each task runs twice, a failure and then an end that writes its outputs: `exit` is what the next spawn does.
@@ -306,7 +348,16 @@ function drawn(
   )
   return Effect.runPromise(
     Effect.gen(function* () {
-      const client: EngineClient = yield* makeInProcessClient("person")
+      const engine: EngineClient = yield* makeInProcessClient("person")
+      // The window reads a session's view alone, never its queue form, so the one call is all that is replaced.
+      const client: EngineClient =
+        altered === undefined
+          ? engine
+          : ({
+              ...engine,
+              GetSession: (payload: { readonly session: SessionView["session"] }) =>
+                Effect.map(engine.GetSession(payload), altered),
+            } as unknown as EngineClient)
       const session = yield* client.OpenSession({ path: RUNBOOK })
       if (session._tag !== "Opened") return { raw: [`not opened: ${session._tag}`], shown: "" }
       yield* client.TrustSession({
@@ -340,6 +391,7 @@ function drawn(
         PATH_LABEL,
         ...(provider === "words" ? PROVIDER_LABELS : []),
         ...(provider === "missingTool" ? TOOL_LABELS : []),
+        ...WATCH_LABELS,
       ]
       const scan = (phase: string) => {
         for (const place of rawIn(body, labels)) raw.add(`${phase}: ${place}`)
@@ -501,21 +553,41 @@ A paragraph ${h("prose.paragraph")}, a [link](https://example.com/${h("prose.lin
 <details><summary>summary ${h("prose.summary")}</summary>body</details>
 `
 
+const PROSE_DOCUMENT: HostileDocument = {
+  block: registry.Command,
+  fixture: "prose",
+  files: { [RUNBOOK]: PROSE },
+  plain: { [RUNBOOK]: PROSE },
+  folders: [],
+  labels: PROSE_LABELS,
+  ownLabels: PROSE_LABELS.length,
+  outputs: [],
+}
+
 describe("a runbook that hides characters in its own prose", () => {
   it("draws none of them as it is", async () => {
-    const { raw, shown } = await drawnInBothModes({
-      block: registry.Command,
-      fixture: "prose",
-      files: { [RUNBOOK]: PROSE },
-      plain: { [RUNBOOK]: PROSE },
-      folders: [],
-      labels: PROSE_LABELS,
-      ownLabels: PROSE_LABELS.length,
-      outputs: [],
-    })
+    const { raw, shown } = await drawnInBothModes(PROSE_DOCUMENT)
     expect(raw).toEqual([])
     expect(PROSE_LABELS.filter((label) => shown.includes(label))).toEqual(PROSE_LABELS)
   }, 60_000)
+})
+
+describe("a session that says why it holds back a reload, isn't watching and isn't saved, in words that hide characters", () => {
+  it.each(["Unreadable", "Invalid"] as const)(
+    "draws none of them as they are, a reload held back as %s",
+    async (held) => {
+      const { raw, shown } = await drawn(PROSE_DOCUMENT, false, undefined, withWatchNotes(held))
+      expect(raw).toEqual([])
+      // The reload's own note, and the two that go with it.
+      const own = held === "Unreadable" ? WATCH.unreadable : WATCH.invalid
+      expect(WATCH_LABELS.filter((label) => shown.includes(label))).toEqual([
+        own,
+        WATCH.unwatched,
+        WATCH.notSaved,
+      ])
+    },
+    60_000,
+  )
 })
 
 describe("a runbook that hides characters in every text a block takes", () => {
