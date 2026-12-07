@@ -1,6 +1,7 @@
 /**
  * Where a block's view draws inside its own form: under the field it
- * names, and in that field's empty box. The form draws a mount after each
+ * names, in that field's empty box, and, for a list, the names it is
+ * chosen from. The form draws a mount after each
  * field (`SlotMount`); the view's slot for a field (`FieldSlot`, which the
  * frame gives it as `ViewProps.slot`) draws its node there through a
  * portal, so it stays in the view's own tree: its state, its context and
@@ -26,6 +27,8 @@ interface Slots {
   readonly mounts: ReadonlyMap<string, HTMLElement>
   /** Each field's placeholder a view set, in place of the field's own. */
   readonly placeholders: ReadonlyMap<string, string>
+  /** The names a view gave for a list field to be chosen from: none for a field it gave none. */
+  readonly options: ReadonlyMap<string, ReadonlyArray<string>>
 }
 
 type SlotStore = Store<Slots> & { readonly set: (next: Slots) => void }
@@ -48,7 +51,7 @@ const withEntry = <V,>(
 /** Holds the mounts of the form drawn inside it and the slots of the views that draw into them. */
 export function FieldSlots({ children }: { readonly children: ReactNode }) {
   const [store] = useState<SlotStore>(() =>
-    makeStore<Slots>({ mounts: new Map(), placeholders: new Map() }),
+    makeStore<Slots>({ mounts: new Map(), placeholders: new Map(), options: new Map() }),
   )
   return <SlotsContext.Provider value={store}>{children}</SlotsContext.Provider>
 }
@@ -63,6 +66,15 @@ const useSlots = (): Slots | undefined => {
 /** The field's box's own placeholder, or the one a view's slot set for it. */
 export function usePlaceholder(field: string, own: string | undefined): string | undefined {
   return useSlots()?.placeholders.get(field) ?? own
+}
+
+/**
+ * The names a view's slot gave for the list field `field` to be chosen
+ * from, or undefined while it gave none. An empty list is a list: the
+ * repository has none to choose from.
+ */
+export function useOptions(field: string): ReadonlyArray<string> | undefined {
+  return useSlots()?.options.get(field)
 }
 
 /** Drawn by a form after a field's box and its messages: where the view's slot for the field appears. */
@@ -83,17 +95,20 @@ export function SlotMount({ field }: { readonly field: string }) {
 
 /**
  * What a view draws in the slot of the form's field `field`, which is
- * nothing until the form has drawn the field: `node` under it, and
- * `placeholder` in its empty box while this is drawn.
+ * nothing until the form has drawn the field: `node` under it,
+ * `placeholder` in its empty box, and for a list the `options` it is
+ * chosen from (`useOptions`), while this is drawn.
  */
 export function FieldSlot({
   field,
   node,
   placeholder,
+  options,
 }: {
   readonly field: string
   readonly node?: ReactNode
   readonly placeholder?: string
+  readonly options?: ReadonlyArray<string>
 }) {
   const store = useContext(SlotsContext)
   const mount = useSlots()?.mounts.get(field)
@@ -110,5 +125,12 @@ export function FieldSlot({
       })
     }
   }, [store, field, placeholder])
+  useEffect(() => {
+    if (store === undefined || options === undefined) return
+    store.set({ ...store.get(), options: withEntry(store.get().options, field, options) })
+    return () => {
+      store.set({ ...store.get(), options: withEntry(store.get().options, field, undefined) })
+    }
+  }, [store, field, options])
   return mount === undefined || node === undefined ? null : createPortal(node, mount)
 }

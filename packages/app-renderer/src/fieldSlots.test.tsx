@@ -10,7 +10,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render, screen } = await import("@testing-library/react")
-const { FieldSlot, FieldSlots } = await import("./fieldSlots.tsx")
+const { FieldSlot, FieldSlots, useOptions } = await import("./fieldSlots.tsx")
 const { FormView } = await import("./formView.tsx")
 afterEach(cleanup)
 
@@ -123,5 +123,59 @@ describe("a view's slot in its block's form", () => {
     )
     expect(screen.queryByText("lost")).toBeNull()
     expect(placeholderOf("Git URL")).toBe("https://github.com/org/repo.git")
+  })
+})
+
+/** Shows the options a view's slot set for `field`: "none" for no entry, else the list as JSON. */
+const OptionsProbe = ({ field }: { readonly field: string }) => {
+  const options = useOptions(field)
+  return (
+    <p data-testid={`options-${field}`}>
+      {options === undefined ? "none" : JSON.stringify(options)}
+    </p>
+  )
+}
+const optionsOf = (field: string) => screen.getByTestId(`options-${field}`).textContent
+
+describe("a view's slot options for a field", () => {
+  const view = (options: ReadonlyArray<string> | undefined) => (
+    <FieldSlots>
+      {options === undefined ? null : <FieldSlot field="labels" options={options} />}
+      <OptionsProbe field="labels" />
+      <OptionsProbe field="other" />
+    </FieldSlots>
+  )
+
+  it("holds the list the view gave for the field it names while the slot is drawn, and none for any other field, or after", () => {
+    const { rerender } = render(view(undefined))
+    expect(optionsOf("labels")).toBe("none")
+    rerender(view(["bug", "docs"]))
+    expect(optionsOf("labels")).toBe('["bug","docs"]')
+    expect(optionsOf("other")).toBe("none")
+    rerender(view(undefined))
+    expect(optionsOf("labels")).toBe("none")
+  })
+
+  it("keeps an empty list as an empty list, which is not none", () => {
+    render(view([]))
+    expect(optionsOf("labels")).toBe("[]")
+  })
+
+  it("keeps the list when the view draws again with a new list of the same names, and takes the new one when it changes", () => {
+    const { rerender } = render(view(["bug"]))
+    rerender(view(["bug"]))
+    expect(optionsOf("labels")).toBe('["bug"]')
+    rerender(view(["bug", "docs"]))
+    expect(optionsOf("labels")).toBe('["bug","docs"]')
+  })
+
+  it("holds none without the frame's provider", () => {
+    render(
+      <>
+        <FieldSlot field="labels" options={["bug"]} />
+        <OptionsProbe field="labels" />
+      </>,
+    )
+    expect(optionsOf("labels")).toBe("none")
   })
 })

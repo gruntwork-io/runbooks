@@ -140,13 +140,19 @@ export interface ViewProps<P, F = never, V = never> {
   readonly lookup: (request: Schema.Json, done: (outcome: LookedUp) => void) => () => void
   /**
    * What the view draws in the block's own form: `node` under the field
-   * `field`, and `placeholder` in its empty box, for as long as this is
-   * drawn. Nothing until the form has drawn the field, and for a block
-   * with no form.
+   * `field`, `placeholder` in its empty box, and for a list field the
+   * names `options` it is chosen from, for as long as this is drawn. An
+   * empty `options` says there is none to choose from, which is not the
+   * same as giving none. Nothing until the form has drawn the field, and
+   * for a block with no form.
    */
   readonly slot: (
     field: string,
-    content: { readonly node?: ReactNode; readonly placeholder?: string },
+    content: {
+      readonly node?: ReactNode
+      readonly placeholder?: string
+      readonly options?: ReadonlyArray<string>
+    },
   ) => ReactNode
   readonly hidden: Hidden
   /**

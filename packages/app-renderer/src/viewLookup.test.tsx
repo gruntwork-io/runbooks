@@ -21,6 +21,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { FollowingContext } = await import("./following.ts")
+const { useOptions } = await import("./fieldSlots.tsx")
 const { Markdown } = await import("./markdown.tsx")
 const { ViewsContext } = await import("./frame.tsx")
 afterEach(cleanup)
@@ -211,6 +212,22 @@ describe("a block's own view, drawing in its block's form", () => {
     expect(screen.getByRole("textbox", { name: /Git URL/ }).getAttribute("placeholder")).toBe(
       "https://gitlab.acme.dev/group/project.git",
     )
+  })
+
+  it("holds the names the view gives for a field in the form's slots, for the field it names", () => {
+    const Listing = ({ field }: { readonly field: string }) => (
+      <p>{`${field}: ${JSON.stringify(useOptions(field) ?? "none")}`}</p>
+    )
+    const Choosing: View<Schema.Json, Schema.Json, Schema.Json> = ({ slot }) => (
+      <>
+        {slot("gitUrl", { options: ["bug", "docs"] })}
+        <Listing field="gitUrl" />
+        <Listing field="ref" />
+      </>
+    )
+    drawn(Choosing)
+    expect(screen.getByText('gitUrl: ["bug","docs"]')).not.toBeNull()
+    expect(screen.getByText('ref: "none"')).not.toBeNull()
   })
 
   it("gives the view the fields of its task's own form, as it gets a form block's", () => {

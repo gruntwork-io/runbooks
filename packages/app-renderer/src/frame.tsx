@@ -1472,11 +1472,12 @@ function Body({
     <Blockers by={by} onPage={onPage} cancel={cancel} />
   )
   // Drawn under a field of the block's own form, which a form's or a task's frame holds (`FieldSlots`).
-  const slotOf: ViewProps<Schema.Json>["slot"] = (field, { node, placeholder }) => (
+  const slotOf: ViewProps<Schema.Json>["slot"] = (field, { node, placeholder, options }) => (
     <FieldSlot
       field={field}
       {...(node === undefined ? {} : { node })}
       {...(placeholder === undefined ? {} : { placeholder })}
+      {...(options === undefined ? {} : { options })}
     />
   )
   // A display or credential block's own view is its whole body.
