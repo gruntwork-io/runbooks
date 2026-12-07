@@ -179,11 +179,12 @@ just check-plugin-pins                          # a plugin-served block: the pin
 
 ```bash
 bun test baseline/step3Fixtures.test.ts -t "blocks/<name>/"   # "0 fail": each fixture driven by an agent through runbooks mcp
-just dev blocks/<name>/testdata/<case>                        # look at it: opens the app's window in front
 just build
 bunx playwright test --config e2e/playwright.config.ts e2e/step-3-fixtures.spec.ts --grep "blocks/<name>/"
                                                               # one passed test per test case of its fixtures
 ```
+
+To look at the block, a person runs `just dev blocks/<name>/testdata/<case>`. It runs `electron-vite dev`, which never returns, and opens the app's window in front, so an agent never runs it. An agent checks the window through the e2e specs: `e2e/fixtures.ts` launches the app on a user data folder of its own, with `--use-mock-keychain`, and holds its start with `e2e/start-gate.mjs`, which keeps a window from taking focus.
 
 `e2e/step-3-fixtures.spec.ts` drives every block's fixtures in the window by class. If a fixture needs what it can't drive, name it in `NOT_DRIVEN` (`baseline/step3.ts`) with the spec that opens it. A test case an agent is refused by design goes in `AGENT_REFUSED` there.
 
