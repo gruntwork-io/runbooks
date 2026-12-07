@@ -37,6 +37,7 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import type { OutputLine, SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
+import { deleteBranch } from "@runbooks/core/domain/git/operations"
 import {
   CHECK_IGNORE_DEADLINE_MS,
   DIFF_PATHS_CHARS,
@@ -539,6 +540,76 @@ describe("GitCliClientLive.getInfo on a repository with no commit yet", () => {
       restoreEnv("GIT_CEILING_DIRECTORIES", saved)
       fs.rmSync(elsewhere, { recursive: true, force: true })
     }
+  })
+})
+
+describe("GitCliClientLive.getCurrentBranch (real repo)", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  const runCurrentBranch = (folder: string) =>
+    Effect.runPromise(
+      Effect.flatMap(GitClient, (client) => client.getCurrentBranch(folder)).pipe(
+        Effect.provide(layer),
+      ),
+    )
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitbranch-"))
+    git(repoPath, "init")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("names the branch checked out", async () => {
+    git(repoPath, "commit", "--allow-empty", "-m", "first")
+    git(repoPath, "checkout", "-q", "-b", "feature/x")
+
+    expect(await runCurrentBranch(repoPath)).toBe("feature/x")
+  })
+
+  it("says HEAD when HEAD is detached", async () => {
+    git(repoPath, "commit", "--allow-empty", "-m", "first")
+    git(repoPath, "checkout", "-q", "--detach")
+
+    expect(await runCurrentBranch(repoPath)).toBe("HEAD")
+  })
+
+  it("names the branch HEAD names in a repository with no commit yet", async () => {
+    expect(await runCurrentBranch(repoPath)).toBe("main")
+
+    git(repoPath, "checkout", "-q", "-b", "feature/x")
+    expect(await runCurrentBranch(repoPath)).toBe("feature/x")
+  })
+})
+
+describe("deleteBranch of the branch a repository with no commit yet is on", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitdelete-"))
+    git(repoPath, "init")
+    git(repoPath, "checkout", "-q", "-b", "feature/x")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("refuses it as the branch checked out, in Runbooks' words, not git's about a worktree", async () => {
+    const outcome = await Effect.runPromise(
+      deleteBranch(repoPath, "feature/x").pipe(Effect.provide(layer), Effect.result),
+    )
+
+    expect(outcome._tag).toBe("Failure")
+    const failure = outcome._tag === "Failure" ? outcome.failure : undefined
+    expect(failure).toBeInstanceOf(GitError)
+    expect(failure instanceof GitError ? failure.stderr : undefined).toBe(
+      "Cannot delete branch feature/x because it is currently checked out",
+    )
   })
 })
 
