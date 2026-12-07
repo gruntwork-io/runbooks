@@ -43,7 +43,12 @@ function main {
 		exit 1
 	fi
 	if [[ "$target" != "$COMMIT" ]]; then
-		echo "::error::The draft release $VERSION targets $target, but this run built $COMMIT: the draft was retargeted during the build. Nothing was uploaded or deleted. Run the workflow with commit $target to build the draft's commit."
+		# A draft retargeted by hand can target a branch, which the SHA step refuses.
+		local advice="Delete the draft (gh release delete $VERSION), then run the workflow again."
+		if [[ "$target" =~ ^[0-9a-f]{40}$ ]]; then
+			advice="Run the workflow with commit $target to build the draft's commit."
+		fi
+		echo "::error::The draft release $VERSION targets $target, but this run built $COMMIT: the draft was retargeted during the build. Nothing was uploaded or deleted. $advice"
 		exit 1
 	fi
 

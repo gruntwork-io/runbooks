@@ -57,7 +57,12 @@ function main {
 		target=$(cut -f2 <<<"$drafts")
 		url=$(cut -f3 <<<"$drafts")
 		if [[ "$target" != "$COMMIT" ]]; then
-			echo "::error::Input commit is $COMMIT, but the draft release $VERSION ($url) targets $target: expected the commit the draft targets. Run with commit $target to build that draft again, or delete the draft (gh release delete $VERSION) to release $COMMIT."
+			# A draft made by hand can target a branch, which the SHA step refuses.
+			local advice="Delete the draft (gh release delete $VERSION) to release $COMMIT."
+			if [[ "$target" =~ ^[0-9a-f]{40}$ ]]; then
+				advice="Run with commit $target to build that draft again, or delete the draft (gh release delete $VERSION) to release $COMMIT."
+			fi
+			echo "::error::Input commit is $COMMIT, but the draft release $VERSION ($url) targets $target: expected the commit the draft targets. $advice"
 			exit 1
 		fi
 		printf 'Reusing the draft release %s (%s), which targets %s.\n' "$VERSION" "$url" "$COMMIT"
