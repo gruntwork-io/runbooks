@@ -87,4 +87,18 @@ describe("a repository in the dropdown", () => {
       "./infra",
     )
   })
+
+  // The folder, the origin's name and the branch are the author's and the remote's text, and an option holds text only.
+  it("marks each invisible character, tab and line break in it, as one line, whether or not what it has checked out is read", () => {
+    const odd = Schema.decodeUnknownSync(Repository)({
+      block: "repo",
+      folder: "/work/s/in\u202Efra\u001B[31m\nx",
+    })
+    const folder = "./in[U+202E]fra[U+001B][31m[U+000A]x"
+    expect(optionText(odd, undefined)).toBe(folder)
+    expect(optionText(odd, { _tag: "Failed", message: "git could not say." })).toBe(folder)
+    expect(optionText(odd, { _tag: "Read", info: info({ ref: "re\u202Elease" }) })).toBe(
+      `in[U+202E]fra[U+001B][31m[U+000A]x (re[U+202E]lease) in ${folder}`,
+    )
+  })
 })

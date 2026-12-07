@@ -2445,6 +2445,30 @@ describe("a folder the Files panel draws", () => {
     expect(hiddenIn(section.querySelector(".files-path")?.innerHTML)).toEqual([])
   })
 
+  // A name taken from an origin on a host is linked to its web page, and an origin written as `user@host:path` is not
+  // percent-encoded, so its path holds the author's characters as they are.
+  it("marks them in the name of a repository linked to its web page", async () => {
+    await shown({
+      generated: { folder: FOLDER, files: TEMPLATE },
+      repositories: [{ block: "repo", folder: "/work/s/infra" }],
+      changes: { folder: "/work/s/infra", files: [], total: 0 },
+      info: () => ({
+        folder: "/work/s/infra",
+        ref: "main",
+        refType: "branch",
+        remoteUrl: "git@git.example.com:ac\u202Eme/in\u001B[31mfra.git",
+      }),
+    })
+    const section = await screen.findByTestId("filetree-repository")
+    await waitFor(() => expect(section.querySelector("a.files-checkout-name")).not.toBeNull())
+    const link = section.querySelector("a.files-checkout-name")
+    expect([link?.textContent, link?.querySelectorAll("mark.next-run-invisible").length]).toEqual([
+      "acU+202Eme/inU+001B[31mfra",
+      2,
+    ])
+    expect(hiddenIn(link?.textContent)).toEqual([])
+  })
+
   it("marks them in the dropdown of a session's repositories", async () => {
     await shown({
       generated: { folder: FOLDER, files: TEMPLATE },
