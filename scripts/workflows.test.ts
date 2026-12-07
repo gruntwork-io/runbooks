@@ -64,3 +64,56 @@ describe("the workflows' checkouts", () => {
     expect(checkouts.filter(({ keepsToken }) => keepsToken).map(({ where }) => where)).toEqual([])
   })
 })
+
+describe("the workflows' triggers, actions and secrets", () => {
+  it("never run on pull_request_target, which gives a fork's pull request the repository's secrets", () => {
+    const triggers = FILES.flatMap((file) => {
+      const on = at(parse(file), "on")
+      const names = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on ?? {})
+      return names.map((name) => ({ file, name: String(name) }))
+    })
+    expect(triggers.length).toBeGreaterThan(0)
+    expect(triggers.filter(({ name }) => name === "pull_request_target")).toEqual([])
+  })
+
+  it("run each action at a full commit SHA, with its version in a comment", () => {
+    const uses = FILES.flatMap((file) =>
+      readFileSync(path.join(DIR, file), "utf8")
+        .split("\n")
+        .flatMap((line, index) => {
+          const found = /^\s*(?:-\s+)?uses:\s*(\S+?)@(\S+)\s*(?:#\s*(\S.*))?$/u.exec(line)
+          return found === null
+            ? []
+            : [{ where: `${file}:${index + 1}`, ref: found[2] ?? "", version: found[3] ?? "" }]
+        }),
+    )
+    expect(uses.length).toBeGreaterThan(0)
+    expect(
+      uses
+        .filter(
+          ({ ref, version }) => !/^[0-9a-f]{40}$/u.test(ref) || !/^v\d+(\.\d+)*$/u.test(version),
+        )
+        .map(({ where }) => where),
+    ).toEqual([])
+  })
+
+  it("hold no secret in a workflow's or a job's env, only in the steps that use it", () => {
+    const holding = FILES.flatMap((file) => [
+      ...(JSON.stringify(at(parse(file), "env") ?? "").includes("secrets.") ? [file] : []),
+      ...jobsOf(file)
+        .filter(([, job]) => JSON.stringify(at(job, "env") ?? "").includes("secrets."))
+        .map(([name]) => `${file} ${name}`),
+    ])
+    expect(holding).toEqual([])
+  })
+
+  it("never grant write-all", () => {
+    const granting = FILES.flatMap((file) => [
+      ...(at(parse(file), "permissions") === "write-all" ? [file] : []),
+      ...jobsOf(file)
+        .filter(([, job]) => at(job, "permissions") === "write-all")
+        .map(([name]) => `${file} ${name}`),
+    ])
+    expect(granting).toEqual([])
+  })
+})
