@@ -48,6 +48,16 @@ describe("the AWS fake's refusal of a call's pins and requirements", () => {
       )
   })
 
+  it("refuses an empty role pin, in detect and signIn, and takes one that is only white space", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    const empty = invalid("the role pin is empty")
+    expect(await refused(session.detect([], { pins: { role: "" } }))).toEqual(empty)
+    expect(await refused(session.signIn("credentials", KEYS, { pins: { role: "" } }))).toEqual(
+      empty,
+    )
+    expect(await session.detect([], { pins: { role: " " } })).toEqual({ result: { found: false } })
+  })
+
   it("takes no requirements, whatever their kind", async () => {
     const { session } = await openFake(AWS_FAKE)
     const noRequirements = invalid(
