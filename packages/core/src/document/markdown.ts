@@ -54,8 +54,9 @@ export function markdownTree(source: string): TreeNode | undefined {
  * as markdown. A longer text is sent with no tree, and the window draws the
  * text. Five times the longest description in the repository's runbooks
  * (202), and so short that the parser's worst case, nested emphasis, takes
- * about 6 ms: it takes 22 ms at 2,000 characters and 330 ms at 8,000, and
- * a tree is up to 23 times the size of its text.
+ * about 6 ms: it takes 22 ms at 2,000 characters and 330 ms at 8,000. A
+ * tree is many times the size of its text: of the shapes measured, 1,000
+ * characters of lists nested 49 deep came to the most, 66,631.
  */
 export const MAX_BLOCK_MARKDOWN_CHARS = 1_000
 
@@ -111,9 +112,11 @@ const tooDeep = (at: Position | undefined): PreviewRefused => ({
  * the parser (`FencedCode`). It is plain markdown, not MDX (`markdownTree`),
  * so a tag comes back as an `html` part, which the walk draws as text.
  *
- * Its tree is at most `mostTreeChars` characters as JSON. A tree is up to
- * 23 times the size of its text, but the limits above hold it well under
- * that, so this is a backstop for what they do not count.
+ * Its tree is at most `mostTreeChars` characters as JSON, which bounds what
+ * the window is sent and walks. The limits above do not bound it: a tree is
+ * many times the size of its text. The shapes measured came to 24 times for
+ * lines of `>a`, 31 times for list items, and 66 times for lists nested 49
+ * deep, and 65,536 characters of `>a` lines make 1.59 million.
  */
 export function previewTree(
   text: string,

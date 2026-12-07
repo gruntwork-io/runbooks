@@ -374,7 +374,8 @@ export const LIMITS = {
    * The characters of text a preview takes (`PreviewMarkdown`), in UTF-16
    * code units as a string's length counts them: GitHub's limit on a pull
    * request's body. A longer text is not sent, and its window says it is
-   * not previewed. The tree it makes may be up to 24 times as large.
+   * not previewed. A tree of more than 24 times as many characters as JSON
+   * is not drawn either (`MarkdownRefusal`, `tooLarge`).
    */
   maxPreviewMarkdownChars: 65_536,
   /**

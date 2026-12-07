@@ -405,10 +405,12 @@ const RENDER_FOLDER_MODE = 0o700
 const MAX_REMOTE_RUNBOOKS = 256
 
 /**
- * The characters, as JSON, of the tree a preview gives (`previewTree`). A
- * tree is up to 23 times the size of its text, so this is 24 times the
- * most text a preview takes: a backstop, as the limits on what the parse
- * reads hold a tree well under it.
+ * The most characters, as JSON, of the tree a preview gives
+ * (`previewTree`), so the most the window is sent and walks: 24 times the
+ * most text a preview takes, 1.57 million. The limits on the text do not
+ * bound its tree, which is many times the text's size: the most text, of
+ * lines of `>a`, comes to 1.59 million and is refused, and three quarters
+ * of it is drawn.
  */
 const MAX_PREVIEW_TREE_CHARS = 24 * LIMITS.maxPreviewMarkdownChars
 
