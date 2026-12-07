@@ -59,7 +59,5 @@ electron.vite.app.config.*.mjs
 # The rebuilt app's build (just app-build)
 app-out/
 
-# more9s draft reports stay local; the rebuild index and its stack script are tracked
-.more9s/*
-!.more9s/rebuild.md
-!.more9s/stack.sh
+# more9s draft reports, the rebuild's index and its stack script stay local
+.more9s/

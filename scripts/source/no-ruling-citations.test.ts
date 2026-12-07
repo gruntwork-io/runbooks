@@ -6,8 +6,7 @@
  * its round ("Review of #1772, round 2, finding 3"), an audit ("Audit
  * 2026-11-19"), a finding's number ("(finding 2, 2026-11-29)"), or the
  * lead's numbered choice ("(the lead's R1)"). A PR's number alone, "#1772",
- * is a link GitHub opens, and cites nothing. The index, `.more9s/`, records
- * what was chosen and is left out.
+ * is a link GitHub opens, and cites nothing.
  */
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
@@ -61,9 +60,8 @@ const FORMS = [
 ]
 const CITATION = new RegExp(FORMS.join("|"), "i")
 
-/** This file, which names the forms it looks for, and the index. */
-const LEFT_OUT = (file: string): boolean =>
-  file.startsWith(".more9s/") || file === "scripts/source/no-ruling-citations.test.ts"
+/** This file, which names the forms it looks for. */
+const LEFT_OUT = (file: string): boolean => file === "scripts/source/no-ruling-citations.test.ts"
 
 /** A comment's leader at a line's start (`//`, `/*`, `{/*`, `*`, `#`, `<!--`, `>`), with the space around it. */
 const LEADER = /^\s*(\/\/+|\{?\/\*+|\*+|#+|<!--|>)?\s*/

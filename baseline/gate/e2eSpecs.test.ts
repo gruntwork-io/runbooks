@@ -6,8 +6,6 @@ import {
   definesHelper,
   E2E_COUNTERPARTS,
   exitCodeOf,
-  INDEX,
-  itemsOf,
   playwrightRuns,
   proofsOf,
   staleLineOf,
@@ -63,23 +61,6 @@ describe("the e2e specs' counterparts", () => {
         .map(([spec]) => spec),
     ).toEqual([])
   })
-
-  it("cite each index row by words that one row of the index's Follow-ups owed has, and no other line", () => {
-    const lines = readFileSync(path.join(ROOT, INDEX), "utf8").split("\n")
-    const owed = lines.indexOf("## Follow-ups owed")
-    expect(owed).toBeGreaterThan(0)
-    const rows = lines.slice(owed).filter((line) => line.startsWith("| "))
-    const cited = new Set(
-      itemsOf(E2E_COUNTERPARTS).flatMap(({ item }) => ("row" in item ? [item.row] : [])),
-    )
-    expect(cited.size).toBeGreaterThan(0)
-    const notOne = [...cited].filter(
-      (words) =>
-        rows.filter((row) => row.includes(words)).length !== 1 ||
-        lines.filter((line) => line.includes(words)).length !== 1,
-    )
-    expect(notOne).toEqual([])
-  })
 })
 
 describe("the e2e specs' verdict", () => {
@@ -128,18 +109,18 @@ describe("the e2e specs' verdict", () => {
     )
   })
 
-  it("names each spec with no counterpart and each thing left, but not a change or a row", () => {
+  it("names each spec with no counterpart and each thing left, but not a change or work still owed", () => {
     expect(
       verdictOf(
         {
           "a.spec.ts": { covers: [finds] },
-          "b.spec.ts": { covers: [], uncovered: [{ what: "its menu", row: "| a row" }] },
+          "b.spec.ts": { covers: [], uncovered: [{ what: "its menu", owed: "a menu" }] },
           "c.spec.ts": {
             covers: [other],
             uncovered: [
               { what: "its export", change: "runbookEnv" },
               { left: "its drag" },
-              { what: "its chip", row: "| a row" },
+              { what: "its chip", owed: "a chip" },
             ],
           },
         },
