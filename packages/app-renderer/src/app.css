@@ -1276,6 +1276,9 @@
   .auth-targets {
     @apply space-y-2;
   }
+  .block .auth-search {
+    @apply w-full rounded border border-border bg-background px-2 py-1 text-sm text-foreground;
+  }
   /* The target the block has, among those it can change to. */
   .auth-targets button[aria-current="true"] {
     @apply border-info bg-info-muted;

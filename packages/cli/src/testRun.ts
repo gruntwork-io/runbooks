@@ -1324,6 +1324,8 @@ const engineFor = <R extends Registry>(
     formValues: "live",
     // As today's runner: a step's env_prefix names where its block looks first.
     envPrefixes,
+    // As today's runner: a service principal's tenants are not checked.
+    servicePrincipalTenants: "ignore",
   }).pipe(
     Layer.provideMerge(DefaultSettings),
     Layer.provide(options.credentialProviders),

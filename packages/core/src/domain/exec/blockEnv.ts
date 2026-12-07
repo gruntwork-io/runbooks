@@ -20,7 +20,12 @@
  * renderer can bundle it.
  */
 import { cutText } from "../../cut-text.ts"
-import { codePointName, INVISIBLE_CHARACTER, INVISIBLE_CLASS } from "../../document/invisible.ts"
+import {
+  codePointName,
+  INVISIBLE_CHARACTER,
+  INVISIBLE_CLASS,
+  LONE_SURROGATE,
+} from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
 export type BlockEnv = Readonly<Record<string, string>>
@@ -171,14 +176,16 @@ export function unsafeShellWord(
 /**
  * Each character `unsafeShellWord` refuses in a word: one of
  * `INVISIBLE_CLASS`, which is the tab, the line break, the carriage return
- * and U+FE0F too.
+ * and U+FE0F too. And a lone surrogate (`LONE_SURROGATE`), which no UTF-8
+ * holds.
  */
-const REFUSED_CHARACTER = new RegExp(`[${INVISIBLE_CLASS}]`, "gu")
+const REFUSED_CHARACTER = new RegExp(`[${INVISIBLE_CLASS}]|${LONE_SURROGATE.source}`, "gu")
 
 /**
  * `word` as a step that leaves it out names it: its first `max` characters
  * (`cutText`), then `…` if there is more, each character `unsafeShellWord`
- * refuses written as `<U+XXXX>`, so the reader sees where it is. A
+ * refuses, and each lone surrogate, written as `<U+XXXX>`, so the reader
+ * sees where it is. A
  * caller that draws it as markdown puts it in inline code; a
  * configuration error's message is drawn as text, so quotes do there.
  */

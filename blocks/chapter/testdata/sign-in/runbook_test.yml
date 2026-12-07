@@ -9,7 +9,8 @@ tests:
       login its variables hold, and each command in the Deploy chapter
       runs with the one it names in envFrom.
     env:
-      PROD_AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
+      PROD_AWS_ACCESS_KEY_ID: ASIAFAKE0001
+      PROD_AWS_SECRET_ACCESS_KEY: fake-aws-role-0001
       CI_ARM_CLIENT_SECRET: fake-azure-secret-0001
       PROD_GOOGLE_CREDENTIALS: fake-google-key-0001
       BOT_GITHUB_TOKEN: fake-bot-token-0001

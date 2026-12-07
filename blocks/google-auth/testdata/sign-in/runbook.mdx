@@ -28,10 +28,10 @@ With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source and the app's 
   id="gcloud"
   title="Sign in with gcloud"
   defaultTab="gcloud"
-  gcloudConfiguration="fake-dev"
+  gcloudConfiguration="dev"
   detectCredentials={false}
 />
 
-`deploy` gets `key`'s key through `envFrom`, and checks it has one without saying it.
+`deploy` gets `key`'s credentials file through `envFrom`, and checks it can read one without saying where.
 
-<Command id="deploy" envFrom={["key"]} command={`test -n "$GOOGLE_CREDENTIALS" || exit 7`} />
+<Command id="deploy" envFrom={["key"]} command={`test -r "$GOOGLE_APPLICATION_CREDENTIALS" || exit 7`} />

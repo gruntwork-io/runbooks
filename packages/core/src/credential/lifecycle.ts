@@ -19,7 +19,7 @@ import {
 import { IconName } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { cutText } from "../cut-text.ts"
-import { markedInvisible } from "../document/invisible.ts"
+import { markedInvisible, markedOneLine, startMarkedWithin } from "../document/invisible.ts"
 import { TreeNode } from "../document/tree.ts"
 import { FieldChoices, Identity, Level, Method, ReachStatus, Target } from "./provider.ts"
 
@@ -88,6 +88,23 @@ export function targetText(text: string): string {
 }
 
 /**
+ * A provider's name for a target, as every client gets it: one line, each
+ * invisible character, tab and line break written as a mark that names its
+ * code point (`markedOneLine`), cut to MAX_ROW_NAME with "…", never inside
+ * a mark or half a character. A window, a log and an agent alike read it
+ * without a character that reorders or hides the text around it.
+ */
+export function shownTargetName(text: string): string {
+  if (text.length <= MAX_ROW_NAME) {
+    const marked = markedOneLine(text)
+    if (marked.length <= MAX_ROW_NAME) return marked
+  }
+  // A start past MAX_ROW_NAME marks to more than that, so the rest of a long text is never read.
+  const start = cutText(text, MAX_ROW_NAME)
+  return `${markedOneLine(startMarkedWithin(start, MAX_ROW_NAME - 1, markedOneLine))}…`
+}
+
+/**
  * The block's look of a sign-in method (`MethodLook`), its markdown parsed
  * as the window walks it (`markdownTree`).
  */
@@ -131,6 +148,18 @@ export const MethodView = Schema.Struct({
   look: Schema.optionalKey(MethodLookView),
 })
 export type MethodView = typeof MethodView.Type
+
+/**
+ * Whether a sign-in may use `method`: any its provider does not mark
+ * unavailable, and one it marks `notConfigured` that has a field to give,
+ * since the provider judges that by the environment alone, and the block's
+ * fields or the person's typing may set it up. Its `unavailable` is then a
+ * note on the method, and the provider refuses a sign-in still not set up.
+ * Any other kind, and a method with no field to give, cannot be used.
+ */
+export const canSignInWith = (method: Pick<MethodView, "fields" | "unavailable">): boolean =>
+  method.unavailable === undefined ||
+  (method.unavailable.kind === "notConfigured" && method.fields.length > 0)
 
 /**
  * Where a role's target stands: what a check last answered (`ReachStatus`),
@@ -217,6 +246,17 @@ export const ReachRow = Schema.Struct({
 export type ReachRow = typeof ReachRow.Type
 
 /**
+ * What a sign-in to one more target is for: the target of a role a Ready
+ * block lists, or the target the person was choosing, which wants them to
+ * sign in first (`ChoosingTarget.needsSignIn`).
+ */
+export const SignInToPurpose = Schema.Union([
+  Schema.TaggedStruct("Role", { role: Schema.String }),
+  Schema.TaggedStruct("Choice", { level: Schema.String, target: Target }),
+])
+export type SignInToPurpose = typeof SignInToPurpose.Type
+
+/**
  * The most targets a sign-in form lists at one level. A provider that
  * lists more has the rest counted in `LevelChoice.optionsMore`, and the
  * person types one of them where the level takes a typed target.
@@ -298,7 +338,7 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("ChoosingTarget", {
     level: Level,
     options: Schema.Array(Target),
-    /** Levels chosen so far, by level name: null where an optional level has none. */
+    /** Levels chosen so far, by level name: null where the level has none. */
     chosen: Schema.Record(Schema.String, Schema.NullOr(Target)),
     identity: Schema.optionalKey(Identity),
     /**
@@ -307,6 +347,21 @@ export const CredentialState = Schema.Union([
      * which the view marks. Absent while choosing for the first time.
      */
     current: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /**
+     * Why the choice is asked again, in the engine's words, when the person
+     * did not just change it: a sign-in to one more target ended and the
+     * provider has none made. Absent otherwise.
+     */
+    note: Schema.optionalKey(Schema.String),
+    /**
+     * The target at this level that the provider answered `interactionRequired`
+     * for when the choice was committed: the person signs in to it
+     * (`SignInTo`) first, and the choice goes on from there. `message` is the
+     * provider's words, or why the last sign-in to it did not finish.
+     */
+    needsSignIn: Schema.optionalKey(
+      Schema.Struct({ ...Target.fields, message: Schema.optionalKey(Schema.String) }),
+    ),
     /**
      * Why the last choice of a Ready block's change did not go through: the
      * provider refused it or could not list the next level. The block keeps
@@ -356,8 +411,7 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("SigningInTo", {
     identity: Identity,
     source: Schema.String,
-    /** The role whose target the person signs in to. */
-    role: Schema.String,
+    purpose: SignInToPurpose,
     url: Schema.optionalKey(Schema.String),
     code: Schema.optionalKey(Schema.String),
     waiting: Schema.Boolean,
@@ -410,6 +464,8 @@ export const CredentialAction = Schema.Union([
   Schema.TaggedStruct("CheckAgain", {}),
   /** Sign in to the target of one role of a Ready block (`ReachRow`) that the sign-in cannot reach yet. */
   Schema.TaggedStruct("SignInTo", { role: Schema.String }),
+  /** Sign in to the target a choice in progress named (`ChoosingTarget.needsSignIn`), then go on with the choice. */
+  Schema.TaggedStruct("SignInTo", { level: Schema.String, id: Schema.String }),
   Schema.TaggedStruct("SignOut", {}),
 ])
 export type CredentialAction = typeof CredentialAction.Type
@@ -436,11 +492,21 @@ export const TRANSITIONS: {
     "SignedOut",
     "Unavailable",
   ],
-  ChoosingTarget: ["ChoosingTarget", "SigningIn", "Ready", "RequirementNotMet", "SignedOut"],
+  ChoosingTarget: [
+    "ChoosingTarget",
+    "SigningIn",
+    "SigningInTo",
+    "Ready",
+    "RequirementNotMet",
+    "SignedOut",
+  ],
   RequirementNotMet: ["SigningIn", "Detecting", "SignedOut"],
   Ready: ["Ready", "Expired", "ChoosingTarget", "SigningInTo", "SignedOut"],
-  /** Ends where it was: Ready, its login read again; or the login is gone. */
-  SigningInTo: ["SigningInTo", "Ready", "SignedOut"],
+  /**
+   * Ends where it was: Ready, its login read again; the choice that named
+   * the target, asked again; or the login is gone.
+   */
+  SigningInTo: ["SigningInTo", "Ready", "ChoosingTarget", "SignedOut"],
   Expired: ["SigningIn", "Detecting", "SignedOut"],
   Unavailable: ["Detecting", "SignedOut"],
 }
@@ -450,11 +516,13 @@ const decodeError = Schema.decodeSync(CredentialError)
 
 /**
  * `error` with the provider's words in place of its own: `message`, and
- * `unmet` and `unmetMore` when given; every other field as it was.
+ * `unmet`, `unmetMore` and `interaction` when given; every other field as it
+ * was.
  */
 export const withWords = (
   error: CredentialError,
-  words: Pick<CredentialError, "message"> & Partial<Pick<CredentialError, "unmet" | "unmetMore">>,
+  words: Pick<CredentialError, "message"> &
+    Partial<Pick<CredentialError, "unmet" | "unmetMore" | "interaction">>,
 ): CredentialError => decodeError({ ...encodeError(error), ...words })
 
 /** What a RequirementNotMet's status says in the engine's own words. */
@@ -513,8 +581,8 @@ export function statusOf(state: CredentialState): BlockStatus {
 
 /**
  * A detected login is used with no click when the block pins what it should
- * match, as the pins check it, and waits in `Found` for confirmation when
- * the block pins nothing, as then any login matches.
+ * match, as the provider checks it against the pins, and waits in `Found`
+ * for confirmation when the block pins nothing, as then any login matches.
  */
 export function confirmsDetected(request: Pick<CredentialRequest, "pins">): boolean {
   return Object.keys(request.pins).length === 0

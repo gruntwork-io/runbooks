@@ -239,6 +239,59 @@ describe("the common auth view", () => {
     expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull()
   })
 
+  it("draws why a method is not set up as a note beside it, keeps its button, and signs in with what is typed", async () => {
+    const NOT_SET_UP = {
+      name: "oauth",
+      label: "Google Sign-In",
+      fields: [{ name: "clientFile", label: "OAuth client file", required: false, secret: false }],
+      defaults: {},
+      unavailable: {
+        _tag: "CredentialError",
+        kind: "notConfigured",
+        message: "Google sign-in is not set up: it needs a Desktop app OAuth client.",
+      },
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [NOT_SET_UP], defaultMethod: "oauth" })
+    expect(screen.getByRole("note").textContent).toBe(
+      "Google sign-in is not set up: it needs a Desktop app OAuth client.",
+    )
+    expect(screen.queryByText(/can't be used/)).toBeNull()
+    await userEvent.setup().type(screen.getByLabelText(/OAuth client file/), "/home/me/client.json")
+    await click("Authenticate")
+    const [request] = sent
+    if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    expect(request.action.fields).toEqual({ clientFile: Redacted.make("/home/me/client.json") })
+  })
+
+  it("draws a field's choices as the provider gives them: each label as the text of an option, with its value", () => {
+    const CHOICES = [
+      { value: "other", label: String.raw`other (active, another account: "ana@example.com")` },
+      { value: "", label: "No configuration" },
+      { value: "dev", label: "dev" },
+    ]
+    const gcloud = {
+      name: "gcloud",
+      label: "gcloud Config",
+      fields: [
+        {
+          name: "configuration",
+          label: "gcloud configuration",
+          required: false,
+          secret: false,
+          choices: CHOICES,
+        },
+      ],
+      defaults: {},
+    }
+    drawn({ _tag: "SignedOut", methods: [gcloud], defaultMethod: "gcloud" })
+    const options = Array.from(
+      screen.getByLabelText(/^gcloud configuration/).querySelectorAll("option"),
+      (option) => [option.value, option.textContent],
+    )
+    expect(options).toEqual(CHOICES.map(({ value, label }) => [value, label]))
+  })
+
   it("sends what the person typed, the secret as a Redacted, and keeps no secret in the page", async () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     const user = userEvent.setup()
@@ -451,9 +504,12 @@ describe("the common auth view", () => {
     expect(request.action.fields).toEqual({})
   })
 
-  it("draws a choice whose value is empty as the list's row for none, and signs in with the field present and empty only once the person picked it", async () => {
-    const user = userEvent.setup()
-    const gcloud = {
+  describe("a field that lists choices", () => {
+    /** The gcloud Config method, its configuration field listing `choices` as the Google plugin does. */
+    const gcloud = (
+      choices: ReadonlyArray<{ readonly value: string; readonly label: string }>,
+      defaults: Record<string, string> = {},
+    ) => ({
       name: "gcloud",
       label: "gcloud Config",
       fields: [
@@ -462,41 +518,168 @@ describe("the common auth view", () => {
           label: "gcloud configuration",
           required: false,
           secret: false,
-          choices: [
-            { value: "", label: "No configuration" },
-            { value: "default", label: "default" },
-            { value: "prod", label: "prod" },
-          ],
+          choices,
         },
       ],
-      defaults: {},
-    }
-    const sent = drawn({ _tag: "SignedOut", methods: [gcloud] })
-    const select = screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
-    // One row for none, the provider's, not a second one of the form's own.
-    expect(Array.from(select.options, (option) => [option.value, option.textContent])).toEqual([
-      ["", "No configuration"],
-      ["default", "default"],
-      ["prod", "prod"],
-    ])
-    const fieldsOf = (at: number) => {
-      const request = sent[at]
-      if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
-        throw new Error(`sent ${JSON.stringify(sent)}`)
-      return Object.entries(request.action.fields).map(
-        ([name, value]) => [name, Redacted.value(value)] as const,
+      defaults,
+    })
+    /** What an absent field uses, first; then none; then the rest. */
+    const ACTIVE_FIRST = [
+      { value: "dev", label: "dev (active)" },
+      { value: "", label: "No configuration" },
+      { value: "default", label: "default" },
+    ]
+    /** No active configuration that exists: none is first. */
+    const NONE_FIRST = [
+      { value: "", label: "No configuration" },
+      { value: "default", label: "default" },
+      { value: "dev", label: "dev" },
+    ]
+    /** What each sign-in sent in its fields, by name. */
+    const signedIn = (sent: ReadonlyArray<ViewRequest>) =>
+      sent.flatMap((request) =>
+        request._tag === "ActOnCredential" && request.action._tag === "SignIn"
+          ? [
+              Object.fromEntries(
+                Object.entries(request.action.fields).map(
+                  ([name, value]) => [name, Redacted.value(value)] as const,
+                ),
+              ),
+            ]
+          : [],
       )
-    }
-    // Never touched: nothing said.
-    await click("Authenticate")
-    expect(fieldsOf(0)).toEqual([])
-    await user.selectOptions(select, "prod")
-    await click("Authenticate")
-    expect(fieldsOf(1)).toEqual([["configuration", "prod"]])
-    // Picked: present and empty.
-    await user.selectOptions(select, "No configuration")
-    await click("Authenticate")
-    expect(fieldsOf(2)).toEqual([["configuration", ""]])
+    const select = () => screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
+    /** The row the closed select shows. */
+    const closed = () => select().selectedOptions[0]?.textContent
+
+    it("shows the choice an untouched field uses, which is its first, and signs in without the field until the person picks a row", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({ _tag: "SignedOut", methods: [gcloud(ACTIVE_FIRST)] })
+      expect(select().selectedIndex).toBe(0)
+      expect(closed()).toBe("dev (active)")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{}])
+      // Picked: said, the first row too, and the empty one present and empty.
+      await user.selectOptions(select(), "No configuration")
+      expect(closed()).toBe("No configuration")
+      await click("Authenticate")
+      await user.selectOptions(select(), "default")
+      await click("Authenticate")
+      await user.selectOptions(select(), "dev (active)")
+      expect(closed()).toBe("dev (active)")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([
+        {},
+        { configuration: "" },
+        { configuration: "default" },
+        { configuration: "dev" },
+      ])
+    })
+
+    it("signs in with the field present and empty when the provider's row for none is the first, which is what the closed select shows", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({ _tag: "SignedOut", methods: [gcloud(NONE_FIRST)] })
+      // One row for none, the provider's, not a second one of the form's own.
+      expect(Array.from(select().options, (option) => [option.value, option.textContent])).toEqual([
+        ["", "No configuration"],
+        ["default", "default"],
+        ["dev", "dev"],
+      ])
+      expect(select().selectedIndex).toBe(0)
+      expect(closed()).toBe("No configuration")
+      // The row is shown picked and can't be picked again, so it is said as shown.
+      await click("Authenticate")
+      await user.selectOptions(select(), "default")
+      await click("Authenticate")
+      await user.selectOptions(select(), "No configuration")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([
+        { configuration: "" },
+        { configuration: "default" },
+        { configuration: "" },
+      ])
+    })
+
+    it("shows the configuration a block fills in, though the provider does not list it, and signs in with that one", async () => {
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "prod" })],
+      })
+      expect(closed()).toBe("prod")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }])
+    })
+
+    it("keeps the row of a configuration a block fills in that the provider does not list, once another is picked, so the person can return to it", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "prod" })],
+      })
+      await user.selectOptions(select(), "default")
+      expect(Array.from(select().options, (option) => option.textContent)).toContain("prod")
+      await user.selectOptions(select(), "prod")
+      expect(closed()).toBe("prod")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }])
+    })
+
+    it("shows the row a block fills in when the provider lists it, and signs in with it", async () => {
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "default" })],
+      })
+      expect(closed()).toBe("default")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "default" }])
+    })
+
+    it("offers None for an optional field whose provider lists no empty choice, and leaves the field out for it", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [
+          gcloud([
+            { value: "default", label: "default" },
+            { value: "dev", label: "dev" },
+          ]),
+        ],
+      })
+      expect(Array.from(select().options, (option) => option.textContent)).toEqual([
+        "None",
+        "default",
+        "dev",
+      ])
+      expect(closed()).toBe("None")
+      await click("Authenticate")
+      await user.selectOptions(select(), "dev")
+      await click("Authenticate")
+      await user.selectOptions(select(), "None")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{}, { configuration: "dev" }, {}])
+    })
+
+    it("signs in with the first choice of a required field, which the select shows, with one choice to pick", async () => {
+      const profile = {
+        name: "profile",
+        label: "Local Profile",
+        fields: [
+          {
+            name: "profile",
+            label: "Profile",
+            required: true,
+            secret: false,
+            choices: [{ value: "dev", label: "dev" }],
+          },
+        ],
+        defaults: {},
+      }
+      const sent = drawn({ _tag: "SignedOut", methods: [profile] })
+      expect(screen.getByLabelText(/^Profile/)).toHaveProperty("value", "dev")
+      expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ profile: "dev" }])
+    })
   })
 
   it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
@@ -1032,6 +1215,31 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["CheckAgain"])
   })
 
+  it("names the target a failed detection wants the person to sign in to, each invisible character in its name marked, and names none the provider gives none", () => {
+    const wanting = (interaction: Record<string, unknown>) => ({
+      _tag: "SignedOut",
+      methods: METHODS,
+      lastError: {
+        _tag: "CredentialError",
+        kind: "interactionRequired",
+        message: "It wants multi-factor authentication.",
+        interaction,
+      },
+    })
+    const said = () =>
+      Array.from(document.querySelectorAll("p.block-status"), (line) => line.textContent)
+    drawn(wanting({ level: "tenant", id: "T-2", name: "Fake Fabrikam" }))
+    expect(said()).toEqual(["Sign in to Fake Fabrikam below."])
+    cleanup()
+    drawn(wanting({ level: "tenant", id: "T-2", name: "Fake\u202eFabrikam" }))
+    // The window draws a mark's brackets in its style sheet: the mark's text is the code point.
+    expect(said()).toEqual(["Sign in to FakeU+202EFabrikam below."])
+    expect(document.querySelector("p.block-status mark")?.textContent).toBe("U+202E")
+    cleanup()
+    drawn(wanting({ level: "tenant", id: "contoso.example" }))
+    expect(said()).toEqual([])
+  })
+
   it("shows a sign-in's page and code while it waits, and offers Cancel", async () => {
     const sent = drawn({
       _tag: "SigningIn",
@@ -1088,6 +1296,66 @@ describe("the common auth view", () => {
     await click("Read only (ReadOnly)")
     await click("None")
     expect(actions(sent)).toEqual(["ChooseTarget role ReadOnly", "ChooseTarget role null"])
+  })
+
+  describe("at a level with many targets", () => {
+    const accounts = (count: number) =>
+      Array.from({ length: count }, (_, at) => ({
+        id: String(100_000_000_000 + at),
+        name: at === 3 ? "Data platform" : `Account ${at}`,
+      }))
+    const ACCOUNTS = (count: number) => ({
+      _tag: "ChoosingTarget",
+      level: { name: "account", label: "AWS account", chosen: "afterSignIn" },
+      options: accounts(count),
+      chosen: {},
+    })
+    const names = () =>
+      Array.from(
+        screen.getByRole("group", { name: "Choose the AWS account" }).querySelectorAll("button"),
+        (b) => b.textContent,
+      )
+
+    it("offers no search for a few targets, and a search for more than eight", () => {
+      drawn(ACCOUNTS(8))
+      expect(screen.queryByRole("searchbox")).toBeNull()
+      cleanup()
+      drawn(ACCOUNTS(9))
+      expect(screen.getByRole("searchbox", { name: "Search the AWS account" })).toBeDefined()
+    })
+
+    it("narrows the targets to those whose name or id holds what is typed, and says when none does", async () => {
+      const sent = drawn(ACCOUNTS(40))
+      const user = userEvent.setup()
+      const search = screen.getByRole("searchbox", { name: "Search the AWS account" })
+      await user.type(search, "data PLAT")
+      expect(names()).toEqual(["Data platform (100000000003)"])
+      await user.clear(search)
+      await user.type(search, "100000000017")
+      expect(names()).toEqual(["Account 17 (100000000017)"])
+      await user.clear(search)
+      await user.type(search, "nothing like it")
+      expect(names()).toEqual([])
+      expect(screen.getByText('No AWS account matches "nothing like it".')).toBeDefined()
+      await user.clear(search)
+      await user.type(search, "platform")
+      await user.click(screen.getByRole("button", { name: "Data platform (100000000003)" }))
+      expect(actions(sent)).toEqual(["ChooseTarget account 100000000003"])
+    })
+
+    it("draws at most 100 targets, and says how many more match, which a narrower search brings", async () => {
+      drawn(ACCOUNTS(1_050))
+      expect(names()).toHaveLength(100)
+      expect(screen.getByText("and 950 more: type to find one")).toBeDefined()
+      const user = userEvent.setup()
+      await user.type(
+        screen.getByRole("searchbox", { name: "Search the AWS account" }),
+        "Account 10",
+      )
+      // Account 10, 100 to 109 and 1000 to 1049: 61 match, all drawn.
+      expect(names()).toHaveLength(61)
+      expect(screen.queryByText(/more: type to find one/)).toBeNull()
+    })
   })
 
   describe("changing a ready block's target", () => {
@@ -1815,7 +2083,7 @@ describe("the tenant rows of a signed-in block", () => {
       _tag: "SigningInTo",
       identity: IDENTITY,
       source: "env",
-      role: "billing",
+      purpose: { _tag: "Role", role: "billing" },
       url: "https://fake.invalid/device",
       code: "FAKE-CODE",
       waiting: true,
@@ -1827,6 +2095,131 @@ describe("the tenant rows of a signed-in block", () => {
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
     await click("Cancel")
     expect(actions(sent)).toEqual(["Cancel"])
+  })
+})
+
+describe("a choice that names a target to sign in to", () => {
+  const FABRIKAM = { id: "00000000-0000-0000-0000-0000000fab01", name: "Fake Fabrikam" }
+  const CHOOSING = {
+    _tag: "ChoosingTarget",
+    level: { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+    options: [{ id: "00000000-0000-0000-0000-0000000c0501", name: "Fake Contoso" }, FABRIKAM],
+    chosen: {},
+    identity: IDENTITY,
+    needsSignIn: { ...FABRIKAM, message: "Sign in to Fake Fabrikam to use it." },
+  }
+
+  it("says the tenant needs the person to sign in again, with the provider's words, and sends a sign-in to it", async () => {
+    const sent = drawn(CHOOSING)
+    expect(screen.getByText("Fake Fabrikam needs you to sign in again.")).toBeDefined()
+    expect(screen.getByText("Sign in to Fake Fabrikam to use it.")).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Fake Contoso (00000000-0000-0000-0000-0000000c0501)",
+      `Fake Fabrikam (${FABRIKAM.id})`,
+      "Sign in to Fake Fabrikam",
+      "Cancel",
+    ])
+    await click("Sign in to Fake Fabrikam")
+    expect(sent).toEqual([
+      {
+        _tag: "ActOnCredential",
+        action: { _tag: "SignInTo", level: "tenant", id: FABRIKAM.id },
+      },
+    ])
+  })
+
+  it("draws no sign-in for a choice that names none", () => {
+    const { needsSignIn: _none, ...plain } = CHOOSING
+    drawn(plain)
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.queryByText(/needs you to sign in again/)).toBeNull()
+  })
+
+  it("shows a sign-in to the tenant a choice named as a sign-in is shown, and Cancel", async () => {
+    const sent = drawn({
+      _tag: "SigningInTo",
+      identity: IDENTITY,
+      source: "cli",
+      purpose: { _tag: "Choice", level: "tenant", target: FABRIKAM },
+      code: "FAKE-CODE",
+      waiting: true,
+    })
+    expect(screen.getByText("Signing in to Fake Fabrikam.")).toBeDefined()
+    expect(screen.getByText("FAKE-CODE")).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
+    await click("Cancel")
+    expect(actions(sent)).toEqual(["Cancel"])
+  })
+})
+
+describe("a block after a sign-in to one more tenant", () => {
+  const TENANTS = [
+    { id: "t-1", name: "Fake Contoso" },
+    { id: "t-2", name: "Fake Fabrikam" },
+  ]
+  const ROW = (more: object) => ({
+    role: "billing",
+    id: "t-2",
+    name: "Fake Fabrikam",
+    status: "needsMfa",
+    ...more,
+  })
+
+  it("is still Ready when the sign-in ended well: the tenant answers, and offers no sign-in", () => {
+    drawn({
+      _tag: "Ready",
+      identity: IDENTITY,
+      source: "env",
+      reach: [
+        { role: "landing zone", id: "t-1", status: "reachable" },
+        ROW({ status: "reachable" }),
+      ],
+    })
+    expect(screen.getByText("Signed in.")).toBeDefined()
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Check again",
+      "Sign out",
+    ])
+  })
+
+  it("asks for the choice again when the provider has none after it, saying why, and offers every tenant", async () => {
+    const sent = drawn({
+      _tag: "ChoosingTarget",
+      level: { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+      options: TENANTS,
+      chosen: {},
+      identity: { ...IDENTITY, targets: {} },
+      note: "What you had chosen is gone from the sign-in: choose again.",
+    })
+    expect(
+      screen.getByText("What you had chosen is gone from the sign-in: choose again."),
+    ).toBeDefined()
+    expect(screen.getByRole("group", { name: "Choose the Tenant" })).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Fake Contoso (t-1)",
+      "Fake Fabrikam (t-2)",
+      "Cancel",
+    ])
+    await click("Fake Contoso (t-1)")
+    expect(sent).toEqual([
+      { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "tenant", id: "t-1" } },
+    ])
+  })
+
+  it("is still Ready when the sign-in failed, the row saying why and offering the sign-in again", async () => {
+    const sent = drawn({
+      _tag: "Ready",
+      identity: IDENTITY,
+      source: "env",
+      reach: [ROW({ message: "Signing in to it did not finish: The page was closed." })],
+    })
+    expect(screen.getByText("Signed in.")).toBeDefined()
+    expect(screen.getByText(/Signing in to it did not finish: The page was closed\./)).toBeDefined()
+    await click("Sign in to Fake Fabrikam")
+    expect(sent).toEqual([
+      { _tag: "ActOnCredential", action: { _tag: "SignInTo", role: "billing" } },
+    ])
   })
 })
 
@@ -2369,4 +2762,260 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       { method: "pat", fields: { token: "glpat-one" }, targets: undefined, typed: undefined },
     ])
   })
+})
+
+describe("the tenant rows of a service principal", () => {
+  const SERVICE_PRINCIPAL = { ...IDENTITY, kind: "servicePrincipal" }
+  const ROWS = [
+    { role: "landing zone", id: "t-1", name: "Fake Contoso", status: "reachable" },
+    {
+      role: "billing",
+      id: "t-2",
+      name: "Fake Fabrikam",
+      status: "needsMfa",
+      message: "It wants MFA.",
+    },
+    { role: "other", id: "t-3", name: "Fake Other", status: "unknown", message: "No answer." },
+    { role: "denied", id: "t-4", status: "noAccess", message: "No access." },
+  ]
+  const HINT =
+    "A service principal can't sign in to another tenant here. Give it access to the tenants it needs, then Check again."
+
+  it("offers no sign-in to a tenant, which has no user to sign in, and says why", () => {
+    drawn({ _tag: "Ready", identity: SERVICE_PRINCIPAL, source: "env", reach: ROWS })
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.getByText(HINT)).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Check again",
+      "Sign out",
+    ])
+  })
+
+  it("says nothing of it when every tenant answers, and a user's login still offers the sign-in", () => {
+    drawn({
+      _tag: "Ready",
+      identity: SERVICE_PRINCIPAL,
+      source: "env",
+      reach: [ROWS[0]],
+    })
+    expect(screen.queryByText(HINT)).toBeNull()
+    cleanup()
+    drawn({ _tag: "Ready", identity: IDENTITY, source: "env", reach: ROWS })
+    expect(screen.queryByText(HINT)).toBeNull()
+    expect(screen.getByRole("button", { name: "Sign in to Fake Fabrikam" })).toBeDefined()
+  })
+})
+
+describe("names and words a provider gives, drawn in the card", () => {
+  const HOSTILE = "\u202e\u200b\u0007"
+  /** Fake Fabrikam, with each of the three characters a reader can't see in its name. */
+  const TENANT = { id: "00000000-0000-0000-0000-0000000fab01", name: `Fake${HOSTILE}Fabrikam` }
+  const IDENTITY_OF = {
+    ...IDENTITY,
+    principal: `user${HOSTILE}@fabrikam.example`,
+    targets: {
+      tenant: TENANT,
+      subscription: { id: "00000000-0000-0000-0000-00000000b001", name: `Prod${HOSTILE}uction` },
+    },
+    warnings: [{ message: `Verify${HOSTILE} the roles.` }],
+  }
+  /** The marks a hostile text is drawn with: one per character, each naming its code point. */
+  const MARKS = ["U+202E", "U+200B", "U+0007"]
+
+  /** Whether the page holds none of the three characters, and `count` marks of each. */
+  const marked = (count: number) => {
+    const text = document.body.textContent ?? ""
+    for (const character of HOSTILE) expect(text).not.toContain(character)
+    const marks = Array.from(document.querySelectorAll("mark"), (mark) => mark.textContent)
+    for (const name of MARKS) expect(marks.filter((mark) => mark === name)).toHaveLength(count)
+  }
+
+  it("marks the characters in the principal, the targets and the warnings of a login it found", () => {
+    drawn({ _tag: "Found", identity: IDENTITY_OF, source: "env" })
+    // The principal, a tenant, a subscription and a warning: four texts.
+    marked(4)
+  })
+
+  it("marks them in a signed-in card's identity, and in the tenant a row names, and the sign-in to it", () => {
+    drawn({
+      _tag: "Ready",
+      identity: IDENTITY_OF,
+      source: "env",
+      reach: [{ role: "billing", ...TENANT, status: "needsMfa", message: "It wants MFA." }],
+    })
+    // The card's four, the row's name and the button's.
+    marked(6)
+    expect(screen.getByRole("button", { name: /^Sign in to Fake/ })).toBeDefined()
+  })
+
+  it("marks them in the targets it lists to choose from, and in the one that needs a sign-in", () => {
+    drawn({
+      _tag: "ChoosingTarget",
+      level: { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+      options: [TENANT],
+      chosen: {},
+      identity: IDENTITY_OF,
+      needsSignIn: { ...TENANT, message: "It wants you." },
+    })
+    // The card's four, the option's, the sentence's and the button's.
+    marked(7)
+  })
+
+  /** The value of each attribute and the text of each text node on the page, which a reader or a screen reader takes in. */
+  const readable = () => {
+    const found: Array<string> = []
+    for (const element of document.body.querySelectorAll("*")) {
+      for (const name of element.getAttributeNames()) found.push(element.getAttribute(name) ?? "")
+      // Node type 3 is a text node.
+      for (const node of element.childNodes)
+        if (node.nodeType === 3) found.push(node.textContent ?? "")
+    }
+    return found
+  }
+
+  it("draws a provider whose principal, tenant, subscription and warning hold invisible characters marked in every state that shows them, with none raw in any text or attribute", () => {
+    const SUBSCRIPTION = IDENTITY_OF.targets.subscription
+    const SUBSCRIPTIONS = { name: "subscription", label: "Subscription", chosen: "afterSignIn" }
+    const TENANTS = { ...SUBSCRIPTIONS, name: "tenant", label: "Tenant", reach: true }
+    // Each state that draws the identity, with how many texts of the hostile four, the card's,
+    // and of the targets it lists and the sign-in it offers, it draws of each character.
+    const states: ReadonlyArray<readonly [string, Record<string, unknown>, number]> = [
+      ["Found", { _tag: "Found", identity: IDENTITY_OF, source: "env" }, 4],
+      ["Confirming", { _tag: "Confirming", identity: IDENTITY_OF, source: "env" }, 4],
+      ["Ready", { _tag: "Ready", identity: IDENTITY_OF, source: "env" }, 4],
+      ["Expired", { _tag: "Expired", identity: IDENTITY_OF, source: "env" }, 4],
+      [
+        "RequirementNotMet",
+        {
+          _tag: "RequirementNotMet",
+          identity: IDENTITY_OF,
+          unmet: [{ kind: "scopes", scopes: ["repo"] }],
+        },
+        4,
+      ],
+      [
+        "ChoosingTarget, at the subscription",
+        {
+          _tag: "ChoosingTarget",
+          level: SUBSCRIPTIONS,
+          options: [SUBSCRIPTION],
+          chosen: { tenant: TENANT },
+          identity: IDENTITY_OF,
+        },
+        5,
+      ],
+      [
+        "ChoosingTarget, at a tenant that wants a sign-in",
+        {
+          _tag: "ChoosingTarget",
+          level: TENANTS,
+          options: [TENANT],
+          chosen: {},
+          identity: IDENTITY_OF,
+          needsSignIn: { ...TENANT, message: "It wants you." },
+        },
+        7,
+      ],
+    ]
+    /** Each of the three characters, with the code point its mark names. */
+    const RAW = Array.from(HOSTILE, (character, at) => [character, MARKS[at]] as const)
+    const problems: Array<string> = []
+    for (const [which, json, count] of states) {
+      drawn(json)
+      for (const text of readable())
+        for (const [character, name] of RAW)
+          if (text.includes(character)) {
+            // Said by code point: the failure's own text holds no raw character.
+            const shown = RAW.reduce((cut, [raw]) => cut.replaceAll(raw, "?"), text.slice(0, 40))
+            problems.push(`${which}: ${name} raw in "${shown}"`)
+          }
+      const marks = Array.from(document.querySelectorAll("mark"), (mark) => mark.textContent)
+      for (const name of MARKS)
+        if (marks.filter((mark) => mark === name).length !== count)
+          problems.push(`${which}: not ${count} of ${name}`)
+      cleanup()
+    }
+    expect(problems).toEqual([])
+  })
+
+  it("marks the characters in the labels of a field's choices, which a select draws as text, and signs in with the value as the provider gave it", async () => {
+    const user = userEvent.setup()
+    const profile = `dev${HOSTILE}`
+    const sent = drawn({
+      _tag: "SignedOut",
+      methods: [
+        {
+          name: "profile",
+          label: "Local Profile",
+          fields: [
+            {
+              name: "profile",
+              label: "Profile",
+              required: true,
+              secret: false,
+              choices: [
+                { value: profile, label: `Dev${HOSTILE} profile` },
+                { value: "prod", label: "prod" },
+              ],
+            },
+          ],
+          defaults: {},
+        },
+      ],
+    })
+    const select = screen.getByLabelText(/^Profile/) as HTMLSelectElement
+    expect(Array.from(select.options, (option) => option.textContent)).toEqual([
+      "Dev[U+202E][U+200B][U+0007] profile",
+      "prod",
+    ])
+    // What a sign-in sends is the value, which names the profile as the machine does.
+    await user.selectOptions(select, "prod")
+    await user.selectOptions(select, profile)
+    await click("Authenticate")
+    const signIn = sent.find(
+      (request) => request._tag === "ActOnCredential" && request.action._tag === "SignIn",
+    )
+    if (signIn?._tag !== "ActOnCredential" || signIn.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    expect(Redacted.value(signIn.action.fields["profile"] ?? Redacted.make("none"))).toBe(profile)
+  })
+
+  it("marks the characters in the page and the code a sign-in shows, whether or not the page is one a link opens", () => {
+    drawn({
+      _tag: "SigningIn",
+      method: "sso",
+      url: `javascript:${HOSTILE}\n\t`,
+      code: `AB${HOSTILE}\n\tCD`,
+      waiting: true,
+    })
+    // The page's address, drawn as text, and the code: two texts.
+    marked(2)
+    // Each is drawn as one line: its line break and tab are marked too.
+    const marks = Array.from(document.querySelectorAll("mark"), (mark) => mark.textContent)
+    expect(marks.filter((mark) => mark === "U+000A")).toHaveLength(2)
+    expect(marks.filter((mark) => mark === "U+0009")).toHaveLength(2)
+  })
+
+  it.each([
+    ["a role's tenant", { _tag: "Role", role: "billing" }],
+    ["the tenant a choice waits on", { _tag: "Choice", level: "tenant", target: TENANT }],
+  ])(
+    "marks them in the name of %s, in the sentence that says the sign-in to it is under way",
+    (_which, purpose) => {
+      drawn({
+        _tag: "SigningInTo",
+        identity: IDENTITY,
+        source: "env",
+        purpose,
+        code: "FAKE-CODE",
+        waiting: true,
+        reach: [{ role: "billing", ...TENANT, status: "needsMfa" }],
+      })
+      const sentence = screen.getByText(/^Signing in to /)
+      expect(Array.from(sentence.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual(
+        MARKS,
+      )
+      marked(1)
+    },
+  )
 })

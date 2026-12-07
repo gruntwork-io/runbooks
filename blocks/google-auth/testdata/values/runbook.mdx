@@ -25,10 +25,26 @@ variables:
   defaultRegion="{{ .inputs.Region }}"
 />
 
-`deploy` gets `google`'s key and project through `envFrom`.
+`deploy` gets `google`'s account, project and region through `envFrom`, the region under each of the plugin's three names, and the gcloud configuration the source names beside the key. The key the test's environment holds as `GOOGLE_CREDENTIALS` is not in its run: the plugin reads that variable and never sets it.
 
 <Command
   id="deploy"
   envFrom={["google"]}
-  command={`test "$GOOGLE_CREDENTIALS" = fake-google-key-0001 && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod || exit 7`}
+  command={`test "$CLOUDSDK_CORE_ACCOUNT" = fake-deployer@fake-project-prod.iam.gserviceaccount.com && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod && test "$GOOGLE_CLOUD_REGION" = europe-west1 && test "$CLOUDSDK_COMPUTE_REGION" = europe-west1 && test "$GOOGLE_REGION" = europe-west1 && test "$CLOUDSDK_ACTIVE_CONFIG_NAME" = dev && test -z "$GOOGLE_CREDENTIALS" || exit 7`}
+/>
+
+`bearer` finds a bearer token in the variables under the `TOKEN_` prefix and pins the form's project, which a token can reach. Its run gets the token under both names the plugin gives a bearer token, and no credentials file.
+
+<GoogleAuth
+  id="bearer"
+  inputsId="where"
+  title="Sign in to {{ .inputs.Project }} with a token"
+  detectCredentials={[{ env: { prefix: "TOKEN_" } }]}
+  project="{{ .inputs.Project }}"
+/>
+
+<Command
+  id="deploy_token"
+  envFrom={["bearer"]}
+  command={`test "$GOOGLE_OAUTH_ACCESS_TOKEN" = fake-google-access-0001 && test "$CLOUDSDK_AUTH_ACCESS_TOKEN" = fake-google-access-0001 && test -z "$GOOGLE_APPLICATION_CREDENTIALS" && test -z "$CLOUDSDK_ACTIVE_CONFIG_NAME" || exit 7`}
 />

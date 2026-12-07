@@ -2544,10 +2544,11 @@ const neverWaits = (
 
 /**
  * What an agent's `action` acts on in `state`, for its approval's card
- * (`ApprovalTarget`): the role and the tenant its row has for a SignInTo,
- * the level and id for a ChooseTarget, with the name the picker lists it
- * by, and the level for a ChangeTarget. Each text is the agent's or the
- * provider's, cut to a line.
+ * (`ApprovalTarget`): the role and the tenant its row has for a SignInTo
+ * (for one that names the target a choice waits on: its level and id, with
+ * the name the choice lists it by), the level and id for a ChooseTarget, with
+ * the name the picker lists it by, and the level for a ChangeTarget. Each
+ * text is the agent's or the provider's, cut to a line.
  */
 function targetOf(
   action: CredentialAction,
@@ -2555,6 +2556,21 @@ function targetOf(
 ): { readonly target: ApprovalTarget } | Record<string, never> {
   switch (action._tag) {
     case "SignInTo": {
+      if (!("role" in action)) {
+        const named =
+          state?._tag === "ChoosingTarget" &&
+          state.level.name === action.level &&
+          state.needsSignIn?.id === action.id
+            ? state.needsSignIn.name
+            : undefined
+        return {
+          target: {
+            level: targetText(action.level),
+            id: targetText(action.id),
+            ...(named === undefined ? {} : { name: targetText(named) }),
+          },
+        }
+      }
       const row =
         state?._tag === "Ready"
           ? (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(action.role))
@@ -2922,6 +2938,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ) => Effect.Effect<TimedRender>
   /** The prefix each credential block asks the environment under first (`EngineOptions.envPrefixes`). */
   readonly envPrefixes: ReadonlyMap<BlockId, string>
+  /** Whether a service principal's tenants hold a step (`EngineOptions.servicePrincipalTenants`). */
+  readonly servicePrincipalTenants: "check" | "ignore"
   /**
    * What the settings say of agents now: whether they may drive the app
    * (`agentAccess`), and whether the person approves what they start
@@ -3907,6 +3925,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return signIn === undefined || wanted.length === 0 ? undefined : { signIn, wanted }
   }
 
+  /** Whether a sign-in's tenants hold no step: it is a service principal and the engine is told to leave them (`EngineOptions.servicePrincipalTenants`). */
+  const ignoresTenantsOf = (state: { readonly identity: { readonly kind: string } }): boolean =>
+    options.servicePrincipalTenants === "ignore" && state.identity.kind === "servicePrincipal"
+
   /**
    * What holds a task for the roles it needs of its sign-in, once that is
    * Ready: for a role whose id reads what is not there yet, the block that
@@ -3920,6 +3942,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const { signIn, wanted } = needed
     const state = credentials.stateOf(signIn.index)
     if (state?._tag !== "Ready") return []
+    if (ignoresTenantsOf(state)) return []
     const reads = rolesOfCredential(signIn)
     return wanted.flatMap((name): ReadonlyArray<Blocker> => {
       const read = reads.find(({ role }) => roleKey(role.role) === roleKey(name))
@@ -3978,6 +4001,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         statusOf(slot)?._tag === "Running"
       )
         return Effect.void
+      const state = credentials.stateOf(needed.signIn.index)
+      if (state?._tag === "Ready" && ignoresTenantsOf(state)) return Effect.void
       return credentials.recheck(needed.signIn.index, needed.wanted)
     })
 

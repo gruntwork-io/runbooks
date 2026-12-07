@@ -154,7 +154,10 @@ test.describe("GoogleAuth in the window", () => {
   test("sign-in: Google Sign-In asks for the project after it, and gcloud Config signs in with the configuration's", async ({
     launch,
   }) => {
-    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    const { page } = await launch({
+      args: [testdata("sign-in")],
+      env: { ...DEV_MODE, GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
+    })
     await trust(page)
     const browser = blockOf(page, "browser")
 
@@ -181,7 +184,7 @@ test.describe("GoogleAuth in the window", () => {
     // gcloudConfiguration fills in the tab; the configuration comes with its project.
     const gcloud = blockOf(page, "gcloud")
     await expect(gcloud.getByRole("tab", { selected: true })).toHaveText("gcloud Config")
-    await expect(gcloud.getByLabel(/^gcloud configuration/)).toHaveValue("fake-dev")
+    await expect(gcloud.getByLabel(/^gcloud configuration/)).toHaveValue("dev")
     await gcloud.getByRole("button", { name: "Continue" }).click()
     await expect(gcloud.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "gcloud")).toHaveText([
@@ -195,6 +198,65 @@ test.describe("GoogleAuth in the window", () => {
     await expect(blockOf(page, "key").getByRole("tab", { selected: true })).toHaveText(
       "Service Account Key",
     )
+  })
+
+  test("configuration: the closed field shows what the sign-in uses, each row signs in, and one the machine lacks fails naming it and the ones it has", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("configuration")], env: DEV_MODE })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const field = (id: string) => blockOf(page, id).getByLabel(/^gcloud configuration/)
+    const signIn = (id: string) => blockOf(page, id).getByRole("button", { name: "Continue" })
+
+    // The active configuration first, then none, then the rest: the first is shown, and signs in.
+    await expect(field("active").locator("option")).toHaveText([
+      "default (active)",
+      "No configuration",
+      "dev",
+      'production (another account: "ops@example.com")',
+    ])
+    await expect(field("active").locator("option:checked")).toHaveText("default (active)")
+    await signIn("active").click()
+    await expect(blockOf(page, "active").getByText("Signed in.")).toBeVisible()
+
+    await field("none").selectOption({ label: "No configuration" })
+    await signIn("none").click()
+    await expect(blockOf(page, "none").getByText("Signed in.")).toBeVisible()
+
+    // The block's configuration is shown, though the machine lacks it, and the sign-in uses it.
+    await expect(field("missing").locator("option:checked")).toHaveText("prod")
+    await signIn("missing").click()
+    await expect(blockOf(page, "missing").getByRole("alert")).toContainText(
+      "gcloud has no configuration prod; its configurations are default, dev, production",
+    )
+  })
+
+  test("configuration: with no active configuration the machine has, the field shows No configuration first, and signing in with it asks for the project", async ({
+    launch,
+  }) => {
+    const { page } = await launch({
+      args: [testdata("configuration")],
+      env: { ...DEV_MODE, CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" },
+    })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const active = blockOf(page, "active")
+    const field = active.getByLabel(/^gcloud configuration/)
+
+    await expect(field.locator("option")).toHaveText([
+      "No configuration",
+      "default",
+      "dev",
+      'production (another account: "ops@example.com")',
+    ])
+    await expect(field.locator("option:checked")).toHaveText("No configuration")
+    // It can't be chosen again once shown, so signing in says it, as shown, not as a blank field does.
+    await active.getByRole("button", { name: "Continue" }).click()
+    // Without a configuration the sign-in has the application default credentials alone, which name no project.
+    await expect(active.getByText(/active configuration "gone" doesn't exist/)).toBeVisible()
+    await active.getByText("Fake Development (fake-project-dev)").click()
+    await expect(active.getByText("Signed in.")).toBeVisible()
   })
 
   test("detect: a login found in the environment waits to be confirmed, unless the block pins the project it comes with; one without a required scope is gone past; a block source is waited for", async ({
@@ -240,7 +302,11 @@ test.describe("GoogleAuth in the window", () => {
   }) => {
     const { page } = await launch({
       args: [testdata("values")],
-      env: { ...DEV_MODE, GOOGLE_CREDENTIALS: KEY },
+      env: {
+        ...DEV_MODE,
+        GOOGLE_CREDENTIALS: KEY,
+        GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json",
+      },
     })
     await expectCleanRunbook(page)
     await trust(page)

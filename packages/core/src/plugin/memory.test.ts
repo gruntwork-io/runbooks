@@ -193,4 +193,25 @@ describe("a plugin in memory", () => {
       after: { word: "after" },
     })
   })
+
+  it("gives the client an error's data without its kind, as the process transport does", async () => {
+    const exit = await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const session = yield* open({
+            "credential/stub": plugin(() =>
+              Effect.fail({
+                kind: "timedOut",
+                message: "Too slow.",
+                data: { kind: "timedOut", after: 30 },
+              }),
+            ),
+          })
+          const error = yield* Effect.flip(session.call(echo, { word: "slow" }))
+          return error._tag === "PluginRemoteError" ? error.data : error
+        }),
+      ),
+    )
+    expect(Exit.isSuccess(exit) && exit.value).toEqual({ after: 30 })
+  })
 })

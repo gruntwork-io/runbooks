@@ -59,6 +59,10 @@ const cardOf = (page: Page, id: string) =>
 /** A target as the view names it. */
 const named = (name: string, id: string) => `${name} (${id})`
 
+/** A tenant in a list and on the card: its display name and domain, as the plugin names it. */
+const CONTOSO_NAME = "Fake Contoso · fakecontoso.onmicrosoft.com"
+const FABRIKAM_NAME = "Fake Fabrikam · fakefabrikam.onmicrosoft.com"
+
 test.describe("AzureAuth in the window", () => {
   test("sign-in: a wrong client secret is refused, the right one signs the block in, in a subscription the person chooses, and reaches the run; a federated token signs in, refused where it lacks a required role; none is in a message the window gets, main's output or the user data folder", async ({
     launch,
@@ -119,7 +123,7 @@ test.describe("AzureAuth in the window", () => {
       "signed in as",
       CLIENT_ID,
       "tenant",
-      named("Fake Contoso", CONTOSO),
+      named(CONTOSO_NAME, CONTOSO),
       "subscription",
       named("Fake Management", MANAGEMENT),
     ])
@@ -155,7 +159,7 @@ test.describe("AzureAuth in the window", () => {
       "signed in as",
       CI_CLIENT_ID,
       "tenant",
-      named("Fake Contoso", CONTOSO),
+      named(CONTOSO_NAME, CONTOSO),
       "subscription",
       "none",
     ])
@@ -198,10 +202,10 @@ test.describe("AzureAuth in the window", () => {
 
     const tenants = cli.getByRole("group", { name: "Choose the Tenant" })
     await expect(tenants.getByRole("button")).toHaveText([
-      named("Fake Contoso", CONTOSO),
-      named("Fake Fabrikam", FABRIKAM),
+      named(CONTOSO_NAME, CONTOSO),
+      named(FABRIKAM_NAME, FABRIKAM),
     ])
-    await tenants.getByRole("button", { name: named("Fake Contoso", CONTOSO) }).click()
+    await tenants.getByRole("button", { name: named(CONTOSO_NAME, CONTOSO) }).click()
     // Only the subscriptions in the tenant it chose.
     const subscriptions = cli.getByRole("group", { name: "Choose the Subscription" })
     await expect(subscriptions.getByRole("button")).toHaveText([
@@ -215,7 +219,7 @@ test.describe("AzureAuth in the window", () => {
       "signed in as",
       "fake-user@contoso.example",
       "tenant",
-      named("Fake Contoso", CONTOSO),
+      named(CONTOSO_NAME, CONTOSO),
       "subscription",
       named("Fake Workload", WORKLOAD),
     ])
@@ -234,7 +238,7 @@ test.describe("AzureAuth in the window", () => {
       "signed in as",
       "fake-guest@contoso.example",
       "tenant",
-      named("Fake Fabrikam", FABRIKAM),
+      named(FABRIKAM_NAME, FABRIKAM),
       "subscription",
       named("Fake Fabrikam Production", FABRIKAM_PROD),
     ])
@@ -256,7 +260,7 @@ test.describe("AzureAuth in the window", () => {
     await cli.getByRole("button", { name: "Sign in with browser" }).click()
     await cli
       .getByRole("group", { name: "Choose the Tenant" })
-      .getByRole("button", { name: named("Fake Contoso", CONTOSO) })
+      .getByRole("button", { name: named(CONTOSO_NAME, CONTOSO) })
       .click()
     await cli
       .getByRole("group", { name: "Choose the Subscription" })
@@ -271,7 +275,7 @@ test.describe("AzureAuth in the window", () => {
       "signed in as",
       "fake-user@contoso.example",
       "tenant",
-      named("Fake Contoso", CONTOSO),
+      named(CONTOSO_NAME, CONTOSO),
       "subscription",
       named("Fake Workload", WORKLOAD),
     ]
@@ -280,8 +284,8 @@ test.describe("AzureAuth in the window", () => {
     await cli.getByRole("button", { name: "Change tenant" }).click()
     const tenants = cli.getByRole("group", { name: "Choose the Tenant" })
     await expect(tenants.getByRole("button")).toHaveText([
-      `${named("Fake Contoso", CONTOSO)} current`,
-      named("Fake Fabrikam", FABRIKAM),
+      `${named(CONTOSO_NAME, CONTOSO)} current`,
+      named(FABRIKAM_NAME, FABRIKAM),
     ])
     await expect(tenants.getByRole("button", { name: /Fake Contoso/ })).toHaveAttribute(
       "aria-current",
@@ -294,7 +298,15 @@ test.describe("AzureAuth in the window", () => {
     await expect(cardOf(page, "cli")).toHaveText(signedIn)
 
     await cli.getByRole("button", { name: "Change tenant" }).click()
-    await tenants.getByRole("button", { name: named("Fake Fabrikam", FABRIKAM) }).click()
+    await tenants.getByRole("button", { name: named(FABRIKAM_NAME, FABRIKAM) }).click()
+    // The user's az login has no account in Fabrikam until they sign in to it: the list says so, with no empty list of subscriptions.
+    await expect(cli.getByText(`${FABRIKAM_NAME} needs you to sign in again.`)).toBeVisible()
+    await expect(
+      cli.getByText("Sign in to Fake Fabrikam to use it: this sign-in holds no account there."),
+    ).toBeVisible()
+    await expect(cli.getByRole("group", { name: "Choose the Subscription" })).toHaveCount(0)
+    await expect(cardOf(page, "cli")).toHaveText(signedIn)
+    await cli.getByRole("button", { name: "Sign in to Fake Fabrikam" }).click()
     // Only the subscriptions in the tenant it changed to, none marked: the one it had is in the tenant it left.
     const subscriptions = cli.getByRole("group", { name: "Choose the Subscription" })
     await expect(subscriptions.getByRole("button")).toHaveText([
@@ -307,7 +319,7 @@ test.describe("AzureAuth in the window", () => {
       "signed in as",
       "fake-user@contoso.example",
       "tenant",
-      named("Fake Fabrikam", FABRIKAM),
+      named(FABRIKAM_NAME, FABRIKAM),
       "subscription",
       named("Fake Fabrikam Production", FABRIKAM_PROD),
     ])
@@ -347,7 +359,7 @@ test.describe("AzureAuth in the window", () => {
       "signed in as",
       CLIENT_ID,
       "tenant",
-      named("Fake Contoso", CONTOSO),
+      named(CONTOSO_NAME, CONTOSO),
       "subscription",
       named("Fake Workload", WORKLOAD),
     ])
@@ -393,6 +405,34 @@ test.describe("AzureAuth in the window", () => {
     await expect(billing.getByRole("button", { name: "Run" })).toBeEnabled()
     await billing.getByRole("button", { name: "Run" }).click()
     await expect(billing).toHaveAttribute("data-status", "Done")
+  })
+
+  test("tenants: a service principal's rows say what it can't reach and offer no sign-in, and a step that needs that tenant waits, which runbooks test and runbooks mcp don't make it do", async ({
+    launch,
+  }) => {
+    const { page } = await launch({
+      args: [testdata("service-principal-tenants")],
+      env: { ...DEV_MODE, ARM_CLIENT_SECRET: SECRET },
+    })
+    await trust(page)
+    const azure = blockOf(page, "azure")
+    const rows = azure
+      .getByRole("list", { name: "Tenants this runbook uses" })
+      .getByRole("listitem")
+    const billing = blockOf(page, "billing_step")
+
+    await expect(azure.getByText("Signed in.")).toBeVisible()
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0)).toContainText("Ready")
+    await expect(rows.nth(1)).toContainText("No access")
+    // It has no user to sign in again: no button for it, and the block says why.
+    await expect(azure.getByRole("button", { name: /^Sign in to / })).toHaveCount(0)
+    await expect(
+      azure.getByText("A service principal can't sign in to another tenant here."),
+    ).toBeVisible()
+    // The step that needs the tenant waits for it, as it does for any sign-in that can't reach it.
+    await expect(billing.getByRole("button", { name: "Run" })).toBeDisabled()
+    await expect(billing.getByText("to reach the billing tenant")).toBeVisible()
   })
 
   test("detect: a login found in the az login waits to be confirmed, unless the block pins its tenant and subscription; one without a required role is gone past; a block source is waited for", async ({
@@ -468,7 +508,7 @@ test.describe("AzureAuth in the window", () => {
       "signed in as",
       "fake-user@contoso.example",
       "tenant",
-      named("Fake Fabrikam", FABRIKAM),
+      named(FABRIKAM_NAME, FABRIKAM),
       "subscription",
       named("Fake Fabrikam Production", FABRIKAM_PROD),
     ])

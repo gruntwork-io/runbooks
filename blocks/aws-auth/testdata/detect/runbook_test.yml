@@ -5,8 +5,10 @@ settings:
 tests:
   - name: found
     env:
+      AWS_ACCESS_KEY_ID: AKIAFAKE0001
       AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
-      PROD_AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
+      PROD_AWS_ACCESS_KEY_ID: ASIAFAKE0001
+      PROD_AWS_SECRET_ACCESS_KEY: fake-aws-role-0001
     steps:
       - block: aws
         expect: success

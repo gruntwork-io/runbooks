@@ -1802,7 +1802,19 @@ export interface TaskBlock<
 export interface CredentialRequest {
   /** Where to look for an existing login. Empty turns detection off. */
   readonly detect: ReadonlyArray<DetectSource>
-  /** Keyed by target level: account, role, project, tenant, subscription, host. */
+  /**
+   * Keyed by target level: account, role, project, tenant, subscription,
+   * host. A pin is the text the block's props gave, which the provider
+   * matches its own way: Azure takes a tenant by its domain or its id in
+   * either case, and a subscription by its id or name. The provider is the
+   * authority on whether its target meets a pin: it refuses a login, or a
+   * select, whose target at a pinned level does not (`pinMismatch`). The
+   * engine takes the target the provider answers at a pinned level, whatever
+   * its id, and refuses only an answer with no target there. Where the
+   * identity has none at a level chosen after sign-in, it selects the pin's
+   * own text, so a provider that matches a pin by more than its id answers
+   * that level's target at `detect` and `signIn`.
+   */
   readonly pins: { readonly [level: string]: string }
   /** Scopes or roles the identity must hold. */
   readonly requirements: ReadonlyArray<Requirement>
@@ -1821,7 +1833,10 @@ export interface CredentialRequest {
   readonly methods: Option.Option<Arr.NonEmptyReadonlyArray<string>>
   /** The method the view opens on, when the block offers it and it is available. */
   readonly defaultMethod: Option.Option<string>
-  /** Field defaults per sign-in method: sso: { startUrl, region }. */
+  /**
+   * Field defaults per sign-in method: sso: { startUrl, region }. A view
+   * shows none of a secret field's, and a sign-in sends it with the rest.
+   */
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
   /**
    * How the auth view draws each sign-in method, by method name: the
@@ -1830,6 +1845,17 @@ export interface CredentialRequest {
    * provider's labels alone.
    */
   readonly methodLooks?: { readonly [method: string]: MethodLook }
+  /**
+   * By level name, the sign-in field that takes the id of a target at that
+   * level, as AzureAuth's Tenant ID takes a tenant's. When a detection
+   * fails with the provider's `interactionRequired` for a target at the
+   * level, the block is signed out with that field filled in, in each method
+   * that has it, with the target's id: the person signs in to it there. A
+   * level the block pins keeps its field as the block wrote it, since the
+   * pin may name the target another way than by its id. Never sent to the
+   * provider. None when absent.
+   */
+  readonly levelFields?: { readonly [level: string]: string }
   /**
    * The view offers a Ready block's person a button to change its first
    * level after sign-in that the block does not pin (`Ready.change`). The
@@ -1987,8 +2013,18 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   unmetMore: Schema.optionalKey(LeftOut),
   /** For `toolMissing`: the tool and where to get it. */
   tool: Schema.optionalKey(Schema.Struct({ name: Schema.String, installUrl: Schema.String })),
-  /** For `interactionRequired`: the target, at `level`, that the person must sign in to before this sign-in can use it. */
-  interaction: Schema.optionalKey(Schema.Struct({ level: Schema.String, id: Schema.String })),
+  /**
+   * For `interactionRequired`: the target, at `level`, that the person must
+   * sign in to before this sign-in can use it, with its `name` when the
+   * provider gives one (marked and cut as `shownTargetName` has it).
+   */
+  interaction: Schema.optionalKey(
+    Schema.Struct({
+      level: Schema.String,
+      id: Schema.String,
+      name: Schema.optionalKey(Schema.String),
+    }),
+  ),
   /**
    * For a detection that checks a login at several targets in turn, as
    * GitAuth's does at each git host: the targets whose login was refused,
@@ -2022,23 +2058,35 @@ export const MAX_REACH_ROLE_NAME = 64
 /** The most characters a role's label or `when` has: a line of a row. */
 export const MAX_REACH_TEXT = 200
 
-/** The most characters a target's id has, as the block gives it to the provider: a tenant ID is 36, a domain name 253 at most. */
+/**
+ * The most characters, counted by code point, a target's id has, as the
+ * block gives it to the provider: a tenant ID is 36, a domain name 253 at
+ * most. The credential schema and the plugins count code points.
+ */
 export const MAX_REACH_ID = 256
 
 /**
  * What is wrong with a target's id before any provider sees it, whatever
- * the provider: more than `MAX_REACH_ID` characters, or a control
+ * the provider: more than `MAX_REACH_ID` code points, or a control
  * character, in which a flag, a path or a line break could hide. Undefined
  * when nothing is, as a phrase for after the role's name.
  */
 export const reachIdIssue = (id: string): string | undefined => {
-  if (id.length > MAX_REACH_ID)
-    return `is ${id.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_ID} an id may have`
+  let length = 0
+  let control: number | undefined
   for (const character of id) {
+    length++
     const code = character.codePointAt(0) ?? 0
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029)
-      return `has a control character, U+${code.toString(16).toUpperCase().padStart(4, "0")}, in it`
+    if (
+      control === undefined &&
+      (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029)
+    )
+      control = code
   }
+  if (length > MAX_REACH_ID)
+    return `is ${length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_ID} an id may have`
+  if (control !== undefined)
+    return `has a control character, U+${control.toString(16).toUpperCase().padStart(4, "0")}, in it`
   return undefined
 }
 

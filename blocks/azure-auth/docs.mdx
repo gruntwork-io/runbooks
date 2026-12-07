@@ -163,7 +163,7 @@ The block publishes identity, not credentials. Its outputs are the values the si
 |--------|-------|
 | `AZURE_TENANT_ID` | The tenant |
 | `ARM_TENANT_ID` | The tenant, for a service principal with a client secret |
-| `AZURE_TENANT_NAME` | The tenant's display name, when Azure gives one |
+| `AZURE_TENANT_NAME` | The tenant's display name, else its domain, when Azure gives either |
 | `AZURE_SUBSCRIPTION_ID`, `ARM_SUBSCRIPTION_ID` | The subscription, when there is one |
 | `AZURE_SUBSCRIPTION_NAME` | The subscription's name, when there is one |
 | `ARM_ENVIRONMENT` | The cloud, `public` or `usgovernment`, as above |
@@ -224,7 +224,7 @@ A federated token is requested for the audience `api://AzureADTokenExchange` in 
 
 With `tenantId`, the block uses only a sign-in in that tenant: a service principal from another tenant is refused, and so is a Tenant ID typed in a tab that names another. After **Azure CLI** or **Device Code** it selects the tenant without asking. With `subscriptionId`, it selects that subscription, and refuses a sign-in that can't use it. A sign-in it finds that fits what it pins needs no confirmation.
 
-Without them, the user chooses after signing in: a tenant, from every tenant the account can see, guest tenants included, then a subscription in it, or **None**, for tenant-level work such as bootstrapping a landing zone. A sign-in that comes with its tenant, as a service principal does, asks only for the subscription. Nothing is asked when there's nothing to choose: the account sees one tenant with at most one subscription, or the pinned tenant has at most one. With no subscription, the subscription variables aren't set.
+Without them, the user chooses after signing in: a tenant, from every tenant the account can see, guest tenants included, each named by its display name and its domain, such as "Contoso · contoso.com" (by the one Azure gives, or its ID, when it gives only one or neither), then a subscription in it, or **None**, for tenant-level work such as bootstrapping a landing zone. A sign-in that comes with its tenant, as a service principal does, asks only for the subscription. Nothing is asked when there's nothing to choose: the account sees one tenant with at most one subscription, or the pinned tenant has at most one. With no subscription, the subscription variables aren't set.
 
 Each AzureAuth block keeps its own sign-in in its own `AZURE_CONFIG_DIR`, so blocks for different tenants or subscriptions don't collide:
 
@@ -242,11 +242,23 @@ A signed-in block has **Change tenant** beside **Sign out**, or **Change subscri
 
 While the list is open, the blocks that name the block in `envFrom` wait, as they do when it is signed out. A change waits for a step that uses the sign-in: with one running, the block says so, and changes nothing. An AI agent changes it with [`act_on_block`'s `ChangeTarget`](/commands/mcp/), which waits for your approval.
 
+### A tenant that wants you to sign in again
+
+Choosing a tenant the sign-in can't use yet, such as one that requires multi-factor authentication or one the account holds nothing in yet, doesn't fail, and doesn't list the tenant's subscriptions as none: the plugin says "Sign in to *tenant* to use it: this sign-in holds no account there.", and nothing is listed until you sign in. The choice stays open, the card still shows the sign-in as it was, and the list says "*Tenant* needs you to sign in again", with the plugin's words and **Sign in to *tenant***. The button shows the page and code as any sign-in does, with **Cancel**. When it ends, the choice goes on as if you had just chosen that tenant: the subscriptions in it, which the account may not have listed before, or the change itself. If the sign-in fails, the list comes back saying why, and you can try again or choose another tenant. If the sign-in finishes and the plugin asks for the same tenant again, the list asks again; from the second time, it adds "The sign-in to it finished, and the plugin asks for it again." **Cancel** while signing in goes back to the sign-in as it was, or, for a block's first sign-in, signs it out: the sign-in lives in a process that ends when it is given up.
+
+A pinned tenant that wants it is asked the same way. An AI agent takes `SignInTo` with the list's `level` and `id`, which waits for your approval.
+
 ### Guest accounts
 
 A guest is a user signed in to a tenant that isn't their home tenant (Microsoft Entra B2B). The block reads the principal from a token for the chosen tenant, so it reports a guest as `AZURE_PRINCIPAL_TYPE=guest`, with the guest's object ID in that tenant.
 
 A guest tenant often requires its own multi-factor authentication, so `az login` can't always get a token for it without asking. If a tenant is missing from the list, or choosing it fails, sign in to it directly: set `tenantId`, or enter it in the **Tenant ID** field.
+
+If the login Runbooks finds, such as your own `az` login, is in a tenant that wants multi-factor authentication, the block doesn't use it. It says the tenant needs you to sign in, in the words the Azure CLI gave, and names it, so you sign in there, multi-factor authentication included. What each tab's **Tenant ID** holds then depends on `tenantId`:
+
+- With no `tenantId`, the block fills in the tenant's ID.
+- With `tenantId`, the field keeps it as you wrote it, by ID or by domain, and you sign in to the tenant it pins. Once you choose a subscription there, the block is ready, in the tenant's own ID however `tenantId` wrote it: a domain, or an ID in capitals. The block still names the tenant the login is in, which may be another. A Tenant ID that names the pinned tenant the other way, such as its ID where `tenantId` is its domain, is refused: the plugin takes the two as different pins.
+- When the login is in a tenant that doesn't want it, and `tenantId` names by domain another tenant that does, the block says that domain needs you to sign in, and names no tenant. Signing in with the tab then goes on as above.
 
 ## Tenants the runbook uses
 
@@ -302,9 +314,34 @@ Once the block is signed in, it lists the roles. Each row has the tenant's name 
 | Bad ID | The `id` is no tenant ID or domain name, or is longer than 256 characters or holds a control character. The row says which, and shows only the start of it |
 | Checking... | No answer for the ID it has now yet |
 
-**Check again**, once, under the rows, asks every tenant again, each row keeping its last answer until the new one comes. **Sign in to *tenant*** is on a row that needs MFA or a sign-in. It signs in to that tenant with the method the block signed in with, shows the page and code as any sign-in does, and has **Cancel**. When it ends, the tenant the block chose is still the one its runs use, and every row is checked again. Each row keeps its last answer until the new one comes. A service principal has no user to sign in again: its rows can't be fixed this way.
+A service principal has no user to sign in again, so its rows have no **Sign in to**. The block says "A service principal can't sign in to another tenant here. Give it access to the tenants it needs, then Check again."
+
+**Check again**, once, under the rows, asks every tenant again, each row keeping its last answer until the new one comes. **Sign in to *tenant*** is on a row that needs MFA or a sign-in, or that couldn't be checked. It signs in to that tenant with the method the block signed in with, shows the page and code as any sign-in does, and has **Cancel**. When it ends, the tenant the block chose is still the one its runs use, and every row is checked again. Each row keeps its last answer until the new one comes.
 
 The block isn't signed in while it signs in to a tenant, so the steps that need it wait. **Sign in to** is refused while a step that uses the sign-in is running, so nothing's tenant changes under it. Try again once the step ends.
+
+When the sign-in ends, the block is one of three ways:
+
+- **Signed in as before.** The tenant and subscription it had are still az's default, and the rows are checked again.
+- **Asking for the choice again.** The sign-in worked, but az has no default to put back, or couldn't. The block first looks for its sign-in and its choice again, as when you reopen a session. If it finds neither, it says "What you had chosen is gone from the sign-in: choose again." and lists the tenants. The steps that need it wait until you choose.
+- **Signed in as before, saying why.** The sign-in to the tenant failed, or you gave it up. The block keeps its choice, and the row says "Signing in to it did not finish", with the reason.
+
+#### What a check can and can't tell
+
+A check asks the sign-in for an access token in each tenant, and changes nothing. So **Ready** means a token was given just now, not that the account holds the roles a step needs there, and it can stop being true when a later `az login` makes Entra refuse the tenant. The step's own check, when you run it, asks again.
+
+The plugin sorts Entra's refusals by the error code in `az`'s text, and by a few phrases where it gives none:
+
+- **Needs MFA:** a tenant that wants MFA.
+- **Needs sign-in:** a tenant that wants consent or a new sign-in, as `AADSTS50132` and `AADSTS500133` say, or text that says "Please run 'az login'" or "not logged in". **Sign in to** fixes this and Needs MFA.
+- **No access:** an account that isn't in the tenant, or is disabled or locked there, or that conditional access blocks, as `AADSTS50059`, `AADSTS530003` and `AADSTS530032` say. So does a tenant ID or a domain `az` has never heard of, as `AADSTS90002` says, and text that says "does not exist in tenant" or "not found in the directory". Signing in doesn't fix it.
+
+For a service principal, every refusal is **No access**: it has no user to sign in again. Any refusal of a user's login with another code is **Couldn't check**, with the plugin's words, cut at 1,024 characters. So is:
+
+- text that is neither a tenant's ID nor a domain, such as `ids[2] is neither a tenant id nor a domain`, which names the place in the list and not its text;
+- a tenant with no answer in 30 seconds, as "no answer within 30s", for a service principal too.
+
+A role's `id` can be a tenant's domain, which the plugin checks as it checks an ID. The row shows the ID or domain as you wrote it, with the tenant's name only once `az` gave a token for a domain, and **Sign in to** passes it to `az login --tenant`. IDs are asked as you wrote them, without spaces at either end. A block lists at most 20 roles, which the plugin takes in one check; it takes up to 100.
 
 ### Waiting
 
@@ -318,7 +355,7 @@ A step that names the AzureAuth block in `envFrom` gets `AZURE_TENANT_<ROLE>` fo
 
 ### AI agents
 
-An agent reads the rows in `get_block`'s `credential`, under `reach`, and takes `SignInTo` with `act_on_block`, naming the role. It waits for your approval, as `SignIn` does. You finish the sign-in in your browser.
+An agent reads the rows in `get_block`'s `credential`, under `reach`, and takes `SignInTo` with `act_on_block`, naming the role. It waits for your approval, as `SignIn` does. You finish the sign-in in your browser. For a tenant a list asks you to sign in to, in `needsSignIn`, it takes `SignInTo` with that list's `level` and `id`.
 
 ## Required roles
 
@@ -431,9 +468,11 @@ tests:
         expect: success
 ```
 
+`runbooks test` and `runbooks mcp` don't make a step wait for a service principal's tenants, as earlier versions didn't: the rows are checked and shown, and a step that needs a tenant the service principal can't reach runs, and fails in its own log if it must. The app does hold such a step. A user's `az` login is checked in all of them, and a step that needs a tenant it can't reach is blocked.
+
 A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
 
-Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AzureAuth blocks in against a fake Azure provider instead, which never contacts Azure. Its service principal's client secret is `fake-azure-secret-0001`, in the tenant `00000000-0000-0000-0000-0000000c0501`, with the Owner and Reader roles: set it in a test's `env` as `ARM_CLIENT_SECRET`, or under the prefix the block reads, such as `CI_ARM_CLIENT_SECRET`, and the block finds it. It also knows a CI app's federated token, `fake-azure-federated-0001`, in the same tenant, with the Contributor and Reader roles. Set it as `ARM_CLIENT_SECRET` too: the fake reads no `ARM_OIDC_*` name. The fake always finds an `az login` with the Reader role only, in that tenant and its subscription `00000000-0000-0000-0000-00000000a001`. It gives a run the cloud a block's `cloud` names in `ARM_ENVIRONMENT`, and none for a block without `cloud`. For [tenants](#tenants-the-runbook-uses), it answers that Fake Contoso is reachable, and that a user's `az` login can't get a token for the tenant `00000000-0000-0000-0000-0000000fab01`, Fake Fabrikam, until the user signs in to it, which a test can't do: a step that needs Fabrikam is blocked, with the sign-in named and why. A service principal has no access to Fabrikam. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AzureAuth blocks in against a fake Azure provider instead, which never contacts Azure. Its service principal's client secret is `fake-azure-secret-0001`, in the tenant `00000000-0000-0000-0000-0000000c0501`, with the Owner and Reader roles: set it in a test's `env` as `ARM_CLIENT_SECRET`, or under the prefix the block reads, such as `CI_ARM_CLIENT_SECRET`, and the block finds it. It also knows a CI app's federated token, `fake-azure-federated-0001`, in the same tenant, with the Contributor and Reader roles. Set it as `ARM_CLIENT_SECRET` too: the fake reads no `ARM_OIDC_*` name. The fake always finds an `az login` with the Reader role only, in that tenant and its subscription `00000000-0000-0000-0000-00000000a001`. It gives a run the cloud a block's `cloud` names in `ARM_ENVIRONMENT`, and none for a block without `cloud`. For [tenants](#tenants-the-runbook-uses), it answers that Fake Contoso is reachable, and that a user's `az` login can't get a token for the tenant `00000000-0000-0000-0000-0000000fab01`, Fake Fabrikam, until the user signs in to it, which a test can't do: a step that needs Fabrikam is blocked, with the sign-in named and why, as it is for the real plugin. A user's login that chooses Fabrikam is asked to sign in to it first. A service principal has no access to Fabrikam. The fake answers at once: it has no 30-second limit for a check, nor `az` to ask, so it sorts none of the text `az` gives, and it cuts no message. It answers a tenant by its domain as the plugin does, with its name only when it was reachable. The fake differs from the plugin where a test could see it. It refuses an unknown method and a requirement the login does not meet (the plugin names the missing roles) in its own words, and answers `targets` at a level Azure lacks without asking for a sign-in first. A login an env source finds has the method `env`, where the plugin's is `service_principal`. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
 
 ## Security
 
@@ -466,8 +505,10 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - A tenant's ID isn't a block output: a step that needs one names its role in `azureTenants` and reads `AZURE_TENANT_<ROLE>`.
 - A step that names the roles it needs in `azureTenants` names the sign-in in `envFrom`. `azureAuthId` still works, with the warning it gives anywhere, but isn't written for it.
 - **Sign in to** *tenant* is on a row that couldn't be checked, as well as one that needs MFA or a sign-in, since the sign-in may be what fixes it.
-- A row shows the tenant's name and ID, not its domain name.
+- A row shows the tenant's name and ID: its display name, else its domain.
 - A step doesn't wait for a role that hasn't been checked yet, only for one whose check said the sign-in can't reach it.
 - A role's `id` that is no tenant ID or domain name, is empty with no `optional`, or is more than 256 characters, shows **Bad ID** and holds the steps that need it. A role's name has at most 64 characters, and its `label` and `when` 200.
 - Signing in to a tenant waits for the steps that use the sign-in to end, and the steps wait while it runs.
+- Choosing a tenant that wants the user to sign in again keeps the choice open and offers **Sign in to** *tenant*. See [A tenant that wants you to sign in again](#a-tenant-that-wants-you-to-sign-in-again).
+- A sign-in to a tenant that leaves the block with no choice made asks for the choice again. See [What the window shows](#what-the-window-shows).
 - A run no longer gets `ARM_USE_OIDC`, `ARM_OIDC_TOKEN`, `ARM_OIDC_TOKEN_FILE_PATH`, `AZURE_FEDERATED_TOKEN_FILE`, `ARM_OIDC_REQUEST_URL` or `ARM_OIDC_REQUEST_TOKEN` from the environment Runbooks started in.
