@@ -2,7 +2,7 @@
  * Where the auth specs look for a secret: a page's text, a message, a log,
  * a user data folder. A secret can leak encoded as well as typed, so each
  * is looked for in every form a store or a message is likely to give it
- * (`formsOf`), the baseline gate's check (index row 1236). Its tests are
+ * (`formsOf`), as the baseline gate checks. Its tests are
  * baseline/gate/secrets.test.ts, as unit tests skip e2e/.
  */
 import fs from "node:fs"

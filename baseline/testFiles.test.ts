@@ -1,6 +1,6 @@
 /**
- * Every fixture's `runbook_test.yml` against the `runbook_test.yml` schema
- * (work product 2.11), bound to its runbook through the registry with
+ * Every fixture's `runbook_test.yml` against the `runbook_test.yml` schema,
+ * bound to its runbook through the registry with
  * today's 22 tags (`standIns.ts`), the tags `props.json` lists.
  */
 import { afterAll, describe, expect, it } from "bun:test"
