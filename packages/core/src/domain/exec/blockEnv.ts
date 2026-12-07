@@ -20,12 +20,7 @@
  * renderer can bundle it.
  */
 import { cutText } from "../../cut-text.ts"
-import {
-  codePointName,
-  INVISIBLE_CHARACTER,
-  INVISIBLE_CLASS,
-  LONE_SURROGATE,
-} from "../../document/invisible.ts"
+import { codePointName, INVISIBLE_CHARACTER, ONE_LINE_CHARACTER } from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
 export type BlockEnv = Readonly<Record<string, string>>
@@ -173,29 +168,37 @@ export function unsafeShellWord(
   return `it holds ${codePointName(at)}, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`
 }
 
-/**
- * Each character `unsafeShellWord` refuses in a word: one of
- * `INVISIBLE_CLASS`, which is the tab, the line break, the carriage return
- * and U+FE0F too. And a lone surrogate (`LONE_SURROGATE`), which no UTF-8
- * holds.
- */
-const REFUSED_CHARACTER = new RegExp(`[${INVISIBLE_CLASS}]|${LONE_SURROGATE.source}`, "gu")
+/** Each character a word names (`namedWord`), found one at a time. */
+const NAMED_CHARACTER = new RegExp(ONE_LINE_CHARACTER.source, "gu")
 
 /**
- * `word` as a step that leaves it out names it: its first `max` characters
- * (`cutText`), then `…` if there is more, each character `unsafeShellWord`
- * refuses, and each lone surrogate, written as `<U+XXXX>`, so the reader
- * sees where it is. A
- * caller that draws it as markdown puts it in inline code; a
- * configuration error's message is drawn as text, so quotes do there.
+ * `word` as a step that leaves it out names it: each character
+ * `markedOneLine` marks (`ONE_LINE_CHARACTER`: an invisible one, a lone
+ * surrogate, which no UTF-8 holds, a tab or a line break) written as
+ * `<U+XXXX>`, so the reader sees where it is, and `U+FE0F` kept where an
+ * emoji takes it. In at most `max` characters of what it writes, a name
+ * taking eight: it keeps whole characters and whole names up to there, then
+ * `…`, which it also writes when the word was cut first (`cutText`, which
+ * reads `max` characters, as a name is never shorter than what it names). A
+ * caller that draws it as markdown puts it in inline code; a configuration
+ * error's message is drawn as text, so quotes do there.
  */
 export function namedWord(word: string, max: number): string {
   const kept = cutText(word, max)
-  const marked = kept.replace(
-    REFUSED_CHARACTER,
-    (found) => `<${codePointName(found.codePointAt(0) ?? 0)}>`,
-  )
-  return kept.length < word.length ? `${marked}…` : marked
+  let named = ""
+  let from = 0
+  for (const found of kept.matchAll(NAMED_CHARACTER)) {
+    const plain = kept.slice(from, found.index)
+    const name = `<${codePointName(found[0].codePointAt(0) ?? 0)}>`
+    if (named.length + plain.length + name.length > max)
+      return `${named}${cutText(plain, max - named.length)}…`
+    named += plain + name
+    from = found.index + found[0].length
+  }
+  const rest = kept.slice(from)
+  return named.length + rest.length > max || kept.length < word.length
+    ? `${named}${cutText(rest, max - named.length)}…`
+    : named + rest
 }
 
 /** `export NAME='value'` lines that set `env` in a shell, one per variable. */

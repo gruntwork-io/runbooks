@@ -2258,10 +2258,10 @@ describe("parseRunbook", () => {
       const name = `a${joiner}${"x".repeat(100_000)}`
       const warned = parsed(`<Run id="a" command="ls" ${name}="1" />`).warnings
       expect(warned.map(({ code }) => code)).toEqual(["unknownProp"])
-      expect(warned[0]?.location.prop).toBe(`a<U+200C>${"x".repeat(58)}…`)
+      expect(warned[0]?.location.prop).toBe(`a<U+200C>${"x".repeat(51)}…`)
       const refused = errors(`<Run id="a" command="ls" ${name}={1n} />`)
       expect(refused.map(({ code }) => code)).toEqual(["badProp"])
-      expect(refused[0]?.location.prop).toBe(`a<U+200C>${"x".repeat(58)}…`)
+      expect(refused[0]?.location.prop).toBe(`a<U+200C>${"x".repeat(51)}…`)
     })
 
     it("ignores a front matter title that isn't text, with a warning at its line", () => {

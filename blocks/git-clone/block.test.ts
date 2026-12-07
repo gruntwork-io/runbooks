@@ -1098,8 +1098,9 @@ describe("GitClone runs no git", () => {
  */
 const REASON_START = "EACCES: permission denied, rename 'evil\n\u202E"
 const REASON = `${REASON_START}${"r".repeat(5_000)}'`
-/** `REASON` as a message names it: its first 4,096 characters, each character a reader doesn't see as its code point, then an ellipsis. */
-const SHOWN_REASON = `EACCES: permission denied, rename 'evil<U+000A><U+202E>${"r".repeat(4_096 - REASON_START.length)}…`
+const NAMED_REASON_START = "EACCES: permission denied, rename 'evil<U+000A><U+202E>"
+/** `REASON` as a message names it: each character a reader doesn't see as its code point, in at most 4,096 characters, then an ellipsis. */
+const SHOWN_REASON = `${NAMED_REASON_START}${"r".repeat(4_096 - NAMED_REASON_START.length)}…`
 /** A message that holds no control or invisible character, and no more than the reason it quotes. */
 const expectNamed = (message: string) => {
   expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)

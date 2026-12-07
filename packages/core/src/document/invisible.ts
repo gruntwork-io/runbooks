@@ -75,11 +75,19 @@ const INVISIBLE_RUN = new RegExp(
   "gu",
 )
 
-/** A run of one invisible character, lone surrogate, tab or line break, the character captured. */
-const ONE_LINE_RUN = new RegExp(
-  `(${INVISIBLE_CHARACTER.source}|${LONE_SURROGATE.source}|[\\t\\n\\r])\\1*`,
-  "gu",
+/**
+ * A character `markedOneLine` marks, and a word names (`namedWord`): an
+ * invisible character, a lone surrogate, a tab or a line break. One
+ * character, without the `g` flag, so a scan makes its own global copy from
+ * `source`.
+ */
+export const ONE_LINE_CHARACTER = new RegExp(
+  `${INVISIBLE_CHARACTER.source}|${LONE_SURROGATE.source}|[\\t\\n\\r]`,
+  "u",
 )
+
+/** A run of one `ONE_LINE_CHARACTER`, the character captured. */
+const ONE_LINE_RUN = new RegExp(`(${ONE_LINE_CHARACTER.source})\\1*`, "gu")
 
 /** The mark for a run of one character: `[U+202E]`, or `[U+200B ×3]` for a run of three. */
 const markOf = (run: string, character: string): string => {

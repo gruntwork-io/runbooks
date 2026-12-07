@@ -949,8 +949,8 @@ describe("a message that quotes what a config wrote", () => {
   // Long, with a terminal's escape and a right-to-left override in its first 60 characters.
   const odd = (fill: string) => `a\u001b[2Jb\u202Ec${fill.repeat(250_000)}`
   const ODD = odd("x")
-  /** `ODD` as each message quotes it: cut at 60 characters, each such character named. */
-  const QUOTED = `a<U+001B>[2Jb<U+202E>c${"x".repeat(52)}…`
+  /** `ODD` as each message quotes it: each such character named, in at most 60 characters, then an ellipsis. */
+  const QUOTED = `a<U+001B>[2Jb<U+202E>c${"x".repeat(38)}…`
   const messages = (config: unknown) => {
     const { problems, warnings } = readBoilerplateForm(config)
     return [...problems, ...warnings].map(({ message }) => message)
