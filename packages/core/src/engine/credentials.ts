@@ -115,11 +115,11 @@
  * scope, so closing the session stops it, one at a time for each block. It
  * moves the block only if no action has come since it started; an action
  * stops the block's running call first. A call an action waits for, such as
- * a listing, a typed target's check or CheckAgain's read of a Ready block's
- * login, runs in the action's own fiber with the session's lock given up
- * (`CredentialHost.unlocked`), so no other command waits for it. The action
- * takes its answer only if the block is as it was and no run started with
- * its login meanwhile.
+ * a listing, a typed target's check, a sign-out or CheckAgain's read of a
+ * Ready block's login, runs in the action's own fiber with the session's
+ * lock given up (`CredentialHost.unlocked`), so no other command waits for
+ * it. The action takes its answer only if the block is as it was, and a
+ * change of target also only if no run started with its login meanwhile.
  */
 import type { Duration } from "effect"
 import {
@@ -1267,7 +1267,7 @@ export interface Credentials {
   /**
    * Takes an action from a client, a caller of `origin`. Holds the session
    * lock, but for a call it waits for that `CredentialHost.unlocked` lets
-   * go of: a sign-out waits for the provider with it held.
+   * go of: a listing, a typed target's check, a sign-out.
    */
   readonly act: (
     index: number,
@@ -2537,16 +2537,33 @@ export function makeCredentials(
       }),
     )
 
-  /** Drops what the provider holds for the block, then moves it to SignedOut. */
-  const signOut = (credential: Credential, opened: Opened, why: CredentialError | undefined) =>
+  /**
+   * Drops what the provider holds for the block, then moves it to
+   * SignedOut. The session's lock is given up while the provider answers,
+   * so one that never does holds no other command. A block that moved
+   * meanwhile (a second sign-out, a reload, the session closing) is as
+   * that left it, and the answer is the state it is in. `state` is the
+   * block's, as the action took it.
+   */
+  const signOut = (
+    credential: Credential,
+    opened: Opened,
+    state: CredentialState,
+    why: CredentialError | undefined,
+  ) =>
     Effect.gen(function* () {
       yield* stop(credential)
-      const failed = yield* bounded(opened.provider.signOut).pipe(
-        Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
+      const failed = yield* host.unlocked(
+        bounded(opened.provider.signOut).pipe(
+          Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
+        ),
       )
+      const moved = movedSince(credential, state)
+      if (moved !== undefined) return moved
       yield* host.update((emit) =>
         move(credential, signedOut(credential, opened, failed ?? why), emit),
       )
+      return accepted
     })
 
   /**
@@ -3374,14 +3391,13 @@ export function makeCredentials(
             if (state._tag === "SigningInTo") {
               const { returnTo } = credential
               yield* stop(credential)
-              if (returnTo === undefined) {
-                yield* signOut(
+              if (returnTo === undefined)
+                return yield* signOut(
                   credential,
                   provider,
+                  state,
                   new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
                 )
-                return accepted
-              }
               yield* start(credential, () => backTo(credential, provider, returnTo))
               return accepted
             }
@@ -3401,12 +3417,12 @@ export function makeCredentials(
               yield* start(credential, () => Effect.succeed(back))
               return accepted
             }
-            yield* signOut(
+            return yield* signOut(
               credential,
               provider,
+              state,
               new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
             )
-            return accepted
           }
           case "SignInTo": {
             // `refusalOf` took a role in a Ready block, and a level and id in a ChoosingTarget, alone.
@@ -3469,8 +3485,7 @@ export function makeCredentials(
             return accepted
           }
           case "SignOut":
-            yield* signOut(credential, provider, undefined)
-            return accepted
+            return yield* signOut(credential, provider, state, undefined)
         }
         return yield* bugInRunbooks(
           `${state._tag} took ${action._tag}, which TAKEN_IN does not list`,

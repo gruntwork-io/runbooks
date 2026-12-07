@@ -6722,6 +6722,60 @@ describe("signing out", () => {
     )
   })
 
+  it("leaves a second Sign out NotAllowed once the first one's answer has signed the block out", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    await withCloud(
+      pinned,
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          signOut: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(give)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const first = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(asked)
+          const second = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.succeed(give, undefined)
+          const answers = [yield* Fiber.join(first), yield* Fiber.join(second)]
+          expect(answers).toContainEqual({ _tag: "Accepted" })
+          expect(answers).toContainEqual({ _tag: "NotAllowed", state: "SignedOut" })
+          expect(yield* rb.until("cloud", "SignedOut")).not.toHaveProperty("lastError")
+        }),
+    )
+  })
+
+  it("answers other blocks' commands while the provider signs out a first choice Cancel gives up", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" account="111" />', UNRELATED),
+      {
+        cloud: cloud({
+          detect: () => found(roleNotChosen),
+          targets: () => Effect.succeed(ROLES),
+          signOut: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(give)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "ChoosingTarget")
+          const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
+          yield* Deferred.await(asked)
+          const open = yield* sessionStaysOpen(rb)
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* Fiber.join(cancelling)).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+            lastError: { kind: "cancelled" },
+          })
+          expect(open).toBe(true)
+        }),
+    )
+  })
+
   it("signs out even when the provider cannot, and says why", async () => {
     await withCloud(
       pinned,
