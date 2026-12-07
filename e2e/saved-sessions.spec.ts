@@ -23,6 +23,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { readFromMain } from "./main-process.ts"
 
 /** Inputs' test runbook: `config` is a form whose required Name starts empty. */
 const RUNBOOK = path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", "end-to-end")
@@ -94,6 +95,14 @@ test.describe("Saved sessions", () => {
     return { v0, beside }
   }
 
+  /** What `writeTodaysSessions` wrote, read back: it is all there. */
+  function expectTodaysSessionsKept(v0: string): void {
+    expect(fs.readFileSync(path.join(v0, "sessions", "db", "sessions.db"), "utf8")).toBe("sqlite")
+    expect(fs.readFileSync(path.join(v0, "sessions", "dirs", "s-1", "values.tfvars"), "utf8")).toBe(
+      "a = 1\n",
+    )
+  }
+
   // Not packaged, as every other launch of these specs, as a developer runs it
   // on a machine whose v0 belongs to the release they still use.
   test("leaves the folder today's app keeps its sessions in, v0, as it was when the app isn't packaged", async ({
@@ -107,10 +116,32 @@ test.describe("Saved sessions", () => {
     // Past the engine's start, which is when a packaged app removes it.
     await page.waitForTimeout(1_000)
 
-    expect(fs.readFileSync(path.join(v0, "sessions", "db", "sessions.db"), "utf8")).toBe("sqlite")
-    expect(fs.readFileSync(path.join(v0, "sessions", "dirs", "s-1", "values.tfvars"), "utf8")).toBe(
-      "a = 1\n",
-    )
+    expectTodaysSessionsKept(v0)
+  })
+
+  // Electron answers `app.isPackaged` true for an app started from a file when
+  // ELECTRON_FORCE_IS_PACKAGED is set, whatever the app is. A developer or an
+  // agent with it set, on a machine whose v0 belongs to the release they still
+  // use, runs an app that isn't packaged.
+  test("leaves v0 as it was when the app isn't packaged but its environment says it is", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const { v0 } = writeTodaysSessions(userDataDir)
+
+    const { app, page } = await launch({
+      args: [RUNBOOK],
+      env: { ELECTRON_FORCE_IS_PACKAGED: "true" },
+    })
+    await expectCleanRunbook(page)
+    // The premise: the environment alone makes Electron say it is packaged.
+    expect(
+      await readFromMain(app, ({ app: electronApp }) => electronApp.isPackaged, undefined),
+    ).toBe(true)
+    // Past the engine's start, which is when a packaged app removes it.
+    await page.waitForTimeout(1_000)
+
+    expectTodaysSessionsKept(v0)
   })
 
   test(
