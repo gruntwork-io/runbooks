@@ -3302,6 +3302,31 @@ describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals",
       })
     }
   })
+
+  it("is Ready once the person signs in to the domain's tenant, where the login found is in another tenant that wants nothing", async () => {
+    const seen = await trusted(
+      pinning("fakefabrikam.onmicrosoft.com"),
+      (s) =>
+        Effect.gen(function* () {
+          const asked = yield* once(s, "azure", "SignedOut")
+          expect(asked.credential).toMatchObject({
+            lastError: { interaction: { level: "tenant", id: "fakefabrikam.onmicrosoft.com" } },
+          })
+          const form =
+            asked.credential?._tag === "SignedOut"
+              ? asked.credential.methods.find((method) => method.name === "cli")?.defaults
+              : undefined
+          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: redacted(form ?? {}) })
+          yield* choose(s, "azure", "subscription", FABRIKAM_PROD)
+          return yield* readyOrRefused(s)
+        }),
+      { ARM_CLIENT_SECRET: "fake-azure-user-0001" },
+    )
+    expect(seen.credential).toMatchObject({
+      _tag: "Ready",
+      identity: { targets: { tenant: { id: FABRIKAM }, subscription: { id: FABRIKAM_PROD } } },
+    })
+  })
 })
 
 describe("AzureAuth, pinned to a subscription by its name", () => {
