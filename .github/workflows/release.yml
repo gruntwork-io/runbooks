@@ -8,7 +8,7 @@ name: Build and Release
 #   2. `validate` refuses anything but a proper release before it creates
 #      anything: the version is vX.Y.Z; the commit is the full SHA of a
 #      commit in this repository, so no later commit can slip in between
-#      the draft and its publishing; and
+#      the draft and its publishing; main holds the commit; and
 #      the app at that commit keeps its data in the released app's folder,
 #      `runbooks`, which the app imports each user's settings from: users
 #      who update would start with none of them (APP_USER_DATA in
@@ -69,6 +69,12 @@ jobs:
           COMMIT: ${{ inputs.commit }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/scripts/release/enforce-commit-sha.sh "$COMMIT"
+
+      - name: Enforce the commit is on main
+        env:
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-commit-on-main.sh "$COMMIT"
 
       # Read at the release's commit: the checkout is the ref the workflow was
       # started from.
