@@ -3023,6 +3023,24 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
     })
   })
 
+  it("names the domain, and no tenant, when the block pins by domain a tenant the login is not in", async () => {
+    // A user whose az login is in another tenant: the fake knows it by this token.
+    const view = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="fakefabrikam.onmicrosoft.com" />`,
+      (s) => once(s, "azure", "SignedOut"),
+      { ARM_CLIENT_SECRET: "fake-azure-user-0001" },
+    )
+    expect(view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "interactionRequired",
+        interaction: { level: "tenant", id: "fakefabrikam.onmicrosoft.com" },
+      },
+    })
+    const asked = view.credential?._tag === "SignedOut" ? view.credential.lastError : undefined
+    expect(asked?.interaction).not.toHaveProperty("name")
+  })
+
   it("answers for the tenant the login is in when the block pins another, before it refuses the pin", async () => {
     const view = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${CONTOSO}" />`,

@@ -1292,6 +1292,26 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     })
   })
 
+  it("answers a pin of a tenant by its domain, which wants the person and the login is not in, by the domain and no name, as the plugin does", async () => {
+    const error = await withFake(
+      (provider) =>
+        Effect.flip(
+          signIn(
+            provider,
+            "token",
+            { token: TOKEN },
+            { pins: { tenant: "billing.example" }, requirements: [] },
+          ),
+        ),
+      { script: TENANTS },
+    )
+    expect(error).toMatchObject({
+      kind: "interactionRequired",
+      interaction: { level: "tenant", id: "billing.example" },
+    })
+    expect(error.interaction).not.toHaveProperty("name")
+  })
+
   describe("for a login whose own tenant wants the person", () => {
     const OWN = "fake-billing-token"
     /** A login that comes with billing, which wants the person. */
