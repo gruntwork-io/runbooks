@@ -13,7 +13,7 @@ Run [`runbooks validate`](/commands/cli-reference/#runbooks-validate) on your ru
 runbooks validate ./...
 ```
 
-A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names something that still runs but may not do what you meant, such as a prop `envFrom` replaces, and what to write instead. The app shows both in the runbook, and in a [runbook test](/authoring/testing/) the step of a block with an error ends in `config_error`. A runbook lists its first 100 errors, in file order, and one more that counts the rest: fix those, then run `runbooks validate` again.
+A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names something that still runs but may not do what you meant, such as a prop `envFrom` replaces, and what to write instead. The app shows both in the runbook, and a [runbook test](/authoring/testing/) fails each test case that has no `config_error` step on it. A runbook lists its first 100 errors, in file order, and one more that counts the rest: fix those, then run `runbooks validate` again.
 
 `runbooks validate` reports most changes, but these change what a runbook does with no error and no warning:
 
@@ -35,7 +35,8 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [Scripts declare their outputs](#scripts-declare-their-outputs) | An error on the block that reads an undeclared output |
 | [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block or a `target="worktree"` template. Nothing for `$REPO_FILES` |
 | [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | An error on the block |
-| [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | Nothing: the app reports it when it opens the runbook, and `runbooks test` when a step runs the block |
+| [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | Nothing: the app reports it when it opens the runbook, and `runbooks test` fails each test case with no `config_error` step |
+| [A runbook test fails on a configuration error](#a-runbook-test-fails-on-a-configuration-error) | The error itself |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
 | [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | Nothing |
@@ -152,7 +153,29 @@ Earlier versions waited forever for a block that read `{{ .inputs.region.name }}
 `env` on <Command id="deploy"> reads {{ .inputs.region.name }}, but region is a string field of <Inputs id="config">, and only a map field has keys. Read {{ .inputs.region }}, or make region a map field.
 ```
 
-`runbooks validate` doesn't report it, as it reads no form's fields. The app reports it when it opens the runbook, and a [runbook test](/authoring/testing/) reports it in the step that runs the block, so a test with no step for the block passes. When several places read the same key, the error names the first. To update, read the field itself, `{{ .inputs.region }}`, or make it a `map`.
+`runbooks validate` doesn't report it, as it reads no form's fields. The app reports it when it opens the runbook, and a [runbook test](/authoring/testing/) fails each test case that has no `config_error` step. When several places read the same key, the error names the first. To update, read the field itself, `{{ .inputs.region }}`, or make it a `map`.
+
+## A runbook test fails on a configuration error
+
+Earlier versions listed a runbook's configuration errors in a [runbook test](/authoring/testing/) and failed no test case for them. Only a step that ran a block with an error failed, so an error in a block no step ran, or a duplicate ID, went unseen. Now a runbook with a configuration error in any block fails each test case that has no `config_error` step. The test case fails before any block runs, and names each error as the app lists it:
+
+```text
+The runbook has 1 configuration error, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.
+[Command] Line 5: <Command> on line 3 already has the id "setup". Each block needs its own id.
+```
+
+To update, fix the errors `runbooks validate` lists. If a runbook has errors on purpose, give each of its test cases a step with `expect: config_error` for a block that has one. That test case expects the errors, and its steps judge it:
+
+```yaml
+tests:
+  - name: shows the missing script
+    steps:
+      - block: broken
+        expect: config_error
+        error_contains: script file not found
+```
+
+See [Configuration errors](/authoring/testing/#configuration-errors).
 
 ## `envFrom` replaces the `*AuthId` props
 

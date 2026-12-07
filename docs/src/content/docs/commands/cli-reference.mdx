@@ -40,7 +40,7 @@ The first Ctrl-C or SIGTERM stops the test run. The running block is cancelled, 
 
 Prints the configuration errors and warnings that parsing each runbook finds, each with its file, line and column. It reads each runbook and the files its blocks name, and runs nothing.
 
-It opens no session, so it misses the errors the engine finds when a runbook opens: a form's fields, read from the files its blocks name (a `boilerplate.yml` that names a field twice, for one), an output that names a field its form doesn't have, and a key of a field that isn't a map, such as `{{ .inputs.region.name }}` of a string field. A runbook with only those is `valid`. The app reports them when it opens the runbook. `runbooks test` lists the errors the parser finds, as `validate` does, but reports one the engine finds only when a step runs the block that has it, as that step's failure, so a test with no step for the block passes.
+It opens no session, so it misses the errors the engine finds when a runbook opens: a form's fields, read from the files its blocks name (a `boilerplate.yml` that names a field twice, for one), an output that names a field its form doesn't have, and a key of a field that isn't a map, such as `{{ .inputs.region.name }}` of a string field. A runbook with only those is `valid`. The app reports them when it opens the runbook. `runbooks test` opens each runbook, so it finds them too: each fails a test case that has no `config_error` step.
 
 It does read each form's fields to check the fields an `env` value reads (`unknownField`), and checks no `env` value that reads a form whose fields it can't read.
 
@@ -160,7 +160,7 @@ A command line that is refused still gets its report when it asked for JSON, wit
 |-------|---------------|
 | `path` | The runbook file. |
 | `durationMillis` | How long its tests took. |
-| `errors` | Its [configuration errors](#configuration-errors-and-warnings). A runbook with an error that stops it opening fails each of its test cases before any block runs. An error in one block stops only that block, and fails no test case of its own: a step that runs the block gets `config_error`. The report lists each such error, in file order, whether or not a step runs the block. |
+| `errors` | Its [configuration errors](#configuration-errors-and-warnings). A runbook with an error that stops it opening fails each of its test cases before any block runs. So does one with an error in a block, for each test case that has no `config_error` step: the failure names each error as the app lists it, such as `[Command] Line 5: …`. A test case with a `config_error` step expects the errors and its steps judge it. The report lists each error, in file order, whether or not a step runs the block. |
 | `warnings` | Its configuration warnings. |
 | `tests` | Its test cases, as `runbook_test.yml` names them. |
 
