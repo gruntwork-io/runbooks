@@ -36,7 +36,7 @@ The `<GitPullRequest>` block opens a GitHub pull request or a GitLab merge reque
 
 `github` is a block that signs in to GitHub and gives `GITHUB_TOKEN`. The block shows a form with the request's title filled in. When the user clicks **Create Pull Request**, it commits the repository's changes to a new branch, pushes the branch to `origin`, and opens the pull request, saying **Creating Pull Request...** while it runs. The log says what it is doing, and ends with the request's number and URL. With `provider="gitlab"`, the button is **Create Merge Request**.
 
-Nothing runs before the user trusts the runbook. Once it is trusted, and the repository and the sign-in `gitAuthId` names are ready, the block lists the repository's labels for its form (see [Labels](#labels)). It commits, pushes and opens the request only when the user clicks the button.
+Nothing runs before the user trusts the runbook. Once it is trusted, and the repository and the sign-in `gitAuthId` names are ready, the block lists the repository's labels for its form (see [Labels](#labels)), and while **What files will be committed?** is open, it reads the repository's changes (see [What files will be committed?](#what-files-will-be-committed)). It commits, pushes and opens the request only when the user clicks the button.
 
 ## The repository
 
@@ -56,6 +56,7 @@ The block's form has these fields. The `prefilled*` props set their starting val
   - **Commit Message**: Empty: "Changes from runbook".
   - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out. For a GitClone that clones from **Git URL**, that is the branch its **Ref** names, or the repository's default branch with no **Ref**. For a clone of an adopted checkout, it is **Ref**, or else the branch the checkout was on. For a local checkout and for **Use existing**, it is the branch the checkout is on, whatever **Ref** says, as **Use existing** doesn't check **Ref** out. When that block checked out a tag or a commit, the run fails and asks for it, and so it does when the block's git is older than 2.22, which can't say which branch is checked out.
   - **Replace Existing Branch**: delete a local branch of the same name, if there is one, before making the branch. See [Running it again](#running-it-again).
+- After **Customize commit**, folded: **What files will be committed?** See [What files will be committed?](#what-files-will-be-committed).
 
 A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` starts a new line.
 
@@ -77,6 +78,20 @@ With `gitAuthId`, once the block can run (the repository is there and the login 
 - Without `gitAuthId`, **Labels** is the list the user types. A token from the block's variables (`envFrom`) is never sent to list labels. It is the same when the login is for another provider than the request's, when `origin` is plain `http://` or names no owner and repository, or when the repository has no `origin`. When the login is for another host than `origin`'s, or `origin` is plain `http://`, a note gives the message the run would fail with.
 
 The labels are asked for in the window only. An [AI agent](/commands/mcp/) sets **Labels** with `set_inputs`, as a list.
+
+### What files will be committed?
+
+After **Customize commit**, whether it is open or folded, the form has a folded **What files will be committed?** Opened, it says what the request would commit. It reads the repository's changes again 3 seconds after each answer while it stays open, and when **Base Branch** has stayed as typed for 300 milliseconds. It says one of three things:
+
+- With files changed: "This pull request will commit **N** files (+A, −D) from the **Changed files** tab in the workspace panel. Review your changes there before creating the pull request." If the branch has commits the base branch doesn't, it adds: "It will also include the N commits already on this branch that the base branch does not have."
+- With no file changed and such commits: "There are no uncommitted file changes. This pull request will include the N commits already on this branch that the base branch does not have."
+- With neither: "No file changes detected yet. Run a command that modifies files in the cloned repository, then check the **Changed files** tab in the workspace panel."
+
+A merge request on GitLab says "merge request". The summary counts every file that changed, as the **Changed files** tab lists them. Past the 500 files the tab lists, it says the total and that the lines were counted for the first 500, in path order. A folder that is a git repository of its own isn't committed: the run leaves it out and names it in the log. So the summary doesn't count it, and says "It leaves out N folders that are git repositories of their own", naming the first 20 and how many more.
+
+The commits are those `HEAD` has that the base branch doesn't, counted against `origin`'s copy of the base branch, else the local one, as the run counts them when it finds no files to commit. The base is **Base Branch**, else the branch the block `repository` names checked out. With neither, or a name git wouldn't take, no commits are counted. When the repository can't be read, the disclosure says "Runbooks couldn't read the repository's changes" with the reason, and goes on asking.
+
+It isn't drawn while the block waits (for trust, its repository or its sign-in) or runs, or in [instruction mode](/intro/instruction-mode/). It needs no `gitAuthId`. An [AI agent](/commands/mcp/) has no summary.
 
 ## Values in the title and description
 
@@ -225,7 +240,6 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - The block needs `repository`, naming the block whose repository it opens the request from. Before, it used the workspace's active repository, the first one a GitClone added until the user picked another.
 - Without `provider`, the provider is the `gitAuthId` login's, or else the one whose token the block has, and with both tokens or none the run fails. Before, it came from the `gitAuthId` block, then the host of the repository's `origin` (`github.com`, `*.ghe.com`, `gitlab.com`), then GitHub.
 - The token is the `gitAuthId` login's, or else the provider's from the block's variables, as GitClone's is. A login of another provider fails the run. Before, the named block's token was used, and without one the session's token for the provider; and a named block for another provider than the locked one was a blocking error shown in the form.
-- The form has no **What files will be committed?** disclosure. Before, it showed how many files the request would commit, with the lines added and removed, before the request was opened.
 - **Branch Name** starts empty, and an empty one is `runbook/<the time, in seconds>` when the run starts. Before, the form started with `runbook/<the time>` filled in.
 - An empty **Commit Message** is "Changes from runbook". Before, it was `Changes from runbook "<the runbook's name>"`.
 - A change that leads into a `.git` folder, or a symbolic link Runbooks can't follow, fails the run before anything is committed. Before, the block committed it.
