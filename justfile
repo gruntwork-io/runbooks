@@ -16,13 +16,15 @@ _no-nested-node-modules:
 # Install the dependencies bun.lock pins into node_modules, so a checkout
 # that was just cloned or pulled has every package that package.json now
 # names. Each recipe that runs the repo's code or a tool from node_modules
-# depends on it (scripts/justfile.test.ts). bun only checks the lockfile when
-# node_modules is already current, which takes well under a second and needs
-# no network. mise installs the pinned bun first if it is missing. In CI
-# (CI set) the install is frozen, so a recipe never rewrites bun.lock there:
-# a package.json change that bun.lock doesn't record fails it.
+# depends on it (scripts/justfile.test.ts). It runs `bun install
+# --frozen-lockfile`, so it never rewrites bun.lock, and only when
+# package.json or bun.lock changed since its last install, one install at a
+# time, so two recipes started at once in one checkout don't both install
+# (scripts/bun-install.ts).
+#
+# Install the dependencies bun.lock pins, frozen, when they changed
 _bun-install:
-    mise x bun -- bun install ${CI:+--frozen-lockfile}
+    @mise x bun -- bun scripts/bun-install.ts
 
 # Download the Electron binary into node_modules/electron/dist. Since Electron
 # 42, `bun install` no longer does this (the package has no postinstall), and

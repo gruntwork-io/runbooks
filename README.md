@@ -57,7 +57,7 @@ Prerequisites:
 # Install pinned tool versions (Node.js, bun, just)
 mise install
 
-# Build the app into app-out/. Each recipe runs `bun install` first.
+# Build the app into app-out/. It installs the dependencies bun.lock pins first.
 just build
 
 # Package it for this machine into out/ as a folder, on macOS signed ad hoc and with a dmg
@@ -84,7 +84,7 @@ The release workflow (`.github/workflows/release.yml`) builds the installers: ma
    mise install    # Installs Node.js, bun and just
    ```
 
-   There is no `bun install` step: each `just` recipe that runs the repo's code runs it first.
+   There is no `bun install` step: each `just` recipe that runs the repo's code installs the dependencies `bun.lock` pins first.
 
 3. Set up pre-commit hooks (recommended):
 
