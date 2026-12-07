@@ -659,6 +659,16 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     }).toEqual({ ...REFUSED, created: [] })
   })
 
+  it("advises building the draft's commit only when the draft targets a full SHA, which the SHA step passes", () => {
+    const bySha = create(release("v0.35.1", "draft", OTHER))
+    const byBranch = create(release("v0.35.1", "draft", "main"))
+    expect({
+      bySha: bySha.out.includes(`Run with commit ${OTHER}`),
+      byBranch: refusal(byBranch, ["targets main", "gh release delete v0.35.1"]),
+      advisesBranch: byBranch.out.includes("with commit main"),
+    }).toEqual({ bySha: true, byBranch: REFUSED, advisesBranch: false })
+  })
+
   it("refuses a draft that targets another commit with the same short SHA", () => {
     const result = create(release("v0.35.1", "draft", SAME_SHORT))
     expect({
@@ -913,6 +923,16 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
       ...refusal(retargeted, ["v0.35.1", `targets ${OTHER}`, SHA]),
       writes: writes(retargeted.calls),
     }).toEqual({ ...REFUSED, writes: [] })
+  })
+
+  it("advises building the draft's commit only when the draft was retargeted to a full SHA", () => {
+    const bySha = upload(view({ isDraft: true, targetCommitish: OTHER, assets: [] }))
+    const byBranch = upload(view({ isDraft: true, targetCommitish: "main", assets: [] }))
+    expect({
+      bySha: bySha.out.includes(`with commit ${OTHER}`),
+      byBranch: refusal(byBranch, ["targets main", "gh release delete v0.35.1"]),
+      advisesBranch: byBranch.out.includes("with commit main"),
+    }).toEqual({ bySha: true, byBranch: REFUSED, advisesBranch: false })
   })
 
   it("refuses a draft retargeted to another commit with the same short SHA, changing nothing", () => {
