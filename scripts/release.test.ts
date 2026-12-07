@@ -315,24 +315,36 @@ describe("Validate Release in release.yml: the commit is a full SHA of a commit 
 })
 
 describe("Validate Release in release.yml: each script that reads GitHub at the commit, run alone", () => {
-  it("refuses a commit that isn't a full SHA before it builds a path from it", () => {
-    const HOSTILE = "abc/../../releases"
-    const run = {
-      "enforce-commit-on-main.sh": [HOSTILE],
-      "enforce-ci-passed.sh": [HOSTILE],
-      "enforce-app-user-data.sh": [HOSTILE],
-      "enforce-package-version.sh": ["v0.35.1", HOSTILE],
-    }
-    const results = Object.entries(run).map(([script, args]) => {
-      const result = runScript(`.github/scripts/release/${script}`, args)
-      return {
-        script,
-        ...refusal(result, [`Input commit is ${HOSTILE}:`, "the full 40-character SHA"]),
-        calls: result.calls,
-      }
+  /** Each script's arguments, given the commit. Each checks the commit's form with its own copy of the pattern. */
+  const SCRIPTS: Readonly<Record<string, (commit: string) => ReadonlyArray<string>>> = {
+    "enforce-commit-sha.sh": (commit) => [commit],
+    "enforce-commit-on-main.sh": (commit) => [commit],
+    "enforce-ci-passed.sh": (commit) => [commit],
+    "enforce-app-user-data.sh": (commit) => [commit],
+    "enforce-package-version.sh": (commit) => ["v0.35.1", commit],
+  }
+  /** Commits that aren't a full lowercase SHA, each with how the refusal prints it (%q). */
+  const MALFORMED: ReadonlyArray<readonly [string, string]> = [
+    ["abc/../../releases", "abc/../../releases"],
+    [SHA.toUpperCase(), SHA.toUpperCase()],
+    [SHA.slice(0, 39), SHA.slice(0, 39)],
+    [`${SHA}0`, `${SHA}0`],
+    [`${SHA}/../x`, `${SHA}/../x`],
+    [`${SHA}\n`, `$'${SHA}\\n'`],
+  ]
+
+  for (const [script, args] of Object.entries(SCRIPTS))
+    it(`${script} refuses a commit that isn't a full lowercase SHA before it calls gh`, () => {
+      const results = MALFORMED.map(([commit, shown]) => {
+        const result = runScript(`.github/scripts/release/${script}`, args(commit))
+        return {
+          commit,
+          ...refusal(result, [`Input commit is ${shown}:`, "the full 40-character SHA"]),
+          calls: result.calls,
+        }
+      })
+      expect(results).toEqual(MALFORMED.map(([commit]) => ({ commit, ...REFUSED, calls: [] })))
     })
-    expect(results).toEqual(Object.keys(run).map((script) => ({ script, ...REFUSED, calls: [] })))
-  })
 })
 
 describe("Validate Release in release.yml: the commit is on main", () => {
