@@ -446,6 +446,18 @@ describe("Validate Release in release.yml: the version is an uptick from the pub
     expect(uptick("v0.35.1", [...PUBLISHED, release("v0.35.1", "draft")]).code).toBe(0)
   })
 
+  it("reads every page of the listing when gh prints each page's array in turn", () => {
+    const [first, ...rest] = PUBLISHED.map((each) => JSON.stringify(each))
+    const pages = { out: `[${first}]\n[${rest.join(",")}]` }
+    const { code, outputs } = runScript(
+      SCRIPT,
+      ["v0.36.0"],
+      {},
+      { [RELEASES]: pages, [tags("v0.36.0")]: { out: "[]" } },
+    )
+    expect({ code, outputs }).toEqual({ code: 0, outputs: { previous: "v0.35.0" } })
+  })
+
   it("refuses a version with a published release or a tag, naming it", () => {
     const published = uptick("v0.35.0")
     expect(refusal(published, ["Input version is v0.35.0:", "already published"])).toEqual(REFUSED)
@@ -563,6 +575,22 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       created: [],
       says: true,
     })
+  })
+
+  it("reads every page of the listing when gh prints each page's array in turn", () => {
+    const pages = {
+      out: `${JSON.stringify([release("v0.35.0", "published")])}\n${JSON.stringify([release("v0.35.1", "draft", OTHER)])}`,
+    }
+    const result = runScript(
+      SCRIPT,
+      [],
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+      { [RELEASES]: pages },
+    )
+    expect({
+      ...refusal(result, [`Input commit is ${SHA}`, `targets ${OTHER}`]),
+      created: created(result.calls),
+    }).toEqual({ ...REFUSED, created: [] })
   })
 
   it("refuses the version's draft when it targets another commit, naming both", () => {
