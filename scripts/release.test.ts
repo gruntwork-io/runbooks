@@ -161,6 +161,15 @@ const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
 /** Another commit whose SHA starts with SHA's first 7 characters, as `git log --oneline` shows it. */
 const SAME_SHORT = `${SHA.slice(0, 7)}${OTHER.slice(7)}`
+/** Targets a draft made or retargeted by hand can hold that no run can be given as its commit. */
+const NOT_A_SHA = [
+  "main",
+  OTHER.slice(0, 7),
+  OTHER.toUpperCase(),
+  OTHER.slice(0, 39),
+  `${OTHER}0`,
+  `${OTHER}/../x`,
+]
 const RELEASES = "repos/o/r/releases?per_page=100"
 
 /** A release as GitHub's API lists it. */
@@ -672,13 +681,16 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
   })
 
   it("advises building the draft's commit only when the draft targets a full SHA, which the SHA step passes", () => {
-    const bySha = create(release("v0.35.1", "draft", OTHER))
-    const byBranch = create(release("v0.35.1", "draft", "main"))
-    expect({
-      bySha: bySha.out.includes(`Run with commit ${OTHER}`),
-      byBranch: refusal(byBranch, ["targets main", "gh release delete v0.35.1"]),
-      advisesBranch: byBranch.out.includes("with commit main"),
-    }).toEqual({ bySha: true, byBranch: REFUSED, advisesBranch: false })
+    expect(create(release("v0.35.1", "draft", OTHER)).out).toContain(`Run with commit ${OTHER}`)
+    const results = NOT_A_SHA.map((target) => {
+      const result = create(release("v0.35.1", "draft", target))
+      return {
+        target,
+        ...refusal(result, [`targets ${target}`, "gh release delete v0.35.1"]),
+        advises: result.out.includes("with commit"),
+      }
+    })
+    expect(results).toEqual(NOT_A_SHA.map((target) => ({ target, ...REFUSED, advises: false })))
   })
 
   it("refuses a draft that targets another commit with the same short SHA", () => {
@@ -938,13 +950,21 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
 
   it("advises building the draft's commit only when the draft was retargeted to a full SHA", () => {
-    const bySha = upload(view({ isDraft: true, targetCommitish: OTHER, assets: [] }))
-    const byBranch = upload(view({ isDraft: true, targetCommitish: "main", assets: [] }))
-    expect({
-      bySha: bySha.out.includes(`with commit ${OTHER}`),
-      byBranch: refusal(byBranch, ["targets main", "gh release delete v0.35.1"]),
-      advisesBranch: byBranch.out.includes("with commit main"),
-    }).toEqual({ bySha: true, byBranch: REFUSED, advisesBranch: false })
+    expect(upload(view({ isDraft: true, targetCommitish: OTHER, assets: [] })).out).toContain(
+      `with commit ${OTHER}`,
+    )
+    const results = NOT_A_SHA.map((target) => {
+      const result = upload(view({ isDraft: true, targetCommitish: target, assets: [] }))
+      return {
+        target,
+        ...refusal(result, [`targets ${target}`, "gh release delete v0.35.1"]),
+        advises: result.out.includes("with commit"),
+        writes: writes(result.calls),
+      }
+    })
+    expect(results).toEqual(
+      NOT_A_SHA.map((target) => ({ target, ...REFUSED, advises: false, writes: [] })),
+    )
   })
 
   it("refuses a draft retargeted to another commit with the same short SHA, changing nothing", () => {
