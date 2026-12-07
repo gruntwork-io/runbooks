@@ -69,7 +69,7 @@ Read `node_modules/effect/AGENTS.md` before writing Effect code.
 | `just test-e2e` | Build the app and run its Playwright specs |
 | `just test-e2e-run` | Run the Playwright specs against the build in app-out, without building first |
 | `just compile-test-cli` | Compile the `runbooks` CLI into `resources/bin/runbooks-test` |
-| `just package-local` | Package the app for this host into out/, unsigned, as a folder |
+| `just package-local` | Package the app for this host into out/ as a folder, on macOS signed ad hoc and with a dmg |
 | `just package` | Build this host's installers into out/, unsigned unless a signing identity is set |
 | `just test-e2e-packaged`, `just check-packaged-cli <bin_dir>` | Run the specs tagged `@packaged`, and the package's compiled CLI, against that package: CI's Packaged E2E Tests |
 | `just test-unit` | Run every bun test file but `docs/`'s and Playwright's specs: CI's unit tests |

@@ -4,7 +4,7 @@ import base from "./playwright.config.ts"
 
 /**
  * The specs tagged @packaged, run against the app `just package-local` packages
- * for this host in out/, unsigned, rather than the build in app-out/, and
+ * for this host in out/, rather than the build in app-out/, and
  * those tagged @packaged-only, which check what only a packaged app does. A
  * packaged app refuses the fake credential providers, the agent test port,
  * Linux's hardcoded session key and RUNBOOKS_TEST_TRASH_DIR's folder whatever
