@@ -100,12 +100,23 @@ export const RUNBOOK_FILE_LIMITS = {
    * (demo2/_infra-live-root), so this is over 25 times the larger.
    */
   inputs: 1000,
+  /**
+   * Inputs the files of all of a runbook's blocks read between them, each
+   * block counting the distinct ones its own files read, so that many blocks
+   * naming one folder add up: each holds an entry for each input, and 4,000
+   * blocks on a folder of 1,000 took 2.9 GiB and 52 s. The most a runbook
+   * among the 216 Markdown files under testdata/, blocks/, e2e/, docs/,
+   * scripts/, baseline/ and packages/ reads is 11 (testdata/sample-runbooks/demo3,
+   * two blocks reading 8 and 3), and the most a block reads is 9
+   * (testdata/sample-runbooks/lambda), so this is over 900 times the largest total.
+   */
+  runbookInputs: 10_000,
 } as const
 
 export type RunbookFileLimit = keyof typeof RUNBOOK_FILE_LIMITS
 
-/** The limits the loader counts: all but `inputs`, which the parse does (`BadFileFact`). */
-export type LoadedFileLimit = Exclude<RunbookFileLimit, "inputs">
+/** The limits the loader counts: all but `inputs` and `runbookInputs`, which the parse does (`BadFileFact`). */
+export type LoadedFileLimit = Exclude<RunbookFileLimit, "inputs" | "runbookInputs">
 
 /** Version control folders: neither hashed nor given to a run. */
 const VCS_DIRS: ReadonlySet<string> = new Set([".git", ".svn", ".hg"])

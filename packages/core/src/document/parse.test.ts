@@ -3392,10 +3392,18 @@ describe("what is wrong with a file in a folder a block names", () => {
     )
   })
 
+  it("says where the files of the runbook's blocks pass the inputs they may read between them, which the parse finds", () => {
+    expect(fileProblem(folder, { _tag: "OverLimit", limit: "runbookInputs", path: inside })).toBe(
+      `, and ${marked} in it is where the files the runbook's blocks name pass 10,000 inputs between them, each block counting the distinct inputs its own files read as \`{{ .inputs.<name> }}\`. A runbook may read at most 10,000.`,
+    )
+  })
+
   it("lets the loader name no limit it doesn't find, the inputs a block's files read among them", () => {
     // @ts-expect-error: the loader never finds the inputs a block's files read: the parse counts them.
     const found: FileFact = { _tag: "OverLimit", limit: "inputs", path: inside }
-    expect(found._tag).toBe("OverLimit")
+    // @ts-expect-error: nor the inputs the files of all a runbook's blocks read between them.
+    const between: FileFact = { _tag: "OverLimit", limit: "runbookInputs", path: inside }
+    expect([found._tag, between._tag]).toEqual(["OverLimit", "OverLimit"])
   })
 
   it("cuts a path of 200,000 characters at 1,024", () => {

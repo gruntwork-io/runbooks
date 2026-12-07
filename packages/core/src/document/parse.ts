@@ -407,8 +407,14 @@ class Parse {
     readonly named: NamedFile
     readonly texts: ReadonlyArray<FileText>
   }> = []
-  /** The blocks whose files read more distinct inputs than a block may (`RUNBOOK_FILE_LIMITS.inputs`), by index. */
+  /**
+   * The blocks whose files read more distinct inputs than a block may
+   * (`RUNBOOK_FILE_LIMITS.inputs`), or than the runbook's blocks may between
+   * them (`runbookInputs`), by index.
+   */
   private readonly pastInputs = new Set<number>()
+  /** The inputs the blocks' files added so far, which count toward `RUNBOOK_FILE_LIMITS.runbookInputs`. */
+  private inputsRead = 0
   /** Attribute and expression nodes the literal check refused, which have no value to read. */
   private readonly refused = new Set<MdxNode>()
   /** The nodes at the top of the runbook, where a page is written. */
@@ -912,7 +918,10 @@ class Parse {
    * the files themselves, whose outputs `toCheck` reads when the graph asks
    * for them. The block keeps at most `RUNBOOK_FILE_LIMITS.inputs` of the
    * inputs: the file where it would keep one more is a `badFile`, once for
-   * the block, and its files are read no further for inputs.
+   * the block, and its files are read no further for inputs. The blocks
+   * share `RUNBOOK_FILE_LIMITS.runbookInputs` between them, in the order
+   * they are written: each block where the runbook's blocks have read that
+   * many, and would keep one more, is a `badFile` in the same way.
    */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     const walked = this.blocks[named.index]
@@ -921,11 +930,18 @@ class Parse {
       if (this.pastInputs.has(named.index)) break
       for (const reference of fileReferences(named.path, relative, text)) {
         if (reference._tag !== "Input" || inputs.has(reference.path)) continue
-        if (inputs.size >= RUNBOOK_FILE_LIMITS.inputs) {
+        const over =
+          inputs.size >= RUNBOOK_FILE_LIMITS.inputs
+            ? "inputs"
+            : this.inputsRead >= RUNBOOK_FILE_LIMITS.runbookInputs
+              ? "runbookInputs"
+              : undefined
+        if (over !== undefined) {
           this.pastInputs.add(named.index)
-          this.badFile(named, { _tag: "OverLimit", limit: "inputs", path: relative })
+          this.badFile(named, { _tag: "OverLimit", limit: over, path: relative })
           break read
         }
+        this.inputsRead += 1
         inputs.set(reference.path, {
           path: reference.path,
           ...(named.prop !== undefined ? { prop: named.prop } : {}),
@@ -2362,12 +2378,18 @@ function kindOf(value: unknown): string {
  * What a path a block names is, when the loader didn't find it whole inside
  * the runbook's folder, or found a script file whose bytes are not text
  * (`FileText.notText`) at `path`, or the parse found the files the block
- * names pass the inputs it may read (`RUNBOOK_FILE_LIMITS.inputs`) at `path`.
+ * names pass the inputs it may read (`RUNBOOK_FILE_LIMITS.inputs`), or the
+ * files of the runbook's blocks pass the inputs they may read between them
+ * (`runbookInputs`), at `path`.
  */
 type BadFileFact =
   | Exclude<FileFact, { readonly _tag: "Found" }>
   | { readonly _tag: "NotText"; readonly notText: NotText; readonly path: string }
-  | { readonly _tag: "OverLimit"; readonly limit: "inputs"; readonly path: string }
+  | {
+      readonly _tag: "OverLimit"
+      readonly limit: "inputs" | "runbookInputs"
+      readonly path: string
+    }
 
 /** The first of `texts` whose bytes are not text, as a `badFile` fact. */
 function notTextIn(texts: ReadonlyArray<FileText>): BadFileFact | undefined {
@@ -2437,6 +2459,10 @@ function overLimit(limit: RunbookFileLimit): string {
     case "inputs": {
       const count = most.toLocaleString("en-US")
       return `is where the files a block names pass ${count} distinct inputs, each read as \`{{ .inputs.<name> }}\`. A block may read at most ${count}.`
+    }
+    case "runbookInputs": {
+      const count = most.toLocaleString("en-US")
+      return `is where the files the runbook's blocks name pass ${count} inputs between them, each block counting the distinct inputs its own files read as \`{{ .inputs.<name> }}\`. A runbook may read at most ${count}.`
     }
   }
 }
