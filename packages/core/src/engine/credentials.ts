@@ -202,6 +202,7 @@ import { LONE_SURROGATE, markedInvisible } from "../document/invisible.ts"
 import { markdownTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
+import { characterCount } from "../services/ProcessSpawner.ts"
 import { type Held, hold, redacted } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
@@ -615,14 +616,6 @@ const withTargetFilled = (
 /** The most fields `fieldsTooLong` names; it counts the rest. */
 const MAX_NAMED_FIELDS = 5
 
-/** How many code points `text` has, as `longerThan` counts them. */
-function codePointCount(text: string): number {
-  const points = text[Symbol.iterator]()
-  let count = 0
-  while (points.next().done !== true) count++
-  return count
-}
-
 /**
  * Why a sign-in's fields go to no provider: each of `fields` that holds more
  * than MAX_SIGN_IN_FIELD characters, by the label the form shows, cut as a
@@ -639,13 +632,13 @@ const fieldsTooLong = (
   method: MethodView | undefined,
   fields: Fields,
 ): CredentialError | undefined => {
-  const over = Object.entries(fields).filter(([, value]) =>
-    longerThan(Redacted.value(value), MAX_SIGN_IN_FIELD),
+  const over = Object.entries(fields).filter(
+    ([, value]) => characterCount(Redacted.value(value)) > MAX_SIGN_IN_FIELD,
   )
   if (over.length === 0) return undefined
   const named = over.slice(0, MAX_NAMED_FIELDS).map(([name, value]) => {
     const label = said(method?.fields.find((field) => field.name === name)?.label ?? name)
-    return `${label} (${codePointCount(Redacted.value(value)).toLocaleString("en-US")})`
+    return `${label} (${characterCount(Redacted.value(value)).toLocaleString("en-US")})`
   })
   const more = over.length - named.length
   const listed = [...named, ...(more > 0 ? [`${more.toLocaleString("en-US")} more`] : [])]
@@ -886,16 +879,9 @@ const targetsBefore = (levels: ReadonlyArray<Level>, level: Level, identity: Ide
     }),
   )
 
-/** Whether `text` has more than `most` code points, counting no further than one past it. */
-function longerThan(text: string, most: number): boolean {
-  const codePoints = text[Symbol.iterator]()
-  for (let count = 0; count <= most; count++) if (codePoints.next().done === true) return false
-  return true
-}
-
 /** Why `text` typed at `level` goes to no provider: over the wire's limit, or not text. */
 function typedTextIssue(level: Level, text: string): string | undefined {
-  if (longerThan(text, MAX_TYPED_TARGET))
+  if (characterCount(text) > MAX_TYPED_TARGET)
     return `What is typed for ${level.label} is at most ${MAX_TYPED_TARGET} characters.`
   if (LONE_SURROGATE.test(text))
     return `What is typed for ${level.label} holds a broken character: type it again.`
