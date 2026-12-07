@@ -431,6 +431,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.validate.outputs.version }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
           CLOBBER: "true"
         run: .github/scripts/release/upload-assets.sh artifacts
 
