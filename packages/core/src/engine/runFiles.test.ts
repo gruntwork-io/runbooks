@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
 import { Effect, Layer, Redacted, Result, Stream } from "effect"
 import { FileSystem } from "../services/FileSystem.ts"
-import { FileWriteError } from "../errors/index.ts"
+import { FileReadError, FileWriteError } from "../errors/index.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { LIMITS } from "./protocol.ts"
 import {
@@ -445,6 +445,14 @@ describe("the generated files", () => {
       )
       expect(await refused(`${folder}/.git/hooks/post-commit`)).toBe(
         `Runbooks did not copy ${quoted("/.git/hooks/post-commit")} from $GENERATED_FILES: it would be written into .git, which git reads as a repository's own folder.`,
+      )
+      expect(
+        await refused(`${folder}/x.txt`, {
+          canonicalPath: (path: string) =>
+            Effect.fail(new FileReadError({ path, cause: "too many symbolic links" })),
+        }),
+      ).toBe(
+        `Runbooks did not copy ${quoted("/x.txt")} from $GENERATED_FILES: it could not follow the symbolic links in its place in the generated folder.`,
       )
       expect(
         await refused(`${folder}/x.txt`, {
