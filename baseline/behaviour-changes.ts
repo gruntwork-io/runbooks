@@ -361,7 +361,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "A run stops, and fails, at 10 minutes, an adopted checkout's among them, and a clone from Git URL at 2 GiB, 100,000 files and folders, or a path longer than the system opens; an adopted checkout's clone and a folder Use existing takes aren't measured. A remote runbook's clone stops at all four",
     unpinned:
-      "No baseline fixture or old e2e spec clones a repository that takes 10 minutes, 2 GiB or 100,000 files and folders, or holds a path longer than the system opens: the largest they clone is gruntwork-io/runbooks, 1,581 files and a 167 MiB pack. blocks/git-clone/block.test.ts and cli.test.ts test the new behaviour, and packages/platform-node/src/layers/GitCliClient.test.ts a remote runbook's clone.",
+      "No baseline fixture or old e2e spec clones a repository that takes 10 minutes, 2 GiB or 100,000 files and folders, or holds a path longer than the system opens: the largest they clone is gruntwork-io/runbooks, about 1,500 files and 150 MB. blocks/git-clone/block.test.ts and cli.test.ts test the new behaviour, and packages/platform-node/src/layers/GitCliClient.test.ts a remote runbook's clone.",
   },
   /**
    * Which blocks are progress steps (docs/src/content/docs/authoring/
