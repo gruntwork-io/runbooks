@@ -2351,7 +2351,7 @@ describe("a detected login the block pins", () => {
     })
   })
 
-  it("selects a pinned target the detected login does not name, then checks it", async () => {
+  it("selects a pinned target the detected login does not name, then takes what the provider answers", async () => {
     const accountOnly: Identity = {
       ...who("111"),
       targets: { account: who("111").targets.account! },

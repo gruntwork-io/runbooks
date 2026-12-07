@@ -640,9 +640,16 @@ function isUnavailable(kind: CredentialErrorKind): boolean {
   }
 }
 
-/** The pinned levels whose target, in `identity`, is not the pin. */
+/**
+ * The pinned levels `identity` has no target at. A target at a pinned level
+ * meets its pin whatever its id: the provider is given the pins and refuses
+ * a login that does not meet them, matching each its own way, as Azure takes
+ * a tenant by its domain or its id in either case and a subscription by its
+ * name. The engine cannot resolve a domain or a name to an id, so it takes
+ * what the provider answered and refuses only an answer with no target.
+ */
 const unmetPins = (pins: CredentialRequest["pins"], identity: Identity) =>
-  Object.entries(pins).filter(([level, pin]) => identity.targets[level]?.id !== pin)
+  Object.entries(pins).filter(([level]) => (identity.targets[level] ?? null) === null)
 
 const pinMismatch = (unmet: ReadonlyArray<readonly [string, string]>, identity: Identity) =>
   new CredentialError({
@@ -650,7 +657,7 @@ const pinMismatch = (unmet: ReadonlyArray<readonly [string, string]>, identity: 
     message: unmet
       .map(
         ([level, pin]) =>
-          `The block pins ${level} ${pin}; ${identity.principal} is at ${identity.targets[level]?.id ?? "no " + level}.`,
+          `The block pins ${level} ${pin}; ${identity.principal} is at no ${level}.`,
       )
       .join(" "),
   })
