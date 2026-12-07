@@ -11,7 +11,8 @@ name: Build and Release
 #      the draft and its publishing; main holds the commit; package.json's
 #      version at the commit is the version, so the uptick PR merged; the
 #      version is the next patch, minor or major of the highest published
-#      vX.Y.Z release, and has no published release or tag; and
+#      vX.Y.Z release, and has no published release or tag; CI (test.yml)
+#      passed on a push to main at the commit; and
 #      the app at that commit keeps its data in the released app's folder,
 #      `runbooks`, which the app imports each user's settings from: users
 #      who update would start with none of them (APP_USER_DATA in
@@ -53,6 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # gh release create makes the draft, and the releases API shows drafts only to a token that can write
+      actions: read # the Actions API lists CI's runs at the commit
     outputs:
       version: ${{ inputs.version }}
       commit: ${{ inputs.commit }}
@@ -94,6 +96,12 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/scripts/release/enforce-uptick.sh "$VERSION"
+
+      - name: Enforce CI passed at the commit
+        env:
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-ci-passed.sh "$COMMIT"
 
       # Read at the release's commit: the checkout is the ref the workflow was
       # started from.
