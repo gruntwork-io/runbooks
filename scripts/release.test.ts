@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -145,10 +153,173 @@ describe("Validate Release in release.yml: the version is vX.Y.Z", () => {
   })
 })
 
+const SHA = "0123456789abcdef0123456789abcdef01234567"
+const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
+const RELEASES = "repos/o/r/releases?per_page=100"
+
+/** A release as GitHub's API lists it. */
+const release = (tag: string, state: "draft" | "published" | "prerelease", target = SHA) => ({
+  tag_name: tag,
+  draft: state === "draft",
+  prerelease: state === "prerelease",
+  target_commitish: target,
+  html_url: `https://github.com/o/r/releases/${state === "draft" ? "untagged-1" : `tag/${tag}`}`,
+})
+const listing = (...releases: ReadonlyArray<ReturnType<typeof release>>): Answer => ({
+  out: JSON.stringify(releases),
+})
+
+describe("Validate Release in release.yml: the inputs, the gates and the draft", () => {
+  it("takes the version and the commit to release, both required, with no default", () => {
+    const inputs = at(at(at(workflow, "on"), "workflow_dispatch"), "inputs")
+    expect(
+      Object.entries(isRecord(inputs) ? inputs : {}).map(([name, input]) => ({
+        name,
+        required: at(input, "required"),
+        type: at(input, "type"),
+        default: at(input, "default"),
+      })),
+    ).toEqual([
+      { name: "version", required: true, type: "string", default: undefined },
+      { name: "commit", required: true, type: "string", default: undefined },
+    ])
+  })
+
+  it("runs one release of a version at a time, cancelling none, so two runs can't each create a draft", () => {
+    expect(at(workflow, "concurrency")).toEqual({
+      group: "release-${{ inputs.version }}",
+      "cancel-in-progress": false,
+    })
+  })
+
+  it("runs every gate on the inputs, in order, then creates the draft in its last step", () => {
+    const gates = stepsOf("validate").flatMap((step) => {
+      const run = at(step, "run")
+      const found =
+        typeof run === "string" ? /^\.github\/scripts\/release\/(\S+\.sh)\b/u.exec(run) : null
+      return found === null ? [] : [{ script: found[1], env: at(step, "env") }]
+    })
+    expect(gates).toMatchObject([
+      { script: "validate-semver.sh", env: { VERSION: "${{ inputs.version }}" } },
+      { script: "enforce-commit-sha.sh", env: { COMMIT: "${{ inputs.commit }}" } },
+      { script: "enforce-app-user-data.sh", env: { COMMIT: "${{ inputs.commit }}" } },
+      {
+        script: "create-draft.sh",
+        env: { VERSION: "${{ inputs.version }}", COMMIT: "${{ inputs.commit }}" },
+      },
+    ])
+    expect(gates.length).toBe(stepsOf("validate").length - 1)
+  })
+
+  it("creates a release in that step alone, so a refused run leaves no draft behind", () => {
+    const dir = path.join(ROOT, ".github/scripts/release")
+    const creating = readdirSync(dir).filter((file) =>
+      readFileSync(path.join(dir, file), "utf8").includes("gh release create"),
+    )
+    expect(creating).toEqual(["create-draft.sh"])
+    expect(JSON.stringify(workflow)).not.toContain("release create")
+  })
+
+  it("hands every later job the version and the commit it passed", () => {
+    expect(at(at(jobs, "validate"), "outputs")).toEqual({
+      version: "${{ inputs.version }}",
+      commit: "${{ inputs.commit }}",
+    })
+    const checkouts = ["build-macos", "build-linux", "build-windows", "upload-assets"].map(
+      (job) => ({
+        job,
+        ref: at(
+          at(
+            stepsOf(job).find((step) => String(at(step, "uses")).startsWith("actions/checkout@")),
+            "with",
+          ),
+          "ref",
+        ),
+      }),
+    )
+    expect(checkouts).toEqual(
+      checkouts.map(({ job }) => ({ job, ref: "${{ needs.validate.outputs.commit }}" })),
+    )
+  })
+})
+
+describe("Validate Release in release.yml: the commit is a full SHA", () => {
+  const SCRIPT = ".github/scripts/release/enforce-commit-sha.sh"
+
+  it("passes a full SHA", () => {
+    const { code } = runScript(
+      SCRIPT,
+      [SHA],
+      {},
+      { [`repos/o/r/commits/${SHA}`]: { out: `{"sha":"${SHA}"}` } },
+    )
+    expect(code).toBe(0)
+  })
+
+  it("refuses a branch name or a short SHA, naming the input, its value and what it expects", () => {
+    for (const commit of ["main", SHA.slice(0, 9), SHA.toUpperCase(), `${SHA}0`])
+      expect({
+        commit,
+        ...refusal(runScript(SCRIPT, [commit]), [
+          `Input commit is ${commit}:`,
+          "the full 40-character SHA",
+        ]),
+      }).toEqual({ commit, ...REFUSED })
+    expect(
+      refusal(runScript(SCRIPT, [""]), ["Input commit is '':", "the full 40-character SHA"]),
+    ).toEqual(REFUSED)
+  })
+})
+
+describe("Validate Release in release.yml: create the draft, or reuse it on a rerun", () => {
+  const SCRIPT = ".github/scripts/release/create-draft.sh"
+  const create = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+    runScript(SCRIPT, [], { VERSION: "v0.35.1", COMMIT: SHA }, { [RELEASES]: listing(...releases) })
+  const created = (calls: ReadonlyArray<string>) =>
+    calls.filter((call) => call.startsWith("release create"))
+
+  it("creates a draft of the version, pinned to the commit and titled with the version, when it has no release", () => {
+    const { code, calls } = create(release("v0.35.0", "published", OTHER))
+    expect({ code, created: created(calls) }).toEqual({
+      code: 0,
+      created: [`release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --generate-notes`],
+    })
+  })
+
+  it("reuses the version's draft when it targets the commit, so a failed build can run again", () => {
+    const { code, out, calls } = create(release("v0.35.1", "draft"))
+    expect({ code, created: created(calls), says: out.includes(SHA) }).toEqual({
+      code: 0,
+      created: [],
+      says: true,
+    })
+  })
+
+  it("refuses the version's draft when it targets another commit, naming both", () => {
+    const result = create(release("v0.35.1", "draft", OTHER))
+    expect({
+      ...refusal(result, [`Input commit is ${SHA}`, `targets ${OTHER}`, "v0.35.1"]),
+      created: created(result.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+
+  it("refuses a version already published, or with more than one draft", () => {
+    const published = create(release("v0.35.1", "published"))
+    expect({
+      ...refusal(published, ["Input version is v0.35.1", "already published"]),
+      created: created(published.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+    const twice = create(release("v0.35.1", "draft"), release("v0.35.1", "draft"))
+    expect({
+      ...refusal(twice, ["Input version is v0.35.1", "2 draft releases"]),
+      created: created(twice.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+})
+
 describe("Validate Release in release.yml: the released app's data folder", () => {
   const SCRIPT = ".github/scripts/release/enforce-app-user-data.sh"
   const CONTRACT = "packages/platform-node/src/mcp/contract.ts"
-  const SHA = "0123456789abcdef0123456789abcdef01234567"
   const contract = readFileSync(path.join(ROOT, CONTRACT), "utf8")
   /** contract.ts as it is, with APP_USER_DATA's line set to `value`'s. */
   const withFolder = (value: string) =>
@@ -199,14 +370,14 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     const step = steps[index]
     expect({
       after: index > names.indexOf("Enforce commit SHA target"),
-      ref: at(at(step, "env"), "REF"),
+      commit: at(at(step, "env"), "COMMIT"),
       token: at(at(step, "env"), "GH_TOKEN"),
       run: at(step, "run"),
     }).toEqual({
       after: true,
-      ref: "${{ steps.resolve.outputs.ref }}",
+      commit: "${{ inputs.commit }}",
       token: "${{ secrets.GITHUB_TOKEN }}",
-      run: `${SCRIPT} "$REF"`,
+      run: `${SCRIPT} "$COMMIT"`,
     })
     const needsValidate = Object.entries(isRecord(jobs) ? jobs : {})
       .filter(([name]) => name !== "validate")
