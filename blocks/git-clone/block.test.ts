@@ -2175,6 +2175,55 @@ describe("a clone", () => {
       expect(messageOf(ended)).not.toMatch(/[\p{Cc}\p{Cf}]/u)
     })
 
+    it("in the line of the log that says where it clones", async () => {
+      const [lines, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="${FOLDER}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.run("c")
+            const logged = (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []
+            return [logged, s.working] as const
+          }),
+        REMOTE,
+      )
+      expect(lines).toContain(`Cloning ${REPO_URL} into ${working}/${SHOWN_FOLDER}`)
+    })
+
+    it("in the failure that its folder is already there, a run told what to do with it nothing", async () => {
+      const folder = `/work/s/${FOLDER}`
+      const fs = testFileSystem({ [`${folder}/old.txt`]: "old" }, ["/work/s", folder])
+      const input: Parameters<typeof runGitClone>[0] = {
+        env: {},
+        cwd: "/work/s",
+        roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+        paths: { clone: folder },
+        values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
+        outputs: new Map(),
+        files: new Map(),
+        fileBytes: new Map(),
+        envSources: new Map(),
+        answer: Option.none(),
+      }
+      const exit = await Effect.runPromiseExit(
+        Stream.runCollect(runGitClone(input)).pipe(
+          Effect.scoped,
+          Effect.provide(withGitClient(fs, fakeGit(fs, REMOTE).spawner)),
+        ),
+      )
+      expect(exit).toMatchObject({
+        _tag: "Failure",
+        cause: {
+          reasons: [
+            {
+              error: {
+                message: expect.stringContaining(`/work/s/${SHOWN_FOLDER} is already there. `),
+              },
+            },
+          ],
+        },
+      })
+    })
+
     it("in the clone's folder it can't remove, and the reason", async () => {
       const [ended, working] = await withSession(
         `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="${FOLDER}" />`,
