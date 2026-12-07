@@ -1662,6 +1662,24 @@ describe("confirming a found login", () => {
       )
     })
 
+    it("fills nothing for a level the block pins: the field keeps the pin as the block wrote it", async () => {
+      await withCloud(
+        '<CloudLogin id="cloud" account="staging.example" levelFields={{ account: "startUrl" }} defaults={{ sso: { startUrl: "staging.example" } }} />',
+        { cloud: wantingAccount("Staging") },
+        (rb) =>
+          Effect.gen(function* () {
+            const state = yield* rb.until("cloud", "SignedOut")
+            expect(
+              state._tag === "SignedOut" &&
+                state.methods.map(({ name, defaults }) => [name, defaults]),
+            ).toEqual([
+              ["sso", { startUrl: "staging.example" }],
+              ["keys", {}],
+            ])
+          }),
+      )
+    })
+
     it("fills nothing for a level the block names no field for, or a secret field", async () => {
       for (const attributes of [
         "",
@@ -5475,6 +5493,30 @@ describe("a secret in the provider's words", () => {
         Effect.gen(function* () {
           const state = yield* rb.until("cloud", "SignedOut")
           expect(state._tag === "SignedOut" && state.lastError?.message).toBe(SHOWN)
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
+  it("redacts it from the name of the target a refused login wants the person to sign in to", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      {
+        detect: () =>
+          Effect.fail(
+            credentialError("interactionRequired", "Sign in to it.", {
+              interaction: { level: "account", id: "222222222222", name: `Staging ${OWN}` },
+            }),
+          ),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError?.interaction?.name).toBe(
+            "Staging [REDACTED]",
+          )
           view = yield* rb.view("cloud")
         }),
     )

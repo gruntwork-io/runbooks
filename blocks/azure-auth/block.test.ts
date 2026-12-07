@@ -3022,7 +3022,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
   const MFA = "fake-azure-mfa-0001"
   const DETECTING = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} />'
 
-  it("is signed out with the plugin's refusal, naming the tenant it wants the person to sign in to", async () => {
+  it("is signed out with the plugin's refusal, in az's own words, naming the tenant it wants the person to sign in to", async () => {
     const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
       ARM_CLIENT_SECRET: MFA,
     })
@@ -3030,12 +3030,14 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
       _tag: "SignedOut",
       lastError: {
         kind: "interactionRequired",
+        message:
+          "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication.",
         interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
       },
     })
   })
 
-  it("fills in, and names no tenant by, the domain the block pins the tenant by, as the plugin names it", async () => {
+  it("names the tenant by its id and its name when the block pins it by its domain, as the plugin names the login's own tenant", async () => {
     const view = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="fakefabrikam.onmicrosoft.com" />`,
       (s) => once(s, "azure", "SignedOut"),
@@ -3045,27 +3047,94 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
       _tag: "SignedOut",
       lastError: {
         kind: "interactionRequired",
+        interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
+      },
+    })
+  })
+
+  it("names the domain, and no tenant, when the block pins by domain a tenant the login is not in", async () => {
+    // A user whose az login is in another tenant: the fake knows it by this token.
+    const view = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="fakefabrikam.onmicrosoft.com" />`,
+      (s) => once(s, "azure", "SignedOut"),
+      { ARM_CLIENT_SECRET: "fake-azure-user-0001" },
+    )
+    expect(view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "interactionRequired",
         interaction: { level: "tenant", id: "fakefabrikam.onmicrosoft.com" },
       },
-      methods: [
-        { name: "cli", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
-        { name: "device_code", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
-        { name: "service_principal", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
-      ],
     })
     const asked = view.credential?._tag === "SignedOut" ? view.credential.lastError : undefined
     expect(asked?.interaction).not.toHaveProperty("name")
   })
 
-  it("names the tenant when the block pins it by its id", async () => {
+  it("answers for the tenant the login is in when the block pins another, before it refuses the pin", async () => {
     const view = await trusted(
-      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${FABRIKAM}" />`,
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${CONTOSO}" />`,
       (s) => once(s, "azure", "SignedOut"),
       { ARM_CLIENT_SECRET: MFA },
     )
     expect(view.credential).toMatchObject({
-      lastError: { interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" } },
+      _tag: "SignedOut",
+      lastError: {
+        kind: "interactionRequired",
+        interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
+      },
     })
+  })
+
+  it("names the tenant when the block pins it by its id, in either case", async () => {
+    for (const pinned of [FABRIKAM, FABRIKAM.toUpperCase()]) {
+      const view = await trusted(
+        `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${pinned}" />`,
+        (s) => once(s, "azure", "SignedOut"),
+        { ARM_CLIENT_SECRET: MFA },
+      )
+      expect(view.credential).toMatchObject({
+        lastError: { interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" } },
+      })
+    }
+  })
+
+  it("keeps each tab's Tenant ID as the block pins the tenant, so signing in with that form is not refused", async () => {
+    for (const pinned of ["fakefabrikam.onmicrosoft.com", FABRIKAM, FABRIKAM.toUpperCase()]) {
+      const seen = await trusted(
+        `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${pinned}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            const asked = yield* once(s, "azure", "SignedOut")
+            // The window sends the fields as its form shows them, the tab's defaults as the view gives them.
+            const form =
+              asked.credential?._tag === "SignedOut"
+                ? asked.credential.methods.find((method) => method.name === "cli")?.defaults
+                : undefined
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: redacted(form ?? {}) })
+            const after = yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "ChoosingTarget" ||
+                (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+            )
+            return { asked, after }
+          }),
+        { ARM_CLIENT_SECRET: MFA },
+      )
+      expect(seen.after.credential).toMatchObject({
+        _tag: "ChoosingTarget",
+        chosen: { tenant: { id: FABRIKAM } },
+      })
+      expect(
+        seen.asked.credential?._tag === "SignedOut" && seen.asked.credential.methods,
+      ).toMatchObject([
+        { name: "cli", defaults: { tenantId: pinned } },
+        { name: "device_code", defaults: { tenantId: pinned } },
+        { name: "service_principal", defaults: { tenantId: pinned } },
+      ])
+    }
   })
 
   it("fills each tab's Tenant ID with that tenant's id, where the person signs in to it", async () => {
@@ -3077,6 +3146,61 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
       { name: "device_code", defaults: { tenantId: FABRIKAM } },
       { name: "service_principal", defaults: { tenantId: FABRIKAM } },
     ])
+  })
+})
+
+describe("AzureAuth, signing in to the tenant it pins by its domain, which wants the person", () => {
+  const PINNED =
+    '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenantId="fakefabrikam.onmicrosoft.com" />'
+
+  it("is signed in by the Azure CLI tab, which signs in to that tenant, so the person goes on to its subscriptions", async () => {
+    const view = await trusted(PINNED, (s) =>
+      Effect.gen(function* () {
+        yield* once(s, "azure", "SignedOut")
+        yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+        return yield* viewWhen(
+          s,
+          "azure",
+          asCredential,
+          (seen) =>
+            seen.credential?._tag === "ChoosingTarget" ||
+            (seen.credential?._tag === "SignedOut" && "lastError" in seen.credential),
+        )
+      }),
+    )
+    expect(view.credential).toMatchObject({
+      _tag: "ChoosingTarget",
+      level: { name: "subscription" },
+      chosen: { tenant: { id: FABRIKAM } },
+    })
+  })
+
+  it("refuses a Tenant ID typed in the tab that names the tenant by its id, as the plugin does, and stays signed out", async () => {
+    const view = await trusted(PINNED, (s) =>
+      Effect.gen(function* () {
+        yield* once(s, "azure", "SignedOut")
+        yield* act(s, "azure", {
+          _tag: "SignIn",
+          method: "cli",
+          fields: redacted({ tenantId: FABRIKAM }),
+        })
+        return yield* viewWhen(
+          s,
+          "azure",
+          asCredential,
+          (seen) =>
+            seen.credential?._tag === "ChoosingTarget" ||
+            (seen.credential?._tag === "SignedOut" && "lastError" in seen.credential),
+        )
+      }),
+    )
+    expect(view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "pinMismatch",
+        message: `The block pins tenant fakefabrikam.onmicrosoft.com, but the Tenant ID field says ${FABRIKAM}.`,
+      },
+    })
   })
 })
 

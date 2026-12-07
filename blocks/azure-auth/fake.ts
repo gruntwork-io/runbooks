@@ -22,7 +22,8 @@
  * - The token `fake-azure-mfa-0001` in ARM_CLIENT_SECRET, as an `az` login
  *   whose own tenant is Fake Fabrikam, which wants multi-factor
  *   authentication: a detection fails with interactionRequired, naming the
- *   tenant by level, id and name, until the person signs in to it.
+ *   tenant by level, id and name, in az's words, until the person signs in
+ *   to it, whatever tenant the block pins.
  * - The `cli` source, the person's own `az` login: a user whose login names
  *   Fake Contoso and its Management subscription, with Reader only, so a
  *   block that requires Owner goes past it.
@@ -42,9 +43,12 @@
  * subscriptions of a tenant that wants the person answers
  * `interactionRequired`, naming the tenant, until they sign in to it.
  *
- * It takes a pin of the tenant by its domain as well as its id, and a login
- * whose tenant wants the person, pinned by the domain, is answered by the
- * domain as written, with no name, as the plugin does.
+ * It takes a pin of the tenant by its domain as well as its id. A pin by
+ * its domain of a tenant that wants the person, which the login is not in,
+ * is answered by the domain as written, with no name; a pin by its id, in
+ * either case, by the id and the name, as the plugin does. A Tenant ID
+ * that names another tenant than the pin is refused, as the plugin refuses
+ * it with pinMismatch: the id of a tenant is not its domain.
  *
  * Unlike the plugin, it runs no `az`, so it sorts none of the text az gives
  * (the plugin sorts the codes in the block's docs), nor has a 30 second
@@ -139,6 +143,7 @@ export const AZURE_FAKE: FakeScript = {
   reach: {
     level: "tenant",
     refused: { [FABRIKAM]: "needsMfa" },
+    field: "tenantId",
     // A tenant's GUID, or its domain.
     idPattern:
       "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$",
