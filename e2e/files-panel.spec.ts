@@ -28,7 +28,7 @@
  *   checkout": it runs with Use This Repo, and says Done, as
  *   e2e/git-clone.spec.ts does.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"

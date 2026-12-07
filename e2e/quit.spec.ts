@@ -3,7 +3,7 @@
  * is stopped with SIGTERM and has its grace to clean up before the app
  * exits. The page drives the engine over IPC, as the window will.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

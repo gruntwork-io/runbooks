@@ -215,9 +215,7 @@ describe("Packaged E2E Tests in test.yml", () => {
   const steps: ReadonlyArray<unknown> = Array.isArray(stepsOfJob) ? stepsOfJob : []
   const specs = steps.findIndex((step) => {
     const command = at(step, "run")
-    return (
-      typeof command === "string" && /(?:^|\s)just app-test-e2e-packaged(?![\w-])/mu.test(command)
-    )
+    return typeof command === "string" && /(?:^|\s)just test-e2e-packaged(?![\w-])/mu.test(command)
   })
 
   it("runs the specs under xvfb, its X server kept from resetting as E2E Tests' is", () => {

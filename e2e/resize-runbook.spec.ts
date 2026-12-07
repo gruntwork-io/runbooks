@@ -11,7 +11,7 @@
  * layout from 1250); the runbook's pane is `.app-main`, the window's
  * scroller, where the old one was `runbook-scroller`.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

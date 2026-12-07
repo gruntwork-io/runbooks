@@ -3,7 +3,7 @@ import { defineConfig } from "@playwright/test"
 import base from "./playwright.config.ts"
 
 /**
- * The specs tagged @packaged, run against the app `just app-package` packages
+ * The specs tagged @packaged, run against the app `just package-local` packages
  * for this host in out/, unsigned, rather than the build in app-out/, and
  * those tagged @packaged-only, which check what only a packaged app does. A
  * packaged app refuses the fake credential providers, the agent test port,

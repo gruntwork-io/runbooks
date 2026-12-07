@@ -42,7 +42,7 @@
  *   why in a box on the window, and of several files dropped the first
  *   opens, and a box says so.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import * as net from "node:net"

@@ -1,6 +1,6 @@
 /**
  * Builds the rebuilt app, packages/app-main (main, the window's preload and a local embed's)
- * and packages/app-renderer, into app-out/. `just app-build` and `just app-dev`
+ * and packages/app-renderer, into app-out/. `just build` and `just dev`
  * run this config.
  */
 import { readFileSync } from "node:fs"

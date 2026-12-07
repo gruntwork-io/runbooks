@@ -22,7 +22,7 @@
  * to a local bare repository: no network, and git reads no config of the
  * person's.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"

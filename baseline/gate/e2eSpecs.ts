@@ -21,7 +21,7 @@
  * longer makes it, makes it twice, or is skipped or left unrun.
  * e2eSpecs.test.ts checks, with the unit tests, that the map names every
  * spec of the baseline's and only those, that each credit and citation
- * holds, in a spec `just app-test-e2e` runs.
+ * holds, in a spec `just test-e2e` runs.
  */
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
@@ -1614,7 +1614,7 @@ interface Stale extends SpecProof {
 }
 
 /**
- * Whether a file, by its path from the root, is a spec `just app-test-e2e`
+ * Whether a file, by its path from the root, is a spec `just test-e2e`
  * runs: one in e2e/ itself that exists and that its Playwright config's
  * `testMatch` matches.
  */

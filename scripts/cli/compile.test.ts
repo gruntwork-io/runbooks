@@ -223,7 +223,7 @@ describe("the compiled runbooks in a folder it doesn't trust", () => {
   })
 })
 
-describe("cli-build's script", () => {
+describe("compile-test-cli's script", () => {
   it("refuses a platform the app isn't built for, naming the ones it is", () => {
     const err: string[] = []
     const code = main(["--os", "plan9", "--arch", "amd64"], {

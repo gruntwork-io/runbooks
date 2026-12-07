@@ -24,7 +24,7 @@
  *
  * The other tests set the theme as the settings file holds it.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

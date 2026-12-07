@@ -2,7 +2,7 @@
  * Launching the rebuilt app as a person does: with a runbook on the command
  * line, with none, and again while it runs.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  * Each test launches it through the shared fixture (fixtures.ts).
  */
 import { execFileSync } from "node:child_process"

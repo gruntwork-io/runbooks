@@ -25,7 +25,7 @@
  * block shows only its own log, status, request and outputs while the other
  * runs, and a rerun after a Cancel mid-run has a log of its own.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"

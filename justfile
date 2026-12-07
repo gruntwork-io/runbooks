@@ -136,7 +136,7 @@ clean:
 # --- Test ---
 
 # Run all tests
-test: test-unit app-test-e2e gate-fixtures test-docs
+test: test-unit test-e2e gate-fixtures test-docs
 
 # Run the unit tests: every bun test file in the repository but docs/'s
 # (`just test-docs` runs those) and an e2e folder's *.spec.ts, which are
@@ -260,7 +260,7 @@ check: lint fmt-check knip typecheck
 # Built by electron.vite.app.config.ts into app-out/.
 
 # Build the rebuilt app into app-out/
-app-build:
+build:
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
 
 # Compile the `runbooks` CLI (packages/cli) into one executable that runs
@@ -268,13 +268,13 @@ app-build:
 # with scripts/cli/compile.ts. electron-builder's extraResources ships it in
 # the packaged app's bin folder, beside the boilerplate CLI and the plugins
 # it runs. Defaults to the host os/arch; the release cross-compiles, as
-# fetch-boilerplate takes them: `just cli-build darwin amd64`.
+# fetch-boilerplate takes them: `just compile-test-cli darwin amd64`.
 #
 # Compile the `runbooks` CLI into resources/bin/runbooks-test
-cli-build $target_os="" $target_arch="":
+compile-test-cli $target_os="" $target_arch="":
     mise x bun -- bun scripts/cli/compile.ts ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
 
-# The compiled CLI's file name in a bin folder (cli-build).
+# The compiled CLI's file name in a bin folder (compile-test-cli).
 runbooks_test := "runbooks-test" + if os() == "windows" { ".exe" } else { "" }
 
 # Run a packaged app's `runbooks`, runbooks-test in its bin folder (bin_dir,
@@ -294,23 +294,23 @@ check-packaged-cli $bin_dir:
 # the credential plugins resources/plugins.lock pins, which AwsAuth, GoogleAuth and AzureAuth sign
 # in through. Each fetch skips a file already there with its pinned hash.
 # Its arguments are the app's command line, each passed as one argument ("$@"):
-# `just app-dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
+# `just dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
 # repo's root or a URL, as the app opens the one it is launched with (launchArgument), and
-# `just app-dev --watch <path>` opens it in watch mode, which reloads it on each save
+# `just dev --watch <path>` opens it in watch mode, which reloads it on each save
 # (watchModeOf). A path that starts with `-` reads as a switch: write it as ./-x. An empty
-# argument is dropped, so `just app-dev ""` opens no runbook, as `just app-dev` does.
+# argument is dropped, so `just dev ""` opens no runbook, as `just dev` does.
 # It keeps its data in runbooks-app-dev in the temp folder ($TMPDIR, else /tmp), not in the
 # installed app's `runbooks`: there it would write into that app's data, and while that app
 # runs it would hand it its arguments and quit. `--user-data-dir=<folder>` picks another.
 [positional-arguments]
 [doc("Start the rebuilt app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
-app-dev *args: _electron-binary fetch-boilerplate fetch-plugins
+dev *args: _electron-binary fetch-boilerplate fetch-plugins
     data="${TMPDIR:-/tmp}"; data="${data%/}/runbooks-app-dev"; for arg; do shift; case "$arg" in "") ;; --user-data-dir=*) data=; set -- "$@" "$arg" ;; *) set -- "$@" "$arg" ;; esac; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- ${data:+"--user-data-dir=$data"} "$@"
 
 # Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
 # vendored boilerplate first, which Template and TemplateInline render with.
 [doc("Build the rebuilt app and run its Playwright specs (e2e/)")]
-app-test-e2e: app-build fetch-boilerplate
+test-e2e: build fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
 
 # Package the rebuilt app for this host into out/, unsigned and as a folder
@@ -320,14 +320,14 @@ app-test-e2e: app-build fetch-boilerplate
 # Its executable is out/linux-unpacked/runbooks on Linux and
 # out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks on Apple silicon.
 [doc("Package the rebuilt app for this host into out/, unsigned, as a folder")]
-app-package: app-build fetch-boilerplate fetch-plugins cli-build
+package-local: build fetch-boilerplate fetch-plugins compile-test-cli
     CSC_IDENTITY_AUTO_DISCOVERY=false mise x node -- npx electron-builder --dir --publish never
 
-# Run the Playwright specs tagged @packaged against the app `just app-package`
+# Run the Playwright specs tagged @packaged against the app `just package-local`
 # packaged (e2e/playwright.packaged.config.ts). It doesn't package the app
 # itself: on Linux, Chromium's sandbox needs the package's chrome-sandbox
 # owned by root with mode 4755 first, as CI's Packaged E2E Tests sets it
 # between the two. `just check-packaged-cli` runs the package's CLI.
-[doc("Run the specs tagged @packaged against the app app-package packaged")]
-app-test-e2e-packaged:
+[doc("Run the specs tagged @packaged against the app `just package-local` packaged")]
+test-e2e-packaged:
     mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts

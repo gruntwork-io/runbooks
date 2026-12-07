@@ -28,7 +28,7 @@
  * - With access off, the app writes no endpoint, and `runbooks mcp --app`
  *   answers each call AppUnavailable.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import net from "node:net"

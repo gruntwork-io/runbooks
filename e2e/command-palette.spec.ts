@@ -15,7 +15,7 @@
  * 1229). The page's Content-Security-Policy refuses nothing meanwhile: a
  * modal dialog's or menu's `<style>` would be refused.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

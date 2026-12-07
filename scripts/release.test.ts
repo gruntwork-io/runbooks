@@ -305,9 +305,9 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     expect(holding).toEqual([`build-macos: ${PACKAGE}`])
   })
 
-  it("gives them to electron-builder alone, so cli-build and every other command runs without them", () => {
+  it("gives them to electron-builder alone, so compile-test-cli and every other command runs without them", () => {
     const calls = packageFor(fake("MACOS_CERTIFICATE"))
-    expect(calls.filter(({ call }) => call.startsWith("just cli-build")).length).toBe(2)
+    expect(calls.filter(({ call }) => call.startsWith("just compile-test-cli")).length).toBe(2)
     expect(
       calls
         .filter(({ call }) => !isBuilder(call))

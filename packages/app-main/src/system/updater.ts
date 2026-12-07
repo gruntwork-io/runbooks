@@ -3,7 +3,7 @@
  * electron-updater and the GitHub release feed electron-builder publishes:
  *
  * - A packaged app checks once, 10 seconds after it starts, so the window
- *   has time to appear. An unpackaged one (`just app-dev`, the e2e tests)
+ *   has time to appear. An unpackaged one (`just dev`, the e2e tests)
  *   never does: it never even loads the updater.
  * - An update found is said in a message box, and downloaded once the
  *   person dismisses it (`autoDownload` off).

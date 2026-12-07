@@ -1,6 +1,6 @@
 /**
  * How the rebuilt app's specs launch it: the build in app-out/ (`just
- * app-build`), each launch on a user data folder of the test's own
+ * build`), each launch on a user data folder of the test's own
  * (`--user-data-dir`), so no spec reads or writes the real one, and with
  * Chromium's sandbox kept (`chromiumSandbox: true`), so the renderer runs
  * as it does for a user. Every launch passes `--use-mock-keychain`
@@ -301,7 +301,7 @@ export const test = base.extend<{
 /** `executable`, a packaged app's, once it is there. */
 function packaged(executable: string): string {
   if (!fs.existsSync(executable))
-    throw new Error(`No packaged app at ${executable}: \`just app-package\` makes it.`)
+    throw new Error(`No packaged app at ${executable}: \`just package-local\` makes it.`)
   return executable
 }
 

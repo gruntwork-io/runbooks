@@ -17,12 +17,12 @@ This installs Node.js, bun, and the [just](https://github.com/casey/just) comman
 ## Running the app in dev mode
 
 ```bash
-just app-dev
+just dev
 ```
 
-`just app-dev <path>` does the same and opens the runbook at that path, relative to the repo root, or at a URL. Without one it resumes the session last launched from the repo root, or shows the welcome screen.
+`just dev <path>` does the same and opens the runbook at that path, relative to the repo root, or at a URL. Without one it resumes the session last launched from the repo root, or shows the welcome screen.
 
-`just app-dev --watch <path>` opens it in [watch mode](/commands/watch/), which reloads it each time you save `runbook.mdx`. The recipe passes each of its arguments to the app unchanged, so `--disable-live-file-reload` works too.
+`just dev --watch <path>` opens it in [watch mode](/commands/watch/), which reloads it each time you save `runbook.mdx`. The recipe passes each of its arguments to the app unchanged, so `--disable-live-file-reload` works too.
 
 It keeps its settings and sessions in `runbooks-app-dev` in the temp folder (`$TMPDIR`, else `/tmp`), not in the installed app's [user data folder](/commands/mcp/), `runbooks`. There it would write into the installed app's data, and while the installed app runs, it would hand that app its arguments and quit. To use another folder, pass `--user-data-dir=<folder>`, with the `=`.
 
@@ -32,15 +32,15 @@ This runs `electron-vite` in dev mode with hot module replacement (HMR) for the 
 
 It first runs `just fetch-boilerplate`, which downloads the pinned [Boilerplate](https://github.com/gruntwork-io/boilerplate) release (CLI + WASM build) into `resources/`. The app renders templates with this vendored copy and ignores any `boilerplate` on your `PATH`, so you develop against the version that ships in the packaged app. [Boilerplate's pins](#boilerplate-pins) say how it is checked and bumped.
 
-It also checks that the Electron binary for your platform is in `node_modules/electron/dist`, and downloads it if not. `bun install` doesn't download it (Electron stopped doing that in version 42), so the first `just app-dev` after an install or an Electron upgrade needs network access.
+It also checks that the Electron binary for your platform is in `node_modules/electron/dist`, and downloads it if not. `bun install` doesn't download it (Electron stopped doing that in version 42), so the first `just dev` after an install or an Electron upgrade needs network access.
 
 ## Making changes
 
 | You edit | What happens |
 |----------|--------------|
 | Code the renderer runs: `packages/app-renderer/`, `packages/ui/` or a block's `View.tsx` | The renderer picks up the change through HMR. No restart. |
-| Code the main process runs: `packages/app-main/`, `packages/platform-node/`, `packages/core/` or a block's `block.ts` | The main process keeps the code it started with. `just app-dev` builds main and the preload scripts once, so stop it and run it again. |
-| The runbook you're testing with | Nothing. The session keeps the text it opened, and **View > Reload** shows that text again. Start the app with `just app-dev --watch <path>` and each save reloads the runbook, or open it again with **File > Open Runbook…**. |
+| Code the main process runs: `packages/app-main/`, `packages/platform-node/`, `packages/core/` or a block's `block.ts` | The main process keeps the code it started with. `just dev` builds main and the preload scripts once, so stop it and run it again. |
+| The runbook you're testing with | Nothing. The session keeps the text it opened, and **View > Reload** shows that text again. Start the app with `just dev --watch <path>` and each save reloads the runbook, or open it again with **File > Open Runbook…**. |
 
 ## Testing
 
@@ -53,7 +53,7 @@ just test
 just test-unit
 
 # End-to-end tests (Playwright, e2e/). Builds the app first.
-just app-test-e2e
+just test-e2e
 
 # Runbook tests: runs the baseline's runbooks under testdata/ through `runbooks test`.
 # Fetches the boilerplate CLI and the plugin binaries first.
@@ -69,24 +69,24 @@ To test one runbook, run `runbooks test` from source: `bun packages/cli/src/main
 
 ```bash
 # Build the app (electron-vite build) into app-out/
-just app-build
+just build
 
 # Compile the runbooks CLI into resources/bin/runbooks-test, for this machine or another platform
-just cli-build
-just cli-build darwin amd64
+just compile-test-cli
+just compile-test-cli darwin amd64
 
 # Package the app for this machine into out/, unsigned and as a folder (electron-builder --dir).
 # Builds the app, fetches the boilerplate CLI and the plugin binaries, and compiles the CLI first.
-just app-package
+just package-local
 
 # Run the Playwright specs tagged @packaged against that package
-just app-test-e2e-packaged
+just test-e2e-packaged
 
 # Run the package's runbooks-test on fixtures that use the bin and wasm folders beside it
 just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 ```
 
-`just app-package` makes no installer and signs nothing. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. It reads no `bunfig.toml` or `.env` from the folder it runs in. On x64, on macOS, Linux and Windows alike, it needs a CPU with SSE4.2 (Intel Nehalem or AMD Bulldozer, or newer), as Bun's documentation says of its x64 runtime. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just app-test-e2e-packaged` launches the app, as CI sets it.
+`just package-local` makes no installer and signs nothing. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. It reads no `bunfig.toml` or `.env` from the folder it runs in. On x64, on macOS, Linux and Windows alike, it needs a CPU with SSE4.2 (Intel Nehalem or AMD Bulldozer, or newer), as Bun's documentation says of its x64 runtime. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just test-e2e-packaged` launches the app, as CI sets it.
 
 The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run.
 

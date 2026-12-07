@@ -12,7 +12,7 @@
  * which block it waits for, and offers no Check until that block has run,
  * where the old frame showed Check disabled.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

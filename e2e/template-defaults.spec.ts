@@ -13,7 +13,7 @@
  * A default as written with no place to break wraps inside the form, and
  * shows on hover.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Locator } from "@playwright/test"

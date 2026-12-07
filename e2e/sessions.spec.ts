@@ -43,7 +43,7 @@
  * one. So each launch passes its own --user-data-dir, through
  * `defaultUserData`, which leaves out the fixture's.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"

@@ -15,7 +15,7 @@
  * (~/...); the rebuilt one shows it in full, and in full on hover too,
  * which is what both check.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import { X509Certificate } from "node:crypto"
 import fs from "node:fs"
