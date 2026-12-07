@@ -29,7 +29,7 @@
   ],
   "ignore": ["docs/**", "testdata/**"],
   "ignoreExportsUsedInFile": true,
-  "ignoreBinaries": ["script", "osascript", "check", "mkfifo"],
+  "ignoreBinaries": ["script", "osascript", "check"],
   "ignoreDependencies": ["tailwindcss", "tw-animate-css"],
   "electron-vite": {
     "config": ["electron.vite.app.config.ts"]
