@@ -145,6 +145,17 @@ test.describe("GitPullRequest in the window", () => {
       await expect(pr.getByRole("textbox", { name: "PR Description" })).toHaveValue(
         "## Summary\n- Adds the VPC module",
       )
+      // Preview draws the description as markdown in place of the box, and Write gives the box back.
+      await pr.getByRole("tab", { name: "Preview" }).click()
+      await expect(pr.getByRole("heading", { name: "Summary" })).toBeVisible()
+      await expect(
+        pr.getByRole("listitem").filter({ hasText: "Adds the VPC module" }),
+      ).toBeVisible()
+      await expect(pr.getByRole("textbox", { name: "PR Description" })).toBeHidden()
+      await pr.getByRole("tab", { name: "Write" }).click()
+      await expect(pr.getByRole("textbox", { name: "PR Description" })).toHaveValue(
+        "## Summary\n- Adds the VPC module",
+      )
       await expect(pr.getByRole("button", { name: "Customize commit" })).toHaveAttribute(
         "aria-expanded",
         "false",
@@ -374,6 +385,11 @@ test.describe("GitPullRequest in the window", () => {
     await expect(
       mr.getByRole("button", { name: "Create Merge Request", exact: true }),
     ).toBeVisible()
+    // Its description is empty, which has nothing to preview, said in italics.
+    await mr.getByRole("tab", { name: "Preview" }).click()
+    await expect(mr.getByText("Nothing to preview")).toHaveCSS("font-style", "italic")
+    await mr.getByRole("tab", { name: "Write" }).click()
+    await expect(mr.getByRole("textbox", { name: "MR Description" })).toHaveValue("")
   })
 })
 
