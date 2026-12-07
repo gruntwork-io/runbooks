@@ -5,14 +5,15 @@ description: Add a block (a new MDX tag) to Runbooks - settle its contract and c
 
 # Adding a block
 
-A block is its folder, `blocks/<name>/`, plus one or two registry lines. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks section, "Adding a block" with it, holds the rules. This skill orders them into steps, each ending in a check. Read that section before step 1.
+A block is its folder, `blocks/<name>/`, plus one or two registry lines and the few files step 4 and step 10 name. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks section, "Adding a block" with it, holds the rules. This skill orders them into steps, each ending in a check. Read that section before step 1.
 
-Throughout, `<Tag>` is the MDX tag (PascalCase), `<name>` its folder in kebab case (`AwsAuth` is `aws-auth`), and `<case>` a fixture's folder. Work the steps in order: each check must pass before the next step.
+Throughout, `<Tag>` is the MDX tag (PascalCase), `<name>` its folder in kebab case (`AwsAuth` is `aws-auth`), `<camelName>` its export in camel case (`awsAuth`), and `<case>` a fixture's folder. Work the steps in order: each check must pass before the next step.
 
 ## 1. Settle the contract
 
 Write these down before any code. They go in the PR description.
 
+- **Its tag**, in PascalCase, a word no code in `packages/` or `blocks/` already uses as a string, a key or a name: once the tag is registered, the lint rule `block-name-outside-its-folder` fails at every such use (registering `Note` fails it at Admonition's "Note", among others). Before the folder exists, `grep -rlE '"<Tag>"|<<Tag>' packages blocks` must print nothing.
 - **What it does**, in one sentence an author would read in the docs.
 - **Its props**: each name, type, whether it is required, its default, and a one-sentence description. The descriptions become the docs' props table.
 - **What it gives the runbook**: nothing; values a person submits; outputs, files and a pass or fail; or environment under a named scope. That picks the class (below).
@@ -61,35 +62,36 @@ bun check                      # the typecheck; `references` left out of a task 
 bun run lint                   # no-throw-in-blocks, no-node-in-block-ts, no-react-in-block-ts, ...
 ```
 
-## 3. Add the registry lines
+## 3. Write the view, if it has one
+
+A display block always has one; another class has one only if it draws more than its class's view. Write it before the registry lines: a display block registered with no view fails the typecheck at `blocks/viewMap.ts`.
+
+A display block's view takes the block's props; another class's takes `ViewPropsOf<typeof <block>>` from `@runbooks/blocks-core/registry`, the props it `shown`s. `blocks/viewMap.ts` fails the typecheck on a mismatch once the view is registered. Draw the runbook's own text (a title, a prop) through `markedOneLine` or `markedInvisible` from `@runbooks/core/protocol`, or `scripts/author-text/guard.test.ts` fails it.
+
+Check: `bun check` passes.
+
+## 4. Add the registry lines
 
 The toy-block gate (`baseline/gate/toyBlock.ts`, `just gate-toy-block-count`) proves a block needs only its folder and at most two lines outside it:
 
 1. `blocks/index.ts`: `export { <camelName> as <Tag> } from "./<name>/block.ts"`, anywhere in the file.
 2. With a view, `blocks/views.ts`: `export { <Tag>View as <Tag> } from "./<name>/View.tsx"`. With an in-process provider instead, `blocks/inProcess.ts`.
 
-The lint rule `block-name-outside-its-folder` refuses the tag anywhere else in `packages/`. Outside code, a block also changes:
+Outside code, a block also changes:
 
 - `docs/src/content/docs/authoring/blocks.md`: its line in the hand-kept list of blocks, in its group. No check covers it.
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `cosmetic` props other than `title` and `description`.
 - `docs/cspell.json`: new words its docs page uses.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
+- The coverage matrix's totals and the toy patches, which step 10 writes once the block is committed.
 
 Check:
 
 ```bash
-bun test blocks/index.test.ts -t "the registry"     # registryProblems: the tag is its own, `since` a version
-```
-
-## 4. Write the view, if it has one
-
-Type it with `ViewPropsOf` from `@runbooks/blocks-core/registry`. Draw the runbook's own text (a title, a prop) through `markedOneLine` or `markedInvisible` from `@runbooks/core/protocol`, or `scripts/author-text/guard.test.ts` fails it.
-
-Check:
-
-```bash
-bun check
-bun test --isolate blocks/views.test.ts             # each View.tsx has its line, each display block a view
+bun check                               # with the view registered, blocks/viewMap.ts checks its props
+bun run lint                            # exit 0: no block-name-outside-its-folder, so the tag collides with nothing
+bun test --isolate blocks/index.test.ts blocks/views.test.ts
+                                        # only "ships docs.mdx, and testdata ..." fails, until steps 5 and 6
 ```
 
 ## 5. Write the docs page
@@ -108,15 +110,16 @@ Each fixture is `blocks/<name>/testdata/<case>/runbook.mdx` with its `runbook_te
 
 - One fixture per behaviour an author relies on, each step naming a block by its id and its expected result.
 - `testdata/misconfigured/`: one block per configuration error the block gives, each with a step `expect: config_error` and `error_contains` holding the error's words, and one well-formed block that still works (`blocks/admonition/testdata/misconfigured/`).
-- A fixture where another block reads it, or it reads another's (`inputsId`, `{{ .outputs.<id>.<output> }}`, a reference): the coverage matrix's Reads cell.
+- A fixture for each cell of the coverage matrix a fixture can cover, as its class takes part (`just gate-coverage` prints what each cell means): Reads (another block reads it, or it reads another's: `inputsId`, `{{ .outputs.<id>.<output> }}`, a reference), Chapters (it inside a `<Chapter>`; no toy covers this one for a display block), Waits (a task or credential block waiting for one it names), Form → task and Sign-in → task. Every fixture covers CLI, MCP and Window, unless `baseline/step3.ts` leaves it out (step 9).
 
 Check:
 
 ```bash
-bun packages/cli/src/main.ts validate blocks/<name>/testdata/<case>       # no errors for a well-formed fixture
-bun packages/cli/src/main.ts validate blocks/<name>/testdata/misconfigured # each error, at its line
-bun packages/cli/src/main.ts test blocks/<name>/testdata/...              # every test case passes
-bun test blocks/index.test.ts                                             # docs page and fixtures there, each with its test file
+bun packages/cli/src/main.ts validate blocks/<name>/testdata/<case>       # "1 valid, 0 invalid. 0 errors" for a well-formed fixture
+bun packages/cli/src/main.ts validate blocks/<name>/testdata/misconfigured # each error, at its line; exit 1
+bun packages/cli/src/main.ts test blocks/<name>/testdata/...              # "0 failed"
+bun test --isolate blocks/index.test.ts blocks/views.test.ts              # "0 fail": docs page and fixtures there
+just gate-coverage                                                        # the block's row may still show **no** only where step 7's tests go
 ```
 
 ## 7. Write the unit tests
@@ -124,17 +127,17 @@ bun test blocks/index.test.ts                                             # docs
 Test as the nearest block of its class does, through its public interface:
 
 - `blocks/<name>/block.test.ts`: the block through the real parser and engine over in-memory services (`blocks/admonition/block.test.ts` for a display block, `blocks/check/block.test.ts` for a task).
-- `blocks/<name>/View.test.tsx`: the view in a page from `@runbooks/ui/test-dom` (`blocks/admonition/View.test.tsx`).
+- `blocks/<name>/View.test.tsx`: what the view draws from its props (`renderToStaticMarkup`), and in a page from `@runbooks/ui/test-dom` what it does on a click (`blocks/admonition/View.test.tsx`).
 - `blocks/<name>/cli.test.ts`, for a task that runs a process: `runbooks test` on its fixtures with a real shell (`blocks/check/cli.test.ts`).
 
-No check requires these files. The coverage matrix does require that each interaction of its class is covered:
+No check requires these files. The coverage matrix does require each cell of the block's row to be covered:
 
 ```bash
-bun test --isolate blocks/<name>
-just gate-coverage                # the block's row: no cell uncovered; exits 1 naming each `<Tag>, <interaction>`
+bun test --isolate blocks/<name>  # "0 fail" and no "error" line
+just gate-coverage                # exit 0: the block's row has no **no**; else it names each `<Tag>, <interaction>`
 ```
 
-A cell no fixture covers takes a fixture, or a test named in `baseline/gate/coverageLedger.ts` (its file, its title, what it `covers`). A cell marked `class` is covered by a toy of its class only. At least one cell beyond a client running it must be the block's own.
+A cell no fixture covers (often Reset, Reload or Trust) takes a test named in `baseline/gate/coverageLedger.ts`: its file, its title as written, and what it `covers`. A cell marked `class` is covered by a toy of its class only. At least one cell beyond a client running it must be the block's own.
 
 ## 8. A credential block
 
@@ -153,40 +156,62 @@ just check-plugin-pins                          # a plugin-served block: the pin
 
 ## 9. See it in each client
 
-`runbooks test` ran it in step 6. The rest:
+`runbooks test` and `runbooks validate` ran it in step 6. The rest:
 
 ```bash
-bun test baseline/step3Fixtures.test.ts -t "<name>"   # each fixture driven by an agent through runbooks mcp
-just dev blocks/<name>/testdata/<case>                # look at it in the window
+bun test baseline/step3Fixtures.test.ts -t "blocks/<name>/"   # "0 fail": each fixture driven by an agent through runbooks mcp
+just dev blocks/<name>/testdata/<case>                        # look at it: opens the app's window in front
 just build
 bunx playwright test --config e2e/playwright.config.ts e2e/step-3-fixtures.spec.ts --grep "blocks/<name>/"
+                                                              # one passed test per test case of its fixtures
 ```
 
 `e2e/step-3-fixtures.spec.ts` drives every block's fixtures in the window by class. If a fixture needs what it can't drive, name it in `NOT_DRIVEN` (`baseline/step3.ts`) with the spec that opens it. A test case an agent is refused by design goes in `AGENT_REFUSED` there.
 
-Then write `e2e/<name>.spec.ts` for what a person does in the window beyond the fixture's steps: its view, its clicks, instruction mode. Read the spec of your model block (`e2e/admonition.spec.ts`, `e2e/check.spec.ts`, `e2e/aws-auth.spec.ts`).
+Then write `e2e/<name>.spec.ts` for what a person does in the window beyond the fixture's steps: its view, its clicks, instruction mode. Read the spec of your model block (`e2e/admonition.spec.ts`, `e2e/check.spec.ts`, `e2e/aws-auth.spec.ts`). The window runs nothing, a form's Submit included, until the runbook is trusted: call `trust(page)` from `e2e/fixtures.ts` first.
 
 ```bash
-just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts
+just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts   # every test passed
 ```
 
-## 10. The checks before the PR
+## 10. Commit, then update the two files every block changes
 
-Run each from the repository's root. Each must show what its comment says.
+Two places outside the folder change with any new block, though AGENTS.md's list doesn't name them. Commit the block first: `just gate-toy-block-patch` refuses registry lines that aren't committed.
+
+- `baseline/gate/coverage.test.ts` holds the coverage matrix's totals, in a test's title and its `expect`. Set both to the counts `just gate-coverage` prints on its line "N covered, ... not applicable".
+- `baseline/gate/toys/*.patch` hold the registry files' blob hashes and line numbers, so each goes stale and `baseline/gate/entryPoints.test.ts` fails ("writes back a toy put in and not changed byte for byte"). Write each again:
+
+  ```bash
+  for p in baseline/gate/toys/*.patch; do t=$(basename "$p" .patch); just gate-toy-block-put "$t" && just gate-toy-block-patch "$t"; done
+  ```
+
+Check:
 
 ```bash
-just check                                          # lint, fmt-check, knip, typecheck: no output from a failure
-bun test --isolate blocks/<name> blocks/index.test.ts blocks/views.test.ts scripts baseline/baseline.test.ts baseline/gate/coverage.test.ts
-                                                    # "0 fail" and no "error" line
-bun test baseline/step3Fixtures.test.ts             # "0 fail": every fixture through runbooks test and runbooks mcp
-just gate-coverage                                  # exit 0; the block's row has no uncovered cell
-just gate-toy-block-count                           # exit 0
-just test-docs                                      # spell check, build and link check pass
+bun test --isolate baseline/gate/coverage.test.ts baseline/gate/entryPoints.test.ts baseline/gate/toyBlock.test.ts   # "0 fail"
+git status --short                                                                                                    # only the five patches and the totals
+```
+
+Commit them.
+
+## 11. The checks before the PR
+
+Run each from the repository's root, on the committed tree. Each must show what its comment says.
+
+```bash
+just check                        # exit 0: lint, fmt-check, knip and typecheck
+bun test --isolate blocks/<name> blocks/index.test.ts blocks/views.test.ts scripts baseline packages/cli/src
+                                  # "0 fail" and no "error" line: every test that loads the whole registry (about 6 minutes)
+just gate-coverage                # exit 0; the block's row has no **no**
+just gate-toy-block-count         # exit 0
+just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
-                                                    # every test passed
-git diff --name-only origin/main... | grep -v '^blocks/<name>/'
-                                                    # only the registry lines, the docs list, and what steps 3 and 8 name
+                                  # every test passed
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/(coverage\.test\.ts|coverageLedger\.ts|toys/)|baseline/step3\.ts$|docs/|resources/plugins\.lock$)'
+                                  # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
+
+Under load a test that starts a shell can hit its 5 s limit; run a failing file alone before you call it real.
 
 What the other gates check, so a failure there is read right:
 
@@ -194,4 +219,4 @@ What the other gates check, so a failure there is read right:
 - `just gate-fixtures` (and `just test-runbooks`) runs the baseline's fixtures under `testdata/`, not the block's own. It fails only if the change breaks one of them.
 - `just gate-toy-block` puts the toys in and runs the checks above over them: run it if the change touched `blocks/core/` or the engine.
 
-CI (`.github/workflows/test.yml`) runs all of these.
+CI (`.github/workflows/test.yml`) runs all of these, and `just test-unit` runs every unit test.
