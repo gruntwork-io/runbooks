@@ -194,6 +194,7 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
   hasLocalBranch: givesUp(git((c) => c.hasLocalBranch(REPO, "topic"))),
   getInfo: givesUp(git((c) => c.getInfo(REPO))),
   diff: givesUp(git((c) => c.diff(REPO))),
+  diffCounts: givesUp(git((c) => c.diffCounts(REPO, ["a"]))),
   status: givesUp(git((c) => c.status(REPO))),
   hasCommits: givesUp(git((c) => c.hasCommits(REPO))),
   hasCommitsNotIn: givesUp(git((c) => c.hasCommitsNotIn(REPO, "main"))),
