@@ -60,6 +60,7 @@ describe("the MCP tools' contract", () => {
     expect(window).toMatch(
       /`AwaitingApproval`[^.]*`ApprovalResolved`[^.]*`approved: true`[^.]*`CredentialChanged`/,
     )
+    expect(window).toMatch(/`AwaitingApproval`, never `ListingFailed`/)
     expect(window).toMatch(/no `CredentialChanged`[^.]*`Ready`/)
     // Where no window is open nothing waits for approval, so none of that.
     expect(headless).not.toContain("CredentialChanged")
