@@ -349,6 +349,16 @@ describe("the reference graph", () => {
       expect(found?.message).toEndWith(`It declares: ${"o".repeat(60)}…, ok.`)
     })
 
+    // A name holds any text, a comma and a space too: a list of them shows where each starts and ends.
+    it("delimits each output a block declares in the list, as the output it doesn't declare is", () => {
+      const [found, ...rest] = errors([
+        '<Run id="b" command="ls" outputs={["a, fake", "real"]} />',
+        '<Run id="a" command="echo {{ .outputs.b.other }}" />',
+      ])
+      expect(rest).toEqual([])
+      expect(found?.message).toEndWith("doesn't declare `other`. It declares: `a, fake`, `real`.")
+    })
+
     // A cycle names each block of its loop by its id, which the author wrote, of any length: each
     // is quoted as a message quotes a name, so a loop of long ids is not as long as they are.
     it("names each block of a cycle as a message names an id: its first 60 characters", () => {
