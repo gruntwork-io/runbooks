@@ -89,7 +89,7 @@ import {
   shownName,
 } from "@runbooks/core/credential/fake"
 import type { PluginRefusal } from "@runbooks/core/plugin/memory"
-import { debugQuoted } from "@runbooks/core/credential/rustDebug"
+import { debugQuoted, escapeDebug } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
 /** gcloud's default scopes, which Google Sign-In asks for when a block requires none. */
@@ -274,48 +274,13 @@ const DEFAULT_MACHINE: GcloudMachine = {
 const MAX_WARNED_NAME = 256
 
 /**
- * The characters Rust's `str::escape_debug` writes as `\u{hex}`, which this
- * mirrors by Unicode property, not by Rust's tables: control, private-use
- * and unassigned characters, whitespace other than the space, grapheme
- * extenders (marks Mn and Me), and the default-ignorable and format
- * characters, such as U+200B and U+202E.
- */
-const WRITTEN_AS_CODE_POINT =
-  /[\p{Cc}\p{Co}\p{Cn}\p{Cf}\p{Zl}\p{Zp}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u
-
-/** `char` as Rust's `str::escape_debug` writes it (`WRITTEN_AS_CODE_POINT`). */
-const escapedChar = (char: string): string => {
-  switch (char) {
-    case '"':
-      return '\\"'
-    case "'":
-      return "\\'"
-    case "\\":
-      return "\\\\"
-    case "\n":
-      return "\\n"
-    case "\t":
-      return "\\t"
-    case "\r":
-      return "\\r"
-    case "\0":
-      return "\\0"
-  }
-  const code = char.codePointAt(0) ?? 0
-  // Printable ASCII, and the two halfwidth marks Rust keeps.
-  if ((code >= 0x20 && code <= 0x7e) || code === 0xff9e || code === 0xff9f) return char
-  return WRITTEN_AS_CODE_POINT.test(char) ? `\\u{${code.toString(16)}}` : char
-}
-
-/**
  * `name` as the plugin's warning quotes it: every character escaped as Rust's
  * `str::escape_debug` writes it, the first MAX_WARNED_NAME characters of that
  * text, an ellipsis if any is left, in double quotes. An escape may be cut
  * in the middle.
  */
 const quotedName = (name: string): string => {
-  const written = Array.from(name).map(escapedChar).join("")
-  const chars = Array.from(written)
+  const chars = Array.from(escapeDebug(name))
   const head = chars.slice(0, MAX_WARNED_NAME).join("")
   return `"${head}${chars.length > MAX_WARNED_NAME ? "…" : ""}"`
 }

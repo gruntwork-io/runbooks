@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { debugQuoted } from "./rustDebug.ts"
+import { debugQuoted, escapeDebug } from "./rustDebug.ts"
 
 // The expected text is what `format!("{:?}", text)` prints under Rust 1.100
 // (Unicode 18), the toolchain the credential plugins are built with. Code
@@ -44,5 +44,13 @@ describe("debugQuoted", () => {
   it("keeps a space, printable ASCII, letters of other scripts and an emoji", () => {
     const kept = `a Z~ é ${String.fromCodePoint(0x65e5, 0x672c, 0x1f600, 0x0905)}`
     expect(debugQuoted(kept)).toBe(`"${kept}"`)
+  })
+})
+
+describe("escapeDebug", () => {
+  it("writes what debugQuoted writes, with no quotes around it, and escapes a single quote", () => {
+    const text = `it's a "b"\\c${String.fromCodePoint(0x09be, 0x3164)}\n`
+    expect(escapeDebug(text)).toBe(String.raw`it\'s a \"b\"\\c\u{9be}\u{3164}\n`)
+    expect(debugQuoted(text)).toBe(String.raw`"it's a \"b\"\\c\u{9be}\u{3164}\n"`)
   })
 })

@@ -1,6 +1,8 @@
 /**
  * What Rust's `{:?}` writes for a string, which the credential plugins' refusals
- * quote their values in, as a fake writes the same refusals.
+ * quote their values in, and what `str::escape_debug` writes, which the Google
+ * plugin quotes a configuration's name in, as a fake writes the same refusals.
+ * The two differ only in a single quote, which `escape_debug` escapes.
  *
  * Rust writes a character as `\u{hex}` when it is a control character, in
  * private use, white space, a Grapheme_Extend mark, default-ignorable, a format
@@ -27,8 +29,9 @@ const NAMED: { readonly [char: string]: string } = {
 const WRITTEN_AS_CODE_POINT =
   /[\p{Cc}\p{Cs}\p{Co}\p{Cn}\p{Cf}\p{White_Space}\p{Grapheme_Extend}\p{Default_Ignorable_Code_Point}]/u
 
-/** `char` as Rust's `char::escape_debug_ext` writes it, a single quote left as it is. */
-const escapedChar = (char: string): string => {
+/** `char` as Rust's `char::escape_debug_ext` writes it. */
+const escapedChar = (char: string, escapeSingleQuote: boolean): string => {
+  if (char === "'") return escapeSingleQuote ? "\\'" : char
   const named = NAMED[char]
   if (named !== undefined) return named
   const code = char.codePointAt(0) ?? 0
@@ -37,6 +40,10 @@ const escapedChar = (char: string): string => {
   return WRITTEN_AS_CODE_POINT.test(char) ? `\\u{${code.toString(16)}}` : char
 }
 
-/** `text` in double quotes as Rust's `{:?}` writes it. */
+/** `text` in double quotes as Rust's `{:?}` writes it, a single quote left as it is. */
 export const debugQuoted = (text: string): string =>
-  `"${Array.from(text).map(escapedChar).join("")}"`
+  `"${Array.from(text, (char) => escapedChar(char, false)).join("")}"`
+
+/** `text` as Rust's `str::escape_debug` writes it: no quotes around it, and a single quote escaped. */
+export const escapeDebug = (text: string): string =>
+  Array.from(text, (char) => escapedChar(char, true)).join("")
