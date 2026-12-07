@@ -1001,7 +1001,14 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
 
   it("deletes each asset by its whole name, even one with spaces, a newline or a leading -", () => {
-    const names = ["Runbooks 0.35.1.dmg", "Runbooks-0.35.1\n.dmg", "--help", "-y"]
+    const names = [
+      "Runbooks 0.35.1.dmg",
+      " leading.dmg",
+      "trailing.dmg ",
+      "Runbooks-0.35.1\n.dmg",
+      "--help",
+      "-y",
+    ]
     const { code, argv } = upload(view({ isDraft: true, targetCommitish: SHA, assets: names }))
     expect({
       code,
