@@ -2181,15 +2181,69 @@ describe("parseRunbook", () => {
             ].join("\n\n"),
           ),
       ],
+      [
+        "a prop that names a credential block of another kind",
+        "missingCapability",
+        (count: number) =>
+          parse(
+            [
+              '<GoogleLogin id="g" />',
+              ...Array.from(
+                { length: count },
+                (_, index) => `<Run id="r${index}" command="x" awsAuthId="g" />`,
+              ),
+            ].join("\n\n"),
+          ),
+      ],
+      [
+        "a block that waits for itself",
+        "cycle",
+        (count: number) =>
+          parse(
+            Array.from(
+              { length: count },
+              (_, index) => `<Run id="c${index}" command="x" dependsOn="c${index}" />`,
+            ).join("\n\n"),
+          ),
+      ],
+      [
+        "a show condition that reads an output its block declares sensitive",
+        "badProp",
+        (count: number) =>
+          parse(
+            [
+              '<CloudLogin id="cloud" />',
+              ...Array.from({ length: count }, () => '<When of="cloud" key="token" is={["x"]} />'),
+            ].join("\n\n"),
+          ),
+      ],
+      [
+        "a show condition that reads the result of its own block",
+        "badProp",
+        (count: number) =>
+          parse(
+            Array.from(
+              { length: count },
+              (_, index) => `<When id="w${index}" of="w${index}" key="K" is={["x"]} />`,
+            ).join("\n\n"),
+          ),
+      ],
     ])("builds the message of %s only for an error it lists", (_what, code, source) => {
+      // Only the names the graph says: a warning, which a parse builds as it finds it, says the
+      // block's too (`awsAuthId` warns that it is the old way to name a credential).
       const saysFor = (reading: number) => {
-        const say = spyOn(saidModule, "said")
+        const said = saidModule.said
+        let byTheGraph = 0
+        const say = spyOn(saidModule, "said").mockImplementation((text: string) => {
+          if ((new Error().stack ?? "").includes("/document/graph.ts")) byTheGraph += 1
+          return said(text)
+        })
         try {
           const listed = configErrors(source(reading))
           return {
             codes: [...new Set(listed.slice(0, MAX_ERRORS).map((error) => String(error.code)))],
             listed: listed.length,
-            said: say.mock.calls.length,
+            said: byTheGraph,
           }
         } finally {
           say.mockRestore()
