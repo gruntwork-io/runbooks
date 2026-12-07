@@ -554,11 +554,11 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
     // Ten thousand names, the 100 pages of 100 a forge's client reads, in the reverse of their order.
     const name = (at: number) => `label-${String(at).padStart(5, "0")}`
     const read = Array.from({ length: 10_000 }, (_, at) => name(at)).reverse()
-    for (const forge of ["pr-gh", "pr-gl"] as const)
+    for (const block of ["pr-gh", "pr-gl"] as const)
       await withLookups(labelled(read, true), ({ ask, signIn }) =>
         Effect.gen(function* () {
-          yield* signIn(forge === "pr-gh" ? "gh" : "gl", forge)
-          expect(yield* ask(forge, LABELS)).toEqual({
+          yield* signIn(block === "pr-gh" ? "gh" : "gl", block)
+          expect(yield* ask(block, LABELS)).toEqual({
             _tag: "Labels",
             names: Array.from({ length: MAX_LABELS }, (_, at) => name(at)),
             truncated: true,
