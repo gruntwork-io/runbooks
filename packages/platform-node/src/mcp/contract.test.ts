@@ -6,7 +6,7 @@ import {
   EngineProtocol,
   PERSON_ONLY,
 } from "@runbooks/core/protocol"
-import { type AgentCommand, TOOLS } from "./contract.ts"
+import { type AgentCommand, TOOLS, toolsFor } from "./contract.ts"
 
 const snakeCase = (tag: string) => tag.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase()
 
@@ -41,5 +41,22 @@ describe("the MCP tools' contract", () => {
       .filter(([, { hints }]) => !hints.readOnlyHint)
       .map(([tag]) => tag)
     expect([...actions].sort()).toEqual(changing.sort())
+  })
+
+  it("tells an agent that act_on_block answers ListingFailed, and that set_inputs refuses its parts of a field only the person sets", () => {
+    for (const served of ["window", "headless"] as const) {
+      const tools = toolsFor(served)
+      expect(tools.ActOnCredential.description).toMatch(/`ListingFailed`/)
+      expect(tools.SetValues.description).toMatch(/`setBy: "person"`[^.]*`parts`[^.]*`rejected`/)
+    }
+  })
+
+  it("sends no agent to a window where none is open, in act_on_block and set_inputs", () => {
+    const headless = toolsFor("headless")
+    for (const tool of [headless.ActOnCredential, headless.SetValues])
+      expect({ name: tool.name, said: /in the window/i.test(tool.description) }).toEqual({
+        name: tool.name,
+        said: false,
+      })
   })
 })
