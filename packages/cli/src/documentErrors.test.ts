@@ -114,7 +114,7 @@ describe("why a test case fails on its runbook's errors", () => {
 
   it("lists each error in the first case, after how many there are and what to do", () => {
     expect(failedOnErrors(listing, false).split("\n")).toEqual([
-      "The runbook has 2 configuration errors, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.",
+      "The runbook has 2 configuration errors in blocks no `config_error` step of this test case names, so no block ran. Fix the errors, or give the test case a `config_error` step for each block that has one.",
       "[Widget] Line 3: error at 3",
       "[Widget] Line 7: error at 7",
     ])
@@ -122,13 +122,13 @@ describe("why a test case fails on its runbook's errors", () => {
 
   it("says the later cases have the same, in one line", () => {
     expect(failedOnErrors(listing, true)).toBe(
-      "The runbook has the same 2 configuration errors, listed above, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.",
+      "The runbook has the same 2 configuration errors in blocks no `config_error` step of this test case names, listed above, so no block ran. Fix the errors, or give the test case a `config_error` step for each block that has one.",
     )
   })
 
   it("says one error, not one errors", () => {
     expect(failedOnErrors(documentErrors([block(error(3))], RUNBOOK), false)).toStartWith(
-      "The runbook has 1 configuration error, so no block ran.",
+      "The runbook has 1 configuration error in blocks",
     )
   })
 })
