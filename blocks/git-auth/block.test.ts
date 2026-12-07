@@ -740,6 +740,26 @@ describe("GitAuth's props, as the parser reports them", () => {
     for (const { message } of errors) expect(message).not.toContain(SECRET)
   })
 
+  it("names the instance an http:// or allowPlainHttp refusal is about by its start, in at most 253 characters, each character a reader doesn't see as its code point", () => {
+    const filler = "a".repeat(100_000)
+    const errors = errorsIn(
+      '<Run id="mint" command="make" outputs={["host"]} />',
+      `<GitLabAuth id="a" title="t" instanceUrl="http://{{ .outputs.mint.host\u202E }}" />`,
+      `<GitLabAuth id="b" title="t" instanceUrl="http://{{ .outputs.mint.host ${filler} }}" />`,
+      `<GitLabAuth id="c" title="t" instanceUrl="HTTPS://${filler}{{ .outputs.mint.host }}" allowPlainHttp />`,
+    )
+    const cut = (text: string) => `${text}${"a".repeat(253 - text.length)}…`
+    expect(errors.map(({ line, prop, message }) => [line, prop, message.length < 700])).toEqual([
+      [3, "instanceUrl", true],
+      [5, "instanceUrl", true],
+      [7, "allowPlainHttp", true],
+    ])
+    const [marked, long, pinned] = errors.map(({ message }) => message)
+    expect(marked).toContain("it names http://{{ .outputs.mint.host<U+202E> }}, a GitLab instance")
+    expect(long).toContain(`it names ${cut("http://{{ .outputs.mint.host ")}, a GitLab instance`)
+    expect(pinned).toContain(`this block pins ${cut("HTTPS://")}: remove it`)
+  })
+
   // allowPlainHttp beside an https:// instance allowed
   // nothing, silently, as it did on a block that pins none (60b63ec33).
   it("refuses allowPlainHttp where it would allow nothing: on a block that pins no GitLab instance, or beside one written over https://", () => {
