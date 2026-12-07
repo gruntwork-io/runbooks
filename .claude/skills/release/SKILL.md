@@ -9,7 +9,7 @@ A release is a GitHub release pinned to one commit of `main`. The Build and Rele
 
 Do the steps in order. `X.Y.Z` is the new version, `vX.Y.Z` its tag, `vPREV` the last published tag, and `<sha>` the full 40-character lowercase SHA of the commit released.
 
-**Wait for the maintainer's go before each outward step**: pushing and opening the uptick PR, starting the workflow (which both creates the draft and starts the build), rerunning its jobs, deleting a draft, and writing the notes into the draft. Never merge the uptick PR and never publish the release: both are the maintainer's.
+**Wait for the maintainer's go before each outward step**: pushing and opening a PR (the plugin bump of step 1.5, the macOS floor's, the uptick), starting the workflow (which both creates the draft and starts the build), rerunning its jobs or CI's, deleting a draft, and writing the notes into the draft. Never merge a PR and never publish the release: both are the maintainer's.
 
 Work in worktrees of your own (`git worktree add`), never in a checkout another session may be using.
 
@@ -48,16 +48,24 @@ Stop and report the first check that fails.
 
 ## 2. The uptick PR
 
-The uptick changes only `"version"` in `package.json`, as every release from 0.28.0 to 0.35.0 did: `bun.lock` doesn't hold it, and the build reads it from `package.json`.
+The uptick changes only `"version"` in `package.json`: `bun.lock` doesn't hold it, and the build reads it from `package.json`. To see what the last one changed, diff the commit vPREV targets with its parent:
+
+```bash
+t=$(gh release view vPREV --json targetCommitish --jq .targetCommitish)
+git diff --stat "$t^1" "$t"                                  # package.json | 2 +-
+```
 
 1. Set `"version": "X.Y.Z"` in `<dir>/package.json`. `git -C <dir> diff --stat` must show `package.json | 2 +-` and nothing else.
 2. If Electron changed major version since vPREV, check the macOS floor first (below).
-3. Commit as `chore: uptick to X.Y.Z`. On the maintainer's go, push and open the PR with that title, and in its body the PRs since vPREV:
+3. Commit as `chore: uptick to X.Y.Z`. On the maintainer's go, push and open the PR with that title. Its body says "Bumps the app version to X.Y.Z for the next release." and lists the PRs merged since vPREV, as `- title (#N)`, with no `@login`: GitHub notifies each account a PR body names. This turns GitHub's generated notes into that list, dropping their "by @login in URL" and their "New Contributors":
 
    ```bash
    gh api repos/gruntwork-io/runbooks/releases/generate-notes \
-     -f tag_name=vX.Y.Z -f target_commitish=main -f previous_tag_name=vPREV --jq .body
+     -f tag_name=vX.Y.Z -f target_commitish=main -f previous_tag_name=vPREV --jq .body \
+     | sed -nE 's|^\* (.*) by @[^ ]+ in https://github\.com/gruntwork-io/runbooks/pull/([0-9]+)$|- \1 (#\2)|p'
    ```
+
+   Then `grep -c @` on the list must print 0: put a title that holds an `@`, such as a dependency's `@types/node`, in backticks.
 
 4. Wait for its CI to pass and for the maintainer to merge it. `<sha>` is the commit the merge made on `main`, which `git rev-parse origin/main` also prints right after the merge:
 
@@ -85,11 +93,12 @@ macOS 13 is Darwin 22, 14 is 23, 15 is 24, 26 is 25. If the floor is above `MINI
 On the maintainer's go, start the workflow. This one step creates the draft release and starts the build:
 
 ```bash
+before=$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId // 0')
 gh workflow run release.yml -f version=vX.Y.Z -f commit=<sha>
-gh run list --workflow release.yml --limit 1 --json databaseId,url,createdAt   # the run just started
+gh run list --workflow release.yml --limit 5 --json databaseId,url --jq ".[] | select(.databaseId > $before) | .url"
 ```
 
-Don't add `--ref`: the run takes `main`'s copy of the workflow, and builds `<sha>`.
+Don't add `--ref`: the run takes `main`'s copy of the workflow, and builds `<sha>`. The last command prints the new run's URL, whose last part is its id; GitHub can take a few seconds to list it, so until it prints one, run it again. `--limit 1` alone, right after the dispatch, can list the previous release's run.
 
 Its Validate Release job checks these in order, before it creates anything. A refused run creates nothing; its error annotation names the input, its value and what was expected (`gh run view <run id> --log-failed`):
 
@@ -101,7 +110,7 @@ Its Validate Release job checks these in order, before it creates anything. A re
 | `package.json` at the commit holds `X.Y.Z` | The uptick hasn't merged, or the commit is older than it: pass its merge commit. |
 | `version` is the next patch, minor or major of the highest published `vX.Y.Z`, with no published release or tag | Pass one of the three versions the annotation lists. One already published or tagged needs a new uptick to another version. |
 | CI (`test.yml`) concluded `success` on a push to `main` at the commit | No such run: pass a commit that was `main`'s head when CI ran. One under way or failed: wait for it, or rerun it on the maintainer's go, then start again. |
-| `APP_USER_DATA` in `packages/platform-node/src/mcp/contract.ts` is `"runbooks"` | Stop and tell the maintainer: a PR to `main` must set it back, and the release is of a commit after it. |
+| `APP_USER_DATA` in `packages/platform-node/src/mcp/contract.ts` at the commit is `"runbooks"`; an older commit that lacks the file is refused here too | Stop and tell the maintainer: a PR to `main` must set it back, and the release is of a commit after it. |
 
 Last, it creates the draft release `vX.Y.Z`, titled `vX.Y.Z`, targeting `<sha>`, with GitHub's generated notes from `vPREV` on, which step 7 replaces. If drafts of the version are already there:
 
@@ -115,9 +124,16 @@ Last, it creates the draft release `vX.Y.Z`, titled `vX.Y.Z`, targeting `<sha>`,
 gh run watch <run id> --exit-status      # in the background; exits 0 once every job passed
 ```
 
-A second run of the same version waits for the first to finish; it doesn't cancel it. Upload Release Assets attaches only to a draft that still targets `<sha>`: if the draft is published or retargeted during the build, it uploads nothing. Never pass `--target` to `gh release edit`.
+A second run of the same version waits for the first to finish; it doesn't cancel it. GitHub keeps one waiting run of a version, though: a third run cancels the second while it waits. Upload Release Assets attaches only to a draft that still targets `<sha>`: if the draft is published or retargeted during the build, it uploads nothing. Never pass `--target` to `gh release edit`.
 
-The last four releases' runs took 12 to 17 minutes: Validate under 15 s, Build Linux 1.5 to 2.5 min, Build Windows 3 to 4 min, Build macOS 10.5 to 14.5 min, Upload 1 to 2.5 min. Those runs built an app without the plugins or the compiled CLI. Build macOS, which packages both architectures one after the other, now fetches the plugins and compiles the CLI for each too, so expect it to run longer. Write the notes (step 5) meanwhile.
+Build macOS, which packages both architectures one after the other, takes longest. To see how long the last release's jobs took:
+
+```bash
+id=$(gh run list --workflow release.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run view "$id" --json jobs --jq '.jobs[] | "\(.name)\t\(((.completedAt | fromdate) - (.startedAt | fromdate)) / 60 | floor) min"'
+```
+
+Write the notes (step 5) meanwhile.
 
 When it passes, check the draft:
 
@@ -225,7 +241,7 @@ Each change a reader would want to see gets a picture:
 | It shows in one frame: a new field, label, layout or style | A still (`.png`) |
 | Nothing visible, or a fix whose "after" looks like any other screen | None |
 
-Read [media.md](media.md) before taking any: it builds the release commit and runs `capture.ts`, which launches the app with its window never shown, a mock keychain and a user data folder of its own, signs auth blocks in against the fakes, and refuses a picture that shows the machine's home folder, user name or host name. Then look at every picture yourself for anything else private. Keep the files in the scratch folder: never commit them or attach them to the release.
+Read [media.md](media.md) before taking any: it builds the release commit and runs `capture.ts`, which launches the app with its window never shown, a mock keychain, its own user data and an empty home folder, and signs auth blocks in against the fakes. It refuses a picture whose text holds the machine's home folder, user name or host name: a still's block as it is shot, and a recording's whole page, text and field values, at every change from before its first frame to after its last. It can't read text drawn into an image, and knows no other private data, so look at every picture yourself too (media.md, "No private data"). Keep the files in the scratch folder: never commit them or attach them to the release.
 
 ## 7. Hand over
 

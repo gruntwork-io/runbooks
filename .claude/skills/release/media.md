@@ -37,6 +37,8 @@ mise x node -- node .claude/skills/release/capture.ts <runbook> <block-id> <out>
 - `--run` runs a block to Done before the picture, in the order given. A sign-in that finishes by itself, such as a fake login found in the environment, counts.
 - On success it prints the file, its size in pixels and its size in bytes, tab-separated, and exits 0. It exits 1 on a failure and 2 on bad arguments, with the reason on stderr.
 - The window is never shown, so it never comes in front of the person or takes focus. If the session has a focus guard for Electron launches, run the command through it anyway.
+- The app gets an empty home folder of its own under `/tmp`, so a script the runbook runs reads none of the person's dotfiles: `git config --global user.name` prints nothing. `--env HOME=<folder>` gives it another.
+- A SIGINT or SIGTERM closes the app and removes its folder before the script exits.
 
 Examples, each run on the app, `<scratch>` the session's scratch folder:
 
@@ -60,7 +62,7 @@ mise x node -- node .claude/skills/release/capture.ts blocks/aws-auth/testdata/d
 
 ### Signed-in blocks without real accounts
 
-The app runs with `RUNBOOKS_FAKE_CREDENTIALS=1`, so AwsAuth, GoogleAuth and AzureAuth sign in against the fakes in `blocks/<name>/fake.ts`, and GitAuth takes a token from its variables at face value and sends it nowhere. Nothing reads the person's own `~/.aws`, `gh`, `glab` or `az` logins.
+The app runs with `RUNBOOKS_FAKE_CREDENTIALS=1`, so AwsAuth, GoogleAuth and AzureAuth sign in against the fakes in `blocks/<name>/fake.ts`, and GitAuth takes a token from its variables at face value and sends it nowhere. With its empty home folder, nothing reads the person's own `~/.aws`, `gh`, `glab` or `az` logins either.
 
 - Each fake's header comment lists the logins it knows and the variable or sign-in each needs. The e2e specs (`e2e/aws-auth.spec.ts`, `e2e/google-auth.spec.ts`, `e2e/azure-auth.spec.ts`, `e2e/git-auth.spec.ts`) show the `--env` values and clicks for each state.
 - A detected login that the block doesn't pin waits for the person to confirm it. A still of that needs the custom steps below, or a block that pins the account, as `prod` in `blocks/aws-auth/testdata/detect` does.
@@ -76,7 +78,6 @@ import { frameOf, openHidden, privateTextOf, runToDone, stillOf } from "<dir>/.c
 
 const refused = privateTextOf({ home: os.homedir(), user: os.userInfo().username, host: os.hostname() })
 const { page, close } = await openHidden("testdata/sample-runbooks/my-first-runbook", {
-  env: { HOME: os.homedir(), PATH: "/usr/bin:/bin:/usr/sbin:/sbin", RUNBOOKS_FAKE_CREDENTIALS: "1" },
   theme: "light",
   size: { width: 1440, height: 2400 },
 })
@@ -92,7 +93,7 @@ try {
 }
 ```
 
-For a recording, open the page at `{ width: 1440, height: 810 }` and pass the steps to `record(page, file, refused, async (pointer) => { ... })`, clicking with `pointer.click(locator)`, which glides the drawn pointer to the target first and holds after. `frameOf(page, id)` is a block's frame; the e2e specs show the roles and names of each block's controls.
+`openHidden` gives the app the same environment and empty home folder as the command, and takes `env` to add to it, as `--env` does. For a recording, open the page at `{ width: 1440, height: 810 }` and pass the steps to `record(page, file, refused, async (pointer) => { ... })`, clicking with `pointer.click(locator)`, which glides the drawn pointer to the target first and holds after. `frameOf(page, id)` is a block's frame; the e2e specs show the roles and names of each block's controls.
 
 ## Sizes
 
@@ -104,16 +105,16 @@ Match the last releases:
 
 ## No private data
 
-`capture.ts` refuses to write a picture whose text holds the home folder, the user name or the host name, and names the line it saw it on. Its text check can't see what is drawn, so look at every picture too:
+`capture.ts` refuses to write a picture whose text holds the machine's home folder, user name or host name, and names each line it saw one on, masked. For a still it reads the block as it is shot. For a recording it reads the whole page, the text shown and the fields' values, before the first frame, after every change to the page until the last, and once more at the end: a line a block shows only while it runs, then folds away, is refused too. It knows no other private data, and can't read text drawn into an image, so look at every picture too:
 
 - A still: open it with the Read tool.
-- A recording: tile frames into one image and open that.
+- A recording: tile one frame a second into images of nine, numbered, and open each. A 25 second clip gives three.
 
   ```bash
-  ffmpeg -v error -i <scratch>/check-git.mp4 -vf "fps=1,scale=720:405,tile=3x3" -frames:v 1 <scratch>/check-git-frames.png
+  ffmpeg -v error -i <scratch>/check-git.mp4 -vf "fps=1,scale=720:405,tile=3x3" <scratch>/check-git-frames-%02d.png
   ```
 
-Look for account names, email addresses, tokens, real account or subscription IDs, paths under a home folder, and tool paths under a version manager. A script the runbook runs sees the real `HOME`, so a demo that prints it is refused: change the demo.
+Look for account names, email addresses, tokens, real account or subscription IDs, paths under a home folder, and tool paths under a version manager. A script the runbook runs sees the empty home folder under `/tmp`, which isn't private.
 
 ## Where the files go
 
