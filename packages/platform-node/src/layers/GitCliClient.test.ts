@@ -1664,6 +1664,20 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
     expect(outcome.killed).toBe(true)
   })
 
+  it("answers a failure, not a repository with no commit, when the git that resolves HEAD is stopped at 60 seconds", async () => {
+    const outcome = await whileGitRuns(
+      (client) => client.hasCommits(os.tmpdir()),
+      (run, running) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(MINUTE)
+          return { args: running.args, after: yield* endOfRun(run), killed: running.killed() }
+        }),
+    )
+    expect(outcome.args).toEqual(["rev-parse", "--verify", "--quiet", "HEAD"])
+    expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
+    expect(outcome.killed).toBe(true)
+  })
+
   it("stops a git that lists, such as status, still running at 60 seconds, and not before", async () => {
     const outcome = await whileGitRuns(
       (client) => client.status(os.tmpdir()),
