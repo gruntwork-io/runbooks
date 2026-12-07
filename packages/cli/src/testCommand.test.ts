@@ -2864,6 +2864,104 @@ tests:
         expect(seen.runs).toBe(0)
       }, 60_000)
 
+      describe("what its failure says to do", () => {
+        /** The advice a failure gives for each kind of error left: its parts, not its words. */
+        const advice = (message: string | undefined) => ({
+          step: message?.includes("give the test case a `config_error` step") ?? false,
+          id: message?.includes("give it an id") ?? false,
+          fewer: message?.includes(`${MAX_ERRORS} or fewer`) ?? false,
+        })
+
+        it("advises a config_error step for a block with an id that no step names, and an id for a block with none, each only where it applies", async () => {
+          runbook(
+            [
+              "# Kinds",
+              '<Script id="named" exit="x" />',
+              '<Script id="unnamed" exit="y" />',
+              '<Script say={["no id"]} />',
+            ].join("\n\n"),
+            `version: 1
+tests:
+  - name: leaves both kinds
+    steps:
+      - block: named
+        expect: config_error
+`,
+          )
+          const { stdout } = await runTest(["rb", "--output", "json"])
+          const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+          expect(test!.message).toStartWith("The runbook has 2 configuration errors")
+          expect(advice(test!.message)).toEqual({ step: true, id: true, fewer: false })
+        })
+
+        it("advises only an id when the errors left are in blocks with none", async () => {
+          runbook(
+            ["# Kinds", '<Script id="named" exit="x" />', '<Script say={["no id"]} />'].join(
+              "\n\n",
+            ),
+            `version: 1
+tests:
+  - name: leaves the block with no id
+    steps:
+      - block: named
+        expect: config_error
+`,
+          )
+          const { stdout } = await runTest(["rb", "--output", "json"])
+          const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+          expect(test!.message).toStartWith("The runbook has 1 configuration error")
+          expect(advice(test!.message)).toEqual({ step: false, id: true, fewer: false })
+        })
+
+        it("advises fewer errors, and no step, when only the error that counts the rest is left, though every block is named", async () => {
+          const ids = Array.from({ length: MAX_ERRORS + 1 }, (_, index) => `b${index}`)
+          runbook(
+            ["# Over", ...ids.map((id) => `<Script id="${id}" exit="x" />`)].join("\n\n"),
+            `version: 1
+tests:
+  - name: names every block
+    steps:
+${ids.map((id) => `      - block: ${id}\n        expect: config_error\n`).join("")}`,
+          )
+          const { stdout } = await runTest(["rb", "--output", "json"])
+          const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+          expect(test!.message).toStartWith("The runbook has 1 configuration error")
+          expect(advice(test!.message)).toEqual({ step: false, id: false, fewer: true })
+        })
+
+        it("names a config_error step whose block no runbook block has, which the case failed on its errors before reaching", async () => {
+          runbook(
+            ["# Typo", '<Script id="one" exit="x" />', '<Script id="two" say={["fine"]} />'].join(
+              "\n\n",
+            ),
+            `version: 1
+tests:
+  - name: misspells it
+    steps:
+      - block: onee
+        expect: config_error
+  - name: misspells it again, and the same error is left
+    steps:
+      - block: oone
+        expect: config_error
+  - name: names it
+    steps:
+      - block: one
+        expect: config_error
+      - block: two
+`,
+          )
+          const { stdout } = await runTest(["rb", "--output", "json"])
+          const [misspells, again, names] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+          expect(misspells!.message).toStartWith("The runbook has 1 configuration error")
+          expect(misspells!.message).toContain('"onee"')
+          expect(again!.message).toStartWith("The runbook has the same 1 configuration error")
+          expect(again!.message).toContain('"oone"')
+          expect(again!.message).not.toContain('"onee"')
+          expect(names!.outcome).toBe("passed")
+        })
+      })
+
       it("fails a test case on the error of a block with no id, which no step can name, though it names a repeated id", async () => {
         runbook(
           [
