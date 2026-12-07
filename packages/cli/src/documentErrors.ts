@@ -7,6 +7,7 @@
  */
 import { byPlace, type ConfigError, MAX_ERRORS } from "@runbooks/core/document/configError"
 import { restCount, restMessage } from "@runbooks/core/document/foundErrors"
+import { markedOneLine } from "@runbooks/core/document/invisible"
 import { blockErrorLine } from "@runbooks/core/document/place"
 
 /** A block of the document with errors: its tag, and each as the document holds it. */
@@ -20,7 +21,12 @@ export interface DocumentErrors {
   readonly errors: ReadonlyArray<ConfigError>
   /** How many errors the runbook has: those the document lists, and those it counts. */
   readonly total: number
-  /** The first `MAX_ERRORS`, each as the window lists it, then one line that counts the rest. */
+  /**
+   * The first `MAX_ERRORS`, each as the window lists it, then one line that
+   * counts the rest. A message quotes the runbook's own text, so each line
+   * writes what a reader doesn't see, a line break among it, as its code
+   * point: no message can end its line and start another.
+   */
   readonly lines: ReadonlyArray<string>
 }
 
@@ -51,14 +57,16 @@ export function documentErrors(
     errors: entries.map(({ error }) => error),
     total: listed.length + counted,
     lines: [
-      ...shown.map(({ tag, error }) => blockErrorLine(tag, error, runbook)),
+      ...shown.map(({ tag, error }) => markedOneLine(blockErrorLine(tag, error, runbook))),
       ...(last === undefined || rest === 0
         ? []
         : [
-            blockErrorLine(
-              last.tag,
-              { location: last.error.location, message: restMessage(rest) },
-              runbook,
+            markedOneLine(
+              blockErrorLine(
+                last.tag,
+                { location: last.error.location, message: restMessage(rest) },
+                runbook,
+              ),
             ),
           ]),
     ],
