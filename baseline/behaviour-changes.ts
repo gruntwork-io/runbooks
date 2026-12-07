@@ -523,7 +523,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "A file over 1 MiB, a folder over 8 MiB, 2,000 files and folders or 16 levels, a block whose files read over 1,000 distinct inputs, and each block after the runbook's blocks have read 10,000 between them, is a configuration error at the path the block names",
     unpinned:
-      "No baseline fixture or old e2e spec names a path near a limit: the largest folder a block names under testdata/ is demo2's templates, 164 KB in 73 files, its largest file 164 KB (a PNG), and the most inputs a runbook's files read is 11 (demo3), 9 in one block (lambda). packages/core/src/test-utils/runbookFilesContract.ts tests the loader's limits for each file system, and packages/core/src/document/parse.test.ts and fileReadsMemory.test.ts the inputs'.",
+      "No baseline fixture or old e2e spec names a path near a limit: of the 140 runbooks under testdata/, blocks/*/testdata/ and e2e/runbooks/ that parse, the largest file a block names is 11,250 bytes (demo2's templates/infra-live-elements/README.md), the largest folder 25,512 bytes in 10 files and folders (that same folder), and the most inputs a runbook's files read is 11 (demo3), 9 in one block (lambda). packages/core/src/test-utils/runbookFilesContract.ts tests the loader's limits for each file system, and packages/core/src/document/parse.test.ts and fileReadsMemory.test.ts the inputs'.",
   },
   /**
    * What reading a runbook may cost (packages/core/src/document/
