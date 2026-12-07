@@ -2984,12 +2984,16 @@ describe("names and words a provider gives, drawn in the card", () => {
     drawn({
       _tag: "SigningIn",
       method: "sso",
-      url: `javascript:${HOSTILE}`,
-      code: `AB${HOSTILE}CD`,
+      url: `javascript:${HOSTILE}\n\t`,
+      code: `AB${HOSTILE}\n\tCD`,
       waiting: true,
     })
     // The page's address, drawn as text, and the code: two texts.
     marked(2)
+    // Each is drawn as one line: its line break and tab are marked too.
+    const marks = Array.from(document.querySelectorAll("mark"), (mark) => mark.textContent)
+    expect(marks.filter((mark) => mark === "U+000A")).toHaveLength(2)
+    expect(marks.filter((mark) => mark === "U+0009")).toHaveLength(2)
   })
 
   it.each([
