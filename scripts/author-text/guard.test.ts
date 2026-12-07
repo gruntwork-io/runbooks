@@ -60,6 +60,18 @@ const ran: string[] = []
 const drewOutput: string[] = []
 /** The blocks whose document the guard ran a task of, and saw the path a tool was found at. */
 const drewToolPath: string[] = []
+/** What each block says while a run of it goes on and when it ends with a warning, which of the texts below the guard saw drawn, by block. */
+const drewRunWords = new Map<string, ReadonlyArray<string>>()
+
+/** The texts a block's author gives for a run that goes on and for one that ends with a warning. */
+const RUN_WORDS = [
+  "Command.runningMessage",
+  "Check.runningMessage",
+  "Check.warnMessage",
+  "Finish.runningMessage",
+  "Finish.warnMessage",
+]
+
 /** The blocks whose document the guard ran a task of, and saw a unit, an address and a value of the plan it left. */
 const drewPlan: string[] = []
 
@@ -658,6 +670,10 @@ describe("a runbook that hides characters in every text a block takes", () => {
       if (RUN_LABELS.every((label) => shown.includes(label))) ran.push(document.block.name)
       if (shown.includes(OUTPUT_LABEL)) drewOutput.push(document.block.name)
       if (shown.includes(PATH_LABEL)) drewToolPath.push(document.block.name)
+      drewRunWords.set(
+        document.block.name,
+        RUN_WORDS.filter((label) => shown.includes(label)),
+      )
       if (PLAN_LABELS.every((label) => shown.includes(label))) drewPlan.push(document.block.name)
       expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
         block: document.block.name,
@@ -750,6 +766,12 @@ describe("the guard", () => {
 
   it("ran the check of the blocks that look for tools, and drew the path it found each at", () => {
     expect(drewToolPath).toEqual(expect.arrayContaining(["Prerequisites"]))
+  })
+
+  it("held a run of the blocks that say something while one goes on or ends with a warning, and drew what they say", () => {
+    expect(drewRunWords.get("Command")).toEqual(["Command.runningMessage"])
+    expect(drewRunWords.get("Check")).toEqual(["Check.runningMessage", "Check.warnMessage"])
+    expect(drewRunWords.get("Finish")).toEqual(["Finish.runningMessage", "Finish.warnMessage"])
   })
 
   it("ran the scripts of the blocks that run one, and drew the plan they left, to a resource's changes", () => {
