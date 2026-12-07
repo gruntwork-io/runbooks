@@ -1678,6 +1678,20 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
     expect(outcome.killed).toBe(true)
   })
 
+  it("answers a failure, not that there is no such branch, when the git that looks for it is stopped at 60 seconds", async () => {
+    const outcome = await whileGitRuns(
+      (client) => client.hasLocalBranch(os.tmpdir(), "feature/x"),
+      (run, running) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(MINUTE)
+          return { args: running.args, after: yield* endOfRun(run), killed: running.killed() }
+        }),
+    )
+    expect(outcome.args).toEqual(["rev-parse", "--verify", "--quiet", "refs/heads/feature/x"])
+    expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
+    expect(outcome.killed).toBe(true)
+  })
+
   it("stops a git that lists, such as status, still running at 60 seconds, and not before", async () => {
     const outcome = await whileGitRuns(
       (client) => client.status(os.tmpdir()),
