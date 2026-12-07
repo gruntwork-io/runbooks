@@ -1350,6 +1350,14 @@ describe("parseRunbook", () => {
       90_000,
     )
 
+    it.each([
+      ["a fence in a list item, which ends with the item", "- a\n  ```\n"],
+      ["a fence in a quote in a list item", "- a\n  > ```\n> "],
+    ])("counts what follows %s", (_what, before) => {
+      // micromark reads the emphasis after the fence, which ended with the item before it.
+      expect(timed(`# Deploy\n\n${before}${"*a_".repeat(6_000)}\n`).codes).toEqual(["tooSlow"])
+    })
+
     it("names the item or mark where a runbook passed the limit, and what the limit is", () => {
       const [item] = errors(`# Deploy\n\n${"- x\n".repeat(6_000)}`)
       expect(item?.code).toBe("tooSlow")

@@ -224,6 +224,29 @@ describe("previewTree", () => {
     expect(refusalOf(source)?.message).toContain("line 3")
   })
 
+  describe("fenced code that plain markdown does not read as code", () => {
+    // A preview's text is read as CommonMark: four spaces before three
+    // backticks are indented code, not a fence, and a fence in a list item
+    // ends with the item. Each text took 2 to 15 s to read, and is under the
+    // 65,536 characters a preview takes.
+    const MOST_PREVIEW_CHARS = 65_536
+
+    it.each([
+      ["emphasis behind a fence indented by four spaces", `    \`\`\`\n${"*a_".repeat(21_000)}`],
+      [
+        "emphasis behind a fence in a list item, which ends with the item",
+        `- a\n  \`\`\`\n${"*a_".repeat(21_000)}`,
+      ],
+      [
+        "links behind a fence indented by four spaces",
+        `    \`\`\`\n${"[".repeat(8_000)}a${"](x)".repeat(8_000)}`,
+      ],
+    ])("refuses %s, as it refuses the same text with no fence before it", (_what, source) => {
+      expect(source.length).toBeLessThan(MOST_PREVIEW_CHARS)
+      expect(refusalOf(source)?.reason).toBe("tooMuch")
+    })
+  })
+
   it("refuses a text that holds more list items than a runbook may", () => {
     expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS))).toBeUndefined()
     expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS + 1))).toMatchObject({ reason: "tooMuch" })
