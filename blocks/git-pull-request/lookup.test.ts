@@ -1,12 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineCredential, LookupFailed } from "@runbooks/blocks-core/contract"
+import { BlockId, defineCredential, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig, ProviderInfo } from "@runbooks/core/credential/provider"
 import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { type EngineClient, Forbidden, LIMITS, type SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { GitClientShape, StatusEntry } from "@runbooks/core/services/GitClient"
 import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClientShape } from "@runbooks/core/services/GitLabClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
@@ -68,6 +69,8 @@ const REMOTES: Readonly<Record<string, string | undefined>> = {
   embeddedplain: "http://someone:FAKESECRET1234@github.com/acme/embeddedplain.git",
   keys: "git@github.com:../../user/keys.git",
   noorigin: undefined,
+  // A repository whose clone checked out the branch trunk (`RepositoryRef.branch`).
+  trunk: "https://github.com/acme/trunk.git",
   late: "https://github.com/acme/late.git",
 }
 
@@ -87,6 +90,7 @@ const PAGE = {
   "pr-noorigin": { repository: "noorigin", account: "gh" },
   "pr-keys": { repository: "keys", account: "gh" },
   "pr-late": { repository: "late", account: "gh" },
+  "pr-trunk": { repository: "trunk" },
   "pr-ghplain": { repository: "infra", account: "ghplain" },
   "pr-glplain": { repository: "lab", account: "glplain" },
   "pr-embedded": { repository: "embedded", account: "ghplain" },
@@ -170,6 +174,39 @@ const forge = (config: ProviderConfig) => {
   }
 }
 
+/** What git and the disk say of a repository: what changed, the files as they are, and the commits ahead of each ref. */
+interface World {
+  readonly status: ReadonlyArray<StatusEntry>
+  /** The files on disk, by their path in the repository. */
+  readonly files?: Readonly<Record<string, string>>
+  readonly diff?: GitClientShape["diff"]
+  /** git's count of the commits `HEAD` has that `ref` doesn't. */
+  readonly ahead: (ref: string) => ReturnType<GitClientShape["countCommitsNotIn"]>
+  /** git can't list the changes: its failure. */
+  readonly unreadable?: GitError
+}
+
+/** A clone that checked out the branch trunk, as GitClone's does of the branch it cloned. */
+const checkout = defineTask({
+  name: "Checkout",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ url: Schema.String }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["network"],
+  outputs: () => ({}),
+  paths: (p) => ({
+    target: { root: "working", path: p.url.split("/").at(-1) ?? "repo" },
+  }),
+  repository: "target",
+  outsideState: true,
+  run: () => Stream.make({ _tag: "CheckedOut" as const, branch: "trunk" }),
+  instruction: () => [],
+})
+
 /** What a fake client was asked: the call, its arguments, and the token and host it was sent. */
 interface Call {
   readonly call: string
@@ -191,6 +228,9 @@ interface Lookups {
   readonly calls: Array<Call>
   /** The folders git was asked for the origin of. */
   readonly asked: Array<string>
+  /** The folders git was asked for the changes of, and the refs it was asked to count commits since. */
+  readonly changed: Array<string>
+  readonly counted: Array<string>
   /** Signs `account` in, and waits for `block`, which names its login, to be ready to run. */
   readonly signIn: (account: Account, block: Page) => Effect.Effect<void, unknown>
   readonly ask: (block: Page, request: unknown) => Effect.Effect<unknown, unknown>
@@ -203,7 +243,8 @@ const runbook = (): string =>
   [
     ...(Object.keys(ACCOUNTS) as Array<Account>).map((id) => `<ForgeLogin id="${id}" />`),
     ...Object.keys(REMOTES).map(
-      (name) => `<Clone id="${name}" url="https://github.com/acme/${name}" />`,
+      (name) =>
+        `<${name === "trunk" ? "Checkout" : "Clone"} id="${name}" url="https://github.com/acme/${name}" />`,
     ),
     ...(
       Object.entries(PAGE) as Array<[Page, { tag?: string; repository: string; account?: Account }]>
@@ -219,11 +260,19 @@ const runbook = (): string =>
 const withLookups = <A>(
   forges: Forges,
   use: (lookups: Lookups) => Effect.Effect<A, unknown>,
-  /** The app's reading of the system's trust store, which only the app gives (`SystemTrust`). */
-  appTrust?: SystemTrustShape,
+  options: {
+    /** The app's reading of the system's trust store, which only the app gives (`SystemTrust`). */
+    readonly appTrust?: SystemTrustShape
+    /** What git and the disk say of the repository `infra` and `trunk` hold: none unless given, and git is then asked nothing. */
+    readonly world?: World
+  } = {},
 ): Promise<A> => {
+  const { appTrust, world } = options
   const calls: Array<Call> = []
   const asked: Array<string> = []
+  const changed: Array<string> = []
+  const counted: Array<string> = []
+  const unasked: Array<string> = []
   const noted = (
     call: string,
     token: string,
@@ -244,7 +293,30 @@ const withLookups = <A>(
     )
   const github = makeTestGitHubClient(noting(forges.github) as Partial<GitHubClientShape>)
   const gitlab = makeTestGitLabClient(noting(forges.gitlab) as Partial<GitLabClientShape>)
+  const nothing = (what: string) =>
+    Effect.sync(() => unasked.push(what)).pipe(
+      Effect.flatMap(() =>
+        Effect.fail(new GitError({ command: "git", stderr: `git was asked ${what}`, exitCode: 1 })),
+      ),
+    )
   const git = makeTestGitClient({
+    status: (folder) =>
+      world === undefined
+        ? nothing("for the changes")
+        : Effect.suspend(() => {
+            changed.push(folder)
+            return world.unreadable === undefined
+              ? Effect.succeed([...world.status])
+              : Effect.fail(world.unreadable)
+          }),
+    diff: (...args) => world?.diff?.(...args) ?? nothing("for a diff"),
+    countCommitsNotIn: (_folder, ref) =>
+      world === undefined
+        ? nothing("to count commits")
+        : Effect.suspend(() => {
+            counted.push(ref)
+            return world.ahead(ref)
+          }),
     getRemoteUrl: (folder) =>
       Effect.suspend(() => {
         asked.push(folder)
@@ -260,11 +332,25 @@ const withLookups = <A>(
           : Effect.succeed(remote)
       }),
   })
-  const files = testFileSystem({ [RUNBOOK]: runbook() }, ["/rb"])
+  const base = testFileSystem({ [RUNBOOK]: runbook() }, ["/rb"])
+  // The repository's files, wherever the engine puts its folder: read by their path in it.
+  const inRepository = /^.*\/(?:infra|trunk)\//
+  const files = {
+    ...base,
+    isContainedInReal: (at: string, container: string) =>
+      inRepository.test(at) ? Effect.succeed(true) : base.isContainedInReal(at, container),
+    readFileUpTo: (at: string, limit: number) => {
+      const held = world?.files?.[at.replace(inRepository, "")]
+      return held === undefined
+        ? base.readFileUpTo(at, limit)
+        : Effect.succeed({ text: held, truncated: false })
+    },
+  }
   const layer = serveEngine({
     registry: {
       ...TOY_REGISTRY,
       ForgeLogin: forgeLogin,
+      Checkout: checkout,
       GitPullRequest: gitPullRequest,
       GitHubPullRequest: gitHubPullRequest,
     },
@@ -315,7 +401,9 @@ const withLookups = <A>(
                 return
               yield* Effect.sleep("10 millis")
             }
-            throw new Error(`${block} stayed blocked on ${account}`)
+            throw new Error(
+              `${block} stayed blocked on ${account}: ${JSON.stringify(asTask(yield* person.GetBlock({ session, block: blockId(block) })).status)}`,
+            )
           })
         return yield* use({
           person,
@@ -323,6 +411,8 @@ const withLookups = <A>(
           session,
           calls,
           asked,
+          changed,
+          counted,
           signIn,
           ask: (block, request) =>
             person.Lookup({
@@ -669,7 +759,7 @@ describe("GitPullRequest's lookup, when the forge says no", () => {
             yield* signIn("gh", "pr-gh")
             return messageOf(yield* Effect.flip(ask("pr-gh", LABELS)))
           }),
-        given,
+        given === undefined ? {} : { appTrust: given },
       )
     const inApp = await certificateFailure(trust)
     expect(inApp).toContain("Custom CA Certificate")
@@ -738,6 +828,217 @@ describe("GitPullRequest's lookup, for GitLab's token", () => {
         expect(calls.map((sent) => sent.token)).toEqual([token])
         expect(JSON.stringify(failed)).not.toContain(token)
       }),
+    )
+  })
+})
+
+const CHANGES = { _tag: "Changes" } as const
+
+/** A tracked file's entry in git's diff against the commit. */
+const tracked = (path: string, committed: string, [additions, deletions]: [number, number]) => ({
+  path,
+  changeType: "modified" as const,
+  additions,
+  deletions,
+  originalContent: committed,
+  isBinary: false,
+})
+
+describe("GitPullRequest's lookup, for the changes a request would commit", () => {
+  const empty = (over: Partial<World> = {}): World => ({
+    status: [],
+    ahead: () => Effect.succeed(0),
+    ...over,
+  })
+
+  it("counts the files and lines the commit would carry and the commits ahead of the base, of the repository the block names, with no credential and no call to a forge", async () => {
+    const world = empty({
+      status: [
+        { path: "main.tf", status: "M" },
+        { path: "added.txt", status: "??" },
+      ],
+      files: { "main.tf": "a\nb\nc\n", "added.txt": "one\ntwo\n" },
+      diff: () => Effect.succeed([tracked("main.tf", "a\nx\n", [2, 1])]),
+      ahead: (ref) =>
+        ref === "refs/remotes/origin/main" ? Effect.succeed(3) : Effect.die("origin's copy first"),
+    })
+    await withLookups(
+      {},
+      ({ ask, asked, calls, changed, counted }) =>
+        Effect.gen(function* () {
+          expect(yield* ask("pr-bare", { ...CHANGES, base: "main" })).toEqual({
+            _tag: "Changes",
+            files: 2,
+            counted: 2,
+            // added.txt +2; main.tf a, x -> a, b, c: +2 -1.
+            additions: 4,
+            deletions: 1,
+            nested: [],
+            nestedCount: 0,
+            ahead: 3,
+          })
+          expect(changed).toHaveLength(1)
+          expect(changed[0]).toMatch(/^\/work\/.+\/infra$/)
+          expect(counted).toEqual(["refs/remotes/origin/main"])
+          // No origin was read and no forge asked: nothing here needs a login.
+          expect(asked).toEqual([])
+          expect(calls).toEqual([])
+        }),
+      { world },
+    )
+  })
+
+  it("reads the folder of the repository the block names, whatever the request says", async () => {
+    await withLookups(
+      {},
+      ({ ask, changed }) =>
+        Effect.gen(function* () {
+          yield* ask("pr-bare", { ...CHANGES, folder: "/etc", path: "/root", repository: "late" })
+          expect(changed).toHaveLength(1)
+          expect(changed[0]).toMatch(/^\/work\/.+\/infra$/)
+        }),
+      { world: empty() },
+    )
+  })
+
+  it("counts the commits ahead of the Base Branch typed, else of the branch the repository's block checked out, and none when it has none", async () => {
+    await withLookups(
+      {},
+      ({ ask, counted }) =>
+        Effect.gen(function* () {
+          yield* ask("pr-trunk", CHANGES)
+          yield* ask("pr-trunk", { ...CHANGES, base: "  " })
+          yield* ask("pr-trunk", { ...CHANGES, base: " release " })
+          expect(counted).toEqual([
+            "refs/remotes/origin/trunk",
+            "refs/remotes/origin/trunk",
+            "refs/remotes/origin/release",
+          ])
+          // A clone that checked out no branch (a tag, a commit) leaves none to count from.
+          counted.length = 0
+          expect(yield* ask("pr-bare", CHANGES)).toMatchObject({ _tag: "Changes", ahead: 0 })
+          expect(counted).toEqual([])
+        }),
+      { world: empty({ ahead: () => Effect.succeed(1) }) },
+    )
+  })
+
+  it("counts no commits for a base that is no branch name, and asks git for none", async () => {
+    await withLookups(
+      {},
+      ({ ask, counted }) =>
+        Effect.gen(function* () {
+          for (const base of ["-x", "a b", "../x", "x..y", "main.lock", "a~b", "a\nb"])
+            expect(yield* ask("pr-trunk", { ...CHANGES, base })).toMatchObject({
+              _tag: "Changes",
+              ahead: 0,
+            })
+          expect(counted).toEqual([])
+        }),
+      { world: empty({ ahead: () => Effect.succeed(9) }) },
+    )
+  })
+
+  it("takes a base of 255 characters, and refuses one of a character more", async () => {
+    await withLookups(
+      {},
+      ({ ask }) =>
+        Effect.gen(function* () {
+          expect(yield* ask("pr-bare", { ...CHANGES, base: "b".repeat(255) })).toMatchObject({
+            _tag: "Changes",
+          })
+          const refused = yield* Effect.flip(ask("pr-bare", { ...CHANGES, base: "b".repeat(256) }))
+          expect(refused).toMatchObject({ _tag: "LookupRefused", reason: "badRequest" })
+        }),
+      { world: empty() },
+    )
+  })
+
+  it("counts every file past the 500 the tab lists, the lines of the first 500 only, and names the nested repositories, even those after them", async () => {
+    const paths = Array.from({ length: 520 }, (_, at) => `f${String(at).padStart(3, "0")}.txt`)
+    const world = empty({
+      status: [
+        ...paths.map((path) => ({ path, status: "??" })),
+        { path: "z-lib/", status: "??" },
+        { path: "vendor/", status: "??" },
+      ],
+      files: Object.fromEntries(paths.map((path) => [path, "line\n"])),
+    })
+    await withLookups(
+      {},
+      ({ ask }) =>
+        Effect.gen(function* () {
+          expect(yield* ask("pr-bare", CHANGES)).toEqual({
+            _tag: "Changes",
+            files: 520,
+            counted: 500,
+            additions: 500,
+            deletions: 0,
+            nested: ["vendor", "z-lib"],
+            nestedCount: 2,
+            ahead: 0,
+          })
+        }),
+      { world },
+    )
+  })
+
+  it("says there is no repository before the block that makes it is done, and reads nothing", async () => {
+    await withLookups(
+      {},
+      ({ ask, changed, signIn }) =>
+        Effect.gen(function* () {
+          // The engine asks the login the block names to be signed in, whatever is asked of it.
+          yield* signIn("gh", "pr-late")
+          expect(yield* ask("pr-late", CHANGES)).toEqual({ _tag: "NoRepository" })
+          expect(changed).toEqual([])
+        }),
+      { world: empty() },
+    )
+  })
+
+  it("fails with git's words, with no control character in them, when git can't list the changes", async () => {
+    const unreadable = new GitError({
+      command: "git status",
+      stderr: "\u001b[31mfatal: not a git repository\u001b[0m",
+      exitCode: 128,
+    })
+    await withLookups(
+      {},
+      ({ ask }) =>
+        Effect.gen(function* () {
+          const failed = yield* Effect.flip(ask("pr-bare", CHANGES))
+          expect(failed).toBeInstanceOf(LookupFailed)
+          expect(failed instanceof LookupFailed && failed.message).toContain(
+            "git could not list the changes in /work/",
+          )
+          expect(failed instanceof LookupFailed && failed.message).toContain(
+            "fatal: not a git repository",
+          )
+          expect(failed instanceof LookupFailed && failed.message).not.toContain("\u001b")
+        }),
+      { world: empty({ unreadable }) },
+    )
+  })
+
+  it("is refused to an agent, which has the Changed files of a repository by no tool of the summary's", async () => {
+    await withLookups(
+      {},
+      (lookups) =>
+        Effect.gen(function* () {
+          const refused = yield* Effect.flip(
+            lookups.agent.Lookup({
+              session: lookups.session,
+              block: blockId("pr-bare"),
+              request: CHANGES,
+            }),
+          )
+          expect(refused).toEqual(
+            new Forbidden({ command: "Lookup", origin: "agent", reason: "personOnly" }),
+          )
+          expect(lookups.changed).toEqual([])
+        }),
+      { world: empty() },
     )
   })
 })

@@ -22,13 +22,16 @@
 import { Effect, Option } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { LONE_SURROGATE } from "@runbooks/core/document/invisible"
+import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
-import { lookupFailureText } from "@runbooks/core/domain/vcs/forge-failure"
+import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
+import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import { SystemTrust } from "@runbooks/core/services/SystemTrust"
 import {
+  type ChangesReply,
   MAX_LABEL_CHARS,
   MAX_LABELS,
   type NoLabelsWhy,
@@ -36,6 +39,7 @@ import {
   PullRequestReply,
 } from "./asks.ts"
 import type { GitPullRequestProps } from "./block.ts"
+import { branchProblem } from "./branch.ts"
 import type { Provider } from "./fields.ts"
 import {
   boundCredential,
@@ -45,6 +49,9 @@ import {
   providerOf,
   TOKEN_VARIABLES,
 } from "./origin.ts"
+
+/** What an answer asks for, as a block's functions together do (`defineTask` takes the widest, which `run` also asks for). */
+type Services = GitClient | GitHubClient | GitLabClient | FileSystem
 
 type NoLabels = Extract<PullRequestReply, { readonly _tag: "NoLabels" }>
 
@@ -166,11 +173,41 @@ const tidy = (names: ReadonlyArray<string>) => {
   return { names: all.slice(0, MAX_LABELS), truncated: all.length > MAX_LABELS }
 }
 
+/**
+ * What the repository's changes come to: nothing till the block that makes
+ * it has. The commits ahead are counted from `base` as typed, else the
+ * branch that block checked out, the base the run will use; a base that is
+ * no branch name counts none.
+ */
+const changes = (
+  { repository }: LookupInput,
+  base: string | undefined,
+): Effect.Effect<ChangesReply, LookupFailed, GitClient | FileSystem> => {
+  if (Option.isNone(repository)) return Effect.succeed({ _tag: "NoRepository" })
+  const written = base?.trim()
+  const named =
+    written === undefined || written === ""
+      ? Option.getOrUndefined(repository.value.branch)
+      : written
+  return repositoryChangeSummary(
+    repository.value.path,
+    named !== undefined && branchProblem(named) === undefined ? named : undefined,
+  ).pipe(
+    Effect.map((summary): ChangesReply => ({ _tag: "Changes", ...summary })),
+    // git's words, as the host's are: one line, with no control character.
+    Effect.mapError((error) => new LookupFailed({ message: quoted(error.message, undefined) })),
+  )
+}
+
 export const pullRequestLookup = defineLookup({
-  does: "list the labels of the repository it opens the request in, as the account its git credential is signed in as",
+  does: "list the labels of the repository it opens the request in, as the account its git credential is signed in as, and read which files that repository has changed",
   request: PullRequestAsk,
   reply: PullRequestReply,
-  answer: (p: GitPullRequestProps, input, request) => {
+  answer: (
+    p: GitPullRequestProps,
+    input,
+    request,
+  ): Effect.Effect<PullRequestReply, LookupFailed, Services> => {
     switch (request._tag) {
       case "Labels":
         return locate(p, input).pipe(
@@ -178,8 +215,10 @@ export const pullRequestLookup = defineLookup({
           Effect.map((names): PullRequestReply => ({ _tag: "Labels", ...tidy(names) })),
           Effect.catchTag("NoLabels", (reply) => Effect.succeed<PullRequestReply>(reply)),
         )
+      case "Changes":
+        return changes(input, request.base)
       default: {
-        const unhandled: never = request._tag
+        const unhandled: never = request
         return unhandled
       }
     }

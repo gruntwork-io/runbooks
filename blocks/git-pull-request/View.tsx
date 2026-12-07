@@ -29,7 +29,7 @@ import { Info } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { type BlockStatus } from "@runbooks/blocks-core/status"
 import { Button } from "@runbooks/ui/button"
-import { MAX_LABELS, type PullRequestAsk } from "./asks.ts"
+import { LabelsReply, MAX_LABELS, type PullRequestAsk } from "./asks.ts"
 import { type Lookup, useReply } from "./useLookup.ts"
 
 /** What the box says while the labels are on their way, and when they are a dropdown. */
@@ -81,7 +81,7 @@ export function GitPullRequestView({
     status._tag !== "Blocked" &&
     status._tag !== "Misconfigured" &&
     !instructionMode
-  const labels = useReply(lookup, asks ? LABELS : undefined, attempt)
+  const labels = useReply(lookup, asks ? LABELS : undefined, attempt, LabelsReply)
   switch (labels._tag) {
     case "Idle":
       return null
