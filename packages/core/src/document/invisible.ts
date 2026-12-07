@@ -5,9 +5,23 @@ import { cutText } from "../cut-text.ts"
  * doesn't see: the one set that marking (`INVISIBLE_CHARACTER`), redaction
  * (`SPLITTING_RUN`) and a shell word's check (`unsafeShellWord`) start from.
  * Each takes out its own exceptions: marking, U+FE0F after a character that
- * takes it and what lays a text out; redaction, ESC.
+ * takes it, U+200D between two emoji and what lays a text out; redaction,
+ * ESC.
  */
 export const INVISIBLE_CLASS = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800`
+
+/**
+ * U+200D where it joins two emoji, as in Unicode's emoji ZWJ sequences: after
+ * an Extended_Pictographic character, and any U+FE0F, skin tone
+ * (Emoji_Modifier, U+1F3FB to U+1F3FF) or tag character (U+E0020 to U+E007F)
+ * that follows it, and before another. A regular expression's source, which
+ * compiles with the `u` flag. It starts with the joiner, so the look back
+ * over a long run of skin tones or tags is made at a joiner only, never at
+ * each character of the run. The properties go by their short names,
+ * `ExtPict` and `EMod`: the window bundles this module, and its size budget
+ * (scripts/renderer-bundle.test.ts) has room for no more.
+ */
+const EMOJI_JOINER = String.raw`\u200D(?<=\p{ExtPict}[\uFE0F\p{EMod}\u{E0020}-\u{E007F}]*\u200D)(?=\p{ExtPict})`
 
 /**
  * The characters a reader doesn't see, or that change how the text around
@@ -42,12 +56,16 @@ export const INVISIBLE_CLASS = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_
  *   itself. And the tab and the line feed, which lay a text out, and the
  *   carriage return, which ends each line of a file written on Windows and
  *   reads as the line end it is. None is listed anywhere.
+ * - And U+200D, the zero-width joiner, only where it joins two emoji
+ *   (`EMOJI_JOINER`): a flag, a family, a person with a skin tone and a job
+ *   are one emoji, drawn as one. A joiner anywhere else is listed: alone,
+ *   beside a letter, at either end of a text, or beside another joiner.
  *
  * One character, without the `g` flag, so `test` keeps no state between
  * calls: a scan makes its own global copy from `source`.
  */
 export const INVISIBLE_CHARACTER = new RegExp(
-  String.raw`(?:(?![\t\n\r\uFE0F])[${INVISIBLE_CLASS}]|(?<!\p{Emoji})\uFE0F|(?<=[0-9#*])\uFE0F(?!\u20E3))`,
+  String.raw`(?:(?![\t\n\r\uFE0F])(?!${EMOJI_JOINER})[${INVISIBLE_CLASS}]|(?<!\p{Emoji})\uFE0F|(?<=[0-9#*])\uFE0F(?!\u20E3))`,
   "u",
 )
 
@@ -225,19 +243,36 @@ export function markedOneLineWithin(text: string, max: number): string {
 
 /**
  * Where a start of `text` that is `length` long ends: at `length`, or after
- * the keycap's U+20E3 when `length` falls between it and the U+FE0F before
- * it, which a digit, # or * has before it. A start that ends between them
- * marks the selector alone (`1[U+FE0F]`, 9 characters), longer than the
- * start that holds the keycap, which marks as itself (3): the one place a
- * longer start marks shorter. The start that holds the keycap is the longer
- * one and fits when the shorter does, so a length between them stands for it.
+ * the character that completes a pair when `length` falls inside one:
+ *
+ * - Between the U+FE0F and the keycap's U+20E3 after it, which a digit, # or
+ *   * has before it. A start that ends between them marks the selector alone
+ *   (`1[U+FE0F]`, 9 characters), longer than the start that holds the
+ *   keycap, which marks as itself (3).
+ * - After a U+200D that joins two emoji (`EMOJI_JOINER`). A start that ends
+ *   there marks the joiner alone (`[U+200D]`, 8 characters), longer than the
+ *   start that holds the emoji after it, which marks as itself (1 or 2).
+ *
+ * These are the places a longer start marks shorter. The start that holds
+ * the whole pair is the longer one and fits when the shorter does, so a
+ * length between them stands for it.
  */
-const startEnd = (text: string, length: number): number =>
-  text.charCodeAt(length) === 0x20e3 &&
-  text.charCodeAt(length - 1) === 0xfe0f &&
-  /[0-9#*]/u.test(text.charAt(length - 2))
-    ? length + 1
-    : length
+const startEnd = (text: string, length: number): number => {
+  if (
+    text.charCodeAt(length) === 0x20e3 &&
+    text.charCodeAt(length - 1) === 0xfe0f &&
+    /[0-9#*]/u.test(text.charAt(length - 2))
+  )
+    return length + 1
+  // A start cut inside an emoji (`cutText`) ends where the one before it does.
+  const end = cutText(text, length).length
+  if (text.charCodeAt(end - 1) === 0x200d) {
+    const joiner = new RegExp(EMOJI_JOINER, "uy")
+    joiner.lastIndex = end - 1
+    if (joiner.test(text)) return end + String.fromCodePoint(text.codePointAt(end) ?? 0).length
+  }
+  return length
+}
 
 /**
  * The longest start of `text` that `mark` (`markedInvisible` or

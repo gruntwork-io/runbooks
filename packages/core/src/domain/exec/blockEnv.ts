@@ -138,7 +138,7 @@ export function shellPath(path: string): string {
  */
 export const MAX_SHELL_WORD = 4096
 
-/** The joiner that makes one emoji of several, which `unsafeShellWord` refuses and words as a joiner. */
+/** The joiner that makes one emoji of several, which `unsafeShellWord` refuses, and words as a joiner, where it joins no two emoji. */
 const ZERO_WIDTH_JOINER = 0x200d
 
 /** A line break, which only a word that is text, such as a pull request's body, may hold. */
@@ -154,9 +154,11 @@ const LINE_BREAK = /\n/g
  * marks (`ONE_LINE_CHARACTER`), so the tab, the carriage return and half of
  * a character, a lone surrogate, which no terminal takes, are refused, and
  * U+FE0F after a character that takes it, a heart or a keycap, is not: it
- * is drawn as it is. A line break is refused too, unless `lines`: in single
- * quotes it is text in every shell, pasted or not, and a pull request's body
- * holds them. A word over `MAX_SHELL_WORD` characters is refused as one
+ * is drawn as it is, and U+200D between two emoji, a flag or a family, which
+ * is drawn as one emoji. A line break is refused too, unless `lines`: in
+ * single quotes it is text in every shell, pasted or not, and a pull
+ * request's body holds them; it is read as a space, so a joiner beside one
+ * joins nothing. A word over `MAX_SHELL_WORD` characters is refused as one
  * nobody reads before pasting it; it would run. The caller leaves the
  * word's flag out of the command and says why, in the words this gives:
  * what the first character it refused is, half of a character, a joiner or
@@ -168,7 +170,7 @@ export function unsafeShellWord(
 ): string | undefined {
   if (word.length > MAX_SHELL_WORD)
     return `it is ${word.length} characters long, over the ${MAX_SHELL_WORD} a command copied by hand takes`
-  const kept = lines ? word.replace(LINE_BREAK, "") : word
+  const kept = lines ? word.replace(LINE_BREAK, " ") : word
   const found = ONE_LINE_CHARACTER.exec(kept)
   if (found === null) return undefined
   const at = found[0].codePointAt(0) ?? 0
@@ -191,15 +193,15 @@ const NAMED_CHARACTER_IN_CODE = new RegExp(`${ONE_LINE_CHARACTER.source}|\``, "g
  * `markedOneLine` marks (`ONE_LINE_CHARACTER`: an invisible one, a lone
  * surrogate, which no UTF-8 holds, a tab or a line break) written as
  * `<U+XXXX>`, so the reader sees where it is, and `U+FE0F` kept where an
- * emoji takes it. In at most `max` characters of what it writes, a name
- * taking eight: it keeps whole characters and whole names up to there, then
- * `…`, which it also writes when the word was cut first (`cutText`, which
- * reads `max` characters, as a name is never shorter than what it names). A
- * caller that draws it as markdown puts it in inline code; a configuration
- * error's message is drawn as text, so quotes do there. A word a message
- * puts between backticks is `inCode`: a backtick in it is named too, as it
- * would end the span, and the message is plain text, where doubling it
- * escapes nothing.
+ * emoji takes it and `U+200D` where it joins two emoji. In at most `max`
+ * characters of what it writes, a name taking eight: it keeps whole
+ * characters and whole names up to there, then `…`, which it also writes
+ * when the word was cut first (`cutText`, which reads `max` characters, as a
+ * name is never shorter than what it names). A caller that draws it as
+ * markdown puts it in inline code; a configuration error's message is drawn
+ * as text, so quotes do there. A word a message puts between backticks is
+ * `inCode`: a backtick in it is named too, as it would end the span, and the
+ * message is plain text, where doubling it escapes nothing.
  */
 export function namedWord(
   word: string,
