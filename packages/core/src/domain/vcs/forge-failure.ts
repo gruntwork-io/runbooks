@@ -186,6 +186,40 @@ export const rateLimitText = (
   return `${at} takes no more requests for now${outcome === undefined ? "" : `, so ${outcome}`}: ${said}${/[.!?]$/.test(said) ? "" : "."} Wait${error.retryAfterMillis === undefined ? "" : ` ${waitText(error.retryAfterMillis)}`}, then ${again}.`
 }
 
+/**
+ * A failed lookup of a forge's data for a form, in the words the person
+ * acts on, as GitClone's repository browsers and GitPullRequest's labels
+ * give them: a rate limit's (wait, then try again), a certificate's, else
+ * the status and the host's own words, `quoted` with `secret`, the token
+ * the call sent. A status of 0 is a host that could not be reached. A
+ * refusal (401 or 403) adds `scopeHint`, the scope the lookup's read needs,
+ * when the caller names one. `at` names the forge and host, as "GitHub at
+ * github.com".
+ */
+export const lookupFailureText = (
+  error: ForgeApiError,
+  {
+    at,
+    secret,
+    trust,
+    scopeHint,
+  }: {
+    readonly at: string
+    readonly secret?: string | undefined
+    readonly trust: Option.Option<SystemTrustShape>
+    readonly scopeHint?: string | undefined
+  },
+): string => {
+  const limited = rateLimitText(error, at, "try again", { secret })
+  if (limited !== undefined) return limited
+  const certificate = certificateFailureText(error, at, "try again", trust, secret)
+  if (certificate !== undefined) return certificate
+  const said = quoted(error.message, secret)
+  if (error.status === 0) return `${at} could not be reached: ${said}`
+  const scope = error.status === 401 || error.status === 403 ? (scopeHint ?? "") : ""
+  return `${at} answered ${error.status}${said === "" ? "" : `: ${said}`}${scope}`
+}
+
 /** `error`, saying why the trust store was not read again before it was given. */
 const notReread = (error: ForgeApiError, trustNotRead: string): ForgeApiError => {
   const fields = { status: error.status, message: error.message, kind: error.kind, trustNotRead }

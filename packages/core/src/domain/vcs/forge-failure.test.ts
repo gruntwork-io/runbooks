@@ -3,7 +3,12 @@ import { Effect, Option } from "effect"
 import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import type { ForgeApiError } from "../../services/ForgeClient.ts"
 import type { SystemTrustShape } from "../../services/SystemTrust.ts"
-import { certificateFailureText, rateLimitText, withTrustReread } from "./forge-failure.ts"
+import {
+  certificateFailureText,
+  lookupFailureText,
+  rateLimitText,
+  withTrustReread,
+} from "./forge-failure.ts"
 
 /** A call that fails with `error` each time, counted. */
 const failing = (error: ForgeApiError) => {
@@ -236,5 +241,76 @@ describe("certificateFailureText", () => {
       expect(words).toContain("check this computer's date and time")
       expect(words).toContain("ask the host's administrator")
     }
+  })
+})
+
+describe("lookupFailureText", () => {
+  const AT = "GitLab at gitlab.example.com"
+  const trusted: Option.Option<SystemTrustShape> = Option.some({
+    reread: Effect.succeedNone,
+    caBundleFile: Effect.succeedNone,
+  })
+
+  it("says the status and the host's own words, or that the host could not be reached", () => {
+    expect(
+      lookupFailureText(new GitLabApiError({ status: 404, message: "404 Project Not Found" }), {
+        at: AT,
+        trust: trusted,
+      }),
+    ).toBe(`${AT} answered 404: 404 Project Not Found`)
+    expect(
+      lookupFailureText(new GitLabApiError({ status: 500, message: "" }), {
+        at: AT,
+        trust: trusted,
+      }),
+    ).toBe(`${AT} answered 500`)
+    expect(
+      lookupFailureText(new GitLabApiError({ status: 0, message: "connect ECONNREFUSED" }), {
+        at: AT,
+        trust: trusted,
+      }),
+    ).toBe(`${AT} could not be reached: connect ECONNREFUSED`)
+  })
+
+  it("adds the scope hint to a refusal (401 or 403) alone, and only when it is given", () => {
+    const hint = " The token needs the read_api scope."
+    const said = (status: number, scopeHint?: string) =>
+      lookupFailureText(new GitLabApiError({ status, message: "no" }), {
+        at: AT,
+        trust: trusted,
+        ...(scopeHint === undefined ? {} : { scopeHint }),
+      })
+    expect(said(401, hint)).toBe(`${AT} answered 401: no${hint}`)
+    expect(said(403, hint)).toBe(`${AT} answered 403: no${hint}`)
+    expect(said(404, hint)).toBe(`${AT} answered 404: no`)
+    expect(said(401)).toBe(`${AT} answered 401: no`)
+  })
+
+  it("says to wait for a rate limit, and what a certificate failure means, each ending with 'try again'", () => {
+    const limited = lookupFailureText(
+      new GitHubApiError({ status: 429, message: "Slow down", rateLimited: true }),
+      { at: "GitHub at github.com", trust: trusted },
+    )
+    expect(limited).toContain("takes no more requests for now")
+    expect(limited).toEndWith("Wait, then try again.")
+    const certificate = lookupFailureText(
+      new GitHubApiError({ status: 0, message: "self signed certificate", kind: "tls" }),
+      { at: "GitHub at ghe.example.com", trust: trusted },
+    )
+    expect(certificate).toContain("isn't signed by an authority Runbooks trusts")
+    expect(certificate).toContain("then try again.")
+  })
+
+  it("never shows the token the call sent, as the host's words, a rate limit's or a certificate's", () => {
+    const secret = "FAKESECRET1234"
+    const echoed = [
+      new GitHubApiError({ status: 401, message: `Bad credentials ${secret}` }),
+      new GitHubApiError({ status: 429, message: `Bearer ${secret}`, rateLimited: true }),
+      new GitHubApiError({ status: 0, message: `bad ${secret}`, kind: "tls" }),
+    ]
+    for (const error of echoed)
+      expect(
+        lookupFailureText(error, { at: "GitHub at github.com", secret, trust: trusted }),
+      ).not.toContain(secret)
   })
 })
