@@ -34,8 +34,11 @@
  *   fields' values. It reads only the app's own page, not an iframe's
  *   page, a shadow root, a canvas or an image.
  * - It checks that ffmpeg (a recording) or cwebp (a WebP) runs before it
- *   launches the app. A SIGINT or SIGTERM closes the app and removes its
- *   folder before the script exits.
+ *   launches the app.
+ * - Stopped, it writes no picture, and Playwright's own handlers close the
+ *   app: a SIGINT ends the script with exit code 130, and a SIGTERM makes
+ *   the capture fail on the closed page, with exit code 1. Either way the
+ *   script removes its folders as it exits.
  *
  * It prints the file it wrote, its size in pixels and its size in bytes,
  * tab-separated. Exit codes: 0 written, 1 failed, 2 usage.
@@ -93,8 +96,6 @@ const TRUST_MS = 10_000
 const BUTTON_MS = 30_000
 /** How long one block's run may take before the capture gives up on it. */
 const RUN_MS = 180_000
-/** How long the app may take to close before it is killed. */
-const CLOSE_MS = 5_000
 
 /**
  * Chromium switches that keep a window that is never shown rendering as if
@@ -153,45 +154,14 @@ export const frameOf = (page: Page, block: string): Locator =>
   page.locator(`[id="${frameIdOf(block)}"]`)
 
 /**
- * The close of each app open now, which a SIGINT or SIGTERM runs before the
- * script exits, and each scratch folder the script holds, which any exit
- * removes.
+ * Each scratch folder the script holds now, which any exit removes. On a
+ * SIGINT, Playwright closes the app and ends the script with
+ * process.exit(130), which runs no finally block.
  */
-const OPEN = new Set<() => Promise<void>>()
 const FOLDERS = new Set<string>()
 process.on("exit", () => {
   for (const folder of FOLDERS) fs.rmSync(folder, { recursive: true, force: true })
 })
-for (const signal of ["SIGINT", "SIGTERM"] as const)
-  process.once(signal, () => {
-    void Promise.allSettled(Array.from(OPEN, (close) => close())).then(() =>
-      process.exit(128 + os.constants.signals[signal]),
-    )
-  })
-
-/**
- * Closes `app`, or kills it and the processes it started when it hasn't
- * closed in CLOSE_MS: Playwright starts it as the leader of its own
- * process group.
- */
-async function closeApp(app: ElectronApplication): Promise<void> {
-  // Read first: Playwright no longer knows the process once the app has closed.
-  const { pid } = app.process()
-  const closed = await Promise.race([
-    app.close().then(
-      () => true,
-      () => false,
-    ),
-    // Unreferenced, so the script needn't wait it out once the app has closed.
-    sleep(CLOSE_MS, undefined, { ref: false }).then(() => false),
-  ])
-  if (!closed && pid !== undefined)
-    try {
-      process.kill(-pid, "SIGKILL")
-    } catch {
-      // It exited meanwhile.
-    }
-}
 
 /**
  * Launches the build in app-out/ with `runbook` open, its window never
@@ -222,34 +192,26 @@ export async function openHidden(
     path.join(userData, "settings.json"),
     `${JSON.stringify({ version: 1, settings: { theme: options.theme } })}\n`,
   )
-  const launching = electron.launch({
-    args: [
-      "-r",
-      START_GATE,
-      MAIN,
-      "--use-mock-keychain",
-      `--user-data-dir=${userData}`,
-      ...RENDER_HIDDEN,
-      runbook,
-    ],
-    env: { HOME: home, ...BASE_ENV, ...options.env },
-    chromiumSandbox: true,
-  })
-  let closing: Promise<void> | undefined
-  // Once, though both the caller and a SIGTERM may ask; a launch under way is waited for, then closed.
-  const close = () => {
-    closing ??= (async () => {
-      const launched = await launching.catch(() => undefined)
-      if (launched) await closeApp(launched)
-      fs.rmSync(root, { recursive: true, force: true })
-      FOLDERS.delete(root)
-      OPEN.delete(close)
-    })()
-    return closing
+  let app: ElectronApplication | undefined
+  const close = async () => {
+    await app?.close()
+    fs.rmSync(root, { recursive: true, force: true })
+    FOLDERS.delete(root)
   }
-  OPEN.add(close)
   try {
-    const app = await launching
+    app = await electron.launch({
+      args: [
+        "-r",
+        START_GATE,
+        MAIN,
+        "--use-mock-keychain",
+        `--user-data-dir=${userData}`,
+        ...RENDER_HIDDEN,
+        runbook,
+      ],
+      env: { HOME: home, ...BASE_ENV, ...options.env },
+      chromiumSandbox: true,
+    })
     // The app makes its window only once start-gate.mjs lets it start, so the patch is in place first.
     await runInMain(
       app,

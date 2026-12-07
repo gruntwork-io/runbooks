@@ -39,7 +39,7 @@ mise x node -- node .claude/skills/release/capture.ts <runbook> <block-id> <out>
 - The window is never shown, so it never comes in front of the person or takes focus. If the session has a focus guard for Electron launches, run the command through it anyway.
 - The app gets an empty home folder of its own under `/tmp`, so a script the runbook runs reads none of the person's dotfiles: `git config --global user.name` prints nothing. `--env HOME=<folder>` gives it another.
 - A commit a runbook makes in a capture is by Ada <ada@example.com>, author and committer: the app's environment sets `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`. Without them git, finding no identity, would make one from the account's full name and the user name at the host, and `git log` would show it.
-- A SIGINT or SIGTERM closes the app and removes its folder before the script exits.
+- Stopped with Ctrl-C (SIGINT) or SIGTERM, it writes no picture: Playwright closes the app, and the script exits 130 on a SIGINT, or fails on the closed page and exits 1 on a SIGTERM. It removes its folders either way.
 
 Examples, each run on the app, `<scratch>` the session's scratch folder:
 
