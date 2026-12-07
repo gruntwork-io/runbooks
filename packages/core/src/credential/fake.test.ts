@@ -1293,6 +1293,34 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(none).toBe("invalidParams")
   })
 
+  it("counts the ids a check takes by code point as the plugin does: 256 emoji reach notSignedIn, 257 are refused as invalidParams", async () => {
+    const asked = await Effect.runPromise(
+      Effect.gen(function* () {
+        const plugin = yield* fakeCredentialPlugin(() => TENANTS)({})
+        const notify = () => Effect.void
+        yield* plugin.answer(
+          "configure",
+          { protocolVersion: "1", caller: "test", callTimeoutsMillis: {}, stateDir: STATE },
+          notify,
+        )
+        const reachWith = (count: number) =>
+          Effect.flip(
+            plugin.answer(
+              "reach",
+              { level: "tenant", ids: [String.fromCodePoint(0x1f600).repeat(count)] },
+              notify,
+            ),
+          )
+        return { within: yield* reachWith(256), past: yield* reachWith(257) }
+      }).pipe(Effect.provide(makeTestFileSystem())),
+    )
+    // Within the bound the params are taken, and the fake, not signed in, says so.
+    expect(asked.within.kind).toBe("notSignedIn")
+    expect(asked.past.kind).toBe("invalidParams")
+    expect(asked.past.message).toContain("params of reach")
+    expect(asked.past.message).not.toContain(String.fromCodePoint(0x1f600))
+  })
+
   it("answers interactionRequired for a tenant that wants the person, naming it, until they sign in to it", async () => {
     const result = await withFake(
       (provider) =>
