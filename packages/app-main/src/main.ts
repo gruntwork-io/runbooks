@@ -229,17 +229,21 @@ const removeClonesFolder = removeClones(clones).pipe(
 
 /**
  * Removes the saved sessions of the version before, in the background of the
- * engine's scope: the engine has started by then, with today's settings
- * imported, and the window doesn't wait for a folder of thousands of files.
+ * engine's scope, once the window's first load has settled, which `loaded`
+ * says: the removal of thousands of files holds up the other file reads the
+ * launch waits for. The fork returns at once, so a load that never settles holds up
+ * nothing: the folder stays for the next start.
  */
-const removeTodaysSessionsLater = Effect.forkScoped(
-  removeTodaysSessions({
-    userData: app.getPath("userData"),
-    isPackaged: app.isPackaged,
-    appPath: app.getAppPath(),
-    log: (line) => console.warn(line),
-  }),
-)
+const removeTodaysSessionsAfter = (loaded: Effect.Effect<void>) =>
+  Effect.forkScoped(
+    removeTodaysSessions({
+      userData: app.getPath("userData"),
+      isPackaged: app.isPackaged,
+      appPath: app.getAppPath(),
+      loaded,
+      log: (line) => console.warn(line),
+    }),
+  )
 
 // Before the app is ready, and in one call: Electron allows only one.
 //
@@ -469,9 +473,11 @@ if (firstInstance)
             page,
             log: (line) => console.warn(line),
           })
-          appWindow
-            .loadURL(page.href)
-            .catch((error: unknown) => console.error("The window could not load its page:", error))
+          // Settled once the first load has finished or failed (loadURL rejects on did-fail-load).
+          const firstLoad = appWindow.loadURL(page.href).then(
+            () => undefined,
+            (error: unknown) => console.error("The window could not load its page:", error),
+          )
           // Clones an earlier run left, as a crash or a quit past its deadline
           // does. The single-instance lock keeps every other app off them.
           yield* removeClonesFolder
@@ -482,7 +488,10 @@ if (firstInstance)
               Effect.andThen(
                 Effect.andThen(
                   Effect.andThen(
-                    Effect.andThen(removeTodaysSessionsLater, serveRunbookAssets),
+                    Effect.andThen(
+                      removeTodaysSessionsAfter(Effect.promise(() => firstLoad)),
+                      serveRunbookAssets,
+                    ),
                     serveTheme(nativeTheme),
                   ),
                   serveTrust,

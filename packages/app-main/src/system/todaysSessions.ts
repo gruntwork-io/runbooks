@@ -14,9 +14,11 @@
  * folder, has no `app.asar`.
  *
  * Main runs it once the engine has started, which has read the settings file
- * and imported today's settings, and off the path the window waits on: a
- * folder of sessions can hold thousands of files. A launch after one that
- * removed it finds nothing there.
+ * and imported today's settings, and once the window's first load has
+ * settled, off the path the launch waits on: a folder of sessions can hold
+ * thousands of files, and removing them holds up the other async file reads
+ * of main for as long as it takes (seconds, for 50,000 files). A launch
+ * after one that removed it finds nothing there.
  */
 import path from "node:path"
 import { Effect, Predicate } from "effect"
@@ -102,13 +104,16 @@ export const removeTodaysSessions = (options: {
   readonly userData: string
   readonly isPackaged: boolean
   readonly appPath: string
+  /** Done once the window's first load has settled, finished or failed. A load that never does leaves v0 for the next start. */
+  readonly loaded: Effect.Effect<void>
   readonly log: (line: string) => void
 }): Effect.Effect<TodaysSessionsOutcome, never, FileSystem> => {
-  const { userData, isPackaged, appPath, log } = options
+  const { userData, isPackaged, appPath, loaded, log } = options
   const folder = path.join(userData, TODAYS_LAYOUT_FOLDER)
   const decided = Effect.gen(function* () {
     if (!isPackaged || path.basename(appPath) !== APP_ARCHIVE)
       return { _tag: "NotPackaged" } as const
+    yield* loaded
     const fs = yield* FileSystem
     const refused = (why: TodaysSessionsRefusal) => ({ _tag: "Refused", folder, why }) as const
     // Nothing is there when the user data folder is not either.

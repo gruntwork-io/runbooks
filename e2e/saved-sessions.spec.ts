@@ -113,7 +113,7 @@ test.describe("Saved sessions", () => {
 
     const { page } = await launch({ args: [RUNBOOK] })
     await expectCleanRunbook(page)
-    // Past the engine's start, which is when a packaged app removes it.
+    // Past the page's first load, which is when a packaged app removes it.
     await page.waitForTimeout(1_000)
 
     expectTodaysSessionsKept(v0)
@@ -138,7 +138,7 @@ test.describe("Saved sessions", () => {
     expect(
       await readFromMain(app, ({ app: electronApp }) => electronApp.isPackaged, undefined),
     ).toBe(true)
-    // Past the engine's start, which is when a packaged app removes it.
+    // Past the page's first load, which is when a packaged app removes it.
     await page.waitForTimeout(1_000)
 
     expectTodaysSessionsKept(v0)

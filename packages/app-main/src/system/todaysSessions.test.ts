@@ -187,8 +187,8 @@ describe("removing the earlier version's saved sessions", () => {
     expect(log).toEqual([])
   })
 
-  // The removal fills the pool the other async file reads of main wait in, so
-  // it starts once the window's first page has loaded, not as the engine starts.
+  // The removal holds up the other async file reads of main, so it starts once
+  // the window's first page has loaded, not as the engine starts.
   it("leaves v0 until the window's first load has finished, then removes it", async () => {
     writeTodaysSessions()
 
