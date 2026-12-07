@@ -32,13 +32,16 @@ const stepsOf = (job: unknown): ReadonlyArray<unknown> => {
 }
 
 describe("the workflows' jobs", () => {
-  it("each have a time limit in test.yml, so a hung step fails the job rather than holding a runner six hours", () => {
-    const unbounded = jobsOf("test.yml")
-      .filter(([, job]) => {
-        const limit = at(job, "timeout-minutes")
-        return typeof limit !== "number" || !(limit > 0)
-      })
-      .map(([name]) => name)
+  it("each have a time limit, so a hung step fails the job rather than holding a runner six hours", () => {
+    const unbounded = FILES.flatMap((file) =>
+      jobsOf(file)
+        .filter(([, job]) => {
+          const limit = at(job, "timeout-minutes")
+          return typeof limit !== "number" || !(limit > 0)
+        })
+        .map(([name]) => `${file} ${name}`),
+    )
+    expect(FILES).toContain("release.yml")
     expect(unbounded).toEqual([])
   })
 })
