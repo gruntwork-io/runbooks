@@ -31,6 +31,7 @@ import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateStri
 import { namedWord, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { branchProblem } from "./branch.ts"
 import { fieldsFor, formNoun, PROVIDERS, unescapeNewlines } from "./fields.ts"
+import { pullRequestLookup } from "./lookup.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
 
 /** The folded section the commit's settings are in, as today's form folds them. */
@@ -273,6 +274,8 @@ export const gitPullRequest = defineTask({
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
   run: runPullRequest,
+  // What the form asks while it is open: the repository's labels.
+  lookup: pullRequestLookup,
   instruction: instructionOf,
   // Today's button: `Create ${noun.singular}`, and `Creating ${noun.singular}...` while it runs.
   labels: (p) => {
