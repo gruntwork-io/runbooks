@@ -84,14 +84,18 @@ just compile-test-cli darwin amd64
 # Builds the app, fetches the boilerplate CLI and the plugin binaries, and compiles the CLI first.
 just package-local
 
-# Run the Playwright specs tagged @packaged against that package
+# Build this machine's installers into out/, as the release workflow builds its platform's:
+# a dmg and a zip on macOS, an AppImage and a deb on Linux, an nsis installer on Windows.
+just package
+
+# Run the Playwright specs tagged @packaged against the package-local package
 just test-e2e-packaged
 
 # Run the package's runbooks-test on fixtures that use the bin and wasm folders beside it
 just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 ```
 
-`just package-local` makes no installer and signs nothing. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. It reads no `bunfig.toml` or `.env` from the folder it runs in. On x64, on macOS, Linux and Windows alike, it needs a CPU with SSE4.2 (Intel Nehalem or AMD Bulldozer, or newer), as Bun's documentation says of its x64 runtime. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just test-e2e-packaged` launches the app, as CI sets it.
+`just package-local` makes no installer and signs nothing. `just package` signs the macOS app only with an identity electron-builder finds itself, one in your keychain or `CSC_LINK`, notarizes nothing, and on Linux or Windows builds only for x64, as the release does. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. It reads no `bunfig.toml` or `.env` from the folder it runs in. On x64, on macOS, Linux and Windows alike, it needs a CPU with SSE4.2 (Intel Nehalem or AMD Bulldozer, or newer), as Bun's documentation says of its x64 runtime. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just test-e2e-packaged` launches the app, as CI sets it.
 
 The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run.
 

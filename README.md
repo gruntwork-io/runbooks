@@ -65,6 +65,9 @@ just build
 
 # Package it for this machine into out/, unsigned and as a folder
 just package-local
+
+# Or build this machine's installers into out/
+just package
 ```
 
 The release workflow (`.github/workflows/release.yml`) builds the installers: macOS's, signed and notarized when its `MACOS_CERTIFICATE` secret is set, and Linux's and Windows', which aren't signed.
