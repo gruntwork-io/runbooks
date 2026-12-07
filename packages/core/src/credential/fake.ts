@@ -12,7 +12,9 @@
  * list (a setting its script doesn't name is ignored, where each real
  * plugin refuses one), and for a bad method, field, pin or requirement before it does
  * anything else; `notSignedIn` for `env`, `targets` and
- * `select` before a sign-in; a credential that expires by `Clock`, so a
+ * `select` before a sign-in; `pinMismatch` for a login, or a `select`, that
+ * leaves a pin of the sign-in, which the engine takes a provider's word on;
+ * a credential that expires by `Clock`, so a
  * test moves it with `TestClock`, and that `env` refreshes within 5 minutes
  * of its expiry when it can be; a sign-in that waits for the person
  * answers `timedOut` a second before its method's limit; and `signOut`
@@ -390,6 +392,8 @@ interface SignedIn {
   readonly selected: Map<string, Wire.Target | null>
   /** What the sign-in held in each field `fieldNames` names, by field: none for a detected login. */
   readonly fields: ReadonlyMap<string, string>
+  /** The pins the sign-in or detection was given, which a later `select` is held to. */
+  readonly pins: Wire.Pins
   issuedAt: number
   /** A `signInTo` left no target chosen as the default: `env` waits for a `select`. */
   lost: boolean
@@ -623,10 +627,11 @@ export const fakeCredentialPlugin =
         login: FakeLogin,
         method: string,
         selected: Map<string, Wire.Target | null>,
+        pins: Wire.Pins,
         fields: ReadonlyMap<string, string> = new Map(),
       ) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
-          signedIn = { login, method, selected, fields, issuedAt: now, lost: false }
+          signedIn = { login, method, selected, fields, pins, issuedAt: now, lost: false }
           return signedIn
         })
 
@@ -703,7 +708,7 @@ export const fakeCredentialPlugin =
                 `The token in ${found.source} is not one the fake knows.`,
               )
             const selected = yield* accept(script, login, wire.pins, wire.requirements)
-            const state = yield* signInWith(login, found.method, selected)
+            const state = yield* signInWith(login, found.method, selected, wire.pins)
             return { found: true, identity: identityOf(state), source: found.source }
           }
           return { found: false }
@@ -778,7 +783,7 @@ export const fakeCredentialPlugin =
                 : [[name, value] as const]
             }),
           )
-          return identityOf(yield* signInWith(login, method.name, selected, held))
+          return identityOf(yield* signInWith(login, method.name, selected, wire.pins, held))
         })
 
       const targets = (script: FakeScript, params: unknown) =>
@@ -815,14 +820,22 @@ export const fakeCredentialPlugin =
           for (const [name, id] of Object.entries(wire.targets)) {
             const level = script.levels.find((declared) => declared.name === name)
             if (level === undefined) return yield* invalid(`The fake has no level ${name}.`)
+            const pin = state.pins[name]
             if (id === null) {
               if (level.optional !== true) return yield* invalid(`Choose a ${level.label}.`)
+              if (pin !== undefined)
+                return yield* refusal("pinMismatch", `The block pins ${name} ${pin}: choose it.`)
               state.selected.set(name, null)
               continue
             }
             const target = targetOf(script, name, id)
             if (target === undefined || !mayReach(script, state.login, name, id))
               return yield* invalid(`${id} is not a ${level.label} the login can choose.`)
+            if (
+              pin !== undefined &&
+              lowerCase(namedTarget(script, name, pin)?.id ?? pin) !== lowerCase(id)
+            )
+              return yield* refusal("pinMismatch", `The block pins ${name} ${pin}, not ${id}.`)
             yield* needsInteraction(script, state.login, name, target)
             state.selected.set(name, target)
           }
