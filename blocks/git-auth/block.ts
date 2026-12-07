@@ -61,6 +61,7 @@ import {
   inlineCode,
   type InstructionStep,
   type LevelLook,
+  MAX_TARGET_CHARS,
   type MethodLook,
   type OutputDecls,
   requiredTitle,
@@ -76,7 +77,7 @@ import {
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { parseValueTemplate } from "@runbooks/core/document/valueTemplate"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
-import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { namedWord, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
   DEFAULT_GITHUB_HOST,
@@ -398,6 +399,15 @@ const schemeAndHost = (written: string): string | undefined => {
 }
 
 /**
+ * An instance as a configuration error names it: its first `MAX_TARGET_CHARS`
+ * characters, a DNS name's longest, then "…", with each character a reader
+ * doesn't see as its code point (`namedWord`). A pin that reads a value is
+ * named as written, and what it holds between `{{ }}` is the author's text.
+ */
+const namedInstance = (instance: string | undefined): string | undefined =>
+  instance === undefined ? undefined : namedWord(instance, MAX_TARGET_CHARS)
+
+/**
  * A GitLab instance the block pins over http:// gets the token unencrypted,
  * so the runbook has to opt in with `allowPlainHttp`. A GitHub host is
  * reached over https whatever its scheme. The scheme is read as the prop has
@@ -435,7 +445,7 @@ const plainHttpIssues = (
       ? isTemplateString(written) && PLAIN_HTTP.test(written)
       : normalized.startsWith("http://")
   if (!plain) return []
-  const named = normalized ?? schemeAndHost(written)
+  const named = namedInstance(normalized ?? schemeAndHost(written))
   return [
     {
       path: [given(p.instanceUrl) === undefined ? "host" : "instanceUrl"],
@@ -483,7 +493,7 @@ const httpsPinIssues = (
     !httpsWhateverFills(written)
   )
     return []
-  const named = normalizeHost("gitlab", written) ?? schemeAndHost(written)
+  const named = namedInstance(normalizeHost("gitlab", written) ?? schemeAndHost(written))
   return [
     {
       path: ["allowPlainHttp"],
