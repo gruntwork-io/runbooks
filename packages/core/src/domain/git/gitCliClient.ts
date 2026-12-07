@@ -615,6 +615,27 @@ function resolveHead(deps: Deps, repoPath: string) {
   )
 }
 
+/**
+ * The branch HEAD names, and HEAD's commit. The branch is `HEAD` when HEAD is
+ * detached, as `rev-parse --abbrev-ref` says. On an unborn branch (a
+ * repository with no commit yet) the commit is undefined, and git can't
+ * abbreviate HEAD, so the branch comes from `symbolic-ref`. Every read of the
+ * branch goes through here.
+ */
+function readHead(deps: Deps, repoPath: string) {
+  return Effect.gen(function* () {
+    const commit = yield* resolveHead(deps, repoPath)
+    const lines = yield* runGit(
+      deps,
+      commit === undefined
+        ? ["symbolic-ref", "--short", "HEAD"]
+        : ["rev-parse", "--abbrev-ref", "HEAD"],
+      repoPath,
+    )
+    return { branch: lines[0] ?? "", commit }
+  })
+}
+
 /** Max concurrent `git show` reads per diff, so a big change set can't fork hundreds of gits. */
 const SHOW_CONCURRENCY = 8
 
@@ -1060,10 +1081,7 @@ function makeGitClient(deps: Deps): GitClientShape {
       Effect.asVoid(runGit(deps, ["branch", "-d", "--", branch], repoPath)),
 
     getCurrentBranch: (repoPath: string) =>
-      Effect.gen(function* () {
-        const lines = yield* runGit(deps, ["rev-parse", "--abbrev-ref", "HEAD"], repoPath)
-        return lines[0] ?? ""
-      }),
+      Effect.map(readHead(deps, repoPath), ({ branch }) => branch),
 
     hasLocalBranch: (repoPath: string, branch: string) =>
       runGit(deps, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repoPath).pipe(
@@ -1089,18 +1107,9 @@ function makeGitClient(deps: Deps): GitClientShape {
 
     getInfo: (repoPath: string) =>
       Effect.gen(function* () {
-        // HEAD's commit, none on an unborn branch (a repository with no commit
-        // yet). git can't abbreviate an unborn HEAD, so it is asked for the
-        // branch HEAD names: the repository's checkout is that branch.
-        const commitSha = yield* resolveHead(deps, repoPath)
-        const branchLines = yield* runGit(
-          deps,
-          commitSha === undefined
-            ? ["symbolic-ref", "--short", "HEAD"]
-            : ["rev-parse", "--abbrev-ref", "HEAD"],
-          repoPath,
-        )
-        let branch = branchLines[0] ?? ""
+        const head = yield* readHead(deps, repoPath)
+        const commitSha = head.commit
+        let branch = head.branch
 
         // Determine ref type. A named branch is a branch even when its tip is
         // tagged. Checking out a tag always detaches HEAD (abbrev-ref prints

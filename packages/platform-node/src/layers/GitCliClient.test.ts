@@ -1729,7 +1729,7 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
           }
         }),
     )
-    expect(outcome.args).toEqual(["rev-parse", "--abbrev-ref", "HEAD"])
+    expect(outcome.args).toEqual(["rev-parse", "--verify", "--quiet", "HEAD"])
     expect(outcome.before).toBeUndefined()
     expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
     expect(outcome.killed).toBe(true)
