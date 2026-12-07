@@ -143,8 +143,13 @@ export interface ViewProps<P, F = never, V = never> {
    * `field`, `placeholder` in its empty box, and for a list field the
    * names `options` it is chosen from, for as long as this is drawn. An
    * empty `options` says there is none to choose from, which is not the
-   * same as giving none. Nothing until the form has drawn the field, and
-   * for a block with no form.
+   * same as giving none. The view bounds them: the window keeps the list
+   * as given, with no cap on its length, no dropping of a name given
+   * twice, and no marking of one that holds a character a reader doesn't
+   * see. A view that takes the names from a host, as a lookup's reply does,
+   * caps them, drops repeats and blanks, and whatever draws a name marks it
+   * (`markedOneLine`). Nothing until the form has drawn the field, and for a
+   * block with no form.
    */
   readonly slot: (
     field: string,

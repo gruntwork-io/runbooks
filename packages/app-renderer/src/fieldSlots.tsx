@@ -82,7 +82,9 @@ export function usePlaceholder(field: string, own: string | undefined): string |
 /**
  * The names a view's slot gave for the list field `field` to be chosen
  * from, or undefined while it gave none. An empty list is a list: the
- * repository has none to choose from.
+ * repository has none to choose from. The list is the view's, as given
+ * (`ViewProps.slot`): it is not capped, deduplicated or marked here, so a
+ * name is drawn through `markedOneLine`.
  */
 export function useOptions(field: string): ReadonlyArray<string> | undefined {
   return useSlots()?.options.get(field)
@@ -108,7 +110,8 @@ export function SlotMount({ field }: { readonly field: string }) {
  * What a view draws in the slot of the form's field `field`, which is
  * nothing until the form has drawn the field: `node` under it,
  * `placeholder` in its empty box, and for a list the `options` it is
- * chosen from (`useOptions`), while this is drawn.
+ * chosen from (`useOptions`), while this is drawn. The store keeps
+ * `options` as given: the view bounds them (`ViewProps.slot`).
  */
 export function FieldSlot({
   field,
