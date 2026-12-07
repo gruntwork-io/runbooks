@@ -592,7 +592,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A runbook with configuration errors in blocks no step runs passes its test cases; the errors are listed",
     after:
-      "Each test case with no config_error step fails before any block runs; the first to fail lists the errors as the window does, and each later one says it has the same; a case with one is judged by its steps",
+      "Each test case fails before any block runs on the configuration errors of the blocks no config_error step of it names; the first to fail on a set lists them as the window does, and each later one says it has the same; a config_error step expects the errors of the blocks with the id it names, a later block of a repeated id among them, and a case with no errors left is judged by its steps. The error of a block with no id, an error that refuses the runbook, and the error that counts those past the first 100 are expected by no step, so the error-scenarios fixture drops its block with no id",
   },
   /**
    * What a file or folder a block names may hold, and the inputs its files

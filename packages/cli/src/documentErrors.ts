@@ -11,7 +11,7 @@ import { markedOneLine } from "@runbooks/core/document/invisible"
 import { blockErrorLine } from "@runbooks/core/document/place"
 
 /** A block of the document with errors: its tag, and each as the document holds it. */
-interface ErroredBlock {
+export interface ErroredBlock {
   readonly tag: string
   readonly errors: ReadonlyArray<ConfigError>
 }
@@ -74,15 +74,20 @@ export function documentErrors(
 }
 
 /**
- * Why a test case fails on its runbook's errors: how many there are, and
- * what to do. The first case to fail lists them; each later case of the
- * runbook (`listed`) says it has the same, so a report holds them once.
+ * Why a test case fails on the errors of its runbook that no `config_error`
+ * step of it expects: how many there are, and what to do. The first case to
+ * fail on a set of them lists them; each later case that fails on the same
+ * set (`listed`) says it has the same, so a report holds them once.
  */
 export function failedOnErrors(errors: DocumentErrors, listed: boolean): string {
   const count =
     errors.total === 1 ? "1 configuration error" : `${errors.total} configuration errors`
-  const fix = "Fix the errors, or give the test case a `config_error` step that expects them."
+  const fix =
+    "Fix the errors, or give the test case a `config_error` step for each block that has one."
   return listed
-    ? `The runbook has the same ${count}, listed above, so no block ran. ${fix}`
-    : [`The runbook has ${count}, so no block ran. ${fix}`, ...errors.lines].join("\n")
+    ? `The runbook has the same ${count} in blocks no \`config_error\` step of this test case names, listed above, so no block ran. ${fix}`
+    : [
+        `The runbook has ${count} in blocks no \`config_error\` step of this test case names, so no block ran. ${fix}`,
+        ...errors.lines,
+      ].join("\n")
 }
