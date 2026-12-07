@@ -1138,8 +1138,9 @@ describe("parseRunbook", () => {
     })
   })
 
-  // acorn reads a nested `[`, `{` or `(` by calling itself, and ran out of stack at about 1,000
-  // levels under Node and Electron and 10,000 under Bun, which MDX reported as a syntax error.
+  // acorn reads a nested `[`, `{` or `(` by calling itself. In a new process it ran out of stack at
+  // 581 `(` and 632 `[` under Node 24, and at 3,988 and 4,313 under Bun 1.4, which MDX reported as
+  // a syntax error.
   describe("the `[`, `{` and `(` an expression nests", () => {
     const shapes: ReadonlyArray<readonly [string, (depth: number) => string, number]> = [
       [
@@ -1184,8 +1185,9 @@ describe("parseRunbook", () => {
       expect(found[0]?.location.span.start).toEqual({ line: 3, column })
     })
 
-    // Under Node and Electron acorn runs out of stack at about 1,000 levels. More than 3,000 `[` are
-    // refused by the markdown pass as too slow (MAX_INLINE_MARKS), before an expression is read.
+    // More than acorn reads under Node (632 `[` in a new process, 1,171 after many reads), and
+    // fewer than it reads under Bun (4,313). More than 3,000 `[` are refused by the markdown pass
+    // as too slow (MAX_INLINE_MARKS), before an expression is read.
     it("refuses 2,000 levels, past where acorn's stack runs out under Node, as too deep", () => {
       for (const [, shape] of shapes) {
         expect(codesOf(shape(2_000))).toEqual(["tooDeep"])

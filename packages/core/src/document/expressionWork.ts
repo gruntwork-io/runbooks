@@ -14,9 +14,12 @@
  * first was left unread, for the parse to refuse the runbook there.
  *
  * acorn reads a `[`, `{`, `(` or `${` inside another by calling itself, so
- * an expression that nests thousands runs it out of stack, as soon as 1,000
- * levels down under Node. An expression that nests more than a limit the
- * parse gives is left unread in the same way, before acorn reads it.
+ * an expression that nests deep runs it out of stack. In a new process,
+ * Node 24 reads 581 `(` or 632 `[` inside one another and no more, and Bun
+ * 1.4 reads 3,988 or 4,313; after many reads each reads a little more or
+ * less (Node 683 and 1,171, Bun 3,126). An expression that nests more than
+ * a limit the parse gives is left unread in the same way, before acorn
+ * reads it.
  */
 import { Parser, tokTypes } from "acorn"
 import acornJsx from "acorn-jsx"
