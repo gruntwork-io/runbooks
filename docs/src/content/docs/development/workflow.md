@@ -95,7 +95,7 @@ just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 
 The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run.
 
-CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged `@packaged` and `check-packaged-cli` against it in every CI run that tests: a push to `main` or `rebuild/main`, and a pull request at the tip of its stack. A pull request below the tip passes on the tip's run, whose tree holds it (the Stack tip job, `scripts/stack-tip.ts`).
+CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged `@packaged` and `check-packaged-cli` against it in every CI run that tests: a push to `main`, and a pull request at the tip of its stack. A pull request below the tip passes on the tip's run, whose tree holds it (the Stack tip job, `scripts/stack-tip.ts`).
 
 ### Boilerplate pins
 

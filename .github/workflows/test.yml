@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, rebuild/main]
+    branches: [main]
   pull_request:
 
 # A newer head of a pull request supersedes the checks of the one before:
@@ -18,8 +18,8 @@ permissions:
 jobs:
   # On a stack of pull requests only the tip tests (scripts/stack-tip.ts): a
   # pull request below it passes on the tip's run, whose tree holds it. A push,
-  # a fork's pull request, one whose head is a push branch (the cutover of
-  # rebuild/main into main), and one whose tip doesn't hold its head test in full.
+  # a fork's pull request, one whose head is main, and one whose tip doesn't
+  # hold its head test in full.
   stack-tip:
     name: Stack tip
     runs-on: ubuntu-latest
