@@ -1029,6 +1029,20 @@ function verdict(
 /** `outputs.<block>.<key>`, as `missing_outputs` writes one. */
 const OUTPUT_REFERENCE = /^outputs\.([^.]+)\.(.+)$/u
 
+/** The block a step names: the first with its id, as written or normalized, as a later block with it is a `duplicateId` error. */
+const nodeNamed = (document: RunbookDocument, id: string): BlockNode | undefined =>
+  document.blocks.find((b) => b.id !== undefined && (b.id === id || b.idAsWritten === id))
+
+/**
+ * The blocks a `config_error` step names: each with the id of the first that
+ * has the one it gives, as written or normalized. A later block of an id is a
+ * `duplicateId` error, and the step that names the id expects it.
+ */
+const nodesNamed = (document: RunbookDocument, id: string): ReadonlyArray<BlockNode> => {
+  const first = nodeNamed(document, id)
+  return first === undefined ? [] : document.blocks.filter((b) => b.id === first.id)
+}
+
 const runStep = (
   s: Session,
   step: Step,
@@ -1039,9 +1053,7 @@ const runStep = (
   Effect.gen(function* () {
     const started = yield* Clock.monotonicTimeNanos
     const expect = step.expect ?? DEFAULT_EXPECT
-    const node = s.document.blocks.find(
-      (b) => b.id !== undefined && (b.id === step.block || b.idAsWritten === step.block),
-    )
+    const node = nodeNamed(s.document, step.block)
     const report = (ended: Ended, passed: boolean, message: string | undefined, log?: string) =>
       Effect.map(millisSince(started), (durationMillis): StepReport => ({
         block: step.block,
@@ -1079,12 +1091,19 @@ const runStep = (
           `Left as it is: the test's inputs don't name it, and it needs ${view.status.fields.join(", ")}. A block that reads it waits for it.`,
         )
     }
-    const ended = withInvalidInputs(
-      yield* runBlock(s, step, target, node),
-      toBlockId(step.block),
-      s.invalidInputs,
-    )
-    const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
+    // A `config_error` step is about every block with its id. The engine finds the first
+    // by the id, so when only a later block has an error, it is read from the document's.
+    const named = expect === "config_error" ? nodesNamed(s.document, step.block) : [node]
+    const errors = named.flatMap((each) => s.configErrors.get(each.index) ?? [])
+    const firstErrors = s.configErrors.get((named[0] ?? node).index) ?? []
+    const ended: Ended =
+      expect === "config_error" && firstErrors.length === 0 && errors.length > 0
+        ? { actual: "config_error", message: errors[0] }
+        : withInvalidInputs(
+            yield* runBlock(s, step, target, node),
+            toBlockId(step.block),
+            s.invalidInputs,
+          )
     let { passed, message } = verdict(step, expect, ended, errors, implicit)
     if (passed && expect === "blocked" && step.missing_outputs !== undefined) {
       const outputs = yield* s.client.GetOutputs({ session: s.session })
