@@ -520,6 +520,8 @@ export const fakeCredentialPlugin =
        * the target by its domain, `written`, is answered by that domain as
        * written, with no name, as the plugin does; one that named it by its id
        * in either case is answered by the id, as the plugin parses it, and the name.
+       * `mfaWords`, when given, are said in place of that sentence for a target
+       * that wants multi-factor authentication.
        */
       const needsInteraction = (
         script: FakeScript,
@@ -527,6 +529,7 @@ export const fakeCredentialPlugin =
         level: string,
         target: Wire.Target,
         written?: string,
+        mfaWords?: string,
       ) => {
         const status = refusalOf(script, login, level, target.id)
         if (status !== "needsMfa" && status !== "needsSignIn") return Effect.void
@@ -539,12 +542,11 @@ export const fakeCredentialPlugin =
             id: written,
           })
         const name = namedTarget(script, level, target.id)?.name ?? target.name
-        return refusal("interactionRequired", asked(name), {
-          kind: "interactionRequired",
-          level,
-          id: target.id,
-          name,
-        })
+        return refusal(
+          "interactionRequired",
+          status === "needsMfa" && mfaWords !== undefined ? mfaWords : asked(name),
+          { kind: "interactionRequired", level, id: target.id, name },
+        )
       }
 
       /** Shows the person a prompt, as a sign-in does. */
@@ -576,7 +578,8 @@ export const fakeCredentialPlugin =
           // whose own tenant wants the person is answered for that tenant, whatever the pin names.
           for (const [level, id] of Object.entries(login.targets ?? {})) {
             const own = targetOf(script, level, id)
-            if (own !== undefined) yield* needsInteraction(script, login, level, own)
+            if (own !== undefined)
+              yield* needsInteraction(script, login, level, own, undefined, OWN_TENANT_WANTS_MFA)
           }
           // A pin may name a target by its domain, as written: the checks take its id.
           const ids = Object.fromEntries(
@@ -1142,6 +1145,14 @@ const namedTarget = (script: FakeScript, level: string, text: string): FakeTarge
  */
 const holdsOnly = (login: FakeLogin, level: string): boolean =>
   (login.access?.[level]?.length ?? Number.POSITIVE_INFINITY) <= 1
+
+/**
+ * What the plugin says when the token of the sign-in's own tenant is refused
+ * for multi-factor authentication: what `az account get-access-token` said, as
+ * it passes it on.
+ */
+const OWN_TENANT_WANTS_MFA =
+  "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication."
 
 /** What a check says of a target that is not reachable, by status, in the words a provider gives. */
 const REFUSED_WORDS: { readonly [status in Exclude<ReachStatus, "reachable">]: string } = {
