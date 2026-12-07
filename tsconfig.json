@@ -22,6 +22,7 @@
     { "path": "./packages/app-renderer" },
     { "path": "./packages/app-renderer/tsconfig.test.json" },
     { "path": "./tsconfig.e2e.json" },
-    { "path": "./e2e/tsconfig.test.json" }
+    { "path": "./e2e/tsconfig.test.json" },
+    { "path": "./.claude/skills/release" }
   ]
 }

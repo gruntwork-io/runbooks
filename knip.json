@@ -17,7 +17,8 @@
     "blocks/fakes.ts",
     "packages/platform-node/src/fixtures/*.ts",
     "packages/ui/src/{app-modal,command,dialog,dropdown-menu,markdown-children,popover}.tsx",
-    "packages/ui/src/{clipboard,cn,button/index,test-dom}.ts"
+    "packages/ui/src/{clipboard,cn,button/index,test-dom}.ts",
+    ".claude/skills/release/capture.ts"
   ],
   "project": [
     "{scripts,e2e}/**/*.{ts,tsx}",
@@ -25,11 +26,12 @@
     "baseline/**/*.{ts,tsx}",
     "{packages,blocks}/**/*.{ts,tsx}!",
     "packages/*/src/{test-utils,integration}/**/*.ts",
-    "packages/app-renderer/src/{fakeMain,testDom}.ts"
+    "packages/app-renderer/src/{fakeMain,testDom}.ts",
+    ".claude/skills/**/*.ts"
   ],
   "ignore": ["docs/**", "testdata/**"],
   "ignoreExportsUsedInFile": true,
-  "ignoreBinaries": ["script", "osascript", "check"],
+  "ignoreBinaries": ["script", "osascript", "check", "cwebp", "ffmpeg"],
   "ignoreDependencies": ["tailwindcss", "tw-animate-css"],
   "electron-vite": {
     "config": ["electron.vite.app.config.ts"]
