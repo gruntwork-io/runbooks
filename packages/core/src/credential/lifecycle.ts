@@ -106,7 +106,8 @@ export function shownTargetName(text: string): string {
 
 /**
  * The block's look of a sign-in method (`MethodLook`), its markdown parsed
- * as the window walks it (`markdownTree`).
+ * as the window walks it (`markdownTree`), or, where it is longer than
+ * `MAX_BLOCK_MARKDOWN_CHARS`, its text alone in a root.
  */
 export const MethodLookView = Schema.Struct({
   icon: Schema.optionalKey(IconName),

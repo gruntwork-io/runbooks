@@ -1213,8 +1213,7 @@ describe("GitAuth's host asked in its sign-in form, through the engine and the g
   })
 })
 
-// Today's app takes GitAuth's provider from a form's input, so the rebuild
-// does too.
+// As in 0.35 and earlier, GitAuth takes its provider from a form's input.
 describe("GitAuth's provider from a value", () => {
   const READS = { provider: "{{ .inputs.GitProvider }}", hideProviderSelect: true }
   /** Its props as the engine fills them, `GitProvider` answered with `answer`, or not at all. */

@@ -6,7 +6,7 @@ import {
   EngineProtocol,
   PERSON_ONLY,
 } from "@runbooks/core/protocol"
-import { type AgentCommand, TOOLS } from "./contract.ts"
+import { type AgentCommand, TOOLS, toolsFor } from "./contract.ts"
 
 const snakeCase = (tag: string) => tag.replace(/(?<!^)([A-Z])/g, "_$1").toLowerCase()
 
@@ -41,5 +41,37 @@ describe("the MCP tools' contract", () => {
       .filter(([, { hints }]) => !hints.readOnlyHint)
       .map(([tag]) => tag)
     expect([...actions].sort()).toEqual(changing.sort())
+  })
+
+  it("tells an agent that act_on_block answers ListingFailed, and that set_inputs refuses its parts of a field only the person sets", () => {
+    for (const served of ["window", "headless"] as const) {
+      const tools = toolsFor(served)
+      expect(tools.ActOnCredential.description).toMatch(/`ListingFailed`/)
+      expect(tools.SetValues.description).toMatch(/`setBy: "person"`[^.]*`parts`[^.]*`rejected`/)
+    }
+  })
+
+  it("tells an agent that act_on_block answers ListingFailed to a call answered at once, and beside the window where it reads the outcome of one the person approved", () => {
+    const window = toolsFor("window").ActOnCredential.description
+    const headless = toolsFor("headless").ActOnCredential.description
+    for (const text of [window, headless])
+      expect(text).toMatch(/`ListingFailed`[^.]*when the call is answered at once/)
+    // Beside the window a call that waits for approval is answered AwaitingApproval: the agent reads the rest in read_events and get_block.
+    expect(window).toMatch(
+      /`AwaitingApproval`[^.]*`ApprovalResolved`[^.]*`approved: true`[^.]*`CredentialChanged`/,
+    )
+    expect(window).toMatch(/`AwaitingApproval`, never `ListingFailed`/)
+    expect(window).toMatch(/no `CredentialChanged`[^.]*`Ready`/)
+    // Where no window is open nothing waits for approval, so none of that.
+    expect(headless).not.toContain("CredentialChanged")
+  })
+
+  it("sends no agent to a window where none is open, in act_on_block and set_inputs", () => {
+    const headless = toolsFor("headless")
+    for (const tool of [headless.ActOnCredential, headless.SetValues])
+      expect({ name: tool.name, said: /in the window/i.test(tool.description) }).toEqual({
+        name: tool.name,
+        said: false,
+      })
   })
 })

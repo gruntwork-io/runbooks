@@ -1,5 +1,5 @@
 /**
- * `just cli-build`: compiles the `runbooks` CLI (packages/cli/src/main.ts)
+ * `just compile-test-cli`: compiles the `runbooks` CLI (packages/cli/src/main.ts)
  * into one executable that runs without Bun or a checkout.
  *
  *   bun scripts/cli/compile.ts [--os <os>] [--arch <arch>]

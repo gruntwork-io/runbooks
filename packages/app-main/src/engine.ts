@@ -15,7 +15,8 @@
  *   gives none. Where the file cannot be used, this run's sessions are kept
  *   in memory, with a warning. Today's app's database is
  *   `v0/sessions/db/sessions.db`, which this app can't read and never
- *   opens, so it keeps its own and leaves today's as it is (`LAYOUT_FOLDER`).
+ *   opens, so it keeps its own (`LAYOUT_FOLDER`). The engine leaves today's
+ *   as it is; a packaged app's main removes it (`removeTodaysSessions`).
  * - `v1/sessions/dirs` and `v1/sessions/state`: each session's working
  *   folder and credential provider state, by session id. At each start the
  *   engine drops, with their folders, the sessions retention names
@@ -120,11 +121,12 @@ export interface AppEngineOptions {
    */
   readonly systemTrust: SystemTrustShape
   /**
-   * Whether the app is packaged: Electron's `app.isPackaged`, which no
-   * environment changes. A packaged app's credential blocks sign in through
-   * the plugins whatever `processEnvironment` holds. An unpackaged one's
-   * sign in against the fakes when it holds RUNBOOKS_FAKE_CREDENTIALS=1
-   * (`fakeCredentialsOn`).
+   * Whether the app is packaged: Electron's `app.isPackaged`, which an
+   * environment can set true with ELECTRON_FORCE_IS_PACKAGED, and an app so
+   * forced takes the packaged paths. A packaged app's credential blocks
+   * sign in through the plugins whatever `processEnvironment` holds. An
+   * unpackaged one's sign in against the fakes when it holds
+   * RUNBOOKS_FAKE_CREDENTIALS=1 (`fakeCredentialsOn`).
    */
   readonly packaged: boolean
   /** The vendored credential plugins the other blocks sign in through, outside dev mode: `appPlugins`. */
@@ -165,9 +167,10 @@ export const FAKE_CREDENTIALS = "RUNBOOKS_FAKE_CREDENTIALS"
 
 /**
  * The dev mode: whether credential blocks sign in against the fakes. Only
- * an app that is not packaged (Electron's `app.isPackaged`, which an
- * environment cannot change), started with RUNBOOKS_FAKE_CREDENTIALS=1. A
- * packaged app never does, whatever its environment says.
+ * an app that is not packaged (Electron's `app.isPackaged`, which
+ * ELECTRON_FORCE_IS_PACKAGED sets true, and such an app never has the dev
+ * mode), started with RUNBOOKS_FAKE_CREDENTIALS=1. A packaged app never
+ * does, whatever its environment says.
  */
 export const fakeCredentialsOn = (
   packaged: boolean,

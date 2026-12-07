@@ -139,6 +139,30 @@ describe("a block's frame", () => {
     expect(shown).toContain("Line 3: set `command`")
   })
 
+  it("says the nearest name a block's configuration error found, its invisible characters marked", () => {
+    const missing = (suggestion: string | undefined) =>
+      framed(
+        placed({
+          _tag: "Misconfigured",
+          id: "setup",
+          errors: [
+            {
+              _tag: "ConfigError",
+              code: "missingReference",
+              message: "`inputsId` names a block, and no block has that id.",
+              location: { file: RUNBOOK, span: SPAN },
+              ...(suggestion === undefined ? {} : { suggestion }),
+            },
+          ],
+        }),
+      )
+    expect(missing("config")).toContain(
+      "Line 3: `inputsId` names a block, and no block has that id. Did you mean &quot;config&quot;?",
+    )
+    expect(missing("con\u202Efig")).toContain("Did you mean &quot;con[U+202E]fig&quot;?")
+    expect(missing(undefined)).not.toContain("Did you mean")
+  })
+
   describe("its author's text", () => {
     /** `word`, then a U+202E, a U+200B, a tab and a line break. */
     const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`

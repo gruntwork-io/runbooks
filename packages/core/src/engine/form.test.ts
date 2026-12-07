@@ -3,6 +3,7 @@ import { Redacted, Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { type FieldValue, type FormSpec, LengthRule } from "@runbooks/blocks-core/form"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
+import { MAX_BLOCK_MARKDOWN_CHARS } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { type ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import {
@@ -164,6 +165,46 @@ describe("an untouched tuple", () => {
       ["given", { _tag: "Shown", value: ["a", true, 1] }, undefined],
       ["needed", { _tag: "Shown", value: ["", false, ""] }, "Needed is required"],
     ])
+  })
+})
+
+// A field's description is the author's markdown, and its tree is 23 times its text: 100,000
+// characters of emphasis came to a 2.2 MB view of the field.
+describe("a field's description", () => {
+  /** The view of the one field the spec has, whose description is `description`. */
+  const viewOf = (description: string) =>
+    fieldViews(formOf(toyFormSpec([field("region", { description })])), NONE)[0]
+
+  it("is drawn as markdown up to 1,000 characters, and as its text, in a root, past them", () => {
+    const upTo = "*a* ".repeat(250)
+    expect(upTo).toHaveLength(MAX_BLOCK_MARKDOWN_CHARS)
+    expect(JSON.stringify(viewOf(upTo)?.description)).toContain('"type":"emphasis"')
+    const over = `${upTo}b`
+    expect(viewOf(over)?.description).toEqual({
+      type: "root",
+      children: [{ type: "text", value: over }],
+    })
+  })
+
+  it("counts its characters as an emoji has two, as a block's description does", () => {
+    const emoji = "\u{1F600}"
+    expect(
+      viewOf(emoji.repeat(MAX_BLOCK_MARKDOWN_CHARS / 2))?.description.children?.[0]?.type,
+    ).toBe("paragraph")
+    expect(
+      viewOf(emoji.repeat(MAX_BLOCK_MARKDOWN_CHARS / 2 + 1))?.description.children?.[0]?.type,
+    ).toBe("text")
+  })
+
+  it("makes a view the size of the text for a description of 100,000 characters", () => {
+    const long = "*a* ".repeat(25_000)
+    expect(JSON.stringify(viewOf(long)).length).toBeLessThan(110_000)
+  })
+
+  it("is no problem past 1,000 characters, however it nests, as it is drawn as text", () => {
+    const nested = `${"> ".repeat(600)}x`
+    expect(nested.length).toBeGreaterThan(MAX_BLOCK_MARKDOWN_CHARS)
+    expect(problemsOf(toyFormSpec([field("region", { description: nested })]))).toEqual([])
   })
 })
 

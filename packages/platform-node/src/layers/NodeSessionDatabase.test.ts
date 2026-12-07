@@ -108,11 +108,11 @@ describe("the sessions database file", () => {
     expect(Option.isNone(await run((db) => db.latest("/rb/a.mdx")))).toBe(true)
   })
 
-  it("leaves a database it did not make as it is, as today's app's sessions.db, and keeps this run's sessions in memory", async () => {
+  /** Runbooks 0.35's sessions.db: its schema at its version 1 (src/domain/session/store.ts), in part. */
+  const writeSessionsOf035 = () => {
     nodeFs.mkdirSync(data)
-    // Today's app's schema, at its version 1 (src/domain/session/store.ts), in part.
-    const today = new DatabaseSync(file)
-    today.exec(`
+    const earlier = new DatabaseSync(file)
+    earlier.exec(`
       CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, runbook_path TEXT NOT NULL) STRICT;
       CREATE TABLE session_events (
         seq INTEGER PRIMARY KEY,
@@ -121,13 +121,24 @@ describe("the sessions database file", () => {
       ) STRICT;
       INSERT INTO sessions VALUES ('s1', 'brave-otter', '/rb/a.mdx');
       PRAGMA user_version = 1;`)
-    today.close()
+    earlier.close()
+  }
+
+  it("leaves a database it did not make as it is, as Runbooks 0.35's sessions.db, and keeps this run's sessions in memory", async () => {
+    writeSessionsOf035()
     const before = nodeFs.readFileSync(file)
 
     expect(
       await run((db) => Effect.andThen(db.putSession(session), db.latest("/rb/a.mdx"))),
     ).toEqual(Option.some(session))
     expect(nodeFs.readFileSync(file)).toEqual(before)
+  })
+
+  it("names Runbooks 0.35 in its warning for a sessions.db that version wrote", async () => {
+    writeSessionsOf035()
+
+    const { warnings } = await runWarned((db) => db.putSession(session))
+    expect(warnings.join("\n")).toContain("Runbooks 0.35")
   })
 
   it("marks a database it makes as its own", async () => {

@@ -181,6 +181,26 @@ describe("the runbook page", () => {
     expect(shown).toContain("Line 4: &lt;Example&gt; has no `colour` prop, so it is ignored.")
   })
 
+  it("says the nearest name a warning found", () => {
+    const shown = page({
+      warnings: [
+        {
+          _tag: "ConfigWarning",
+          code: "unknownProp",
+          message: "<Example> has no `colour` prop, so it is ignored.",
+          location: {
+            file: RUNBOOK,
+            span: { start: { line: 4, column: 2 }, end: { line: 4, column: 9 } },
+          },
+          suggestion: "color",
+        },
+      ],
+    })
+    expect(shown).toContain(
+      "Line 4: &lt;Example&gt; has no `colour` prop, so it is ignored. Did you mean &quot;color&quot;?",
+    )
+  })
+
   it("draws the runbook the window follows, once the session reloaded it, in place of the one it opened with", () => {
     const opened = document({
       tree: {

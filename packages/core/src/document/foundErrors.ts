@@ -2,7 +2,8 @@
  * The configuration errors a document lists: its first `MAX_ERRORS` in file
  * order, and one that counts the rest. An error is held as what it is made
  * of until it is known to be listed, so one past them costs no `ConfigError`
- * and none of its suggestion's search, whatever the runbook holds.
+ * and none of its message or its suggestion's search, whatever the runbook
+ * holds.
  */
 import {
   byPlace,
@@ -12,12 +13,22 @@ import {
   MAX_ERRORS,
   refusesRunbook,
 } from "./configError.ts"
-import { saidBlock } from "../domain/boilerplate/said.ts"
+import { said, saidBlock } from "../domain/boilerplate/said.ts"
+
+/**
+ * What the error that counts `rest` errors a document does not list says.
+ * A document gives that error, which carries `rest`, to each block with none
+ * of its own listed, so a client that lists the document's errors meets it
+ * once for each of those blocks.
+ */
+export const restMessage = (rest: number): string =>
+  `And ${rest} more ${rest === 1 ? "error" : "errors"} from here on, not listed one by one.`
 
 /** What a `ConfigError` is made of, held until it is known to be listed. */
 export interface FoundError {
   readonly code: ConfigErrorCode
-  readonly message: string
+  /** The message, or how to build it, which runs only if the document lists the error. */
+  readonly message: string | (() => string)
   readonly location: Location
   readonly expected?: string
   readonly received?: string
@@ -109,8 +120,9 @@ export class FoundErrors {
     const rest = this.unlisted
     const error = new ConfigError({
       code: first.code,
-      message: `And ${rest} more ${rest === 1 ? "error" : "errors"} from here on, not listed one by one.`,
-      location: quotedBlock(first.location),
+      message: restMessage(rest),
+      location: quoted(first.location),
+      rest,
     })
     return { errors, more: { error, blocks } }
   }
@@ -129,24 +141,37 @@ export class FoundErrors {
 }
 
 /**
- * The error `found` is made of, with its suggestion searched for and its
- * block's tag and id cut as a message cuts them (`saidBlock`).
+ * The error `found` is made of, with its message built and its suggestion
+ * searched for, and its block's tag and id and its prop's name quoted as a
+ * message quotes them (`quoted`).
  */
-function build({ index: _index, suggestion, location, ...found }: FoundError): ConfigError {
+function build({
+  index: _index,
+  message,
+  suggestion,
+  location,
+  ...found
+}: FoundError): ConfigError {
   const fix = typeof suggestion === "function" ? suggestion() : suggestion
   return new ConfigError({
     ...found,
-    location: quotedBlock(location),
+    message: typeof message === "function" ? message() : message,
+    location: quoted(location),
     ...(fix === undefined ? {} : { suggestion: fix }),
   })
 }
 
 /**
- * `location`, with its block's tag and id as a message quotes them
- * (`saidBlock`): the author's may be of any length, and each error lists them.
+ * `location`, with its block's tag and id and its prop's name as a message
+ * quotes them (`saidBlock`, `said`): the author's may be of any length and
+ * hold characters a reader doesn't see, and each error lists them. Only a
+ * listed error is quoted, so one the document leaves out costs nothing here.
  */
-function quotedBlock(location: Location): Location {
-  const { block } = location
-  if (block === undefined) return location
-  return { ...location, block: saidBlock(block) }
+function quoted(location: Location): Location {
+  const { block, prop } = location
+  return {
+    ...location,
+    ...(block === undefined ? {} : { block: saidBlock(block) }),
+    ...(prop === undefined ? {} : { prop: said(prop) }),
+  }
 }

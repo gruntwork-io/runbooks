@@ -91,16 +91,25 @@
  *   it came (`stillTakes`: a method it offers, or a detection source it
  *   still has) and its provider still finds a login in the values its
  *   `env` gave before (`resumed`). It is Ready with no click: the person
- *   signed in or confirmed it before. A reloaded block's login is tried
- *   the same way.
+ *   signed in or confirmed it before. A check the provider could not make,
+ *   for the network or a tool that cannot serve the block
+ *   (`leavesLoginUnchecked`), keeps the login as it was saved, with its
+ *   identity and values, unless it has expired; a provider that refuses it
+ *   drops it, and the block detects anew. A reloaded block's login is
+ *   tried the same way.
  * - A provider opens with the CA bundle main hands on
- *   (`SystemTrust.caBundleFile`, none without it) and the proxy the
- *   settings hold then, and keeps them, and what it described itself as,
- *   while it is open: a change to either reopens nothing. CheckAgain opens
- *   it again in any state but Ready, as it does from Unavailable.
+ *   (`SystemTrust.caBundleFile`, none without it), the proxy the settings
+ *   hold then, and the environment the entry point has then
+ *   (`CredentialHost.environmentNow`: its PATH, for one), and keeps them,
+ *   and what it described itself as, while it is open: a change to any
+ *   reopens nothing. CheckAgain opens it again in any state but Ready, as
+ *   it does from Unavailable.
  * - CheckAgain on a Ready block reads its login's values as a run does and
- *   keeps the block as it is: a login the provider lost is found again, or
- *   signs the block out. It looks in no source.
+ *   keeps the block as it is: a login the provider lost is found again in
+ *   the values it last had. The block stays Ready with them when that check
+ *   cannot be made (`leavesLoginUnchecked`). It is signed out only when the
+ *   provider refuses the login, or Expired for one that ended by expiring.
+ *   It looks in no source.
  * - CheckAgain reads the system's trust store again first, where the entry
  *   point reads it (`CredentialHost.rereadTrust`), in the call it starts,
  *   then closes the provider: the detection after it opens a new one, with
@@ -113,11 +122,11 @@
  * scope, so closing the session stops it, one at a time for each block. It
  * moves the block only if no action has come since it started; an action
  * stops the block's running call first. A call an action waits for, such as
- * a listing, a typed target's check or CheckAgain's read of a Ready block's
- * login, runs in the action's own fiber with the session's lock given up
- * (`CredentialHost.unlocked`), so no other command waits for it. The action
- * takes its answer only if the block is as it was and no run started with
- * its login meanwhile.
+ * a listing, a typed target's check, a sign-out or CheckAgain's read of a
+ * Ready block's login, runs in the action's own fiber with the session's
+ * lock given up (`CredentialHost.unlocked`), so no other command waits for
+ * it. The action takes its answer only if the block is as it was, and a
+ * change of target also only if no run started with its login meanwhile.
  */
 import type { Duration } from "effect"
 import {
@@ -199,7 +208,7 @@ import { said } from "../domain/boilerplate/said.ts"
 import { namedWord } from "../domain/exec/blockEnv.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { LONE_SURROGATE, markedInvisible } from "../document/invisible.ts"
-import { markdownTree } from "../document/markdown.ts"
+import { blockMarkdownTree, textTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import { characterCount } from "../services/ProcessSpawner.ts"
@@ -270,8 +279,17 @@ export interface CredentialHost {
   readonly scope: Scope.Scope
   /** The session's folder of provider state: each block's provider keeps its files in `<it>/<block>`. */
   readonly stateFolder: string
-  /** What a provider runs with, for a block that declares `envNames` (`providerEnvironment`). */
+  /**
+   * What a provider runs with, for a block that declares `envNames`
+   * (`providerEnvironment`), as the engine started. The secrets in it are
+   * what the provider's words are redacted against: the entry point's live
+   * variables (PATH, the CA bundle's) are no secrets, so they change none.
+   */
   readonly environment: (envNames: ReadonlyArray<string>) => ProviderConfig["environment"]
+  /** `environment` with the entry point's live variables over it, read as a provider opens. */
+  readonly environmentNow: (
+    envNames: ReadonlyArray<string>,
+  ) => Effect.Effect<ProviderConfig["environment"]>
   /** Values taken out of every provider's words, beside the secrets of the environment it runs with (`EngineOptions.secrets`). */
   readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
   readonly store: CredentialStore
@@ -336,6 +354,16 @@ type Move =
   | Exclude<CredentialState, Ready | ChoosingTarget>
 
 type ToReady = Ready & { readonly env: CredentialEnv }
+
+/**
+ * What looking for a block's login again, in the values its provider gave,
+ * came to: the login, found; a provider that refuses it, or finds none; or
+ * a check that was not made (`leavesLoginUnchecked`).
+ */
+type Checked =
+  | { readonly _tag: "Found"; readonly ready: ToReady }
+  | { readonly _tag: "Refused" }
+  | { readonly _tag: "Unchecked" }
 
 interface Opened {
   readonly provider: CredentialProvider
@@ -440,9 +468,12 @@ const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArra
       Arr.dedupe(names).flatMap((name) => info.methods.filter((method) => method.name === name)),
   })
 
-/** A block's markdown as the window walks it: the block's own words, which nest no deeper than a runbook may. */
-const treeOf = (markdown: string): TreeNode =>
-  markdownTree(markdown) ?? { type: "root", children: [{ type: "text", value: markdown }] }
+/**
+ * A block's markdown as the window walks it: the block's own words, as a
+ * tree, or as their text where they are longer than `MAX_BLOCK_MARKDOWN_CHARS`
+ * or nest deeper than a runbook may.
+ */
+const treeOf = (markdown: string): TreeNode => blockMarkdownTree(markdown) ?? textTree(markdown)
 
 /**
  * A method's look as the view draws it, its markdown parsed, for the fields
@@ -696,6 +727,37 @@ function isUnavailable(kind: CredentialErrorKind): boolean {
     case "timedOut":
     case "network":
     case "tlsError":
+    case "internal":
+    case "unknown":
+      return false
+  }
+}
+
+/**
+ * Whether an error from the check of a login the block held says nothing of
+ * the login: the network or a time limit stopped it, or the provider cannot
+ * serve the block now. The block keeps the login it had then (`Checked`). Any
+ * other kind refuses the login, or fails in a way that does not say it is
+ * still there, and the login is dropped.
+ */
+function leavesLoginUnchecked(kind: CredentialErrorKind): boolean {
+  switch (kind) {
+    case "network":
+    case "timedOut":
+    case "tlsError":
+    case "toolMissing":
+    case "notConfigured":
+    case "providerFailed":
+    case "unsupportedProtocolVersion":
+      return true
+    case "invalidParams":
+    case "notSignedIn":
+    case "expired":
+    case "interactionRequired":
+    case "pinMismatch":
+    case "requirementNotMet":
+    case "accessDenied":
+    case "cancelled":
     case "internal":
     case "unknown":
       return false
@@ -1196,13 +1258,30 @@ export const savedLoginOf = (
 ): SavedCredential => ({
   provider: slot.block.provider,
   source: state.source,
-  targets: state.identity.targets,
+  identity: state.identity,
   values: Object.fromEntries(
-    env.values.map(({ name, value, sensitive }) => [
+    env.values.map(({ name, value, sensitive, to, file }) => [
       name,
-      { value: Redacted.value(value), secret: sensitive },
+      { value: Redacted.value(value), secret: sensitive, to, file },
     ]),
   ),
+})
+
+/** The block's login as it was saved, which its provider could not check: what it is Ready with, as it was. */
+const savedReady = (saved: SavedCredential): ToReady => ({
+  _tag: "Ready",
+  identity: saved.identity,
+  source: saved.source,
+  env: {
+    values: Object.entries(saved.values).map(([name, held]) => ({
+      name,
+      value: Redacted.make(held.value),
+      sensitive: held.secret,
+      to: held.to,
+      file: held.file,
+    })),
+    expiresAt: Option.fromUndefinedOr(saved.identity.expiresAt),
+  },
 })
 
 /** Why a block asks for its choice again after a sign-in to one more target left the provider with none. */
@@ -1265,7 +1344,7 @@ export interface Credentials {
   /**
    * Takes an action from a client, a caller of `origin`. Holds the session
    * lock, but for a call it waits for that `CredentialHost.unlocked` lets
-   * go of: a sign-out waits for the provider with it held.
+   * go of: a listing, a typed target's check, a sign-out.
    */
   readonly act: (
     index: number,
@@ -1380,9 +1459,23 @@ export function makeCredentials(
   ]
 
   /**
+   * Whether the request fixes the target `identity`'s login has at `level`
+   * (`changeFixedFor`): the view offers no change of it, and the engine
+   * takes none.
+   */
+  const changeFixed = (request: CredentialRequest, level: string, identity: Identity): boolean => {
+    const fixed = request.changeFixedFor
+    return (
+      fixed !== undefined &&
+      Object.hasOwn(fixed, level) &&
+      fixed[level]?.includes(identity.kind) === true
+    )
+  }
+
+  /**
    * The level a Ready block's view offers a button to change, for a block
    * whose request asks for one: the first level after sign-in it does not
-   * pin, unless the identity's login fixes it (`changeFixedFor`).
+   * pin, unless the identity's login fixes it (`changeFixed`).
    */
   const changeOffered = (credential: Credential, identity: Identity): Pick<Ready, "change"> => {
     const { request, opened } = credential
@@ -1391,14 +1484,7 @@ export function makeCredentials(
       (candidate) =>
         candidate.chosen === "afterSignIn" && !Object.hasOwn(request.pins, candidate.name),
     )
-    if (level === undefined) return {}
-    const fixed = request.changeFixedFor
-    if (
-      fixed !== undefined &&
-      Object.hasOwn(fixed, level.name) &&
-      fixed[level.name]?.includes(identity.kind)
-    )
-      return {}
+    if (level === undefined || changeFixed(request, level.name, identity)) return {}
     return { change: { level: level.name, label: level.label } }
   }
 
@@ -1746,7 +1832,7 @@ export function makeCredentials(
           const network = yield* host.network
           const config: ProviderConfig = {
             stateDir: stateDirOf(host.stateFolder, id),
-            environment: host.environment(block.envNames),
+            environment: yield* host.environmentNow(block.envNames),
             ...network,
             settings: request.settings,
           }
@@ -2086,7 +2172,9 @@ export function makeCredentials(
    * The block's login found again: Ready, if its provider still finds a
    * login in `values`, the ones the block's `env` gave, under the names it
    * gave them, and the source and targets it had then, the block's pins and
-   * the expiry still hold. Any other answer, or an error, is none.
+   * the expiry still hold. A provider that finds none, answers otherwise or
+   * refuses it refuses it; one that fails for a reason that says nothing of
+   * it (`leavesLoginUnchecked`) leaves it unchecked.
    */
   const foundAgain = (
     credential: Credential,
@@ -2094,7 +2182,7 @@ export function makeCredentials(
     values: { readonly [name: string]: SourceValue },
     source: string,
     targets: Chosen,
-  ): Effect.Effect<Option.Option<ToReady>> => {
+  ): Effect.Effect<Checked> => {
     const { id } = credential.slot
     const request = requestOf(credential)
     return bounded(
@@ -2102,24 +2190,33 @@ export function makeCredentials(
     ).pipe(
       Effect.flatMap(
         Option.match({
-          onNone: () => Effect.succeed(Option.none<ToReady>()),
+          onNone: () => Effect.succeed<Checked>({ _tag: "Refused" }),
           onSome: ({ identity }) =>
-            Effect.map(
-              accept(credential, opened, identity, source, targets),
-              (next): Option.Option<ToReady> =>
-                next._tag === "Ready" ? Option.some(next) : Option.none(),
+            Effect.map(accept(credential, opened, identity, source, targets), (next): Checked =>
+              next._tag === "Ready" ? { _tag: "Found", ready: next } : { _tag: "Refused" },
             ),
         }),
       ),
-      Effect.orElseSucceed(() => Option.none<ToReady>()),
+      Effect.catch((error) =>
+        Effect.succeed<Checked>({
+          _tag: leavesLoginUnchecked(error.kind) ? "Unchecked" : "Refused",
+        }),
+      ),
     )
   }
+
+  /** The login `checked` found, or none: what a block that cannot keep a login it could not check goes on with. */
+  const foundIn = (checked: Checked): Option.Option<ToReady> =>
+    checked._tag === "Found" ? Option.some(checked.ready) : Option.none()
 
   /**
    * The block's saved login, found again. A block that names another
    * provider now does not try it, nor one that no longer takes a login
    * from where it came (`stillTakes`), and one not found leaves the block
-   * to detect as it would. Its provider is opened only to try one.
+   * to detect as it would. A check the provider could not make
+   * (`leavesLoginUnchecked`) keeps the login as it was saved, Ready, unless
+   * it has expired: the block is not signed out for a network that is down.
+   * Its provider is opened only to try one.
    */
   const resumed = (
     credential: Credential,
@@ -2137,9 +2234,23 @@ export function makeCredentials(
       ]),
     )
     return Effect.flatMap(opening, (opened) =>
-      stillTakes(opened, requestOf(credential), saved.source)
-        ? foundAgain(credential, opened, values, saved.source, saved.targets)
-        : Effect.succeed(Option.none()),
+      Effect.gen(function* () {
+        if (!stillTakes(opened, requestOf(credential), saved.source)) return Option.none()
+        const checked = yield* foundAgain(
+          credential,
+          opened,
+          values,
+          saved.source,
+          saved.identity.targets,
+        )
+        if (checked._tag === "Found") return Option.some(checked.ready)
+        if (checked._tag === "Refused") return Option.none()
+        const kept = savedReady(saved)
+        // One that expired while the app was closed is not kept: it cannot be refreshed offline.
+        return isExpiring(kept.env.expiresAt, yield* Clock.currentTimeMillis)
+          ? Option.none()
+          : Option.some(kept)
+      }),
     )
   }
 
@@ -2147,9 +2258,12 @@ export function makeCredentials(
    * After the provider lost a Ready block's login, as a plugin that started
    * again has, or as one whose login ended does: the login found again in
    * the values the block's `env` last gave, which the block is Ready with
-   * now. Otherwise the block moves to Expired, for an `expired` error, or
-   * to SignedOut, which withdraws its outputs and makes the blocks that
-   * need it wait, and the run fails with `lost`.
+   * now. A provider that lost it for being signed out, and cannot make the
+   * check (`leavesLoginUnchecked`), leaves the block Ready with the values
+   * it last had, as a resumed login is kept: the run goes on with them.
+   * Otherwise the block moves to Expired, for an `expired` error, or to
+   * SignedOut, which withdraws its outputs and makes the blocks that need
+   * it wait, and the run fails with `lost`.
    */
   const loginLost = (
     credential: Credential,
@@ -2160,9 +2274,9 @@ export function makeCredentials(
   ): Effect.Effect<CredentialEnv, CredentialError> =>
     Effect.gen(function* () {
       const last = host.store.get(credential.slot.id)
-      const again =
+      const checked =
         last === undefined
-          ? Option.none<ToReady>()
+          ? undefined
           : yield* foundAgain(
               credential,
               opened,
@@ -2175,10 +2289,13 @@ export function makeCredentials(
         if (credential.turn !== turn || current?._tag !== "Ready") return "gone"
         // Another run found the login again, or refreshed it, meanwhile.
         if (current !== ready) return Option.fromUndefinedOr(host.store.get(credential.slot.id))
-        if (Option.isSome(again)) {
-          move(credential, again.value, emit)
-          return Option.some(again.value.env)
+        if (checked?._tag === "Found") {
+          move(credential, checked.ready, emit)
+          return Option.some(checked.ready.env)
         }
+        // One the provider calls expired is not kept: only the check it could not make is open.
+        if (checked?._tag === "Unchecked" && lost.kind !== "expired")
+          return Option.fromUndefinedOr(last)
         move(
           credential,
           lost.kind === "expired"
@@ -2355,12 +2472,14 @@ export function makeCredentials(
         (error) => error.kind === "notSignedIn",
         () =>
           Effect.gen(function* () {
-            const found = yield* foundAgain(
-              credential,
-              opened,
-              valuesOf(from.env),
-              from.source,
-              from.identity.targets,
+            const found = foundIn(
+              yield* foundAgain(
+                credential,
+                opened,
+                valuesOf(from.env),
+                from.source,
+                from.identity.targets,
+              ),
             )
             if (Option.isSome(found)) return found.value
             const asked = yield* accept(
@@ -2535,16 +2654,33 @@ export function makeCredentials(
       }),
     )
 
-  /** Drops what the provider holds for the block, then moves it to SignedOut. */
-  const signOut = (credential: Credential, opened: Opened, why: CredentialError | undefined) =>
+  /**
+   * Drops what the provider holds for the block, then moves it to
+   * SignedOut. The session's lock is given up while the provider answers,
+   * so one that never does holds no other command. A block that moved
+   * meanwhile (a second sign-out, a reload, the session closing) is as
+   * that left it, and the answer is the state it is in. `state` is the
+   * block's, as the action took it.
+   */
+  const signOut = (
+    credential: Credential,
+    opened: Opened,
+    state: CredentialState,
+    why: CredentialError | undefined,
+  ) =>
     Effect.gen(function* () {
       yield* stop(credential)
-      const failed = yield* bounded(opened.provider.signOut).pipe(
-        Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
+      const failed = yield* host.unlocked(
+        bounded(opened.provider.signOut).pipe(
+          Effect.match({ onSuccess: () => undefined, onFailure: (error) => error }),
+        ),
       )
+      const moved = movedSince(credential, state)
+      if (moved !== undefined) return moved
       yield* host.update((emit) =>
         move(credential, signedOut(credential, opened, failed ?? why), emit),
       )
+      return accepted
     })
 
   /**
@@ -2678,15 +2814,23 @@ export function makeCredentials(
     return option === undefined ? unlisted(state.level, id, offered, origin) : { option }
   }
 
-  /** The level `name` after sign-in, which the block does not pin, that a Ready block may change; or the levels it may. */
+  /**
+   * The level `name` after sign-in, which the block does not pin and its
+   * request does not fix for `identity`'s login (`changeFixed`), that a
+   * Ready block may change; or the levels it may.
+   */
   const levelChangeable = (
     credential: Credential,
     opened: Opened,
+    identity: Identity,
     name: string,
   ): { readonly refused: ActResult } | { readonly level: Level } => {
-    const { pins } = requestOf(credential)
+    const request = requestOf(credential)
     const changeable = opened.info.levels.filter(
-      (level) => level.chosen === "afterSignIn" && !Object.hasOwn(pins, level.name),
+      (level) =>
+        level.chosen === "afterSignIn" &&
+        !Object.hasOwn(request.pins, level.name) &&
+        !changeFixed(request, level.name, identity),
     )
     const level = changeable.find((candidate) => candidate.name === name)
     return level === undefined
@@ -2808,10 +2952,11 @@ export function makeCredentials(
   const changeableLevel = (
     credential: Credential,
     opened: Opened,
+    identity: Identity,
     name: string,
     id: string | null,
   ): { readonly refused: ActResult } | { readonly level: Level } => {
-    const named = levelChangeable(credential, opened, name)
+    const named = levelChangeable(credential, opened, identity, name)
     if ("refused" in named) return named
     const { level } = named
     if (id === null)
@@ -2870,10 +3015,14 @@ export function makeCredentials(
         if (state._tag === "ChoosingTarget")
           return refused(offeredChoice(state, action.level, action.id, origin))
         if (state._tag === "Ready")
-          return refused(changeableLevel(credential, opened.value, action.level, action.id))
+          return refused(
+            changeableLevel(credential, opened.value, state.identity, action.level, action.id),
+          )
         return undefined
       case "ChangeTarget":
-        return refused(levelChangeable(credential, opened.value, action.level))
+        return state._tag === "Ready"
+          ? refused(levelChangeable(credential, opened.value, state.identity, action.level))
+          : undefined
       case "SignInTo": {
         // A role is a Ready block's row to sign in to; a level and id, the choice that named it.
         if ("role" in action) {
@@ -3039,7 +3188,7 @@ export function makeCredentials(
     Effect.gen(function* () {
       const { pins } = requestOf(credential)
       const { levels } = opened.info
-      const changeable = changeableLevel(credential, opened, name, id)
+      const changeable = changeableLevel(credential, opened, state.identity, name, id)
       if ("refused" in changeable) return changeable.refused
       const { level } = changeable
       const { identity, source } = state
@@ -3084,7 +3233,7 @@ export function makeCredentials(
    */
   const changeLevel = (credential: Credential, opened: Opened, state: Ready, name: string) =>
     Effect.gen(function* () {
-      const changeable = levelChangeable(credential, opened, name)
+      const changeable = levelChangeable(credential, opened, state.identity, name)
       if ("refused" in changeable) return changeable.refused
       const { level } = changeable
       const from = readyOf(credential, state)
@@ -3372,14 +3521,13 @@ export function makeCredentials(
             if (state._tag === "SigningInTo") {
               const { returnTo } = credential
               yield* stop(credential)
-              if (returnTo === undefined) {
-                yield* signOut(
+              if (returnTo === undefined)
+                return yield* signOut(
                   credential,
                   provider,
+                  state,
                   new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
                 )
-                return accepted
-              }
               yield* start(credential, () => backTo(credential, provider, returnTo))
               return accepted
             }
@@ -3399,12 +3547,12 @@ export function makeCredentials(
               yield* start(credential, () => Effect.succeed(back))
               return accepted
             }
-            yield* signOut(
+            return yield* signOut(
               credential,
               provider,
+              state,
               new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
             )
-            return accepted
           }
           case "SignInTo": {
             // `refusalOf` took a role in a Ready block, and a level and id in a ChoosingTarget, alone.
@@ -3467,8 +3615,7 @@ export function makeCredentials(
             return accepted
           }
           case "SignOut":
-            yield* signOut(credential, provider, undefined)
-            return accepted
+            return yield* signOut(credential, provider, state, undefined)
         }
         return yield* bugInRunbooks(
           `${state._tag} took ${action._tag}, which TAKEN_IN does not list`,

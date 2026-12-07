@@ -188,6 +188,7 @@ export interface GitInfo {
   readonly branch: string
   readonly refType: "branch" | "tag" | "detached"
   readonly remoteUrl?: string | undefined
+  /** HEAD's commit: none on an unborn branch, where `branch` is the one HEAD names. */
   readonly commitSha?: string | undefined
 }
 

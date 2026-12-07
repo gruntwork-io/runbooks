@@ -594,19 +594,46 @@ function nulFields(lines: string[]): string[] {
 }
 
 /**
+ * Whether `error` is git's own answer "no", exit 1, to a query such as
+ * `rev-parse --verify --quiet`. The error Runbooks makes when it stops a git
+ * at its deadline carries exit 1 too, and is no answer.
+ */
+const saidNo = (error: GitError): boolean =>
+  error.exitCode === 1 && error.stoppedByRunbooks !== true
+
+/**
  * Resolve HEAD to a commit SHA, or undefined on an unborn branch (a repo with
  * no commits yet). `--verify --quiet` exits 1 only when HEAD resolves to
- * nothing; any other failure (not a repo, dubious ownership, spawn error)
- * propagates.
+ * nothing; any other failure (not a repo, dubious ownership, spawn error, a
+ * git Runbooks stopped) propagates.
  */
 function resolveHead(deps: Deps, repoPath: string) {
   return runGit(deps, ["rev-parse", "--verify", "--quiet", "HEAD"], repoPath).pipe(
-    // Exit 1: HEAD resolves to nothing, so no line names a commit.
-    Effect.catchTag("GitError", (e) =>
-      e.exitCode === 1 ? Effect.succeed<string[]>([]) : Effect.fail(e),
-    ),
+    // HEAD resolves to nothing, so no line names a commit.
+    Effect.catchTag("GitError", (e) => (saidNo(e) ? Effect.succeed<string[]>([]) : Effect.fail(e))),
     Effect.map((lines): string | undefined => lines[0]?.trim() || undefined),
   )
+}
+
+/**
+ * The branch HEAD names, and HEAD's commit. The branch is `HEAD` when HEAD is
+ * detached, as `rev-parse --abbrev-ref` says. On an unborn branch (a
+ * repository with no commit yet) the commit is undefined, and git can't
+ * abbreviate HEAD, so the branch comes from `symbolic-ref`. Every read of the
+ * branch goes through here.
+ */
+function readHead(deps: Deps, repoPath: string) {
+  return Effect.gen(function* () {
+    const commit = yield* resolveHead(deps, repoPath)
+    const lines = yield* runGit(
+      deps,
+      commit === undefined
+        ? ["symbolic-ref", "--short", "HEAD"]
+        : ["rev-parse", "--abbrev-ref", "HEAD"],
+      repoPath,
+    )
+    return { branch: lines[0] ?? "", commit }
+  })
 }
 
 /** Max concurrent `git show` reads per diff, so a big change set can't fork hundreds of gits. */
@@ -1054,18 +1081,13 @@ function makeGitClient(deps: Deps): GitClientShape {
       Effect.asVoid(runGit(deps, ["branch", "-d", "--", branch], repoPath)),
 
     getCurrentBranch: (repoPath: string) =>
-      Effect.gen(function* () {
-        const lines = yield* runGit(deps, ["rev-parse", "--abbrev-ref", "HEAD"], repoPath)
-        return lines[0] ?? ""
-      }),
+      Effect.map(readHead(deps, repoPath), ({ branch }) => branch),
 
     hasLocalBranch: (repoPath: string, branch: string) =>
       runGit(deps, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repoPath).pipe(
         Effect.as(true),
-        // Exit 1: no such branch. Anything else is a repository git couldn't read.
-        Effect.catchTag("GitError", (e) =>
-          e.exitCode === 1 ? Effect.succeed(false) : Effect.fail(e),
-        ),
+        // git said no: no such branch. Anything else is a repository git couldn't read.
+        Effect.catchTag("GitError", (e) => (saidNo(e) ? Effect.succeed(false) : Effect.fail(e))),
       ),
 
     getRepoRoot: (repoPath: string) =>
@@ -1085,8 +1107,9 @@ function makeGitClient(deps: Deps): GitClientShape {
 
     getInfo: (repoPath: string) =>
       Effect.gen(function* () {
-        const branchLines = yield* runGit(deps, ["rev-parse", "--abbrev-ref", "HEAD"], repoPath)
-        let branch = branchLines[0] ?? ""
+        const head = yield* readHead(deps, repoPath)
+        const commitSha = head.commit
+        let branch = head.branch
 
         // Determine ref type. A named branch is a branch even when its tip is
         // tagged. Checking out a tag always detaches HEAD (abbrev-ref prints
@@ -1114,12 +1137,6 @@ function makeGitClient(deps: Deps): GitClientShape {
           Effect.map((lines) => lines[0] && stripUrlCredentials(lines[0])),
           Effect.orElseSucceed(() => undefined),
         )
-
-        // Get commit SHA
-        const shaLines = yield* runGit(deps, ["rev-parse", "HEAD"], repoPath).pipe(
-          Effect.catch(() => Effect.succeed([] as string[])),
-        )
-        const commitSha = shaLines[0]
 
         return { branch, refType, remoteUrl, commitSha } satisfies GitInfo
       }),

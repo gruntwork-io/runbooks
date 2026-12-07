@@ -8,7 +8,7 @@ const ROOT = path.resolve(import.meta.dir, "..")
  * what resources/bin and resources/wasm hold: the boilerplate CLI and its
  * WASM build, and the credential plugins resources/plugins.lock pins.
  */
-const RUN_FROM_RESOURCES = ["app-dev", "app-package", "gate-fixtures"]
+const RUN_FROM_RESOURCES = ["dev", "package-local", "package", "gate-fixtures"]
 
 /** What each of those fetches first, so a fresh checkout runs as a release does. */
 const FETCHES = ["fetch-boilerplate", "fetch-plugins"]

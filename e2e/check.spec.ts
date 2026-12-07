@@ -5,7 +5,7 @@
  * block by block, with the Check button: each block's status, log and
  * outputs as the window shows them, and "Checking" while one runs.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

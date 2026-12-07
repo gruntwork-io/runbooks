@@ -43,6 +43,7 @@ function listed(config: string): ReadonlyArray<Listed> {
 
 /** What only a packaged app does. */
 const PACKAGED_ONLY = [
+  "saved-sessions.spec.ts: removes the folder today's app keeps its sessions in, v0, when it starts packaged, and nothing beside it",
   "launch.spec.ts: hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
   "window.spec.ts: loads its own page, never the dev server ELECTRON_RENDERER_URL names, once packaged",
 ]
@@ -73,7 +74,7 @@ const PACKAGED = [
 ]
 
 describe("the packaged e2e run", () => {
-  it("runs at least the 23 specs tagged @packaged and @packaged-only, each tagged so", () => {
+  it("runs at least the 24 specs tagged @packaged and @packaged-only, each tagged so", () => {
     const run = listed("e2e/playwright.packaged.config.ts")
     const names = run.map(({ test }) => test)
     // The titles it doesn't run, by name, so a failure says which.

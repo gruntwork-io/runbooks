@@ -43,7 +43,7 @@ import type {
 import { findRunbooks } from "./runbookPaths.ts"
 import { boundTestFile, isFuzzInput, readTestFile, targetsOf, type TestFile } from "./testFile.ts"
 import { renderTestReport } from "./testReport.ts"
-import { type Loaded, millisSince, runTests } from "./testRun.ts"
+import { type Loaded, millisSince, type RanTests, runTests } from "./testRun.ts"
 
 const TEST_FILE = "runbook_test.yml"
 
@@ -71,7 +71,11 @@ interface Found extends Omit<Loaded, "document" | "testFile"> {
   readonly document: Loaded["document"] | undefined
   /** The test file, or why it could not be loaded: the runbook then fails one test, `config`. */
   readonly testFile: Result.Result<TestFile, string>
-  /** Every configuration error the parse finds: the runbook's, or each block's, whether or not a step runs the block. */
+  /**
+   * Every configuration error the parse finds: the runbook's, or each block's,
+   * whether or not a step runs the block. The report holds the session
+   * document's instead, which has the engine's too, when a test case opened one.
+   */
   readonly errors: RunbookTestReport["errors"]
   readonly warnings: RunbookTestReport["warnings"]
 }
@@ -232,10 +236,10 @@ export const test = <R extends Registry>(
           Effect.gen(function* () {
             const started = yield* Clock.monotonicTimeNanos
             const { document, testFile } = found
-            const tests = Result.isFailure(testFile)
-              ? [badTestFile(testFile.failure)]
+            const ran: RanTests = Result.isFailure(testFile)
+              ? { tests: [badTestFile(testFile.failure)], errors: undefined }
               : document === undefined
-                ? found.tests.map((t) => notOpened(t.name))
+                ? { tests: found.tests.map((t) => notOpened(t.name)), errors: undefined }
                 : yield* runTests(
                     {
                       registry: options.registry,
@@ -253,9 +257,9 @@ export const test = <R extends Registry>(
             return {
               path: found.file,
               durationMillis: yield* millisSince(started),
-              errors: found.errors,
+              errors: ran.errors ?? found.errors,
               warnings: found.warnings,
-              tests,
+              tests: ran.tests,
             } satisfies RunbookTestReport
           })
         const alone = (found: (typeof chosen)[number]) =>

@@ -24,7 +24,7 @@ import {
 } from "@runbooks/blocks-core/form"
 import type { TreeNode } from "../document/tree.ts"
 import { markedOneLine } from "../document/invisible.ts"
-import { markdownTree } from "../document/markdown.ts"
+import { drawsAsMarkdown, markdownTree, textTree } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
 import { valueAt } from "../document/valueTemplate.ts"
@@ -234,9 +234,10 @@ function sectionsIn(spec: FormSpec): ReadonlyArray<Section> {
 
 /**
  * Why the form cannot hold `field` as written: its description nested too
- * deep for the window to draw. It doesn't quote the field's default, which
- * may be a secret. A field's form is a block's code, so this is the block's
- * bug, found when its form is made.
+ * deep for the window to draw (one longer than `MAX_BLOCK_MARKDOWN_CHARS` is
+ * drawn as its text, and nests no more). It doesn't quote the field's
+ * default, which may be a secret. A field's form is a block's code, so this
+ * is the block's bug, found when its form is made.
  */
 function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyArray<string> {
   return description === undefined
@@ -250,14 +251,16 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
  * A form for `spec`, from its defaults, none of them reviewed, its fields
  * in the order the window draws them, or why it cannot be made: for each
  * field in `spec`'s order, a description nested too deep for the window to
- * draw (`markdownTree`); then each linked default that never renders as
+ * draw (`markdownTree`), unless it is drawn as text; then each linked default that never renders as
  * written (a `{{` left open, control actions that don't pair, more parts
  * than a value may hold), or reads itself (`linkProblems`).
  */
 export function makeForm(spec: FormSpec): Result.Result<Form, ReadonlyArray<string>> {
   const parsed = spec.fields.map((field) => ({
     field,
-    description: markdownTree(field.description),
+    description: drawsAsMarkdown(field.description)
+      ? markdownTree(field.description)
+      : textTree(field.description),
   }))
   const problems = [
     ...parsed.flatMap(({ field, description }) => problemsOf(field, description)),

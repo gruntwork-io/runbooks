@@ -158,7 +158,7 @@ import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
-import { blockMarkdownTree, markdownTree } from "../document/markdown.ts"
+import { blockMarkdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import { blockName } from "../document/graph.ts"
 import {
@@ -2901,8 +2901,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly registry: Registry
   /** The session's folder of credential provider state, which the engine set. */
   readonly stateFolder: string
-  /** What a credential block's provider runs with, from the names the block declares. */
+  /**
+   * What a credential block's provider runs with, from the names the block
+   * declares, as the engine started: what the provider's words are
+   * redacted against.
+   */
   readonly providerEnvironment: (envNames: ReadonlyArray<string>) => BaseEnvironment
+  /**
+   * `providerEnvironment` with the entry point's live variables over it
+   * (`LiveEnvironment.now`), read as a provider opens.
+   */
+  readonly providerEnvironmentNow: (
+    envNames: ReadonlyArray<string>,
+  ) => Effect.Effect<BaseEnvironment>
   /** Values taken out of every credential provider's words, beside its environment's secrets (`EngineOptions.secrets`). */
   readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
   /** The CA bundle main hands on (`SystemTrust.caBundleFile`) and the settings' proxy, now: a provider reads them when it opens. */
@@ -5619,6 +5630,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     scope,
     stateFolder: options.stateFolder,
     environment: options.providerEnvironment,
+    environmentNow: options.providerEnvironmentNow,
     secrets: options.secrets,
     store,
     network: options.network,
@@ -6842,7 +6854,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * A task's or credential block's instruction, each text step with the tree
-   * the window walks. It gets no services, so it is built in any trust state.
+   * the window walks, but one that nests too deep, or is longer than
+   * `MAX_BLOCK_MARKDOWN_CHARS`, which the window draws as its text. It gets
+   * no services, so it is built in any trust state.
    */
   const instructionOf = (slot: Slot): Instruction | undefined => {
     const written = Option.isSome(slot.runnable)
@@ -6852,7 +6866,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       : credentialInstructionOf(slot)
     return written?.map((step) => {
       if (step.kind !== "text") return step
-      const tree = markdownTree(step.markdown)
+      const tree = blockMarkdownTree(step.markdown)
       return tree === undefined ? step : { ...step, tree }
     })
   }

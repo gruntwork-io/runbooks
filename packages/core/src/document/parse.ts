@@ -407,8 +407,14 @@ class Parse {
     readonly named: NamedFile
     readonly texts: ReadonlyArray<FileText>
   }> = []
-  /** The blocks whose files read more distinct inputs than a block may (`RUNBOOK_FILE_LIMITS.inputs`), by index. */
+  /**
+   * The blocks whose files read more distinct inputs than a block may
+   * (`RUNBOOK_FILE_LIMITS.inputs`), or than the runbook's blocks may between
+   * them (`runbookInputs`), by index.
+   */
   private readonly pastInputs = new Set<number>()
+  /** The inputs the blocks' files added so far, which count toward `RUNBOOK_FILE_LIMITS.runbookInputs`. */
+  private inputsRead = 0
   /** Attribute and expression nodes the literal check refused, which have no value to read. */
   private readonly refused = new Set<MdxNode>()
   /** The nodes at the top of the runbook, where a page is written. */
@@ -471,9 +477,11 @@ class Parse {
     if ("tooDeep" in parsed) {
       this.error(
         "tooDeep",
-        `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
+        `Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`,
         parsed.tooDeep,
-        { expected: `at most ${MAX_NESTING} levels of nesting` },
+        {
+          expected: `at most ${MAX_NESTING} levels of nesting: each block, element, quote, list, list item and part inside another is a level, and so is each \`[\`, \`{\` and \`(\` inside another in a \`{...}\``,
+        },
       )
       this.stopped = this.invalid()
       return []
@@ -912,7 +920,10 @@ class Parse {
    * the files themselves, whose outputs `toCheck` reads when the graph asks
    * for them. The block keeps at most `RUNBOOK_FILE_LIMITS.inputs` of the
    * inputs: the file where it would keep one more is a `badFile`, once for
-   * the block, and its files are read no further for inputs.
+   * the block, and its files are read no further for inputs. The blocks
+   * share `RUNBOOK_FILE_LIMITS.runbookInputs` between them, in the order
+   * they are written: each block where the runbook's blocks have read that
+   * many, and would keep one more, is a `badFile` in the same way.
    */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     const walked = this.blocks[named.index]
@@ -921,11 +932,18 @@ class Parse {
       if (this.pastInputs.has(named.index)) break
       for (const reference of fileReferences(named.path, relative, text)) {
         if (reference._tag !== "Input" || inputs.has(reference.path)) continue
-        if (inputs.size >= RUNBOOK_FILE_LIMITS.inputs) {
+        const over =
+          inputs.size >= RUNBOOK_FILE_LIMITS.inputs
+            ? "inputs"
+            : this.inputsRead >= RUNBOOK_FILE_LIMITS.runbookInputs
+              ? "runbookInputs"
+              : undefined
+        if (over !== undefined) {
           this.pastInputs.add(named.index)
-          this.badFile(named, { _tag: "OverLimit", limit: "inputs", path: relative })
+          this.badFile(named, { _tag: "OverLimit", limit: over, path: relative })
           break read
         }
+        this.inputsRead += 1
         inputs.set(reference.path, {
           path: reference.path,
           ...(named.prop !== undefined ? { prop: named.prop } : {}),
@@ -1062,16 +1080,21 @@ class Parse {
   }
 
   /** An error that refuses the runbook, or one in the block at `index`, which stops only it. */
-  private error(code: RunbookErrorCode, message: string, span: Span, more?: ErrorDetail): void
+  private error(
+    code: RunbookErrorCode,
+    message: string | (() => string),
+    span: Span,
+    more?: ErrorDetail,
+  ): void
   private error(
     code: BlockErrorCode,
-    message: string,
+    message: string | (() => string),
     span: Span,
     more: ErrorDetail & { readonly index: number },
   ): void
   private error(
     code: RunbookErrorCode | BlockErrorCode,
-    message: string,
+    message: string | (() => string),
     span: Span,
     more: ErrorDetail & { readonly index?: number } = {},
   ): void {
@@ -1082,8 +1105,8 @@ class Parse {
       location: {
         file: file ?? this.options.file,
         span,
-        ...(block ? { block: saidBlock(block) } : {}),
-        ...(prop !== undefined ? { prop: said(prop) } : {}),
+        ...(block ? { block } : {}),
+        ...(prop !== undefined ? { prop } : {}),
       },
       ...detail,
     })
@@ -1699,8 +1722,6 @@ class Parse {
       alias.span,
       where,
       GIT_AUTH_ID_ALIAS,
-      // An id the message cut is no text to write in a runbook.
-      shown === alias.value ? `${prop}="${alias.value}"` : undefined,
     )
   }
 
@@ -1863,11 +1884,9 @@ class Parse {
       })
     }
     // Each warning names the one envFrom that replaces every *AuthId of the block and its own envFrom,
-    // each id quoted as a message quotes a name. It suggests that only when no id was cut.
-    const ids = envFrom.map((id) => asWritten.get(id) ?? id)
-    const quotedIds = ids.map(said)
-    const suggestion = `envFrom={[${quotedIds.map((id) => `"${id}"`).join(", ")}]}`
-    const writable = quotedIds.every((id, at) => id === ids[at]) ? suggestion : undefined
+    // each id quoted as a message quotes a name. The message holds it, so the warning has no suggestion:
+    // a window would say it again after the message.
+    const replacement = `envFrom={[${envFrom.map((id) => `"${said(asWritten.get(id) ?? id)}"`).join(", ")}]}`
     const replaced = [
       ...(decoded.success.envFrom === undefined ? [] : ["envFrom"]),
       ...read.map(([key]) => key),
@@ -1880,11 +1899,10 @@ class Parse {
           : `\`${key}\` still works, and \`envFrom\` replaces it`
       this.warn(
         "deprecatedProp",
-        `${works}: ${suggestion}${inPlaceOf} passes the same variables.`,
+        `${works}: ${replacement}${inPlaceOf} passes the same variables.`,
         prop.span,
         where,
         key,
-        writable,
       )
     }
     return envFrom.length > 0 ? { ...decoded.success, envFrom } : decoded.success
@@ -2368,12 +2386,18 @@ function kindOf(value: unknown): string {
  * What a path a block names is, when the loader didn't find it whole inside
  * the runbook's folder, or found a script file whose bytes are not text
  * (`FileText.notText`) at `path`, or the parse found the files the block
- * names pass the inputs it may read (`RUNBOOK_FILE_LIMITS.inputs`) at `path`.
+ * names pass the inputs it may read (`RUNBOOK_FILE_LIMITS.inputs`), or the
+ * files of the runbook's blocks pass the inputs they may read between them
+ * (`runbookInputs`), at `path`.
  */
 type BadFileFact =
   | Exclude<FileFact, { readonly _tag: "Found" }>
   | { readonly _tag: "NotText"; readonly notText: NotText; readonly path: string }
-  | { readonly _tag: "OverLimit"; readonly limit: "inputs"; readonly path: string }
+  | {
+      readonly _tag: "OverLimit"
+      readonly limit: "inputs" | "runbookInputs"
+      readonly path: string
+    }
 
 /** The first of `texts` whose bytes are not text, as a `badFile` fact. */
 function notTextIn(texts: ReadonlyArray<FileText>): BadFileFact | undefined {
@@ -2443,6 +2467,10 @@ function overLimit(limit: RunbookFileLimit): string {
     case "inputs": {
       const count = most.toLocaleString("en-US")
       return `is where the files a block names pass ${count} distinct inputs, each read as \`{{ .inputs.<name> }}\`. A block may read at most ${count}.`
+    }
+    case "runbookInputs": {
+      const count = most.toLocaleString("en-US")
+      return `is where the files the runbook's blocks name pass ${count} inputs between them, each block counting the distinct inputs its own files read as \`{{ .inputs.<name> }}\`. A runbook may read at most ${count}.`
     }
   }
 }

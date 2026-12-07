@@ -1,0 +1,184 @@
+/**
+ * The parts of capture.ts that run without the app, apart from it so that
+ * the release skill's tests (scripts/release-skill/) load them without
+ * Playwright: the app's environment, how long a run button may stay
+ * disabled, the text a picture must not show, the watch that reads the
+ * page for it, the check for the tools a picture is made with, and the
+ * scratch folders any exit removes.
+ */
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import { setTimeout as sleep } from "node:timers/promises"
+
+/**
+ * The app's environment, but for HOME. `--env`, or `openHidden`'s `env`,
+ * adds to it or replaces. A commit a runbook makes is by Ada
+ * <ada@example.com>: the home folder holds no git identity, and git would
+ * make one from the account's full name and the user name at the host.
+ */
+export const BASE_ENV = {
+  PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+  SHELL: "/bin/bash",
+  TMPDIR: "/tmp",
+  LANG: "en_US.UTF-8",
+  RUNBOOKS_FAKE_CREDENTIALS: "1",
+  GIT_AUTHOR_NAME: "Ada",
+  GIT_AUTHOR_EMAIL: "ada@example.com",
+  GIT_COMMITTER_NAME: "Ada",
+  GIT_COMMITTER_EMAIL: "ada@example.com",
+} as const
+
+/** How long a block's run button may stay disabled after trust, while the engine settles the block. */
+const ENABLED_MS = 10_000
+
+/** The time and a wait, as `enabledInTime` reads them. */
+export interface Clock {
+  readonly now: () => number
+  readonly sleep: (ms: number) => Promise<unknown>
+}
+
+const SYSTEM_CLOCK: Clock = { now: () => Date.now(), sleep: (ms) => sleep(ms) }
+
+/** Whether `isEnabled` gives true within ENABLED_MS, asked every 100 ms. */
+export async function enabledInTime(
+  isEnabled: () => Promise<boolean>,
+  clock: Clock = SYSTEM_CLOCK,
+): Promise<boolean> {
+  const deadline = clock.now() + ENABLED_MS
+  while (!(await isEnabled())) {
+    if (clock.now() > deadline) return false
+    await clock.sleep(100)
+  }
+  return true
+}
+
+/** Text a picture must not show, by what it is. */
+export interface PrivateText {
+  readonly what: string
+  readonly pattern: RegExp
+}
+
+/** What a picture must not show of this machine's: its home folder, user name and host name. */
+export function privateTextOf(machine: {
+  readonly home: string
+  readonly user: string
+  readonly host: string
+}): ReadonlyArray<PrivateText> {
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const word = (text: string) => new RegExp(`\\b${escaped(text)}\\b`, "i")
+  const shortHost = machine.host.split(".")[0] ?? ""
+  return [
+    { what: "home folder", pattern: new RegExp(escaped(machine.home)) },
+    ...(machine.user.length >= 3 ? [{ what: "user name", pattern: word(machine.user) }] : []),
+    ...(shortHost.length >= 3 ? [{ what: "host name", pattern: word(shortHost) }] : []),
+  ]
+}
+
+/** Fails, with each of `lines` that holds any of `refused`, the private text masked. */
+export function refuseLines(
+  lines: ReadonlyArray<string>,
+  refused: ReadonlyArray<PrivateText>,
+): void {
+  const found = refused.flatMap(({ what, pattern }) =>
+    lines
+      .filter((line) => pattern.test(line))
+      .map((line) => `  your ${what}: ${line.replace(new RegExp(pattern, "gi"), `<${what}>`)}`),
+  )
+  if (found.length > 0)
+    throw new Error(
+      `The picture would show what is private to this machine, so it isn't written:\n${[...new Set(found)].join("\n")}`,
+    )
+}
+
+/** A pattern as page.evaluate carries it to the page: a RegExp's source and flags. */
+export interface PatternSource {
+  readonly source: string
+  readonly flags: string
+}
+
+/**
+ * Watches the page's text for any of `patterns`, from now until
+ * stopPageWatch. It runs in the app's page, which page.evaluate gives its
+ * source, so it uses nothing but the page's own globals. A
+ * MutationObserver reads the page's text and its fields' values after each
+ * change to the page, in the microtask before the browser can draw the
+ * change; an input event, after each keystroke; and each animation frame
+ * reads the fields' values, which a script can set with no change to the
+ * page.
+ */
+export function watchPage(patterns: ReadonlyArray<PatternSource>): void {
+  const tests = patterns.map(({ source, flags }) => new RegExp(source, flags))
+  const seen = new Set<string>()
+  const read = (text: string) => {
+    for (const line of text.split("\n")) if (tests.some((test) => test.test(line))) seen.add(line)
+  }
+  const values = () =>
+    Array.from(document.querySelectorAll("input, textarea"), (field) =>
+      field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.value : "",
+    ).join("\n")
+  const check = () => read(`${document.body.innerText}\n${values()}`)
+  const observer = new MutationObserver(check)
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+  })
+  document.addEventListener("input", check, true)
+  let frame = requestAnimationFrame(function everyFrame() {
+    read(values())
+    frame = requestAnimationFrame(everyFrame)
+  })
+  check()
+  Reflect.set(window, "captureStopWatch", () => {
+    observer.disconnect()
+    document.removeEventListener("input", check, true)
+    cancelAnimationFrame(frame)
+    check()
+    return [...seen]
+  })
+}
+
+/**
+ * Stops watchPage's watch, after one more read of the page, and gives each
+ * line it saw that held one of its patterns, or undefined when watchPage
+ * hasn't run on the page. It runs in the app's page, as watchPage does.
+ */
+export function stopPageWatch(): unknown {
+  const stop: unknown = Reflect.get(window, "captureStopWatch")
+  return typeof stop === "function" ? stop() : undefined
+}
+
+/** Fails, before the app is launched, when `tool` doesn't run: `picture` is made with it. */
+export function requireTool(tool: "ffmpeg" | "cwebp", picture: string): void {
+  try {
+    execFileSync(tool, ["-version"], { stdio: "ignore" })
+  } catch {
+    throw new Error(
+      `${tool} doesn't run, and ${picture} is made with it: install it (media.md, "Before taking any") and run again.`,
+    )
+  }
+}
+
+/**
+ * Each scratch folder the script holds now, which any exit removes. On a
+ * SIGINT, Playwright closes the app and ends the script with
+ * process.exit(130), which runs no finally block.
+ */
+const FOLDERS = new Set<string>()
+process.on("exit", () => {
+  for (const folder of FOLDERS) fs.rmSync(folder, { recursive: true, force: true })
+})
+
+/** A new folder whose name starts with `prefix`, as mkdtempSync makes one, which any exit removes. */
+export function scratchFolder(prefix: string): string {
+  const folder = fs.realpathSync(fs.mkdtempSync(prefix))
+  FOLDERS.add(folder)
+  return folder
+}
+
+/** Removes `folder`, which scratchFolder made, now. */
+export function removeScratch(folder: string): void {
+  fs.rmSync(folder, { recursive: true, force: true })
+  FOLDERS.delete(folder)
+}

@@ -1,8 +1,9 @@
 // scripts/ holds the repository's own tools and their tests: the lint
 // plugin, the package map, CI's stack gate and the like. It is not a
 // package. scripts/plugins/, scripts/boilerplate/, scripts/cli/,
-// scripts/docs/, scripts/source/ and scripts/test-files/ import the new
-// tree's packages by name, through their own tsconfig.json.
+// scripts/docs/, scripts/release-skill/, scripts/source/ and
+// scripts/test-files/ import the new tree's packages by name, through their
+// own tsconfig.json.
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
@@ -16,6 +17,7 @@
     "boilerplate/**",
     "cli/**",
     "docs/**",
+    "release-skill/**",
     "source/**",
     "test-files/**"
   ]

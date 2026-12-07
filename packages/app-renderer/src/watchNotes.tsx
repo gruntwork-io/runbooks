@@ -18,11 +18,10 @@
  * Each message is the system's or the runbook's words, so each invisible
  * character in one is marked where it is (`ScriptText`).
  */
-import type { DocumentView, ReloadHeld } from "@runbooks/core/protocol"
+import { type DocumentView, didYouMean, place, type ReloadHeld } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
 import { useEnded, useNotSaved, useReloadHeld, useUnwatched } from "./following.ts"
 import { useShownFrames } from "./markdown.tsx"
-import { place } from "./place.ts"
 import { ScriptText } from "./scriptText.tsx"
 
 export function WatchNotes({
@@ -97,6 +96,7 @@ function Held({
               <li key={index}>
                 {`${place(error.location, runbook)}: `}
                 <ScriptText text={error.message} />
+                {didYouMean(error)}
               </li>
             ))}
           </ul>

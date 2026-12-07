@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
-import { MAX_ERRORS } from "./configError.ts"
+import { ConfigError, MAX_ERRORS } from "./configError.ts"
 import { type FoundError, FoundErrors } from "./foundErrors.ts"
 
 const RUNBOOK = "demo/runbook.mdx"
@@ -115,6 +116,42 @@ describe("FoundErrors", () => {
     expect(first.map(({ error }) => error.suggestion)).toEqual(["mean 1", "mean 2"])
   })
 
+  it("builds the message of an error only for an error it lists, once", () => {
+    const built: number[] = []
+    const errors = new FoundErrors(RUNBOOK, 2)
+    for (const line of [3, 1, 2, 4]) {
+      errors.add(
+        found(line, {
+          message: () => {
+            built.push(line)
+            return `says ${line}`
+          },
+        }),
+      )
+    }
+    expect(built).toEqual([])
+    const { errors: first } = errors.list()
+    expect(built.sort((a, b) => a - b)).toEqual([1, 2])
+    expect(first.map(({ error }) => error.message)).toEqual(["says 1", "says 2"])
+  })
+
+  // 1.28 million reads of a missing output are as many errors added, and ranking each against
+  // those kept took about a microsecond when ranking built a validator for every comparison.
+  it("takes a million errors, all but 100 of them past those it lists, in under half a second", () => {
+    const pool = Array.from({ length: 1_000 }, (_, index) => found(1 + index))
+    const errors = new FoundErrors(RUNBOOK)
+    const start = performance.now()
+    for (let added = 0; added < 1_000_000; added++) {
+      const next = pool[added % pool.length]
+      if (next !== undefined) errors.add(next)
+    }
+    const took = performance.now() - start
+    expect(errors.list().more?.error.message).toBe(
+      `And ${1_000_000 - MAX_ERRORS} more errors from here on, not listed one by one.`,
+    )
+    expect(took).toBeLessThan(500)
+  })
+
   it("gives an error no suggestion when its search finds none", () => {
     const errors = new FoundErrors(RUNBOOK)
     errors.add(found(1, { suggestion: () => undefined }))
@@ -170,6 +207,34 @@ describe("FoundErrors", () => {
       { tag: "Run", id: "short-id" },
       { tag: "Run" },
       undefined,
+    ])
+  })
+})
+
+describe("the error that counts the rest", () => {
+  it("carries how many errors it counts, and no other error carries one", () => {
+    const errors = new FoundErrors(RUNBOOK, 2)
+    for (const line of [1, 2, 3, 4, 5]) errors.add(found(line))
+    const { errors: first, more } = errors.list()
+    expect(more!.error).toMatchObject({ rest: 3 })
+    expect(first.map(({ error }) => "rest" in error)).toEqual([false, false])
+  })
+
+  it("reads as a ConfigError only with a whole count of at least one", () => {
+    const decode = Schema.decodeUnknownExit(ConfigError)
+    const error = (rest: unknown) => ({
+      _tag: "ConfigError",
+      code: "badProp",
+      message: "And some more errors from here on, not listed one by one.",
+      location: at(1),
+      rest,
+    })
+    expect([1, 50].map((rest) => decode(error(rest))._tag)).toEqual(["Success", "Success"])
+    expect([0, -1, 1.5, "3"].map((rest) => decode(error(rest))._tag)).toEqual([
+      "Failure",
+      "Failure",
+      "Failure",
+      "Failure",
     ])
   })
 })

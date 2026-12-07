@@ -982,7 +982,7 @@ async function run(window: boolean): Promise<number> {
       async () => fixtures.length > 0 && (await throughMcp(fixtures, folders, work, signal)),
     )
     if (!window) return
-    const built = await check("app build", ["just", "app-build"])
+    const built = await check("app build", ["just", "build"])
     await ran(
       "window",
       "check",

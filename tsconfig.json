@@ -7,6 +7,7 @@
     { "path": "./scripts/boilerplate" },
     { "path": "./scripts/cli" },
     { "path": "./scripts/docs" },
+    { "path": "./scripts/release-skill" },
     { "path": "./scripts/source" },
     { "path": "./scripts/author-text" },
     { "path": "./scripts/test-files" },
@@ -22,6 +23,7 @@
     { "path": "./packages/app-renderer" },
     { "path": "./packages/app-renderer/tsconfig.test.json" },
     { "path": "./tsconfig.e2e.json" },
-    { "path": "./e2e/tsconfig.test.json" }
+    { "path": "./e2e/tsconfig.test.json" },
+    { "path": "./.claude/skills/release" }
   ]
 }

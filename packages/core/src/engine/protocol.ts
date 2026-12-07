@@ -158,6 +158,9 @@ export { MAX_FORM_TARGETS } from "../credential/lifecycle.ts"
  */
 export { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 
+/** What a window says after a problem's message when the parser found its likely fix: ` Did you mean "config"?`. */
+export { didYouMean } from "../document/configError.ts"
+
 /** How a mark names a code point, the window's and the engine's alike. */
 export { codePointName } from "../document/invisible.ts"
 
@@ -166,6 +169,8 @@ export { markedOneLine } from "../document/invisible.ts"
 
 /** One line of text marked as `markedOneLine` marks it, cut to fit a limit: for a tooltip, which names what a runbook or a tool gave. */
 export { markedOneLineWithin } from "../document/invisible.ts"
+/** Where a configuration error or warning is, and a misconfigured block's error, as the window says them. */
+export { blockErrorLine, place } from "../document/place.ts"
 
 /** Text of several lines with its invisible characters written as marks, its tabs and line breaks kept: for a box of several lines' placeholder. */
 export { markedInvisible } from "../document/invisible.ts"
@@ -739,7 +744,8 @@ const fieldViewFields = {
    * The field's description, which the author writes as markdown, as the
    * tree the window walks: the core parses it (`markdownTree`), as plain
    * markdown, not MDX, and the window only walks it. A root with no
-   * children when there is none.
+   * children when there is none, and the text alone in a root when it is
+   * longer than `MAX_BLOCK_MARKDOWN_CHARS` as written.
    */
   description: TreeNode,
   /** The window shows the description behind an (i) beside the label (`Field.descriptionAsTip`). */
@@ -940,10 +946,14 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
 
 /**
  * The other credential actions, which never wait: they start nothing on
- * the machine and take no login into use or leave one. Decline and Cancel
- * give up what was offered. CheckAgain looks for a login again, in the
- * block's sources, or on a Ready block reads the login it already has, as a
- * run would, and changes neither it nor its target. None is in
+ * the machine and take no login into use. Decline and Cancel give up what
+ * was offered. CheckAgain looks for a login again, in the block's sources,
+ * or on a Ready block reads the login it already has, as a run would, and
+ * keeps it and its target. It changes the block only where the provider
+ * lost the login and refuses the values it last had: the block is then
+ * signed out, or Expired for a login that ended by expiring. A check that
+ * cannot be made, for the network or a tool that cannot serve the block,
+ * leaves the block Ready, or Expired if its login has expired. None is in
  * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's
  * approvedAction does not compile until it is in one.
  */
@@ -960,7 +970,7 @@ export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
  * window, while `Settings.confirmAgentRuns` is on: a task's run, or one of
  * `APPROVED_CREDENTIAL_ACTIONS`. A form's Submit, and
  * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and
- * choose no login to use or leave, so none waits. A block has at most one: the same request again gives the same
+ * choose no login to use, so none waits. A block has at most one: the same request again gives the same
  * approval, and another credential action replaces it. While a run waits,
  * its block's actions hold `cancel`.
  *
@@ -1306,7 +1316,8 @@ export type FileChange = typeof FileChange.Type
  * step's markdown also comes as the tree the window walks, as a field's
  * description does: the core parses it (`markdownTree`), and the window
  * only walks it. `tree` is absent when the markdown nests too deep to
- * draw, and the window then shows the markdown as written.
+ * draw, or is longer than `MAX_BLOCK_MARKDOWN_CHARS`, and the window then
+ * shows the markdown as written.
  */
 export const InstructionStep = Schema.Union([
   Schema.Struct({
@@ -4231,8 +4242,8 @@ export type RepositoryInfo = typeof RepositoryInfo.Type
  * Person only, as the Files panel's other reads. What the block's
  * repository has checked out, and its `origin`: what the Repository
  * context's header shows, and the repository dropdown tells apart. A
- * repository with no commit yet has no ref git can name: it is
- * `RepositoryUnreadable`.
+ * repository with no commit yet gives the branch HEAD names, and no
+ * commit.
  */
 export class GetRepositoryInfo extends Rpc.make("GetRepositoryInfo", {
   payload: block,

@@ -63,10 +63,14 @@ export interface WrittenReference {
   }
 }
 
-/** Reports one configuration error at a reference, in the block at `index`, the reading block. */
+/**
+ * Reports one configuration error at a reference, in the block at `index`,
+ * the reading block. The message is built only if the document lists the
+ * error (`FoundErrors`): a file holds hundreds of thousands of reads.
+ */
 export type Report = (
   code: BlockErrorCode,
-  message: string,
+  message: () => string,
   span: Span,
   more: {
     readonly block: { readonly tag: string; readonly id?: string }
@@ -117,20 +121,25 @@ export function referenceGraph(
     if (from === undefined) continue
     const target = byId.get(reference.target)
     if (target === undefined) {
-      const missing =
+      const missing = () =>
         reference.source._tag === "Prop"
           ? "no block has that id"
           : `no block has the id "${said(reference.targetAsWritten)}"`
-      report("missingReference", `${what(reference, from)}, and ${missing}.`, reference.span, {
-        ...at(reference, from),
-        suggestion: () => nearest(reference.targetAsWritten, ids),
-      })
+      report(
+        "missingReference",
+        () => `${what(reference, from)}, and ${missing()}.`,
+        reference.span,
+        {
+          ...at(reference, from),
+          suggestion: () => nearest(reference.targetAsWritten, ids),
+        },
+      )
       continue
     }
     if (reference.condition && target.index === reference.from) {
       report(
         "badProp",
-        `${what(reference, from)}: that is this block. A block can't show by its own result.`,
+        () => `${what(reference, from)}: that is this block. A block can't show by its own result.`,
         reference.span,
         at(reference, from),
       )
@@ -203,9 +212,10 @@ function fits(
       const kinds = tagsWhere(registry, (each) => fills(each, scope))
       report(
         "missingCapability",
-        `\`${reference.prop}\` on ${blockName(from)} names ${blockName(target)}, and \`${reference.prop}\` names only a block that gives ${scope} credentials${
-          kinds.length > 0 ? `: ${kinds.join(", ")}` : ", and no block does"
-        }. To give the run the variables of ${blockName(target)}, name it in \`envFrom\` in place of \`${reference.prop}\`.`,
+        () =>
+          `\`${reference.prop}\` on ${blockName(from)} names ${blockName(target)}, and \`${reference.prop}\` names only a block that gives ${scope} credentials${
+            kinds.length > 0 ? `: ${kinds.join(", ")}` : ", and no block does"
+          }. To give the run the variables of ${blockName(target)}, name it in \`envFrom\` in place of \`${reference.prop}\`.`,
         reference.span,
         at(reference, from),
       )
@@ -215,9 +225,10 @@ function fits(
     const providers = tagsWhere(registry, (each) => provides(each, capability))
     report(
       "missingCapability",
-      `\`${reference.prop}\` on ${blockName(from)} names ${blockName(target)}, which doesn't ${DOES[capability]}. ${
-        providers.length > 0 ? `Blocks that do: ${providers.join(", ")}.` : "No block does."
-      }`,
+      () =>
+        `\`${reference.prop}\` on ${blockName(from)} names ${blockName(target)}, which doesn't ${DOES[capability]}. ${
+          providers.length > 0 ? `Blocks that do: ${providers.join(", ")}.` : "No block does."
+        }`,
       reference.span,
       at(reference, from),
     )
@@ -233,7 +244,8 @@ function fits(
     if (!output.sensitive) return true
     report(
       "badProp",
-      `${what(reference, from)}, which ${blockName(target)} declares sensitive. A show condition can't read a sensitive output, so nothing secret decides what shows.`,
+      () =>
+        `${what(reference, from)}, which ${blockName(target)} declares sensitive. A show condition can't read a sensitive output, so nothing secret decides what shows.`,
       reference.span,
       at(reference, from),
     )
@@ -241,11 +253,12 @@ function fits(
   }
   report(
     "undeclaredOutput",
-    `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${saidInCode(source.key)}\`. ${
-      declared.length > 0
-        ? `It declares: ${declared.map((key) => `\`${saidInCode(key)}\``).join(", ")}.`
-        : "It declares no outputs."
-    }`,
+    () =>
+      `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${saidInCode(source.key)}\`. ${
+        declared.length > 0
+          ? `It declares: ${declared.map((key) => `\`${saidInCode(key)}\``).join(", ")}.`
+          : "It declares no outputs."
+      }`,
     reference.span,
     { ...at(reference, from), suggestion: () => nearest(source.key, declared) },
   )
@@ -292,16 +305,17 @@ function reportCycles(
     const reference = madeBy[first]
     const from = blocks[start]
     if (reference === undefined || from === undefined) continue
-    const chain = [...loop.map((position) => edges[position]?.from), start]
-      .map((index) => {
-        const written = index === undefined ? undefined : blocks[index]?.idAsWritten
-        return written === undefined ? "" : said(written)
-      })
-      .join(" → ")
-    const message =
-      loop.length === 1
-        ? `${what(reference, from)}: that is this block. A block can't wait for itself.`
-        : `These blocks wait for each other, so none of them can go first: ${chain}.`
+    const message = () => {
+      if (loop.length === 1)
+        return `${what(reference, from)}: that is this block. A block can't wait for itself.`
+      const chain = [...loop.map((position) => edges[position]?.from), start]
+        .map((index) => {
+          const written = index === undefined ? undefined : blocks[index]?.idAsWritten
+          return written === undefined ? "" : said(written)
+        })
+        .join(" → ")
+      return `These blocks wait for each other, so none of them can go first: ${chain}.`
+    }
     report("cycle", message, reference.span, at(reference, from))
   }
 }

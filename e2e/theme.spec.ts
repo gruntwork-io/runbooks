@@ -14,7 +14,7 @@
  * difference below. What differs:
  *
  * - The old spec read the choice back from the window's localStorage and
- *   main's theme.json. The rebuilt window keeps nothing: the theme is a
+ *   main's theme.json. This app's window keeps nothing: the theme is a
  *   setting, in the settings file the engine keeps, so the tests read it
  *   there, and main's native theme follows it as it changes. Neither
  *   theme.json nor the window's localStorage gets it.
@@ -24,7 +24,7 @@
  *
  * The other tests set the theme as the settings file holds it.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -125,7 +125,7 @@ test.describe("The theme", () => {
     launch,
     userDataDir,
   }) => {
-    // `--user-data-dir` names today's app's folder as well as the rebuilt one's.
+    // `--user-data-dir` names the data folder of 0.35 and earlier as well as this app's.
     fs.writeFileSync(path.join(userDataDir, "theme.json"), JSON.stringify({ theme: "dark" }))
     const { app, page } = await launch()
     expect(await readFromMain(app, ({ nativeTheme }) => nativeTheme.themeSource, undefined)).toBe(

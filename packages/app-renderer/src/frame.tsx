@@ -150,6 +150,7 @@ import {
   assetUrl,
   type BlockAction,
   type BlockView,
+  didYouMean,
   type DocumentBlock,
   fieldLabel,
   type IconName,
@@ -158,6 +159,7 @@ import {
   markedOneLine,
   type NextRun,
   type OutputView,
+  place,
   type PlanView,
   type QuestionView,
   type ShownView,
@@ -193,7 +195,6 @@ import { useRunLog, wholeLog } from "./logs/runLog.ts"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { NextFilesView, updateOffer } from "./nextFilesView.tsx"
 import { filesOf, NextRunView } from "./nextRun.tsx"
-import { place } from "./place.ts"
 import { ViewPlan } from "./plan/viewPlan.tsx"
 import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
@@ -691,7 +692,7 @@ export function BlockFrame({
                 {block.errors.map((error, index) => (
                   <li key={index}>
                     {`${place(error.location, runbook)}: `}
-                    {oneLine(error.message)}
+                    {oneLine(`${error.message}${didYouMean(error)}`)}
                   </li>
                 ))}
               </ul>

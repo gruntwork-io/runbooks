@@ -1,0 +1,12 @@
+// The release skill's capture script. It runs under Node, which
+// Playwright's Electron needs, and the callbacks it passes to page.evaluate
+// run in the renderer, so both sets of globals apply, as for e2e/'s specs.
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "tsBuildInfoFile": "../../../node_modules/.tmp/skill-release.tsbuildinfo"
+  },
+  "include": ["*.ts"]
+}

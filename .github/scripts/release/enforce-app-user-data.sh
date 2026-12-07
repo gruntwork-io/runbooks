@@ -13,7 +13,7 @@ set -euo pipefail
 #
 # Usage: enforce-app-user-data.sh <commit SHA>
 # Or via environment variable:
-#   REF=abc123... enforce-app-user-data.sh
+#   COMMIT=abc123... enforce-app-user-data.sh
 # Environment variables:
 #   GH_TOKEN: GitHub token for authentication (required)
 #   GITHUB_REPOSITORY: owner/repo, which GitHub Actions sets (required)
@@ -22,14 +22,12 @@ readonly CONTRACT="packages/platform-node/src/mcp/contract.ts"
 readonly RELEASED='export const APP_USER_DATA = "runbooks"'
 
 function main {
-	local -r ref="${1:-${REF:-}}"
+	local -r ref="${1:-${COMMIT:-}}"
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"
 	: "${GITHUB_REPOSITORY:?ERROR: GITHUB_REPOSITORY is a required environment variable}"
 
-	if [[ -z "$ref" ]]; then
-		echo "ERROR: No ref provided. Pass as argument or set REF env var." >&2
-		exit 1
-	fi
+	# Run alone, nothing has checked the commit, and it goes into an API path.
+	[[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { printf '::error::Input commit is %q: expected the full 40-character SHA of a commit.\n' "$ref"; exit 1; }
 
 	local contract
 	if ! contract=$(gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/$CONTRACT?ref=$ref"); then
