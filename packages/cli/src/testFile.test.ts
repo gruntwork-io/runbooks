@@ -410,7 +410,7 @@ describe("runbook_test.yml", () => {
     /** Where `key` is on line 6, and the path to it. */
     const at = (key: string, settings: string) =>
       `runbook_test.yml:6:${line(settings).indexOf(`${key}: `) + 1}: tests[0].inputs["config.region"].fuzz.${key}: `
-    // The caps, as row 3v chose them: 1024 characters or words, 100 items, entries or names.
+    // The caps: 1024 characters or words, 100 items, entries or names.
     const caps = [
       ...["length", "minLength", "maxLength", "wordCount", "minWordCount", "maxWordCount"].map(
         (key) => [key, 1024] as const,
