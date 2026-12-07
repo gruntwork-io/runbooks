@@ -235,6 +235,36 @@ describe("summarizing a repository's changes with real git", () => {
     })
   })
 
+  // The summary is asked for every 3 seconds. Diffing 500 modified files of
+  // 400 KB in JavaScript took 43 seconds and over a gigabyte for each answer,
+  // where git counts them itself in a fraction of a second.
+  it("counts the lines of the tracked files from git's counts, reading no committed text and no file, and as the tab does", async () => {
+    const count = 60
+    const paths = Array.from({ length: count }, (_, i) => `big${String(i).padStart(2, "0")}.txt`)
+    const text = (edit: string) =>
+      Array.from({ length: 20_000 }, (_, i) => (i === 10_000 ? edit : `line ${i}`)).join("\n") +
+      "\n"
+    for (const path of paths) nodeFs.writeFileSync(at("repo", path), text("before"))
+    git("add", ".")
+    git("commit", "-q", "-m", "big files")
+    for (const path of paths)
+      nodeFs.writeFileSync(at("repo", path), text("after, and one more\nline"))
+    nodeFs.rmSync(at("repo", "old.txt"))
+    spawned.length = 0
+    const summary = await summarize(undefined)
+    expect(summary).toMatchObject({
+      files: count + 1,
+      counted: count + 1,
+      // Each big file changes one line into two: +2 -1. old.txt -1.
+      additions: 2 * count,
+      deletions: count + 1,
+    })
+    expect(spawned.filter((args) => args.includes("show"))).toEqual([])
+    const tab = await read()
+    expect(tab.files.reduce((total, file) => total + file.additions, 0)).toBe(summary.additions)
+    expect(tab.files.reduce((total, file) => total + file.deletions, 0)).toBe(summary.deletions)
+  }, 120_000)
+
   // git refreshes the index entry of a file whose time changed, and writes
   // the index back under index.lock: a person's own git, started while
   // that is held, fails with "Unable to create index.lock". The summary is

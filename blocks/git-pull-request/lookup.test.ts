@@ -200,7 +200,8 @@ interface World {
   readonly status: ReadonlyArray<StatusEntry>
   /** The files on disk, by their path in the repository. */
   readonly files?: Readonly<Record<string, string>>
-  readonly diff?: GitClientShape["diff"]
+  /** git's line counts of the tracked files it is asked about. */
+  readonly counts?: GitClientShape["diffCounts"]
   /** git's count of the commits `HEAD` has that `ref` doesn't. */
   readonly ahead: (ref: string) => ReturnType<GitClientShape["countCommitsNotIn"]>
   /** git can't list the changes: its failure. */
@@ -330,7 +331,7 @@ const withLookups = <A>(
               ? Effect.succeed([...world.status])
               : Effect.fail(world.unreadable)
           }),
-    diff: (...args) => world?.diff?.(...args) ?? nothing("for a diff"),
+    diffCounts: (...args) => world?.counts?.(...args) ?? nothing("for line counts"),
     countCommitsNotIn: (_folder, ref) =>
       world === undefined
         ? nothing("to count commits")
@@ -938,13 +939,11 @@ describe("GitPullRequest's lookup, for GitLab's token", () => {
 
 const CHANGES = { _tag: "Changes" } as const
 
-/** A tracked file's entry in git's diff against the commit. */
-const tracked = (path: string, committed: string, [additions, deletions]: [number, number]) => ({
+/** A tracked file's line counts, as git gives them. */
+const tracked = (path: string, [additions, deletions]: [number, number]) => ({
   path,
-  changeType: "modified" as const,
   additions,
   deletions,
-  originalContent: committed,
   isBinary: false,
 })
 
@@ -962,7 +961,7 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
         { path: "added.txt", status: "??" },
       ],
       files: { "main.tf": "a\nb\nc\n", "added.txt": "one\ntwo\n" },
-      diff: () => Effect.succeed([tracked("main.tf", "a\nx\n", [2, 1])]),
+      counts: () => Effect.succeed([tracked("main.tf", [2, 1])]),
       ahead: (ref) =>
         ref === "refs/remotes/origin/main" ? Effect.succeed(3) : Effect.die("origin's copy first"),
     })

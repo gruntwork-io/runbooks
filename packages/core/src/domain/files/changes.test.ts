@@ -22,6 +22,14 @@ const tracked = (path: string, committed: string | undefined, counts = [0, 0]): 
   isBinary: false,
 })
 
+/** A tracked file's line counts as git gives them (`GitClient.diffCounts`). */
+const counted = (path: string, [additions, deletions]: [number, number], isBinary = false) => ({
+  path,
+  additions,
+  deletions,
+  isBinary,
+})
+
 interface Repository {
   /** The files on disk, by their path in the repository. */
   readonly files: Record<string, string | Uint8Array>
@@ -430,7 +438,11 @@ describe("reading a repository's changed files", () => {
 
 /** What the summary reads of a repository holding `files`, of which git says `status` changed, `ahead` of `main` in the commits it holds. */
 const summarize = (
-  { files, status, diff }: Pick<Repository, "files" | "status" | "diff">,
+  {
+    files,
+    status,
+    counts,
+  }: Pick<Repository, "files" | "status"> & { readonly counts?: GitClientShape["diffCounts"] },
   base: string | undefined,
   count: GitClientShape["countCommitsNotIn"] = () => Effect.die("no commits counted"),
 ) => {
@@ -447,7 +459,9 @@ const summarize = (
           Layer.succeed(FileSystem, fs),
           makeTestGitClient({
             status: () => Effect.succeed([...status]),
-            diff: diff ?? (() => Effect.die("no tracked file changed, so no diff")),
+            // The summary counts lines from git's own counts and reads no committed text.
+            diff: () => Effect.die("the summary reads no committed text"),
+            diffCounts: counts ?? (() => Effect.die("no tracked file changed, so no counts")),
             countCommitsNotIn: count,
           }),
         ),
@@ -473,7 +487,12 @@ describe("summarizing a repository's changed files", () => {
         { path: "main.tf", status: "M" },
         { path: "added.txt", status: "??" },
       ],
-      diff: () => Effect.succeed([tracked("main.tf", MAIN_TF), tracked("old.txt", "a\nb\nc\n")]),
+      diff: () =>
+        Effect.succeed([
+          tracked("main.tf", MAIN_TF, [1, 1]),
+          tracked("old.txt", "a\nb\nc\n", [0, 3]),
+        ]),
+      counts: () => Effect.succeed([counted("main.tf", [1, 1]), counted("old.txt", [0, 3])]),
     }
     const summary = await summarize(repository, "main", (_folder, ref) =>
       ref === "refs/remotes/origin/main" ? Effect.succeed(2) : Effect.die("origin's copy first"),
@@ -492,6 +511,80 @@ describe("summarizing a repository's changed files", () => {
     const changes = await read(repository)
     expect(summary.additions).toBe(changes.files.reduce((total, file) => total + file.additions, 0))
     expect(summary.deletions).toBe(changes.files.reduce((total, file) => total + file.deletions, 0))
+  })
+
+  it("counts a tracked file's lines as git counts them, and reads neither its committed text nor the file", async () => {
+    // No file is on disk: the counts are git's, whatever the file holds.
+    const summary = await summarize(
+      {
+        files: {},
+        status: [
+          { path: "big.log", status: "M" },
+          { path: "gone.txt", status: "D" },
+          { path: "staged.txt", status: "A" },
+        ],
+        counts: (folder, paths) =>
+          folder === FOLDER &&
+          JSON.stringify(paths) === JSON.stringify(["big.log", "gone.txt", "staged.txt"])
+            ? Effect.succeed([
+                counted("big.log", [40_000, 3]),
+                counted("gone.txt", [0, 12]),
+                counted("staged.txt", [7, 0]),
+              ])
+            : Effect.die("one call, of the tracked files shown"),
+      },
+      undefined,
+    )
+    expect(summary).toMatchObject({ files: 3, counted: 3, additions: 40_007, deletions: 15 })
+  })
+
+  it("counts a binary file as a file with no lines, as git does", async () => {
+    const summary = await summarize(
+      {
+        files: {},
+        status: [
+          { path: "logo.png", status: "M" },
+          { path: "main.tf", status: "M" },
+        ],
+        counts: () =>
+          Effect.succeed([counted("logo.png", [0, 0], true), counted("main.tf", [2, 1])]),
+      },
+      undefined,
+    )
+    expect(summary).toMatchObject({ files: 2, counted: 2, additions: 2, deletions: 1 })
+  })
+
+  it("asks git for the counts of the first files it counts only, tracked ones, and of each path alone when the whole fails", async () => {
+    const count = LIMITS.maxRepositoryChanges + 20
+    const paths = Array.from({ length: count }, (_, i) => `f${String(i).padStart(3, "0")}.txt`)
+    const asked: Array<ReadonlyArray<string>> = []
+    const summary = await summarize(
+      {
+        files: { "new.txt": "a\nb\n" },
+        status: [
+          ...paths.map((path) => ({ path, status: "M" })),
+          { path: "new.txt", status: "??" },
+        ],
+        counts: (_folder, only) => {
+          asked.push(only)
+          if (only.length > 1)
+            return Effect.fail(
+              new GitError({ command: "git diff", stderr: "no blob", exitCode: 128 }),
+            )
+          return only[0] === "f001.txt"
+            ? Effect.fail(new GitError({ command: "git diff", stderr: "no blob", exitCode: 128 }))
+            : Effect.succeed(only.map((path) => counted(path, [1, 0])))
+        },
+      },
+      undefined,
+    )
+    expect(asked[0]).toHaveLength(LIMITS.maxRepositoryChanges)
+    expect(asked[0]?.at(-1)).toBe(paths[LIMITS.maxRepositoryChanges - 1])
+    expect(asked.slice(1).every((only) => only.length === 1)).toBe(true)
+    expect(summary.files).toBe(count + 1)
+    expect(summary.counted).toBe(LIMITS.maxRepositoryChanges)
+    // Every tracked file of the first 500 has +1 but f001, whose counts git could not give.
+    expect(summary.additions).toBe(LIMITS.maxRepositoryChanges - 1)
   })
 
   it("is zero files and lines for a repository with nothing changed", async () => {

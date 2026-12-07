@@ -388,6 +388,42 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(changesAsked(look)).toHaveLength(4)
   })
 
+  it("waits twice as long after each answer that failed, up to 30 seconds, and 3 seconds again after one that came", () => {
+    const look = makeLookup()
+    draw(look, IDLE)
+    fireEvent.click(toggle())
+    const answer = (at: number, looked: LookedUp) =>
+      act(() =>
+        look.asked
+          .filter(({ request }) => (request as { _tag: string })._tag === "Changes")
+          [at]?.done(looked),
+      )
+    const failed: LookedUp = { _tag: "Failed", said: "git stopped" }
+    // Each wait that follows a failed answer, then the cap held.
+    const waits = [6_000, 12_000, 24_000, 30_000, 30_000]
+    answer(0, failed)
+    waits.forEach((wait, at) => {
+      act(() => void jest.advanceTimersByTime(wait - 1))
+      expect(changesAsked(look)).toHaveLength(at + 1)
+      act(() => void jest.advanceTimersByTime(1))
+      expect(changesAsked(look)).toHaveLength(at + 2)
+      answer(at + 1, failed)
+    })
+    // An answer that comes: the next ask is 3 seconds after it, and a failure after it waits 6 again.
+    act(() => void jest.advanceTimersByTime(30_000))
+    expect(changesAsked(look)).toHaveLength(7)
+    answer(6, changes())
+    act(() => void jest.advanceTimersByTime(2_999))
+    expect(changesAsked(look)).toHaveLength(7)
+    act(() => void jest.advanceTimersByTime(1))
+    expect(changesAsked(look)).toHaveLength(8)
+    answer(7, failed)
+    act(() => void jest.advanceTimersByTime(5_999))
+    expect(changesAsked(look)).toHaveLength(8)
+    act(() => void jest.advanceTimersByTime(1))
+    expect(changesAsked(look)).toHaveLength(9)
+  })
+
   it("says how many files it will commit, with the lines, and where to review them", () => {
     opened(changes({ files: 3, counted: 3, additions: 12, deletions: 4 }))
     expect(said()).toBe(
