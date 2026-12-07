@@ -21,6 +21,9 @@ const packageJson: unknown = JSON.parse(readFileSync(path.join(ROOT, "package.js
 const testWorkflow: unknown = Bun.YAML.parse(
   readFileSync(path.join(ROOT, ".github/workflows/test.yml"), "utf8"),
 )
+const releaseWorkflow: unknown = Bun.YAML.parse(
+  readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8"),
+)
 
 describe("package.json: what an installed app updates by", () => {
   // The app's id, its name and its artifacts' names are what an installed
@@ -75,6 +78,33 @@ describe("test.yml", () => {
   it("runs on pull requests", () => {
     const triggers = at(testWorkflow, "on")
     expect(isRecord(triggers) ? Object.keys(triggers) : []).toContain("pull_request")
+  })
+})
+
+describe("release.yml", () => {
+  const jobs = at(releaseWorkflow, "jobs")
+  const jobNames = isRecord(jobs) ? Object.keys(jobs) : []
+
+  // The release environment takes deployments from main only, so a run of a
+  // branch's copy of this file stops at validate, before anything is built
+  // or uploaded, and never reaches the signing secrets.
+  it.each(["validate", "build-macos", "upload-assets"])(
+    "runs %s in the release environment",
+    (job) => {
+      expect(at(jobs, job, "environment")).toBe("release")
+    },
+  )
+
+  it("reads a secret other than GITHUB_TOKEN only in the release environment", () => {
+    const outside = jobNames.filter((job) => {
+      const secrets = JSON.stringify(at(jobs, job)).match(/secrets\.[A-Z_]+/g) ?? []
+      return (
+        secrets.some((secret) => secret !== "secrets.GITHUB_TOKEN") &&
+        at(jobs, job, "environment") !== "release"
+      )
+    })
+    expect(jobNames.length).toBeGreaterThan(0)
+    expect(outside).toEqual([])
   })
 })
 
