@@ -371,6 +371,16 @@ describe("Validate Release in release.yml: package.json's version at the commit 
     ).toEqual(REFUSED)
   })
 
+  it("refuses a package.json version that only starts with the version", () => {
+    expect(
+      refusal(withVersion("v0.35.1", packageJson("0.35.10")), [
+        "Input version is v0.35.1",
+        "is 0.35.10",
+        "expected 0.35.1",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
   it("refuses when it can't read package.json at the commit, or package.json has no version", () => {
     for (const answer of [{ fail: "gh: Not Found (HTTP 404)" }, { out: "{}" }, { out: "not json" }])
       expect({
