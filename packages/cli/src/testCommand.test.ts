@@ -2670,6 +2670,48 @@ tests:
       expect(wrong!.message).toContain('No configuration error contains "no such file"')
       expect(seen.runs).toBe(1)
     })
+
+    it("passes a config_error step that names an id a later block repeats, on the later block's error and without running the first", async () => {
+      runbook(
+        [
+          "# Twice",
+          '<Script id="twice" say={["one"]} />',
+          '<Script id="twice" say={["two"]} />',
+        ].join("\n\n"),
+        `version: 1
+tests:
+  - name: expects the duplicate
+    steps:
+      - block: twice
+        expect: config_error
+        error_contains: already has the id
+  - name: runs the first and expects the duplicate
+    steps:
+      - block: twice
+      - block: twice
+        expect: config_error
+  - name: expects no error
+    steps:
+      - block: twice
+`,
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      const [runbookReport] = decodeReport(JSON.parse(stdout)).runbooks
+      expect(runbookReport!.errors.map((error) => error.code)).toEqual(["duplicateId"])
+      const [expects, runs, none] = runbookReport!.tests
+      expect(expects!.outcome).toBe("passed")
+      expect(expects!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+        ["twice", "config_error", true],
+      ])
+      expect(runs!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+        ["twice", "success", true],
+        ["twice", "config_error", true],
+      ])
+      expect(none!.outcome).toBe("failed")
+      // Only the second case's first step ran the first block.
+      expect(seen.runs).toBe(1)
+    })
   })
 
   it("fails every test case of a runbook file over 256 KiB, naming its size and the cap", async () => {
