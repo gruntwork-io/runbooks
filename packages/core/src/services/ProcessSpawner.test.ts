@@ -14,7 +14,8 @@ import {
   scopedSpawner,
   wholeLines,
 } from "./ProcessSpawner.ts"
-import type { OutputBounds, OutputLine, SpawnedProcess } from "./ProcessSpawner.ts"
+import type { OutputBounds, OutputLine, SpawnedProcess, TextBounds } from "./ProcessSpawner.ts"
+import { cutText } from "../cut-text.ts"
 
 /** A fake child whose output/exit are supplied by the test; counts kills. */
 const fakeProcess = (output: Stream.Stream<OutputLine>, exitCode: Effect.Effect<number>) => {
@@ -416,5 +417,74 @@ describe("collectOutput's bounds", () => {
         ],
       }),
     )
+  })
+})
+
+// A pipe's pieces of a line end where the reader's buffer did, so a piece may end between the two halves of a
+// character past U+FFFF: a line read in pieces must come out as the line read whole is cut.
+describe("a line read in pieces that may part a character", () => {
+  const LINES = [
+    "é\u{1f600}xyz",
+    "\u{1f600}\u{1f600}",
+    "ab\u{1f600}",
+    "x\u{1f468}\u200d\u{1f469}y",
+    // Half a character the line already holds, which is its own.
+    "a\ud83d",
+    "\ude00b",
+  ]
+  /** Each way to read `line` in pieces: each gap between two of its units cut, or not. */
+  const readings = (line: string): ReadonlyArray<ReadonlyArray<string>> =>
+    Array.from({ length: 2 ** (line.length - 1) }, (_, mask) => {
+      const pieces: string[] = []
+      let from = 0
+      for (let at = 1; at < line.length; at++)
+        if ((mask >> (at - 1)) & 1) {
+          pieces.push(line.slice(from, at))
+          from = at
+        }
+      return [...pieces, line.slice(from)]
+    })
+  const pieced = (
+    pieces: ReadonlyArray<string>,
+    source: OutputLine["source"],
+  ): ReadonlyArray<OutputLine> =>
+    pieces.map((line, at) => ({
+      line,
+      source,
+      ...(at < pieces.length - 1 ? { continues: true } : {}),
+    }))
+
+  it("is cut by linesCut as the line read whole is: its start by cutText, and the units after it counted", () => {
+    const wrong: unknown[] = []
+    for (const line of LINES)
+      for (const pieces of readings(line))
+        for (let max = 1; max <= line.length + 1; max++) {
+          const kept = cutText(line, max)
+          const cut = Effect.runSync(
+            Stream.runCollect(linesCut(Stream.fromIterable(pieced(pieces, "stdout")), max)),
+          )
+          const want = [{ line: kept, source: "stdout", cut: line.length - kept.length }]
+          if (JSON.stringify([...cut]) !== JSON.stringify(want))
+            wrong.push({ line, pieces, max, got: [...cut], want })
+        }
+    expect(wrong.slice(0, 3)).toEqual([])
+    expect(wrong).toHaveLength(0)
+  })
+
+  it("is quoted by drainOutput as quoteLines quotes the line read whole", () => {
+    const wrong: unknown[] = []
+    for (const line of LINES)
+      for (const pieces of readings(line))
+        for (let max = 1; max <= line.length + 1; max++) {
+          const bounds: TextBounds = { headLines: 5, tailLines: 5, lineChars: max }
+          const got = Effect.runSync(
+            drainOutput(Stream.fromIterable(pieced(pieces, "stderr")), bounds),
+          ).stderr
+          const want = quoteLines([line], bounds)
+          if (JSON.stringify(got) !== JSON.stringify(want))
+            wrong.push({ line, pieces, max, got, want })
+        }
+    expect(wrong.slice(0, 3)).toEqual([])
+    expect(wrong).toHaveLength(0)
   })
 })
