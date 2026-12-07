@@ -72,7 +72,7 @@ import {
   SIGN_IN_TIMEOUT_MILLIS,
   MAX_UNMET_NAMES,
 } from "./credentials.ts"
-import { Engine } from "./engine.ts"
+import { Engine, type LiveEnvironment } from "./engine.ts"
 import {
   type ActResult,
   type ApprovalId,
@@ -294,6 +294,8 @@ const withCloud = <A>(
     readonly wallClockAhead?: () => number
     readonly settings?: Layer.Layer<SettingsStore>
     readonly processEnvironment?: Readonly<Record<string, string>>
+    /** What the entry point sets over `processEnvironment` after the engine starts (`EngineOptions.liveEnvironment`). */
+    readonly liveEnvironment?: LiveEnvironment
     readonly formValues?: FormValues
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
     readonly systemTrust?: SystemTrustShape
@@ -443,6 +445,33 @@ describe("detecting a credential", () => {
     expect(
       Object.fromEntries(Array.from(environment, ([name, value]) => [name, Redacted.value(value)])),
     ).toEqual({ PATH: "/usr/bin:/bin", HOME: "/home/someone", CLOUD_TOKEN: "tok-AMBIENT" })
+  })
+
+  it("opens a provider again on CheckAgain with the PATH the entry point has then, so a tool installed since the app started is found", async () => {
+    let searchPath = "/usr/bin"
+    const liveEnvironment: LiveEnvironment = {
+      now: Effect.sync(() => ({ PATH: searchPath })),
+      freshPath: Effect.succeedNone,
+    }
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          // The person installs the tool, and the window comes to the front: main reads PATH again.
+          searchPath = "/usr/bin:/opt/homebrew/bin"
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "SignedOut")
+        }),
+      { processEnvironment: { PATH: "/usr/bin", HOME: "/home/someone" }, liveEnvironment },
+    )
+    expect(
+      argsOf("cloud", "open").map(([, config]) =>
+        Redacted.value((config as ProviderConfig).environment.get("PATH") ?? Redacted.make("")),
+      ),
+    ).toEqual(["/usr/bin", "/usr/bin:/opt/homebrew/bin"])
   })
 
   it("opens the block's provider with the CA bundle main hands on and the proxy the settings hold, never the custom CA setting's own file", async () => {
