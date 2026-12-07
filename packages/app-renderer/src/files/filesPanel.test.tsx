@@ -2467,6 +2467,8 @@ describe("a folder the Files panel draws", () => {
       2,
     ])
     expect(hiddenIn(link?.textContent)).toEqual([])
+    // The link's address holds none of them raw either: an origin written `user@host:path` is no URL a parser has encoded.
+    expect(link?.getAttribute("href")).toBe("https://git.example.com/ac%E2%80%AEme/in%1B[31mfra")
   })
 
   it("marks them in the dropdown of a session's repositories", async () => {

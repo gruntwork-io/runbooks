@@ -48,6 +48,26 @@ describe("a repository's name", () => {
     expect(repositoryName(`${FOLDER}/`, undefined)).toEqual({ label: "infra" })
   })
 
+  // The path of an origin written `user@host:path` is not a URL's, so no parser has encoded it: the link to its web page is.
+  it("percent-encodes the path of the link for an origin written user@host:path, as a URL's path is", () => {
+    expect(repositoryName(FOLDER, "git@github.com:ac\u202Eme/infra.git")).toEqual({
+      label: "ac\u202Eme/infra",
+      href: "https://github.com/ac%E2%80%AEme/infra",
+    })
+    expect(repositoryName(FOLDER, "git@github.com:ac\u001Bme/in fra?x#y.git")).toEqual({
+      label: "ac\u001Bme/in fra?x#y",
+      href: "https://github.com/ac%1Bme/in%20fra%3Fx%23y",
+    })
+    // The same text in a URL is encoded by the parser, and its link says the same.
+    expect(repositoryName(FOLDER, "https://github.com/ac\u202Eme/infra.git").href).toBe(
+      "https://github.com/ac%E2%80%AEme/infra",
+    )
+    // A host no URL holds has no link, not a link to a broken address.
+    expect(repositoryName(FOLDER, "git@gi\u001Bt.com:acme/infra.git")).toEqual({
+      label: "acme/infra",
+    })
+  })
+
   it("keeps an escape in the URL as it is", () => {
     expect(repositoryName(FOLDER, "https://h.example/a%zz/infra")).toEqual({
       label: "a%zz/infra",
