@@ -1138,6 +1138,75 @@ describe("parseRunbook", () => {
     })
   })
 
+  // acorn reads a nested `[`, `{` or `(` by calling itself, and ran out of stack at about 1,000
+  // levels under Node and Electron and 10,000 under Bun, which MDX reported as a syntax error.
+  describe("the `[`, `{` and `(` an expression nests", () => {
+    const shapes: ReadonlyArray<readonly [string, (depth: number) => string, number]> = [
+      [
+        "arrays in a prop",
+        (depth) => `<Run id="a" args={${"[".repeat(depth)}${"]".repeat(depth)}} />`,
+        18,
+      ],
+      [
+        "objects in a prop",
+        (depth) => `<Run id="a" env={${"{a:".repeat(depth)}1${"}".repeat(depth)}} />`,
+        17,
+      ],
+      [
+        "parentheses in a prop",
+        (depth) => `<Run id="a" args={${"(".repeat(depth)}1${")".repeat(depth)}} />`,
+        18,
+      ],
+      [
+        "templates in a prop",
+        (depth) => `<Run id="a" args={${"`${".repeat(depth)}1${"}`".repeat(depth)}} />`,
+        18,
+      ],
+      ["arrays in the text", (depth) => `{${"[".repeat(depth)}${"]".repeat(depth)}}`, 1],
+      [
+        "arrays in an ESM block",
+        (depth) => `export const a = ${"[".repeat(depth)}${"]".repeat(depth)}`,
+        1,
+      ],
+    ]
+    const codesOf = (source: string) =>
+      configErrors(parse(`# Deploy\n\n${source}\n`)).map((error) => String(error.code))
+
+    it.each(shapes)("reads %s as deep as MAX_NESTING", (_what, shape) => {
+      const codes = codesOf(shape(MAX_NESTING))
+      expect(codes).not.toContain("tooDeep")
+      expect(codes).not.toContain("syntax")
+    })
+
+    it.each(shapes)("refuses %s one level deeper, at the `{`", (_what, shape, column) => {
+      const found = errors(`# Deploy\n\n${shape(MAX_NESTING + 1)}\n`)
+      expect(found.map((error) => error.code)).toEqual(["tooDeep"])
+      expect(found[0]?.location.span.start).toEqual({ line: 3, column })
+    })
+
+    // Under Node and Electron acorn runs out of stack at about 1,000 levels. More than 3,000 `[` are
+    // refused by the markdown pass as too slow (MAX_INLINE_MARKS), before an expression is read.
+    it("refuses 2,000 levels, past where acorn's stack runs out under Node, as too deep", () => {
+      for (const [, shape] of shapes) {
+        expect(codesOf(shape(2_000))).toEqual(["tooDeep"])
+      }
+    })
+
+    it("reads a list of 500 options, which is long and nests little", () => {
+      const options = Array.from({ length: 500 }, (_, i) => `{ value: "v${i}", label: [("L")] }`)
+      expect(codesOf(`<Run id="a" args={[${options.join(", ")}]} />`)).not.toContain("tooDeep")
+    })
+
+    it("counts the deepest place, as a pair that is closed no longer nests", () => {
+      const down = (levels: number) => `${"[".repeat(levels)}${"]".repeat(levels)}`
+      // Two of MAX_NESTING - 1 side by side in one are MAX_NESTING deep, and two of MAX_NESTING one more.
+      const side = (levels: number) =>
+        codesOf(`<Run id="a" args={[${down(levels)}, ${down(levels)}]} />`)
+      expect(side(MAX_NESTING - 1)).not.toContain("tooDeep")
+      expect(side(MAX_NESTING)).toContain("tooDeep")
+    })
+  })
+
   describe("the time its expressions take to read", () => {
     /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes, far below what it took. */
     const MOST_MILLIS = 3_000
