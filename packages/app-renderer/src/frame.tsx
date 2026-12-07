@@ -139,7 +139,6 @@ import {
 import {
   type Hidden,
   type JsonViews,
-  type LookedUp,
   type ViewProps,
   type ViewRequest,
   variantViewKey,
@@ -169,6 +168,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import type { LookedUp } from "@runbooks/ui/lookup"
 import { Announced } from "./announced.tsx"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"

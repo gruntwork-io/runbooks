@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { Schema } from "effect"
 import { BlockStatus } from "@runbooks/blocks-core/status"
+import type { LookedUp } from "@runbooks/ui/lookup"
 import { installDom } from "@runbooks/ui/test-dom"
 import { codePointName, FieldView } from "@runbooks/core/protocol"
 import type { ChangesReply, PullRequestReply } from "./asks.ts"
@@ -33,10 +34,6 @@ const BLOCKED = status({
 })
 const MISCONFIGURED = status({ _tag: "Misconfigured" })
 
-type Looked =
-  | { readonly _tag: "Replied"; readonly reply: unknown }
-  | { readonly _tag: "Failed"; readonly said: string }
-
 /** What the view gave the Labels field's slot, as the slot the test draws noted it. */
 interface Given {
   readonly placeholder?: string
@@ -45,9 +42,9 @@ interface Given {
 
 /** A lookup that records each ask and holds its answer until the test gives it. */
 const makeLookup = () => {
-  const asked: Array<{ readonly request: unknown; readonly done: (outcome: Looked) => void }> = []
+  const asked: Array<{ readonly request: unknown; readonly done: (outcome: LookedUp) => void }> = []
   const stopped: Array<unknown> = []
-  const lookup = (request: unknown, done: (outcome: Looked) => void) => {
+  const lookup = (request: unknown, done: (outcome: LookedUp) => void) => {
     asked.push({ request, done })
     return () => void stopped.push(request)
   }
@@ -58,7 +55,7 @@ const makeLookup = () => {
 const oneLine = (text: string) =>
   text.replace(/[\u202E\u200B\t\r\n]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
 
-const replied = (reply: PullRequestReply): Looked => ({ _tag: "Replied", reply })
+const replied = (reply: PullRequestReply): LookedUp => ({ _tag: "Replied", reply })
 
 /** The form's Base Branch field, holding `value`: the one field the view reads. */
 const baseField = (value: string | undefined) =>
@@ -314,7 +311,7 @@ describe("GitPullRequest's view draws what the request would commit", () => {
   const NAME = "What files will be committed?"
   const changes = (
     over: Partial<Extract<ChangesReply, { readonly _tag: "Changes" }>> = {},
-  ): Looked =>
+  ): LookedUp =>
     replied({
       _tag: "Changes",
       files: 0,
@@ -335,7 +332,7 @@ describe("GitPullRequest's view draws what the request would commit", () => {
   /** What the disclosure says: its paragraph, as a reader reads it. */
   const said = () => toggle().nextElementSibling?.textContent ?? undefined
   /** Opens the disclosure and answers its first ask with `looked`. */
-  const opened = (looked: Looked, provider?: Drawn["provider"]) => {
+  const opened = (looked: LookedUp, provider?: Drawn["provider"]) => {
     const look = makeLookup()
     const view = draw(look, IDLE, false, provider)
     fireEvent.click(toggle())

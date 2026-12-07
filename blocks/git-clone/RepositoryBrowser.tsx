@@ -43,6 +43,7 @@ import {
   CommandList,
   CommandRoot,
 } from "@runbooks/ui/command"
+import type { Listing, Lookup } from "@runbooks/ui/lookup"
 import { Popover, PopoverContent, PopoverTrigger } from "@runbooks/ui/popover"
 import {
   type BrowseReply,
@@ -53,7 +54,7 @@ import {
   type Repository,
 } from "./browse.ts"
 import { GitHubIcon, GitLabIcon } from "./forgeIcons.tsx"
-import { type Listing, type Lookup, useSearched } from "./useListing.ts"
+import { useSearched } from "./useListing.ts"
 
 /** What each forge calls its parts, as today's browsers do. */
 const WORDS = {

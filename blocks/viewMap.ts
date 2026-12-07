@@ -49,6 +49,7 @@ import type {
   ShownView,
   ViewDataDecoded,
 } from "@runbooks/core/protocol"
+import type { Lookup } from "@runbooks/ui/lookup"
 import * as registry from "./index.ts"
 import * as ownViews from "./views.ts"
 
@@ -96,15 +97,6 @@ export interface Hidden {
 }
 
 /**
- * What a view's lookup came to (`ViewProps.lookup`): the reply its block
- * gave, as the JSON its schema encoded, or the words to show for why there
- * is none, which hold no token.
- */
-export type LookedUp =
-  | { readonly _tag: "Replied"; readonly reply: Schema.Json }
-  | { readonly _tag: "Failed"; readonly said: string }
-
-/**
  * What a block's view gets. `F` is what its block's runs find
  * (`TaskBlock.findings`), and `V` what it reads for its view
  * (`ViewData`): each never for a block that has none.
@@ -137,7 +129,7 @@ export interface ViewProps<P, F = never, V = never> {
    * choice moves on: `done` is not called after it. A block with no
    * lookup, or an untrusted session, is a `Failed` that says so.
    */
-  readonly lookup: (request: Schema.Json, done: (outcome: LookedUp) => void) => () => void
+  readonly lookup: Lookup
   /**
    * What the view draws in the block's own form: `node` under the field
    * `field`, `placeholder` in its empty box, and for a list field the

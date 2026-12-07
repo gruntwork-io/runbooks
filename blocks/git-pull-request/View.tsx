@@ -43,10 +43,11 @@ import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 import { type BlockStatus } from "@runbooks/blocks-core/status"
 import type { FieldView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { type Listing, type Lookup, useReply } from "@runbooks/ui/lookup"
 import { ChangesReply, LabelsReply, MAX_LABELS, type PullRequestAsk } from "./asks.ts"
 import { COMMIT_SECTION, type gitPullRequest } from "./block.ts"
 import { fieldsFor, formNoun } from "./fields.ts"
-import { type Listing, type Lookup, usePolled, useReply, useSettled } from "./useLookup.ts"
+import { usePolled, useSettled } from "./useLookup.ts"
 
 type Props = ViewPropsOf<typeof gitPullRequest>
 
@@ -126,7 +127,7 @@ export function GitPullRequestView({
     status._tag !== "Blocked" &&
     status._tag !== "Misconfigured" &&
     !instructionMode
-  const labels = useReply(lookup, asks ? LABELS : undefined, attempt, LabelsReply)
+  const labels = useReply(lookup, asks ? LABELS : undefined, LabelsReply, { attempt })
   // The summary is asked for while it shows, and a run is not the time to read the repository's changes.
   const summarized = asks && status._tag !== "Running"
   const base = useSettled(baseOf(fields), BASE_SETTLE_MILLIS)
@@ -199,7 +200,7 @@ function labelsSlot(
         ),
       })
     case "Listed": {
-      const { reply } = labels
+      const reply = labels.value
       switch (reply._tag) {
         case "Labels":
           return slot("labels", {
@@ -300,7 +301,7 @@ function Summary({
     return <>Reading the repository's changes...</>
   if (changes._tag === "Failed")
     return <>Runbooks couldn't read the repository's changes: {oneLine(changes.said)}</>
-  const { reply } = changes
+  const reply = changes.value
   if (reply._tag === "NoRepository") return <Nothing />
   const { files, counted: linesOf, additions, deletions, nested, nestedCount, ahead } = reply
   const commits = (

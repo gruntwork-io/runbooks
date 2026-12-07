@@ -34,11 +34,12 @@ import { parseGitRemoteUrl, gitRemoteOwnerRepo } from "@runbooks/core/domain/git
 import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import type { Lookup } from "@runbooks/ui/lookup"
 import type { Forge } from "./browse.ts"
 import type { CloneFindings } from "./findings.ts"
 import { RepositoryBrowser } from "./RepositoryBrowser.tsx"
 import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
-import { type Lookup, useReply } from "./useListing.ts"
+import { useListing } from "./useListing.ts"
 
 export function GitCloneView({
   status,
@@ -77,7 +78,7 @@ export function GitCloneView({
   // The frame folds the form on the same question (`TaskBlock.folds`).
   const found = findingsOfPass(status, findings)
   // Which forge its credential is for, once the block can ask: its lookup is refused while it waits for the credential.
-  const source = useReply(
+  const source = useListing(
     lookup,
     status?._tag === "Blocked" || instructionMode ? undefined : { _tag: "Source" },
   )

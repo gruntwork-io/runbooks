@@ -18,7 +18,8 @@
  */
 import { Effect, type Schema, Semaphore } from "effect"
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react"
-import type { Hidden, LookedUp, ViewRequest } from "@runbooks/blocks/viewMap"
+import type { Hidden, ViewRequest } from "@runbooks/blocks/viewMap"
+import type { LookedUp } from "@runbooks/ui/lookup"
 import type {
   ActResult,
   ApprovalId,
