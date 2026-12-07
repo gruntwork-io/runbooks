@@ -121,11 +121,12 @@ export interface AppEngineOptions {
    */
   readonly systemTrust: SystemTrustShape
   /**
-   * Whether the app is packaged: Electron's `app.isPackaged`, which no
-   * environment changes. A packaged app's credential blocks sign in through
-   * the plugins whatever `processEnvironment` holds. An unpackaged one's
-   * sign in against the fakes when it holds RUNBOOKS_FAKE_CREDENTIALS=1
-   * (`fakeCredentialsOn`).
+   * Whether the app is packaged: Electron's `app.isPackaged`, which an
+   * environment can set true with ELECTRON_FORCE_IS_PACKAGED, and an app so
+   * forced takes the packaged paths. A packaged app's credential blocks
+   * sign in through the plugins whatever `processEnvironment` holds. An
+   * unpackaged one's sign in against the fakes when it holds
+   * RUNBOOKS_FAKE_CREDENTIALS=1 (`fakeCredentialsOn`).
    */
   readonly packaged: boolean
   /** The vendored credential plugins the other blocks sign in through, outside dev mode: `appPlugins`. */
@@ -166,9 +167,10 @@ export const FAKE_CREDENTIALS = "RUNBOOKS_FAKE_CREDENTIALS"
 
 /**
  * The dev mode: whether credential blocks sign in against the fakes. Only
- * an app that is not packaged (Electron's `app.isPackaged`, which an
- * environment cannot change), started with RUNBOOKS_FAKE_CREDENTIALS=1. A
- * packaged app never does, whatever its environment says.
+ * an app that is not packaged (Electron's `app.isPackaged`, which
+ * ELECTRON_FORCE_IS_PACKAGED sets true, and such an app never has the dev
+ * mode), started with RUNBOOKS_FAKE_CREDENTIALS=1. A packaged app never
+ * does, whatever its environment says.
  */
 export const fakeCredentialsOn = (
   packaged: boolean,
