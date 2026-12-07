@@ -20,11 +20,13 @@
  *   so it never opens the Keychain, on a folder of its own under /tmp that
  *   holds its user data and an empty home folder, removed when it closes.
  * - The app's environment is that empty HOME, PATH=/usr/bin:/bin:/usr/sbin:/sbin,
- *   SHELL=/bin/bash, TMPDIR=/tmp, LANG and RUNBOOKS_FAKE_CREDENTIALS=1, so
- *   AwsAuth, GoogleAuth and AzureAuth sign in against their fakes
- *   (blocks/fakes.ts), GitAuth takes a token at face value, and a script
- *   the runbook runs reads none of your dotfiles, such as git's identity.
- *   `--env` adds a variable or replaces one, HOME too.
+ *   SHELL=/bin/bash, TMPDIR=/tmp, LANG, RUNBOOKS_FAKE_CREDENTIALS=1 and a
+ *   git author and committer, Ada <ada@example.com> (BASE_ENV in
+ *   capture-checks.ts), so AwsAuth, GoogleAuth and AzureAuth sign in
+ *   against their fakes (blocks/fakes.ts), GitAuth takes a token at face
+ *   value, a script the runbook runs reads none of your dotfiles, and a
+ *   commit it makes is Ada's, not one git makes up from your account's
+ *   name. `--env` adds a variable or replaces one, HOME too.
  * - It refuses to write a picture whose text holds your home folder, user
  *   name or host name, and says where it saw it. It reads a still's block
  *   as it is shot, and a recording's whole page at every change to it,

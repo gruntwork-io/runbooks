@@ -8,13 +8,22 @@
 import { execFileSync } from "node:child_process"
 import { setTimeout as sleep } from "node:timers/promises"
 
-/** The app's environment, but for HOME. `--env`, or `openHidden`'s `env`, adds to it or replaces. */
+/**
+ * The app's environment, but for HOME. `--env`, or `openHidden`'s `env`,
+ * adds to it or replaces. A commit a runbook makes is by Ada
+ * <ada@example.com>: the home folder holds no git identity, and git would
+ * make one from the account's full name and the user name at the host.
+ */
 export const BASE_ENV = {
   PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
   SHELL: "/bin/bash",
   TMPDIR: "/tmp",
   LANG: "en_US.UTF-8",
   RUNBOOKS_FAKE_CREDENTIALS: "1",
+  GIT_AUTHOR_NAME: "Ada",
+  GIT_AUTHOR_EMAIL: "ada@example.com",
+  GIT_COMMITTER_NAME: "Ada",
+  GIT_COMMITTER_EMAIL: "ada@example.com",
 } as const
 
 /** How long a block's run button may stay disabled after trust, while the engine settles the block. */
