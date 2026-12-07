@@ -2224,6 +2224,13 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
     expect(await named("dev\u202efoo")).toEqual([{ message: gone(String.raw`dev\u{202e}foo`) }])
   })
 
+  it("escapes a mark that is a letter in some scripts, and a Hangul filler, as the AWS and Azure fakes do", async () => {
+    const mark = String.fromCodePoint(0x09be)
+    const filler = String.fromCodePoint(0x3164)
+    expect(await named(`dev${mark}foo`)).toEqual([{ message: gone(String.raw`dev\u{9be}foo`) }])
+    expect(await named(`dev${filler}foo`)).toEqual([{ message: gone(String.raw`dev\u{3164}foo`) }])
+  })
+
   it("cuts the escaped text to 256 characters, and ends it with an ellipsis only when more is left, even in the middle of an escape", async () => {
     expect(await named("n".repeat(256))).toEqual([{ message: gone("n".repeat(256)) }])
     expect(await named("n".repeat(257))).toEqual([{ message: gone(`${"n".repeat(256)}…`) }])
