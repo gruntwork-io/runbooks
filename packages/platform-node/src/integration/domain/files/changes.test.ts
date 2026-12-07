@@ -234,6 +234,25 @@ describe("summarizing a repository's changes with real git", () => {
     })
   })
 
+  // git refreshes the index entry of a file whose time changed, and writes
+  // the index back under index.lock: a person's own git, started while
+  // that is held, fails with "Unable to create index.lock". The summary is
+  // asked for every 3 seconds, so a read leaves the index as it found it.
+  it("leaves .git/index as it was when a file's time has changed, for the summary and the changes", async () => {
+    const index = () => nodeFs.readFileSync(at("repo", ".git", "index"))
+    const touched = new Date("2020-01-01T00:00:00Z")
+    nodeFs.utimesSync(at("repo", "main.tf"), touched, touched)
+    nodeFs.writeFileSync(at("repo", "was.txt"), "moved, and edited\n")
+    nodeFs.utimesSync(at("repo", "was.txt"), touched, touched)
+    const before = index()
+    // main.tf holds what it held, so it is no change; was.txt is one.
+    expect(await summarize(undefined)).toMatchObject({ files: 1, additions: 1, deletions: 1 })
+    expect(index().equals(before)).toBe(true)
+    expect((await read()).files.map(({ path }) => path)).toEqual(["was.txt"])
+    expect(index().equals(before)).toBe(true)
+    expect(nodeFs.existsSync(at("repo", ".git", "index.lock"))).toBe(false)
+  })
+
   it("counts no commits for a base git has no branch for, or none", async () => {
     git("switch", "-q", "-c", "work")
     commit("a.txt")
