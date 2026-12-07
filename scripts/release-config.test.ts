@@ -52,6 +52,25 @@ describe("package.json: what an installed app updates by", () => {
   )
 })
 
+describe("package.json: what a release build holds", () => {
+  it("packs the build electron-vite writes, app-out", () => {
+    expect(at(packageJson, "build", "files")).toEqual(["app-out/**/*"])
+  })
+
+  // macOS's auto-update downloads the zip, and release.yml's "Verify macOS
+  // artifacts" step tests each out/*.zip, so a build with no zip fails the
+  // release only once it runs.
+  it("builds a dmg and a zip for macOS", () => {
+    expect(at(packageJson, "build", "mac", "target")).toEqual(["dmg", "zip"])
+  })
+
+  // An app that isn't notarized is refused by Gatekeeper on the machines
+  // that download it, and nothing in the build fails without it.
+  it("notarizes the macOS app", () => {
+    expect(at(packageJson, "build", "mac", "notarize")).toBe(true)
+  })
+})
+
 describe("test.yml", () => {
   it("runs on pull requests", () => {
     const triggers = at(testWorkflow, "on")
