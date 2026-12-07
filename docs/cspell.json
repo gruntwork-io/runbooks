@@ -67,6 +67,7 @@
     "runbooks",
     "sandboxed",
     "scaffolder",
+    "SECRETKEY",
     "sshkey",
     "starlight",
     "Streamable",

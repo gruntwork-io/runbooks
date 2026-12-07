@@ -9,8 +9,10 @@ import remarkGfm from "remark-gfm"
 import remarkMdx from "remark-mdx"
 import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
-import type { Position } from "./configError.ts"
+import type { Position, Span } from "./configError.ts"
+import { expressionReader } from "./expressionWork.ts"
 import { markedInvisible } from "./invisible.ts"
+import { type TooMuchMarkdown, tooMuchMarkdown } from "./markdownWork.ts"
 
 /** The fields of the MDX mdast nodes the parser reads (mdast, mdast-util-mdx-jsx, mdast-util-mdx-expression). */
 export interface MdxNode {
@@ -44,6 +46,12 @@ export type PropValue =
   | ReadonlyArray<PropValue>
   | { readonly [key: string]: PropValue }
 
+/** What a runbook holds that would take too long to read, and where it passes the limit. */
+export interface TooSlow {
+  readonly of: "expressions" | TooMuchMarkdown["of"]
+  readonly at: Position
+}
+
 /** Where MDX that does not parse goes wrong, and why. */
 export interface SyntaxProblem {
   readonly reason: string
@@ -52,19 +60,39 @@ export interface SyntaxProblem {
 
 /**
  * The tree of `source`; or its first part, in document order, more than
- * `MAX_NESTING` levels deep; or why it does not parse.
+ * `MAX_NESTING` levels deep; or where it holds more than reads in a
+ * reasonable time (`MAX_EXPRESSION_WORK`, `MAX_LIST_ITEMS`,
+ * `MAX_INLINE_MARKS`); or why it does not parse.
  */
 export function parseMdx(
   source: string,
 ):
   | { readonly tree: MdxNode }
-  | { readonly tooDeep: MdxNode }
+  | { readonly tooDeep: Span }
+  | { readonly tooSlow: TooSlow }
   | { readonly problem: SyntaxProblem } {
+  const crowded = tooMuchMarkdown(source, MAX_NESTING)
+  if (crowded !== undefined)
+    return crowded.of === "nesting"
+      ? { tooDeep: { start: crowded.at, end: crowded.at } }
+      : { tooSlow: crowded }
+  const reading = expressionReader()
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkMdx, { acorn: reading.acorn })
+    .use(remarkGfm)
+    .use(refuseTooDeep)
+    .freeze()
   try {
-    return { tree: processor.parse(source) as MdxNode }
+    const tree = processor.parse(source) as MdxNode
+    const unread = reading.unreadAt()
+    return unread === undefined ? { tree } : { tooSlow: { of: "expressions", at: unread } }
   } catch (error) {
-    if (error instanceof TooDeep) return { tooDeep: error.node }
-    return { problem: syntaxProblem(error) }
+    if (error instanceof TooDeep) return { tooDeep: spanOf(error.node) }
+    const unread = reading.unreadAt()
+    return unread === undefined
+      ? { problem: syntaxProblem(error) }
+      : { tooSlow: { of: "expressions", at: unread } }
   }
 }
 
@@ -78,6 +106,18 @@ export function parseMdx(
  * add on top.
  */
 export const MAX_NESTING = 100
+
+/** Where `node` is in the source: from line 1, column 1, when the parser gave it no position. */
+export function spanOf(node: MdxNode): Span {
+  const { start, end } = node.position ?? {
+    start: { line: 1, column: 1 },
+    end: { line: 1, column: 1 },
+  }
+  return {
+    start: { line: start.line, column: start.column },
+    end: { line: end.line, column: end.column },
+  }
+}
 
 /** Thrown out of a parse by `refuseTooDeep`, with the first part of the tree too deep. */
 export class TooDeep extends Error {
@@ -110,18 +150,6 @@ export function refuseTooDeep(this: Processor): void {
     ],
   })
 }
-
-/**
- * Frozen here, so its plugins attach as the module loads: left to the first
- * parse, a parse that runs out of stack while they attach leaves the
- * processor without a parser for every later call.
- */
-const processor = unified()
-  .use(remarkParse)
-  .use(remarkMdx)
-  .use(remarkGfm)
-  .use(refuseTooDeep)
-  .freeze()
 
 /**
  * The first part of `tree`, in document order, more than `MAX_NESTING`

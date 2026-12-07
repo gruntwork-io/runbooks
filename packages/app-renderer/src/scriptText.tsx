@@ -21,7 +21,8 @@
  * it. A mark stands between the coloured parts of the text, which keep
  * their classes on either side of it, so no element is inside another.
  *
- * A script in a box to copy (`ScriptCode`, instruction mode's command)
+ * A script in a box to copy (`ScriptCode`: instruction mode's command, a
+ * next run's script, a source view, fenced code in the runbook's text)
  * is drawn so, and a copy of any of it puts the script's own characters on
  * the clipboard, not the marks: the person pastes what a run would run,
  * and the marks showed them what is in it.
@@ -93,7 +94,15 @@ export function ScriptText({
    */
   readonly classed?: ReadonlyArray<ClassedRun> | undefined
 }): ReactNode {
-  return marked(text, oneLine, classed)
+  return marked(text, oneLine, classed).drawn
+}
+
+/**
+ * How many invisible characters of `text` the window leaves undrawn: none
+ * unless it holds more runs of them than `MAX_MARKS`.
+ */
+export function undrawnCharacters(text: string): number {
+  return marked(text, false, undefined).undrawn
 }
 
 /**
@@ -139,12 +148,16 @@ function partDrawer(
   }
 }
 
-/** `text`, drawn as `ScriptText` draws it: one pass, a plain function, which the compiler leaves as it is. */
+/**
+ * `text`, drawn as `ScriptText` draws it, and how many invisible characters
+ * the drawing leaves out: one pass, a plain function, which the compiler
+ * leaves as it is.
+ */
 function marked(
   text: string,
   oneLine: boolean,
   classed: ReadonlyArray<ClassedRun> | undefined,
-): ReactNode {
+): { readonly drawn: ReactNode; readonly undrawn: number } {
   const scan = new RegExp(
     oneLine ? `${INVISIBLE_CHARACTER.source}|${LINE_BREAK.source}` : INVISIBLE_CHARACTER.source,
     "gu",
@@ -176,12 +189,13 @@ function marked(
     if (run !== undefined) mark(run)
     if (marks === MAX_MARKS) {
       draw(drawn, from, found.index)
+      const undrawn = Array.from(text.slice(found.index).matchAll(scan)).length
       drawn.push(
         <span key="cut" className={CUT_CLASS}>
-          {`[The rest isn't drawn: it holds more invisible characters than the window marks, ${COUNT.format(MAX_MARKS)}. The text itself is whole.]`}
+          {`[The rest isn't drawn: ${COUNT.format(undrawn)} more invisible ${undrawn === 1 ? "character" : "characters"}, past the first ${COUNT.format(MAX_MARKS)} marks. The text itself is whole.]`}
         </span>,
       )
-      return drawn
+      return { drawn, undrawn }
     }
     while (nextBreak >= 0 && nextBreak < found.index) {
       line++
@@ -192,10 +206,10 @@ function marked(
       ? { at: found.index, end, codePoint, count: 1, line: undefined, column: found.index + 1 }
       : { at: found.index, end, codePoint, count: 1, line, column: found.index - lineStart + 1 }
   }
-  if (run === undefined && classed === undefined) return text
+  if (run === undefined && classed === undefined) return { drawn: text, undrawn: 0 }
   if (run !== undefined) mark(run)
   draw(drawn, from, text.length)
-  return drawn
+  return { drawn, undrawn: 0 }
 }
 
 /**
@@ -211,14 +225,17 @@ export function ScriptCode({
   text,
   language,
   className,
+  label,
 }: {
   readonly text: string
-  readonly language: string
-  readonly className: string
+  readonly language?: string | undefined
+  readonly className?: string | undefined
+  /** The box's accessible name. */
+  readonly label?: string | undefined
 }): ReactNode {
   return (
-    <pre className={className} onCopy={(event) => copyScript(event, text)}>
-      <code className={`language-${language}`}>
+    <pre className={className} aria-label={label} onCopy={(event) => copyScript(event, text)}>
+      <code className={language === undefined ? undefined : `language-${language}`}>
         <ScriptText text={text} />
       </code>
     </pre>

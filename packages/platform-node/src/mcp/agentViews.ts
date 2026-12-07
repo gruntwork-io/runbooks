@@ -9,6 +9,11 @@
  *   would carry past MCP's bound on a result. get_block gives it whole.
  *   Their schemas alone say so: a tool encodes its result with its schema,
  *   which keeps only the keys the schema has.
+ * - A session's view, its events and the document give each block's
+ *   description as text, without the tree a window draws it from
+ *   (`descriptionTree`): an agent reads the text, and the tree is up to 23
+ *   times its size, which a few hundred descriptions would carry past MCP's
+ *   bound on a result.
  * - Every tool gives each string of its result, and of its error, and each
  *   key, with the characters a reader doesn't see written as code points
  *   (`markedJson`): a runbook's own words, a log, a script, a field's name
@@ -28,7 +33,7 @@
  *   sign-in block's approval, and read_events' `ApprovalRequested`, gives
  *   what it asks to act on the same way (`approvalForAgent`).
  */
-import { Schema } from "effect"
+import { Schema, Struct } from "effect"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { fitPlan } from "@runbooks/core/domain/plan/summary"
 import {
@@ -40,6 +45,8 @@ import {
   LIMITS,
   Opened,
   OpenResult,
+  DocumentBlock,
+  DocumentView,
   type PlanView,
   SessionView,
   ShownChanged,
@@ -60,12 +67,29 @@ const ViewDataState = ViewDataView.mapMembers((members) =>
   ),
 ).annotate({ identifier: "ViewDataState" })
 
-/** `ShownView` with its view data's state only (`ViewDataState`). */
+/** `ShownView` with its view data's state only (`ViewDataState`), and no description tree. */
 const AgentShownView = ShownView.mapFields(
-  (fields) => ({ ...fields, viewData: Schema.optionalKey(ViewDataState) }),
+  (fields) => ({
+    ...Struct.omit(fields, ["descriptionTree"]),
+    viewData: Schema.optionalKey(ViewDataState),
+  }),
   // The same check: what it checks, the markdown and the props, is the same.
   { unsafePreserveChecks: true },
 )
+
+/** `DocumentView` with each block's description as text only. */
+const AgentDocumentView = DocumentView.mapFields((fields) => ({
+  ...fields,
+  blocks: Schema.Array(
+    DocumentBlock.mapMembers((members) =>
+      members.map((member) =>
+        member.mapFields((block) => Struct.omit(block, ["descriptionTree"]), {
+          unsafePreserveChecks: true,
+        }),
+      ),
+    ),
+  ),
+}))
 
 const AgentSessionView = SessionView.mapFields((fields) => ({
   ...fields,
@@ -222,6 +246,7 @@ const projected = <A>(project: (success: A) => unknown): AgentResult => ({
 export const AGENT_RESULTS: Partial<Record<AgentCommand, AgentResult>> = {
   OpenSession: { ...encodedAs(AgentOpenResult), ...projected(openResultForAgent) },
   GetSession: { ...encodedAs(AgentSessionView), ...projected(sessionForAgent) },
+  GetDocument: encodedAs(AgentDocumentView),
   ReadEvents: { ...encodedAs(AgentEventPage), ...projected(eventPageForAgent) },
   GetBlock: projected(blockForAgent),
   WaitForBlock: projected((waited: { readonly block: BlockView; readonly timedOut: boolean }) => ({

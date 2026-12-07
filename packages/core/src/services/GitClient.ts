@@ -1,6 +1,6 @@
 import { Context, Effect, type Scope } from "effect"
 import type { GitError, SpawnError } from "../errors/index.ts"
-import type { SpawnedProcess } from "./ProcessSpawner.ts"
+import type { OutputBounds, SpawnedProcess } from "./ProcessSpawner.ts"
 
 export interface CloneOptions {
   /** Branch, tag or commit SHA to check out. Defaults to the remote's default branch. */
@@ -74,6 +74,61 @@ export const REF_LIST_MAX_CHARS = 10_000_000
  */
 export const REF_LIST_DEADLINE_MS = 60_000
 
+/**
+ * How long a git that reads a repository (rev-parse, status, diff, ls-files,
+ * rev-list, branch, remote, config, show) may run before Runbooks stops it:
+ * 60 seconds. The method that ran it then fails with a GitError Runbooks
+ * stopped (`stoppedByRunbooks`), git killed. A git that reads a FIFO a
+ * checkout's config names never ends. These answer in under a second on a
+ * repository of 220,000 files: on an Apple M4 Max with Git 2.54, `status`
+ * took 0.46 to 0.47 seconds over 5 runs (1.0 for 200,000 untracked files,
+ * one run), `diff HEAD --numstat` 0.23 to 0.26, `ls-files` 0.03 to 0.04 and
+ * `rev-parse` 0.01, so a minute is over 50 times the longest.
+ */
+export const GIT_READ_DEADLINE_MS = 60_000
+
+/**
+ * How long a git that writes a repository (add, commit, update-index) may
+ * run before Runbooks stops it: 10 minutes, as for a clone or a push. On the
+ * same machine `add -A` of 200,000 new small files took 132 seconds (one
+ * run) and a commit of them 8.8, so this is over 4 times the longest.
+ */
+export const GIT_WRITE_DEADLINE_MS = 10 * 60_000
+
+/**
+ * How much of its stdout a git that answers a question holds before Runbooks
+ * stops it (rev-parse, branch, remote, config, describe, rev-list, and a
+ * clone, fetch, checkout or push, which print none): 65,536 characters and
+ * 1,000 lines, counted as `stdoutWithin` counts them. The method that ran
+ * it then fails with a GitError Runbooks stopped (`stoppedByRunbooks`), git
+ * killed. The longest answer in GitCliClient.test.ts is 79 characters, and
+ * the longest a git can give is a path or a URL.
+ */
+export const GIT_ANSWER_BOUNDS: OutputBounds = { chars: 65_536, lines: 1_000 }
+
+/**
+ * How much of its stdout a git that lists holds (status, diff, ls-files):
+ * 134,217,728 characters (128 MiB) and 1,000,000 lines. On an Apple M4 Max
+ * with Git 2.54, `status` of 200,000 untracked files printed 7.2 MB (36
+ * characters a path) and `ls-files -t -z` of 200,000 files 7.0 MB, one run
+ * each. So 128 MiB holds the listing of a million files at 120 characters a
+ * path. A repository with more fails the call that lists it, naming this
+ * limit. A git that writes (add, update-index, commit) has none: nothing
+ * reads what it prints, and a commit prints its summary, which names each
+ * file it adds, after it moves the branch.
+ */
+export const GIT_LISTING_BOUNDS: OutputBounds = { chars: 128 * 1024 ** 2, lines: 1_000_000 }
+
+/**
+ * How much of a file's committed text `diff` holds (`git show`):
+ * 1,048,576 characters and as many lines, twice the 524,288 bytes of a file
+ * the window shows (`LIMITS.maxRepositoryFileBytes`). A file whose text is
+ * longer gives no committed text, and its entry says so
+ * (`DiffEntry.originalTooLarge`). Each changed file holds its text until the
+ * changes are read, up to 500 files.
+ */
+export const GIT_FILE_BOUNDS: OutputBounds = { chars: 1_048_576, lines: 1_048_576 }
+
 /** The token a git sends a remote, over https to its host only, and as whom (see gitCredentialUsername). */
 export type RemoteAuth = Pick<CloneOptions, "token" | "username">
 
@@ -109,8 +164,10 @@ export interface DiffEntry {
   readonly changeType: string
   readonly additions: number
   readonly deletions: number
-  /** The file's content at HEAD; undefined when it has none (new file, unborn branch, binary). */
+  /** The file's content at HEAD; undefined when it has none (new file, unborn branch, binary), or when `originalTooLarge`. */
   readonly originalContent?: string | undefined
+  /** The file's committed text is longer than GIT_FILE_BOUNDS, which `diff` doesn't hold. */
+  readonly originalTooLarge?: true
   readonly isBinary: boolean
 }
 
@@ -168,11 +225,11 @@ export interface GitClientShape {
     options?: CloneOptions,
   ) => Effect.Effect<void, GitError | SpawnError>
   /**
-   * The value git reads for `key` where Runbooks runs (`git config --get`),
-   * in no repository of its own; undefined when the key isn't set. Fails
-   * with a GitError when git fails, and with a GitError Runbooks stopped
-   * (`stoppedByRunbooks`) past COLLECTED_OUTPUT_BOUNDS or
-   * CONFIG_READ_TIMEOUT_MS.
+   * The value git reads for `key` for the user (`git config --get`), in a
+   * folder of Runbooks' own, so no checkout's config answers; undefined when
+   * the key isn't set. Fails with a GitError when git fails, and with a
+   * GitError Runbooks stopped (`stoppedByRunbooks`) past
+   * COLLECTED_OUTPUT_BOUNDS or CONFIG_READ_TIMEOUT_MS.
    */
   readonly configValue: (key: string) => Effect.Effect<string | undefined, GitError | SpawnError>
   /**
@@ -239,7 +296,8 @@ export interface GitClientShape {
   readonly getInfo: (repoPath: string) => Effect.Effect<GitInfo, GitError | SpawnError>
   /**
    * Changed tracked files, worktree vs HEAD (staged and unstaged alike), with
-   * HEAD content for text files. `paths`, each a path in the repository
+   * HEAD content for text files, or `originalTooLarge` for one longer than
+   * GIT_FILE_BOUNDS. `paths`, each a path in the repository
    * taken literally, are the only files git diffs and reads HEAD content
    * for; omit them to diff the whole worktree in one pass. On an unborn
    * branch it falls back to worktree vs index.

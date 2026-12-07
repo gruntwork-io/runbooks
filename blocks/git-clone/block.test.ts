@@ -3559,6 +3559,19 @@ describe("the token a clone sends", () => {
     ).toBeUndefined()
   })
 
+  it("reads an empty GITHUB_HOST or GITLAB_HOST as unset, and one that names no host as no host", async () => {
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "" })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(
+      await headerFor("https://gitlab.com/acme/infra", { GITLAB_TOKEN: TOKEN, GITLAB_HOST: " " }),
+    ).toEqual({ header: `oauth2:${TOKEN}`, helper: "" })
+    expect(
+      await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "not a host" }),
+    ).toBeUndefined()
+  })
+
   it("sends a GITLAB_TOKEN to gitlab.com, or to GITLAB_HOST, as oauth2", async () => {
     expect(await headerFor("https://gitlab.com/acme/infra", { GITLAB_TOKEN: TOKEN })).toEqual({
       header: `oauth2:${TOKEN}`,

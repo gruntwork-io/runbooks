@@ -174,9 +174,12 @@ export function LogView({
   status,
   runbook,
   ref,
+  stayClosed = false,
 }: {
   /** What the frame asks of the log: absent, nothing. */
   readonly ref?: Ref<LogViewHandle> | undefined
+  /** A run doesn't open it: the block's own view shows what the run found (`TaskFold` "log"). */
+  readonly stayClosed?: boolean
   readonly block: BlockView["block"]
   /** The block's id as the author wrote it, which the maximized log's title names: absent, `block`. */
   readonly idAsWritten?: string | undefined
@@ -187,13 +190,17 @@ export function LogView({
   readonly runbook: string
 }) {
   const running = status?._tag === "Running"
-  const [open, setOpen] = useState(running)
+  const [open, setOpen] = useState(running && !stayClosed)
   // A run that starts while the window shows the block opens its log: a
   // new run's page, or the block going Running, whichever comes first.
   const [seen, setSeen] = useState({ run: page?.run, running })
   if (seen.run !== page?.run || seen.running !== running) {
     setSeen({ run: page?.run, running })
-    if ((page !== undefined && page.run !== seen.run) || (running && !seen.running)) setOpen(true)
+    if (
+      !stayClosed &&
+      ((page !== undefined && page.run !== seen.run) || (running && !seen.running))
+    )
+      setOpen(true)
   }
   return page === undefined ? (
     <NoRunLog open={open} onOpen={setOpen} />

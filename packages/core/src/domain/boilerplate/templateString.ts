@@ -8,9 +8,17 @@
  * renderer bundles this module directly, so it must stay free of imports.
  */
 
-/** Matches any Go-template expression. `s` flag so `.` spans multi-line defaults. */
-export const TEMPLATE_EXPR_RE = /\{\{.*?\}\}/s
+/**
+ * Where the first Go-template expression in `text` starts, or -1: the first
+ * `{{` with a `}}` after it, which may be on a later line. A `}}` after a
+ * later `{{` is after the first one too, so the text's last `}}` decides,
+ * and no `{{` is matched to a `}}` by a scan of its own.
+ */
+export function templateExpressionAt(text: string): number {
+  const open = text.indexOf("{{")
+  return open >= 0 && text.lastIndexOf("}}") >= open + 2 ? open : -1
+}
 
 export function isTemplateString(v: unknown): boolean {
-  return typeof v === "string" && TEMPLATE_EXPR_RE.test(v)
+  return typeof v === "string" && templateExpressionAt(v) >= 0
 }
