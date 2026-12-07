@@ -254,7 +254,11 @@ A guest is a user signed in to a tenant that isn't their home tenant (Microsoft 
 
 A guest tenant often requires its own multi-factor authentication, so `az login` can't always get a token for it without asking. If a tenant is missing from the list, or choosing it fails, sign in to it directly: set `tenantId`, or enter it in the **Tenant ID** field.
 
-If the login Runbooks finds, such as your own `az` login, is in a tenant that wants multi-factor authentication, the block doesn't use it. It says the tenant needs you to sign in, names it, and fills in its ID as the **Tenant ID** of each tab, so you sign in there, multi-factor authentication included. When `tenantId` names the tenant by domain, the block fills in that domain and names no tenant.
+If the login Runbooks finds, such as your own `az` login, is in a tenant that wants multi-factor authentication, the block doesn't use it. It says the tenant needs you to sign in, in the words the Azure CLI gave, and names it, so you sign in there, multi-factor authentication included. What each tab's **Tenant ID** holds then depends on `tenantId`:
+
+- With no `tenantId`, the block fills in the tenant's ID.
+- With `tenantId`, the field keeps it as you wrote it, by ID or by domain, and you sign in to the tenant it pins. The block still names the tenant the login is in, which may be another. A Tenant ID that names the pinned tenant the other way, such as its ID where `tenantId` is its domain, is refused: the plugin takes the two as different pins.
+- When the login is in a tenant that doesn't want it, and `tenantId` names by domain another tenant that does, the block says that domain needs you to sign in, and names no tenant.
 
 ## Tenants the runbook uses
 

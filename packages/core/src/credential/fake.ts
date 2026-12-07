@@ -614,6 +614,15 @@ export interface FakeScript {
     readonly idPattern?: string
     /** What a `signInTo` says of an id that doesn't match `idPattern`, after "id is <the id>, ": the plugin's words. */
     readonly badId?: string
+    /**
+     * The sign-in field that names a target at the level, as the plugin's
+     * Tenant ID names a tenant. A sign-in whose field names another target
+     * than the level's pin answers `pinMismatch`, "The block pins tenant
+     * <pin>, but the Tenant ID field says <field>.": the two are compared as
+     * written, without regard to case, so a domain is not its tenant's id.
+     * A blank field names none. Absent: no field is compared with the pin.
+     */
+    readonly field?: string
   }
   /** Errors to answer instead of a result, by method name: any kind, one the app does not know included. */
   readonly refuse?: { readonly [method: string]: PluginRefusal }
@@ -925,7 +934,10 @@ export const fakeCredentialPlugin =
        * `interactionRequired` for a target the person has to sign in to first,
        * naming it by its display name in the plugin's words. A pin that named
        * the target by its domain, `written`, is answered by that domain as
-       * written, with no name, as the plugin does.
+       * written, with no name, as the plugin does; one that named it by its id
+       * in either case is answered by the id, as the plugin parses it, and the name.
+       * `mfaWords`, when given, are said in place of that sentence for a target
+       * that wants multi-factor authentication.
        */
       const needsInteraction = (
         script: FakeScript,
@@ -933,24 +945,24 @@ export const fakeCredentialPlugin =
         level: string,
         target: Wire.Target,
         written?: string,
+        mfaWords?: string,
       ) => {
         const status = refusalOf(script, login, level, target.id)
         if (status !== "needsMfa" && status !== "needsSignIn") return Effect.void
         const asked = (shown: string) =>
           `Sign in to ${shown} to use it: this sign-in holds no account there.`
-        if (written !== undefined && written !== target.id)
+        if (written !== undefined && lowerCase(written) !== lowerCase(target.id))
           return refusal("interactionRequired", asked(`${level} ${written}`), {
             kind: "interactionRequired",
             level,
             id: written,
           })
         const name = namedTarget(script, level, target.id)?.name ?? target.name
-        return refusal("interactionRequired", asked(name), {
-          kind: "interactionRequired",
-          level,
-          id: target.id,
-          name,
-        })
+        return refusal(
+          "interactionRequired",
+          status === "needsMfa" && mfaWords !== undefined ? mfaWords : asked(name),
+          { kind: "interactionRequired", level, id: target.id, name },
+        )
       }
 
       /** Shows the person a prompt, as a sign-in does. */
@@ -979,6 +991,14 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           if (login.expired === true)
             return yield* refusal("expired", "The login has expired: sign in again.")
+          // The plugin takes the sign-in's token in its own tenant before it reads a pin, so a login
+          // whose own tenant wants the person is answered for that tenant, whatever the pin names.
+          for (const [level, id] of Object.entries(login.targets ?? {})) {
+            // A login with no target at a level has no own target there to answer for.
+            const own = id === null ? undefined : targetOf(script, level, id)
+            if (own !== undefined)
+              yield* needsInteraction(script, login, level, own, undefined, OWN_TENANT_WANTS_MFA)
+          }
           // A pin may name a target by its domain, as written: the checks take its id.
           const ids = Object.fromEntries(
             Object.entries(pins).map(([level, id]) => [
@@ -1372,6 +1392,8 @@ export const fakeCredentialPlugin =
             environment,
           )
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
+          const unlike = fieldUnlikePin(script, method, wire)
+          if (unlike !== undefined) return yield* Effect.fail(unlike)
 
           const chosen = method.chooses?.(fields, environment)
           const unusable = script.choiceRefusal?.(chosen ?? {}, environment)
@@ -1395,10 +1417,11 @@ export const fakeCredentialPlugin =
                 ? `The token ${token} is not one the fake knows.`
                 : "The token is not one the fake knows.",
             )
-          // A browser sign-in pinned to a target signs in to it, as `az login --tenant` does.
+          // A browser sign-in pinned to a target signs in to it, as `az login --tenant` does,
+          // and the target is then signed in to by its id, whether the pin names it by that or by its domain.
           const pinned = script.reach === undefined ? undefined : wire.pins[script.reach.level]
-          if (method.prompts !== undefined && pinned !== undefined)
-            signedInTo.add(lowerCase(pinned))
+          if (script.reach !== undefined && method.prompts !== undefined && pinned !== undefined)
+            signedInTo.add(lowerCase(namedTarget(script, script.reach.level, pinned)?.id ?? pinned))
           const selected = yield* accept(
             script,
             login,
@@ -2043,6 +2066,30 @@ const tokenOf = (method: FakeMethod, fields: { readonly [name: string]: string }
 }
 
 /**
+ * `pinMismatch` for a sign-in whose `reach.field` names another target than
+ * the pin of the level, as the plugin refuses a Tenant ID that is not the
+ * pinned tenant; none for a field left blank.
+ */
+const fieldUnlikePin = (
+  script: FakeScript,
+  method: FakeMethod,
+  wire: Pick<Wire.SignInParams, "fields" | "pins">,
+): PluginRefusal | undefined => {
+  const { field, level } = script.reach ?? {}
+  const pin = level === undefined ? undefined : wire.pins[level]
+  const typed = field === undefined ? undefined : wire.fields[field]?.trim()
+  return pin === undefined ||
+    typed === undefined ||
+    typed === "" ||
+    lowerCase(typed) === lowerCase(pin)
+    ? undefined
+    : {
+        kind: "pinMismatch",
+        message: `The block pins ${level} ${lowerCase(pin)}, but the ${method.fields.find((each) => each.name === field)?.label ?? field} field says ${lowerCase(typed)}.`,
+      }
+}
+
+/**
  * When the credential expires, in epoch milliseconds: when its source says it
  * does, else by its login's lifetime, never without one.
  */
@@ -2096,6 +2143,14 @@ const namedTarget = (script: FakeScript, level: string, text: string): FakeTarge
  */
 const holdsOnly = (login: FakeLogin, level: string): boolean =>
   (login.access?.[level]?.length ?? Number.POSITIVE_INFINITY) <= 1
+
+/**
+ * What the plugin says when the token of the sign-in's own tenant is refused
+ * for multi-factor authentication: what `az account get-access-token` said, as
+ * it passes it on.
+ */
+const OWN_TENANT_WANTS_MFA =
+  "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication."
 
 /** What a check says of a target that is not reachable, by status, in the words a provider gives. */
 const REFUSED_WORDS: { readonly [status in Exclude<ReachStatus, "reachable">]: string } = {

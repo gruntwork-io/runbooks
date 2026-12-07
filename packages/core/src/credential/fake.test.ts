@@ -1265,6 +1265,115 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(result.chosen).toBe(BILLING)
   })
 
+  it("answers a pin of a tenant by its id in capitals as it does the id in lower case: the id and the name, not a domain as written", async () => {
+    const [capitals, lower] = await withFake(
+      (provider) =>
+        Effect.all(
+          [BILLING.toUpperCase(), BILLING].map((pin) =>
+            Effect.flip(
+              signIn(
+                provider,
+                "token",
+                { token: TOKEN },
+                { pins: { tenant: pin }, requirements: [] },
+              ),
+            ),
+          ),
+        ),
+      { script: TENANTS },
+    )
+    expect(lower).toMatchObject({
+      kind: "interactionRequired",
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
+    })
+    expect(capitals).toMatchObject({
+      kind: "interactionRequired",
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
+    })
+  })
+
+  it("answers a pin of a tenant by its domain, which wants the person and the login is not in, by the domain and no name, as the plugin does", async () => {
+    const error = await withFake(
+      (provider) =>
+        Effect.flip(
+          signIn(
+            provider,
+            "token",
+            { token: TOKEN },
+            { pins: { tenant: "billing.example" }, requirements: [] },
+          ),
+        ),
+      { script: TENANTS },
+    )
+    expect(error).toMatchObject({
+      kind: "interactionRequired",
+      interaction: { level: "tenant", id: "billing.example" },
+    })
+    expect(error.interaction).not.toHaveProperty("name")
+  })
+
+  describe("for a login whose own tenant wants the person", () => {
+    const OWN = "fake-billing-token"
+    /** A login that comes with billing, which wants the person. */
+    const OWNED: FakeScript = {
+      ...TENANTS,
+      logins: [
+        ...TENANTS.logins,
+        { token: OWN, principal: "billing-user", kind: "user", targets: { tenant: BILLING } },
+      ],
+    }
+    const asks = {
+      kind: "interactionRequired",
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
+    }
+
+    it("answers for that tenant, whatever the pin, as the plugin takes the sign-in's own token before it reads a pin", async () => {
+      const [unpinned, pinnedElsewhere, pinnedByDomain] = await withFake(
+        (provider) =>
+          Effect.all(
+            [{}, { tenant: HOME }, { tenant: "home.example" }].map((pins) =>
+              Effect.flip(signIn(provider, "token", { token: OWN }, { pins, requirements: [] })),
+            ),
+          ),
+        { script: OWNED },
+      )
+      expect(unpinned).toMatchObject(asks)
+      expect(pinnedElsewhere).toMatchObject(asks)
+      expect(pinnedByDomain).toMatchObject(asks)
+    })
+
+    it("says it in az's own words, as the plugin passes on the refusal of the token of the sign-in's tenant", async () => {
+      const error = await withFake(
+        (provider) =>
+          Effect.flip(signIn(provider, "token", { token: OWN }, { pins: {}, requirements: [] })),
+        { script: OWNED },
+      )
+      expect(error.message).toBe(
+        "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication.",
+      )
+    })
+
+    it("answers pinMismatch for a pin of another tenant once the person has signed in to the one it comes with", async () => {
+      const kind = await withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(provider, "token", { token: TOKEN })
+            yield* Stream.runCollect(signInTo(provider, BILLING))
+            return yield* kindOf(
+              signIn(
+                provider,
+                "token",
+                { token: OWN },
+                { pins: { tenant: HOME }, requirements: [] },
+              ),
+            )
+          }),
+        { script: OWNED },
+      )
+      expect(kind).toBe("pinMismatch")
+    })
+  })
+
   it("answers interactionRequired to a sign-in without the browser that pins a tenant that wants the person", async () => {
     const kind = await withFake(
       (provider) =>
@@ -1291,6 +1400,72 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       { script: TENANTS },
     )
     expect(result[0]?.status).toBe("reachable")
+  })
+
+  it("signs a browser sign-in in to a tenant it pins by its domain, which then wants no more", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(
+            provider,
+            "browser",
+            {},
+            { pins: { tenant: "billing.example" }, requirements: [] },
+          )
+          return yield* reach(provider, [BILLING])
+        }),
+      { script: TENANTS },
+    )
+    expect(result[0]?.status).toBe("reachable")
+  })
+
+  describe("with a sign-in field that names the tenant, as the plugin's Tenant ID does", () => {
+    /** A script whose browser tab has the field. */
+    const FIELDED: FakeScript = {
+      ...tenantsScript({ field: "tenantId" }),
+      methods: [
+        ...FAKE_SCRIPT.methods,
+        {
+          name: "named",
+          label: "Named",
+          fields: [{ name: "tenantId", label: "Tenant ID", required: false, secret: false }],
+          prompts: ["waiting"],
+          signsInAs: "fake-browser-token-0001",
+        },
+      ],
+    }
+    /** What a sign-in answers to the field `typed`, with the block pinning `pin`. */
+    const answer = (pin: string, typed: string) =>
+      withFake(
+        (provider) =>
+          Effect.map(
+            Effect.result(
+              signIn(
+                provider,
+                "named",
+                { tenantId: typed },
+                { pins: { tenant: pin }, requirements: [] },
+              ),
+            ),
+            (result) => (Result.isFailure(result) ? result.failure : "signed in"),
+          ),
+        { script: FIELDED },
+      )
+
+    it("refuses a field that names another tenant than the pin, naming both, and a domain for the tenant the pin names by its id", async () => {
+      expect(await answer("billing.example", BILLING)).toMatchObject({
+        kind: "pinMismatch",
+        message: `The block pins tenant billing.example, but the Tenant ID field says ${BILLING}.`,
+      })
+      expect(await answer(BILLING, "billing.example")).toMatchObject({ kind: "pinMismatch" })
+      expect(await answer(BILLING, HOME)).toMatchObject({ kind: "pinMismatch" })
+    })
+
+    it("takes a field that names the tenant the pin does, in either case, and one left blank", async () => {
+      expect(await answer("billing.example", "Billing.Example")).toBe("signed in")
+      expect(await answer(BILLING, BILLING.toUpperCase())).toBe("signed in")
+      expect(await answer("billing.example", " ")).toBe("signed in")
+    })
   })
 
   it("loses its sign-in with a signInTo given up, as the plugin's process ends with it", async () => {
