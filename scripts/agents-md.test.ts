@@ -24,15 +24,25 @@
  * `}`, such as a URL, `node:path`, an assignment or a template.
  *
  * README.md, the docs pages (the site's and each block's `docs.mdx`) and
- * the skills (`.claude/skills/<name>/SKILL.md`) name only recipes the
- * justfile has, by the same rule. Their paths are not checked: a page's are
- * often a runbook's or a reader's, and a skill's code holds git refs and
- * branch names (`origin/main...HEAD`) a path check would take for paths.
+ * the skills (each .md file under `.claude/skills/`, a skill's supporting
+ * files as well as its SKILL.md) name only recipes the justfile has, by the
+ * same rule. Their paths are not checked: a page's are often a runbook's or
+ * a reader's, and a skill's code holds git refs and branch names
+ * (`origin/main...HEAD`) a path check would take for paths.
  * The rule reads all code, so English in code that reads as `just <word>`
  * (`just in time`, `echo just kidding`) fails it: rephrase it.
  */
 import { describe, expect, it } from "bun:test"
-import { existsSync, readFileSync, statSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -127,14 +137,14 @@ function recipesOf(root: string): ReadonlySet<string> {
   return new Set(Object.keys(recipes))
 }
 
-/** README.md, every docs page (the site's, and each block's `docs.mdx`), and each skill's SKILL.md. */
+/** README.md, every docs page (the site's, and each block's `docs.mdx`), and each .md file under `.claude/skills/`. */
 function docsOf(root: string): ReadonlyArray<string> {
   const pages = (pattern: string) => [...new Bun.Glob(pattern).scanSync({ cwd: root })]
   return [
     "README.md",
     ...pages("docs/src/content/docs/**/*.{md,mdx}"),
     ...pages("blocks/*/docs.mdx"),
-    ...pages(".claude/skills/*/SKILL.md"),
+    ...pages(".claude/skills/**/*.md"),
   ].sort()
 }
 
@@ -186,6 +196,30 @@ describe("README.md, the docs pages and the skills", () => {
       ),
     )
     expect(problems).toEqual([])
+  })
+})
+
+describe("docsOf", () => {
+  it("reads each .md file under .claude/skills, whatever its name or folder, and no other file there", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "agents-md-"))
+    try {
+      for (const file of [
+        ".claude/skills/one/SKILL.md",
+        ".claude/skills/one/notes.md",
+        ".claude/skills/one/more/deep.md",
+        ".claude/skills/one/script.ts",
+      ]) {
+        mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+        writeFileSync(path.join(root, file), "")
+      }
+      expect(docsOf(root).filter((page) => page.startsWith(".claude/"))).toEqual([
+        ".claude/skills/one/SKILL.md",
+        ".claude/skills/one/more/deep.md",
+        ".claude/skills/one/notes.md",
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

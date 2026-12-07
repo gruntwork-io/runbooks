@@ -5,7 +5,7 @@ description: Add a block (a new MDX tag) to Runbooks - settle its contract and c
 
 # Adding a block
 
-A block is its folder, `blocks/<name>/`, plus one or two registry lines and the few files step 4 and step 10 name. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks section, "Adding a block" with it, holds the rules. This skill orders them into steps, each ending in a check. Read that section before step 1.
+A block is its folder, `blocks/<name>/`, plus one or two registry lines, its window spec `e2e/<name>.spec.ts`, and the few files steps 4, 7, 9 and 10 name. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks section, "Adding a block" with it, holds the rules. This skill orders them into steps, each ending in a check. Read that section before step 1.
 
 Throughout, `<Tag>` is the MDX tag (PascalCase), `<name>` its folder in kebab case (`AwsAuth` is `aws-auth`), `<camelName>` its export in camel case (`awsAuth`), and `<case>` a fixture's folder. Work the steps in order: each check must pass before the next step.
 
@@ -13,7 +13,7 @@ Throughout, `<Tag>` is the MDX tag (PascalCase), `<name>` its folder in kebab ca
 
 Write these down before any code. They go in the PR description.
 
-- **Its tag**, in PascalCase, a word no code in `packages/` or `blocks/` already uses as a string, a key or a name: once the tag is registered, the lint rule `block-name-outside-its-folder` fails at every such use (registering `Note` fails it at Admonition's "Note", among others). Before the folder exists, `grep -rlE '"<Tag>"|<<Tag>' packages blocks` must print nothing.
+- **Its tag**, in PascalCase, a word no code in `packages/` or `blocks/` already uses as a string, a key or a name. Once the tag is registered, the lint rule `block-name-outside-its-folder` fails at each use outside the block's folder and its registry lines: a string that is the tag or holds `<Tag`, and an object or interface key, a JSX element or an export named it. Comments don't count. Registering `Note` fails it at Admonition's "Note", among others, and `Reason` at the `Reason` field of `packages/core/src/domain/plan/summary.ts`. A grep for the string misses a key such as that one, so ask the rule itself, in the check below.
 - **What it does**, in one sentence an author would read in the docs.
 - **Its props**: each name, type, whether it is required, its default, and a one-sentence description. The descriptions become the docs' props table.
 - **What it gives the runbook**: nothing; values a person submits; outputs, files and a pass or fail; or environment under a named scope. That picks the class (below).
@@ -36,7 +36,14 @@ Pick the class from what it gives the runbook (`BlockClass` and the four block t
 - If it is an existing block with some props locked, it is an alias: one registry line and no folder (`gitHubAuth` in `blocks/git-auth/block.ts`).
 - `baseline/gate/toys/` holds the smallest block of each class as a patch (`toy.patch` a task, `toy-form.patch`, `toy-display.patch`, `toy-auth.patch` an in-process credential block). Read the one of your class for the least a block must declare.
 
-Check: the class is one row of the table, and every prop, output, reference and failure has a line in your notes.
+Check: the class is one row of the table, and every prop, output, reference and failure has a line in your notes. The tag collides with nothing: the rule reads the tags from `blocks/index.ts`, so append step 4's first line there now, though the folder isn't there yet, and lint:
+
+```bash
+echo 'export { <camelName> as <Tag> } from "./<name>/block.ts"' >> blocks/index.ts
+bun run lint 2>&1 | grep block-name-outside-its-folder   # prints nothing
+```
+
+A line it prints names the file, the line and the use that collides: pick another tag, and edit the line in `blocks/index.ts`. Lint itself exits 1 until step 2's `block.ts` is there, on one warning, at `blocks/index.test.ts`.
 
 ## 2. Write `blocks/<name>/block.ts`
 
@@ -74,12 +81,13 @@ Check: `bun check` passes.
 
 The toy-block gate (`baseline/gate/toyBlock.ts`, `just gate-toy-block-count`) proves a block needs only its folder and at most two lines outside it:
 
-1. `blocks/index.ts`: `export { <camelName> as <Tag> } from "./<name>/block.ts"`, anywhere in the file.
+1. `blocks/index.ts`: `export { <camelName> as <Tag> } from "./<name>/block.ts"`, anywhere in the file. Step 1 added it.
 2. With a view, `blocks/views.ts`: `export { <Tag>View as <Tag> } from "./<name>/View.tsx"`. With an in-process provider instead, `blocks/inProcess.ts`.
 
 Outside code, a block also changes:
 
-- `docs/src/content/docs/authoring/blocks.md`: its line in the hand-kept list of blocks, in its group. No check covers it.
+- `docs/src/content/docs/authoring/blocks.md`: its line in the hand-kept list of blocks, in its group, and in the Progress section. A block the user acts on is a step, and gets a row in the "Done when" table. A block with nothing in it for the user to do, such as a display block, isn't: it goes in the sentence under the table that lists the blocks that aren't steps. No check covers either.
+- `.github/release-notes/unreleased.md`: an entry under `## ✨ New Features`, written with the block, as the file's comment says: a line under `### Also new`, or a `### ` section of its own with the smallest snippet that shows it, for a block an author will want shown. The release skill's Format section (`.claude/skills/release/SKILL.md`) gives the shape, and the entry links the docs page, `https://runbooks.gruntwork.io/authoring/blocks/<tag in lower case>/`.
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `cosmetic` props other than `title` and `description`.
 - `docs/cspell.json`: new words its docs page uses.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
@@ -91,8 +99,12 @@ Check:
 bun check                               # with the view registered, blocks/viewMap.ts checks its props
 bun run lint                            # exit 0: no block-name-outside-its-folder, so the tag collides with nothing
 bun test --isolate blocks/index.test.ts blocks/views.test.ts
-                                        # only "ships docs.mdx, and testdata ..." fails, until steps 5 and 6
+                                        # fails only the tests below, each until its step
 ```
+
+- "every block in the registry > ships docs.mdx, and testdata ...": until steps 5 and 6.
+- A task or credential block: "every block's instruction > shows no value it reads, for each task and credential block in each block's testdata": until step 6 gives it a fixture with the block written well-formed.
+- A block with `cosmetic` props: "every block's cosmetic props > change nothing its functions give, for each block in each block's testdata": until step 6 too. If they go beyond `title` and `description`, "every block's cosmetic props > are the watch mode page's table, but title and description ...": until the row in `watch.mdx` above is there.
 
 ## 5. Write the docs page
 
@@ -110,14 +122,22 @@ Each fixture is `blocks/<name>/testdata/<case>/runbook.mdx` with its `runbook_te
 
 - One fixture per behaviour an author relies on, each step naming a block by its id and its expected result.
 - `testdata/misconfigured/`: one block per configuration error the block gives, each with a step `expect: config_error` and `error_contains` holding the error's words, and one well-formed block that still works (`blocks/admonition/testdata/misconfigured/`).
-- A fixture for each cell of the coverage matrix a fixture can cover, as its class takes part (`just gate-coverage` prints what each cell means): Reads (another block reads it, or it reads another's: `inputsId`, `{{ .outputs.<id>.<output> }}`, a reference), Chapters (it inside a `<Chapter>`; no toy covers this one for a display block), Waits (a task or credential block waiting for one it names), Form → task and Sign-in → task. Every fixture covers CLI, MCP and Window, unless `baseline/step3.ts` leaves it out (step 9).
+- A fixture for each cell of the coverage matrix that your class leaves to fixtures. `just gate-coverage` prints what each cell means and, for each cell, the test case that covers it. A toy of the class covers the cells marked `class` there: its Reset, Reload and Trust (a test in step 7 covers them for a block of its own), a task's and a form's Chapters, and a credential block's Waits. Each fixture below is one the repo credits with the cell, so it is the shape to follow, with your block in the place of the block it is about:
+  - **display**: Reads, as `blocks/admonition/testdata/values` ("values"): another block's values fill its props, through `inputsId`. Chapters, as `blocks/chapter/testdata/sign-in` ("signed in"): it inside a `<Chapter>`, in a test case where it runs.
+  - **form**: Reads and Form → task, as `blocks/dir-picker/testdata/root-dir` ("root-dir"): a task reads its values through `inputsId`.
+  - **task**: Reads and Form → task, as `blocks/command/testdata/messages` ("a filled form"): it reads a form's values through `inputsId`. Reads also covers another task's outputs, as `blocks/check/testdata/end-to-end` ("end-to-end"): `{{ .outputs.<id>.<output> }}`. Waits, and Sign-in → task if it has the `process` effect (which gives it `envFrom` and `env`) or a reference that asks for the `env` or `git-credential` capability, as `blocks/aws-auth/testdata/detect` ("found" and "nothing to find"): it takes a credential block's login through `envFrom`, and a test case expects its step `blocked`, as the credential block found no login. A task without the `process` effect gets its Waits from a reference of its own, as ToyFollow does: its fixture is in `baseline/gate/toys/toy-follow.patch`.
+  - **credential**: Reads, as `blocks/aws-auth/testdata/values` ("the form's account"): a form's values fill its props. Chapters, as `blocks/chapter/testdata/sign-in` ("signed in"). Sign-in → task, as `blocks/aws-auth/testdata/detect` ("found"): a task takes its login through `envFrom`.
+
+  Every fixture covers CLI, MCP and Window, unless `baseline/step3.ts` leaves it out (step 9).
+
+A fixture with a credential block in it signs in against the block's fake, which a run from source does only with `RUNBOOKS_FAKE_CREDENTIALS=1` in the environment (`blocks/fakes.ts`). Without it, `runbooks test` fails a Sign-in → task fixture with "aws: Expected success, got skip ... AWS STS refused the credentials".
 
 Check:
 
 ```bash
 bun packages/cli/src/main.ts validate blocks/<name>/testdata/<case>       # "1 valid, 0 invalid. 0 errors" for a well-formed fixture
 bun packages/cli/src/main.ts validate blocks/<name>/testdata/misconfigured # each error, at its line; exit 1
-bun packages/cli/src/main.ts test blocks/<name>/testdata/...              # "0 failed"
+RUNBOOKS_FAKE_CREDENTIALS=1 bun packages/cli/src/main.ts test blocks/<name>/testdata/...   # "0 failed"
 bun test --isolate blocks/index.test.ts blocks/views.test.ts              # "0 fail": docs page and fixtures there
 just gate-coverage                                                        # the block's row may still show **no** only where step 7's tests go
 ```
@@ -160,11 +180,12 @@ just check-plugin-pins                          # a plugin-served block: the pin
 
 ```bash
 bun test baseline/step3Fixtures.test.ts -t "blocks/<name>/"   # "0 fail": each fixture driven by an agent through runbooks mcp
-just dev blocks/<name>/testdata/<case>                        # look at it: opens the app's window in front
 just build
 bunx playwright test --config e2e/playwright.config.ts e2e/step-3-fixtures.spec.ts --grep "blocks/<name>/"
                                                               # one passed test per test case of its fixtures
 ```
+
+To look at the block, a person runs `just dev blocks/<name>/testdata/<case>`. It runs `electron-vite dev`, which never returns, and opens the app's window in front, so an agent never runs it. An agent checks the window through the e2e specs: `e2e/fixtures.ts` launches the app on a user data folder of its own, with `--use-mock-keychain`, and holds its start with `e2e/start-gate.mjs`, which keeps a window from taking focus.
 
 `e2e/step-3-fixtures.spec.ts` drives every block's fixtures in the window by class. If a fixture needs what it can't drive, name it in `NOT_DRIVEN` (`baseline/step3.ts`) with the spec that opens it. A test case an agent is refused by design goes in `AGENT_REFUSED` there.
 
@@ -174,9 +195,9 @@ Then write `e2e/<name>.spec.ts` for what a person does in the window beyond the 
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts   # every test passed
 ```
 
-## 10. Commit, then update the two files every block changes
+## 10. Commit, then update the six files every block changes
 
-Two places outside the folder change with any new block, though AGENTS.md's list doesn't name them. Commit the block first: `just gate-toy-block-patch` refuses registry lines that aren't committed.
+Six files outside the folder change with any new block, whatever its class: the totals and the five toy patches below. Commit the block first: `just gate-toy-block-patch` refuses registry lines that aren't committed.
 
 - `baseline/gate/coverage.test.ts` holds the coverage matrix's totals, in a test's title and its `expect`. Set both to the counts `just gate-coverage` prints on its line "N covered, ... not applicable".
 - `baseline/gate/toys/*.patch` hold the registry files' blob hashes and line numbers, so each goes stale and `baseline/gate/entryPoints.test.ts` fails ("writes back a toy put in and not changed byte for byte"). Write each again:
@@ -184,6 +205,11 @@ Two places outside the folder change with any new block, though AGENTS.md's list
   ```bash
   for p in baseline/gate/toys/*.patch; do t=$(basename "$p" .patch); just gate-toy-block-put "$t" && just gate-toy-block-patch "$t"; done
   ```
+
+Before you update them, two tests in these three files fail:
+
+- `baseline/gate/coverage.test.ts`: "the block coverage matrix's cells > counts N cells covered, ...", for the old totals.
+- `baseline/gate/entryPoints.test.ts`: "bun baseline/gate/toyBlock.ts put and patch > writes back a toy put in and not changed byte for byte, so a second patch changes nothing", for a stale patch.
 
 Check:
 
@@ -196,7 +222,7 @@ Commit them.
 
 ## 11. The checks before the PR
 
-Run each from the repository's root, on the committed tree. Each must show what its comment says.
+Run each from the repository's root, on the committed tree. Each must show what its comment says. First `just fmt`, and commit what it changes: `fmt-check`, in `just check`, flags a hand-written `block.ts`, `View.tsx`, test or `runbook_test.yml` that it would rewrite. It leaves the docs pages (`.md` and `.mdx`) as they are.
 
 ```bash
 just check                        # exit 0: lint, fmt-check, knip and typecheck
@@ -207,7 +233,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/(coverage\.test\.ts|coverageLedger\.ts|toys/)|baseline/step3\.ts$|docs/|resources/plugins\.lock$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/(coverage\.test\.ts|coverageLedger\.ts|toys/)|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 
