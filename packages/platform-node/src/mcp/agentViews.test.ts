@@ -241,6 +241,36 @@ describe("a sign-in block's state, as an agent's tools give it", () => {
     }
   })
 
+  it("gives a sign-in's page cut to a page and its code as a name, each one line, and a usual pair as it is", () => {
+    const url = `https://login.example/device?x=\u202E\n${"u".repeat(1_000_000)}`
+    for (const state of [
+      { _tag: "SigningIn", method: "browser", url, code: HOSTILE_NAME, waiting: true },
+      {
+        _tag: "SigningInTo",
+        identity,
+        source: "env",
+        purpose: { _tag: "Role", role: "r" },
+        url,
+        code: HOSTILE_NAME,
+        waiting: true,
+      },
+    ])
+      for (const got of credentialGiven(state)) {
+        expect(got.url.startsWith("https://login.example/device?x=[U+202E][U+000A]u")).toBe(true)
+        expect(got.url.endsWith("characters long.")).toBe(true)
+        expect(got.url.length).toBeLessThan(2_100)
+        expect(isGivenAsName(got.code)).toBe(true)
+      }
+    const usual = {
+      _tag: "SigningIn",
+      method: "device",
+      url: "https://microsoft.com/devicelogin",
+      code: "ABCD-EFGH",
+      waiting: false,
+    }
+    expect(credentialGiven(usual)).toEqual([usual, usual])
+  })
+
   it("gives the same state in read_events' CredentialChanged, and leaves any other event as it is", () => {
     const state = { _tag: "Ready", identity, source: "env" }
     const other = { sequence: 1, event: { _tag: "BlockStatusChanged", block: "a", status: {} } }
