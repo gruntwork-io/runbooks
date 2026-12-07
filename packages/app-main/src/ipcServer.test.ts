@@ -1158,6 +1158,12 @@ describe("a runbook a later launch names", () => {
     ["list items", `# T\n\n${"- a\n".repeat(5_001)}`, "Split the runbook"],
     ["link, emphasis and table characters", `# T\n\n${"*a ".repeat(3_001)}`, "Split the runbook"],
     ["expressions", `<Run id="a" args={[\n${"1,\n".repeat(16_000)}1]} />\n`, "Move the values"],
+    ["levels of quotes", `# T\n\n${"> ".repeat(101)}x\n`, "Flatten the runbook"],
+    [
+      "levels of brackets in an expression",
+      `<Run id="a" args={${"[".repeat(101)}${"]".repeat(101)}} />\n`,
+      "Flatten the runbook",
+    ],
   ])(
     "tells the window, of a runbook of too many %s, what to do, uncut below a path of 200",
     async (_what, source, remedy) => {

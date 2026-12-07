@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { place } from "./place.ts"
+import { blockErrorLine, place } from "./place.ts"
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const at = (file: string, line = 2) => ({
@@ -26,5 +26,17 @@ describe("where a problem is, as the window says it", () => {
     expect(place(at("/other/a\u200Bb\tc.yml"), RUNBOOK)).toBe(
       "/other/a[U+200B]b[U+0009]c.yml, line 2",
     )
+  })
+})
+
+describe("a misconfigured block's error, as the window lists it", () => {
+  it("is the block's tag, the error's place, then its message", () => {
+    const error = { location: at(RUNBOOK, 4), message: 'Two blocks have the id "twice".' }
+    expect(blockErrorLine("Widget", error, RUNBOOK)).toBe(
+      '[Widget] Line 4: Two blocks have the id "twice".',
+    )
+    expect(
+      blockErrorLine("Widget", { ...error, location: at("/work/demo/vars.yml") }, RUNBOOK),
+    ).toBe('[Widget] vars.yml, line 2: Two blocks have the id "twice".')
   })
 })

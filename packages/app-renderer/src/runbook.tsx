@@ -30,7 +30,7 @@
  * A runbook with two or more pages shows one at a time (`pages.tsx`), and
  * a link anywhere on the page, its notes' too, shows the page it goes to.
  */
-import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
+import { type DocumentView, place, type SessionSummary } from "@runbooks/core/protocol"
 import { PagesContext } from "./blockLink.tsx"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
 import { IssuesBar, WARNINGS_CLASS } from "./issues.tsx"
@@ -39,7 +39,6 @@ import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
 import { sectionsOf } from "./palette/sections.ts"
 import { usePublished } from "./palette/windowCommands.ts"
-import { place } from "./place.ts"
 import { TrustPrompt } from "./trustPrompt.tsx"
 import { WatchNotes } from "./watchNotes.tsx"
 

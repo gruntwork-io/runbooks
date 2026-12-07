@@ -90,11 +90,14 @@ const RUNS: ToolHints = {
 
 /** What an agent chooses at a level the person may type a target at (`Level.typed`). */
 const TYPED_TARGET =
-  "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, in the window, and an agent's SignIn `typed` is NotOffered."
+  "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, and an agent's SignIn `typed` is NotOffered."
 
-/** What ChangeTarget does to a Ready block, and when it is refused. */
-const CHANGE_TARGET =
-  "ChangeTarget at a `level` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as `current`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with `InUse` while a run that uses the block's login is running, as is a ChooseTarget on a Ready block."
+/**
+ * What ChangeTarget does to a Ready block, and when it is refused, and what
+ * an agent reads of a call that waited for approval (`words.listingAfterApproval`).
+ */
+const changeTarget = (words: { readonly listingAfterApproval: string }) =>
+  `ChangeTarget at a \`level\` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as \`current\`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with \`InUse\` while a run that uses the block's login is running, as is a ChooseTarget on a Ready block, and with \`NotOffered\` at a level the block fixes for this login, such as an Azure service principal's tenant. Either answers \`ListingFailed\`, with the provider's words, when the call is answered at once and the level's targets can't be listed: the block stays as it was.${words.listingAfterApproval}`
 
 /** What a signed-in block's rows are, and the action that fixes one. */
 const TENANT_ROWS =
@@ -135,6 +138,8 @@ const WORDS: {
     readonly credentialWaits: string
     /** What AwaitingApproval means, or that none is asked. */
     readonly awaitingApproval: string
+    /** Where an agent reads what came of a ChangeTarget the person approved, after "the block stays as it was"; empty where none is asked. */
+    readonly listingAfterApproval: string
     /** Who answers a block's question, and how. */
     readonly question: string
     /** What wait_for_block waits for of that question, after its own words: nothing more, or that no one answers. */
@@ -149,6 +154,8 @@ const WORDS: {
     credentialWaits: ", so an agent's may await the person's approval.",
     awaitingApproval:
       "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved.",
+    listingAfterApproval:
+      " A call that waits for approval is answered `AwaitingApproval`, never `ListingFailed`: once the person approves it, read_events gives `ApprovalResolved` with `approved: true`, then a `CredentialChanged` when the block moves to `ChoosingTarget`. When the targets can't be listed, no `CredentialChanged` follows and get_block's `credential` stays `Ready`: nothing shows the provider's words.",
     question:
       "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     heldQuestion: "",
@@ -161,6 +168,7 @@ const WORDS: {
     credentialWaits: ".",
     awaitingApproval:
       "No window is open, so nothing awaits the person's approval: `confirmAgentRuns` is off, and what you ask starts at once.",
+    listingAfterApproval: "",
     question:
       "No window is open to answer, so you do: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or change the values that led to it, or withdraw the question with cancel_block.",
     heldQuestion:
@@ -233,7 +241,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "set_inputs",
       title: "Fill in a form",
       description:
-        "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A value or name holding a mark such as `[U+00AD]` is refused: send U+00AD itself, not the text. A field get_block shows with `setBy: \"person\"` is the person's to set, in the window: yours is not entered. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
+        "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A value or name holding a mark such as `[U+00AD]` is refused: send U+00AD itself, not the text. A field get_block shows with `setBy: \"person\"` is the person's to set: your value for it, or for one of its `parts`, is not entered, and `rejected` says so. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
         LIMITS.maxRenderWaitMillis / 1000 +
         " seconds at most, with each field's error, the fields still rendering (`rendering`: get_block shows what they come to, and any error, once they end), the values not entered and why, and the fields you have still not reviewed. Runs nothing: a form's values reach the blocks that read it once you run_block it, as its Submit button does.",
       hints: ENTER,
@@ -283,7 +291,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     ActOnCredential: {
       name: "act_on_block",
       title: "Act on a sign-in block",
-      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${CHANGE_TARGET} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
+      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${changeTarget(words)} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
       hints: RUNS,
     },
     ReadEvents: {

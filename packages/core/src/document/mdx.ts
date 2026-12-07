@@ -9,8 +9,9 @@ import remarkGfm from "remark-gfm"
 import remarkMdx from "remark-mdx"
 import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
+import { bugInRunbooksError } from "../errors/bug.ts"
 import type { Position, Span } from "./configError.ts"
-import { expressionReader } from "./expressionWork.ts"
+import { type ExpressionReader, expressionReader } from "./expressionWork.ts"
 import { markedInvisible } from "./invisible.ts"
 import { type TooMuchMarkdown, tooMuchMarkdown } from "./markdownWork.ts"
 
@@ -60,9 +61,10 @@ export interface SyntaxProblem {
 
 /**
  * The tree of `source`; or its first part, in document order, more than
- * `MAX_NESTING` levels deep; or where it holds more than reads in a
- * reasonable time (`MAX_EXPRESSION_WORK`, `MAX_LIST_ITEMS`,
- * `MAX_INLINE_MARKS`); or why it does not parse.
+ * `MAX_NESTING` levels deep, or an expression's `[`, `{` and `(` nest that
+ * deep; or where it holds more than reads in a reasonable time
+ * (`MAX_EXPRESSION_WORK`, `MAX_LIST_ITEMS`, `MAX_INLINE_MARKS`); or why it
+ * does not parse.
  */
 export function parseMdx(
   source: string,
@@ -76,7 +78,7 @@ export function parseMdx(
     return crowded.of === "nesting"
       ? { tooDeep: { start: crowded.at, end: crowded.at } }
       : { tooSlow: crowded }
-  const reading = expressionReader()
+  const reading = expressionReader(MAX_NESTING)
   const processor = unified()
     .use(remarkParse)
     .use(remarkMdx, { acorn: reading.acorn })
@@ -85,14 +87,28 @@ export function parseMdx(
     .freeze()
   try {
     const tree = processor.parse(source) as MdxNode
-    const unread = reading.unreadAt()
-    return unread === undefined ? { tree } : { tooSlow: { of: "expressions", at: unread } }
+    return refusedFor(reading) ?? { tree }
   } catch (error) {
     if (error instanceof TooDeep) return { tooDeep: spanOf(error.node) }
-    const unread = reading.unreadAt()
-    return unread === undefined
-      ? { problem: syntaxProblem(error) }
-      : { tooSlow: { of: "expressions", at: unread } }
+    return refusedFor(reading) ?? { problem: syntaxProblem(error) }
+  }
+}
+
+/** The refusal for the first expression `reading` left unread, if it left one. */
+function refusedFor(
+  reading: ExpressionReader,
+): { readonly tooDeep: Span } | { readonly tooSlow: TooSlow } | undefined {
+  const unread = reading.unreadAt()
+  if (unread === undefined) return undefined
+  switch (unread.why) {
+    case "tooDeep":
+      return { tooDeep: { start: unread.at, end: unread.at } }
+    case "tooSlow":
+      return { tooSlow: { of: "expressions", at: unread.at } }
+    default: {
+      const unhandled: never = unread.why
+      throw bugInRunbooksError(`no refusal for an expression left unread as ${String(unhandled)}`)
+    }
   }
 }
 

@@ -38,7 +38,7 @@ import {
 import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { Outcome } from "@runbooks/blocks-core/status"
-import { Target } from "../credential/provider.ts"
+import { Identity } from "../credential/provider.ts"
 import { DocumentHash, type RunbookDocument } from "../document/document.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
@@ -322,17 +322,31 @@ export const SavedRun = Schema.Union([
 ])
 export type SavedRun = typeof SavedRun.Type
 
-/** A Ready credential block's login: what its provider checks again when the session resumes. */
+/**
+ * A Ready credential block's login: what its provider checks again when the
+ * session resumes, and what the block is Ready with when the provider
+ * cannot check it (the network is down).
+ */
 export const SavedCredential = Schema.Struct({
   /** The provider the block named. A block that names another one now does not take it back. */
   provider: Schema.String,
   /** Where the login came from, as the Ready state showed it. */
   source: Schema.String,
-  targets: Schema.Record(Schema.String, Schema.NullOr(Target)),
-  /** What the provider's `env` gave, by name, and whether it marked each one sensitive. */
+  /** Who was signed in and what was selected, as the Ready state showed it. Never a secret. */
+  identity: Identity,
+  /**
+   * What the provider's `env` gave, by name: whether it marked each one
+   * sensitive, where it goes (a run's environment, the block's outputs),
+   * and whether it is the path of a file the provider wrote.
+   */
   values: Schema.Record(
     Schema.String,
-    Schema.Struct({ value: Schema.String, secret: Schema.Boolean }),
+    Schema.Struct({
+      value: Schema.String,
+      secret: Schema.Boolean,
+      to: Schema.Array(Schema.Literals(["env", "output"])),
+      file: Schema.Boolean,
+    }),
   ),
 })
 export type SavedCredential = typeof SavedCredential.Type

@@ -37,6 +37,7 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: |
             scripts/stack-tip.ts
             mise.toml
@@ -89,6 +90,7 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: |
             scripts/stack-tip.ts
             mise.toml
@@ -123,6 +125,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -164,6 +168,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -181,9 +187,13 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # The job takes under 30 seconds. Its installs have no time limit of their own.
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -204,6 +214,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -217,6 +229,36 @@ jobs:
       - name: Check them against the lock
         run: just check-plugins linux-amd64
 
+  # The CLI of every platform resources/boilerplate.lock pins, each
+  # downloaded and checked against its hash. The other jobs fetch only this
+  # runner's, so a bad pin for another platform would first fail in a release
+  # run. Each fetch replaces the last one's CLI in resources/bin, so nothing
+  # else runs here.
+  test-boilerplate:
+    name: Boilerplate Binaries
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # fetch-boilerplate asks for each file up to 4 times, 5 minutes a try, so a
+    # stalling release host could hold the job for over an hour.
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Fetch the CLI of every platform the lock pins
+        run: |
+          for platform in $(jq -r '.cli | keys[]' resources/boilerplate.lock); do
+            just fetch-boilerplate "${platform%-*}" "${platform#*-}"
+          done
+
   test-e2e:
     name: E2E Tests
     needs: stack-tip
@@ -228,6 +270,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -330,6 +374,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -394,6 +440,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -441,6 +489,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -480,6 +530,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -559,9 +611,13 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # The job takes under 40 seconds. Its installs have no time limit of their own.
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -577,6 +633,7 @@ jobs:
         test-unit,
         test-build,
         test-plugins,
+        test-boilerplate,
         test-e2e,
         test-e2e-packaged,
         test-runbooks,
@@ -586,6 +643,8 @@ jobs:
       ]
     runs-on: ubuntu-latest
     if: always()
+    # It reads the other jobs' results in a shell script, in a few seconds.
+    timeout-minutes: 5
     steps:
       - name: Check results
         env:
@@ -596,6 +655,7 @@ jobs:
           UNIT_RESULT: ${{ needs.test-unit.result }}
           BUILD_RESULT: ${{ needs.test-build.result }}
           PLUGINS_RESULT: ${{ needs.test-plugins.result }}
+          BOILERPLATE_RESULT: ${{ needs.test-boilerplate.result }}
           E2E_RESULT: ${{ needs.test-e2e.result }}
           PACKAGED_E2E_RESULT: ${{ needs.test-e2e-packaged.result }}
           RUNBOOKS_RESULT: ${{ needs.test-runbooks.result }}
@@ -616,7 +676,7 @@ jobs:
             echo "CI failed: the Stack tip job gave run='$TESTED', neither true nor false with a covered-by line."
             exit 1
           fi
-          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$PACKAGED_E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$BASELINE_GATE_RESULT" "$DOCS_RESULT"; do
+          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$BOILERPLATE_RESULT" "$E2E_RESULT" "$PACKAGED_E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$BASELINE_GATE_RESULT" "$DOCS_RESULT"; do
             # Each test job runs on run=true alone, so a skipped one is a failure too.
             if [ "$result" != "success" ]; then
               echo "CI failed!"
