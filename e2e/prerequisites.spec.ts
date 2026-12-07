@@ -15,7 +15,7 @@
  * tool's place at every change between. The view is what the block draws:
  * the frame below it draws the log and the outputs, which grow.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

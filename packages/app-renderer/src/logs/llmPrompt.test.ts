@@ -3,9 +3,9 @@ import { Schema } from "effect"
 import { BlockStatus } from "@runbooks/core/protocol"
 import { llmPrompt } from "./llmPrompt.ts"
 
-// The prompt behind a log's Copy prompt for LLM (llmPrompt.ts), as today's
-// tests (web/src/components/mdx/_shared/lib/llmPrompt.test.ts) have it for a
-// log the prompt holds: the rebuild has no log file to point at.
+// The prompt behind a log's Copy prompt for LLM (llmPrompt.ts), as the tests
+// of 0.35 and earlier (web/src/components/mdx/_shared/lib/llmPrompt.test.ts)
+// have it for a log the prompt holds: this app has no log file to point at.
 
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
 const decodeStatus = Schema.decodeUnknownSync(BlockStatus)

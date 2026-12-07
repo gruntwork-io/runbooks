@@ -56,7 +56,7 @@ sleep 5 && gh run list --workflow release.yml --limit 1 --json databaseId,status
 
 The input is the tag with its `v`. The workflow file itself comes from `main`; the code it builds comes from the draft's target.
 
-`validate` checks the draft, the semver tag and the SHA target. `build-macos`, `build-linux` and `build-windows` then run in parallel, and `upload-assets` attaches the results. Watch it in the background (`gh run watch <id> --exit-status`) and go on to step 5.
+`validate` checks the draft, the semver tag, the SHA target, and that the app at that commit keeps its data in `runbooks`, the folder earlier versions use, so users who update keep their settings (`APP_USER_DATA` in `packages/platform-node/src/mcp/contract.ts`). `build-macos`, `build-linux` and `build-windows` then run in parallel, and `upload-assets` attaches the results. Watch it in the background (`gh run watch <id> --exit-status`) and go on to step 5.
 
 When it finishes, the draft should hold 11 assets:
 

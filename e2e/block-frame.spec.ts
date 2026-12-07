@@ -5,7 +5,7 @@
  * settings file or turned on from the Header's Menu, a task's command to
  * copy in place of its view.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  * Only the test that turns instruction mode on from the Menu trusts its
  * runbook, so its Command offers Run until then; every other session is
  * untrusted (trust.spec.ts trusts one).

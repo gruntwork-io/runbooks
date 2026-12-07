@@ -8,7 +8,7 @@
  * does, so an Electron whose reader finds none fails here first. A macOS
  * keychain that holds no certificate of its own reads none in both.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import { getCACertificates } from "node:tls"
 import { readFromMain } from "./main-process.ts"

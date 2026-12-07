@@ -13,7 +13,7 @@
  * the instance's host, and the button that rewrites it; and that the token
  * is in no page, output or file the app left.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"

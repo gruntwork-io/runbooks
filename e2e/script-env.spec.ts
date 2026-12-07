@@ -1,18 +1,18 @@
 /**
  * A block's `env` in the window, end to end: the old app's
- * web/e2e/script-env.spec.ts on the rebuilt window, on the same feature
+ * web/e2e/script-env.spec.ts on this app's window, on the same feature
  * demo (testdata/feature-demos/script-env). print-title's env reads
  * fetch-title's title: print-title waits for fetch-title, then gets the
  * title as data, shell syntax and all, and nothing in it runs. The next
  * block doesn't see it.
  *
- * What differs from the old spec: the rebuilt frame lists a block's
+ * What differs from the old spec: this app's frame lists a block's
  * environment variables with a chip for the output print-title waits for,
  * but there is nothing to type in its place, and no Reset. The frame says
  * which block it waits for, and offers no Check until that block has run,
  * where the old frame showed Check disabled.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
