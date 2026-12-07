@@ -71,11 +71,12 @@ A branch name git wouldn't take for a new branch fails the run before any git ru
 
 ### Labels
 
-With `gitAuthId`, once the block can run (the repository is there and the login is signed in), the block asks the provider for the repository's labels, as the account the login signs in as, and **Labels** is a dropdown of them: sorted by name without regard to case, each once, the first 1,000, with a note when the repository has more. The user picks labels from it and removes one with its **X**. While the labels load, **Labels** is the list the user types, and it stays usable.
+With `gitAuthId`, once the block can run (the repository is there and the login is signed in), the block asks the provider for the repository's labels, as the account the login signs in as, and **Labels** is a dropdown of them: sorted by name without regard to case, each once, the first 1,000, with a note when the repository has more. The provider is asked for at most 100 pages of 100 labels: a repository with more than 10,000 has the first 10,000 the provider returns sorted and cut the same way, with the same note. The user picks labels from it and removes one with its **X**. While the labels load, **Labels** is the list the user types, and it stays usable.
 
 - A repository with no labels has no **Labels** field. A label already chosen, such as one in `prefilledPullRequestLabels`, keeps the field: it shows **(not an option)**, so the request is never sent a label the user can't see.
 - When the labels can't be listed, a note says "Couldn't list the repository's labels" and why, in the provider's words, and **Try again** asks again. **Labels** is the list the user types.
-- Without `gitAuthId`, **Labels** is the list the user types. A token from the block's variables (`envFrom`) is never sent to list labels. It is the same when the login is for another provider than the request's, when `origin` is plain `http://` or names no owner and repository, or when the repository has no `origin`. When the login is for another host than `origin`'s, or `origin` is plain `http://`, a note gives the message the run would fail with.
+- Without `gitAuthId`, **Labels** is the list the user types. A token from the block's variables (`envFrom`) is never sent to list labels. It is the same when the login is for another provider than the request's, when `origin` names no owner and repository, or when the repository has no `origin`.
+- When the login is for another host than `origin`'s, when `origin` is plain `http://`, or when `origin` names no host (a `file://` URL or a path on the computer), **Labels** is the list the user types, with a note that gives the message the run would fail with. The note says Runbooks couldn't tell which host `origin` is on, so the token was not sent anywhere, for an `origin` that names none.
 
 The labels are asked for in the window only. An [AI agent](/commands/mcp/) sets **Labels** with `set_inputs`, as a list.
 

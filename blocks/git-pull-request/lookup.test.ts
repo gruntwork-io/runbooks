@@ -83,6 +83,9 @@ const REMOTES: Readonly<Record<string, string | undefined>> = {
   // A repository whose clone checked out the branch trunk (`RepositoryRef.branch`).
   trunk: "https://github.com/acme/trunk.git",
   late: "https://github.com/acme/late.git",
+  // Origins that name no host: a file:// URL, and a path on this computer.
+  filehost: "file:///srv/git/acme/infra.git",
+  pathonly: "/srv/git/acme/infra.git",
   // An origin on plain http whose host is a megabyte long: the words that name it are the lookup's to cut.
   longhost: `http://${"a".repeat(1_000_000)}/acme/infra.git`,
 }
@@ -111,6 +114,8 @@ const PAGE = {
   "pr-embedded": { repository: "embedded", account: "ghplain" },
   "pr-embeddedplain": { repository: "embeddedplain", account: "ghplain" },
   "pr-longhost": { repository: "longhost", account: "gh" },
+  "pr-filehost": { repository: "filehost", account: "gh" },
+  "pr-pathonly": { repository: "pathonly", account: "gh" },
 } as const satisfies Record<string, { tag?: string; repository: string; account?: Account }>
 type Page = keyof typeof PAGE
 
@@ -688,6 +693,22 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
           "uses plain http, and the GitHub token is only sent over https. Point origin at an https or SSH URL",
         )
         expect(said).toContain("This repository's origin on aaaa")
+        expect(calls).toEqual([])
+      }),
+    )
+  })
+
+  it("says origin names no host, so the token was sent nowhere, for a file URL and for a path, and not that there is no origin", async () => {
+    await withLookups(never, ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh", "pr-filehost")
+        for (const block of ["pr-filehost", "pr-pathonly"] as const) {
+          const reply = yield* ask(block, LABELS)
+          expect(reply).toMatchObject({ _tag: "NoLabels", why: "otherHost" })
+          expect((reply as { said: string }).said).toContain(
+            "couldn't tell which host this repository's origin is on, so the GitHub token was not sent anywhere",
+          )
+        }
         expect(calls).toEqual([])
       }),
     )
