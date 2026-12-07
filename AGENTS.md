@@ -139,7 +139,7 @@ What a block shows or asks beyond its class goes through five channels, which th
 - `question`: what a task's run asks before it starts, with its choices (GitClone's folder already there).
 - notices: a warning under a block (`Notice`), which the engine posts from `checkResumed` or `freshPath`.
 - `viewData`: what a display, form or task block reads for its view with its services, after trust, as JSON only its schema reads (DirPicker's folders, TemplateInline's file).
-- `lookup`: what a person asks a task for while its form is open, answered with its services and the git credential it names, after trust, as JSON its own schemas read and write, for a person only and never an agent (GitClone's repository browsers).
+- `lookup`: what a person asks a task for while its form is open, answered with its services, the git credential it names and the repository it names (once the block that made it is done), after trust, as JSON its own schemas read and write, for a person only and never an agent (GitClone's repository browsers).
 
 What another block may name it for is `provides`, plus what two members give: a task's `repository` gives the repository a later block works in, and a credential block's `gitCredential` gives the git credential a later block's git uses (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member any block may declare that the engine reads without naming the block. No check stops a member only one block uses.
 
