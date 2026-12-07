@@ -546,6 +546,11 @@ describe("what AzureAuth takes for a tenant's id", () => {
     ] as const)
       expect(reachIdIssue(id)).toContain(code)
   })
+
+  it("counts an id's characters as the plugin does, by code point: 256 emoji are 256 characters", () => {
+    expect(reachIdIssue("\u{1F600}".repeat(256))).toBeUndefined()
+    expect(reachIdIssue("\u{1F600}".repeat(257))).toContain("257 characters")
+  })
 })
 
 describe("AzureAuth's tenants", () => {
