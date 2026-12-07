@@ -13,6 +13,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
+import * as saidModule from "../domain/boilerplate/said.ts"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
@@ -2049,6 +2050,27 @@ describe("parseRunbook", () => {
       expect(searches(MAX_ERRORS)).toEqual([MAX_ERRORS, MAX_ERRORS])
       // The reads past the errors listed are counted, and searched for no more.
       expect(searches(MAX_ERRORS + 50)).toEqual([MAX_ERRORS, MAX_ERRORS])
+    })
+
+    // A message says the block, the file's name and the output it names, each cut as
+    // a message cuts it (`said`), and a read past the errors listed gets no error to say them in.
+    it("builds the message of a read of a missing output only for an error it lists", () => {
+      const saysFor = (reading: number) => {
+        const say = spyOn(saidModule, "said")
+        try {
+          const result = withFile(reads(reading))
+          const listed = configErrors(result)
+          return { listed: listed.length, said: say.mock.calls.length }
+        } finally {
+          say.mockRestore()
+        }
+      }
+      // One read past the errors it lists, which it counts.
+      const one = saysFor(MAX_ERRORS + 1)
+      expect(one.listed).toBe(MAX_ERRORS + 1)
+      expect(one.said).toBeGreaterThan(0)
+      // 49 more reads are counted, and said no more.
+      expect(saysFor(MAX_ERRORS + 50)).toEqual({ listed: MAX_ERRORS + 1, said: one.said })
     })
 
     // A file of a MiB holds tens of thousands of reads, most of the same few
