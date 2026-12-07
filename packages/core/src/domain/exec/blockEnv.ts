@@ -20,7 +20,7 @@
  * renderer can bundle it.
  */
 import { cutText } from "../../cut-text.ts"
-import { codePointName, ONE_LINE_CHARACTER } from "../../document/invisible.ts"
+import { codePointName, LONE_SURROGATE, ONE_LINE_CHARACTER } from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
 export type BlockEnv = Readonly<Record<string, string>>
@@ -138,6 +138,9 @@ export function shellPath(path: string): string {
  */
 export const MAX_SHELL_WORD = 4096
 
+/** The joiner that makes one emoji of several, which `unsafeShellWord` refuses and words as a joiner. */
+const ZERO_WIDTH_JOINER = 0x200d
+
 /** A line break, which only a word that is text, such as a pull request's body, may hold. */
 const LINE_BREAK = /\n/g
 
@@ -155,7 +158,9 @@ const LINE_BREAK = /\n/g
  * quotes it is text in every shell, pasted or not, and a pull request's body
  * holds them. A word over `MAX_SHELL_WORD` characters is refused as one
  * nobody reads before pasting it; it would run. The caller leaves the
- * word's flag out of the command and says why.
+ * word's flag out of the command and says why, in the words this gives:
+ * what the first character it refused is, half of a character, a joiner or
+ * a control or invisible character.
  */
 export function unsafeShellWord(
   word: string,
@@ -167,7 +172,12 @@ export function unsafeShellWord(
   const found = ONE_LINE_CHARACTER.exec(kept)
   if (found === null) return undefined
   const at = found[0].codePointAt(0) ?? 0
-  return `it holds ${codePointName(at)}, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`
+  const named = codePointName(at)
+  if (LONE_SURROGATE.test(found[0]))
+    return `it holds ${named}, half of a character, which a terminal can't take`
+  if (at === ZERO_WIDTH_JOINER)
+    return `it holds ${named}, a joiner, which the window marks instead of drawing the characters it joins as one`
+  return `it holds ${named}, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`
 }
 
 /** Each character a word names (`namedWord`), found one at a time. */
