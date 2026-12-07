@@ -58,7 +58,10 @@ function main {
 	# as it is read. Not by an EXIT trap: under bash 3.2, an error such as
 	# an unbound variable would then exit with the trap's status, 0.
 	local names_file
-	names_file=$(mktemp)
+	if ! names_file=$(mktemp); then
+		echo "::error::Could not make a temporary file for the asset names of the release $VERSION (the error mktemp printed is above). Nothing was uploaded or deleted."
+		exit 1
+	fi
 	if ! jq -j '.assets[].name + "\u0000"' <<<"$release" >"$names_file"; then
 		rm -f -- "$names_file"
 		unreadable assets
