@@ -136,7 +136,7 @@ clean:
 # --- Test ---
 
 # Run all tests
-test: test-unit test-e2e gate-fixtures test-docs
+test: test-unit test-e2e test-runbooks test-docs
 
 # Run the unit tests: every bun test file in the repository but docs/'s
 # (`just test-docs` runs those) and an e2e folder's *.spec.ts, which are
@@ -154,6 +154,13 @@ test-unit: _no-nested-node-modules fetch-boilerplate
 # one has no counterpart or anything it tested is left uncovered.
 gate-e2e-specs:
     mise x bun -- bun baseline/gate/e2eSpecs.ts
+
+# Run every runbook's tests under testdata/ through `runbooks test`, as
+# `just gate-fixtures` runs them, with no folder: CI's Runbook Tests runs
+# the same. Each block's own runbooks, blocks/<name>/testdata/, run in the
+# unit and e2e tests.
+[doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them")]
+test-runbooks: gate-fixtures
 
 # Run the baseline's fixtures through the rebuilt `runbooks test`, with the
 # behaviour-change patches applied to a copy (baseline/gate/fixtures.ts).
@@ -307,10 +314,21 @@ check-packaged-cli $bin_dir:
 dev *args: _electron-binary fetch-boilerplate fetch-plugins
     data="${TMPDIR:-/tmp}"; data="${data%/}/runbooks-app-dev"; for arg; do shift; case "$arg" in "") ;; --user-data-dir=*) data=; set -- "$@" "$arg" ;; *) set -- "$@" "$arg" ;; esac; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- ${data:+"--user-data-dir=$data"} "$@"
 
-# Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
-# vendored boilerplate first, which Template and TemplateInline render with.
+# Start the app in dev mode with a runbook open: `just dev-runbook <path>`
+# runs `just dev <path>`, and with no path opens the sample runbook.
+[doc("Start the app in dev mode with a runbook open, the sample runbook by default")]
+dev-runbook path="testdata/sample-runbooks/my-first-runbook": (dev path)
+
+# Build the rebuilt app and run its Playwright specs (e2e/): `just build`,
+# then `just test-e2e-run`.
 [doc("Build the rebuilt app and run its Playwright specs (e2e/)")]
-test-e2e: build fetch-boilerplate
+test-e2e: build test-e2e-run
+
+# Run the Playwright specs (e2e/) against the build already in app-out/,
+# without building it first. It fetches the vendored boilerplate first,
+# which Template and TemplateInline render with.
+[doc("Run the Playwright specs (e2e/) against the build in app-out/, without building first")]
+test-e2e-run: fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
 
 # Package the rebuilt app for this host into out/, unsigned and as a folder

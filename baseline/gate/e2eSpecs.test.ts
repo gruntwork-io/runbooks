@@ -27,7 +27,7 @@ describe("the e2e specs' counterparts", () => {
   })
 
   it("credit and cite only tests in specs that `just test-e2e` runs", async () => {
-    const recipe = /^test-e2e:.*\n((?: {4}.*\n)+)/m.exec(
+    const recipe = /^test-e2e-run:.*\n((?: {4}.*\n)+)/m.exec(
       readFileSync(path.join(ROOT, "justfile"), "utf8"),
     )?.[1]
     expect(recipe).toContain("playwright test --config e2e/playwright.config.ts")

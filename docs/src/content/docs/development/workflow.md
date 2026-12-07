@@ -24,6 +24,8 @@ just dev
 
 `just dev --watch <path>` opens it in [watch mode](/commands/watch/), which reloads it each time you save `runbook.mdx`. The recipe passes each of its arguments to the app unchanged, so `--disable-live-file-reload` works too.
 
+`just dev-runbook <path>` runs `just dev <path>`. With no path it opens `testdata/sample-runbooks/my-first-runbook`.
+
 It keeps its settings and sessions in `runbooks-app-dev` in the temp folder (`$TMPDIR`, else `/tmp`), not in the installed app's [user data folder](/commands/mcp/), `runbooks`. There it would write into the installed app's data, and while the installed app runs, it would hand that app its arguments and quit. To use another folder, pass `--user-data-dir=<folder>`, with the `=`.
 
 Before it starts the app, it fetches what a release ships beside it into `resources/`: the boilerplate CLI and its WASM build, which Template and TemplateInline render with, and the credential plugins `resources/plugins.lock` pins, which AwsAuth, GoogleAuth and AzureAuth sign in through. Each file is checked against its pinned SHA-256, and one already there with that hash isn't downloaded again, so only the first start needs the network.
@@ -55,9 +57,12 @@ just test-unit
 # End-to-end tests (Playwright, e2e/). Builds the app first.
 just test-e2e
 
+# The same specs against the build already in app-out/, without building first
+just test-e2e-run
+
 # Runbook tests: runs the baseline's runbooks under testdata/ through `runbooks test`.
-# Fetches the boilerplate CLI and the plugin binaries first.
-just gate-fixtures
+# Fetches the boilerplate CLI and the plugin binaries first. `just gate-fixtures <folder>` runs only that one.
+just test-runbooks
 
 # Docs: spellcheck, build, and link check
 just test-docs

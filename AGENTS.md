@@ -67,14 +67,18 @@ Read `node_modules/effect/AGENTS.md` before writing Effect code.
 |---|---|
 | `just` | List the recipes |
 | `just dev` | Start the rebuilt app, its page from Vite's dev server |
+| `just dev-runbook <path>` | `just dev <path>`: the app with that runbook open, the sample runbook by default |
 | `just build` | Build the rebuilt app into app-out |
+| `just test` | Run the unit, e2e, runbook and docs tests |
 | `just test-e2e` | Build the rebuilt app and run its Playwright specs |
+| `just test-e2e-run` | Run the Playwright specs against the build in app-out, without building first |
 | `just compile-test-cli` | Compile the `runbooks` CLI into `resources/bin/runbooks-test` |
 | `just package-local` | Package the rebuilt app for this host into out/, unsigned, as a folder |
 | `just test-e2e-packaged`, `just check-packaged-cli <bin_dir>` | Run the specs tagged `@packaged`, and the package's compiled CLI, against that package: CI's Packaged E2E Tests |
 | `just test-unit` | Run every bun test file but `docs/`'s and Playwright's specs: CI's unit tests |
 | `bun packages/cli/src/main.ts test <path>` | Run a runbook's tests; `<path>/...` runs every runbook under a folder |
-| `just gate-fixtures` | Run the baseline's fixtures through the rebuilt `runbooks test` |
+| `just test-runbooks` | Run the runbook tests under `testdata/` through `runbooks test`, as `just gate-fixtures` runs them: CI's Runbook Tests |
+| `just gate-fixtures` | Run the baseline's fixtures through the rebuilt `runbooks test`; with fixture folders, only those |
 | `just gate-coverage` | Print the block coverage matrix: each block by the interactions authors rely on, each cell with its fixture or test. Exits 1 on a cell nothing covers |
 | `just gate-e2e-specs`, `just gate-fakes`, `just gate-toy-block-count`, `just gate-toy-block` | The rest of the baseline gate |
 | `just check` | `just lint`, `just fmt-check`, `just knip` and `just typecheck` |
@@ -169,9 +173,9 @@ Outside its folder, a block changes only its line in each registry file, its lin
 Maximize real code paths. Mock only at true boundaries. Prioritize coverage by risk, not line count. The services' fakes and contract suites are in `packages/core/src/test-utils/`.
 
 - **Unit**: `just test-unit` runs `just fetch-boilerplate`, then every bun test file but `docs/`'s (`just test-docs`) and Playwright's specs, as CI's unit job does, so a new folder's tests run with no change. For one folder: `bun test blocks/command`. A test that runs the vendored boilerplate, such as the template blocks' or `baseline/step3Fixtures.test.ts`, needs `just fetch-boilerplate` to have run once: `bun test scripts baseline` on a fresh clone fails 8 tests without it. The window's and the kit's tests run under bun with a page from `packages/ui/src/test-dom.ts`, one test file's in a global of its own: run more than one of them with `bun test --isolate`, as `just test-unit` does. `installDom` refuses a second page in one global, since what the second file saw would depend on which files ran before it.
-- **E2E**: `just test-e2e` builds the app and runs `e2e/` with `e2e/playwright.config.ts`. A spec runs against the build, not the source: after a change, `just build` before `bunx playwright test --config e2e/playwright.config.ts <spec>`.
+- **E2E**: `just test-e2e` builds the app and runs `e2e/` with `e2e/playwright.config.ts`. A spec runs against the build, not the source: after a change, `just build` before `bunx playwright test --config e2e/playwright.config.ts <spec>`, or before `just test-e2e-run` for every spec.
 - **Packaged E2E**: `just package-local`, then `just test-e2e-packaged`, runs the specs tagged `@packaged` or `@packaged-only` against the package (`e2e/playwright.packaged.config.ts`), as CI's Packaged E2E Tests does. Tag a test or a describe with `{ tag: "@packaged" }` to run it there as well as in E2E Tests, or `{ tag: "@packaged-only" }` for what only a packaged app does, which E2E Tests leaves out. A packaged app ignores the fake credential providers, `RUNBOOKS_TEST_AGENT_PORT`, `RUNBOOKS_TEST_INSECURE_SESSION_KEY` and `RUNBOOKS_TEST_TRASH_DIR`, and its launch's `output()` throws, so a test that needs one of those stays untagged. `e2e/packagedSelection.test.ts` lists the tagged tests: add a new one there.
-- **Runbook tests**: `bun packages/cli/src/main.ts test <path>`. Each block's testdata runs in the unit and e2e tests above; `just gate-fixtures` runs the baseline's fixtures, as CI's runbook test job does. Credential blocks sign in through the plugins `just fetch-plugins` fetches.
+- **Runbook tests**: `bun packages/cli/src/main.ts test <path>`. Each block's testdata runs in the unit and e2e tests above; `just test-runbooks` runs the baseline's fixtures through `just gate-fixtures`, as CI's runbook test job does. Credential blocks sign in through the plugins `just fetch-plugins` fetches.
 - **Test files**: every runbook under `blocks/<name>/testdata/` has its test file, which `blocks/index.test.ts` checks. `testdata/` holds the baseline's 39 fixtures, 38 frozen and kitchen-sink: `baseline/baseline.test.ts` fails when one is gone or a test file appears anywhere else under `testdata/`. No check requires a runbook there to have one, and five have none. A new fixture goes in its block's testdata.
 - **Baseline gate**: `just gate-e2e-specs`, `just gate-fakes`, `just gate-toy-block-count` and `just gate-toy-block`, in CI's baseline gate job.
 - **Coverage matrix**: `just gate-coverage` prints each block by the interactions authors rely on (reads, form and sign-in feeding a task, waits, reset, reload, trust, chapters, and the CLI, MCP and window running it). `baseline/gate/coverage.test.ts` fails it in CI's unit job; `just gate-coverage` fails the same way and prints the matrix.
