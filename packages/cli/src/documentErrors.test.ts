@@ -5,7 +5,7 @@ import { documentErrors, failedOnErrors } from "./documentErrors.ts"
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 
-const error = (line: number, over: { message?: string; file?: string } = {}) =>
+const error = (line: number, over: { message?: string; file?: string; rest?: number } = {}) =>
   new ConfigError({
     code: "badProp",
     message: over.message ?? `error at ${line}`,
@@ -13,6 +13,7 @@ const error = (line: number, over: { message?: string; file?: string } = {}) =>
       file: over.file ?? RUNBOOK,
       span: { start: { line, column: 1 }, end: { line, column: 5 } },
     },
+    ...(over.rest === undefined ? {} : { rest: over.rest }),
   })
 
 /** A block with `errors`, as the document holds it. */
@@ -40,7 +41,7 @@ describe("a runbook's errors as its document lists them", () => {
     const listed = Array.from({ length: MAX_ERRORS }, (_, index) => block(error(index + 1)))
     // The document gives its count to each block with no error of its own, a copy of it each.
     const counted = Array.from({ length: 4_900 }, () =>
-      block(error(MAX_ERRORS + 1, { message: restMessage(4_900) })),
+      block(error(MAX_ERRORS + 1, { message: restMessage(4_900), rest: 4_900 })),
     )
     const listing = documentErrors([...listed, ...counted], RUNBOOK)
     expect(listing.total).toBe(5_000)
@@ -52,7 +53,7 @@ describe("a runbook's errors as its document lists them", () => {
   })
 
   it("counts the errors an error says it counts, whatever its words are", () => {
-    const counts = Object.assign(error(2, { message: "Several more are not listed." }), { rest: 3 })
+    const counts = error(2, { message: "Several more are not listed.", rest: 3 })
     const listing = documentErrors([block(error(1)), block(counts)], RUNBOOK)
     expect(listing.total).toBe(1 + 3)
     expect(listing.lines.at(-1)).toBe(
@@ -64,8 +65,8 @@ describe("a runbook's errors as its document lists them", () => {
     const listing = documentErrors(
       [
         block(error(1)),
-        block(error(2, { message: restMessage(3) })),
-        block(error(5, { message: restMessage(4) })),
+        block(error(2, { message: restMessage(3), rest: 3 })),
+        block(error(5, { message: restMessage(4), rest: 4 })),
       ],
       RUNBOOK,
     )

@@ -157,6 +157,12 @@ export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError"
   received: Schema.optionalKey(Schema.String),
   /** The likely fix: the nearest block id or prop name. */
   suggestion: Schema.optionalKey(Schema.String),
+  /**
+   * How many errors this one counts: set only on the error that stands for
+   * the errors a document leaves out past `MAX_ERRORS`, and on no other.
+   * Its message says so for a person.
+   */
+  rest: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 }) {}
 
 /**

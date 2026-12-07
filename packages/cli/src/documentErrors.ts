@@ -6,7 +6,7 @@
  * times. Here each error is one, in file order, and so is the count.
  */
 import { byPlace, type ConfigError, MAX_ERRORS } from "@runbooks/core/document/configError"
-import { restCount, restMessage } from "@runbooks/core/document/foundErrors"
+import { restMessage } from "@runbooks/core/document/foundErrors"
 import { markedOneLine } from "@runbooks/core/document/invisible"
 import { blockErrorLine } from "@runbooks/core/document/place"
 
@@ -46,9 +46,9 @@ export function documentErrors(
     }
   const place = byPlace(runbook)
   entries.sort((a, b) => place(a.error, b.error))
-  const counting = entries.filter(({ error }) => restCount(error) !== undefined)
-  const listed = entries.filter(({ error }) => restCount(error) === undefined)
-  const counted = counting.reduce((sum, { error }) => sum + (restCount(error) ?? 0), 0)
+  const counting = entries.filter(({ error }) => error.rest !== undefined)
+  const listed = entries.filter(({ error }) => error.rest === undefined)
+  const counted = counting.reduce((sum, { error }) => sum + (error.rest ?? 0), 0)
   // The document lists no more than MAX_ERRORS, and the report holds to it as well.
   const shown = listed.slice(0, MAX_ERRORS)
   const rest = counted + listed.length - shown.length
