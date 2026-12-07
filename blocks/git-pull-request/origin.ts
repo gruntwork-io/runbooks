@@ -17,7 +17,9 @@
  *
  * Each refusal is an `OriginRefused` with the words the run fails with. A
  * token is found by provider, never by the remote's host name: a
- * self-hosted instance has any host.
+ * self-hosted instance has any host. The words quote origin's host or URL
+ * only through `quoted`, as one line cut to a few hundred characters: a
+ * remote can be any length, and the lookup gives these words to the window.
  */
 import { Effect, Redacted, Schema } from "effect"
 import {
@@ -30,6 +32,7 @@ import { githubRepoProblem } from "@runbooks/core/domain/git/github-name"
 import { gitHostFromRemoteUrl, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { type GitRemoteOwnerRepo, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
+import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { GitPullRequestProps } from "./block.ts"
 import { NOUN, type Provider } from "./fields.ts"
 
@@ -154,7 +157,7 @@ export const boundCredential = (
     return Effect.fail(
       refusedFor(
         "otherHost",
-        `This repository's origin on ${remoteHost ?? "an unknown host"} uses plain http, and the ${name} token is only sent over https. Point origin at an https or SSH URL, then run this block again.`,
+        `This repository's origin on ${remoteHost === undefined ? "an unknown host" : quoted(remoteHost, undefined)} uses plain http, and the ${name} token is only sent over https. Point origin at an https or SSH URL, then run this block again.`,
         undefined,
       ),
     )
@@ -199,7 +202,7 @@ export const ownerRepoOf = (
     return Effect.fail(
       new OriginRefused({
         why: "noOwnerRepository",
-        message: `Runbooks couldn't read an owner and a repository from this repository's origin, ${remoteUrl}.`,
+        message: `Runbooks couldn't read an owner and a repository from this repository's origin, ${quoted(remoteUrl, undefined)}.`,
       }),
     )
   const notOnGitHub =
@@ -209,7 +212,7 @@ export const ownerRepoOf = (
     : Effect.fail(
         new OriginRefused({
           why: "noOwnerRepository",
-          message: `This repository's origin, ${remoteUrl}, names no repository on GitHub. ${notOnGitHub} Point origin at the repository on ${host}, then run this block again.`,
+          message: `This repository's origin, ${quoted(remoteUrl, undefined)}, names no repository on GitHub. ${notOnGitHub} Point origin at the repository on ${host}, then run this block again.`,
         }),
       )
 }

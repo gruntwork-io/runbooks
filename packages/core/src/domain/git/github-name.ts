@@ -5,6 +5,7 @@
  * path. GitPullRequest checks an origin with the same rule before it
  * commits.
  */
+import { cutText } from "../../cut-text.ts"
 
 /**
  * An owner, a user or an organization: letters, digits and `-`, and the `_`
@@ -20,11 +21,18 @@ const OWNER = /^[A-Za-z0-9_-]+$/
  */
 const REPOSITORY = /^[A-Za-z0-9._-]+$/
 
+/** The most characters of a name a sentence quotes: a remote's path can be any length. */
+const MAX_QUOTED_NAME = 100
+
+/** `name` as a sentence quotes it: in quotes, and cut to `MAX_QUOTED_NAME` characters with an ellipsis. */
+const shown = (name: string): string =>
+  JSON.stringify(name.length > MAX_QUOTED_NAME ? `${cutText(name, MAX_QUOTED_NAME)}…` : name)
+
 /** Why `owner` is not a GitHub owner, as a sentence, or undefined when it is one. */
 export const githubOwnerProblem = (owner: string): string | undefined =>
   OWNER.test(owner)
     ? undefined
-    : `${JSON.stringify(owner)} is not a GitHub owner: an owner's name holds only letters, digits, "-" and "_".`
+    : `${shown(owner)} is not a GitHub owner: an owner's name holds only letters, digits, "-" and "_".`
 
 /**
  * Why `owner` and `repo` name no GitHub repository, a sentence for each that
@@ -35,7 +43,7 @@ export const githubRepoProblem = (owner: string, repo: string): string | undefin
     githubOwnerProblem(owner),
     REPOSITORY.test(repo) && repo !== "." && repo !== ".."
       ? undefined
-      : `${JSON.stringify(repo)} is not a GitHub repository: a repository's name holds only letters, digits, ".", "-" and "_", and is neither "." nor "..".`,
+      : `${shown(repo)} is not a GitHub repository: a repository's name holds only letters, digits, ".", "-" and "_", and is neither "." nor "..".`,
   ].filter((problem) => problem !== undefined)
   return problems.length === 0 ? undefined : problems.join(" ")
 }
