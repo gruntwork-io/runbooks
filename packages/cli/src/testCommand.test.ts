@@ -2520,6 +2520,51 @@ tests:
       expect(text.stdout).toContain("Results: 0 passed, 2 failed")
     })
 
+    it("fails a test case with no config_error step on an error only the engine finds, which the parser doesn't", async () => {
+      runbook(
+        [
+          "# Engine",
+          '<Script id="fine" say={["fine"]} />',
+          [
+            '<Publisher id="pick" outputs={{ PATH: "missing" }}>',
+            "```yaml",
+            "- name: path",
+            "  type: string",
+            "```",
+            "</Publisher>",
+          ].join("\n"),
+        ].join("\n\n"),
+        `version: 1
+tests:
+  - name: fine only
+    steps:
+      - block: fine
+`,
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      const [fineOnly] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(fineOnly).toMatchObject({ outcome: "failed", steps: [] })
+      expect(fineOnly!.message).toStartWith("The runbook has 1 configuration error")
+      expect(fineOnly!.message).toContain(
+        '\n[Publisher] Line 5: The output "PATH" carries the field "missing", which the form does not have. Its fields: path.',
+      )
+      expect(seen.runs).toBe(0)
+    })
+
+    it("passes a test case of a runbook that has warnings and no errors", async () => {
+      runbook(
+        '# Warned\n\n<Script id="fine" say={["fine"]} bogus="x" />\n',
+        "version: 1\ntests:\n  - name: fine\n    steps:\n      - block: fine\n",
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      const report = decodeReport(JSON.parse(stdout))
+      expect(report.runbooks[0]!.warnings.map((warning) => warning.code)).toEqual(["unknownProp"])
+      expect(report.runbooks[0]!.errors).toEqual([])
+      expect(report.runbooks[0]!.tests.map((test) => test.outcome)).toEqual(["passed"])
+      expect(code).toBe(0)
+    })
+
     it("passes a test case with a config_error step, judged by its steps, and leaves the errors of other blocks alone", async () => {
       runbook(
         MISCONFIGURED,
