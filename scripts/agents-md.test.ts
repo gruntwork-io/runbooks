@@ -24,10 +24,11 @@
  * `}`, such as a URL, `node:path`, an assignment or a template.
  *
  * README.md, the docs pages (the site's and each block's `docs.mdx`) and
- * the skills (`.claude/skills/<name>/SKILL.md`) name only recipes the
- * justfile has, by the same rule. Their paths are not checked: a page's are
- * often a runbook's or a reader's, and a skill's code holds git refs and
- * branch names (`origin/main...HEAD`) a path check would take for paths.
+ * the skills (each .md file under `.claude/skills/`, a skill's supporting
+ * files as well as its SKILL.md) name only recipes the justfile has, by the
+ * same rule. Their paths are not checked: a page's are often a runbook's or
+ * a reader's, and a skill's code holds git refs and branch names
+ * (`origin/main...HEAD`) a path check would take for paths.
  * The rule reads all code, so English in code that reads as `just <word>`
  * (`just in time`, `echo just kidding`) fails it: rephrase it.
  */
@@ -136,14 +137,14 @@ function recipesOf(root: string): ReadonlySet<string> {
   return new Set(Object.keys(recipes))
 }
 
-/** README.md, every docs page (the site's, and each block's `docs.mdx`), and each skill's SKILL.md. */
+/** README.md, every docs page (the site's, and each block's `docs.mdx`), and each .md file under `.claude/skills/`. */
 function docsOf(root: string): ReadonlyArray<string> {
   const pages = (pattern: string) => [...new Bun.Glob(pattern).scanSync({ cwd: root })]
   return [
     "README.md",
     ...pages("docs/src/content/docs/**/*.{md,mdx}"),
     ...pages("blocks/*/docs.mdx"),
-    ...pages(".claude/skills/*/SKILL.md"),
+    ...pages(".claude/skills/**/*.md"),
   ].sort()
 }
 
