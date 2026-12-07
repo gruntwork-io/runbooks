@@ -229,6 +229,22 @@ describe("the generated files, on a real filesystem", () => {
     expect(at >= started && at <= ended).toBe(true)
   })
 
+  // A script gives a file its name, of any characters: the log line that says a link was left
+  // quotes it as a path is quoted, each invisible character as its code point.
+  it("names a link it did not copy as a path is quoted, its invisible characters as code points", async () => {
+    const script =
+      "ln -s /etc/hosts \"$GENERATED_FILES/a$(printf '\\342\\200\\256\\342\\200\\213')b\""
+    const { view } = await withShells([shell("s", script)], {}, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.run("s")).toEqual(done)
+        return { view: asTask(yield* rb.view("s")) }
+      }),
+    )
+    expect(view.log?.lines.map(({ text }) => text)).toContain(
+      "Runbooks did not copy a<U+202E><U+200B>b from $GENERATED_FILES: it is a symbolic link.",
+    )
+  })
+
   it("fails a run whose file would land outside the generated folder through a link there", async () => {
     const outside = nodePath.join(root, "outside")
     nodeFs.mkdirSync(outside)
