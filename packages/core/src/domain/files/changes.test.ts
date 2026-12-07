@@ -131,6 +131,22 @@ describe("reading a repository's changed files", () => {
     ])
   })
 
+  it("reads a file in a folder of the repository by the path git lists it by, `/` between the parts", async () => {
+    const changes = await read({
+      files: { "modules/vpc/main.tf": 'module "vpc" {}\n' },
+      status: [{ path: "modules/vpc/main.tf", status: "??" }],
+    })
+    expect(changes.files).toEqual([
+      {
+        path: "modules/vpc/main.tf",
+        change: "created",
+        additions: 1,
+        deletions: 0,
+        diff: { _tag: "Lines", lines: [{ kind: "addition", text: 'module "vpc" {}' }] },
+      },
+    ])
+  })
+
   it("takes a rename in the index as its new path created and its old path deleted, and a copy as its new path created", async () => {
     const changes = await read({
       files: { "new.txt": "kept\n", "copy.txt": "kept\n", "kept.txt": "kept\n" },

@@ -6,7 +6,6 @@
  * within the protocol's bounds. git runs through `GitClient`, which runs
  * no command the repository's own config names, and a read writes nothing.
  */
-import path from "node:path"
 import { Effect } from "effect"
 import { lineDiff } from "./lineDiff.ts"
 import {
@@ -20,6 +19,7 @@ import {
 import type { GitError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { type DiffEntry, GitClient, type StatusEntry } from "../../services/GitClient.ts"
+import { joinedPath } from "../boilerplate/formSpec.ts"
 
 type Change = RepositoryChange["change"]
 
@@ -117,7 +117,7 @@ const diffOf = (folder: string, file: Listed, entry: DiffEntry | undefined, room
     if (before.includes("\0")) return kept({ _tag: "Binary" }, entry)
     let after = ""
     if (file.change !== "deleted") {
-      const at = path.join(folder, ...file.path.split("/"))
+      const at = joinedPath(folder, file.path)
       // A link the repository holds may lead anywhere: none is read past its folder.
       if (!(yield* fs.isContainedInReal(at, folder)))
         return unreadable("It leads outside the repository.", entry)
