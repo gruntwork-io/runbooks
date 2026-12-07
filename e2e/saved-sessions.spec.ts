@@ -10,6 +10,10 @@
  * service, so safeStorage has only the key Chromium hardcodes, which the
  * app takes only when RUNBOOKS_TEST_INSECURE_SESSION_KEY=1 asks.
  *
+ * Today's app keeps its saved sessions in `v0` in the same folder, which this
+ * app never reads: a packaged app removes it when it starts, and an app that
+ * isn't packaged leaves it (packages/app-main/src/system/todaysSessions.ts).
+ *
  * What the window says of a resumed session, and the Sessions dialog that
  * switches between saved sessions, are sessions.spec.ts's, ported from
  * today's electron/e2e/sessions.spec.ts.
