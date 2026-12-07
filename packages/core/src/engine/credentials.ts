@@ -199,7 +199,7 @@ import { said } from "../domain/boilerplate/said.ts"
 import { namedWord } from "../domain/exec/blockEnv.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { LONE_SURROGATE, markedInvisible } from "../document/invisible.ts"
-import { markdownTree } from "../document/markdown.ts"
+import { blockMarkdownTree, textTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import { type Held, hold, redacted } from "./held.ts"
@@ -439,9 +439,12 @@ const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArra
       Arr.dedupe(names).flatMap((name) => info.methods.filter((method) => method.name === name)),
   })
 
-/** A block's markdown as the window walks it: the block's own words, which nest no deeper than a runbook may. */
-const treeOf = (markdown: string): TreeNode =>
-  markdownTree(markdown) ?? { type: "root", children: [{ type: "text", value: markdown }] }
+/**
+ * A block's markdown as the window walks it: the block's own words, as a
+ * tree, or as their text where they are longer than `MAX_BLOCK_MARKDOWN_CHARS`
+ * or nest deeper than a runbook may.
+ */
+const treeOf = (markdown: string): TreeNode => blockMarkdownTree(markdown) ?? textTree(markdown)
 
 /**
  * A method's look as the view draws it, its markdown parsed, for the fields
