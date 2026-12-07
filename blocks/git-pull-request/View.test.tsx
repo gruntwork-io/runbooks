@@ -431,10 +431,37 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     )
   })
 
+  // Earlier versions (web/src/components/mdx/GitPullRequest/components/PRForm.tsx
+  // at v0.35.0) left out a side of zero, and the parentheses when both were.
+  it("says only the side of the lines that is not zero, and no parentheses when neither is, as earlier versions did", () => {
+    const sentence = (counts: { additions: number; deletions: number }, files = 1) => {
+      opened(changes({ files, counted: files, ...counts }))
+      const text = said()
+      cleanup()
+      return text
+    }
+    const rest =
+      " from the Changed files tab in the workspace panel. Review your changes there before creating the pull request."
+    expect(sentence({ additions: 0, deletions: 0 })).toBe(
+      `This pull request will commit 1 file${rest}`,
+    )
+    expect(sentence({ additions: 5, deletions: 0 }, 2)).toBe(
+      `This pull request will commit 2 files (+5)${rest}`,
+    )
+    expect(sentence({ additions: 0, deletions: 3 })).toBe(
+      `This pull request will commit 1 file (\u22123)${rest}`,
+    )
+    // Counted for fewer files than changed, it still says so, with no zero beside it.
+    opened(changes({ files: 1200, counted: 500, additions: 0, deletions: 0 }))
+    expect(said()).toBe(
+      `This pull request will commit 1200 files (lines counted for the first 500)${rest}`,
+    )
+  })
+
   it("says it for a merge request on GitLab, and adds the commits already on the branch", () => {
     opened(changes({ files: 1, counted: 1, additions: 1, ahead: 2 }), "gitlab")
     expect(said()).toBe(
-      "This merge request will commit 1 file (+1, \u22120) from the Changed files tab in the workspace panel. Review your changes there before creating the merge request. It will also include the 2 commits already on this branch that the base branch does not have.",
+      "This merge request will commit 1 file (+1) from the Changed files tab in the workspace panel. Review your changes there before creating the merge request. It will also include the 2 commits already on this branch that the base branch does not have.",
     )
   })
 
