@@ -377,3 +377,25 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     )
   })
 })
+
+describe("Permissions in release.yml", () => {
+  it("grants the workflow nothing, so a job holds only what it names", () => {
+    expect(at(workflow, "permissions")).toEqual({})
+  })
+
+  it("lets only Validate Release and Upload Release Assets write: each calls gh release, and a draft is shown only to a token that can write", () => {
+    const granted = Object.fromEntries(
+      Object.entries(isRecord(jobs) ? jobs : {}).map(([name, job]) => [
+        name,
+        at(job, "permissions"),
+      ]),
+    )
+    expect(granted).toEqual({
+      validate: { contents: "write" },
+      "build-macos": { contents: "read" },
+      "build-linux": { contents: "read" },
+      "build-windows": { contents: "read" },
+      "upload-assets": { contents: "write" },
+    })
+  })
+})
