@@ -2863,6 +2863,27 @@ describe("parseRunbook", () => {
       expect(doc.warnings[0]?.suggestion).toBe('gitAuthId="gh"')
     })
 
+    it("quotes an id as a message quotes a name, its first 60 characters, in the warning for githubAuthId and for each *AuthId, and suggests none it cut", () => {
+      const long = "x".repeat(100_000)
+      const cut = `${"x".repeat(60)}…`
+      const alias = parsed(
+        `<Clone id="g" url="https://example.com/r.git" githubAuthId="${long}" />\n\n<GitHubLogin id="${long}" />`,
+      )
+      const [aliased] = alias.warnings.filter(({ code }) => code === "deprecatedProp")
+      expect(aliased?.message).toBe(
+        `\`githubAuthId\` still works as \`gitAuthId\`, its generic name: gitAuthId="${cut}" names the same block.`,
+      )
+      expect(aliased?.suggestion).toBeUndefined()
+      const read = parsed(
+        `<Run id="a" command="ls" awsAuthId="${long}" githubAuthId="gh" />\n\n<CloudLogin id="${long}" />\n\n<GitHubLogin id="gh" />`,
+      )
+      expect(read.warnings.map((w) => [w.message.length < 1_000, w.suggestion])).toEqual([
+        [true, undefined],
+        [true, undefined],
+      ])
+      expect(read.warnings[0]?.message).toContain(`envFrom={["${cut}", "gh"]}`)
+    })
+
     it("leaves an *AuthId prop to a block that has it as its own", () => {
       const doc = parsed(
         '<Clone id="g" url="https://example.com/r.git" gitAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',
