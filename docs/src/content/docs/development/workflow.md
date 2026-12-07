@@ -173,7 +173,7 @@ just check
 
 The app has one `package.json` and one `bun.lock`, both at the repo root. They cover every package under `packages/` and `blocks/`: the Electron main process, the preload scripts, the renderer, the `runbooks` CLI and the blocks. None of these has a `package.json` of its own, so run `bun add` from the repo root. The docs site in `docs/` is the one exception: it is a separate project with its own `package.json` and `bun.lock`.
 
-Delete any `node_modules` with packages in it from a folder at the repo root that has no `package.json`, such as a `web/node_modules` left from the released app's tree. It shadows the root packages for imports from that folder. These commands stop with an error until it is gone:
+Delete any `node_modules` with packages in it from a folder at the repo root that has no `package.json`, such as a `web/node_modules` left from the tree of 0.35 and earlier. It shadows the root packages for imports from that folder. These commands stop with an error until it is gone:
 
 - `just test-unit` and `just typecheck`, and the recipes that depend on them, `just test` and `just check`.
 - `bun run test` and `bun run typecheck`.

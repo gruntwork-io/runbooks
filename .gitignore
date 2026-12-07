@@ -56,7 +56,7 @@ resources/.boilerplate-version
 # Ignore electron-vite build-time scratch configs
 electron.vite.app.config.*.mjs
 
-# The rebuilt app's build (just build)
+# The app's build (just build)
 app-out/
 
 # more9s draft reports, the rebuild's index and its stack script stay local

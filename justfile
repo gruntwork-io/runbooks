@@ -149,7 +149,7 @@ test: test-unit test-e2e test-runbooks test-docs
 test-unit: _no-nested-node-modules fetch-boilerplate
     mise x bun -- bun test --isolate --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'
 
-# Map each of the old app's e2e specs the baseline names to the specs in
+# Map each e2e spec of 0.35 and earlier that the baseline names to the specs in
 # e2e/ that cover it (baseline/gate/e2eSpecs.ts). Exits 1, naming each, while
 # one has no counterpart or anything it tested is left uncovered.
 gate-e2e-specs:
@@ -162,7 +162,7 @@ gate-e2e-specs:
 [doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them")]
 test-runbooks: gate-fixtures
 
-# Run the baseline's fixtures through the rebuilt `runbooks test`, with the
+# Run the baseline's fixtures through `runbooks test`, with the
 # behaviour-change patches applied to a copy (baseline/gate/fixtures.ts).
 # Its credential blocks sign in through the plugins `just fetch-plugins`
 # fetches, never the fakes: it takes RUNBOOKS_FAKE_CREDENTIALS out of the
@@ -263,10 +263,10 @@ typecheck: _no-nested-node-modules
 # Run all checks (lint + format check + unused code + typecheck)
 check: lint fmt-check knip typecheck
 
-# --- The rebuilt app (packages/app-main, packages/app-renderer) ---
+# --- The app (packages/app-main, packages/app-renderer) ---
 # Built by electron.vite.app.config.ts into app-out/.
 
-# Build the rebuilt app into app-out/
+# Build the app into app-out/
 build:
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
 
@@ -296,7 +296,7 @@ check-packaged-cli $bin_dir:
     "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview
     env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
 
-# Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
+# Start the app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
 # It fetches the vendored boilerplate first, which Template and TemplateInline render with, and
 # the credential plugins resources/plugins.lock pins, which AwsAuth, GoogleAuth and AzureAuth sign
 # in through. Each fetch skips a file already there with its pinned hash.
@@ -310,7 +310,7 @@ check-packaged-cli $bin_dir:
 # installed app's `runbooks`: there it would write into that app's data, and while that app
 # runs it would hand it its arguments and quit. `--user-data-dir=<folder>` picks another.
 [positional-arguments]
-[doc("Start the rebuilt app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
+[doc("Start the app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
 dev *args: _electron-binary fetch-boilerplate fetch-plugins
     data="${TMPDIR:-/tmp}"; data="${data%/}/runbooks-app-dev"; for arg; do shift; case "$arg" in "") ;; --user-data-dir=*) data=; set -- "$@" "$arg" ;; *) set -- "$@" "$arg" ;; esac; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- ${data:+"--user-data-dir=$data"} "$@"
 
@@ -319,9 +319,9 @@ dev *args: _electron-binary fetch-boilerplate fetch-plugins
 [doc("Start the app in dev mode with a runbook open, the sample runbook by default")]
 dev-runbook path="testdata/sample-runbooks/my-first-runbook": (dev path)
 
-# Build the rebuilt app and run its Playwright specs (e2e/): `just build`,
+# Build the app and run its Playwright specs (e2e/): `just build`,
 # then `just test-e2e-run`.
-[doc("Build the rebuilt app and run its Playwright specs (e2e/)")]
+[doc("Build the app and run its Playwright specs (e2e/)")]
 test-e2e: build test-e2e-run
 
 # Run the Playwright specs (e2e/) against the build already in app-out/,
@@ -331,13 +331,13 @@ test-e2e: build test-e2e-run
 test-e2e-run: fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
 
-# Package the rebuilt app for this host into out/, unsigned and as a folder
+# Package the app for this host into out/, unsigned and as a folder
 # (electron-builder --dir): app-out/, and in resources/bin the compiled CLI,
 # the boilerplate CLI and the plugins resources/plugins.lock pins, beside
 # resources/wasm. No installer, signing or notarizing: release.yml makes those.
 # Its executable is out/linux-unpacked/runbooks on Linux and
 # out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks on Apple silicon.
-[doc("Package the rebuilt app for this host into out/, unsigned, as a folder")]
+[doc("Package the app for this host into out/, unsigned, as a folder")]
 package-local: build fetch-boilerplate fetch-plugins compile-test-cli
     CSC_IDENTITY_AUTO_DISCOVERY=false mise x node -- npx electron-builder --dir --publish never
 

@@ -190,7 +190,7 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build the rebuilt app
+      - name: Build the app
         run: just build
 
   test-plugins:
@@ -292,7 +292,7 @@ jobs:
         timeout-minutes: 10
         run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
 
-      - name: Run the rebuilt app's E2E tests
+      - name: Run the app's E2E tests
         # Without -noreset, Xvfb resets when its last client leaves and closes
         # a launch still connecting as the other worker's app quits
         # (e2e/x-server.ts). The screen is xvfb-run's default.
@@ -308,7 +308,7 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-  # The rebuilt app as a release packages it, unsigned and as a folder (`just
+  # The app as a release packages it, unsigned and as a folder (`just
   # package-local`): the Playwright specs tagged @packaged against its
   # executable, and its runbooks-test on fixtures that use the bin and wasm
   # folders beside it. A packaged app refuses the fake credential providers,
@@ -336,7 +336,7 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Package the rebuilt app
+      - name: Package the app
         run: just package-local
 
       # The specs keep Chromium's sandbox on (e2e/fixtures.ts), and an
@@ -375,7 +375,7 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-  # The rebuilt `runbooks test` over every fixture in testdata/, through the
+  # `runbooks test` over every fixture in testdata/, through the
   # baseline gate's fixture runner (baseline/gate/fixtures.ts): it applies the
   # behaviour-change patches to a copy of testdata/ and runs packages/cli from
   # source with this job's environment, so the test credentials reach the
@@ -540,7 +540,7 @@ jobs:
 
       - name: The toy blocks in the checks, runbooks test, runbooks mcp and the window
         if: ${{ !cancelled() }}
-        # As E2E Tests runs the rebuilt app's specs: without -noreset, Xvfb
+        # As E2E Tests runs the app's specs: without -noreset, Xvfb
         # resets when its last client leaves and closes a launch still
         # connecting (e2e/x-server.ts).
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just gate-toy-block

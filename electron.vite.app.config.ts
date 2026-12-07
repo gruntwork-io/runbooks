@@ -1,5 +1,5 @@
 /**
- * Builds the rebuilt app, packages/app-main (main, the window's preload and a local embed's)
+ * Builds the app, packages/app-main (main, the window's preload and a local embed's)
  * and packages/app-renderer, into app-out/. `just build` and `just dev`
  * run this config.
  */
