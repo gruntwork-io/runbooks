@@ -133,10 +133,10 @@ index 0000000000000000000000000000000000000000..603ef0cb1092b618124c683666011a18
 +            output: said
 +            value: hello from the toy
 diff --git a/blocks/views.ts b/blocks/views.ts
-index 4dbde8ed0259663a0d9adaad8f30c1b61d75bb8e..db1ffbad76fdcc38939d32641cfdf39d253019ea 100644
+index 09bcf288bc9b10490d6b7557b353e2e956a3000b..0e615576532ccc3a2aac46b27a23573673f9eea3 100644
 --- a/blocks/views.ts
 +++ b/blocks/views.ts
-@@ -18,3 +18,4 @@ export { IframeView as Iframe } from "./iframe/View.tsx"
+@@ -19,3 +19,4 @@ export { IframeView as Iframe } from "./iframe/View.tsx"
  export { PrerequisitesView as Prerequisites } from "./prerequisites/View.tsx"
  export { ShowWhenView as ShowWhen } from "./show-when/View.tsx"
  export { TemplateInlineView as TemplateInline } from "./template-inline/View.tsx"
