@@ -48,6 +48,7 @@ const form = (
     sequence={undefined}
     enter={() => Effect.succeed(undefined)}
     pick={() => Effect.succeed({ _tag: "Cancelled" })}
+    preview={() => Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers." })}
     runbook="/work/runbook.mdx"
     session="s-1"
     onPage={new Set()}
@@ -212,6 +213,7 @@ const sectioned = (fields: ReadonlyArray<FieldView>) => (
     sequence={undefined}
     enter={() => Effect.succeed(undefined)}
     pick={() => Effect.succeed({ _tag: "Cancelled" })}
+    preview={() => Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers." })}
     runbook="/work/runbook.mdx"
     session="s-1"
     onPage={new Set()}
