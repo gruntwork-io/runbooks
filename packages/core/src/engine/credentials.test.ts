@@ -7180,6 +7180,54 @@ describe("a run that names the block in envFrom", () => {
       expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
     })
 
+    /** A provider whose login is lost on its second `env`, and whose check of the values `env` gave fails with `check`. */
+    const losingToACheckThatFails = (check: CredentialError) => {
+      let envCalls = 0
+      return cloud({
+        detect: (sources) => (ownLogin(sources) ? Effect.fail(check) : found(who("111"))),
+        env: Effect.suspend(() => {
+          envCalls += 1
+          return envCalls === 2
+            ? Effect.fail(credentialError("notSignedIn", "Sign in first."))
+            : Effect.succeed(cloudEnv("tok-SECRET"))
+        }),
+      })
+    }
+
+    it("keeps the block Ready, and gives the run the values it had, when the check of the login cannot be made", async () => {
+      await withCloud(
+        runbookOf(pinned, DEPLOY),
+        { cloud: losingToACheckThatFails(credentialError("network", "The network is down.")) },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            expect(yield* rb.run("deploy")).toEqual(done)
+            expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
+            expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("Ready")
+          }),
+      )
+      expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+    })
+
+    it("signs the block out when the provider refuses the login it checks", async () => {
+      await withCloud(
+        runbookOf(pinned, DEPLOY),
+        {
+          cloud: losingToACheckThatFails(credentialError("accessDenied", "The token was revoked.")),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.start("deploy")
+            expect(yield* rb.wait("deploy")).toMatchObject({
+              _tag: "Failed",
+              error: { credential: { block: "cloud", kind: "notSignedIn" } },
+            })
+            yield* rb.until("cloud", "SignedOut")
+          }),
+      )
+    })
+
     it("leaves the block Ready when its env fails for another reason, such as the network", async () => {
       await withCloud(
         runbookOf(pinned, DEPLOY),
