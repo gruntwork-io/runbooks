@@ -1433,7 +1433,7 @@
   .form-section {
     @apply grid grid-cols-[minmax(0,1fr)] gap-4;
   }
-  /* A view's node after a section (fieldSlots.tsx) is a row of the form, and an empty mount is none. */
+  /* A view's node after a section, or in place of a field the form leaves out (fieldSlots.tsx), is a row of the form, and an empty mount is none. */
   .form-section-slot {
     @apply contents;
   }

@@ -54,7 +54,7 @@
  * Field types are a closed set: the switch over them names every one.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
-import { SectionMount, SlotMount, usePlaceholder } from "./fieldSlots.tsx"
+import { SectionMount, SlotMount, useOptions, usePlaceholder } from "./fieldSlots.tsx"
 import {
   Tooltip,
   TooltipArrow,
@@ -606,6 +606,10 @@ interface ControlProps<Field extends FieldView = FieldView> {
   readonly onPart: (key: string, value: string | null) => void
   /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
   readonly onPage: ReadonlySet<string>
+  /** For a list: the names a view's slot gave it to be chosen from (`useOptions`). Absent: it is typed. */
+  readonly options?: ReadonlyArray<string>
+  /** For a list: what a view's slot says in its empty box, in place of its own words. */
+  readonly placeholder?: string
 }
 
 /**
@@ -645,7 +649,7 @@ function FormField({
   preview,
   runbook,
   session,
-}: Omit<ControlProps, "id" | "labelId"> & {
+}: Omit<ControlProps, "id" | "labelId" | "options" | "placeholder"> & {
   /** Puts the field's default back, when it holds another value the person can change. */
   readonly onReset: (() => void) | undefined
   /** The focus left the field, from a control or a button in it. */
@@ -664,11 +668,16 @@ function FormField({
   )
   const field =
     written.type === "string" && placeholder !== undefined ? { ...written, placeholder } : written
+  // And of a list, the names to choose from, as the Labels of a pull request are the repository's.
+  const options = useOptions(written.name)
   // As a name or a tooltip says the label: no mark can be drawn there.
   const named = markedOneLine(fieldLabel(field.name))
   // While the dialog shows, and why the last Browse… brought no path.
   const [picking, setPicking] = useState(false)
   const [notPicked, setNotPicked] = useState<string | undefined>(undefined)
+  // A list with none to choose from and none chosen has nothing to show: its slot's node still does.
+  if (field.type === "list" && options?.length === 0 && (!isList(value) || value.length === 0))
+    return <SlotMount field={field.name} bare />
   const leave = (event: FocusEvent<HTMLDivElement>) => {
     const to = event.relatedTarget
     // Focus moving within the field, as from its box to its Reset, doesn't leave it.
@@ -700,6 +709,8 @@ function FormField({
       onChange={onChange}
       onPart={onPart}
       onPage={onPage}
+      {...(field.type === "list" && options !== undefined ? { options } : {})}
+      {...(field.type === "list" && placeholder !== undefined ? { placeholder } : {})}
     />
   )
   const browse = field.type === "string" && !field.sensitive ? field.browse : undefined
@@ -997,6 +1008,9 @@ function Control(props: ControlProps) {
     case "enum":
       return <EnumControl {...props} field={field} />
     case "list": {
+      // The names a view's slot gave are a list's choices, whatever the field's own items say.
+      if (props.options !== undefined)
+        return <ChoicesControl {...props} field={field} shown={{ options: props.options }} />
       // Options still to come, or none, leave a list for typing its items.
       const { items } = field
       if (items?._tag === "Choices" && (items.options ?? []).length > 0)
@@ -1223,6 +1237,7 @@ function ChoicesControl({
   field,
   shown,
   value,
+  placeholder,
   onChange,
 }: ControlProps<ViewOf<"list">> & { readonly shown: Shown }) {
   const options = shown.options ?? []
@@ -1251,7 +1266,11 @@ function ChoicesControl({
         >
           <PopoverTrigger asChild>
             <button type="button" id={id} role="combobox" className="form-choices-picker">
-              {chosen.length > 0 ? `${chosen.length} selected` : "Select options..."}
+              {chosen.length > 0
+                ? `${chosen.length} selected`
+                : placeholder === undefined
+                  ? "Select options..."
+                  : markedOneLine(placeholder)}
               <ChevronsUpDown aria-hidden="true" />
             </button>
           </PopoverTrigger>
@@ -1273,7 +1292,8 @@ function ChoicesControl({
                   {options.map((option) => (
                     <CommandItem
                       key={option}
-                      value={option}
+                      // The item's value is an attribute of the page: with each invisible character marked.
+                      value={markedOneLine(option)}
                       keywords={[labelOf(option)]}
                       aria-checked={chosen.includes(option)}
                       onSelect={() => toggle(option)}
@@ -1371,7 +1391,7 @@ function EntryList({
 }
 
 /** A list: a box to type an entry, added with Enter or Add, then its entries. */
-function ListControl({ id, field, value, onChange }: ControlProps) {
+function ListControl({ id, field, value, placeholder, onChange }: ControlProps) {
   const items = isList(value) ? value : []
   const [text, setText] = useState("")
   const add = () => {
@@ -1387,7 +1407,11 @@ function ListControl({ id, field, value, onChange }: ControlProps) {
           <input
             type="text"
             id={id}
-            placeholder="Type an entry and press Enter..."
+            placeholder={
+              placeholder === undefined
+                ? "Type an entry and press Enter..."
+                : markedOneLine(placeholder)
+            }
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {

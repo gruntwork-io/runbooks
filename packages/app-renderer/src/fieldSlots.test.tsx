@@ -11,6 +11,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
 const { FieldSlot, FieldSlots, SectionSlot, useOptions } = await import("./fieldSlots.tsx")
 const { FormView } = await import("./formView.tsx")
 afterEach(cleanup)
@@ -317,5 +318,160 @@ describe("a view's slot after a section of its block's form", () => {
       </>,
     )
     expect(screen.queryByText("lost")).toBeNull()
+  })
+})
+
+const listField = (name: string, value: ReadonlyArray<string>) =>
+  Schema.decodeUnknownSync(FieldView)({
+    name,
+    type: "list",
+    description: { type: "root", children: [] },
+    required: false,
+    sensitive: false,
+    validations: [],
+    reviewed: false,
+    linkedDefault: false,
+    unresolved: [],
+    value: { _tag: "Shown", value },
+  })
+
+describe("a view's slot options for a list field in its block's form", () => {
+  /** What the form sent each time the person changed a field. */
+  const sent: Array<Readonly<Record<string, unknown>>> = []
+  const drawnWith = (
+    slot: {
+      readonly options?: ReadonlyArray<string>
+      readonly placeholder?: string
+      readonly node?: React.ReactNode
+    },
+    chosen: ReadonlyArray<string> = [],
+  ) => (
+    <FieldSlots>
+      <FieldSlot field="labels" {...slot} />
+      <FormView
+        shownErrors={{ _tag: "All" }}
+        onLeave={() => {}}
+        fields={[textField("Title"), listField("labels", chosen)]}
+        sections={[]}
+        sequence={undefined}
+        // The engine never answers, so what the person did stays drawn.
+        enter={(values) =>
+          Effect.suspend(() => {
+            sent.push(values)
+            return Effect.never
+          })
+        }
+        pick={() => Effect.succeed({ _tag: "Cancelled" })}
+        preview={() =>
+          Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers." })
+        }
+        runbook="/work/runbook.mdx"
+        session="s-1"
+        onPage={new Set()}
+      />
+    </FieldSlots>
+  )
+  const entries = () =>
+    [...screen.getByTestId("field-labels").querySelectorAll("li")].map((li) => li.textContent)
+
+  it("draws a list the view gave no names for as the box to type in, with the view's words in its empty box while it gives some", () => {
+    const { rerender } = render(drawnWith({}))
+    expect(screen.getByPlaceholderText("Type an entry and press Enter...")).not.toBeNull()
+    rerender(drawnWith({ placeholder: "Loading labels..." }))
+    expect(screen.getByPlaceholderText("Loading labels...")).not.toBeNull()
+    // Still a box to type in: the person need not wait for the list.
+    fireEvent.change(screen.getByPlaceholderText("Loading labels..."), { target: { value: "ops" } })
+    fireEvent.click(screen.getByRole("button", { name: "Add" }))
+    expect(entries()).toEqual(["ops"])
+  })
+
+  it("draws the names the view gave as a choice in place of the box, with the view's words on the picker, and chooses from them", async () => {
+    const user = userEvent.setup()
+    sent.length = 0
+    render(drawnWith({ options: ["bug", "docs"], placeholder: "Select labels..." }))
+    expect(screen.queryByPlaceholderText("Type an entry and press Enter...")).toBeNull()
+    const picker = screen.getByRole("combobox", { name: "Labels" })
+    expect(picker.textContent).toBe("Select labels...")
+    await user.click(picker)
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "bug",
+      "docs",
+    ])
+    await user.click(screen.getByRole("option", { name: "docs" }))
+    expect(sent).toEqual([{ labels: ["docs"] }])
+    expect(picker.textContent).toBe("1 selected")
+    expect(entries()).toEqual(["docs"])
+  })
+
+  it("says Select options... on the picker when the view gave names and no words", () => {
+    render(drawnWith({ options: ["bug"] }))
+    expect(screen.getByRole("combobox", { name: "Labels" }).textContent).toBe("Select options...")
+  })
+
+  it("keeps a chosen name the names don't hold, as a chip that says so and can be removed", () => {
+    sent.length = 0
+    render(drawnWith({ options: ["bug", "docs"] }, ["infra", "bug"]))
+    expect(entries()).toEqual(["infra (not an option)", "bug"])
+    fireEvent.click(screen.getByRole("button", { name: "Remove infra" }))
+    expect(sent).toEqual([{ labels: ["bug"] }])
+  })
+
+  it("draws no label and no control for no names and nothing chosen, and still the view's node in the form", () => {
+    render(drawnWith({ options: [], node: <p>No labels yet</p> }))
+    expect(screen.queryByTestId("field-labels")).toBeNull()
+    expect(screen.queryByText("Labels")).toBeNull()
+    expect(screen.queryByRole("combobox")).toBeNull()
+    expect(screen.queryByPlaceholderText("Type an entry and press Enter...")).toBeNull()
+    expect(screen.getByText("No labels yet").closest("[data-field-slot]")).not.toBeNull()
+    // The title is drawn: only the empty list is left out.
+    expect(screen.getByRole("textbox", { name: /Title/ })).not.toBeNull()
+  })
+
+  it("takes no row of the form's grid for the field it leaves out, until the view draws a node there", () => {
+    render(drawnWith({ options: [] }))
+    expect(document.querySelector("[data-field-slot='labels']")?.className).toBe(
+      "form-section-slot",
+    )
+  })
+
+  it("draws the field again with a name chosen, and as names come, so a prefilled label is never sent unseen", () => {
+    render(drawnWith({ options: [] }, ["infra"]))
+    expect(screen.getByRole("combobox", { name: "Labels" })).not.toBeNull()
+    expect(entries()).toEqual(["infra (not an option)"])
+    cleanup()
+    const later = render(drawnWith({ options: [] }))
+    expect(screen.queryByRole("combobox")).toBeNull()
+    later.rerender(drawnWith({ options: ["bug"] }))
+    expect(screen.getByRole("combobox", { name: "Labels" })).not.toBeNull()
+  })
+
+  it("stores the name as the repository gave it when one holding invisible characters is picked, never the marked text its item carries", async () => {
+    const user = userEvent.setup()
+    sent.length = 0
+    const hostile = "a\u202Eb\u200Bc"
+    render(drawnWith({ options: [hostile, "plain"] }))
+    await user.click(screen.getByRole("combobox", { name: "Labels" }))
+    // The item's attribute is the marked text (cmdk hands it back on select): the form stores the name it was given.
+    expect(document.querySelector("[cmdk-item]")?.getAttribute("data-value")).toBe(
+      "a[U+202E]b[U+200B]c",
+    )
+    await user.click(screen.getAllByRole("option")[0] as HTMLElement)
+    expect(sent).toEqual([{ labels: [hostile] }])
+    await user.click(screen.getAllByRole("option")[1] as HTMLElement)
+    expect(sent.at(-1)).toEqual({ labels: [hostile, "plain"] })
+  })
+
+  it("draws the names with the characters a reader doesn't see marked, in the options and the chips, and leaves none in the page", async () => {
+    const user = userEvent.setup()
+    const [rlo, zwsp] = [String.fromCodePoint(0x202e), String.fromCodePoint(0x200b)]
+    const hostile = `a${rlo}b${zwsp}c`
+    render(drawnWith({ options: [hostile, "plain"] }, [hostile]))
+    await user.click(screen.getByRole("combobox", { name: "Labels" }))
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "✓aU+202EbU+200Bc",
+      "plain",
+    ])
+    expect(entries()).toEqual(["aU+202EbU+200Bc"])
+    expect(document.documentElement.outerHTML).not.toMatch(new RegExp(`[${rlo}${zwsp}]`, "u"))
   })
 })

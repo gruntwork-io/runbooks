@@ -1436,6 +1436,23 @@ describe("FormView's lists and maps", () => {
     )
   })
 
+  it("stores an option that holds invisible characters as it is written when it is picked, in a list with x-options", async () => {
+    const user = userEvent.setup()
+    const hostile = "us\u202Eeast\u200B1"
+    const engine = lateEngine([
+      field("Regions", "list", {
+        items: { _tag: "Choices", options: [hostile, "eu-west-1"] },
+        value: shown([]),
+      }),
+    ])
+    engine.page()
+    await user.click(screen.getByRole("combobox", { name: "Regions" }))
+    await user.click(screen.getAllByRole("option")[0] as HTMLElement)
+    expect(engine.sent).toEqual([{ Regions: [hostile] }])
+    await user.click(screen.getAllByRole("option")[1] as HTMLElement)
+    expect(engine.sent.at(-1)).toEqual({ Regions: [hostile, "eu-west-1"] })
+  })
+
   it("shows a chosen value the options don't list as a chip, keeps it, and removes it", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([

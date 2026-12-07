@@ -90,8 +90,13 @@ export function useOptions(field: string): ReadonlyArray<string> | undefined {
   return useSlots()?.options.get(field)
 }
 
-/** Drawn by a form after a field's box and its messages: where the view's slot for the field appears. */
-export function SlotMount({ field }: { readonly field: string }) {
+/**
+ * Drawn by a form after a field's box and its messages: where the view's
+ * slot for the field appears. As `bare`, it is drawn in the form's own
+ * grid, in place of a field the form leaves out: it takes no row until the
+ * view draws in it, as a section's mount takes none.
+ */
+export function SlotMount({ field, bare }: { readonly field: string; readonly bare?: true }) {
   const store = useContext(SlotsContext)
   const [element, setElement] = useState<HTMLElement | null>(null)
   useEffect(() => {
@@ -102,7 +107,11 @@ export function SlotMount({ field }: { readonly field: string }) {
     }
   }, [store, field, element])
   return store === undefined ? null : (
-    <div ref={setElement} data-field-slot={markedOneLine(field)} />
+    <div
+      ref={setElement}
+      data-field-slot={markedOneLine(field)}
+      {...(bare === undefined ? {} : { className: "form-section-slot" })}
+    />
   )
 }
 
