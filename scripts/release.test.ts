@@ -159,6 +159,8 @@ describe("Validate Release in release.yml: the version is vX.Y.Z", () => {
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
+/** Another commit whose SHA starts with SHA's first 7 characters, as `git log --oneline` shows it. */
+const SAME_SHORT = `${SHA.slice(0, 7)}${OTHER.slice(7)}`
 const RELEASES = "repos/o/r/releases?per_page=100"
 
 /** A release as GitHub's API lists it. */
@@ -624,6 +626,14 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     }).toEqual({ ...REFUSED, created: [] })
   })
 
+  it("refuses a draft that targets another commit with the same short SHA", () => {
+    const result = create(release("v0.35.1", "draft", SAME_SHORT))
+    expect({
+      ...refusal(result, [`Input commit is ${SHA}`, `targets ${SAME_SHORT}`]),
+      created: created(result.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+
   it("refuses a version already published, or with more than one draft", () => {
     const published = create(release("v0.35.1", "published"))
     expect({
@@ -869,6 +879,16 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
     expect({
       ...refusal(retargeted, ["v0.35.1", `targets ${OTHER}`, SHA]),
       writes: writes(retargeted.calls),
+    }).toEqual({ ...REFUSED, writes: [] })
+  })
+
+  it("refuses a draft retargeted to another commit with the same short SHA, changing nothing", () => {
+    const result = upload(
+      view({ isDraft: true, targetCommitish: SAME_SHORT, assets: ["SHA256SUMS"] }),
+    )
+    expect({
+      ...refusal(result, [`targets ${SAME_SHORT}`, SHA]),
+      writes: writes(result.calls),
     }).toEqual({ ...REFUSED, writes: [] })
   })
 
