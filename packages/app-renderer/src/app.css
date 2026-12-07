@@ -1526,6 +1526,42 @@
   .form-field textarea {
     @apply min-h-36 w-full resize-y font-sans text-sm;
   }
+  /*
+   * Its Write and Preview (writeAndPreview.tsx): a muted row of two tabs, the chosen one on the card
+   * colour with the primary rule under it, over a box that is the card's, whose border it takes in
+   * place of its own, red while its textarea is invalid.
+   */
+  .form-markdown {
+    @apply overflow-hidden rounded-md border border-input bg-card focus-within:ring-2 focus-within:ring-ring has-[[aria-invalid=true]]:border-destructive;
+  }
+  .form-markdown-tabs {
+    @apply flex border-b border-border bg-muted;
+  }
+  .form-markdown-tabs > button {
+    @apply cursor-pointer px-3 py-1.5 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset;
+  }
+  .form-markdown-tabs > button[aria-selected="true"] {
+    @apply border-b-2 border-primary bg-card text-foreground;
+  }
+  /* A grid, so the textarea fills it as a block does, with no gap under it. */
+  .form-markdown-write {
+    @apply grid;
+  }
+  .form-markdown .form-markdown-write textarea {
+    @apply rounded-none border-0 focus:ring-0;
+  }
+  /* Today's preview: as tall as the box at least, in GitHub's 14px for a description. The headings' em sizes scale with it. */
+  .form-markdown-preview {
+    @apply min-h-36 overflow-y-auto bg-card px-3 py-2;
+    font-size: 0.875rem;
+  }
+  .form-preview-note,
+  .form-preview-empty {
+    @apply m-0 text-sm text-muted-foreground;
+  }
+  .form-preview-empty {
+    @apply italic;
+  }
   .form-field :where(input, select, textarea):disabled {
     @apply cursor-not-allowed bg-muted text-muted-foreground;
   }

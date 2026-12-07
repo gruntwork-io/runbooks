@@ -97,10 +97,14 @@ function lateEngine(
   // What the engine gives each Preview, and the text each asked it to preview.
   let previewAnswer: Previewed = { _tag: "Previewed", tree: { type: "root", children: [] } }
   const previewed: Array<string> = []
+  // The previews the engine is slow to answer, while the test holds them.
+  let held: Promise<void> | undefined
   const preview = (text: string) =>
-    Effect.sync(() => {
+    Effect.suspend(() => {
       previewed.push(text)
-      return previewAnswer
+      return held === undefined
+        ? Effect.succeed(previewAnswer)
+        : Effect.promise(() => held!).pipe(Effect.map(() => previewAnswer))
     })
   const pick = (browse: PathBrowse) =>
     Effect.suspend(() => {
@@ -155,6 +159,14 @@ function lateEngine(
     /** Has the engine give `answer` to each Preview from now on. */
     previews: (answer: Previewed) => {
       previewAnswer = answer
+    },
+    /** Keeps the engine from answering a Preview from now on, until the function it gives is called. */
+    holdsPreviews: () => {
+      let release = () => {}
+      held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return release
     },
     /** Has the OS's dialog give `answer` to each Browse… from now on. */
     picks: (answer: Picked) => {
@@ -1020,7 +1032,7 @@ describe("FormView's Write and Preview", () => {
       field("Token", "string", { multiline: true, markdown: true, sensitive: true }),
       field("Count", "int"),
     ]).page()
-    expect(screen.queryAllByRole("tab")).toEqual([])
+    expect(screen.queryAllByRole("tab").length).toBe(0)
   })
 
   it("shows what the engine gives for the box's text in place of the box, once for each click of Preview", async () => {
@@ -1064,10 +1076,11 @@ describe("FormView's Write and Preview", () => {
     await waitFor(() => expect(engine.previewed).toEqual([TEXT]))
   })
 
-  it("previews what a value with {{ }} comes to, as the run sends it, and the text typed over it once the engine has not caught up", async () => {
+  it("previews what a value with {{ }} comes to, as the run sends it, a linked default's and a typed one's, until the person types over it", async () => {
     const user = userEvent.setup()
     const written = "Fixes {{ .inputs.ticket }}"
-    const engine = lateEngine([
+    // A linked default, which the form draws as chips in place of its box.
+    const linked = lateEngine([
       description({
         default: written,
         linkedDefault: true,
@@ -1075,13 +1088,20 @@ describe("FormView's Write and Preview", () => {
         resolvedValue: shown("Fixes ACME-1"),
       }),
     ])
-    engine.page()
+    linked.page()
     await user.click(tab("Preview"))
-    await waitFor(() => expect(engine.previewed).toEqual(["Fixes ACME-1"]))
+    await waitFor(() => expect(linked.previewed).toEqual(["Fixes ACME-1"]))
+    cleanup()
+    const typed = lateEngine([
+      description({ value: shown(written), resolvedValue: shown("Fixes ACME-1") }),
+    ])
+    typed.page()
+    await user.click(tab("Preview"))
+    await waitFor(() => expect(typed.previewed).toEqual(["Fixes ACME-1"]))
     await user.click(tab("Write"))
     await user.type(box("PR Description"), " now")
     await user.click(tab("Preview"))
-    await waitFor(() => expect(engine.previewed).toEqual(["Fixes ACME-1", `${written} now`]))
+    await waitFor(() => expect(typed.previewed).toEqual(["Fixes ACME-1", `${written} now`]))
   })
 
   it("asks again for the text it shows when the text changes under it, so it never shows an older one", async () => {
@@ -1094,6 +1114,24 @@ describe("FormView's Write and Preview", () => {
     await engine.show([description({ value: shown("two") })])
     await waitFor(() => expect(engine.previewed).toEqual(["one", "two"]))
     expect(await screen.findByText("two")).toBeDefined()
+  })
+
+  it("shows no preview of an older text while the engine reads the newer one", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown("one") })])
+    engine.previews(root(paragraph(words("what one comes to"))))
+    engine.page()
+    await user.click(tab("Preview"))
+    expect(await screen.findByText("what one comes to")).toBeDefined()
+    const answer = engine.holdsPreviews()
+    engine.previews(root(paragraph(words("what two comes to"))))
+    await engine.show([description({ value: shown("two") })])
+    await waitFor(() => expect(engine.previewed).toEqual(["one", "two"]))
+    expect(screen.queryByText("what one comes to")).toBeNull()
+    expect(panel().getAttribute("aria-busy")).toBe("true")
+    answer()
+    expect(await screen.findByText("what two comes to")).toBeDefined()
+    expect(panel().getAttribute("aria-busy")).toBe("false")
   })
 
   it("says there is nothing to preview for an empty text or one of spaces and line breaks, and asks the engine nothing", async () => {

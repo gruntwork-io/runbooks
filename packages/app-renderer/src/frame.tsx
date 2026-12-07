@@ -561,6 +561,7 @@ export function BlockFrame({
         sequence={withForm.sequence}
         enter={enter}
         pick={following.pickPath}
+        preview={following.previewMarkdown}
         runbook={runbook}
         session={session}
         onPage={onPage}

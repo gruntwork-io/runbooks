@@ -42,6 +42,12 @@
  * and enters what the person picks as if they had typed it, then shows the
  * field's error, as leaving it does. Why no path came shows under it.
  *
+ * A text field of several lines that holds markdown (`FieldView.markdown`),
+ * such as a pull request's description, has today's Write and Preview over
+ * its box (`writeAndPreview.tsx`): Preview shows what the engine makes of the
+ * text the run will send (`FieldView.resolvedValue`, else the value), which
+ * the window asks it for (`preview`).
+ *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
  *
@@ -84,8 +90,10 @@ import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateV
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
+import type { Previewed } from "./previewMarkdown.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { ValueNote } from "./valueNote.tsx"
+import { WriteAndPreview } from "./writeAndPreview.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
 export type FieldValue = NonNullable<FieldView["default"]>
@@ -130,6 +138,32 @@ const isReadOnly = (field: FieldView): boolean => field.readOnly !== undefined
 /** The engine's value of `field`, when it shows one. */
 const shownBy = (field: FieldView): FieldValue | undefined =>
   field.value?._tag === "Shown" ? field.value.value : undefined
+
+/**
+ * Whether the form draws Write and Preview over `field`'s box: a text of
+ * several lines that holds markdown (`FieldView.markdown`, drawn only with
+ * `multiline`), and not a secret, which a preview would draw where anyone
+ * can read it.
+ */
+const writesMarkdown = (field: FieldView): boolean =>
+  field.type === "string" && field.multiline === true && field.markdown === true && !field.sensitive
+
+/**
+ * What the run will send of a markdown field, which Preview shows: what
+ * its value comes to (`FieldView.resolvedValue`) while the engine's view is
+ * of the value shown, else the value as typed, which the view has not caught
+ * up with.
+ */
+function sentText(field: FieldView, value: FieldValue | undefined): string {
+  const comes = field.resolvedValue
+  if (
+    comes?._tag === "Shown" &&
+    typeof comes.value === "string" &&
+    Equal.equals(value, shownBy(field))
+  )
+    return comes.value
+  return textOf(value)
+}
 
 type Sequence = NonNullable<BlockView["sequence"]>
 
@@ -356,6 +390,7 @@ export function FormView({
   sequence,
   enter,
   pick,
+  preview,
   runbook,
   session,
   onPage,
@@ -379,6 +414,8 @@ export function FormView({
   ) => Effect.Effect<SetValuesResult["sequence"]>
   /** Shows the OS's dialog for a field's Browse…, and gives what came of it (`pickPath.ts`). */
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
+  /** Asks the engine for the preview of a markdown field's text (`previewMarkdown.ts`). */
+  readonly preview: (text: string) => Effect.Effect<Previewed>
   /** The runbook file and the session that has it open, which a description is walked with. */
   readonly runbook: string
   readonly session: string
@@ -471,6 +508,7 @@ export function FormView({
         onReset={resettable(field, value) ? () => change(field.name, field.default) : undefined}
         onLeave={() => onLeave(field.name)}
         pick={pick}
+        preview={preview}
         runbook={runbook}
         session={session}
       />
@@ -604,6 +642,7 @@ function FormField({
   onReset,
   onLeave,
   pick,
+  preview,
   runbook,
   session,
 }: Omit<ControlProps, "id" | "labelId"> & {
@@ -612,6 +651,7 @@ function FormField({
   /** The focus left the field, from a control or a button in it. */
   readonly onLeave: () => void
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
+  readonly preview: (text: string) => Effect.Effect<Previewed>
   readonly runbook: string
   readonly session: string
 }) {
@@ -710,6 +750,14 @@ function FormField({
         </Button>
       </div>
     )
+  // Today's Write and Preview over a markdown field's box.
+  const entry = writesMarkdown(field) ? (
+    <WriteAndPreview text={sentText(field, value)} preview={preview}>
+      {control}
+    </WriteAndPreview>
+  ) : (
+    control
+  )
   const reset =
     onReset === undefined ? null : (
       <button
@@ -760,7 +808,7 @@ function FormField({
             {tip}
             {reset}
           </div>
-          {control}
+          {entry}
         </>
       )}
       {/* A secret is not said again where anyone can read it. */}
