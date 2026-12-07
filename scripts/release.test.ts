@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
 import {
   chmodSync,
   mkdirSync,
@@ -20,6 +20,10 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 /** `value`'s `key`, when `value` is a map. */
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
+
+// A test runs a script with bash once or more, each starting gh and jq: on a
+// loaded machine each run takes about a second, past bun's 5 second default.
+setDefaultTimeout(30_000)
 
 const ROOT = path.join(import.meta.dir, "..")
 const workflow: unknown = Bun.YAML.parse(
