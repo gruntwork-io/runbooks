@@ -209,6 +209,14 @@ describe("Validate Release in release.yml: the inputs, the gates and the draft",
         script: "enforce-commit-on-main.sh",
         env: { COMMIT: "${{ inputs.commit }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
       },
+      {
+        script: "enforce-package-version.sh",
+        env: {
+          VERSION: "${{ inputs.version }}",
+          COMMIT: "${{ inputs.commit }}",
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}",
+        },
+      },
       { script: "enforce-app-user-data.sh", env: { COMMIT: "${{ inputs.commit }}" } },
       {
         script: "create-draft.sh",
@@ -314,6 +322,45 @@ describe("Validate Release in release.yml: the commit is on main", () => {
         "could not compare",
       ]),
     ).toEqual(REFUSED)
+  })
+})
+
+describe("Validate Release in release.yml: package.json's version at the commit is the version", () => {
+  const SCRIPT = ".github/scripts/release/enforce-package-version.sh"
+  const PACKAGE = `repos/o/r/contents/package.json?ref=${SHA}`
+  const withVersion = (version: string, answer: Answer) =>
+    runScript(SCRIPT, [version, SHA], {}, { [PACKAGE]: answer })
+  const packageJson = (version: string): Answer => ({
+    out: `${JSON.stringify({ name: "runbooks", version, private: true }, null, 2)}\n`,
+  })
+
+  it("passes when package.json's version at the commit is the version without its v", () => {
+    const { code, calls } = withVersion("v0.35.1", packageJson("0.35.1"))
+    expect({ code, calls }).toEqual({
+      code: 0,
+      calls: [`api -H Accept: application/vnd.github.raw ${PACKAGE}`],
+    })
+  })
+
+  it("refuses another version, naming the input, its value, package.json's version and the one expected", () => {
+    expect(
+      refusal(withVersion("v0.36.0", packageJson("0.35.0")), [
+        `Input version is v0.36.0`,
+        `package.json's version at ${SHA} is 0.35.0`,
+        "expected 0.36.0",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses when it can't read package.json at the commit, or package.json has no version", () => {
+    for (const answer of [{ fail: "gh: Not Found (HTTP 404)" }, { out: "{}" }, { out: "not json" }])
+      expect({
+        answer,
+        ...refusal(withVersion("v0.36.0", answer), [
+          "Input version is v0.36.0",
+          `package.json at ${SHA}`,
+        ]),
+      }).toEqual({ answer, ...REFUSED })
   })
 })
 
