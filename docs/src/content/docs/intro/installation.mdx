@@ -77,13 +77,12 @@ To build the app yourself, install [mise](https://mise.jdx.dev/) first. It insta
    cd runbooks
    ```
 
-2. Install tool versions and dependencies:
+2. Install the tool versions `mise.toml` pins (Node.js, bun and just):
    ```bash
    mise install
-   bun install
    ```
 
-3. Build and package the app for your platform:
+3. Build and package the app for your platform. The recipe installs the dependencies `bun.lock` pins first:
    ```bash
    just package-local
    ```
