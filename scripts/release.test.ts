@@ -205,6 +205,10 @@ describe("Validate Release in release.yml: the inputs, the gates and the draft",
         script: "enforce-commit-sha.sh",
         env: { COMMIT: "${{ inputs.commit }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
       },
+      {
+        script: "enforce-commit-on-main.sh",
+        env: { COMMIT: "${{ inputs.commit }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+      },
       { script: "enforce-app-user-data.sh", env: { COMMIT: "${{ inputs.commit }}" } },
       {
         script: "create-draft.sh",
@@ -277,6 +281,38 @@ describe("Validate Release in release.yml: the commit is a full SHA of a commit 
       }).toEqual({ commit, ...REFUSED })
     expect(
       refusal(runScript(SCRIPT, [""]), ["Input commit is '':", "the full 40-character SHA"]),
+    ).toEqual(REFUSED)
+  })
+})
+
+describe("Validate Release in release.yml: the commit is on main", () => {
+  const SCRIPT = ".github/scripts/release/enforce-commit-on-main.sh"
+  const COMPARE = `repos/o/r/compare/${SHA}...main?per_page=1`
+  const onMain = (answer: Answer) => runScript(SCRIPT, [SHA], {}, { [COMPARE]: answer })
+  const status = (value: string): Answer => ({ out: JSON.stringify({ status: value }) })
+
+  it("passes a commit main is at or ahead of, as GitHub compares them", () => {
+    for (const value of ["identical", "ahead"]) {
+      const { code, calls } = onMain(status(value))
+      expect({ value, code, calls }).toEqual({ value, code: 0, calls: [`api ${COMPARE}`] })
+    }
+  })
+
+  it("refuses a commit main doesn't hold, naming the input, its value and how main compares", () => {
+    for (const value of ["behind", "diverged", "unrelated"])
+      expect({
+        value,
+        ...refusal(onMain(status(value)), [`Input commit is ${SHA}:`, "on main", value]),
+      }).toEqual({ value, ...REFUSED })
+  })
+
+  it("refuses when GitHub can't compare them", () => {
+    expect(
+      refusal(onMain({ fail: "gh: Not Found (HTTP 404)" }), [
+        `Input commit is ${SHA}:`,
+        "on main",
+        "could not compare",
+      ]),
     ).toEqual(REFUSED)
   })
 })
