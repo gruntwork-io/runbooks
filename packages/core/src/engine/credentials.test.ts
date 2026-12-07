@@ -6778,6 +6778,53 @@ describe("signing out", () => {
     )
   })
 
+  it("leaves the login the person signed in with meanwhile alone when the provider's sign-out answers late", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    let signOuts = 0
+    let providerHoldsLogin = true
+    await withCloud(
+      pinned,
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          signIn: () => Stream.make(signedIn(who("111"))),
+          signOut: Effect.suspend(() =>
+            ++signOuts === 1
+              ? Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(give))
+              : Effect.void,
+          ),
+          env: Effect.suspend(() =>
+            providerHoldsLogin
+              ? Effect.succeed(cloudEnv("tok-SECRET"))
+              : Effect.fail(credentialError("notSignedIn", "The login ended.")),
+          ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const signingOut = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(asked)
+          providerHoldsLogin = false
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "SignedOut")
+          providerHoldsLogin = true
+          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })).toEqual({
+            _tag: "Accepted",
+          })
+          const signedInAgain = yield* rb.until("cloud", "Ready")
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* Fiber.join(signingOut)).toEqual({ _tag: "NotAllowed", state: "Ready" })
+          expect((yield* credentialOf(rb, "cloud")).credential).toEqual(signedInAgain)
+          expect((yield* rb.outputs).cloud).toEqual({
+            account: { _tag: "Shown", value: "111" },
+            token: { _tag: "Hidden" },
+          })
+        }),
+    )
+  })
+
   it("answers other blocks' commands while the provider signs out a first choice Cancel gives up", async () => {
     const asked = Effect.runSync(Deferred.make<void>())
     const give = Effect.runSync(Deferred.make<void>())
