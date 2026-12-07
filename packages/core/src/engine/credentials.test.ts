@@ -187,6 +187,31 @@ const LACKS = "The signed-in identity does not hold what the block requires."
 const credentialError = (kind: CredentialError["kind"], message: string, more = {}) =>
   new CredentialError({ kind, message, ...more })
 
+/**
+ * A cloud provider that detects a login at the role its pins name and, as the
+ * plugins do, refuses a `select` of another role than the one its last
+ * `detect` was pinned to: a provider holds its pins, so a login it had, with
+ * the targets it had, is refused once the block's pins change.
+ */
+const followingItsRolePin = (config: ProviderConfig): ScriptedProvider => {
+  let pinned: string | undefined
+  return cloud({
+    detect: (_sources, { pins }) => {
+      pinned = pins["role"]
+      return found(who("111", pins["role"] ?? null))
+    },
+    select: (targets) =>
+      pinned !== undefined && targets["role"] !== pinned
+        ? Effect.fail(
+            credentialError(
+              "pinMismatch",
+              `The block pins role ${pinned}, not ${targets["role"]}.`,
+            ),
+          )
+        : Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+  })(config)
+}
+
 // ---------------------------------------------------------------------------
 // The session
 // ---------------------------------------------------------------------------
@@ -1083,10 +1108,7 @@ describe("detecting a credential", () => {
         '<CloudLogin id="cloud" title="As {{ .inputs.name }}" account="111" role="{{ .inputs.role }}" inputsId="config" />',
       ),
       {
-        cloud: cloud({
-          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
-          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
-        }),
+        cloud: followingItsRolePin,
       },
       (rb) =>
         Effect.gen(function* () {
@@ -1138,10 +1160,7 @@ describe("detecting a credential", () => {
     await withCloud(
       SIGNS_IN_WITH_FORM,
       {
-        cloud: cloud({
-          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
-          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
-        }),
+        cloud: followingItsRolePin,
       },
       (rb) =>
         Effect.gen(function* () {
