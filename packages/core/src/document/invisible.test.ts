@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test"
 import { cutText } from "../cut-text.ts"
 import { INVISIBLE_CHARACTER as PROTOCOL_INVISIBLE_CHARACTER } from "../engine/protocol.ts"
 import {
+  charactersIn,
   codePointName,
+  holdsInvisibleCharacter,
   INVISIBLE_CHARACTER,
   invisibleCharactersIn,
   MARK_PATTERN,
@@ -153,7 +155,13 @@ describe("which characters are invisible", () => {
     )
   const ENGLAND = tagged("gbeng")
   const FAMILY_OF_FOUR = String.fromCodePoint(
-    ...[0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467, 0x200d, 0x1f466],
+    0x1f468,
+    0x200d,
+    0x1f469,
+    0x200d,
+    0x1f467,
+    0x200d,
+    0x1f466,
   )
   const WOMAN_TECHNOLOGIST = String.fromCodePoint(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb)
   const JOINED = [
@@ -335,6 +343,101 @@ describe("which characters are invisible", () => {
     ]).toEqual(["[U+FE0F]", "a[U+FE0F]", "1[U+FE0F]", "[U+200D][U+FE0F]"])
   })
 
+  // The text is read left to right and each sequence whole: a joiner in one is never reached as a character of its own.
+  it("gives each match of a character the sequences don't hold, and whether a text holds one", () => {
+    const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+    const text = `a${ZWJ}${family}${SMILE}${ZWJ}${SMILE}${ENGLAND}\u202E`
+    // The joiner after the a, the one between the faces, and the override: the family and England's flag are read past.
+    expect(Array.from(charactersIn(text, INVISIBLE_CHARACTER), ({ index }) => index)).toEqual([
+      1, 12, 29,
+    ])
+    expect(holdsInvisibleCharacter(family)).toBe(false)
+    expect(holdsInvisibleCharacter(ENGLAND)).toBe(false)
+    expect(holdsInvisibleCharacter(`${family}${ZWJ}`)).toBe(true)
+    expect(holdsInvisibleCharacter(`${SMILE}${ZWJ}${SMILE}`)).toBe(true)
+    expect(holdsInvisibleCharacter("")).toBe(false)
+    // Any one-character regular expression: a backtick, say, beside the sequences.
+    expect(Array.from(charactersIn(`${family}\`x\``, /`/u), ({ index }) => index)).toEqual([
+      family.length,
+      family.length + 2,
+    ])
+  })
+
+  // The lookahead of the sequences is for speed: it must pass every sequence Unicode lists. A text of pieces, among
+  // them the longest, read as the properties alone read it, which no lookahead guards.
+  it("finds the same joiners and tags as the properties alone, in a text built of sequences and their parts", () => {
+    const random = (() => {
+      let state = 20_261_207
+      return () => {
+        state = (state + 0x6d2b79f5) | 0
+        let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+        mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+        return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296
+      }
+    })()
+    const pieces = [
+      ...JOINED.map(([, codePoints]) => String.fromCodePoint(...codePoints)),
+      // The longest: a kiss with two skin tones, ten code points, and a family of four with a hair.
+      String.fromCodePoint(
+        0x1f469,
+        0x1f3fb,
+        0x200d,
+        0x2764,
+        0xfe0f,
+        0x200d,
+        0x1f48b,
+        0x200d,
+        0x1f468,
+        0x1f3fc,
+      ),
+      String.fromCodePoint(0x1f9d1, 0x1f3fd, 0x200d, 0x1f91d, 0x200d, 0x1f9d1, 0x1f3ff),
+      String.fromCodePoint(0x1f441, 0xfe0f, 0x200d, 0x1f5e8, 0xfe0f),
+      String.fromCodePoint(0x1f3c3, 0x1f3fd, 0x200d, 0x2642, 0xfe0f, 0x200d, 0x27a1, 0xfe0f),
+      ZWJ,
+      SMILE,
+      TONE,
+      "a",
+      " ",
+      "\u202E",
+      String.fromCodePoint(0xe0067),
+      String.fromCodePoint(0xe007f),
+      String.fromCodePoint(0x1f3f4),
+      RESERVED,
+    ]
+    const properties = new RegExp(
+      String.raw`\p{RGI_Emoji_ZWJ_Sequence}|\p{RGI_Emoji_Tag_Sequence}`,
+      "gv",
+    )
+    for (let round = 0; round < 400; round++) {
+      let text = ""
+      for (let part = 0; part < 12; part++)
+        text += pieces[Math.floor(random() * pieces.length)] ?? ""
+      const spans = Array.from(text.matchAll(properties), (found) => [
+        found.index,
+        found.index + found[0].length,
+      ])
+      const expected: number[] = []
+      for (let at = 0; at < text.length;) {
+        const character = String.fromCodePoint(text.codePointAt(at) ?? 0)
+        const span = spans.find(
+          ([start, end]) => start !== undefined && end !== undefined && at >= start && at < end,
+        )
+        if (span !== undefined) at = span[1] ?? at + 1
+        else {
+          if (INVISIBLE_CHARACTER.test(character)) expected.push(at)
+          at += character.length
+        }
+      }
+      expect({
+        text,
+        found: Array.from(charactersIn(text, INVISIBLE_CHARACTER), ({ index }) => index),
+      }).toEqual({
+        text,
+        found: expected,
+      })
+    }
+  })
+
   // The look back from a joiner over its skin tones read the whole run at each of its characters: 80,000 took 3 s,
   // 400,000 more than a minute. A joiner after them is in no sequence but a woman's, and is marked.
   it("reads a long run of skin tones before a joiner once, so a text of 400,000 is marked within a test's time", () => {
@@ -486,7 +589,13 @@ describe("a text's invisible characters marked for a reader with no window", () 
     0xe007f,
   )
   const familyOfFour = String.fromCodePoint(
-    ...[0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467, 0x200d, 0x1f466],
+    0x1f468,
+    0x200d,
+    0x1f469,
+    0x200d,
+    0x1f467,
+    0x200d,
+    0x1f466,
   )
   const technologist = String.fromCodePoint(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb)
   const longest = (text: string, max: number): string => {
@@ -537,7 +646,11 @@ describe("a text's invisible characters marked for a reader with no window", () 
         expect({ max, fits: shown.length <= max }).toEqual({ max, fits: true })
         // Whole, or a start and "…".
         expect({ max, whole: shown === text || shown.endsWith("…") }).toEqual({ max, whole: true })
-        expect({ max, hidden: hidden.test(shown) }).toEqual({ max, hidden: false })
+        // The whole sequence ends in its last tag, which is no mark: it is no cut.
+        expect({ max, hidden: shown !== text && hidden.test(shown) }).toEqual({
+          max,
+          hidden: false,
+        })
         // Nothing in it is left for another reader to mark: it is as marked as it gets.
         expect({ max, shown: markedOneLine(shown) }).toEqual({ max, shown })
         // It is the longest start that fits.

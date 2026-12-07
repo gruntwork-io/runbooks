@@ -154,9 +154,15 @@ export { MAX_FORM_TARGETS } from "../credential/lifecycle.ts"
  * and never draws: the rule a next run lists them with
  * (`NextRunScript.invisible`), so the window marks each one past the
  * list's `LIMITS.maxInvisibleCharacters` too, and window and engine count
- * alike.
+ * alike. A character on its own: a text is read with `charactersIn` and
+ * `holdsInvisibleCharacter`, which pass the joiners and tags of a
+ * recommended emoji sequence.
  */
-export { INVISIBLE_CHARACTER } from "../document/invisible.ts"
+export {
+  charactersIn,
+  holdsInvisibleCharacter,
+  INVISIBLE_CHARACTER,
+} from "../document/invisible.ts"
 
 /** What a window says after a problem's message when the parser found its likely fix: ` Did you mean "config"?`. */
 export { didYouMean } from "../document/configError.ts"

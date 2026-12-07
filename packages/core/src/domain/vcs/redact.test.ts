@@ -1,7 +1,11 @@
 import { describe, it, expect, afterEach } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { INVISIBLE_CHARACTER, markedInvisible } from "../../document/invisible.ts"
+import {
+  holdsInvisibleCharacter,
+  INVISIBLE_CHARACTER,
+  markedInvisible,
+} from "../../document/invisible.ts"
 import {
   clearRegisteredSecrets,
   redactSecrets,
@@ -147,18 +151,24 @@ describe("redactSecrets: a token split by one invisible character", () => {
   })
 })
 
-// The window draws a joiner between two emoji as part of them and marks none there, but a secret that holds emoji
-// is still one a joiner splits: marking's exception is not redaction's.
-describe("redactSecrets: a joiner between two emoji", () => {
+// The window draws a joiner in a recommended emoji sequence as part of it and marks none there, but a secret that
+// holds emoji is still one a joiner splits: marking's exception is not redaction's.
+describe("redactSecrets: a joiner in an emoji sequence", () => {
   it("is looked past, as the one that joins nothing is", () => {
     const joiner = String.fromCodePoint(0x200d)
-    const family = String.fromCodePoint(0x1f468, 0x1f469)
-    const split = String.fromCodePoint(0x1f468, 0x200d, 0x1f469)
+    const family = String.fromCodePoint(0x1f468, 0x1f469, 0x1f467)
+    const split = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+    const faces = String.fromCodePoint(0x1f600, 0x200d, 0x1f600)
     expect(INVISIBLE_CHARACTER.test(joiner)).toBe(true)
-    expect(INVISIBLE_CHARACTER.test(split)).toBe(false)
+    expect([holdsInvisibleCharacter(split), holdsInvisibleCharacter(faces)]).toEqual([false, true])
     expect(redactSecrets(`used fake-${split}-value-0001 end`, [`fake-${family}-value-0001`])).toBe(
       "used [REDACTED] end",
     )
+    expect(
+      redactSecrets(`used fake-${faces}-value-0001 end`, [
+        `fake-${faces.replace(joiner, "")}-value-0001`,
+      ]),
+    ).toBe("used [REDACTED] end")
   })
 })
 

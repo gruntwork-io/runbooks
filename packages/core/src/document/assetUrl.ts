@@ -9,7 +9,7 @@
  * Pure: it reads no file, and names a file without checking it exists.
  */
 
-import { INVISIBLE_CHARACTER } from "./invisible.ts"
+import { charactersIn, INVISIBLE_CHARACTER } from "./invisible.ts"
 
 /** The scheme main serves a session's runbook's assets/ folder at, the session's id as host. */
 export const ASSET_SCHEME = "runbook-asset"
@@ -57,6 +57,12 @@ export function assetPath(url: string): string | undefined {
 export function assetUrl(url: string, session: string): string | undefined {
   const path = assetPath(url)
   if (path === undefined) return undefined
-  const encoded = path.replace(new RegExp(INVISIBLE_CHARACTER.source, "gu"), encodeURIComponent)
+  let encoded = ""
+  let from = 0
+  for (const found of charactersIn(path, INVISIBLE_CHARACTER)) {
+    encoded += path.slice(from, found.index) + encodeURIComponent(found.text)
+    from = found.index + found.text.length
+  }
+  encoded += path.slice(from)
   return `${ASSET_SCHEME}://${session}/${encoded}`
 }

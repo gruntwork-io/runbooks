@@ -70,7 +70,7 @@ import {
   type SignInPrompt,
   type Target,
 } from "./provider.ts"
-import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
+import { holdsInvisibleCharacter } from "../document/invisible.ts"
 import { shownTargetName } from "./lifecycle.ts"
 import { isOwnerOnly, modeText } from "./stateDir.ts"
 
@@ -306,7 +306,7 @@ function interactionOf(data: {
     level.length > MAX_REACH_ID ||
     id === "" ||
     reachIdIssue(id) !== undefined ||
-    INVISIBLE_CHARACTER.test(id)
+    holdsInvisibleCharacter(id)
   )
     return undefined
   return { level, id, ...(name === undefined ? {} : { name: shownTargetName(name) }) }
