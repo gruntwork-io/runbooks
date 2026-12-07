@@ -331,16 +331,115 @@ test-e2e: build test-e2e-run
 test-e2e-run: fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
 
-# Package the app for this host into out/, unsigned and as a folder
-# (electron-builder --dir): app-out/, and in resources/bin the compiled CLI,
-# the boilerplate CLI and the plugins resources/plugins.lock pins, beside
-# resources/wasm. No installer, signing or notarizing: `just package` makes
-# this host's installers, and release.yml every platform's.
+# Package the app for this host into out/ as a folder (electron-builder
+# --dir): app-out/, and in resources/bin the compiled CLI, the boilerplate
+# CLI and the plugins resources/plugins.lock pins, beside resources/wasm.
+# `just package` makes this host's installers, and release.yml every
+# platform's.
 # Its executable is out/linux-unpacked/runbooks on Linux and
 # out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks on Apple silicon.
-[doc("Package the app for this host into out/, unsigned, as a folder")]
+#
+# On macOS it then signs the app ad hoc and builds a dmg from it,
+# out/Runbooks-0.1.0-local-<arch>.dmg. electron-builder on a host with no
+# Developer ID certificate skips signing entirely, which leaves Electron's
+# own Team ID on the framework, and macOS 14 and later crash such an app at
+# launch. So the app is signed here, each Mach-O file before the bundle that
+# holds it (dylibs and .node addons in Frameworks, each framework's Helpers
+# and Libraries, its main binary, the framework, the helper apps, the app),
+# and the dmg is made after, so it holds the signed app. The plugin
+# binaries in Resources/bin are not signed again: their release signed and
+# notarized them, and a new signature changes the hash resources/plugins.lock
+# pins (mac.signIgnore in package.json), so they are checked after.
+# Linux and Windows stop after electron-builder.
+[doc("Package the app for this host into out/ as a folder, on macOS signed ad hoc and with a dmg")]
 package-local: build fetch-boilerplate fetch-plugins compile-test-cli
+    #!/usr/bin/env bash
+    set -euo pipefail
+
     CSC_IDENTITY_AUTO_DISCOVERY=false mise x node -- npx electron-builder --dir --publish never
+
+    if [[ "$(uname)" != "Darwin" ]]; then
+        exit 0
+    fi
+
+    ENTITLEMENTS="build/entitlements.mac.plist"
+    INHERIT_ENTITLEMENTS="build/entitlements.mac.inherit.plist"
+
+    # Sign every Mach-O file under a directory.
+    sign_mach_o_files_in() {
+        local dir="$1"
+        [ -d "$dir" ] || return 0
+        find "$dir" -type f -print0 | while IFS= read -r -d '' f; do
+            if file -b "$f" | grep -q "Mach-O"; then
+                codesign --force --sign - --timestamp=none --options runtime "$f"
+            fi
+        done
+    }
+
+    for app in out/mac*/Runbooks.app; do
+        [ -d "$app" ] || continue
+        echo "Ad-hoc signing $app"
+        frameworks_dir="$app/Contents/Frameworks"
+
+        # Loose dylibs and .node addons directly under Frameworks/
+        for f in "$frameworks_dir"/*.dylib "$frameworks_dir"/*.node; do
+            [ -f "$f" ] && codesign --force --sign - --timestamp=none --options runtime "$f"
+        done
+
+        # Framework bundles: Helpers/ and Libraries/, then the main binary, then the bundle.
+        for fw in "$frameworks_dir"/*.framework; do
+            [ -d "$fw" ] || continue
+            versions="$fw/Versions/A"
+            fw_name="$(basename "$fw" .framework)"
+
+            sign_mach_o_files_in "$versions/Helpers"
+            sign_mach_o_files_in "$versions/Libraries"
+
+            if [ -f "$versions/$fw_name" ]; then
+                codesign --force --sign - --timestamp=none --options runtime "$versions/$fw_name"
+            fi
+            codesign --force --sign - --timestamp=none --options runtime "$fw"
+        done
+
+        # Helper apps
+        for helper in "$frameworks_dir"/*.app; do
+            [ -d "$helper" ] || continue
+            helper_name="$(basename "$helper" .app)"
+            if [ -f "$helper/Contents/MacOS/$helper_name" ]; then
+                codesign --force --sign - --timestamp=none --options runtime \
+                    --entitlements "$INHERIT_ENTITLEMENTS" \
+                    "$helper/Contents/MacOS/$helper_name"
+            fi
+            codesign --force --sign - --timestamp=none --options runtime \
+                --entitlements "$INHERIT_ENTITLEMENTS" "$helper"
+        done
+
+        # The app
+        codesign --force --sign - --timestamp=none --options runtime \
+            --entitlements "$ENTITLEMENTS" "$app"
+
+        echo "Verifying $app"
+        codesign --verify --deep --strict --verbose=2 "$app"
+        "{{just_executable()}}" check-plugins "" "$app/Contents/Resources/bin"
+
+        # The dmg, from the signed app
+        arch_suffix="$(basename "$(dirname "$app")")"   # mac-arm64 | mac
+        case "$arch_suffix" in
+            mac-arm64) arch="arm64" ;;
+            mac)       arch="x64"   ;;
+            *)         arch="${arch_suffix#mac-}" ;;
+        esac
+        dmg_out="out/Runbooks-0.1.0-local-${arch}.dmg"
+        rm -f "$dmg_out"
+
+        staging="$(mktemp -d)"
+        cp -R "$app" "$staging/"
+        ln -s /Applications "$staging/Applications"
+        hdiutil create -volname "Runbooks" -srcfolder "$staging" \
+            -ov -format UDZO "$dmg_out" >/dev/null
+        rm -rf "$staging"
+        echo "Built $dmg_out"
+    done
 
 # Build this host's installers into out/ with electron-builder, as
 # release.yml builds that platform's: a dmg and a zip for this Mac's arch
