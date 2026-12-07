@@ -153,8 +153,8 @@ const LINE_BREAK = /\n/g
  * `\x05` as cursor keys, and `\x1b[201~` ends a bracketed paste), and a
  * format or default-ignorable character is invisible in the window but
  * reaches the program (U+202E, U+200B): `INVISIBLE_CHARACTER`, with the
- * tab, the carriage return and U+FE0F that it lets pass in a text. A line
- * break is refused too, unless `lines`: in single quotes it is text in
+ * tab, the carriage return, and U+FE0F after an emoji, that it lets pass in
+ * a text. A line break is refused too, unless `lines`: in single quotes it is text in
  * every shell, pasted or not, and a pull request's body holds them. A word
  * over `MAX_SHELL_WORD` characters is refused as one nobody reads before
  * pasting it; it would run. The caller leaves the word's flag out of the

@@ -147,9 +147,10 @@ describe("redactSecrets: a token split by one invisible character", () => {
 })
 
 describe("what redaction looks past and what the window marks", () => {
-  // Marking passes U+FE0F for an emoji's sake, and redaction looks past ESC
-  // only where it would split ANSI colour, so each is the other's one exception.
-  it("are one set of characters, but ESC and U+FE0F", () => {
+  // Redaction looks past ESC only where it would split ANSI colour, so ESC is
+  // the one character marking has and redaction hasn't. Marking passes U+FE0F
+  // after an emoji, which one character alone can't tell, so each lone one is both.
+  it("are one set of characters, but ESC", () => {
     const marked = INVISIBLE_CHARACTER
     const looked = new RegExp(SPLITTING_RUN.source, "u")
     const onlyMarked: number[] = []
@@ -159,7 +160,7 @@ describe("what redaction looks past and what the window marks", () => {
       if (marked.test(character) && !looked.test(character)) onlyMarked.push(codePoint)
       if (looked.test(character) && !marked.test(character)) onlyLooked.push(codePoint)
     }
-    expect({ onlyMarked, onlyLooked }).toEqual({ onlyMarked: [0x1b], onlyLooked: [0xfe0f] })
+    expect({ onlyMarked, onlyLooked }).toEqual({ onlyMarked: [0x1b], onlyLooked: [] })
   })
 })
 

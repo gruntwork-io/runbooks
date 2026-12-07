@@ -37,11 +37,11 @@ const isControl = (char: string): boolean => {
 /**
  * Whether `char` is invisible (`INVISIBLE_CHARACTER`: a zero-width space, a
  * bidi override that reorders a line, the combining grapheme joiner
- * U+034F, the Hangul filler U+3164), or U+FE0F, which the rule passes for
- * an emoji's sake. A secret check compares words with every one of them
- * gone (`bare`), U+FE0F too: a host may put one inside a token it echoes.
+ * U+034F, the Hangul filler U+3164, U+FE0F on its own). A secret check
+ * compares words with every one of them gone (`bare`): a host may put one
+ * inside a token it echoes.
  */
-const isFormat = (char: string): boolean => INVISIBLE_CHARACTER.test(char) || char === "️"
+const isFormat = (char: string): boolean => INVISIBLE_CHARACTER.test(char)
 
 /**
  * Whether `char` shows as a blank: whitespace, or U+2800, the blank Braille

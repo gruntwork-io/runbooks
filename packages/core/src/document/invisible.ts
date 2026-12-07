@@ -4,8 +4,8 @@ import { cutText } from "../cut-text.ts"
  * The inside of a character class that holds every character a reader
  * doesn't see: the one set that marking (`INVISIBLE_CHARACTER`), redaction
  * (`SPLITTING_RUN`) and a shell word's check (`unsafeShellWord`) start from.
- * Each takes out its own exceptions: marking, U+FE0F and what lays a text
- * out; redaction, ESC.
+ * Each takes out its own exceptions: marking, U+FE0F after an emoji and
+ * what lays a text out; redaction, ESC.
  */
 export const INVISIBLE_CLASS = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800`
 
@@ -33,8 +33,10 @@ export const INVISIBLE_CLASS = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_
  * - The line separator U+2028, the paragraph separator U+2029 and the
  *   blank Braille pattern U+2800: Chromium draws each as a blank no reader
  *   tells from a space.
- * - But U+FE0F, which asks for an emoji's colour form, as after ⚠ in a
- *   warning; the tab and the line feed, which lay a text out; and the
+ * - But U+FE0F, which asks for an emoji's colour form, only after a
+ *   character that takes it (`\p{Emoji}`, as ⚠ in a warning, a digit's
+ *   keycap or an emoji): anywhere else it draws as nothing, so it is
+ *   listed. And the tab and the line feed, which lay a text out, and the
  *   carriage return, which ends each line of a file written on Windows and
  *   reads as the line end it is. None is listed anywhere.
  *
@@ -42,7 +44,7 @@ export const INVISIBLE_CLASS = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_
  * calls: a scan makes its own global copy from `source`.
  */
 export const INVISIBLE_CHARACTER = new RegExp(
-  String.raw`(?!\uFE0F)(?![\t\n\r])[${INVISIBLE_CLASS}]`,
+  String.raw`(?:(?![\t\n\r\uFE0F])[${INVISIBLE_CLASS}]|(?<!\p{Emoji})\uFE0F)`,
   "u",
 )
 

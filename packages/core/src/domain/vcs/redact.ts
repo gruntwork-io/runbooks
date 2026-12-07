@@ -102,8 +102,8 @@ const SHAPE_PATTERNS = [/gh[pousr]_[A-Za-z0-9_]{20,}/g, /github_pat_\w{20,}/g, /
  * draws as nothing, so a secret it splits reads whole to a person, and once
  * marked (`markedInvisible`) its halves show either side of the mark.
  *
- * Marking passes U+FE0F for an emoji's sake, and a secret it splits still
- * reads whole, so redaction looks past it. Redaction keeps ESC, which
+ * Marking passes U+FE0F after an emoji, and a secret it splits still
+ * reads whole, so redaction looks past it wherever it is. Redaction keeps ESC, which
  * marking marks: ESC starts an ANSI colour sequence in log text, so a
  * pattern's value stops at it, and the sequence's reset is not taken out
  * with the value. A tab and a line break are kept too, so a value stops at
