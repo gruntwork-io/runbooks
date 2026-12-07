@@ -54,21 +54,28 @@ function main {
 		unreadable targetCommitish
 	fi
 	# Each asset's name ends with a NUL, as a name can hold a newline. They
-	# go through a file, as bash drops a NUL from a $(...). It isn't local,
-	# so the EXIT trap can remove it once main has returned.
+	# go through a file, as bash drops a NUL from a $(...), removed as soon
+	# as it is read. Not by an EXIT trap: under bash 3.2, an error such as
+	# an unbound variable would then exit with the trap's status, 0.
+	local names_file
 	names_file=$(mktemp)
-	trap 'rm -f -- "$names_file"' EXIT
 	if ! jq -j '.assets[].name + "\u0000"' <<<"$release" >"$names_file"; then
+		rm -f -- "$names_file"
 		unreadable assets
 	fi
 	local names=() name
 	while IFS= read -r -d '' name; do
+		names+=("$name")
+	done <"$names_file"
+	rm -f -- "$names_file"
+	# ${names[@]+...} expands to nothing for no names: bash before 4.4
+	# calls an empty array unbound under set -u.
+	for name in ${names[@]+"${names[@]}"}; do
 		if [[ -z "$name" ]]; then
 			echo "::error::The draft release $VERSION has an asset with no name, which gh can't delete by name. Nothing was uploaded or deleted. Delete that asset on the draft's page, then run the workflow again."
 			exit 1
 		fi
-		names+=("$name")
-	done <"$names_file"
+	done
 	if [[ "$is_draft" != "true" ]]; then
 		echo "::error::Release $VERSION is published, not a draft: this run attaches installers only to the draft validate made. Nothing was uploaded or deleted."
 		exit 1
@@ -83,7 +90,7 @@ function main {
 		exit 1
 	fi
 
-	for name in "${names[@]}"; do
+	for name in ${names[@]+"${names[@]}"}; do
 		printf 'Deleting %q, which an earlier run left on the draft...\n' "$name"
 		# gh reads every argument after -- as an argument, so a name that
 		# starts with -, such as --help, is deleted rather than read as a flag.
