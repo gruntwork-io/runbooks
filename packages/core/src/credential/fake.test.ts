@@ -831,6 +831,52 @@ describe("the fake credential plugin", () => {
     expect(result.pinned).toBe("pinMismatch")
   })
 
+  it("answers pinMismatch to a select that leaves the pins of its sign-in, as the plugins do, and takes the pinned target", async () => {
+    const pinned: Constraints = {
+      pins: { account: "111111111111", role: "Admin" },
+      requirements: [],
+    }
+    const result = await withFake((provider) =>
+      Effect.gen(function* () {
+        yield* signIn(provider, "token", { token: TOKEN }, pinned)
+        const other = yield* kindOf(provider.select({ account: "222222222222", role: "Admin" }))
+        const none = yield* kindOf(provider.select({ account: "111111111111", role: null }))
+        const same = yield* provider.select({ account: "111111111111", role: "Admin" })
+        return { other, none, same: same.targets }
+      }),
+    )
+    expect(result).toEqual({
+      other: "pinMismatch",
+      none: "pinMismatch",
+      same: {
+        account: { id: "111111111111", name: "Production" },
+        role: { id: "Admin", name: "Admin" },
+      },
+    })
+  })
+
+  it("takes a pin by a target's name, in any case, at a level its script names, and at no other", async () => {
+    const pinned: Constraints = { pins: { account: "PRODUCTION" }, requirements: [] }
+    const answers = (script: FakeScript) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            const signedIn = yield* Effect.result(
+              signIn(provider, "token", { token: TOKEN }, pinned),
+            )
+            if (Result.isFailure(signedIn)) return signedIn.failure.kind
+            const selected = yield* Effect.result(provider.select({ account: "111111111111" }))
+            return Result.isSuccess(selected) ? "signed in" : selected.failure.kind
+          }),
+        { script },
+      )
+    const naming: FakeScript = { ...FAKE_SCRIPT, pinnedByName: ["account"] }
+    expect([await answers(naming), await answers(FAKE_SCRIPT)]).toEqual([
+      "signed in",
+      "pinMismatch",
+    ])
+  })
+
   it("answers any error a script names, one this app does not know included", async () => {
     const kinds = await withFake(
       (provider) => Effect.all([kindOf(provider.detect([], NONE)), kindOf(provider.env)]),

@@ -48,17 +48,36 @@
  * is answered by the domain as written, with no name; a pin by its id, in
  * either case, by the id and the name, as the plugin does. A Tenant ID
  * that names another tenant than the pin is refused, as the plugin refuses
- * it with pinMismatch: the id of a tenant is not its domain.
+ * it with pinMismatch: the id of a tenant is not its domain. It takes a
+ * pin of a subscription by its id or its name, without regard to case, as
+ * the plugin does.
  *
  * Unlike the plugin, it runs no `az`, so it sorts none of the text az gives
  * (the plugin sorts the codes in the block's docs), nor has a 30 second
- * limit for a check, reads no certificate, takes no subscription by its
- * name, checks a role at any scope,
+ * limit for a check, reads no certificate, checks a role at any scope,
  * gives a run a federated token in ARM_CLIENT_SECRET (the plugin gives
  * ARM_USE_CLI and no token), gives ARM_ENVIRONMENT only for a block that
  * names a cloud (the plugin gives the cloud `az` is in), and gives a run
  * none of the other Azure names: no AZURE_CONFIG_DIR, ARM_USE_CLI or
  * AZURE_AUTH_TYPE.
+ *
+ * It also answers differently from the plugin where:
+ *
+ * - The plugin lower-cases a pinned domain in what detect and signIn answer
+ *   (an interaction's id, a refusal's words); the fake keeps it as written.
+ * - A Tenant ID typed with no pin signs `az` in to that tenant, so the
+ *   plugin's `reach` then says it is reachable; the fake records a sign-in
+ *   to a tenant only where the block pins it, so `reach` still says needsMfa.
+ * - For a domain pin of another tenant that wants MFA, the plugin says az
+ *   could not get a token for the tenant without signing in again, with az's
+ *   words (AADSTS50076) in brackets; the fake says the sign-in holds no
+ *   account there.
+ * - When the login's default tenant wants MFA, the plugin's `first_token`
+ *   falls back to another tenant the login holds, answers found, and signs
+ *   in with a warning; the fake refuses with interactionRequired.
+ * - The plugin refuses with pinMismatch a subscription pin that is not in
+ *   the pinned tenant or the login's own; the fake takes a subscription
+ *   from any tenant.
  */
 import type { FakeScript } from "@runbooks/core/credential/fake"
 
@@ -148,6 +167,7 @@ export const AZURE_FAKE: FakeScript = {
     idPattern:
       "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$",
   },
+  pinnedByName: ["subscription"],
   requirements: ["roles"],
   logins: [
     {
