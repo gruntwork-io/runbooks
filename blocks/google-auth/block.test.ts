@@ -41,6 +41,8 @@ import { ADMIN_SCOPE, GOOGLE_FAKE, type GcloudMachine, googleFake } from "./fake
 // Google provider, as a window drives it: the real parser and session,
 // over an in-memory file system, with each call the engine makes of the
 // provider recorded.
+// The refusal texts that are the plugin's are copied from its source at
+// runbooks-plugins 6cb860a: crates/credential-google/src/{files,oauth,plugin,session,settings}.rs.
 
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, GoogleAuth: googleAuth }
@@ -1557,7 +1559,8 @@ describe("GoogleAuth against the fake", () => {
   })
 
   it("gives a run the gcloud configuration the plugin chose, and none for No configuration or a login that has none", async () => {
-    const ofRun = (environment: Record<string, string>) =>
+    // The configurations the person types are set up for the credentials' account, as the plugin requires.
+    const ofRun = (environment: Record<string, string>, typedConfiguration: string) =>
       trusted(
         [
           '<GoogleAuth id="typed" title="Typed" detectCredentials={false} />',
@@ -1572,7 +1575,7 @@ describe("GoogleAuth against the fake", () => {
         (s) =>
           Effect.gen(function* () {
             for (const [id, configuration] of [
-              ["typed", "production"],
+              ["typed", typedConfiguration],
               ["none", ""],
             ] as const) {
               yield* once(s, id, "SignedOut")
@@ -1596,21 +1599,24 @@ describe("GoogleAuth against the fake", () => {
     const shownConfiguration = (value: string) => ({ _tag: "Shown", value }) as const
     // gcloud's active configuration is the one the machine's environment names.
     expect(
-      await ofRun({
-        CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
-        PROD_GOOGLE_CREDENTIALS: KEY,
-        PROD_CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
-      }),
+      await ofRun(
+        {
+          CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
+          PROD_GOOGLE_CREDENTIALS: KEY,
+          PROD_CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
+        },
+        "default",
+      ),
     ).toEqual({
-      typed: shownConfiguration("production"),
+      typed: shownConfiguration("default"),
       none: shownConfiguration(""),
       active: shownConfiguration("dev"),
       gcloud: shownConfiguration("dev"),
       found: shownConfiguration("dev"),
     })
     // Without one, it is default; and a source that names none gives none.
-    expect(await ofRun({ PROD_GOOGLE_CREDENTIALS: KEY })).toEqual({
-      typed: shownConfiguration("production"),
+    expect(await ofRun({ PROD_GOOGLE_CREDENTIALS: KEY }, "dev")).toEqual({
+      typed: shownConfiguration("dev"),
       none: shownConfiguration(""),
       active: shownConfiguration("default"),
       gcloud: shownConfiguration("default"),
@@ -2122,8 +2128,9 @@ describe("a project Google won't let the account read", () => {
       _tag: "SignedOut",
       lastError: {
         kind: "pinMismatch",
+        // Every refusal of a source is joined, led by the variable the login was read from.
         message:
-          "The block uses project locked-9999, which fake-locked@example.com can't read. Sign in as an identity with access to it.",
+          "Credentials were found but can't be used: GOOGLE_CREDENTIALS: The block uses project locked-9999, which fake-locked@example.com can't read. Sign in as an identity with access to it.",
       },
     })
   })
@@ -2219,6 +2226,13 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
     expect(await named("dev\u202efoo")).toEqual([{ message: gone(String.raw`dev\u{202e}foo`) }])
   })
 
+  it("escapes a mark that is a letter in some scripts, and a Hangul filler, as the AWS and Azure fakes do", async () => {
+    const mark = String.fromCodePoint(0x09be)
+    const filler = String.fromCodePoint(0x3164)
+    expect(await named(`dev${mark}foo`)).toEqual([{ message: gone(String.raw`dev\u{9be}foo`) }])
+    expect(await named(`dev${filler}foo`)).toEqual([{ message: gone(String.raw`dev\u{3164}foo`) }])
+  })
+
   it("cuts the escaped text to 256 characters, and ends it with an ellipsis only when more is left, even in the middle of an escape", async () => {
     expect(await named("n".repeat(256))).toEqual([{ message: gone("n".repeat(256)) }])
     expect(await named("n".repeat(257))).toEqual([{ message: gone(`${"n".repeat(256)}…`) }])
@@ -2279,7 +2293,7 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
     for (const [fields, environment] of [
       [{}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "default" }],
       [{}, {}],
-      [{ configuration: "production" }, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone-9999" }],
+      [{ configuration: "dev" }, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone-9999" }],
     ] as const) {
       const identity = await throughGcloud(fields, environment)
       expect(identity?.principal).toBe("fake-gcloud@example.com")
@@ -2545,7 +2559,7 @@ describe("the Google fake, reading a sign-in's fields trimmed as Rust's trim doe
 
   it("reads a key of only U+0085 as absent, so the sign-in gives neither key nor key file", async () => {
     expect(await signedInWith("service_account", { key: "\u0085" })).toBe(
-      "Give exactly one of key, keyFile.",
+      "service_account needs key (the key's JSON) or keyFile (the key file's path).",
     )
   })
 

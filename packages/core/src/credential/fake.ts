@@ -21,10 +21,24 @@
  * secret rules on purpose, for the client's tests. A script may also read
  * what its machine holds from the environment (`machine`): the choices a
  * field lists, and what a sign-in's fields are refused for.
+ *
+ * Each fake still differs from its plugin, in the plugin's favour. The
+ * differences all three share:
+ * - An unknown sign-in method: the plugin lists its methods, the fake says
+ *   it has no method.
+ * - Params that fail the schema are refused in the words the plugin gives
+ *   params it can't read. The plugin reads them with serde, which checks no
+ *   length or count the schema sets, so it answers some such calls in other
+ *   words, or takes them.
+ * - A requirement the login does not meet: the plugin names the scopes or
+ *   roles it lacks, the fake says it lacks what the block requires.
+ * - A value a refusal quotes is escaped as Rust's `{:?}` does, by the
+ *   JavaScript runtime's Unicode tables, so a character Unicode added after
+ *   the version they hold is escaped where Rust prints it (`rustDebug.ts`).
+ * Each fake's own file lists the rest.
  */
 import path from "node:path"
-import { Clock, Effect, Layer, Option, Schema } from "effect"
-import { MAX_REACH_ID } from "@runbooks/blocks-core/contract"
+import { Clock, Effect, Layer, Option, Result, Schema } from "effect"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   memoryPluginProcess,
@@ -113,6 +127,17 @@ export interface FakePart {
   readonly sensitive?: true
   /** Where `env` sends it. Absent: the run's environment and the block's outputs. */
   readonly to?: ReadonlyArray<"env" | "output">
+  /**
+   * The sign-in field whose typed value a run gets as the part, as keys typed
+   * in are what a run gets: for a method that has the field, the value typed
+   * in it, or none when it was left out or empty; any other method's login has
+   * its own (`FakeLogin.values`).
+   */
+  readonly typedIn?: string
+  /** A setting of the part's own name, when the block gives one, is the part's value in place of what a source holds. */
+  readonly settingWins?: true
+  /** A run whose credential has none of it gets it empty, to these only: an output the variable lacks. */
+  readonly emptyTo?: ReadonlyArray<"env" | "output">
 }
 
 /** The region a detection source holds in variables (`FakeScript.sourceRegion`). */
@@ -130,7 +155,16 @@ export interface FakeSourceRegion {
    * no other source finds one.
    */
   readonly refusal: (variable: string, value: string) => string | undefined
+  /**
+   * The block's own region (the setting of the field's name) is used in place
+   * of the one a source holds, as the Google plugin does. Absent: the source's
+   * region is used, as the AWS plugin does.
+   */
+  readonly settingWins?: true
 }
+
+/** Why a path a sign-in names can't be read: no `~` to expand, not absolute, absent, no file, over its limit. */
+export type FileProblem = "noHome" | "relative" | "missing" | "notAFile" | "tooLarge"
 
 export interface FakeMethod {
   readonly name: string
@@ -144,6 +178,30 @@ export interface FakeMethod {
    */
   readonly tokenField?: string | ReadonlyArray<string>
   readonly oneOf?: ReadonlyArray<ReadonlyArray<string>>
+  /**
+   * A field that names a file holding what the field `into` would: a key
+   * file in place of a key. The plugin reads it, expanding a leading `~` to
+   * the home directory (HOME, else USERPROFILE, when not blank), and the
+   * sign-in goes on with the file's text, trimmed, as `into`'s value. Its
+   * refusals are `refusal`'s words and kind, for each `FileProblem`, with the
+   * path it shows.
+   */
+  readonly fileFields?: {
+    readonly [field: string]: {
+      readonly into: string
+      readonly maxBytes: number
+      readonly refusal: (found: { readonly path: string; readonly problem: FileProblem }) => {
+        readonly kind: Wire.ErrorKind
+        readonly message: string
+      }
+    }
+  }
+  /**
+   * The words of the plugin's refusal of a sign-in that fills none or more
+   * than one field of a `oneOf` group, with the names of those it fills. Absent:
+   * "Give exactly one of <the group>."
+   */
+  readonly oneOfWords?: (group: ReadonlyArray<string>, filled: ReadonlyArray<string>) => string
   /** Why it cannot be used: signing in with it answers this. */
   readonly unavailable?: { readonly kind: Wire.ErrorKind; readonly message: string }
   /**
@@ -252,6 +310,17 @@ export interface FakeMachine {
   ) => PluginRefusal | undefined
 }
 
+/** A source's login the plugin refused: its refusal, and the variable the credential was read from. */
+export interface DetectFailure {
+  readonly refusal: PluginRefusal
+  readonly variable: string | undefined
+}
+
+const notSignedInWords = (script: FakeScript): string => script.notSignedInWords ?? "Sign in first."
+
+/** The most ids a `reach` takes, as the plugin counts them. */
+const MAX_REACH_IDS = 100
+
 /** A way to break the secret rules or the declared names, for the credential client's tests. */
 export type FakeFault =
   /** `env` returns a name `configure` did not list. */
@@ -288,6 +357,8 @@ export interface FakeScript {
    * which holds the token. Absent, the name `names.token` gives.
    */
   readonly tokenVariable?: string
+  /** Where `env` sends the token. Absent: the run's environment only. */
+  readonly tokenTo?: ReadonlyArray<"env" | "output">
   /**
    * Other variables a source may hold the token in, read after
    * `tokenVariable` when it is unset or empty, as the Google plugin reads
@@ -309,6 +380,14 @@ export interface FakeScript {
    * lifetime.
    */
   readonly readsExpiry?: true
+  /**
+   * By level: the variables an `env` source holds a target's id in beside a
+   * login, under its prefix, and a `values` source under the same names: the
+   * first one set is read. The login found there comes with that target in
+   * place of its own, behind a pin; one the script doesn't list is used under
+   * its id as its name, as the Google plugin uses a project it can't read.
+   */
+  readonly sourceTargets?: { readonly [level: string]: ReadonlyArray<string> }
   /**
    * The region a source holds beside a login, which the login found there
    * gets as its sign-in field of `field`: its run gets it where a sign-in's
@@ -360,12 +439,34 @@ export interface FakeScript {
     readonly [field: string]: (value: string) => string | undefined
   }
   /**
-   * The words of the plugin's refusal of a sign-in that leaves out, or gives
-   * empty, fields its method needs, which it names all at once, in the
-   * method's order, before it checks the value of any. Absent, the first
-   * field is refused by its label, as "<label> is required."
+   * The words of the plugin's refusal of a sign-in's fields that aren't about
+   * one field's value: names its method lacks, fields it needs and doesn't
+   * get, a choice among fields (`FakeMethod.oneOf`) it answers in its own
+   * words. Checked before the value of any field, with the fields as the
+   * plugin reads them (`trimmedFields`), the names its method lacks as the
+   * plugin shows them and sorted, and the method's field names in order.
+   * None for a sign-in it takes. Absent: a name the method lacks is refused
+   * by itself, and the first field it needs by its label.
    */
-  readonly missingFields?: (method: string, missing: ReadonlyArray<string>) => string
+  readonly fieldProblems?: (found: {
+    readonly method: string
+    readonly fields: { readonly [name: string]: string }
+    readonly unknown: ReadonlyArray<string>
+    readonly known: ReadonlyArray<string>
+    readonly missing: ReadonlyArray<string>
+  }) => string | undefined
+  /**
+   * The words of the plugin's refusal of a value in a field that lists
+   * choices and takes no other, which the person typed: `choices` are the
+   * values it lists. Checked after the value of every other field. Absent:
+   * "<label> is not one of its choices."
+   */
+  readonly notAChoice?: (found: {
+    readonly method: string
+    readonly field: string
+    readonly value: string
+    readonly choices: ReadonlyArray<string>
+  }) => string
   /**
    * What the real plugin checks of every setting `configure` gets, as the
    * words of its refusal: a setting it doesn't have, or a value that is no
@@ -374,18 +475,36 @@ export interface FakeScript {
    */
   readonly settingChecks?: (settings: { readonly [setting: string]: string }) => string | undefined
   /**
-   * By level name: what the real plugin checks of a pin's value, as the
-   * words of its refusal, none for one it takes. A detect or sign-in whose
-   * pin it refuses answers `invalidParams` with them.
+   * What the real plugin checks of a call's pins and requirements, as the
+   * words of its refusal: a pin on a level it lacks or with a value it
+   * refuses, a requirement of a kind it doesn't check. A `detect` or `signIn`
+   * that gives such answers `invalidParams` with them, before anything else
+   * it checks. Pins come in level order, as a plugin that reads a map has no
+   * order to give. Absent: a pin on a level the script lacks and a requirement
+   * of a kind it doesn't list are refused in the fake's own words.
    */
-  readonly pinChecks?: { readonly [level: string]: (id: string) => string | undefined }
+  readonly constraintsCheck?: (
+    call: "detect" | "signIn",
+    pins: Wire.Pins,
+    requirements: ReadonlyArray<Wire.Requirement>,
+  ) => string | undefined
   /**
-   * What the real plugin checks of an `env` source's prefix, as the words
-   * of its refusal, none for one it reads. A detect with a source it
-   * refuses answers `invalidParams` with them, before it reads any. An
-   * empty prefix is none.
+   * What the real plugin checks of the sources a `detect` names, before it
+   * reads any, as the words of its refusal: an `env` prefix it won't read, a
+   * named source it lacks. A `detect` with a source it refuses answers
+   * `invalidParams` with them. Absent: a named source the script lacks is
+   * refused in the fake's own words, and every prefix is read.
    */
-  readonly prefixCheck?: (prefix: string) => string | undefined
+  /**
+   * The words of the plugin's refusal of a `detect` whose every source that
+   * held a login was refused, from the refusals in the order the sources gave
+   * them: a plugin that names them all, as the Google plugin does. Absent: the
+   * first, as it was given, as the AWS plugin answers.
+   */
+  readonly detectFailure?: (failures: ReadonlyArray<DetectFailure>) => PluginRefusal
+  /** The words of the plugin's `notSignedIn`, for a call that needs a sign-in. Absent: "Sign in first." */
+  readonly notSignedInWords?: string
+  readonly sourcesCheck?: (sources: ReadonlyArray<Wire.Source>) => string | undefined
   /**
    * What the plugin finds on its machine, from its process's environment
    * (`FakeMachine`). A script that has none lists its fields' own choices
@@ -398,12 +517,31 @@ export interface FakeScript {
   readonly targets: { readonly [level: string]: ReadonlyArray<FakeTarget> }
   /** The detection sources it names itself, each with the token of the login it finds there. */
   readonly named?: { readonly [source: string]: string }
-  /** By named source: what a login found there is given beside its token, by part, from the machine's environment (`FakeMethod.chooses`). */
+  /**
+   * By named source: what a login found there is given beside its token, by
+   * part, from the machine's environment (`FakeMethod.chooses`); none when the
+   * machine holds no login there, as the gcloud source holds none for an
+   * active configuration that is gone.
+   */
   readonly namedChooses?: {
-    readonly [source: string]: (environment: { readonly [name: string]: string }) => {
-      readonly [part: string]: string
-    }
+    readonly [source: string]: (environment: { readonly [name: string]: string }) =>
+      | {
+          readonly [part: string]: string
+        }
+      | undefined
   }
+  /**
+   * What the machine refuses of what a sign-in or a named source chose
+   * (`FakeMethod.chooses`, `namedChooses`), as the plugin refuses a gcloud
+   * configuration set up for another account than the credentials': a refusal
+   * of its own kind, before the pins and requirements are checked. A `detect`
+   * goes on to its next source, and answers the refusal, led by "Credentials
+   * were found but can't be used: ", only if none finds a login.
+   */
+  readonly choiceRefusal?: (
+    chosen: { readonly [part: string]: string },
+    environment: { readonly [name: string]: string },
+  ) => { readonly kind: Wire.ErrorKind; readonly message: string } | undefined
   /**
    * What the plugin says of a target whose `read` was refused: the words of
    * the identity's `warning` while it is selected, and of the `pinned`
@@ -440,9 +578,9 @@ export interface FakeScript {
    * What it answers for what is not listed or refused, as the plugin does:
    * an id or a domain the level does not list is `noAccess` (az says it has
    * never heard of the tenant), and a service principal's refusal is
-   * `noAccess`, for it has no person to sign in again. An id of more than
-   * `MAX_REACH_ID` characters, which the plugin's schema refuses, refuses
-   * the whole check with `invalidParams`.
+   * `noAccess`, for it has no person to sign in again. Params the schema
+   * refuses, such as an id of more than 256 characters, refuse the whole
+   * check with `invalidParams`.
    *
    * Unlike the plugin, it answers at once: no concurrency limit, no
    * overall deadline, and no `az` to ask, so it sorts no text az gives.
@@ -474,6 +612,8 @@ export interface FakeScript {
      * `invalidParams`. Absent: any text is an id.
      */
     readonly idPattern?: string
+    /** What a `signInTo` says of an id that doesn't match `idPattern`, after "id is <the id>, ": the plugin's words. */
+    readonly badId?: string
     /**
      * The sign-in field that names a target at the level, as the plugin's
      * Tenant ID names a tenant. A sign-in whose field names another target
@@ -634,6 +774,10 @@ interface SignedIn {
   readonly read?: {
     readonly parts: ReadonlyMap<string, string>
     readonly expiresAt?: number
+    /** The expiry as the plugin writes it: the source's own offset and fraction. */
+    readonly expiresText?: string
+    /** The fields it held that the block's own setting is used in place of (`FakeSourceRegion.settingWins`). */
+    readonly yielding: ReadonlyMap<string, string>
   }
   /** What the sign-in method, or the named source the login was found in, chose: by part. */
   readonly chosen?: { readonly [part: string]: string }
@@ -673,7 +817,7 @@ const invalid = (message: string) => refusal("invalidParams", message)
 const decodeParams = <T>(schema: Schema.Codec<T, unknown>, params: unknown, method: string) =>
   Effect.mapError(Schema.decodeUnknownEffect(schema)(params), () => ({
     kind: "invalidParams",
-    message: `The params of ${method} do not match its schema.`,
+    message: `the params of ${method} do not match credential.schema.json#/$defs/${method}Params`,
   }))
 
 /**
@@ -753,22 +897,22 @@ export const fakeCredentialPlugin =
           } satisfies Wire.ConfigureResult
         })
 
-      /** Pins at levels it declares, and requirements of kinds it checks; `invalidParams` otherwise. */
+      /** What the plugin refuses of the pins and requirements: `invalidParams` with its words. */
       const checkConstraints = (
         script: FakeScript,
+        call: "detect" | "signIn",
         pins: Wire.Pins,
         requirements: ReadonlyArray<Wire.Requirement>,
       ) =>
         Effect.gen(function* () {
-          for (const [level, id] of Object.entries(pins)) {
+          if (script.constraintsCheck !== undefined) {
+            const refused = script.constraintsCheck(call, pins, requirements)
+            if (refused !== undefined) return yield* invalid(refused)
+            return
+          }
+          for (const level of Object.keys(pins))
             if (!script.levels.some((declared) => declared.name === level))
               return yield* invalid(`The fake has no level ${level}.`)
-            const check = Object.hasOwn(script.pinChecks ?? {}, level)
-              ? script.pinChecks?.[level]
-              : undefined
-            const refused = check?.(id)
-            if (refused !== undefined) return yield* invalid(refused)
-          }
           for (const requirement of requirements)
             if (!script.requirements.includes(requirement.kind))
               return yield* invalid(`The fake checks no ${requirement.kind}.`)
@@ -842,6 +986,7 @@ export const fakeCredentialPlugin =
         login: FakeLogin,
         pins: Wire.Pins,
         requirements: ReadonlyArray<Wire.Requirement>,
+        held: { readonly [level: string]: string } = {},
       ) =>
         Effect.gen(function* () {
           if (login.expired === true)
@@ -868,7 +1013,12 @@ export const fakeCredentialPlugin =
             const comes = login.targets?.[level]
             if (comes === null) return yield* refusal("pinMismatch", `The login has no ${level}.`)
             if (comes !== undefined && comes !== id)
-              return yield* refusal("pinMismatch", `The login comes with ${level} ${comes}.`)
+              return yield* refusal(
+                "pinMismatch",
+                // The target a login comes with is the only one it reads: another is one the plugin can't read.
+                script.refusedRead?.pinned({ principal: login.principal, level, id }) ??
+                  `The login comes with ${level} ${comes}.`,
+              )
           }
           const unmet = requirements.flatMap((requirement): Array<Wire.Requirement> => {
             if (requirement.kind === "scopes") {
@@ -895,12 +1045,14 @@ export const fakeCredentialPlugin =
                 script.refusedRead.pinned({ principal: login.principal, level, id }),
               )
           const selected = new Map<string, Wire.Target | null>()
-          for (const [level, id] of Object.entries({ ...login.targets, ...ids })) {
+          for (const [level, id] of Object.entries({ ...login.targets, ...held, ...ids })) {
             if (id === null) {
               selected.set(level, null)
               continue
             }
-            const target = targetOf(script, level, id)
+            const target =
+              targetOf(script, level, id) ??
+              (held[level] === id && !Object.hasOwn(ids, level) ? { id, name: id } : undefined)
             if (target !== undefined) selected.set(level, target)
           }
           for (const [level, target] of selected)
@@ -965,7 +1117,7 @@ export const fakeCredentialPlugin =
           targets: Object.fromEntries(state.selected),
           ...Option.match(expiryOf(state), {
             onNone: () => ({}),
-            onSome: (expiresAt) => ({ expiresAt: new Date(expiresAt).toISOString() }),
+            onSome: (expiresAt) => ({ expiresAt: expiryTextOf(state, expiresAt) }),
           }),
           ...(warnings.length === 0 ? {} : { warnings }),
         }
@@ -1033,19 +1185,17 @@ export const fakeCredentialPlugin =
       const detect = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.DetectParams, params, "detect")
-          yield* checkConstraints(script, wire.pins, wire.requirements)
-          for (const source of wire.sources) {
-            const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
-            const refused = prefix === "" ? undefined : script.prefixCheck?.(prefix)
-            if (refused !== undefined) return yield* invalid(refused)
-          }
+          yield* checkConstraints(script, "detect", wire.pins, wire.requirements)
+          const unreadable = script.sourcesCheck?.(wire.sources)
+          if (unreadable !== undefined) return yield* invalid(unreadable)
           // A script that names no token value has none to find.
           const tokenNames = [
             script.tokenVariable ?? fakeName(script, "token")[0],
             ...(script.moreTokenVariables ?? []),
           ].filter((name): name is string => name !== undefined)
           const trim = script.trimmedFields === true
-          let unreadable: string | undefined
+          let unreadableRegion: string | undefined
+          const failures: Array<DetectFailure> = []
           for (const source of wire.sources) {
             const named = script.named ?? {}
             if (source.kind === "named" && !Object.hasOwn(named, source.name))
@@ -1057,6 +1207,7 @@ export const fakeCredentialPlugin =
                     Effect.map(fromEnv(`${source.prefix ?? ""}${name}`, trim), (found) => ({
                       ...found,
                       source: "env",
+                      variable: `${source.prefix ?? ""}${name}`,
                     })),
                   )
                 : source.kind === "values"
@@ -1070,10 +1221,18 @@ export const fakeCredentialPlugin =
                           token,
                           source: source.from,
                           method: signedInWith?.name ?? source.from,
+                          variable: name,
                         }
                       }),
                     )
-                  : [{ token: named[source.name], source: source.name, method: source.name }]
+                  : [
+                      {
+                        token: named[source.name],
+                        source: source.name,
+                        method: source.name,
+                        variable: undefined,
+                      },
+                    ]
             const set = held.filter((candidate) => candidate.token !== undefined)
             const found = set.find(
               (candidate) => loginOf(script, candidate.token ?? "") !== undefined,
@@ -1083,20 +1242,41 @@ export const fakeCredentialPlugin =
             const read = readSource(script, source, environment)
             if (read === undefined) continue
             if (read.unreadable !== undefined) {
-              unreadable ??= read.unreadable
+              unreadableRegion ??= read.unreadable
               continue
             }
             const login = loginOf(script, found.token)
-            if (login === undefined)
-              return yield* refusal(
-                "accessDenied",
-                `The token in ${found.source} is not one the fake knows.`,
-              )
-            const selected = yield* accept(script, login, wire.pins, wire.requirements)
+            if (login === undefined) {
+              failures.push({
+                refusal: {
+                  kind: "accessDenied",
+                  message: `The token in ${found.source} is not one the fake knows.`,
+                },
+                variable: found.variable,
+              })
+              continue
+            }
             const chosen =
-              source.kind === "named"
+              source.kind === "named" && Object.hasOwn(script.namedChooses ?? {}, source.name)
                 ? script.namedChooses?.[source.name]?.(environment)
-                : undefined
+                : {}
+            if (chosen === undefined) continue
+            const unusable = script.choiceRefusal?.(chosen, environment)
+            if (unusable !== undefined) {
+              failures.push({ refusal: unusable, variable: found.variable })
+              continue
+            }
+            const accepted = yield* Effect.result(
+              accept(script, login, wire.pins, wire.requirements, {
+                ...read.targets,
+                ...targetsOf(script, chosen),
+              }),
+            )
+            if (Result.isFailure(accepted)) {
+              failures.push({ refusal: accepted.failure, variable: found.variable })
+              continue
+            }
+            const selected = accepted.success
             const state = yield* signInWith(
               login,
               found.method,
@@ -1105,13 +1285,20 @@ export const fakeCredentialPlugin =
               [],
               {
                 parts: read.parts,
-                ...(read.expiresAt === undefined ? {} : { expiresAt: read.expiresAt }),
+                yielding: read.yielding,
+                ...(read.expiresAt === undefined || read.expiresText === undefined
+                  ? {}
+                  : { expiresAt: read.expiresAt, expiresText: read.expiresText }),
               },
               chosen,
             )
             return { found: true, identity: identityOf(state), source: found.source }
           }
-          if (unreadable !== undefined) return yield* invalid(unreadable)
+          const [first] = failures
+          if (first !== undefined) {
+            return yield* Effect.fail(script.detectFailure?.(failures) ?? first.refusal)
+          }
+          if (unreadableRegion !== undefined) return yield* invalid(unreadableRegion)
           return { found: false }
         })
 
@@ -1126,47 +1313,94 @@ export const fakeCredentialPlugin =
           const wire = yield* decodeParams(Wire.SignInParams, params, "signIn")
           const method = script.methods.find((offered) => offered.name === wire.method)
           if (method === undefined) return yield* invalid(`The fake has no method ${wire.method}.`)
+          yield* checkConstraints(script, "signIn", wire.pins, wire.requirements)
           if (method.unavailable !== undefined)
             return yield* refusal(method.unavailable.kind, method.unavailable.message)
-          for (const name of Object.keys(wire.fields))
-            if (!method.fields.some((field) => field.name === name))
-              return yield* invalid(`${method.name} has no field ${name}.`)
+          const known = method.fields.map((field) => field.name)
           const fields = script.trimmedFields === true ? trimmedFieldsOf(wire.fields) : wire.fields
-          const machineRefusal = machine?.refuses?.(method.name, fields)
-          if (machineRefusal !== undefined) return yield* Effect.fail(machineRefusal)
+          const unknown = Object.keys(wire.fields)
+            .filter((name) => !known.includes(name))
+            .map(shownName)
+            .sort()
           const missing = method.fields
             .filter((field) => field.required && (fields[field.name] ?? "") === "")
             .map((field) => field.name)
-          if (missing.length > 0 && script.missingFields !== undefined)
-            return yield* invalid(script.missingFields(method.name, missing))
+          const problems = script.fieldProblems?.({
+            method: method.name,
+            fields,
+            unknown,
+            known,
+            missing,
+          })
+          if (problems !== undefined) return yield* invalid(problems)
+          const lacked = Object.keys(wire.fields).find((name) => !known.includes(name))
+          if (lacked !== undefined) return yield* invalid(`${method.name} has no field ${lacked}.`)
+          const machineRefusal = machine?.refuses?.(method.name, fields)
+          if (machineRefusal !== undefined) return yield* Effect.fail(machineRefusal)
           for (const field of listedFields(method, machine)) {
             const value = fields[field.name]
             if (field.required && (value === undefined || value === ""))
               return yield* invalid(`${field.label} is required.`)
-            if (value !== undefined && field.choices !== undefined)
-              if (!field.choices.some((choice) => choice.value === value))
-                return yield* invalid(`${field.label} is not one of its choices.`)
             const check = Object.hasOwn(script.fieldChecks ?? {}, field.name)
               ? script.fieldChecks?.[field.name]
               : undefined
             const refused = value === undefined || value === "" ? undefined : check?.(value)
             if (refused !== undefined) return yield* invalid(refused)
           }
-          for (const group of method.oneOf ?? [])
-            if (group.filter((name) => (fields[name] ?? "") !== "").length !== 1)
-              return yield* invalid(`Give exactly one of ${group.join(", ")}.`)
+          for (const field of listedFields(method, machine)) {
+            const value = fields[field.name]
+            if (value !== undefined && field.choices !== undefined)
+              if (!field.choices.some((choice) => choice.value === value))
+                return yield* invalid(
+                  script.notAChoice?.({
+                    method: method.name,
+                    field: field.name,
+                    value,
+                    choices: field.choices.map((choice) => choice.value),
+                  }) ?? `${field.label} is not one of its choices.`,
+                )
+          }
+          for (const group of method.oneOf ?? []) {
+            const filled = group.filter((name) => (fields[name] ?? "") !== "")
+            if (filled.length !== 1)
+              return yield* invalid(
+                method.oneOfWords?.(group, filled) ?? `Give exactly one of ${group.join(", ")}.`,
+              )
+          }
+          const read: { [name: string]: string } = {}
+          for (const [field, spec] of Object.entries(method.fileFields ?? {})) {
+            const named = fields[field] ?? ""
+            if (named === "") continue
+            const failed = (shown: string, problem: FileProblem) => {
+              const { kind, message } = spec.refusal({ path: shown, problem })
+              return refusal(kind, message)
+            }
+            const expanded = expandHome(named, environment)
+            if (expanded === undefined) return yield* failed(named, "noHome")
+            if (!expanded.startsWith("/")) return yield* failed(expanded, "relative")
+            const files = yield* FileSystem
+            const stat = yield* Effect.option(files.stat(expanded))
+            if (Option.isNone(stat)) return yield* failed(expanded, "missing")
+            if (!stat.value.isFile) return yield* failed(expanded, "notAFile")
+            if (stat.value.size > spec.maxBytes) return yield* failed(expanded, "tooLarge")
+            const text = yield* Effect.option(files.readFile(expanded))
+            if (Option.isNone(text)) return yield* failed(expanded, "missing")
+            read[spec.into] = trimLikeRust(text.value)
+          }
           const unaccepted = method.refusal?.(
             Object.fromEntries(Object.entries(fields).filter(([, text]) => text !== "")),
             environment,
           )
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
-          yield* checkConstraints(script, wire.pins, wire.requirements)
           const unlike = fieldUnlikePin(script, method, wire)
           if (unlike !== undefined) return yield* Effect.fail(unlike)
 
           const chosen = method.chooses?.(fields, environment)
+          const unusable = script.choiceRefusal?.(chosen ?? {}, environment)
+          if (unusable !== undefined) return yield* refusal(unusable.kind, unusable.message)
           const gone = staleOf(method, fields, environment)
-          const token = gone === undefined ? tokenOf(method, fields) : gone.signsInAs
+          const token =
+            gone === undefined ? tokenOf(method, { ...fields, ...read }) : gone.signsInAs
           for (const kind of method.prompts ?? [])
             yield* prompt(notify, kind, faulty("secretInPrompt") ? token : "FAKE-CODE")
           const budget = (limits["signIn"] ?? Number.POSITIVE_INFINITY) - ANSWER_BEFORE_LIMIT_MILLIS
@@ -1188,12 +1422,20 @@ export const fakeCredentialPlugin =
           const pinned = script.reach === undefined ? undefined : wire.pins[script.reach.level]
           if (script.reach !== undefined && method.prompts !== undefined && pinned !== undefined)
             signedInTo.add(lowerCase(namedTarget(script, script.reach.level, pinned)?.id ?? pinned))
-          const selected = yield* accept(script, login, wire.pins, wire.requirements)
+          const selected = yield* accept(
+            script,
+            login,
+            wire.pins,
+            wire.requirements,
+            targetsOf(script, chosen),
+          )
+          const typedIn = Object.values(script.parts ?? {}).flatMap((part) =>
+            part.typedIn === undefined ? [] : [part.typedIn],
+          )
           const held = new Map(
             method.fields.flatMap(({ name, secret }) =>
-              secret ||
               !Object.hasOwn(fields, name) ||
-              !Object.hasOwn(script.fieldNames ?? {}, name)
+              !(typedIn.includes(name) || (!secret && Object.hasOwn(script.fieldNames ?? {}, name)))
                 ? []
                 : [[name, fields[name] ?? ""] as const],
             ),
@@ -1217,7 +1459,7 @@ export const fakeCredentialPlugin =
           const level = script.levels.find((declared) => declared.name === wire.level)
           if (level === undefined) return yield* invalid(`The fake has no level ${wire.level}.`)
           if (level.chosen === "afterSignIn" && signedIn === undefined)
-            return yield* refusal("notSignedIn", "Sign in first.")
+            return yield* refusal("notSignedIn", notSignedInWords(script))
           const login = signedIn?.login
           if (login?.fixedTargets === true)
             return yield* invalid(
@@ -1246,7 +1488,7 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.SelectParams, params, "select")
           const state = signedIn
-          if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
+          if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
           if (state.login.fixedTargets === true)
             return yield* invalid(
               "There is nothing to select for these credentials: their targets are fixed.",
@@ -1276,22 +1518,29 @@ export const fakeCredentialPlugin =
           : invalid(
               script.reach === undefined
                 ? `${method}: the fake checks no level.`
-                : `${method}: level ${level} does not offer reach: only ${script.reach.level} does.`,
+                : `${method}: level ${shownName(level)} does not offer reach: only ${script.reach.level} does`,
             )
 
       const reach = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
+          const held =
+            typeof params === "object" && params !== null && "ids" in params
+              ? params.ids
+              : undefined
+          const asked = Array.isArray(held) ? held.length : 0
+          const checks = yield* reachLevel(
+            script,
+            "reach",
+            typeof params === "object" && params !== null && "level" in params
+              ? String(params.level)
+              : "",
+          )
+          if (asked > MAX_REACH_IDS)
+            return yield* invalid(`reach: ids holds ${asked} ids, more than ${MAX_REACH_IDS}`)
           const wire = yield* decodeParams(Wire.ReachParams, params, "reach")
-          // The plugin's schema caps an id, and refuses the whole call for one past it.
-          const tooLong = wire.ids.findIndex((id) => id.length > MAX_REACH_ID)
-          if (tooLong >= 0)
-            return yield* invalid(
-              `The params of reach do not match its schema: ids[${tooLong}] is longer than ${MAX_REACH_ID} characters.`,
-            )
-          const checks = yield* reachLevel(script, "reach", wire.level)
           const pattern = checks.idPattern === undefined ? undefined : new RegExp(checks.idPattern)
           const state = signedIn
-          if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
+          if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
           return {
             targets: wire.ids.map((id, at): Wire.ReachTarget => {
               if (pattern !== undefined && !pattern.test(id))
@@ -1332,15 +1581,17 @@ export const fakeCredentialPlugin =
           const wire = yield* decodeParams(Wire.SignInToParams, params, "signInTo")
           const checks = yield* reachLevel(script, "signInTo", wire.level)
           if (checks.idPattern !== undefined && !new RegExp(checks.idPattern).test(wire.id))
-            return yield* invalid(`signInTo: id is neither a ${wire.level} id nor a domain.`)
+            return yield* invalid(
+              `signInTo: id is ${shownName(wire.id)}, ${checks.badId ?? `not a ${wire.level} id`}`,
+            )
           const state = signedIn
-          if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
+          if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
           const target = namedTarget(script, wire.level, wire.id)
           if (target === undefined)
             return yield* invalid(`The fake has no ${wire.level} ${wire.id} to sign in to.`)
           if (state.login.kind === "servicePrincipal")
             return yield* invalid(
-              "signInTo: a service principal signs in to its own tenant, with no person to sign in again.",
+              "signInTo: a service principal signs in to its own tenant, with no person to sign in again",
             )
           const method = script.methods.find((offered) => offered.name === state.method)
           for (const kind of method?.prompts ?? []) yield* prompt(notify, kind, "FAKE-CODE")
@@ -1361,7 +1612,7 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           const { script, stateDir } = config
           const state = signedIn
-          if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
+          if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
           if (state.lost)
             return yield* refusal("notSignedIn", "Choose a tenant and subscription first.")
           const now = yield* Clock.currentTimeMillis
@@ -1378,7 +1629,7 @@ export const fakeCredentialPlugin =
               name,
               value: state.login.token,
               sensitive: !faulty("secretNotSensitive"),
-              to: ["env"],
+              to: [...(script.tokenTo ?? ["env"])],
               file: false,
             })
           if (state.login.bearer === true)
@@ -1431,17 +1682,43 @@ export const fakeCredentialPlugin =
           }
           if (script.names !== undefined) {
             for (const [part, spec] of Object.entries(script.parts ?? {})) {
+              const typedField =
+                spec.typedIn !== undefined &&
+                state.read === undefined &&
+                script.methods.some(
+                  (method) =>
+                    method.name === state.method &&
+                    method.fields.some((field) => field.name === spec.typedIn),
+                )
+                  ? spec.typedIn
+                  : undefined
+              const typed = typedField === undefined ? undefined : state.fields.get(typedField)
               const value =
                 state.read?.parts.get(part) ??
                 state.chosen?.[part] ??
-                (state.read === undefined ? state.login.values?.[part] : undefined)
-              if (value !== undefined)
+                (typedField !== undefined
+                  ? typed === ""
+                    ? undefined
+                    : typed
+                  : state.read === undefined
+                    ? state.login.values?.[part]
+                    : undefined)
+              const setting = Object.hasOwn(config.given, part) ? config.given[part] : undefined
+              const given =
+                spec.settingWins === true && setting !== undefined && setting.trim() !== ""
+                  ? undefined
+                  : (value ?? (spec.emptyTo === undefined ? undefined : ""))
+              if (given !== undefined)
                 for (const name of fakeName(script, part))
                   values.push({
                     name,
-                    value,
+                    value: given,
                     sensitive: spec.sensitive === true,
-                    to: [...(spec.to ?? ["env", "output"])],
+                    to: [
+                      ...(value === undefined
+                        ? (spec.emptyTo ?? [])
+                        : (spec.to ?? ["env", "output"])),
+                    ],
                     file: false,
                   })
             }
@@ -1450,7 +1727,7 @@ export const fakeCredentialPlugin =
               for (const name of fakeName(script, "expiresAt"))
                 values.push({
                   name,
-                  value: rfc3339(expiresAt.value),
+                  value: state.read?.expiresText ?? rfc3339(expiresAt.value),
                   sensitive: false,
                   to: ["env", "output"],
                   file: false,
@@ -1488,7 +1765,7 @@ export const fakeCredentialPlugin =
             values,
             ...Option.match(expiryOf(state), {
               onNone: () => ({}),
-              onSome: (expiresAt) => ({ expiresAt: new Date(expiresAt).toISOString() }),
+              onSome: (expiresAt) => ({ expiresAt: expiryTextOf(state, expiresAt) }),
             }),
           } satisfies Wire.EnvResult
         })
@@ -1542,6 +1819,23 @@ export const fakeCredentialPlugin =
 const WHITE_SPACE_RUN = /\p{White_Space}+/u
 
 /**
+ * `path` with a leading `~` as the home directory the environment names:
+ * HOME, else USERPROFILE, whichever is not blank. None when it has one and the
+ * environment names no home. Only `~` alone or `~/` leads to one.
+ */
+const expandHome = (
+  named: string,
+  environment: { readonly [name: string]: string },
+): string | undefined => {
+  const rest = named === "~" ? "" : named.startsWith("~/") ? named.slice(2) : undefined
+  if (rest === undefined) return named
+  const home = ["HOME", "USERPROFILE"]
+    .map((name) => (Object.hasOwn(environment, name) ? environment[name] : undefined))
+    .find((held) => held !== undefined && trimLikeRust(held) !== "")
+  return home === undefined ? undefined : home.endsWith("/") ? `${home}${rest}` : `${home}/${rest}`
+}
+
+/**
  * What a source holds beside a login's token, as the plugin reads it: none when it lacks a
  * required part (it holds no login); else the parts it holds, the region it
  * holds as the sign-in field it stands for, and why the plugin refuses that
@@ -1556,10 +1850,16 @@ const readSource = (
       readonly parts: ReadonlyMap<string, string>
       readonly fields: ReadonlyMap<string, string>
       readonly expiresAt?: number
+      readonly expiresText?: string
       readonly unreadable?: string
+      /** The targets it holds by level, as ids. */
+      readonly targets: { readonly [level: string]: string }
+      /** The fields it holds that the block's own setting is used in place of. */
+      readonly yielding: ReadonlyMap<string, string>
     }
   | undefined => {
-  if (source.kind === "named") return { parts: new Map(), fields: new Map() }
+  if (source.kind === "named")
+    return { parts: new Map(), fields: new Map(), targets: {}, yielding: new Map() }
   const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
   const holds = (name: string): string | undefined => {
     const held = source.kind === "env" ? environment[`${prefix}${name}`] : source.values[name]
@@ -1575,22 +1875,46 @@ const readSource = (
   }
   const dated =
     script.readsExpiry === true ? holds(fakeName(script, "expiresAt")[0] ?? "") : undefined
-  const expiresAt = dated !== undefined && RFC_3339.test(dated) ? Date.parse(dated) : Number.NaN
-  const read = { parts, ...(Number.isNaN(expiresAt) ? {} : { expiresAt }) }
+  const expiry = dated === undefined ? undefined : parseRfc3339(dated)
+  const targets = Object.fromEntries(
+    Object.entries(script.sourceTargets ?? {}).flatMap(([level, names]) => {
+      const held = names.map(holds).find((value) => value !== undefined)
+      return held === undefined ? [] : [[level, held] as const]
+    }),
+  )
+  const read = {
+    parts,
+    targets,
+    ...(expiry === undefined ? {} : { expiresAt: expiry.millis, expiresText: expiry.text }),
+  }
   const region = script.sourceRegion
-  if (region === undefined) return { ...read, fields: new Map() }
+  if (region === undefined) return { ...read, fields: new Map(), yielding: new Map() }
   const variable = (source.kind === "env" ? region.env : region.values).find(
     (name) => holds(name) !== undefined,
   )
   const value = variable === undefined ? undefined : holds(variable)
-  if (variable === undefined || value === undefined) return { ...read, fields: new Map() }
+  if (variable === undefined || value === undefined)
+    return { ...read, fields: new Map(), yielding: new Map() }
   const unreadable = region.refusal(`${prefix}${variable}`, value)
+  const held = new Map([[region.field, value]])
   return {
     ...read,
-    fields: new Map([[region.field, value]]),
+    fields: region.settingWins === true ? new Map() : held,
+    yielding: region.settingWins === true ? held : new Map(),
     ...(unreadable === undefined ? {} : { unreadable }),
   }
 }
+
+/** The targets a choice came with: its parts named for a level of the script, by level. */
+const targetsOf = (
+  script: FakeScript,
+  chosen: { readonly [part: string]: string } | undefined,
+): { readonly [level: string]: string } =>
+  Object.fromEntries(
+    Object.entries(chosen ?? {}).filter(([part]) =>
+      script.levels.some(({ name }) => name === part),
+    ),
+  )
 
 /** `millis` as the plugins write a date and time: UTC, and only the fraction of a second it needs. */
 const rfc3339 = (millis: number): string =>
@@ -1599,8 +1923,57 @@ const rfc3339 = (millis: number): string =>
     .replace(/\.000Z$/, "Z")
     .replace(/(\.\d*[1-9])0+Z$/, "$1Z")
 
-/** A date and time as RFC 3339 writes it: `T`, seconds, optional fraction, and `Z` or an offset. */
-const RFC_3339 = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/
+/** A date and time as the `time` crate's RFC 3339 reads it: `T`, `t` or a space, seconds, a fraction, `Z` or an offset. */
+const RFC_3339 =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/
+
+/**
+ * `text` as the plugin reads and writes an RFC 3339 date and time: the
+ * instant in epoch milliseconds, and the text with its offset kept (`Z` for
+ * none), its fraction cut to nine digits and without trailing zeros. None for
+ * what the plugin ignores: a date or time that doesn't exist, an offset of 24
+ * hours or more, a second of 60.
+ */
+const parseRfc3339 = (
+  text: string,
+): { readonly millis: number; readonly text: string } | undefined => {
+  const found = RFC_3339.exec(text)
+  if (found === null) return undefined
+  const [, year, month, day, hour, minute, second, fraction = "", sign, offsetHour, offsetMinute] =
+    found
+  const numbers = [year, month, day, hour, minute, second].map(Number)
+  const [y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0] = numbers
+  const offsetMinutes =
+    sign === undefined
+      ? 0
+      : (sign === "-" ? -1 : 1) * (Number(offsetHour) * 60 + Number(offsetMinute))
+  const date = new Date(0)
+  date.setUTCFullYear(y, mo - 1, d)
+  date.setUTCHours(h, mi, s, 0)
+  if (
+    mo < 1 ||
+    mo > 12 ||
+    date.getUTCMonth() !== mo - 1 ||
+    date.getUTCDate() !== d ||
+    h > 23 ||
+    mi > 59 ||
+    s > 59 ||
+    Number(offsetHour ?? 0) > 23 ||
+    Number(offsetMinute ?? 0) > 59
+  )
+    return undefined
+  const digits = fraction.slice(0, 9).replace(/0+$/, "")
+  const millis =
+    date.getTime() - offsetMinutes * 60_000 + Number(fraction.slice(0, 3).padEnd(3, "0"))
+  const offset =
+    offsetMinutes === 0
+      ? "Z"
+      : `${offsetMinutes < 0 ? "-" : "+"}${String(Math.floor(Math.abs(offsetMinutes) / 60)).padStart(2, "0")}:${String(Math.abs(offsetMinutes) % 60).padStart(2, "0")}`
+  return {
+    millis,
+    text: `${year}-${month}-${day}T${hour}:${minute}:${second}${digits === "" ? "" : `.${digits}`}${offset}`,
+  }
+}
 
 /**
  * What a run gets under the names of sign-in field `field`: what the sign-in
@@ -1614,12 +1987,14 @@ const fieldValueOf = (config: Configured, state: SignedIn, field: string): strin
   const defaults = config.script.fieldDefaults
   const fallback =
     defaults !== undefined && Object.hasOwn(defaults, field) ? defaults[field] : undefined
-  if (fallback === undefined || (typed === "" && fallback.emptyAsksForNone === true))
-    return undefined
+  // What the credential came with beside it, which the block's own setting beats: a source's, or a configuration's.
+  const came = state.read?.yielding.get(field) ?? state.chosen?.[field]
+  if (fallback === undefined) return undefined
+  if (typed === "" && fallback.emptyAsksForNone === true) return came
   const given = Object.hasOwn(config.given, field) ? config.given[field] : undefined
   const setting =
     given === undefined || config.script.trimmedFields !== true ? given : trimLikeRust(given)
-  return setting === undefined || setting === "" ? fallback.otherwise : setting
+  return setting === undefined || setting === "" ? (came ?? fallback.otherwise) : setting
 }
 
 /**
@@ -1715,6 +2090,10 @@ const fieldUnlikePin = (
  */
 const expiryOf = (state: SignedIn): Option.Option<number> =>
   state.read?.expiresAt !== undefined ? Option.some(state.read.expiresAt) : lifetimeExpiryOf(state)
+
+/** The expiry as the plugin writes it: a source's own text, else the instant in UTC to the millisecond. */
+const expiryTextOf = (state: SignedIn, millis: number): string =>
+  state.read?.expiresText ?? new Date(millis).toISOString()
 
 const lifetimeExpiryOf = (state: SignedIn): Option.Option<number> =>
   state.login.lifetimeMillis === undefined

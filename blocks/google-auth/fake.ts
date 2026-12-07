@@ -19,8 +19,9 @@
  *   service account from `scopes`.
  * - Google Sign-In, which opens a page and waits: a user who signs in with
  *   every scope here, and chooses a project after.
- * - gcloud Config, and the `gcloud` source: a user whose configuration
- *   names fake-project-dev, with every scope here.
+ * - gcloud Config, and the `gcloud` source: a user who comes with the
+ *   project fake-project-dev, unless the configuration names another
+ *   (`GcloudMachine`), with every scope here.
  *   Its machine has the configurations default, dev and production. The
  *   configuration field lists them as the plugin does: the one an absent
  *   field uses, labelled "(active)", then "No configuration", then the rest.
@@ -63,6 +64,13 @@
  * It splits each scope a block requires on white space, as the plugin does, so
  * one entry can name several.
  *
+ * A source that holds a project, region or zone beside a login gives them to
+ * it, and so does a gcloud configuration that names them (`GcloudMachine`): the
+ * project behind a pin, the region and zone behind the block's own. A sign-in
+ * or source whose configuration is set up for another account than the
+ * credentials' is refused, as notSignedIn, naming both. The refusals of a
+ * detect's sources are joined, each led by the variable it was read from.
+ *
  * Google Sign-In needs an OAuth client: the plugin refuses a sign-in with
  * none, half of one, or a file and an id, and marks the method notConfigured
  * at configure while its environment holds none (GOOGLE_OAUTH_CLIENT_CREDENTIALS,
@@ -72,9 +80,42 @@
  * sign-in carries the client the block gives or the person types. With
  * none, the plugin refuses it in the same words.
  *
- * Unlike the plugin, it reads no key file or client file.
+ * Unlike the plugin, it reads no OAuth client file, and takes the text of a
+ * service account's key or key file as its token, not a JSON document.
+ *
+ * It differs from the plugin in these ways too, in the plugin's favour,
+ * besides what the shared fake lists (`packages/core/src/credential/fake.ts`):
+ * - A login that comes with a project reads only that one. A pin on another
+ *   is refused as a project the account can't read, which the plugin does for
+ *   a project the identity can't read; for one it can read, the plugin uses
+ *   the pin.
+ * - A gcloud sign-in with No configuration, and a sign-in or source whose
+ *   configuration names no project, get fake-project-dev; the plugin gets
+ *   none, or the quota project the Application Default Credentials' file names.
+ * - The `project` field of a Service Account Key sign-in is ignored; the
+ *   plugin uses it as the project.
+ * - The `gcloud` source with an active configuration name gcloud would not
+ *   accept finds no login; the plugin refuses it as invalidParams.
+ * - An env source whose CLOUDSDK_ACTIVE_CONFIG_NAME, under its prefix, is a
+ *   name gcloud would not accept finds the credentials beside it; the plugin
+ *   refuses it as invalidParams, "PREFIX_CLOUDSDK_ACTIVE_CONFIG_NAME must be
+ *   a gcloud configuration name".
+ * - GOOGLE_APPLICATION_CREDENTIALS is not read: a file it names is not used
+ *   and a missing one is not refused; the plugin's env source reads the file
+ *   and refuses a missing one as notSignedIn.
+ * - The credentials file a run gets goes to the environment only; the plugin
+ *   sends it to the outputs too.
+ * - The configuration field and the list of configurations a refusal gives
+ *   keep a name gcloud would not accept; the plugin drops it.
  */
-import { type FakeMachine, type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import {
+  type DetectFailure,
+  type FakeMachine,
+  type FakeScript,
+  shownName,
+} from "@runbooks/core/credential/fake"
+import type { PluginRefusal } from "@runbooks/core/plugin/memory"
+import { debugQuoted, escapeDebug } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
 /** gcloud's default scopes, which Google Sign-In asks for when a block requires none. */
@@ -132,6 +173,58 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
+/**
+ * The plugin's check of a call's pins and requirements: every pin on a level
+ * but `project`, in level order (it reads a map, so has none), then every
+ * `roles` requirement, in one refusal joined by `; `.
+ */
+const constraintsCheck = (
+  _call: "detect" | "signIn",
+  pins: { readonly [level: string]: string },
+  requirements: ReadonlyArray<{ readonly kind: string }>,
+): string | undefined => {
+  const problems = [
+    ...Object.keys(pins)
+      .filter((level) => level !== "project")
+      .sort()
+      .map(
+        (level) => `pins has level ${debugQuoted(level)}; this plugin's only level is "project"`,
+      ),
+    ...requirements
+      .filter(({ kind }) => kind === "roles")
+      .map(() => `requirements has kind "roles"; this plugin checks only "scopes"`),
+  ]
+  return problems.length === 0 ? undefined : problems.join("; ")
+}
+
+/**
+ * The plugin's check of the sources, all at once in the order given: an
+ * `env` prefix that is not upper-case letters, digits and underscores ending
+ * in one (empty is none), and a named source but adc and gcloud, each shown
+ * whole and joined by `; `.
+ */
+const sourcesCheck = (
+  sources: ReadonlyArray<{
+    readonly kind: string
+    readonly prefix?: string
+    readonly name?: string
+  }>,
+): string | undefined => {
+  const problems = sources.flatMap((source) => {
+    if (source.kind === "named")
+      return source.name === "adc" || source.name === "gcloud"
+        ? []
+        : [
+            `this plugin has no detection source named ${debugQuoted(source.name ?? "")}; its named sources are adc and gcloud`,
+          ]
+    const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
+    return prefix === "" || /^[A-Z][A-Z0-9_]*_$/.test(prefix)
+      ? []
+      : [`env prefix ${debugQuoted(prefix)} must match ^[A-Z][A-Z0-9_]*_$`]
+  })
+  return problems.length === 0 ? undefined : problems.join("; ")
+}
+
 /** The plugin's check of a sign-in's Default Region: empty, or a name, once trimmed. */
 const regionCheck = (value: string): string | undefined => {
   const trimmed = trimLikeRust(value)
@@ -178,8 +271,18 @@ export type GcloudAdc =
 
 /** The fake's machine: its gcloud configurations, and who its Application Default Credentials are. */
 export interface GcloudMachine {
-  /** In any order, each with the account it is set up for, when it has one. Any other name is one that is gone. */
-  readonly configurations: ReadonlyArray<{ readonly name: string; readonly account?: string }>
+  /**
+   * In any order, each with the account it is set up for, when it has one, and
+   * the project, region and zone it names (`core/project`, `compute/region`,
+   * `compute/zone`). Any other name is one that is gone.
+   */
+  readonly configurations: ReadonlyArray<{
+    readonly name: string
+    readonly account?: string
+    readonly project?: string
+    readonly region?: string
+    readonly zone?: string
+  }>
   readonly adc: GcloudAdc
 }
 
@@ -197,48 +300,13 @@ const DEFAULT_MACHINE: GcloudMachine = {
 const MAX_WARNED_NAME = 256
 
 /**
- * The characters Rust's `str::escape_debug` writes as `\u{hex}`, which this
- * mirrors by Unicode property, not by Rust's tables: control, private-use
- * and unassigned characters, whitespace other than the space, grapheme
- * extenders (marks Mn and Me), and the default-ignorable and format
- * characters, such as U+200B and U+202E.
- */
-const WRITTEN_AS_CODE_POINT =
-  /[\p{Cc}\p{Co}\p{Cn}\p{Cf}\p{Zl}\p{Zp}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u
-
-/** `char` as Rust's `str::escape_debug` writes it (`WRITTEN_AS_CODE_POINT`). */
-const escapedChar = (char: string): string => {
-  switch (char) {
-    case '"':
-      return '\\"'
-    case "'":
-      return "\\'"
-    case "\\":
-      return "\\\\"
-    case "\n":
-      return "\\n"
-    case "\t":
-      return "\\t"
-    case "\r":
-      return "\\r"
-    case "\0":
-      return "\\0"
-  }
-  const code = char.codePointAt(0) ?? 0
-  // Printable ASCII, and the two halfwidth marks Rust keeps.
-  if ((code >= 0x20 && code <= 0x7e) || code === 0xff9e || code === 0xff9f) return char
-  return WRITTEN_AS_CODE_POINT.test(char) ? `\\u{${code.toString(16)}}` : char
-}
-
-/**
  * `name` as the plugin's warning quotes it: every character escaped as Rust's
  * `str::escape_debug` writes it, the first MAX_WARNED_NAME characters of that
  * text, an ellipsis if any is left, in double quotes. An escape may be cut
  * in the middle.
  */
 const quotedName = (name: string): string => {
-  const written = Array.from(name).map(escapedChar).join("")
-  const chars = Array.from(written)
+  const chars = Array.from(escapeDebug(name))
   const head = chars.slice(0, MAX_WARNED_NAME).join("")
   return `"${head}${chars.length > MAX_WARNED_NAME ? "…" : ""}"`
 }
@@ -301,8 +369,50 @@ const activeConfiguration = (
   environment: { readonly [name: string]: string },
 ): { readonly [part: string]: string } => {
   const named = trimLikeRust(environment[CONFIGURATION_VARIABLE] ?? "")
-  const active = named === "" ? "default" : named
-  return machine.configurations.some(({ name }) => name === active) ? { configuration: active } : {}
+  return chosenConfiguration(machine, named === "" ? "default" : named)
+}
+
+/**
+ * What a sign-in or a source that uses configuration `name` chooses: its name,
+ * and the region and zone it names as the sign-in's Default Region and the
+ * block's default zone would give them, and the project it names as the
+ * project level. None for a name the machine lacks.
+ */
+const chosenConfiguration = (
+  machine: GcloudMachine,
+  name: string,
+): { readonly [part: string]: string } => {
+  const held = machine.configurations.find((configuration) => configuration.name === name)
+  return held === undefined
+    ? {}
+    : {
+        configuration: name,
+        ...(held.project === undefined ? {} : { project: held.project }),
+        ...(held.region === undefined ? {} : { defaultRegion: held.region }),
+        ...(held.zone === undefined ? {} : { defaultZone: held.zone }),
+      }
+}
+
+/**
+ * The plugin's refusal of a user's login whose gcloud configuration is set up
+ * for another account, naming both: `notSignedIn`. Accounts are compared
+ * without regard to case. Only the credentials of a user Google names are
+ * compared, and a configuration set up for no account matches any.
+ */
+const anotherAccount = (
+  machine: GcloudMachine,
+  chosen: { readonly [part: string]: string },
+): { readonly kind: "notSignedIn"; readonly message: string } | undefined => {
+  const name = chosen["configuration"]
+  const account = machine.configurations.find((held) => held.name === name)?.account
+  if (machine.adc.kind !== "user" || account === undefined) return undefined
+  const user = machine.adc.account
+  return account.toLowerCase() === user.toLowerCase()
+    ? undefined
+    : {
+        kind: "notSignedIn",
+        message: `gcloud configuration ${name} is set up for ${quotedName(account)}, but the Application Default Credentials sign in as ${quotedName(user)}. Choose a configuration set up for ${quotedName(user)}, or sign in without one.`,
+      }
 }
 
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
@@ -359,12 +469,43 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
     configuration: CONFIGURATION_VARIABLE,
   },
   moreTokenVariables: ACCESS_TOKEN_NAMES,
-  parts: { configuration: { to: ["env"] } },
+  parts: { configuration: { to: ["env"] }, defaultZone: { settingWins: true } },
+  // The project variables the plugin reads, in its order: gcloud's own wins.
+  sourceTargets: {
+    project: ["CLOUDSDK_CORE_PROJECT", "GOOGLE_CLOUD_PROJECT", "GOOGLE_PROJECT", "GCLOUD_PROJECT"],
+  },
+  sourceRegion: {
+    field: "defaultRegion",
+    env: ["CLOUDSDK_COMPUTE_REGION", "GOOGLE_CLOUD_REGION"],
+    values: ["CLOUDSDK_COMPUTE_REGION", "GOOGLE_CLOUD_REGION"],
+    refusal: () => undefined,
+    settingWins: true,
+  },
   trimmedFields: true,
   fieldNames: { defaultRegion: REGION_NAMES },
   fieldDefaults: { defaultRegion: { emptyAsksForNone: true } },
   fieldChecks: { defaultRegion: regionCheck },
   settingChecks,
+  constraintsCheck,
+  sourcesCheck,
+  choiceRefusal: (chosen) => anotherAccount(machine, chosen),
+  // A login that lacks a required scope is answered by itself, ahead of the other refusals.
+  // Each is led by the variable its credential was read from.
+  detectFailure: (failures) => {
+    const led = ({ refusal, variable }: DetectFailure): PluginRefusal =>
+      variable === undefined ? refusal : { ...refusal, message: `${variable}: ${refusal.message}` }
+    const unmet = failures.find(({ refusal }) => refusal.kind === "requirementNotMet")
+    return unmet !== undefined
+      ? led(unmet)
+      : {
+          kind: failures[0]?.refusal.kind ?? "internal",
+          message: `Credentials were found but can't be used: ${failures.map((failure) => led(failure).message).join("; ")}`,
+        }
+  },
+  fieldProblems: ({ method, unknown, known }) =>
+    unknown.length === 0
+      ? undefined
+      : `${method} has no field ${unknown.join(", ")}; its fields are ${known.join(", ")}`,
   machine: gcloudMachine(machine),
   methods: [
     {
@@ -378,6 +519,49 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
         field("defaultRegion", "Default Region"),
       ],
       oneOf: [["key", "keyFile"]],
+      fileFields: {
+        keyFile: {
+          into: "key",
+          maxBytes: 64 * 1024,
+          refusal: ({ path, problem }) => {
+            switch (problem) {
+              case "noHome":
+                return {
+                  kind: "invalidParams",
+                  message: "keyFile starts with ~, but no home directory is set to expand it",
+                }
+              case "relative":
+                return {
+                  kind: "invalidParams",
+                  message: `keyFile must be an absolute path, not ${path}`,
+                }
+              case "missing":
+                return {
+                  kind: "notSignedIn",
+                  message: `keyFile ${path}: the file does not exist`,
+                }
+              case "notAFile":
+                return {
+                  kind: "invalidParams",
+                  message: `keyFile ${path}: the file is a directory, FIFO, socket or device, not a regular file`,
+                }
+              case "tooLarge":
+                return {
+                  kind: "invalidParams",
+                  message: `keyFile ${path}: the file is larger than ${64 * 1024} bytes`,
+                }
+              default: {
+                const unhandled: never = problem
+                return unhandled
+              }
+            }
+          },
+        },
+      },
+      oneOfWords: (_group, filled) =>
+        filled.length === 0
+          ? "service_account needs key (the key's JSON) or keyFile (the key file's path)."
+          : "Give key or keyFile, not both.",
     },
     {
       name: "oauth",
@@ -408,7 +592,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
           ? activeConfiguration(machine, environment)
           : named === ""
             ? {}
-            : { configuration: named }
+            : chosenConfiguration(machine, named)
       },
       staleSetting: {
         variable: "CLOUDSDK_ACTIVE_CONFIG_NAME",
@@ -436,7 +620,13 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
       `The block uses project ${id}, which ${principal} can't read. Sign in as an identity with access to it.`,
   },
   named: { adc: "fake-google-adc-0001", gcloud: "fake-google-gcloud-0001" },
-  namedChooses: { gcloud: (environment) => activeConfiguration(machine, environment) },
+  // The gcloud source reads the active configuration, and holds no login when none holds it.
+  namedChooses: {
+    gcloud: (environment) => {
+      const active = activeConfiguration(machine, environment)
+      return active["configuration"] === undefined ? undefined : active
+    },
+  },
   requirements: ["scopes"],
   splitsScopes: true,
   logins: [

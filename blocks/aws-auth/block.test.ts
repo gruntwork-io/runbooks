@@ -29,6 +29,8 @@ import { AWS_FAKE } from "./fake.ts"
 // AwsAuth's request and instruction from its props, then the block through
 // the engine against the fake AWS provider, as a window drives it: the
 // real parser and session, over an in-memory file system.
+// The refusal texts that are the plugin's are copied from its source at
+// runbooks-plugins 6cb860a: crates/credential-aws/src/{detect,identity,methods,plugin,profile,region,settings}.rs.
 
 const RUNBOOK = "/rb/runbook.mdx"
 const SECRET = "fake-aws-secret-0001"

@@ -7,7 +7,8 @@
  * and a region, which the plugin refuses when it is no region name, naming
  * the variable it read it in: AWS_REGION, else AWS_DEFAULT_REGION. A run gets
  * what the plugin gives it: AWS_SECRET_ACCESS_KEY, the access key id and
- * session token a source held, or the login's own after a sign-in, and
+ * session token a source held, or a sign-in typed (an empty session token goes
+ * to the outputs when there is none), and
  * AWS_CREDENTIAL_EXPIRATION: a source's, if it is an RFC 3339 date, else the
  * login's own when its credential expires. It gets the Default
  * Region a sign-in held as AWS_REGION, and the region the source held, else
@@ -17,8 +18,11 @@
  * the block's Default Region, an env source's prefix that is not upper-case
  * letters, digits and underscores ending in one, an account pin that is not
  * 12 digits, an SSO Start URL that is not an https:// URL, and a field its
- * method needs that is left out or empty, which it names with the method's
- * other missing fields, before it checks the value of any. Its logins:
+ * method needs that is left out or empty, which it names with the fields its
+ * method lacks, before it checks the value of any. A profile it doesn't list
+ * is refused by the files that would hold it. Unlike the plugin, it reads no
+ * web identity role or token file, and asks no STS: keys it knows are valid
+ * whatever the access key id beside them, white space included. Its logins:
  *
  * - Static Credentials with the secret key `fake-aws-secret-0001`: an IAM
  *   user in account 111111111111, which it comes with, and with no role, as
@@ -30,40 +34,36 @@
  * - AWS SSO, which opens a page and waits: a user who reaches both
  *   accounts, so the person chooses an account, then a role.
  * - Local Profile `fake-dev`: as the static key's user.
+ *
+ * It differs from the plugin, in the plugin's favour, besides what the shared
+ * fake lists (`packages/core/src/credential/fake.ts`):
+ * - `targets` and `select` for keys say "There is no AWS account to choose
+ *   for these credentials: their targets are fixed" and "There is nothing to
+ *   select for these credentials: their targets are fixed"; the plugin says
+ *   "AWS has no account to choose for these credentials: their account and
+ *   role are fixed". An unknown level is "The fake has no level x"; the plugin
+ *   lists its levels. `select` asks for a sign-in before it checks the levels;
+ *   the plugin checks the levels first.
+ * - A pin the credentials do not match is "The login cannot reach account B."
+ *   for an account the login can't reach, "The login comes with account A."
+ *   for one it can, or "The login has no role."; the plugin says "these credentials are for
+ *   account A, but this block needs account B", and the same for a role.
+ * - An expired login is "The login has expired: sign in again." or "The
+ *   credential has expired: sign in again."; the plugin says "the AWS
+ *   credentials expired at <time>: sign in again".
+ * - An AWS_CREDENTIAL_EXPIRATION that is a leap second (23:59:60 in UTC) is
+ *   ignored; the plugin reads it as 23:59:59.999999999.
+ * - A login an env source with a prefix finds has the method "env"; the
+ *   plugin's is "env:PREFIX".
  */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 
 /** The longest region name the plugin takes, in bytes. */
 const MAX_REGION_LENGTH = 32
 
 /** The longest refused value the plugin shows: a longer one is more likely a key pasted into the wrong box. */
 const MAX_SHOWN_LENGTH = 20
-
-/** What Rust's `{:?}` writes for these characters in a string. */
-const ESCAPED: { readonly [char: string]: string } = {
-  "\n": "\\n",
-  "\r": "\\r",
-  "\t": "\\t",
-  "\0": "\\0",
-  '"': '\\"',
-  "\\": "\\\\",
-}
-
-/**
- * `text` in quotes as Rust's `{:?}` writes it, which the plugin's refusal
- * shows: a control, format or separator character, or a combining mark,
- * that has no name above is written `\u{code}`.
- */
-const quoted = (text: string): string =>
-  `"${Array.from(text)
-    .map((char) =>
-      Object.hasOwn(ESCAPED, char)
-        ? ESCAPED[char]
-        : /[\p{C}\p{Z}\p{Mn}\p{Me}]/u.test(char) && char !== " "
-          ? `\\u{${char.codePointAt(0)?.toString(16)}}`
-          : char,
-    )
-    .join("")}"`
 
 /**
  * Why the plugin refuses `value` as a region (`Region::parse`): lower-case
@@ -79,7 +79,7 @@ const notARegion = (value: string): string | undefined => {
   )
     return undefined
   const length = Array.from(value).length
-  const shown = length <= MAX_SHOWN_LENGTH ? quoted(value) : `a ${length}-character value`
+  const shown = length <= MAX_SHOWN_LENGTH ? debugQuoted(value) : `a ${length}-character value`
   return `${shown} is not an AWS region name like us-east-1`
 }
 
@@ -118,20 +118,64 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
 }
 
 /**
- * The plugin's check of an `env` source's prefix: upper-case letters,
- * digits and underscores, starting with a letter and ending with an
- * underscore. It shows the first 64 characters.
+ * The plugin's check of the sources: the first it can't read, in the order
+ * given. An `env` prefix is upper-case letters, digits and underscores,
+ * starting with a letter and ending with an underscore (empty is none); AWS
+ * names no source. Each shows the first 64 characters of what it refuses.
  */
-const prefixCheck = (prefix: string): string | undefined =>
-  /^[A-Z][A-Z0-9_]*_$/.test(prefix)
-    ? undefined
-    : `the env source's prefix ${quoted(Array.from(prefix).slice(0, 64).join(""))} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`
+const sourcesCheck = (
+  sources: ReadonlyArray<{
+    readonly kind: string
+    readonly prefix?: string
+    readonly name?: string
+  }>,
+): string | undefined => {
+  for (const source of sources) {
+    if (source.kind === "named")
+      return `AWS has no detection source named ${debugQuoted(
+        Array.from(source.name ?? "")
+          .slice(0, 64)
+          .join(""),
+      )}: it reads env and an earlier block's values`
+    const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
+    if (prefix !== "" && !/^[A-Z][A-Z0-9_]*_$/.test(prefix))
+      return `the env source's prefix ${debugQuoted(Array.from(prefix).slice(0, 64).join(""))} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`
+  }
+  return undefined
+}
 
 /** The plugin's check of an account pin: 12 digits. It shows the first 32 characters. */
 const accountPinCheck = (id: string): string | undefined =>
   /^[0-9]{12}$/.test(id)
     ? undefined
-    : `the account pin is invalid: ${quoted(Array.from(id).slice(0, 32).join(""))} is not an AWS account id: it should be 12 digits`
+    : `the account pin is invalid: ${debugQuoted(Array.from(id).slice(0, 32).join(""))} is not an AWS account id: it should be 12 digits`
+
+/**
+ * The plugin's check of a call's pins and requirements: the first pin it
+ * refuses, in level order (it reads a map, so has none), then any requirement,
+ * which AWS has no kind of. A level it lacks is shown as the first 64
+ * characters of its name.
+ */
+const constraintsCheck = (
+  _call: "detect" | "signIn",
+  pins: { readonly [level: string]: string },
+  requirements: ReadonlyArray<unknown>,
+): string | undefined => {
+  for (const [level, value] of Object.entries(pins).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
+    if (level === "account") {
+      const refused = accountPinCheck(value)
+      if (refused !== undefined) return refused
+    } else if (level === "role") {
+      if (value === "") return "the role pin is empty"
+    } else
+      return `pins has level ${debugQuoted(Array.from(level).slice(0, 64).join(""))}, but AWS's levels are account and role`
+  }
+  return requirements.length === 0
+    ? undefined
+    : "AWS sign-in takes no requirements: remove them from the request"
+}
 
 /** The longest SSO Start URL the plugin takes, in bytes. */
 const MAX_START_URL_BYTES = 2048
@@ -164,7 +208,11 @@ export const AWS_FAKE: FakeScript = {
     sessionToken: "AWS_SESSION_TOKEN",
     expiresAt: "AWS_CREDENTIAL_EXPIRATION",
   },
-  parts: { accessKeyId: { required: true }, sessionToken: { sensitive: true } },
+  tokenTo: ["env", "output"],
+  parts: {
+    accessKeyId: { required: true, typedIn: "accessKeyId" },
+    sessionToken: { sensitive: true, typedIn: "sessionToken", emptyTo: ["output"] },
+  },
   readsExpiry: true,
   sourceRegion: {
     field: "defaultRegion",
@@ -182,13 +230,23 @@ export const AWS_FAKE: FakeScript = {
     ssoRegion: regionCheck("ssoRegion"),
     ssoStartUrl: startUrlCheck,
   },
+  notSignedInWords: "not signed in to AWS: sign in first",
   settingChecks,
-  prefixCheck,
-  missingFields: (method, missing) => `the ${method} method needs ${missing.join(", ")}`,
-  pinChecks: {
-    account: accountPinCheck,
-    role: (name) => (name === "" ? "the role pin is empty" : undefined),
+  sourcesCheck,
+  fieldProblems: ({ method, unknown, known, missing }) => {
+    const parts = [
+      ...(missing.length === 0 ? [] : [`the ${method} method needs ${missing.join(", ")}`]),
+      ...(unknown.length === 0
+        ? []
+        : [
+            `the ${method} method has no field ${unknown.join(", ")}: its fields are ${known.join(", ")}`,
+          ]),
+    ]
+    return parts.length === 0 ? undefined : parts.join("; ")
   },
+  notAChoice: ({ value, choices }) =>
+    `there is no AWS profile ${debugQuoted(value)} in ~/.aws/config or ~/.aws/credentials: ${choices.length === 0 ? "there are no profiles" : `the profiles are ${choices.join(", ")}`}`,
+  constraintsCheck,
   methods: [
     {
       name: "credentials",
