@@ -188,6 +188,31 @@ const LACKS = "The signed-in identity does not hold what the block requires."
 const credentialError = (kind: CredentialError["kind"], message: string, more = {}) =>
   new CredentialError({ kind, message, ...more })
 
+/**
+ * A cloud provider that detects a login at the role its pins name and, as the
+ * plugins do, refuses a `select` of another role than the one its last
+ * `detect` was pinned to: a provider holds its pins, so a login it had, with
+ * the targets it had, is refused once the block's pins change.
+ */
+const followingItsRolePin = (config: ProviderConfig): ScriptedProvider => {
+  let pinned: string | undefined
+  return cloud({
+    detect: (_sources, { pins }) => {
+      pinned = pins["role"]
+      return found(who("111", pins["role"] ?? null))
+    },
+    select: (targets) =>
+      pinned !== undefined && targets["role"] !== pinned
+        ? Effect.fail(
+            credentialError(
+              "pinMismatch",
+              `The block pins role ${pinned}, not ${targets["role"]}.`,
+            ),
+          )
+        : Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+  })(config)
+}
+
 // ---------------------------------------------------------------------------
 // The session
 // ---------------------------------------------------------------------------
@@ -246,6 +271,13 @@ const movesOf = (block: string) =>
 
 /** The credential block `block` as it is now, which the test made one. */
 const credentialOf = (rb: EnvSession, block: string) => Effect.map(rb.view(block), asCredential)
+
+/**
+ * `block`'s state once it is Ready or SignedOut, whichever it moves to first,
+ * so a test that expects one fails on the other with the reason the block gave.
+ */
+const settles = (rb: EnvSession, block: string) =>
+  Effect.race(rb.until(block, "Ready"), rb.until(block, "SignedOut"))
 
 /**
  * A trusted session of `runbook` whose credential providers are `scripts`.
@@ -1126,10 +1158,7 @@ describe("detecting a credential", () => {
         '<CloudLogin id="cloud" title="As {{ .inputs.name }}" account="111" role="{{ .inputs.role }}" inputsId="config" />',
       ),
       {
-        cloud: cloud({
-          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
-          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
-        }),
+        cloud: followingItsRolePin,
       },
       (rb) =>
         Effect.gen(function* () {
@@ -1181,10 +1210,7 @@ describe("detecting a credential", () => {
     await withCloud(
       SIGNS_IN_WITH_FORM,
       {
-        cloud: cloud({
-          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
-          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
-        }),
+        cloud: followingItsRolePin,
       },
       (rb) =>
         Effect.gen(function* () {
@@ -2384,7 +2410,7 @@ describe("a detected login the block pins", () => {
     })
   })
 
-  it("selects a pinned target the detected login does not name, then checks it", async () => {
+  it("selects a pinned target the detected login does not name, then takes what the provider answers", async () => {
     const accountOnly: Identity = {
       ...who("111"),
       targets: { account: who("111").targets.account! },
@@ -2442,25 +2468,66 @@ describe("a detected login the block pins", () => {
   })
 
   // azure-signin.test.ts
-  it("refuses an environment service principal from another tenant than the block's pin", async () => {
+  it("refuses a login the provider answers with no target at a level the block pins", async () => {
+    const noAccount: Identity = {
+      ...who("222"),
+      targets: { role: who("222").targets["role"] ?? null },
+    }
     await withCloud(
       runbookOf('<CloudLogin id="cloud" account="111" />', DEPLOY),
-      { cloud: cloud({ detect: () => found(who("222")) }) },
+      {
+        cloud: cloud({
+          detect: () => found(noAccount),
+          select: () => Effect.succeed(noAccount),
+        }),
+      },
       (rb) =>
         Effect.gen(function* () {
           const state = yield* rb.until("cloud", "SignedOut")
           expect(state).toMatchObject({ lastError: { kind: "pinMismatch" } })
           expect(state._tag === "SignedOut" && state.lastError?.message).toBe(
-            "The block pins account 111; arn:cloud::222:role/Admin is at 222.",
+            "The block pins account 111; arn:cloud::222:role/Admin is at no account.",
           )
           expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
           expect((yield* rb.outputs).cloud).toBeUndefined()
         }),
     )
-    expect(callsOf("cloud")).toEqual(["open", "describe", "detect"])
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "select"])
   })
 
-  it("checks a pin the provider's select did not honour", async () => {
+  // The provider is the authority on whether a target meets a pin: it takes a tenant by its
+  // domain or its id in either case, a subscription by its name, and the engine cannot.
+  it("takes the target the provider answers at a pinned level, whatever its id, because the provider matched it", async () => {
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" account="111" />', DEPLOY),
+      { cloud: cloud({ detect: () => found(who("222")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* settles(rb, "cloud")).toMatchObject({
+            _tag: "Ready",
+            identity: who("222"),
+          })
+          expect(yield* rb.status("cloud")).toEqual(done)
+        }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("refuses a select that leaves a pinned level with no target", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" role="Admin" />',
+      {
+        cloud: cloud({
+          detect: () => found({ ...who("111"), targets: {} }),
+          select: () => Effect.succeed({ ...who("111"), targets: {} }),
+        }),
+      },
+      (rb) => rb.until("cloud", "SignedOut"),
+    )
+    expect(callsOf("cloud")).not.toContain("env")
+  })
+
+  it("takes the target a select answers at a pinned level, whatever its id, because the provider matched it", async () => {
     await withCloud(
       '<CloudLogin id="cloud" account="111" role="Admin" />',
       {
@@ -2469,9 +2536,15 @@ describe("a detected login the block pins", () => {
           select: () => Effect.succeed(who("111", "ReadOnly")),
         }),
       },
-      (rb) => rb.until("cloud", "SignedOut"),
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* settles(rb, "cloud")).toMatchObject({
+            _tag: "Ready",
+            identity: who("111", "ReadOnly"),
+          })
+        }),
     )
-    expect(callsOf("cloud")).not.toContain("env")
+    expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "Admin" }]])
   })
 })
 
