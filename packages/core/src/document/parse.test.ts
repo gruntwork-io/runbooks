@@ -2252,6 +2252,18 @@ describe("parseRunbook", () => {
       expect(refused[0]?.location.block?.tag).toBe(`${"U".repeat(60)}…`)
     })
 
+    // A prop's name is the author's too, and the location of its warning carries it, apart from the message.
+    it("holds a prop's name in the location of its warning as its message quotes it, at most 60 characters and each invisible one named", () => {
+      const joiner = String.fromCodePoint(0x200c)
+      const name = `a${joiner}${"x".repeat(100_000)}`
+      const warned = parsed(`<Run id="a" command="ls" ${name}="1" />`).warnings
+      expect(warned.map(({ code }) => code)).toEqual(["unknownProp"])
+      expect(warned[0]?.location.prop).toBe(`a<U+200C>${"x".repeat(58)}…`)
+      const refused = errors(`<Run id="a" command="ls" ${name}={1n} />`)
+      expect(refused.map(({ code }) => code)).toEqual(["badProp"])
+      expect(refused[0]?.location.prop).toBe(`a<U+200C>${"x".repeat(58)}…`)
+    })
+
     it("ignores a front matter title that isn't text, with a warning at its line", () => {
       for (const [value, kind] of [
         ["2024", "a number"],
