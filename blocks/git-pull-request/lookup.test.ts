@@ -72,6 +72,8 @@ const REMOTES: Readonly<Record<string, string | undefined>> = {
   // A repository whose clone checked out the branch trunk (`RepositoryRef.branch`).
   trunk: "https://github.com/acme/trunk.git",
   late: "https://github.com/acme/late.git",
+  // An origin on plain http whose host is a megabyte long: the words that name it are the lookup's to cut.
+  longhost: `http://${"a".repeat(1_000_000)}/acme/infra.git`,
 }
 
 /** Each GitPullRequest block of the page: its tag, the Clone it names, and the account whose login it names. */
@@ -95,6 +97,7 @@ const PAGE = {
   "pr-glplain": { repository: "lab", account: "glplain" },
   "pr-embedded": { repository: "embedded", account: "ghplain" },
   "pr-embeddedplain": { repository: "embeddedplain", account: "ghplain" },
+  "pr-longhost": { repository: "longhost", account: "gh" },
 } as const satisfies Record<string, { tag?: string; repository: string; account?: Account }>
 type Page = keyof typeof PAGE
 
@@ -605,6 +608,24 @@ describe("GitPullRequest's lookup, when there is no list to give", () => {
         const reply = yield* ask("pr-plain", LABELS)
         expect(reply).toMatchObject({ _tag: "NoLabels", why: "otherHost" })
         expect((reply as { said: string }).said).toContain("uses plain http")
+        expect(calls).toEqual([])
+      }),
+    )
+  })
+
+  it("keeps the words about an origin's host to a few hundred characters however long the host, and they still say what is wrong", async () => {
+    await withLookups(never, ({ ask, calls, signIn, wire }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh", "pr-longhost")
+        const reply = yield* ask("pr-longhost", LABELS)
+        expect(reply).toMatchObject({ _tag: "NoLabels", why: "otherHost" })
+        const said = (reply as { said: string }).said
+        expect(said.length).toBeLessThan(500)
+        expect(wire(reply).length).toBeLessThan(500)
+        expect(said).toContain(
+          "uses plain http, and the GitHub token is only sent over https. Point origin at an https or SSH URL",
+        )
+        expect(said).toContain("This repository's origin on aaaa")
         expect(calls).toEqual([])
       }),
     )

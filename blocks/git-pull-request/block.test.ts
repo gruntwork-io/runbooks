@@ -1204,6 +1204,33 @@ describe("GitPullRequest's run", () => {
     }
   })
 
+  // The run's failure is the engine's message, which it refuses past 524,288
+  // characters, and the window draws whole: an origin's text, from the runbook's
+  // repository, is quoted to a line and cut, as a forge's words are.
+  it("keeps what a failure quotes of origin to a few hundred characters each, however long origin is", async () => {
+    const long = "a".repeat(1_000_000)
+    const failures = await Promise.all(
+      [
+        `http://${long}/acme/infra.git`,
+        `https://github.com/${long}`,
+        `git@github.com:${"a?".repeat(500_000)}/r.git`,
+        `git@github.com:o/${"r?".repeat(500_000)}.git`,
+      ].map(async (remote) => {
+        const result = await run({ provider: "github" }, { repo: { ...github(), remote } })
+        expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+        return result.failure ?? ""
+      }),
+    )
+    for (const failure of failures) expect(failure.length).toBeLessThan(1_000)
+    expect(failures[0]).toContain("uses plain http, and the GitHub token is only sent over https")
+    expect(failures[1]).toContain(
+      "couldn't read an owner and a repository from this repository's origin",
+    )
+    expect(failures[2]).toContain("is not a GitHub owner")
+    expect(failures[3]).toContain("is not a GitHub repository")
+    expect(failures[3]).toContain("Point origin at the repository on github.com")
+  })
+
   it("opens the request for any owner and repository GitHub names", async () => {
     // A managed user's name ends in "_" and the enterprise's shortcode.
     const repo: Repo = { ...github(), remote: "git@github.com:octocat_acme/.github.git" }
