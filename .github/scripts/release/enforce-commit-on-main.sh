@@ -33,11 +33,18 @@ function main {
 	local status
 	status=$(jq -r '.status' <<<"$compare")
 	case "$status" in
-	identical | ahead)
-		printf 'Input commit %s is on main: main is %s of it.\n' "$commit" "$status"
+	identical)
+		printf "Input commit %s is on main: it is main's head.\n" "$commit"
 		;;
-	behind | diverged)
-		printf '::error::Input commit is %s: expected a commit on main, but main is %s of it, so main does not hold it. Merge it into main, then release a commit main holds.\n' "$commit" "$status"
+	ahead)
+		printf 'Input commit %s is on main: main is ahead of it.\n' "$commit"
+		;;
+	behind)
+		printf '::error::Input commit is %s: expected a commit on main, but main is behind it (GitHub compares them as behind), so main does not hold it. Merge it into main, then release a commit main holds.\n' "$commit"
+		exit 1
+		;;
+	diverged)
+		printf '::error::Input commit is %s: expected a commit on main, but main has diverged from it (GitHub compares them as diverged), so main does not hold it. Release a commit main holds.\n' "$commit"
 		exit 1
 		;;
 	*)
