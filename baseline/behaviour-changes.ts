@@ -593,8 +593,6 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A runbook with configuration errors in blocks no step runs passes its test cases; the errors are listed",
     after:
       "Each test case with no config_error step fails before any block runs; the first to fail lists the errors as the window does, and each later one says it has the same; a case with one is judged by its steps",
-    unpinned:
-      "The one baseline fixture with errors, testdata/sample-runbooks/error-scenarios, has config_error steps, as does each blocks/*/testdata/misconfigured case. packages/cli/src/testCommand.test.ts tests the failure and the case that expects the errors",
   },
   /**
    * What a file or folder a block names may hold, and the inputs its files
@@ -669,6 +667,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "github-pull-request.patch": ["repository"],
   "next-app.patch": ["repository"],
   "kitchen-sink.patch": ["runbookEnv", "cd", "repository"],
+  "error-scenarios.patch": ["testsFailOnConfigErrors"],
 }
 
 /** The patch files on disk. */
