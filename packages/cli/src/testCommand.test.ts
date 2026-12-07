@@ -2923,10 +2923,11 @@ ${steps([...ids.slice(0, MAX_ERRORS), ids[broken - 1]!])}`,
           ["failed", []],
           ["failed", []],
         ])
-        for (const test of tests) {
-          expect(test.message).toStartWith("The runbook has 5 configuration errors")
-          expect(test.message).toContain("And 5 more errors from here on, not listed one by one.")
-        }
+        // The second case leaves the same error, whichever block carrying it its steps name.
+        const [first, second] = tests
+        expect(first!.message).toStartWith("The runbook has 5 configuration errors")
+        expect(first!.message).toContain("And 5 more errors from here on, not listed one by one.")
+        expect(second!.message).toStartWith("The runbook has the same 5 configuration errors")
         expect(seen.runs).toBe(0)
       })
 

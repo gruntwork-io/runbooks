@@ -1735,8 +1735,8 @@ const openInProcess =
  * What the test cases of one runbook share about its configuration errors:
  * those its session's document lists, from the first case to open a session,
  * and which sets of them a failed case has listed, so the rest need not. A
- * set is what the case leaves unexpected, named by the indexes of the blocks
- * its `config_error` steps name.
+ * set is the errors a case leaves unexpected (`unexpectedBlocks`), whichever
+ * steps leave them, named by the blocks they are in.
  */
 interface SharedErrors {
   errors: DocumentErrors | undefined
@@ -1765,14 +1765,27 @@ function namedForErrors(
 function unexpectedBlocks(
   misconfigured: ReadonlyArray<ErroredBlock & { readonly index: number }>,
   named: ReadonlySet<number>,
-): ReadonlyArray<ErroredBlock> {
+): ReadonlyArray<ErroredBlock & { readonly index: number }> {
   return misconfigured.flatMap((block) => {
     const errors = named.has(block.index)
       ? block.errors.filter((error) => error.rest !== undefined)
       : block.errors
-    return errors.length === 0 ? [] : [{ tag: block.tag, errors }]
+    return errors.length === 0 ? [] : [{ index: block.index, tag: block.tag, errors }]
   })
 }
+
+/**
+ * Names the errors `left` holds, in document order: each block's index, and
+ * `r` when the error that counts the rest is one of them. Two cases that
+ * leave the same errors have the same name, whichever steps leave them.
+ */
+const setOf = (left: ReadonlyArray<ErroredBlock & { readonly index: number }>): string =>
+  left
+    .map(
+      ({ index, errors }) =>
+        `${index}${errors.some((error) => error.rest !== undefined) ? "r" : ""}`,
+    )
+    .join(",")
 
 /** One test case, begun at `started`, as `runCase` runs it. */
 const runCaseFrom = <R extends Registry, E, Q>(
@@ -1803,12 +1816,10 @@ const runCaseFrom = <R extends Registry, E, Q>(
       const errors = (shared.errors ??= documentErrors(misconfigured, loaded.file))
       // A `config_error` step expects its own block's errors and no other's.
       const named = namedForErrors(loaded.document, test.steps ?? [])
-      const unexpected =
-        named.size === 0
-          ? errors
-          : documentErrors(unexpectedBlocks(misconfigured, named), loaded.file)
-      if (unexpected.total > 0) {
-        const set = [...named].sort((a, b) => a - b).join(",")
+      const left = unexpectedBlocks(misconfigured, named)
+      if (left.length > 0) {
+        const unexpected = named.size === 0 ? errors : documentErrors(left, loaded.file)
+        const set = setOf(left)
         const message = failedOnErrors(unexpected, shared.listed.has(set))
         shared.listed.add(set)
         return yield* failedCase(test.name, started, message)
