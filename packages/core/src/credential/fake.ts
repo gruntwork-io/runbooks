@@ -21,6 +21,20 @@
  * secret rules on purpose, for the client's tests. A script may also read
  * what its machine holds from the environment (`machine`): the choices a
  * field lists, and what a sign-in's fields are refused for.
+ *
+ * Each fake still differs from its plugin, in the plugin's favour. The
+ * differences all three share:
+ * - An unknown sign-in method: the plugin lists its methods, the fake says
+ *   it has no method.
+ * - Params that do not match the schema, such as an unknown requirement kind:
+ *   the plugin names the schema (`credential.schema.json#/$defs/...Params`),
+ *   the fake says only that the params of the call do not match its schema.
+ * - A requirement the login does not meet: the plugin names the scopes or
+ *   roles it lacks, the fake says it lacks what the block requires.
+ * - A value a refusal quotes is escaped as Rust's `{:?}` does, by the
+ *   JavaScript runtime's Unicode tables, so a character Unicode added after
+ *   the version they hold is escaped where Rust prints it (`rustDebug.ts`).
+ * Each fake's own file lists the rest.
  */
 import path from "node:path"
 import { Clock, Effect, Layer, Option, Result, Schema } from "effect"

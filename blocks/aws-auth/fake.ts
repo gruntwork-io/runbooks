@@ -34,6 +34,26 @@
  * - AWS SSO, which opens a page and waits: a user who reaches both
  *   accounts, so the person chooses an account, then a role.
  * - Local Profile `fake-dev`: as the static key's user.
+ *
+ * It differs from the plugin, in the plugin's favour, besides what the shared
+ * fake lists (`packages/core/src/credential/fake.ts`):
+ * - `targets` and `select` for keys say "There is no AWS account to choose
+ *   for these credentials: their targets are fixed" and "There is nothing to
+ *   select for these credentials: their targets are fixed"; the plugin says
+ *   "AWS has no account to choose for these credentials: their account and
+ *   role are fixed". An unknown level is "The fake has no level x"; the plugin
+ *   lists its levels. `select` asks for a sign-in before it checks the levels;
+ *   the plugin checks the levels first.
+ * - A pin the credentials do not match is "The login comes with account A.",
+ *   or "The login has no role."; the plugin says "these credentials are for
+ *   account A, but this block needs account B", and the same for a role.
+ * - An expired login is "The login has expired: sign in again." or "The
+ *   credential has expired: sign in again."; the plugin says "the AWS
+ *   credentials expired at <time>: sign in again".
+ * - An AWS_CREDENTIAL_EXPIRATION that is a leap second (23:59:60 in UTC) is
+ *   ignored; the plugin reads it as 23:59:59.999999999.
+ * - A login an env source with a prefix finds has the method "env"; the
+ *   plugin's is "env:PREFIX".
  */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"

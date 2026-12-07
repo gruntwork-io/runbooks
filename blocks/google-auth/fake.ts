@@ -19,8 +19,9 @@
  *   service account from `scopes`.
  * - Google Sign-In, which opens a page and waits: a user who signs in with
  *   every scope here, and chooses a project after.
- * - gcloud Config, and the `gcloud` source: a user whose configuration
- *   names fake-project-dev, with every scope here.
+ * - gcloud Config, and the `gcloud` source: a user who comes with the
+ *   project fake-project-dev, unless the configuration names another
+ *   (`GcloudMachine`), with every scope here.
  *   Its machine has the configurations default, dev and production. The
  *   configuration field lists them as the plugin does: the one an absent
  *   field uses, labelled "(active)", then "No configuration", then the rest.
@@ -81,6 +82,27 @@
  *
  * Unlike the plugin, it reads no OAuth client file, and takes the text of a
  * service account's key or key file as its token, not a JSON document.
+ *
+ * It differs from the plugin in these ways too, in the plugin's favour,
+ * besides what the shared fake lists (`packages/core/src/credential/fake.ts`):
+ * - A login that comes with a project reads only that one. A pin on another
+ *   is refused as a project the account can't read, which the plugin does for
+ *   a project the identity can't read; for one it can read, the plugin uses
+ *   the pin.
+ * - A gcloud sign-in with No configuration, and a sign-in or source whose
+ *   configuration names no project, get fake-project-dev; the plugin gets
+ *   none, or the quota project the Application Default Credentials' file names.
+ * - The `project` field of a Service Account Key sign-in is ignored; the
+ *   plugin uses it as the project.
+ * - The `gcloud` source with an active configuration name gcloud would not
+ *   accept finds no login; the plugin refuses it as invalidParams.
+ * - GOOGLE_APPLICATION_CREDENTIALS is not read: a file it names is not used
+ *   and a missing one is not refused; the plugin's env source reads the file
+ *   and refuses a missing one as notSignedIn.
+ * - The credentials file a run gets goes to the environment only; the plugin
+ *   sends it to the outputs too.
+ * - The configuration field and the list of configurations a refusal gives
+ *   keep a name gcloud would not accept; the plugin drops it.
  */
 import {
   type DetectFailure,
