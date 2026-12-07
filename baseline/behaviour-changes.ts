@@ -1,5 +1,5 @@
 /**
- * The forty behaviour changes the rebuild makes on purpose
+ * The forty-one behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -60,6 +60,7 @@ export type BehaviourChange =
   | "inheritedVariable"
   | "templateInputWait"
   | "keyOfKeylessField"
+  | "testsFailOnConfigErrors"
 
 interface Change {
   readonly before: string
@@ -507,6 +508,18 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A configuration error at the place it is written, naming the field, its form and its type; runbooks validate doesn't report it",
     unpinned:
       "No baseline fixture reads a key of a field (testdata/ has no {{ .inputs.X.Y }}), and no old e2e spec does. packages/core/src/engine/engine.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts test the error.",
+  },
+  /**
+   * Today's test CLI listed a runbook's configuration errors and failed no
+   * test case for them: only a step that ran a block with an error failed.
+   */
+  testsFailOnConfigErrors: {
+    before:
+      "A runbook with configuration errors in blocks no step runs passes its test cases; the errors are listed",
+    after:
+      "Each test case with no config_error step fails before any block runs, naming each error as the window lists it; a case with one is judged by its steps",
+    unpinned:
+      "The one baseline fixture with errors, testdata/sample-runbooks/error-scenarios, has config_error steps, as does each blocks/*/testdata/misconfigured case. packages/cli/src/testCommand.test.ts tests the failure and the case that expects the errors",
   },
 }
 
