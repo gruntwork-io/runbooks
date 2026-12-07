@@ -6,22 +6,30 @@ name: Build and Release
 #      `gh workflow run release.yml -f version=vX.Y.Z -f commit=<full SHA>`),
 #      passing the version and the full SHA of the commit to release.
 #   2. `validate` refuses anything but a proper release before it creates
-#      anything: the version is vX.Y.Z; the commit is the full SHA of a
-#      commit in this repository, so no later commit can slip in between
-#      the draft and its publishing; main holds the commit; package.json's
-#      version at the commit is the version, so the uptick PR merged; the
-#      version is the next patch, minor or major of the highest published
-#      vX.Y.Z release, and has no published release or tag; CI (test.yml)
-#      passed on a push to main at the commit; and
-#      the app at that commit keeps its data in the released app's folder,
-#      `runbooks`, which the app imports each user's settings from: users
-#      who update would start with none of them (APP_USER_DATA in
-#      packages/platform-node/src/mcp/contract.ts).
+#      anything, each refusal an error annotation that names the input:
+#      - the version is vX.Y.Z;
+#      - the commit is the full SHA of a commit in this repository, so no
+#        later commit can slip in between the draft and its publishing;
+#      - main holds the commit (GitHub's compare of it with main is
+#        `identical` or `ahead`);
+#      - package.json's version at the commit is the version without its v,
+#        so the uptick PR merged;
+#      - the version is the next patch, minor or major of the highest
+#        published vX.Y.Z release by semver (no draft, no prerelease), and
+#        has no published release or tag;
+#      - CI (test.yml) concluded success on a push to main at the commit;
+#      - the app at the commit keeps its data in the released app's folder,
+#        `runbooks`, which the app imports each user's settings from: users
+#        who update would start with none of them (APP_USER_DATA in
+#        packages/platform-node/src/mcp/contract.ts).
 #   3. `validate` then creates the DRAFT release of the version, targeting
-#      the commit, or reuses the draft an earlier run of the same version
-#      and commit created, so a failed build can run again.
+#      the commit, with GitHub's generated notes from the highest published
+#      release on. A rerun of the same version and commit reuses its draft,
+#      so a failed build can run again; a draft of the version that targets
+#      another commit is refused.
 #   4. The per-platform `build-*` jobs build and package from that exact commit.
-#   5. `upload-assets` attaches the binaries + checksums to the draft release.
+#   5. `upload-assets` deletes any assets an earlier run left on the draft,
+#      then attaches the binaries + checksums.
 #   6. The maintainer writes the notes and publishes the draft from the
 #      Releases page when ready.
 

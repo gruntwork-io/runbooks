@@ -97,9 +97,28 @@ just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 
 `just package-local` makes no installer and signs nothing. `just package` signs the macOS app only with an identity electron-builder finds itself, one in your keychain or `CSC_LINK`, notarizes nothing, and on Linux or Windows builds only for x64, as the release does. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. It reads no `bunfig.toml` or `.env` from the folder it runs in. On x64, on macOS, Linux and Windows alike, it needs a CPU with SSE4.2 (Intel Nehalem or AMD Bulldozer, or newer), as Bun's documentation says of its x64 runtime. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just test-e2e-packaged` launches the app, as CI sets it.
 
-The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run. Each job holds only the token permission it uses: Validate Release and Upload Release Assets call `gh release`, so they can write to the release, and the build jobs can only read the repository.
+The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run. Each job holds only the token permissions it uses: Validate Release creates the draft release and Upload Release Assets attaches to it, so both can write to the release; Validate Release can also read the repository's Actions runs, to check CI; and the build jobs can only read the repository.
 
 CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged `@packaged` and `check-packaged-cli` against it in every CI run that tests: a push to `main`, and a pull request at the tip of its stack. A pull request below the tip passes on the tip's run, whose tree holds it (the Stack tip job, `scripts/stack-tip.ts`).
+
+### Releasing
+
+The release workflow takes two inputs: `version`, as `vX.Y.Z`, and `commit`, the full 40-character SHA of the commit to release, usually the merge commit of the pull request that sets `package.json`'s version:
+
+```bash
+gh workflow run release.yml -f version=vX.Y.Z -f commit="$(git rev-parse origin/main)"
+```
+
+Its Validate Release job refuses anything but a proper release before it creates anything. Each refusal is an error annotation on the run that names the input, its value and what was expected:
+
+- `version` is `vX.Y.Z`.
+- `commit` is the full SHA of a commit in the repository, and `main` holds it.
+- `package.json`'s version at the commit is `version` without its `v`.
+- `version` is the next patch, minor or major of the highest published release: the highest `vX.Y.Z` tag by semver, not a draft and not a prerelease. After `v0.35.0`, that is `v0.35.1`, `v0.36.0` or `v1.0.0`. No release is published, and no tag exists, for `version`.
+- CI concluded success on a push to `main` at the commit.
+- The app at the commit keeps its data in `runbooks`, the released app's folder, which the app imports each user's settings from.
+
+It then creates the draft release of `version`, targeting the commit, with GitHub's generated notes from the highest published release on, for the release notes to replace. Running the workflow again with the same version and commit reuses that draft, so a failed build can run again. With another commit it is refused, naming both: delete the draft first to release another commit. One run of a version runs at a time. Upload Release Assets deletes any assets an earlier run left on the draft, then attaches the installers and `SHA256SUMS`. A maintainer publishes the draft, which creates the tag.
 
 ### Boilerplate pins
 
