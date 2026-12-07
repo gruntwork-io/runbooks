@@ -232,7 +232,7 @@ test.describe("GoogleAuth in the window", () => {
     )
   })
 
-  test("configuration: with no active configuration the machine has, the field shows No configuration first and signs in with it", async ({
+  test("configuration: with no active configuration the machine has, the field shows No configuration first, and signing in with it asks for the project", async ({
     launch,
   }) => {
     const { page } = await launch({
@@ -253,6 +253,9 @@ test.describe("GoogleAuth in the window", () => {
     await expect(field.locator("option:checked")).toHaveText("No configuration")
     // It can't be chosen again once shown, so signing in says it, as shown, not as a blank field does.
     await active.getByRole("button", { name: "Continue" }).click()
+    // Without a configuration the sign-in has the application default credentials alone, which name no project.
+    await expect(active.getByText(/active configuration "gone" doesn't exist/)).toBeVisible()
+    await active.getByText("Fake Development (fake-project-dev)").click()
     await expect(active.getByText("Signed in.")).toBeVisible()
   })
 
