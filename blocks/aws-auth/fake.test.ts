@@ -38,6 +38,16 @@ describe("the AWS fake's refusal of a call's pins and requirements", () => {
     )
   })
 
+  it("shows an account pin it refuses whole up to 32 characters and cut to 32 past them", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    for (const length of [31, 32, 33, 100])
+      expect(await refused(session.detect([], { pins: { account: "7".repeat(length) } }))).toEqual(
+        invalid(
+          `the account pin is invalid: "${"7".repeat(Math.min(length, 32))}" is not an AWS account id: it should be 12 digits`,
+        ),
+      )
+  })
+
   it("takes no requirements, whatever their kind", async () => {
     const { session } = await openFake(AWS_FAKE)
     const noRequirements = invalid(
