@@ -33,11 +33,10 @@ The other folders:
 | `testdata/` | Sample runbooks and feature demos: the baseline's fixtures. `testdata/test-fixtures/tls/` holds the TLS tests' certificates, which `scripts/gen-tls-fixtures.sh` writes |
 | `docs/` | The docs site (Astro and Starlight, its own `docs/package.json`). It serves each block's `blocks/<name>/docs.mdx` |
 | `build/` | Icons and macOS entitlements for packaging |
-| `.more9s/rebuild.md` | The rebuild's stack index |
 
 ## The old tree
 
-The released app's folders, electron, src, cli, web and test at the repository's root, are deleted (work product 6.5 in [the rebuild's index](.more9s/rebuild.md)). The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes.
+The released app's folders, electron, src, cli, web and test at the repository's root, are deleted. The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes.
 
 `baseline/` names old tests and code: each old spec with the new specs that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name the old specs too), each old security test with the new test that ports it (`baseline/security-tests.ts`), and each behaviour the rebuild changed (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). Their old paths are data there, naming what was ported. A comment may cite where a port came from.
 
