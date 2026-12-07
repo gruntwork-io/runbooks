@@ -17,6 +17,9 @@
  * - A warning is a message cut to a page of the provider's words
  *   (`providerWords`), as the engine cuts every other message, then marked
  *   as one line, as the window draws it.
+ * - A sign-in's page is cut to a page as a warning is, and marked as one
+ *   line; its code is given as a name is. The page is the provider's, and
+ *   may come from an identity provider such as a self-hosted GitLab.
  *
  * What an action asks to act on (`approvalForAgent`) is given as a name
  * is, each of its level, role, id and name, so that it stays within the
@@ -77,6 +80,15 @@ type Ready = Extract<CredentialState, { readonly _tag: "Ready" }>
 type SignedOut = Extract<CredentialState, { readonly _tag: "SignedOut" }>
 type Reach = NonNullable<Ready["reach"]>
 
+/** A sign-in's prompts: its page cut to a page and marked as a line, and its code a line (`shownTargetName`). */
+const promptsForAgent = <State extends { readonly url?: string; readonly code?: string }>(
+  state: State,
+): State => ({
+  ...state,
+  ...(state.url === undefined ? {} : { url: markedOneLine(providerWords(state.url)) }),
+  ...(state.code === undefined ? {} : { code: shownTargetName(state.code) }),
+})
+
 /** `rows`, each row's name a line. */
 const reachForAgent = (rows: Reach): Reach =>
   rows.map((row) => (row.name === undefined ? row : { ...row, name: shownTargetName(row.name) }))
@@ -99,15 +111,16 @@ const methodForAgent = (method: SignedOut["methods"][number]): SignedOut["method
 
 /**
  * `state` with the provider's text in it given as this module's comment
- * says: every principal, name, label and warning. A state that holds none
+ * says: every principal, name, label, warning, page and code. A state that holds none
  * is returned as it is.
  */
 export function stateForAgent(state: CredentialState): CredentialState {
   switch (state._tag) {
     case "Detecting":
-    case "SigningIn":
     case "Unavailable":
       return state
+    case "SigningIn":
+      return promptsForAgent(state)
     case "Found":
     case "Confirming":
     case "Expired":
@@ -149,7 +162,7 @@ export function stateForAgent(state: CredentialState): CredentialState {
       }
     case "SigningInTo":
       return {
-        ...state,
+        ...promptsForAgent(state),
         identity: identityForAgent(state.identity),
         purpose:
           state.purpose._tag === "Role"
