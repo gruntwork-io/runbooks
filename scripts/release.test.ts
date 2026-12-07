@@ -201,7 +201,10 @@ describe("Validate Release in release.yml: the inputs, the gates and the draft",
     })
     expect(gates).toMatchObject([
       { script: "validate-semver.sh", env: { VERSION: "${{ inputs.version }}" } },
-      { script: "enforce-commit-sha.sh", env: { COMMIT: "${{ inputs.commit }}" } },
+      {
+        script: "enforce-commit-sha.sh",
+        env: { COMMIT: "${{ inputs.commit }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+      },
       { script: "enforce-app-user-data.sh", env: { COMMIT: "${{ inputs.commit }}" } },
       {
         script: "create-draft.sh",
@@ -243,17 +246,24 @@ describe("Validate Release in release.yml: the inputs, the gates and the draft",
   })
 })
 
-describe("Validate Release in release.yml: the commit is a full SHA", () => {
+describe("Validate Release in release.yml: the commit is a full SHA of a commit in this repository", () => {
   const SCRIPT = ".github/scripts/release/enforce-commit-sha.sh"
+  const COMMITS = `repos/o/r/commits/${SHA}`
 
-  it("passes a full SHA", () => {
-    const { code } = runScript(
-      SCRIPT,
-      [SHA],
-      {},
-      { [`repos/o/r/commits/${SHA}`]: { out: `{"sha":"${SHA}"}` } },
-    )
-    expect(code).toBe(0)
+  it("passes a full SHA that GitHub finds in the repository", () => {
+    const { code, calls } = runScript(SCRIPT, [SHA], {}, { [COMMITS]: { out: `{"sha":"${SHA}"}` } })
+    expect({ code, calls }).toEqual({ code: 0, calls: [`api ${COMMITS}`] })
+  })
+
+  it("refuses a full SHA that isn't a commit in the repository, with what GitHub answered", () => {
+    const answer = `gh: No commit found for SHA: ${SHA} (HTTP 422)`
+    expect(
+      refusal(runScript(SCRIPT, [SHA], {}, { [COMMITS]: { fail: answer } }), [
+        `Input commit is ${SHA}:`,
+        "a commit in o/r",
+        answer,
+      ]),
+    ).toEqual(REFUSED)
   })
 
   it("refuses a branch name or a short SHA, naming the input, its value and what it expects", () => {
