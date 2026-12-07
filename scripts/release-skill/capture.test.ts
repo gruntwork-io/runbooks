@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import {
   BASE_ENV,
+  type Clock,
+  enabledInTime,
   privateTextOf,
   refuseLines,
   requireTool,
@@ -169,5 +171,37 @@ describe("a recording's watch for private text", () => {
     expect(watch).toBeLessThan(record.indexOf('"Page.startScreencast"'))
     expect(refuse).toBeGreaterThan(record.indexOf('"Page.stopScreencast"'))
     expect(refuse).toBeLessThan(record.indexOf('execFileSync("ffmpeg"'))
+  })
+})
+
+describe("the wait for a block's run button", () => {
+  /** A clock whose waits end at once, and how long it has waited. */
+  const fakeClock = () => {
+    let now = 0
+    const clock: Clock = {
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms
+      },
+    }
+    return { clock, waited: () => now }
+  }
+
+  it("gives up on a button that stays disabled after 5 to 30 s, so the capture fails soon, saying why", async () => {
+    const { clock, waited } = fakeClock()
+    expect(await enabledInTime(async () => false, clock)).toBe(false)
+    expect(waited()).toBeGreaterThanOrEqual(5_000)
+    expect(waited()).toBeLessThanOrEqual(30_000)
+  })
+
+  it("ends once the button is enabled", async () => {
+    const { clock, waited } = fakeClock()
+    let asked = 0
+    expect(await enabledInTime(async () => ++asked > 3, clock)).toBe(true)
+    expect(waited()).toBe(300)
+  })
+
+  it("is the one runButtonOf waits for", () => {
+    expect(bodyOf("runButtonOf")).toContain("await enabledInTime(() => button.isEnabled())")
   })
 })
