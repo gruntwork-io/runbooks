@@ -54,6 +54,10 @@ describe("GitHubHttpClient bounds", () => {
     const client = yield* GitHubClient
     return yield* client.listLabels("ghp_test", "acme", "infra")
   })
+  const listRefs = Effect.gen(function* () {
+    const client = yield* GitHubClient
+    return yield* client.listRefs("ghp_test", "acme", "infra")
+  })
 
   it("gives up its request when the call is interrupted", async () => {
     const hanging = makeHangingFetch()
@@ -125,21 +129,38 @@ describe("GitHubHttpClient bounds", () => {
           }),
         ),
     )
-    expect(await Effect.runPromise(withClient(listLabels))).toEqual(["café"])
+    expect(await Effect.runPromise(withClient(listLabels))).toEqual({
+      names: ["café"],
+      truncated: false,
+    })
   })
 
-  it("fails a list longer than FORGE_HTTP.maxPages pages, having read no more", async () => {
+  it("lists the first FORGE_HTTP.maxPages pages of a longer list of labels and says it is cut, having read no more", async () => {
     let pages = 0
     mockFetch(() => {
       pages++
-      const full = Array.from({ length: 100 }, (_, i) => ({ name: `label-${pages}-${i}` }))
-      return json(pages > FORGE_HTTP.maxPages + 1 ? [] : full)
+      return json(Array.from({ length: 100 }, (_, i) => ({ name: `label-${pages}-${i}` })))
     })
-    const error = await Effect.runPromise(withClient(Effect.flip(listLabels)))
+    const listed = await Effect.runPromise(withClient(listLabels))
+    expect(listed.truncated).toBe(true)
+    expect(listed.names).toHaveLength(100 * FORGE_HTTP.maxPages)
+    expect(listed.names[0]).toBe("label-1-0")
+    expect(listed.names.at(-1)).toBe(`label-${FORGE_HTTP.maxPages}-99`)
+    expect(pages).toBe(FORGE_HTTP.maxPages)
+  })
+
+  it("fails a list of branches longer than FORGE_HTTP.maxPages pages, having read no more", async () => {
+    let pages = 0
+    mockFetch((url) => {
+      if (!url.includes("/branches")) return json([])
+      pages++
+      return json(Array.from({ length: 100 }, (_, i) => ({ name: `branch-${pages}-${i}` })))
+    })
+    const error = await Effect.runPromise(withClient(Effect.flip(listRefs)))
     expect(error).toMatchObject({
       _tag: "GitHubApiError",
       status: 0,
-      message: `GitHub listed more than ${FORGE_HTTP.maxPages} pages of labels.`,
+      message: `GitHub listed more than ${FORGE_HTTP.maxPages} pages of branches.`,
     })
     expect(pages).toBe(FORGE_HTTP.maxPages)
   })
@@ -190,7 +211,9 @@ describe("GitHubHttpClient bounds", () => {
       return new Response(asked < pages ? full : last)
     })
     expect([full.length, last.length, each * pages]).toEqual([each, each, FORGE_HTTP.maxListBytes])
-    expect(await Effect.runPromise(withClient(listLabels))).toHaveLength(100 * (pages - 1) + 1)
+    const listed = await Effect.runPromise(withClient(listLabels))
+    expect(listed.names).toHaveLength(100 * (pages - 1) + 1)
+    expect(listed.truncated).toBe(false)
     expect(asked).toBe(pages)
   })
 
@@ -258,8 +281,9 @@ describe("GitHubHttpClient bounds", () => {
             json(pageNumber(url) < 6 ? fullPage(pageNumber(url)) : [{ name: "last" }]),
         }),
       )
-      expect(labels).toHaveLength(501)
-      expect(labels.at(-1)).toBe("last")
+      expect(labels.names).toHaveLength(501)
+      expect(labels.names.at(-1)).toBe("last")
+      expect(labels.truncated).toBe(false)
     })
 
     it("leaves each of a list's requests FORGE_HTTP.requestMillis", async () => {

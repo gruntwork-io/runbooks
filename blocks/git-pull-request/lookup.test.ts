@@ -445,10 +445,10 @@ const withLookups = <A>(
 
 const LABELS = { _tag: "Labels" } as const
 
-/** Forges whose labels are `names`, wherever they are asked. */
-const labelled = (names: ReadonlyArray<string>): Forges => ({
-  github: { listLabels: () => Effect.succeed([...names]) },
-  gitlab: { listLabels: () => Effect.succeed([...names]) },
+/** Forges whose labels are `names`, wherever they are asked: all of them, unless `truncated` says the forge had more than it read. */
+const labelled = (names: ReadonlyArray<string>, truncated = false): Forges => ({
+  github: { listLabels: () => Effect.succeed({ names: [...names], truncated }) },
+  gitlab: { listLabels: () => Effect.succeed({ names: [...names], truncated }) },
 })
 
 describe("GitPullRequest's lookup, for the labels of a repository", () => {
@@ -541,6 +541,36 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
         const reply = yield* ask("pr-gh", LABELS)
         expect((reply as { names: ReadonlyArray<string> }).names).toHaveLength(MAX_LABELS)
         expect((reply as { truncated: boolean }).truncated).toBe(false)
+      }),
+    )
+  })
+
+  it("lists the labels a forge read of a list longer than it reads, sorted and cut as for any list, and says it is cut", async () => {
+    // Ten thousand names, the 100 pages of 100 a forge's client reads, in the reverse of their order.
+    const name = (at: number) => `label-${String(at).padStart(5, "0")}`
+    const read = Array.from({ length: 10_000 }, (_, at) => name(at)).reverse()
+    for (const forge of ["pr-gh", "pr-gl"] as const)
+      await withLookups(labelled(read, true), ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn(forge === "pr-gh" ? "gh" : "gl", forge)
+          expect(yield* ask(forge, LABELS)).toEqual({
+            _tag: "Labels",
+            names: Array.from({ length: MAX_LABELS }, (_, at) => name(at)),
+            truncated: true,
+          })
+        }),
+      )
+  })
+
+  it("says the list is cut when the forge says it read only part, even when what it read is short", async () => {
+    await withLookups(labelled(["zeta", "alpha"], true), ({ ask, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh", "pr-gh")
+        expect(yield* ask("pr-gh", LABELS)).toEqual({
+          _tag: "Labels",
+          names: ["alpha", "zeta"],
+          truncated: true,
+        })
       }),
     )
   })
