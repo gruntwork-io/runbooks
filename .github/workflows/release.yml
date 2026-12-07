@@ -60,6 +60,9 @@ jobs:
   validate:
     name: Validate Release
     runs-on: ubuntu-latest
+    # About three times its run: at most 14 s in the last four releases,
+    # before the gates, which add about 6 s.
+    timeout-minutes: 2
     permissions:
       contents: write # gh release create makes the draft, and the releases API shows drafts only to a token that can write
       actions: read # the Actions API lists CI's runs at the commit
@@ -134,6 +137,7 @@ jobs:
     name: Build macOS
     needs: validate
     runs-on: macos-latest
+    timeout-minutes: 43 # three times its longest of the last four releases, 858 s
     permissions:
       contents: read
     steps:
@@ -291,6 +295,7 @@ jobs:
     name: Build Linux
     needs: validate
     runs-on: ubuntu-latest
+    timeout-minutes: 7 # three times its longest of the last four releases, 131 s
     permissions:
       contents: read
     steps:
@@ -347,6 +352,7 @@ jobs:
     name: Build Windows
     needs: validate
     runs-on: windows-latest
+    timeout-minutes: 12 # three times its longest of the last four releases, 237 s
     permissions:
       contents: read
     steps:
@@ -410,6 +416,7 @@ jobs:
     name: Upload Release Assets
     needs: [validate, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 7 # three times its longest of the last four releases, 137 s
     permissions:
       contents: write # gh release upload attaches the installers to the draft
     steps:
