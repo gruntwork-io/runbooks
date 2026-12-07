@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { Result } from "effect"
 import type { TreeNode } from "./tree.ts"
 import {
   allowedParts,
@@ -6,7 +7,9 @@ import {
   drawsAsMarkdown,
   MAX_BLOCK_MARKDOWN_CHARS,
   markdownTree,
+  previewTree,
 } from "./markdown.ts"
+import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { MAX_NESTING } from "./mdx.ts"
 
 const text = (value: string): TreeNode => ({ type: "text", value })
@@ -171,5 +174,72 @@ describe("allowedParts", () => {
     expect(allowedParts({ type: "emphasis", children: [math, yaml, empty, sevenDeep] })).toEqual([
       { type: "emphasis", children: [text("x"), text("a: 1"), text("h")] },
     ])
+  })
+})
+
+describe("previewTree", () => {
+  /** A limit no text of these tests passes: only the one that tests the limit gives a smaller. */
+  const ROOMY = 10_000_000
+
+  /** What a preview refused `text` for, or undefined when it drew. */
+  const refusalOf = (source: string, mostTreeChars = ROOMY) => {
+    const previewed = previewTree(source, mostTreeChars)
+    return Result.isFailure(previewed) ? previewed.failure : undefined
+  }
+
+  it("gives the tree the walk draws, for a text longer than a block's own markdown may be", () => {
+    const source = `${"*a* ".repeat(MAX_BLOCK_MARKDOWN_CHARS)}\n\n# Summary\n\n- Adds the VPC module`
+    expect(source.length).toBeGreaterThan(MAX_BLOCK_MARKDOWN_CHARS)
+    expect(blockMarkdownTree(source)).toBeUndefined()
+    const previewed = previewTree(source, ROOMY)
+    expect(Result.isSuccess(previewed) ? previewed.success : undefined).toEqual(
+      markdownTree(source),
+    )
+    expect(previewTree("", ROOMY)).toEqual(Result.succeed({ type: "root", children: [] }))
+  })
+
+  it("comes back with a tag as an html part, which the walk draws as text, and an image and a link as the parts the walk limits", () => {
+    const previewed = previewTree(
+      '<img src="https://example.com/track.png"> <a href="https://example.com">x</a>\n\n![alt](https://example.com/i.png)',
+      ROOMY,
+    )
+    const parts = Result.isSuccess(previewed) ? partsOf(previewed.success) : []
+    expect(parts.filter(({ type }) => type === "html").map((part) => part["value"])).toEqual([
+      '<img src="https://example.com/track.png">',
+      '<a href="https://example.com">',
+      "</a>",
+    ])
+    // Only the markdown image is an image part, which the window shows as its alt and URL.
+    expect(parts.filter(({ type }) => type === "image")).toEqual([
+      { type: "image", url: "https://example.com/i.png", alt: "alt" },
+    ])
+    expect(parts.some(({ type }) => type === "link")).toBe(false)
+  })
+
+  it("refuses a text that holds more link, emphasis and table characters than a runbook may, where it passes them", () => {
+    const marks = (count: number) => "*a ".repeat(count)
+    expect(refusalOf(marks(MAX_INLINE_MARKS))).toBeUndefined()
+    const source = `intro\n\n${marks(MAX_INLINE_MARKS + 1)}`
+    expect(refusalOf(source)).toMatchObject({ reason: "tooMuch" })
+    expect(refusalOf(source)?.message).toContain("line 3")
+  })
+
+  it("refuses a text that holds more list items than a runbook may", () => {
+    expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS))).toBeUndefined()
+    expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS + 1))).toMatchObject({ reason: "tooMuch" })
+  })
+
+  it("refuses a text nested deeper than a runbook may, at any depth, and draws one as deep as it may", () => {
+    const quoted = (quotes: number) => `${"> ".repeat(quotes)}x`
+    expect(refusalOf(quoted(MAX_NESTING - 2))).toBeUndefined()
+    expect(refusalOf(quoted(MAX_NESTING - 1))).toMatchObject({ reason: "tooDeep" })
+    expect(refusalOf(quoted(60_000))).toMatchObject({ reason: "tooDeep" })
+  })
+
+  it("refuses a text whose tree is larger than the limit given, and draws one of exactly that size", () => {
+    const source = "*a* and **b**"
+    const size = JSON.stringify(markdownTree(source)).length
+    expect(refusalOf(source, size)).toBeUndefined()
+    expect(refusalOf(source, size - 1)).toMatchObject({ reason: "tooLarge" })
   })
 })
