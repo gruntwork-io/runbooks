@@ -112,7 +112,8 @@
  *   selected."; the fake says "The block pins project X, not Y."
  * - A select with a null or empty project is invalidParams in both, whether
  *   or not the project is pinned. The plugin says "select needs
- *   targets.project"; the fake says "Choose a Project."
+ *   targets.project" for both; the fake says "Choose a Project." for a null
+ *   one and " is not a Project the login can choose." for an empty one.
  */
 import {
   type DetectFailure,

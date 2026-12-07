@@ -61,8 +61,9 @@
  * none of the other Azure names: no AZURE_CONFIG_DIR, ARM_USE_CLI or
  * AZURE_AUTH_TYPE.
  *
- * It differs from the plugin in these ways too, in the plugin's favour,
- * besides what the shared fake lists (`packages/core/src/credential/fake.ts`):
+ * It differs from the plugin in these ways too, among others, in the
+ * plugin's favour, besides what the shared fake lists
+ * (`packages/core/src/credential/fake.ts`):
  * - `targets` at a level that is not tenant or subscription says "The fake has
  *   no level x" even before a sign-in; the plugin says it is not signed in
  *   first, then lists its levels.
