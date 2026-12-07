@@ -1772,14 +1772,14 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
           const before = run.pollUnsafe()
           yield* TestClock.adjust(1)
           return {
-            args: running.args.slice(0, 1),
+            args: running.args.slice(0, 2),
             before,
             after: yield* endOfRun(run),
             killed: running.killed(),
           }
         }),
     )
-    expect(outcome.args).toEqual(["status"])
+    expect(outcome.args).toEqual(["--no-optional-locks", "status"])
     expect(outcome.before).toBeUndefined()
     expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
     expect(outcome.killed).toBe(true)

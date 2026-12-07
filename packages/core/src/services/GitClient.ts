@@ -301,12 +301,15 @@ export interface GitClientShape {
    * GIT_FILE_BOUNDS. `paths`, each a path in the repository
    * taken literally, are the only files git diffs and reads HEAD content
    * for; omit them to diff the whole worktree in one pass. On an unborn
-   * branch it falls back to worktree vs index.
+   * branch it falls back to worktree vs index. It writes nothing, the
+   * index included: git would refresh the entry of a file whose time
+   * changed and rewrite the index under its lock.
    */
   readonly diff: (
     repoPath: string,
     paths?: ReadonlyArray<string>,
   ) => Effect.Effect<DiffEntry[], GitError | SpawnError>
+  /** Every changed and untracked file, as `git status --porcelain=v1`. It writes nothing, the index included (it takes no optional lock). */
   readonly status: (repoPath: string) => Effect.Effect<StatusEntry[], GitError | SpawnError>
   /**
    * Whether HEAD resolves to a commit. False only for an unborn HEAD (a fresh

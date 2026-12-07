@@ -6,6 +6,7 @@ import * as nodePath from "node:path"
 import { Effect, Layer, Schema } from "effect"
 import { readRepositoryChanges, repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import { LIMITS, RepositoryChanges } from "@runbooks/core/protocol"
+import { GitClient } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
@@ -249,6 +250,15 @@ describe("summarizing a repository's changes with real git", () => {
     expect(await summarize(undefined)).toMatchObject({ files: 1, additions: 1, deletions: 1 })
     expect(index().equals(before)).toBe(true)
     expect((await read()).files.map(({ path }) => path)).toEqual(["was.txt"])
+    expect(index().equals(before)).toBe(true)
+    // git diff of every path refreshes every entry that is stale, unlike one of the paths the read names.
+    const everyPath = await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        return yield* client.diff(at("repo"))
+      }).pipe(Effect.provide(realGit)),
+    )
+    expect(everyPath.map(({ path }) => path)).toEqual(["was.txt"])
     expect(index().equals(before)).toBe(true)
     expect(nodeFs.existsSync(at("repo", ".git", "index.lock"))).toBe(false)
   })

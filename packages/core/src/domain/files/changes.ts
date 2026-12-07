@@ -4,9 +4,12 @@
  * (`HEAD`), staged or not, and the files it neither tracks nor ignores,
  * each with a line diff of its committed version and the one on disk,
  * within the protocol's bounds. git runs through `GitClient`, which runs
- * no command the repository's own config names, and a read writes nothing.
- * `repositoryChangeSummary` is what those changes come to, for a block's
- * form: a block may load this module (it loads no Node built-in).
+ * no command the repository's own config names, and a read writes nothing
+ * to the repository: `status` and `diff` take no index lock, so a person's
+ * own git, started while the changes are read every few seconds, never
+ * finds `index.lock` held. `repositoryChangeSummary` is what those changes
+ * come to, for a block's form: a block may load this module (it loads no
+ * Node built-in).
  */
 import { Effect } from "effect"
 import { cutText } from "../../cut-text.ts"

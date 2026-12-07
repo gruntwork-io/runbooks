@@ -674,6 +674,18 @@ const LITERAL_PATHSPECS = {
 } as const
 
 /**
+ * What keeps a git that reads the changes from writing the index: `git
+ * diff` refreshes the index entry of a file whose time changed, and writes
+ * the index back under index.lock, unless `diff.autoRefreshIndex` is off.
+ * A person's own git, started while that lock is held, fails with "Unable
+ * to create index.lock", and the changes are read every few seconds. (`git
+ * status` takes `--no-optional-locks` for the same, which `diff` ignores.)
+ * Off, a file whose time changed with nothing else is still no change: git
+ * compares what it holds, and counts only lines.
+ */
+const NO_INDEX_REFRESH = [["diff.autoRefreshIndex", "false"]] as const
+
+/**
  * Whether the checkout is a sparse checkout (`git sparse-checkout init` sets
  * core.sparseCheckout). An unset key, or a failure to read it, counts as not.
  */
@@ -1173,7 +1185,10 @@ function makeGitClient(deps: Deps): GitClientShape {
         // The repository's environment, read once (`repoEnv` runs git to read
         // its config) for the diff and every `git show` below.
         const env = yield* repoEnv(deps, repoPath)
-        const diffEnv = paths === undefined ? env : { ...env, ...LITERAL_PATHSPECS }
+        const diffEnv = withGitConfig(
+          paths === undefined ? env : { ...env, ...LITERAL_PATHSPECS },
+          NO_INDEX_REFRESH,
+        )
         const outputs = yield* Effect.forEach(paths === undefined ? [[]] : pathRuns(paths), (run) =>
           runGit(deps, [...diffArgs, ...run], repoPath, undefined, diffEnv, LISTING),
         )
@@ -1260,7 +1275,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         // space or non-ASCII character (`"my file.txt"`).
         const lines = yield* runGit(
           deps,
-          ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+          ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
           repoPath,
           undefined,
           undefined,
