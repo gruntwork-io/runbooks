@@ -1322,6 +1322,17 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       expect(pinnedByDomain).toMatchObject(asks)
     })
 
+    it("says it in az's own words, as the plugin passes on the refusal of the token of the sign-in's tenant", async () => {
+      const error = await withFake(
+        (provider) =>
+          Effect.flip(signIn(provider, "token", { token: OWN }, { pins: {}, requirements: [] })),
+        { script: OWNED },
+      )
+      expect(error.message).toBe(
+        "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication.",
+      )
+    })
+
     it("answers pinMismatch for a pin of another tenant once the person has signed in to the one it comes with", async () => {
       const kind = await withFake(
         (provider) =>

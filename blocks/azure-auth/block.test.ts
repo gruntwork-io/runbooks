@@ -2993,7 +2993,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
   const MFA = "fake-azure-mfa-0001"
   const DETECTING = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} />'
 
-  it("is signed out with the plugin's refusal, naming the tenant it wants the person to sign in to", async () => {
+  it("is signed out with the plugin's refusal, in az's own words, naming the tenant it wants the person to sign in to", async () => {
     const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
       ARM_CLIENT_SECRET: MFA,
     })
@@ -3001,6 +3001,8 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
       _tag: "SignedOut",
       lastError: {
         kind: "interactionRequired",
+        message:
+          "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication.",
         interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
       },
     })
