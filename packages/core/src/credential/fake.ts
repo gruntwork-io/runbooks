@@ -27,9 +27,9 @@
  * - An unknown sign-in method: the plugin lists its methods, the fake says
  *   it has no method.
  * - Params that fail the schema are refused in the words the plugin gives
- *   params it can't read. The plugin reads them with serde, which checks no
- *   length or count the schema sets, so it answers some such calls in other
- *   words, or takes them.
+ *   params it can't read. The plugin reads them with serde, which checks a
+ *   reach id's length (256) and no other length or count the schema sets, so
+ *   it answers some such calls in other words, or takes them.
  * - A requirement the login does not meet: the plugin names the scopes or
  *   roles it lacks, the fake says it lacks what the block requires.
  * - A value a refusal quotes is escaped as Rust's `{:?}` does, by the

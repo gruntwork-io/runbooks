@@ -67,6 +67,11 @@
  *   first, then lists its levels.
  * - A login an env source finds has the method "env"; the plugin's is
  *   "service_principal".
+ * - `reach` checks its level and how many ids it holds before it reads its
+ *   params; the plugin reads them first. So a call with no level, with a
+ *   level that doesn't offer reach and an id past 256 characters, or with
+ *   101 ids one of which it can't read, gets the fake's level or count words
+ *   where the plugin gives the words for params it can't read.
  */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
