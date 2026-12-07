@@ -59,7 +59,7 @@ The block's form has these fields. The `prefilled*` props set their starting val
 
 A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` starts a new line.
 
-**PR Description** (**MR Description**) has two tabs over its box. **Write** is the box. **Preview** shows the description as markdown in its place, as the block will send it: a value with `{{ }}` in it shows as it comes to. **Write** gives the box back with its text. Preview draws it as the rest of a runbook's markdown is drawn, with tables, task lists and strikethrough:
+**PR Description** (**MR Description**) has two tabs over its box. **Write** is the box. **Preview** shows the description as markdown in its place, as the block will send it: a value with `{{ }}` in it shows as it comes to. **Write** gives the box back with its text. Preview is as tall as the box, and scrolls. It draws the description as the rest of a runbook's markdown is drawn, with tables, task lists and strikethrough, though a task's box can't be ticked:
 
 - HTML shows as text. `<b>bold</b>` shows its tags, and nothing in it runs.
 - An image shows its alt text and address, and is never loaded, whether its address is remote or a file.
