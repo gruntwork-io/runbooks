@@ -3175,6 +3175,65 @@ describe("AzureAuth, signing in to the tenant it pins by its domain, which wants
   })
 })
 
+describe("AzureAuth, refusing a Tenant ID typed in capitals that names another tenant than the pin", () => {
+  /** Signs in with the Azure CLI tab's Tenant ID as `typed`, and gives the block's view once it is refused or chooses. */
+  const typing = (pinned: string, typed: string) =>
+    trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenantId="${pinned}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "azure", "SignedOut")
+          yield* act(s, "azure", {
+            _tag: "SignIn",
+            method: "cli",
+            fields: redacted({ tenantId: typed }),
+          })
+          return yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (seen) =>
+              seen.credential?._tag === "ChoosingTarget" ||
+              (seen.credential?._tag === "SignedOut" && "lastError" in seen.credential),
+          )
+        }),
+    )
+
+  it("says the pin and the typed id in lower case, as the plugin does, whatever case each was written in", async () => {
+    for (const [pinned, typed, words] of [
+      [
+        "fakefabrikam.onmicrosoft.com",
+        FABRIKAM.toUpperCase(),
+        `The block pins tenant fakefabrikam.onmicrosoft.com, but the Tenant ID field says ${FABRIKAM}.`,
+      ],
+      [
+        "FakeFabrikam.OnMicrosoft.com",
+        FABRIKAM.toUpperCase(),
+        `The block pins tenant fakefabrikam.onmicrosoft.com, but the Tenant ID field says ${FABRIKAM}.`,
+      ],
+      [
+        FABRIKAM.toUpperCase(),
+        "FakeFabrikam.OnMicrosoft.com",
+        `The block pins tenant ${FABRIKAM}, but the Tenant ID field says fakefabrikam.onmicrosoft.com.`,
+      ],
+    ] as const) {
+      const view = await typing(pinned, typed)
+      expect(view.credential).toMatchObject({
+        _tag: "SignedOut",
+        lastError: { kind: "pinMismatch", message: words },
+      })
+    }
+  })
+
+  it("takes the pinned tenant's own id typed in capitals, as the same pin", async () => {
+    const view = await typing(FABRIKAM, FABRIKAM.toUpperCase())
+    expect(view.credential).toMatchObject({
+      _tag: "ChoosingTarget",
+      chosen: { tenant: { id: FABRIKAM } },
+    })
+  })
+})
+
 describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals", () => {
   /** Each way the plugin takes a pin of Fake Fabrikam: its domain, in either case, and its id in capitals. */
   const PINS = [
