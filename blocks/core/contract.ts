@@ -44,13 +44,16 @@ export type MachineEffect = typeof MachineEffect.Type
  * Once a run has ended, done or failed, its run button says `again`, as
  * Prerequisites' "Check again", or `run` when it has none. A run done with
  * a pass says `done` in place of "Done", as Template's "Up to date"; one
- * done with a warning says the frame's own words.
+ * done with a warning says the frame's own words. Its run button is drawn
+ * at the window's small size unless `size` says `default`, the kit's
+ * default size, one step larger, as Template's Generate is.
  */
 export const TaskLabels = Schema.Struct({
   run: Schema.String,
   running: Schema.String,
   again: Schema.optionalKey(Schema.String),
   done: Schema.optionalKey(Schema.String),
+  size: Schema.optionalKey(Schema.Literal("default")),
 })
 export type TaskLabels = typeof TaskLabels.Type
 

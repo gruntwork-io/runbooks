@@ -1410,7 +1410,12 @@ describe("a task's words for its run", () => {
     await withClients({ runbook }, ({ person }) =>
       Effect.gen(function* () {
         const { session } = yield* opened(person)
-        const probing = { run: "Probe", running: "Probing", again: "Probe again", size: "default" }
+        const probing = {
+          run: "Probe",
+          running: "Probing",
+          again: "Probe again",
+          size: "default",
+        } as const
         expect(
           yield* labelsIn(person, session, ["config", "tools", "more-tools", "greet", "broken"]),
         ).toEqual([undefined, probing, probing, undefined, undefined])

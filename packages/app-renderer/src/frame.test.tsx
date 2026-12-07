@@ -2505,26 +2505,23 @@ describe("a task's default view", () => {
   })
 
   it("draws a run button at the size its block declares: small, as today's Clone, unless it says the default, as today's Generate", () => {
-    const run = (labels: Record<string, unknown>, fields: ReadonlyArray<unknown>) =>
+    const run = (labels: Record<string, unknown>, own: Record<string, unknown>) =>
       rowOf(
         page(
-          followingViews(
-            view("gen", { _tag: "Idle" }, { actions: ["run", "setValues"], fields, labels }),
-          ),
+          followingViews(view("gen", { _tag: "Idle" }, { actions: ["run"], labels, ...own })),
           placed({ id: "gen" }),
         ),
       )[0]?.look
+    const form = { fields: [REGION] }
     const clone = { run: "Clone", running: "Cloning" }
     const generate = { run: "Generate", running: "Generating", size: "default" }
     // With a form of its own it is filled.
-    expect(run(clone, [REGION])).toBe(cn(buttonVariants({ variant: "default", size: "sm" })))
-    expect(run(generate, [REGION])).toBe(
-      cn(buttonVariants({ variant: "default", size: "default" })),
-    )
+    expect(run(clone, form)).toBe(cn(buttonVariants({ variant: "default", size: "sm" })))
+    expect(run(generate, form)).toBe(cn(buttonVariants({ variant: "default", size: "default" })))
     // Without one it is outlined.
     const probe = { run: "Probe", running: "Probing" }
-    expect(run(probe, [])).toBe(cn(buttonVariants(OUTLINE)))
-    expect(run({ ...probe, size: "default" }, [])).toBe(
+    expect(run(probe, {})).toBe(cn(buttonVariants(OUTLINE)))
+    expect(run({ ...probe, size: "default" }, {})).toBe(
       cn(buttonVariants({ variant: "outline", size: "default" })),
     )
   })

@@ -1753,9 +1753,10 @@ const LABELS = {
  *   each drawn, off while it can't act. A task that runs no process has
  *   nothing to stop until its run can be: its Stop shows only then.
  * - `ownForm`: a task with a form of its own, as today's GitClone and
- *   Template. Its run is a small filled button, as Clone and Generate
- *   are, drawn, off while it can't act, and a red Cancel shows while its
- *   run can be cancelled.
+ *   Template. Its run is a small filled button, as Clone and Create Pull
+ *   Request are, drawn, off while it can't act, and a red Cancel shows
+ *   while its run can be cancelled. A block that declares a larger one
+ *   (`TaskLabels.size`), as Template's Generate, has that.
  * - `form`: a form's Submit, filled, drawn, off while anything but its
  *   own fields holds it, and Undo Submit once submitted.
  *
@@ -1808,7 +1809,11 @@ function buttonOf(action: BlockAction): "run" | "cancel" | "reset" | undefined {
  */
 export function buttonsFor(
   // Only a form or a task has buttons a default view draws, and fields that may hold its run.
-  { actions, runNeedsInput }: Pick<ViewOf<"form" | "task">, "actions" | "runNeedsInput">,
+  {
+    actions,
+    runNeedsInput,
+    labels,
+  }: Pick<ViewOf<"form" | "task">, "actions" | "runNeedsInput"> & Pick<ViewOf<"task">, "labels">,
   row: ActionRow,
   words: ButtonWords,
 ): ReadonlyArray<Action> {
@@ -1816,7 +1821,8 @@ export function buttonsFor(
   const run = (look: ButtonLook): Action => ({
     label: words.run,
     request: { _tag: "RunBlock" },
-    look,
+    // The size its block declares (`TaskLabels.size`) takes the row's.
+    look: labels?.size === undefined ? look : { ...look, size: labels.size },
     off: !offered.has("run") && runNeedsInput !== true,
   })
   const reset = (look: ButtonLook, shown = true): ReadonlyArray<Action> =>
