@@ -86,7 +86,8 @@ The toy-block gate (`baseline/gate/toyBlock.ts`, `just gate-toy-block-count`) pr
 
 Outside code, a block also changes:
 
-- `docs/src/content/docs/authoring/blocks.md`: its line in the hand-kept list of blocks, in its group. No check covers it.
+- `docs/src/content/docs/authoring/blocks.md`: its line in the hand-kept list of blocks, in its group, and in the Progress section. A block the user acts on is a step, and gets a row in the "Done when" table. A block with nothing in it for the user to do, such as a display block, isn't: it goes in the sentence under the table that lists the blocks that aren't steps. No check covers either.
+- `.github/release-notes/unreleased.md`: an entry under `## ✨ New Features`, written with the block, as the file's comment says: a line under `### Also new`, or a `### ` section of its own with the smallest snippet that shows it, for a block an author will want shown. The release skill's Format section (`.claude/skills/release/SKILL.md`) gives the shape, and the entry links the docs page, `https://runbooks.gruntwork.io/authoring/blocks/<tag in lower case>/`.
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `cosmetic` props other than `title` and `description`.
 - `docs/cspell.json`: new words its docs page uses.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
@@ -221,7 +222,7 @@ Commit them.
 
 ## 11. The checks before the PR
 
-Run each from the repository's root, on the committed tree. Each must show what its comment says.
+Run each from the repository's root, on the committed tree. Each must show what its comment says. First `just fmt`, and commit what it changes: `fmt-check`, in `just check`, flags a hand-written `block.ts`, `View.tsx`, test or `runbook_test.yml` that it would rewrite. It leaves the docs pages (`.md` and `.mdx`) as they are.
 
 ```bash
 just check                        # exit 0: lint, fmt-check, knip and typecheck
@@ -232,7 +233,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/(coverage\.test\.ts|coverageLedger\.ts|toys/)|baseline/step3\.ts$|docs/|resources/plugins\.lock$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/(coverage\.test\.ts|coverageLedger\.ts|toys/)|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 
