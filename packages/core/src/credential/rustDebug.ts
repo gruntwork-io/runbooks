@@ -2,7 +2,10 @@
  * What Rust's `{:?}` writes for a string, which the credential plugins' refusals
  * quote their values in, and what `str::escape_debug` writes, which the Google
  * plugin quotes a configuration's name in, as a fake writes the same refusals.
- * The two differ only in a single quote, which `escape_debug` escapes.
+ * In Rust 1.100, which the plugins are built with (their mise.toml and
+ * `rust-version`), the two differ only in a single quote, which `escape_debug`
+ * escapes. Before 1.100, `escape_debug` kept a Grapheme_Extend mark raw unless
+ * it began the text.
  *
  * Rust writes a character as `\u{hex}` when it is a control character, in
  * private use, white space, a Grapheme_Extend mark, default-ignorable, a format

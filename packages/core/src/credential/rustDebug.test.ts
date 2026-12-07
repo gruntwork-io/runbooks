@@ -48,6 +48,13 @@ describe("debugQuoted", () => {
 })
 
 describe("escapeDebug", () => {
+  it("escapes a mark in the middle of a text as well as at its start, as Rust 1.100 does", () => {
+    const mark = String.fromCodePoint(0x09be)
+    const filler = String.fromCodePoint(0x115f)
+    expect(escapeDebug(`${mark}dev${filler}x${mark}`)).toBe(String.raw`\u{9be}dev\u{115f}x\u{9be}`)
+    expect(escapeDebug(`dev${mark}foo`)).toBe(String.raw`dev\u{9be}foo`)
+  })
+
   it("writes what debugQuoted writes, with no quotes around it, and escapes a single quote", () => {
     const text = `it's a "b"\\c${String.fromCodePoint(0x09be, 0x3164)}\n`
     expect(escapeDebug(text)).toBe(String.raw`it\'s a \"b\"\\c\u{9be}\u{3164}\n`)
