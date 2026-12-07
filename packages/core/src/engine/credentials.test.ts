@@ -2965,9 +2965,10 @@ describe("signing in", () => {
           const state = yield* rb.until("cloud", "SignedOut")
           expect(state).toMatchObject({ lastError: { kind: "invalidParams" } })
           const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
-          // The field by the label the form shows, and the most it takes; never the text.
-          expect(message).toContain("Secret key")
-          expect(message).toContain("32,768")
+          // The field by the label the form shows, its length, and the most it takes; never the text.
+          expect(message).toBe(
+            "Secret key (40,006) is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.",
+          )
           expect(message).not.toContain("SECRET")
         }),
     )
@@ -3016,7 +3017,7 @@ describe("signing in", () => {
         const state = yield* rb.until("cloud", "SignedOut")
         const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
         expect(message).toBe(
-          `${"L".repeat(60)}… is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.`,
+          `${"L".repeat(60)}… (40,000) is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.`,
         )
       }),
     )
@@ -3056,10 +3057,72 @@ describe("signing in", () => {
           yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
           const state = yield* rb.until("cloud", "SignedOut")
           const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
-          expect(message).toContain("Secret key is longer than 32,768 characters")
+          expect(message).toBe(
+            "Secret key (32,769) is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.",
+          )
         }),
     )
     expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
+  // Each field over the limit is named with its length, as the form labels it, so one shortening isn't
+  // found by trying again.
+  it("names each field of a sign-in that holds more than 32,768 characters, with its length, and none of their text", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make(`KEY${"k".repeat(49_997)}`),
+            secretKey: Redacted.make(`SECRET${"s".repeat(39_994)}`),
+          }
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          const state = yield* rb.until("cloud", "SignedOut")
+          const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+          expect(message).toBe(
+            "Access key (50,000) and Secret key (40,000) are longer than 32,768 characters, the most a sign-in takes. Shorten them and sign in again.",
+          )
+          expect(message).not.toMatch(/KEY|SECRET/u)
+        }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
+  it("names at most five of the fields it refuses, then how many more, so the limit is always said", async () => {
+    const refusal = (count: number) =>
+      withCloud(
+        '<CloudLogin id="cloud" detect={false} />',
+        { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "SignedOut")
+            // A field of each name the provider doesn't list is named as it is written.
+            const fields = Object.fromEntries(
+              Array.from({ length: count }, (_, at) => [
+                `f${at + 1}`,
+                Redacted.make("x".repeat(33_000 + at)),
+              ]),
+            )
+            yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+            const state = yield* rb.until("cloud", "SignedOut")
+            return state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+          }),
+      )
+    const limit = "longer than 32,768 characters, the most a sign-in takes."
+    expect(await refusal(3)).toBe(
+      `f1 (33,000), f2 (33,001) and f3 (33,002) are ${limit} Shorten them and sign in again.`,
+    )
+    expect(await refusal(5)).toBe(
+      `f1 (33,000), f2 (33,001), f3 (33,002), f4 (33,003) and f5 (33,004) are ${limit} Shorten them and sign in again.`,
+    )
+    expect(await refusal(6)).toBe(
+      `f1 (33,000), f2 (33,001), f3 (33,002), f4 (33,003), f5 (33,004) and 1 more are ${limit} Shorten them and sign in again.`,
+    )
+    expect(await refusal(8)).toBe(
+      `f1 (33,000), f2 (33,001), f3 (33,002), f4 (33,003), f5 (33,004) and 3 more are ${limit} Shorten them and sign in again.`,
+    )
   })
 
   it("refuses an action the block's state does not take, and changes nothing", async () => {
