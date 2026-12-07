@@ -93,6 +93,7 @@ const runScript = (
   args: ReadonlyArray<string>,
   env: Readonly<Record<string, string>> = {},
   answers: Readonly<Record<string, Answer>> = {},
+  bash = "bash",
 ) => {
   const run = mkdtempSync(path.join(scratch, "run-"))
   const bin = path.join(run, "bin")
@@ -136,7 +137,7 @@ const runScript = (
   writeFileSync(calls, "")
   writeFileSync(argv, "")
   writeFileSync(output, "")
-  const result = Bun.spawnSync(["bash", path.join(ROOT, script), ...args], {
+  const result = Bun.spawnSync([bash, path.join(ROOT, script), ...args], {
     cwd: run,
     env: {
       PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
@@ -949,8 +950,11 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   }): Answer => ({
     out: JSON.stringify({ ...draft, assets: draft.assets.map((name) => ({ name })) }),
   })
-  /** upload-assets.sh on this run's installers, with `gh release view` answering `shown`. */
-  const upload = (shown: Answer) => {
+  /**
+   * upload-assets.sh on this run's installers, with `gh release view`
+   * answering `shown`, run by `bash`.
+   */
+  const upload = (shown: Answer, bash = "bash") => {
     const artifacts = mkdtempSync(path.join(scratch, "artifacts-"))
     for (const name of BUILT) writeFileSync(path.join(artifacts, name), `${name} of this run`)
     return runScript(
@@ -958,6 +962,7 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
       [artifacts],
       { VERSION: "v0.35.1", COMMIT: SHA, CLOBBER: "true" },
       { "release view": shown },
+      bash,
     )
   }
   const writes = (calls: ReadonlyArray<string>) =>
@@ -1023,6 +1028,17 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
 
   it("uploads to an empty draft without deleting anything", () => {
     const { code, calls } = upload(view({ isDraft: true, targetCommitish: SHA, assets: [] }))
+    expect({ code, writes: writes(calls) }).toEqual({
+      code: 0,
+      writes: [...BUILT].sort().map((name) => `release upload v0.35.1 ${name} --clobber`),
+    })
+  })
+
+  it("uploads to an empty draft with /bin/bash, which is bash 3.2 on macOS", () => {
+    // bash before 4.4 calls an empty array unbound under set -u. Only
+    // macOS's /bin/bash is that old: on Linux this runs bash 5.
+    const empty = view({ isDraft: true, targetCommitish: SHA, assets: [] })
+    const { code, calls } = upload(empty, "/bin/bash")
     expect({ code, writes: writes(calls) }).toEqual({
       code: 0,
       writes: [...BUILT].sort().map((name) => `release upload v0.35.1 ${name} --clobber`),
