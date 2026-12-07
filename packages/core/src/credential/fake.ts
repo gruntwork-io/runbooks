@@ -247,6 +247,15 @@ export interface FakeScript {
      * `invalidParams`. Absent: any text is an id.
      */
     readonly idPattern?: string
+    /**
+     * The sign-in field that names a target at the level, as the plugin's
+     * Tenant ID names a tenant. A sign-in whose field names another target
+     * than the level's pin answers `pinMismatch`, "The block pins tenant
+     * <pin>, but the Tenant ID field says <field>.": the two are compared as
+     * written, without regard to case, so a domain is not its tenant's id.
+     * A blank field names none. Absent: no field is compared with the pin.
+     */
+    readonly field?: string
   }
   /** Errors to answer instead of a result, by method name: any kind, one the app does not know included. */
   readonly refuse?: { readonly [method: string]: PluginRefusal }
@@ -726,6 +735,8 @@ export const fakeCredentialPlugin =
             if (group.filter((name) => (wire.fields[name] ?? "") !== "").length !== 1)
               return yield* invalid(`Give exactly one of ${group.join(", ")}.`)
           yield* checkConstraints(script, wire.pins, wire.requirements)
+          const unlike = fieldUnlikePin(script, method, wire)
+          if (unlike !== undefined) return yield* Effect.fail(unlike)
 
           const token = tokenOf(method, wire.fields)
           for (const kind of method.prompts ?? [])
@@ -1059,6 +1070,30 @@ const tokenOf = (method: FakeMethod, fields: { readonly [name: string]: string }
   return (
     names.map((name) => fields[name] ?? "").find((value) => value !== "") ?? method.signsInAs ?? ""
   )
+}
+
+/**
+ * `pinMismatch` for a sign-in whose `reach.field` names another target than
+ * the pin of the level, as the plugin refuses a Tenant ID that is not the
+ * pinned tenant; none for a field left blank.
+ */
+const fieldUnlikePin = (
+  script: FakeScript,
+  method: FakeMethod,
+  wire: Pick<Wire.SignInParams, "fields" | "pins">,
+): PluginRefusal | undefined => {
+  const { field, level } = script.reach ?? {}
+  const pin = level === undefined ? undefined : wire.pins[level]
+  const typed = field === undefined ? undefined : wire.fields[field]?.trim()
+  return pin === undefined ||
+    typed === undefined ||
+    typed === "" ||
+    lowerCase(typed) === lowerCase(pin)
+    ? undefined
+    : {
+        kind: "pinMismatch",
+        message: `The block pins ${level} ${lowerCase(pin)}, but the ${method.fields.find((each) => each.name === field)?.label ?? field} field says ${lowerCase(typed)}.`,
+      }
 }
 
 /** When the credential expires, in epoch milliseconds: never without a lifetime. */

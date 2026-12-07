@@ -44,7 +44,9 @@
  *
  * It takes a pin of the tenant by its domain as well as its id, and a login
  * whose tenant wants the person, pinned by the domain, is answered by the
- * domain as written, with no name, as the plugin does.
+ * domain as written, with no name, as the plugin does. A Tenant ID that
+ * names another tenant than the pin is refused, as the plugin refuses it
+ * with pinMismatch: the id of a tenant is not its domain.
  *
  * Unlike the plugin, it runs no `az`, so it sorts none of the text az gives
  * (the plugin sorts the codes in the block's docs), nor has a 30 second
@@ -139,6 +141,7 @@ export const AZURE_FAKE: FakeScript = {
   reach: {
     level: "tenant",
     refused: { [FABRIKAM]: "needsMfa" },
+    field: "tenantId",
     // A tenant's GUID, or its domain.
     idPattern:
       "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$",
