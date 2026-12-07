@@ -1,10 +1,12 @@
-import { describe, expect, it } from "bun:test"
-import { readFileSync } from "node:fs"
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import {
   BASE_ENV,
   privateTextOf,
   refuseLines,
+  requireTool,
 } from "../../.claude/skills/release/capture-checks.ts"
 
 /**
@@ -12,9 +14,18 @@ import {
  * and the parts of it that run without the app, capture-checks.ts, which
  * run here. capture.ts launches Electron, which a unit test can't, so its
  * launch is pinned in its source: what keeps the app off the person's
- * screen, keychain, user data and home folder.
+ * screen, keychain, user data and home folder; and so are the calls it
+ * makes to the checks here.
  */
 const SKILL = path.join(import.meta.dir, "../../.claude/skills/release")
+const SOURCE = readFileSync(path.join(SKILL, "capture.ts"), "utf8")
+
+/** The body of the function capture.ts declares as `name`, as written: up to its closing brace. */
+function bodyOf(name: string): string {
+  const start = SOURCE.search(new RegExp(`^(export )?(async )?function ${name}\\(`, "mu"))
+  if (start === -1) throw new Error(`capture.ts declares no function ${name}`)
+  return SOURCE.slice(start, SOURCE.indexOf("\n}\n", start))
+}
 
 describe("capture.ts's launch", () => {
   const source = readFileSync(path.join(SKILL, "capture.ts"), "utf8")
@@ -94,5 +105,51 @@ describe("the private text a picture is refused for", () => {
 
   it("passes lines that hold none of it", () => {
     expect(refusalOf(["author: Ada <ada@example.com>", "/tmp/runbooks-capture-x/home"])).toBe("")
+  })
+})
+
+describe("requireTool", () => {
+  let bin = ""
+  const path0 = process.env.PATH
+  beforeEach(() => {
+    bin = mkdtempSync(path.join(tmpdir(), "require-tool-"))
+  })
+  afterEach(() => {
+    process.env.PATH = path0
+    rmSync(bin, { recursive: true, force: true })
+  })
+
+  it("fails, naming the tool and the picture made with it, when the tool isn't on PATH", () => {
+    process.env.PATH = bin
+    expect(() => requireTool("ffmpeg", "a recording")).toThrow(
+      'ffmpeg doesn\'t run, and a recording is made with it: install it (media.md, "Before taking any") and run again.',
+    )
+  })
+
+  it("passes when the tool runs", () => {
+    writeFileSync(path.join(bin, "cwebp"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+    process.env.PATH = bin
+    expect(() => requireTool("cwebp", "a WebP still")).not.toThrow()
+  })
+
+  it("is called for the tool a picture needs before capture.ts launches the app", () => {
+    const main = bodyOf("main")
+    const launch = main.indexOf("openHidden(")
+    for (const call of [
+      'requireTool("ffmpeg", "a recording")',
+      'requireTool("cwebp", "a WebP still")',
+    ]) {
+      expect(main).toContain(call)
+      expect(main.indexOf(call)).toBeLessThan(launch)
+    }
+  })
+
+  it("is called again by record and stillOf, which a script of its own calls", () => {
+    expect(bodyOf("record")).toMatch(
+      /\): Promise<Written> \{\n\s*requireTool\("ffmpeg", "a recording"\)\n/u,
+    )
+    expect(bodyOf("stillOf")).toMatch(
+      /\): Promise<Written> \{\n\s*if \(picture\.format === "webp"\) requireTool\("cwebp", "a WebP still"\)\n/u,
+    )
   })
 })
