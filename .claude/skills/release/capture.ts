@@ -69,6 +69,8 @@ const HOLD_MS = 1500
 const FIRST_DRAW_MS = 30_000
 const TRUST_MS = 10_000
 const BUTTON_MS = 30_000
+/** How long a block's run button may stay disabled after trust, while the engine settles the block. */
+const ENABLED_MS = 10_000
 /** How long one block's run may take before the capture gives up on it. */
 const RUN_MS = 180_000
 
@@ -231,15 +233,33 @@ async function ended(page: Page, block: string): Promise<string> {
 }
 
 /**
+ * `block`'s Run, Check or Generate button once it is enabled, or undefined
+ * when the block has none. Fails, with the block's status, when it stays
+ * disabled: the block waits for something no click of it gives.
+ */
+export async function runButtonOf(page: Page, block: string): Promise<Locator | undefined> {
+  const button = frameOf(page, block).getByRole("button", { name: RUN_BUTTON }).first()
+  if ((await button.count()) === 0) return undefined
+  const deadline = Date.now() + ENABLED_MS
+  while (!(await button.isEnabled())) {
+    if (Date.now() > deadline) {
+      const status = (await frameOf(page, block).getAttribute("data-status")) ?? "no status"
+      throw new Error(
+        `Block ${block} can't run: its ${await button.innerText()} button stays disabled, with the block ${status}. A block that waits for a form or a sign-in needs a script of its own (media.md, "More steps than running blocks").`,
+      )
+    }
+    await sleep(100)
+  }
+  return button
+}
+
+/**
  * Runs `block` to Done: clicks its Run, Check or Generate button when it
  * has one, and waits. A block that ends Failed fails the capture.
  */
 export async function runToDone(page: Page, block: string): Promise<void> {
-  const frame = frameOf(page, block)
-  if ((await frame.getAttribute("data-status")) !== "Done") {
-    const button = frame.getByRole("button", { name: RUN_BUTTON })
-    if ((await button.count()) > 0) await button.first().click({ timeout: BUTTON_MS })
-  }
+  if ((await frameOf(page, block).getAttribute("data-status")) !== "Done")
+    await (await runButtonOf(page, block))?.click({ timeout: BUTTON_MS })
   const status = await ended(page, block)
   if (status !== "Done") throw new Error(`Block ${block} ended ${status}, not Done.`)
 }
@@ -573,8 +593,12 @@ export async function main(argv: ReadonlyArray<string>, context: Context): Promi
       picture._tag === "Still"
         ? await stillOf(page, request.block, picture, context.refused)
         : await record(page, picture.file, context.refused, async (pointer) => {
-            const frame = frameOf(page, request.block)
-            await pointer.click(frame.getByRole("button", { name: RUN_BUTTON }).first())
+            const button = await runButtonOf(page, request.block)
+            if (!button)
+              throw new Error(
+                `Block ${request.block} has no Run, Check or Generate button to record.`,
+              )
+            await pointer.click(button)
             await ended(page, request.block)
           })
     context.out(`${written.file}\t${written.width}x${written.height}\t${written.bytes}`)
