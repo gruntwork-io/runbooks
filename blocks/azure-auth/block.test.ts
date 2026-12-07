@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
-import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   CredentialError,
@@ -1393,6 +1393,73 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       expect(seen.row).toMatchObject({ role: "billing", id: "Fabrikam.OnMicrosoft.com" })
       expect(seen.row?.status).not.toBe("invalid")
       expect(seen.asked.flat()).toContain("Fabrikam.OnMicrosoft.com")
+    })
+  })
+
+  describe("a role with no id, when the sign-in's own tenant has an id past what the app asks about", () => {
+    const LONG = "a".repeat(300)
+    const LONG_TENANT: FakeScript = {
+      ...AZURE_FAKE,
+      targets: {
+        ...AZURE_FAKE.targets,
+        tenant: [{ id: LONG, name: "Fake Long", domain: "fakelong.onmicrosoft.com" }],
+      },
+    }
+    const PROGRAM = [
+      '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[{ role: "landing zone" }]} />',
+      '<Needy id="needy" envFrom={["azure"]} azureTenants={["landing zone"]} />',
+    ].join("\n")
+
+    it("shows a row that says the id came from the sign-in and is too long, holds the step that needs it, and asks the provider nothing", async () => {
+      const seen = await trusted(
+        PROGRAM,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "azure", "SignedOut")
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+            yield* choose(s, "azure", "tenant", LONG)
+            yield* choose(s, "azure", "subscription", null)
+            yield* once(s, "azure", "Ready")
+            const row = yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" &&
+                view.credential.reach?.[0] !== undefined &&
+                view.credential.reach[0].status !== "pending",
+            ).pipe(
+              Effect.map((view) =>
+                view.credential?._tag === "Ready" ? view.credential.reach?.[0] : undefined,
+              ),
+            )
+            const needy = yield* Effect.exit(
+              s.client.RunBlock({ session: s.session, block: blockId("needy") }),
+            )
+            return {
+              row,
+              needy,
+              asked: reaches(s).flatMap((call) => call.params.ids as ReadonlyArray<string>),
+            }
+          }),
+        {},
+        undefined,
+        LONG_TENANT,
+      )
+      expect(seen.row).toMatchObject({ role: "landing zone", status: "invalid" })
+      expect(seen.row).not.toHaveProperty("id")
+      expect(seen.row?.message).toContain("landing zone")
+      expect(seen.row?.message).toContain("from the sign-in")
+      expect(seen.row?.message).toContain("300 characters")
+      expect(seen.row?.message).not.toContain(LONG)
+      expect(Exit.isSuccess(seen.needy) && seen.needy.value).toEqual({
+        _tag: "Refused",
+        reason: {
+          _tag: "Blocked",
+          by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
+        },
+      })
+      expect(seen.asked).toEqual([])
     })
   })
 
