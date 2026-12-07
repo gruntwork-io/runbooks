@@ -83,7 +83,7 @@ such as `<bucket>`:
 
 ## Invisible characters in a command
 
-A value filled into a command, such as a file's name from a block's prop, can hold characters that draw as nothing, or that change how the text around them reads. They are the Unicode format characters, such as U+202E, which reverses the text after it, and U+200B, a zero-width space; the default-ignorable ones, such as the Hangul filler U+3164; and the control characters, such as backspace, but not the tab, the line feed or the carriage return. A U+200D, the zero-width joiner, that joins two emoji, as in a rainbow flag or a family, draws as part of the emoji and isn't marked; one anywhere else is.
+A value filled into a command, such as a file's name from a block's prop, can hold characters that draw as nothing, or that change how the text around them reads. They are the Unicode format characters, such as U+202E, which reverses the text after it, and U+200B, a zero-width space; the default-ignorable ones, such as the Hangul filler U+3164; and the control characters, such as backspace, but not the tab, the line feed or the carriage return. A U+200D, the zero-width joiner, or a tag character inside one of Unicode's recommended emoji sequences, such as a family, a rainbow flag or England's flag, draws as part of the emoji and isn't marked. Any other U+200D is marked, such as one between two emoji that make no sequence, and so is any other tag character.
 
 The command shows each one in its place by its code point, such as `U+202E`, highlighted, and a run of one character once, with how many, such as `U+200B ×2`. Hover a mark to see where it is. Past 1,000 marks the command stops and says so.
 
