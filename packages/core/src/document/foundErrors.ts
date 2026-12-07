@@ -2,7 +2,8 @@
  * The configuration errors a document lists: its first `MAX_ERRORS` in file
  * order, and one that counts the rest. An error is held as what it is made
  * of until it is known to be listed, so one past them costs no `ConfigError`
- * and none of its suggestion's search, whatever the runbook holds.
+ * and none of its message or its suggestion's search, whatever the runbook
+ * holds.
  */
 import {
   byPlace,
@@ -17,7 +18,8 @@ import { saidBlock } from "../domain/boilerplate/said.ts"
 /** What a `ConfigError` is made of, held until it is known to be listed. */
 export interface FoundError {
   readonly code: ConfigErrorCode
-  readonly message: string
+  /** The message, or how to build it, which runs only if the document lists the error. */
+  readonly message: string | (() => string)
   readonly location: Location
   readonly expected?: string
   readonly received?: string
@@ -129,13 +131,21 @@ export class FoundErrors {
 }
 
 /**
- * The error `found` is made of, with its suggestion searched for and its
- * block's tag and id cut as a message cuts them (`saidBlock`).
+ * The error `found` is made of, with its message built and its suggestion
+ * searched for, and its block's tag and id cut as a message cuts them
+ * (`saidBlock`).
  */
-function build({ index: _index, suggestion, location, ...found }: FoundError): ConfigError {
+function build({
+  index: _index,
+  message,
+  suggestion,
+  location,
+  ...found
+}: FoundError): ConfigError {
   const fix = typeof suggestion === "function" ? suggestion() : suggestion
   return new ConfigError({
     ...found,
+    message: typeof message === "function" ? message() : message,
     location: quotedBlock(location),
     ...(fix === undefined ? {} : { suggestion: fix }),
   })

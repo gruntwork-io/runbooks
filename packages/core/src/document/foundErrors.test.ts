@@ -115,6 +115,25 @@ describe("FoundErrors", () => {
     expect(first.map(({ error }) => error.suggestion)).toEqual(["mean 1", "mean 2"])
   })
 
+  it("builds the message of an error only for an error it lists, once", () => {
+    const built: number[] = []
+    const errors = new FoundErrors(RUNBOOK, 2)
+    for (const line of [3, 1, 2, 4]) {
+      errors.add(
+        found(line, {
+          message: () => {
+            built.push(line)
+            return `says ${line}`
+          },
+        }),
+      )
+    }
+    expect(built).toEqual([])
+    const { errors: first } = errors.list()
+    expect(built.sort((a, b) => a - b)).toEqual([1, 2])
+    expect(first.map(({ error }) => error.message)).toEqual(["says 1", "says 2"])
+  })
+
   it("gives an error no suggestion when its search finds none", () => {
     const errors = new FoundErrors(RUNBOOK)
     errors.add(found(1, { suggestion: () => undefined }))

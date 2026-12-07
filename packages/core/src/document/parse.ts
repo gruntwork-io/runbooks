@@ -1078,16 +1078,21 @@ class Parse {
   }
 
   /** An error that refuses the runbook, or one in the block at `index`, which stops only it. */
-  private error(code: RunbookErrorCode, message: string, span: Span, more?: ErrorDetail): void
+  private error(
+    code: RunbookErrorCode,
+    message: string | (() => string),
+    span: Span,
+    more?: ErrorDetail,
+  ): void
   private error(
     code: BlockErrorCode,
-    message: string,
+    message: string | (() => string),
     span: Span,
     more: ErrorDetail & { readonly index: number },
   ): void
   private error(
     code: RunbookErrorCode | BlockErrorCode,
-    message: string,
+    message: string | (() => string),
     span: Span,
     more: ErrorDetail & { readonly index?: number } = {},
   ): void {
@@ -1098,7 +1103,7 @@ class Parse {
       location: {
         file: file ?? this.options.file,
         span,
-        ...(block ? { block: saidBlock(block) } : {}),
+        ...(block ? { block } : {}),
         ...(prop !== undefined ? { prop } : {}),
       },
       ...detail,
