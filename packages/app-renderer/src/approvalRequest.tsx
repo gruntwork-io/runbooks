@@ -10,8 +10,9 @@
  * An agent's run of a task with a next run names its version
  * (`RunApproval.nextRunVersion`), and the request draws that next run
  * (`nextRun.tsx`), in place of the body above Run, so the person approves
- * what they read. While the window shows another, the request says why
- * (a status, so a screen reader reads it), and Approve does nothing: it
+ * what they read. While the window shows another, which may be a lag or a
+ * change (a version has no order), the request says why without saying
+ * which (a status, so a screen reader reads it), and Approve does nothing: it
  * stays focusable, `aria-disabled` and described by that line, so a
  * keyboard reaches it and hears why. The engine withdraws a request whose
  * next run changed, and the agent can ask again.
@@ -79,8 +80,8 @@ export function ApprovalRequest({
       {run?.answer === undefined ? null : <p>{run.answer.does}</p>}
       {run?.nextRunVersion === undefined ? null : changed ? (
         <p id={changedId} role="status">
-          What it would run changed since the agent asked, so it can't be approved. The request
-          goes, and the agent can ask again.
+          This window shows a different run than the one the agent asked about, so it can't approve
+          yet. If the run changed, the request goes and the agent can ask again.
         </p>
       ) : (
         <div className="block-approval-next-run">{nextRun}</div>

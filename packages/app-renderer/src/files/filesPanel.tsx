@@ -255,7 +255,7 @@ function Divider({
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId)
     // A click leaves the width as it was.
-    if (drag.width !== undefined) onSave(clampWidth(drag.pane + event.clientX - drag.x, drag.split))
+    if (drag.width !== undefined) onSave(drag.width)
   }
   // The browser took the pointer back: the width last dragged to is kept,
   // as today's (useResizableSplit's endDrag). Losing the pointer capture

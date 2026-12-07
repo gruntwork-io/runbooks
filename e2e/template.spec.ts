@@ -6,7 +6,8 @@
  * folder. Nothing is written before the click, or when the session comes
  * back in a second start of the app. Once generated, a changed input shows
  * what Update would change, and only Update writes it. A variable the form
- * it reads (`inputsId`) has is that form's, read-only.
+ * it reads (`inputsId`) has is that form's, read-only. A file named for a
+ * block's output waits for that block to run.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -199,5 +200,48 @@ test.describe("Template in the window", () => {
       expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/app\.txt$/),
     ])
     expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe("app in staging\n")
+  })
+
+  test("waits for the block whose output a file's name reads, then generates a file of that name", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const runbook = testInfo.outputPath("named", "runbook.mdx")
+    const template = path.join(path.dirname(runbook), "templates", "app")
+    fs.mkdirSync(template, { recursive: true })
+    fs.writeFileSync(
+      runbook,
+      [
+        "# Named",
+        "",
+        `<Command id="account" outputs={["region"]} command={\`echo "region=us-east-1" >> "$RUNBOOK_OUTPUT"\`} />`,
+        "",
+        '<Template id="app" path="templates/app" />',
+        "",
+      ].join("\n"),
+    )
+    fs.writeFileSync(path.join(template, "boilerplate.yml"), "variables: []\n")
+    fs.writeFileSync(path.join(template, "{{ .outputs.account.region }}.tf"), "plain\n")
+
+    const { page } = await launch({ args: [runbook] })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const account = page.locator("#runbook-block-account")
+    const app = page.locator("#runbook-block-app")
+    await expect(app.getByText("Waiting for:")).toBeVisible()
+    await expect(app.getByRole("button", { name: "Generate" })).toBeDisabled()
+    expect(writtenNamed(userDataDir, "us-east-1.tf")).toEqual([])
+
+    await account.getByRole("button", { name: "Run" }).click()
+    await expect(account).toHaveAttribute("data-status", "Done")
+    await expect(app).toHaveAttribute("data-status", "Idle")
+    await app.getByRole("button", { name: "Generate" }).click()
+    await expect(app).toHaveAttribute("data-status", "Done")
+    await expect(app).toHaveAttribute("data-outcome", "success")
+    const written = writtenNamed(userDataDir, "us-east-1.tf")
+    expect(written).toEqual([
+      expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/us-east-1\.tf$/),
+    ])
+    expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe("plain\n")
   })
 })

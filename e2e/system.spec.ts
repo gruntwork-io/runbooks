@@ -626,6 +626,7 @@ tools:
     await expect(block).toHaveAttribute("data-status", "Done")
     await expect(block).toHaveAttribute("data-outcome", "success")
     await expect(tool).toHaveAttribute("data-status", "found")
+    await block.getByRole("button", { name: "View Logs", exact: true }).click()
     await expect(block.getByLabel("Log output", { exact: true })).toContainText(
       `${why} The run used the PATH from before.`,
     )

@@ -1736,6 +1736,12 @@ describe("the session's document", () => {
           span: expect.anything(),
           title: "Say hi",
           description: "Greets the world",
+          descriptionTree: {
+            type: "root",
+            children: [
+              { type: "paragraph", children: [{ type: "text", value: "Greets the world" }] },
+            ],
+          },
           autoCollapse: true,
           step: true,
           effects: ["process"],

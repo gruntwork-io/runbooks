@@ -71,6 +71,7 @@ import {
   type WrittenReference,
 } from "./graph.ts"
 import { said } from "../domain/boilerplate/said.ts"
+import { bugInRunbooksError } from "../errors/bug.ts"
 import { refusals } from "./literalOnly.ts"
 import {
   attributeValue,
@@ -79,8 +80,11 @@ import {
   type MdxNode,
   parseMdx,
   type PropValue,
+  spanOf,
   splitFrontMatter,
+  type TooSlow,
 } from "./mdx.ts"
+import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
@@ -88,6 +92,7 @@ import {
   distinctOutputs,
   referencesIn,
   rootReads,
+  type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
 
@@ -467,8 +472,22 @@ class Parse {
       this.error(
         "tooDeep",
         `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
-        spanOf(parsed.tooDeep),
+        parsed.tooDeep,
         { expected: `at most ${MAX_NESTING} levels of nesting` },
+      )
+      this.stopped = this.invalid()
+      return []
+    }
+
+    if ("tooSlow" in parsed) {
+      const slow = tooSlow(parsed.tooSlow.of)
+      this.error(
+        "tooSlow",
+        slow.message,
+        { start: parsed.tooSlow.at, end: parsed.tooSlow.at },
+        {
+          expected: slow.expected,
+        },
       )
       this.stopped = this.invalid()
       return []
@@ -900,7 +919,7 @@ class Parse {
     const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
     read: for (const { path: relative, text } of texts) {
       if (this.pastInputs.has(named.index)) break
-      for (const reference of referencesIn(text)) {
+      for (const reference of fileReferences(named.path, relative, text)) {
         if (reference._tag !== "Input" || inputs.has(reference.path)) continue
         if (inputs.size >= RUNBOOK_FILE_LIMITS.inputs) {
           this.pastInputs.add(named.index)
@@ -935,7 +954,7 @@ class Parse {
           path: relative,
           location: namedFileLocation(this.options.file, relative),
         }
-        for (const reference of distinctOutputs(referencesIn(text))) {
+        for (const reference of distinctOutputs(fileReferences(named.path, relative, text))) {
           yield {
             from: named.index,
             ...(named.prop !== undefined ? { prop: named.prop } : {}),
@@ -2231,10 +2250,58 @@ function keyOffset(doc: Document, name: string): number {
   return isScalar(pair?.key) ? (pair.key.range?.[0] ?? 0) : 0
 }
 
+/**
+ * The message and `expected` of the `tooSlow` error for what the runbook
+ * holds too much of. The window cuts a line of its notice at 300 characters
+ * and the line starts with a path, so the message is short, begins with what
+ * to do, and the detail is in `expected`.
+ */
+function tooSlow(of: TooSlow["of"]): { readonly message: string; readonly expected: string } {
+  const most = (limit: number) => limit.toLocaleString("en-US")
+  switch (of) {
+    case "expressions":
+      return {
+        message: "Move the values of the `{...}` expressions up to here into a file a block names.",
+        expected: "expressions that take under half a second to read, between them",
+      }
+    case "listItems":
+      return {
+        message: `Split the runbook: it may hold at most ${most(MAX_LIST_ITEMS)} list items.`,
+        expected: `at most ${most(MAX_LIST_ITEMS)} list items, as more take too long to read`,
+      }
+    case "marks":
+      return {
+        message: `Split the runbook: it may hold at most ${most(MAX_INLINE_MARKS)} link, emphasis and table characters.`,
+        expected: `at most ${most(MAX_INLINE_MARKS)} of the characters \`[\`, \`*\`, \`~\`, \`|\` and \`_\` (an \`_\` inside a word and fenced code are not counted), as more take too long to read`,
+      }
+    default: {
+      const unhandled: never = of
+      throw bugInRunbooksError(`no tooSlow message for ${String(unhandled)}`)
+    }
+  }
+}
+
 const LINE_ONE: Span = { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } }
 
 function lineSpan(line: number): Span {
   return { start: { line, column: 1 }, end: { line: line + 1, column: 1 } }
+}
+
+/**
+ * Each reference a file a block names makes, in the order written: those in
+ * its name, then those in its text. A name is the path below the path the
+ * block names, folders included, as boilerplate renders them. A reference in
+ * a name has no place in the file, so it is at the file's start.
+ */
+function* fileReferences(
+  named: string,
+  relative: string,
+  text: string,
+): Generator<TemplateReference> {
+  const name = relative === named ? "" : relative.slice(named.length + 1)
+  if (name.includes("{{"))
+    for (const reference of referencesIn(name)) yield { ...reference, span: LINE_ONE }
+  yield* referencesIn(text)
 }
 
 /** A file a block names, `relative` to the folder of `runbook`, as a location names it. */
@@ -2245,14 +2312,6 @@ export function namedFileLocation(runbook: string, relative: string): string {
 /** From `column` of `line` to the line's end. */
 export function pointSpan(line: number, column: number): Span {
   return { start: { line, column }, end: { line: line + 1, column: 1 } }
-}
-
-function spanOf(node: MdxNode): Span {
-  const { start, end } = node.position ?? { start: LINE_ONE.start, end: LINE_ONE.end }
-  return {
-    start: { line: start.line, column: start.column },
-    end: { line: end.line, column: end.column },
-  }
 }
 
 /** The nodes at the top of `root`: its children, a fragment's in its place, as the tree holds them. */

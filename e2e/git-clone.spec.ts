@@ -77,7 +77,7 @@ test.describe("GitClone in the window", () => {
 
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     await expect(prompt.getByRole("listitem").filter({ hasText: "<GitClone> clone" })).toHaveText(
-      "<GitClone> clone (Clone the infrastructure repository) may run commands and scripts on this computer, connect over the network and clone and change git repositories.",
+      "<GitClone> clone Clone the infrastructure repository may run commands and scripts on this computer, connect over the network and clone and change git repositories.",
     )
     await trust(page)
 

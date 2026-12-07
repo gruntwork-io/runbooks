@@ -911,3 +911,36 @@ describe("gitSpawnEnv's locale", () => {
     })
   })
 })
+
+describe("gitSpawnEnv's repository", () => {
+  // git takes a repository from these, ahead of the folder it runs in: git
+  // sets some of them for a hook, and a program a hook starts inherits them.
+  it.each([
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_REFERENCE_BACKEND",
+  ])("leaves %s out, so the folder git runs in is the repository it works in", (name) => {
+    expect(Object.keys(gitSpawnEnv({ PATH: "/usr/bin", [name]: "/elsewhere" }))).not.toContain(name)
+  })
+
+  it("keeps the rest of the environment, and what only limits where git looks for a repository", () => {
+    const env = gitSpawnEnv({
+      PATH: "/usr/bin",
+      HOME: "/home/me",
+      GIT_CEILING_DIRECTORIES: "/home",
+      GIT_DISCOVERY_ACROSS_FILESYSTEM: "1",
+      GIT_DIR: "/elsewhere/.git",
+    })
+    expect(env).toMatchObject({
+      PATH: "/usr/bin",
+      HOME: "/home/me",
+      GIT_CEILING_DIRECTORIES: "/home",
+      GIT_DISCOVERY_ACROSS_FILESYSTEM: "1",
+    })
+  })
+})
