@@ -117,14 +117,22 @@ Each fixture is `blocks/<name>/testdata/<case>/runbook.mdx` with its `runbook_te
 
 - One fixture per behaviour an author relies on, each step naming a block by its id and its expected result.
 - `testdata/misconfigured/`: one block per configuration error the block gives, each with a step `expect: config_error` and `error_contains` holding the error's words, and one well-formed block that still works (`blocks/admonition/testdata/misconfigured/`).
-- A fixture for each cell of the coverage matrix a fixture can cover, as its class takes part (`just gate-coverage` prints what each cell means): Reads (another block reads it, or it reads another's: `inputsId`, `{{ .outputs.<id>.<output> }}`, a reference), Chapters (it inside a `<Chapter>`; no toy covers this one for a display block), Waits (a task or credential block waiting for one it names), Form → task and Sign-in → task. Every fixture covers CLI, MCP and Window, unless `baseline/step3.ts` leaves it out (step 9).
+- A fixture for each cell of the coverage matrix that your class leaves to fixtures. `just gate-coverage` prints what each cell means and, for each cell, the test case that covers it. A toy of the class covers the cells marked `class` there: its Reset, Reload and Trust (a test in step 7 covers them for a block of its own), a task's and a form's Chapters, and a credential block's Waits. Each fixture below is one the repo credits with the cell, so it is the shape to follow, with your block in the place of the block it is about:
+  - **display**: Reads, as `blocks/admonition/testdata/values` ("values"): another block's values fill its props, through `inputsId`. Chapters, as `blocks/chapter/testdata/sign-in` ("signed in"): it inside a `<Chapter>`, in a test case where it runs.
+  - **form**: Reads and Form → task, as `blocks/dir-picker/testdata/root-dir` ("root-dir"): a task reads its values through `inputsId`.
+  - **task**: Reads and Form → task, as `blocks/command/testdata/messages` ("a filled form"): it reads a form's values through `inputsId`. Reads also covers another task's outputs, as `blocks/check/testdata/end-to-end` ("end-to-end"): `{{ .outputs.<id>.<output> }}`. Waits, and Sign-in → task if it has the `process` effect (which gives it `envFrom` and `env`) or a reference that asks for the `env` or `git-credential` capability, as `blocks/aws-auth/testdata/detect` ("found" and "nothing to find"): it takes a credential block's login through `envFrom`, and a test case expects its step `blocked`, as the credential block found no login. A task without the `process` effect gets its Waits from a reference of its own, as ToyFollow does: its fixture is in `baseline/gate/toys/toy-follow.patch`.
+  - **credential**: Reads, as `blocks/aws-auth/testdata/values` ("the form's account"): a form's values fill its props. Chapters, as `blocks/chapter/testdata/sign-in` ("signed in"). Sign-in → task, as `blocks/aws-auth/testdata/detect` ("found"): a task takes its login through `envFrom`.
+
+  Every fixture covers CLI, MCP and Window, unless `baseline/step3.ts` leaves it out (step 9).
+
+A fixture with a credential block in it signs in against the block's fake, which a run from source does only with `RUNBOOKS_FAKE_CREDENTIALS=1` in the environment (`blocks/fakes.ts`). Without it, `runbooks test` fails a Sign-in → task fixture with "aws: Expected success, got skip ... AWS STS refused the credentials".
 
 Check:
 
 ```bash
 bun packages/cli/src/main.ts validate blocks/<name>/testdata/<case>       # "1 valid, 0 invalid. 0 errors" for a well-formed fixture
 bun packages/cli/src/main.ts validate blocks/<name>/testdata/misconfigured # each error, at its line; exit 1
-bun packages/cli/src/main.ts test blocks/<name>/testdata/...              # "0 failed"
+RUNBOOKS_FAKE_CREDENTIALS=1 bun packages/cli/src/main.ts test blocks/<name>/testdata/...   # "0 failed"
 bun test --isolate blocks/index.test.ts blocks/views.test.ts              # "0 fail": docs page and fixtures there
 just gate-coverage                                                        # the block's row may still show **no** only where step 7's tests go
 ```
