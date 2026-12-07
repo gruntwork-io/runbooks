@@ -302,16 +302,33 @@ describe("a word of a command a person pastes", () => {
       "\u{1F3F3}\uFE0F",
     ])
       expect([fine, unsafeShellWord(fine)]).toEqual([fine, undefined])
-    for (const [word, held] of [
-      ["in\uFE0Ffra", "U+FE0F"],
-      ["1\uFE0F", "U+FE0F"],
-      ["a\uD800b", "U+D800"],
-      ["a\uDC00", "U+DC00"],
-    ] as const)
+    for (const word of ["in\uFE0Ffra", "1\uFE0F"])
       expect([word, unsafeShellWord(word)]).toEqual([
         word,
-        expect.stringContaining(`it holds ${held}, a control or invisible character`),
+        expect.stringContaining("it holds U+FE0F, a control or invisible character"),
       ])
+    for (const word of ["a\uD800b", "a\uDC00", "\uD800"])
+      expect(unsafeShellWord(word)).toBeDefined()
+  })
+
+  // What it says of a word has to be true of the character: half of a character is no control or invisible one,
+  // and a joiner in an emoji is drawn as part of it.
+  it("says what it refuses by what it is: half of a character, a joiner, and otherwise a control or invisible character", () => {
+    expect(unsafeShellWord("a\uD800b")).toBe(
+      "it holds U+D800, half of a character, which a terminal can't take",
+    )
+    expect(unsafeShellWord("a\uDC00")).toBe(
+      "it holds U+DC00, half of a character, which a terminal can't take",
+    )
+    const joiner =
+      "it holds U+200D, a joiner, which the window marks instead of drawing the characters it joins as one"
+    expect(unsafeShellWord("\u{1F3F3}\uFE0F\u200D\u{1F308}")).toBe(joiner)
+    expect(unsafeShellWord("\u{1F468}\u200D\u{1F469}\u200D\u{1F467}")).toBe(joiner)
+    const control =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show"
+    expect(unsafeShellWord("a\u202Eb")).toBe(`it holds U+202E, ${control}`)
+    expect(unsafeShellWord("a\u200Bb")).toBe(`it holds U+200B, ${control}`)
+    expect(unsafeShellWord("a\x1bb")).toBe(`it holds U+001B, ${control}`)
   })
 
   it("refuses a word over MAX_SHELL_WORD characters, 4096 as the docs say, and takes one that long", () => {
