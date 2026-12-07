@@ -509,7 +509,8 @@ export const fakeCredentialPlugin =
        * `interactionRequired` for a target the person has to sign in to first,
        * naming it by its display name in the plugin's words. A pin that named
        * the target by its domain, `written`, is answered by that domain as
-       * written, with no name, as the plugin does.
+       * written, with no name, as the plugin does; one that named it by its id
+       * in either case is answered by the id, as the plugin parses it, and the name.
        */
       const needsInteraction = (
         script: FakeScript,
@@ -522,7 +523,7 @@ export const fakeCredentialPlugin =
         if (status !== "needsMfa" && status !== "needsSignIn") return Effect.void
         const asked = (shown: string) =>
           `Sign in to ${shown} to use it: this sign-in holds no account there.`
-        if (written !== undefined && written !== target.id)
+        if (written !== undefined && lowerCase(written) !== lowerCase(target.id))
           return refusal("interactionRequired", asked(`${level} ${written}`), {
             kind: "interactionRequired",
             level,
