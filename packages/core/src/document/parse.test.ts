@@ -16,6 +16,7 @@ import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import * as saidModule from "../domain/boilerplate/said.ts"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
+import { spreadLimit } from "../test-utils/spreadLimit.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import * as configErrorModule from "./configError.ts"
 import { type ConfigError, type ConfigWarning, MAX_ERRORS, MAX_WARNINGS } from "./configError.ts"
@@ -1203,6 +1204,19 @@ describe("parseRunbook", () => {
       const found = errors(`# Deploy\n\n<Run id="a" args={${chain(20_000)}} />\n`)
       expect(found.map((error) => error.code)).toEqual(["tooDeep"])
       expect(found[0]?.location.span.start).toEqual({ line: 3, column: 18 })
+    })
+
+    // The tree of a flat expression is looked at node by node, and a node holds as many parts as an
+    // author writes: 248 KB of `1,` is an array of 124,000. Node 24 spreads about 124,000 values into
+    // one call and Bun 1.4 about 638,000, past which it throws the `RangeError` a stack that ran out does.
+    it.each([
+      ["elements of an array", (count: number) => `[${"1,".repeat(count)}1]`],
+      ["holes of an array", (count: number) => `[${",".repeat(count)}]`],
+      ["arguments of a call", (count: number) => `f(${"a,".repeat(count)}a)`],
+    ])("reads the %s past where one call takes them spread, not as too deep", (_what, flat) => {
+      const codes = codesOf(`{${flat(spreadLimit() + 1_000)}}`)
+      expect(codes).not.toContain("tooDeep")
+      expect(codes).not.toContain("syntax")
     })
 
     it("reads a list of 500 options, which is long and nests little", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { expressionReader as readerWith, MAX_EXPRESSION_WORK } from "./expressionWork.ts"
+import { spreadLimit } from "../test-utils/spreadLimit.ts"
 import { MAX_NESTING } from "./mdx.ts"
 
 const OPTIONS = { ecmaVersion: "latest", sourceType: "module", locations: true } as const
@@ -20,6 +21,16 @@ const expressionRead = (reader: Reader, text: string) => {
 /** Whether `reader` read `text` as a program: what it leaves unread it stands in for with one that holds nothing. */
 const programRead = (reader: Reader, text: string) =>
   reader.acorn.parse(text, OPTIONS).body.length > 0
+
+/** Where MDX places a node it was given, which it does for the stand-in of an expression left unread. */
+const PLACE = { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } }
+
+/** Why `reader` left the expression `text` unread: undefined if it read it. */
+const whyUnread = (reader: Reader, text: string) => {
+  const node = reader.acorn.parseExpressionAt(text, 0, OPTIONS)
+  if (node.type === "Literal" && node.raw === "null") node.loc = PLACE
+  return reader.unreadAt()?.why
+}
 
 describe("expressionReader", () => {
   // A read costs the characters it is given, and the nodes of what it reads
@@ -70,16 +81,6 @@ describe("expressionReader", () => {
   describe("the nesting of an expression", () => {
     const down = (open: string, close: string, levels: number) =>
       `${open.repeat(levels)}1${close.repeat(levels)}`
-
-    /** Where MDX places a node it was given, which it does for the stand-in of an expression left unread. */
-    const PLACE = { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } }
-
-    /** Why `reader` left the expression `text` unread: undefined if it read it. */
-    const whyUnread = (reader: Reader, text: string) => {
-      const node = reader.acorn.parseExpressionAt(text, 0, OPTIONS)
-      if (node.type === "Literal" && node.raw === "null") node.loc = PLACE
-      return reader.unreadAt()?.why
-    }
 
     it.each([
       ["arrays", "[", "]"],
@@ -132,5 +133,21 @@ describe("expressionReader", () => {
       expect(whyUnread(reader, "1")).toBe("tooDeep")
       expect(whyUnread(expressionReader(), literal(MAX_EXPRESSION_WORK + 1))).toBe("tooSlow")
     })
+  })
+})
+
+// What the budget counts of a tree is made by looking at each node's parts, and a flat expression
+// has as many parts to a node as an author writes: the most an engine spreads into a call is
+// about 124,000 under Node 24 and 638,000 under Bun 1.4. An expression that is long and nests
+// little is read, not left unread as too deep.
+describe("an expression of many parts", () => {
+  const past = spreadLimit() + 1_000
+
+  it.each([
+    ["elements of an array", (count: number) => `[${"1,".repeat(count)}1]`],
+    ["holes of an array", (count: number) => `[${",".repeat(count)}]`],
+    ["arguments of a call", (count: number) => `f(${"a,".repeat(count)}a)`],
+  ])("is read past the %s one call takes spread", (_what, flat) => {
+    expect(whyUnread(expressionReader(), flat(past))).toBeUndefined()
   })
 })
