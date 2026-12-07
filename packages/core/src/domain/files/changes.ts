@@ -258,6 +258,17 @@ export interface RepositoryChangeSummary {
   readonly ahead: number
 }
 
+/**
+ * The most bytes of one untracked file the summary reads to count its lines,
+ * and of all the files it reads together in one answer: it counts the lines
+ * of the first files in path order and says how many (`counted`) when the
+ * next would pass either. A file git has counts for is not read. 32 MiB in
+ * all is about 0.03 seconds of counting line breaks, asked every few
+ * seconds.
+ */
+export const MAX_COUNTED_FILE_BYTES = 8 * 1024 * 1024
+export const MAX_COUNTED_BYTES = 32 * 1024 * 1024
+
 /** `path`, cut to `MAX_NESTED_PATH_CHARS` characters with `…` as the last when it was cut. */
 const cutPath = (path: string): string =>
   path.length <= MAX_NESTED_PATH_CHARS ? path : `${cutText(path, MAX_NESTED_PATH_CHARS - 1)}…`

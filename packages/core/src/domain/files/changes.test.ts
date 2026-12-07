@@ -6,7 +6,12 @@ import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import type { DiffEntry, GitClientShape, StatusEntry } from "../../services/GitClient.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../../test-utils/TestLayer.ts"
-import { readRepositoryChanges, repositoryChangeSummary } from "./changes.ts"
+import {
+  MAX_COUNTED_BYTES,
+  MAX_COUNTED_FILE_BYTES,
+  readRepositoryChanges,
+  repositoryChangeSummary,
+} from "./changes.ts"
 
 const FOLDER = "/work/s1/infra"
 
@@ -585,6 +590,88 @@ describe("summarizing a repository's changed files", () => {
     expect(summary.counted).toBe(LIMITS.maxRepositoryChanges)
     // Every tracked file of the first 500 has +1 but f001, whose counts git could not give.
     expect(summary.additions).toBe(LIMITS.maxRepositoryChanges - 1)
+  })
+
+  // git adds every line of a file it did not have, which `git diff --numstat`
+  // gives as `<lines>` (`-` for a binary file) once the file is added.
+  it("counts the lines of each untracked file as git would add them, however long the file: one past what the tab shows, one with no final line break, CRLF lines, an empty one", async () => {
+    const bytes = (text: string) => new TextEncoder().encode(text)
+    const summary = await summarize(
+      {
+        files: {
+          // 660,000 bytes: past the 524,288 the tab reads.
+          "big.txt": bytes("0123456789\n".repeat(60_000)),
+          "nofinal.txt": bytes("a\nb"),
+          "crlf.txt": bytes("a\r\nb\r\n"),
+          "empty.txt": bytes(""),
+        },
+        status: ["big.txt", "nofinal.txt", "crlf.txt", "empty.txt"].map((path) => ({
+          path,
+          status: "??",
+        })),
+      },
+      undefined,
+    )
+    expect(summary).toMatchObject({
+      files: 4,
+      counted: 4,
+      additions: 60_000 + 2 + 2 + 0,
+      deletions: 0,
+    })
+  })
+
+  it("counts an untracked file git takes for binary, a NUL byte in its first 8,000 bytes, as a file with no lines, and one with a NUL after them by its lines", async () => {
+    const bytes = (text: string) => new TextEncoder().encode(text)
+    const summary = await summarize(
+      {
+        files: {
+          "early.bin": bytes(`${"line\n".repeat(10)}\0${"line\n".repeat(10)}`),
+          "late.dat": bytes(`${"line\n".repeat(2_000)}\0${"line\n".repeat(10)}`),
+        },
+        status: ["early.bin", "late.dat"].map((path) => ({ path, status: "??" })),
+      },
+      undefined,
+    )
+    expect(summary).toMatchObject({ files: 2, counted: 2, additions: 2_010, deletions: 0 })
+  })
+
+  it("counts the lines of the files it reads up to a size for each and for all together, and says how many it counted when it stops", async () => {
+    const line = new TextEncoder().encode("0123456789abcde\n")
+    const sized = (bytes: number) => {
+      const file = new Uint8Array(bytes)
+      for (let at = 0; at < bytes; at += line.length)
+        file.set(line.subarray(0, Math.min(line.length, bytes - at)), at)
+      return file
+    }
+    // One of the most a file may be, and one byte more: that file and those after it are not counted.
+    const exact = await summarize(
+      {
+        files: {
+          "a.txt": sized(MAX_COUNTED_FILE_BYTES),
+          "b.txt": sized(MAX_COUNTED_FILE_BYTES + 1),
+          "c.txt": sized(16),
+        },
+        status: ["a.txt", "b.txt", "c.txt"].map((path) => ({ path, status: "??" })),
+      },
+      undefined,
+    )
+    expect(exact).toMatchObject({
+      files: 3,
+      counted: 1,
+      additions: MAX_COUNTED_FILE_BYTES / line.length,
+    })
+    // Files of the most each, until all together would pass what is read.
+    const each = MAX_COUNTED_FILE_BYTES
+    const fits = Math.floor(MAX_COUNTED_BYTES / each)
+    const names = Array.from({ length: fits + 1 }, (_, at) => `f${at}.txt`)
+    const together = await summarize(
+      {
+        files: Object.fromEntries(names.map((name) => [name, sized(each)])),
+        status: names.map((path) => ({ path, status: "??" })),
+      },
+      undefined,
+    )
+    expect(together).toMatchObject({ files: fits + 1, counted: fits })
   })
 
   it("is zero files and lines for a repository with nothing changed", async () => {

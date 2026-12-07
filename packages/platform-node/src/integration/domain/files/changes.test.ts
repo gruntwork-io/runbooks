@@ -265,6 +265,27 @@ describe("summarizing a repository's changes with real git", () => {
     expect(tab.files.reduce((total, file) => total + file.deletions, 0)).toBe(summary.deletions)
   }, 120_000)
 
+  // A file git has no counts for yet is counted by its lines, as git counts
+  // a file it adds: 720 KB of 40,000 lines and 18 KB of 1,000 counted 1,000.
+  it("counts the lines of untracked files, large ones too, as git counts them once they are added, a binary one with none", async () => {
+    nodeFs.writeFileSync(at("repo", "large.log"), "a line of a long log\n".repeat(40_000))
+    nodeFs.writeFileSync(at("repo", "small.log"), "a line of a short log\n".repeat(1_000))
+    nodeFs.writeFileSync(at("repo", "blob.bin"), Buffer.from([0x89, 0x50, 0x00, 0x01]))
+    nodeFs.writeFileSync(at("repo", "main.tf"), MAIN_TF.replace("us-east-1", "eu-west-1"))
+    const summary = await summarize(undefined)
+    expect(summary).toMatchObject({
+      files: 4,
+      counted: 4,
+      additions: 40_000 + 1_000 + 1,
+      deletions: 1,
+    })
+    // What git itself says of the same files, once they are added in intent.
+    git("add", "-N", ".")
+    const numstat = git("diff", "--numstat", "HEAD").toString()
+    expect(numstat).toContain("40000\t0\tlarge.log")
+    expect(numstat).toContain("-\t-\tblob.bin")
+  })
+
   // git refreshes the index entry of a file whose time changed, and writes
   // the index back under index.lock: a person's own git, started while
   // that is held, fails with "Unable to create index.lock". The summary is
