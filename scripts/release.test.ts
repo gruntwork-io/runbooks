@@ -958,7 +958,7 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   /**
    * upload-assets.sh on this run's installers, with `gh release view`
    * answering `shown`, run by `bash` with more fake `tools`, and with a
-   * folder of its own as its TMPDIR.
+   * folder of its own as its TMPDIR, with what it `left` there.
    */
   const upload = (
     shown: Answer,
@@ -970,13 +970,14 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
     const tmp = mkdtempSync(path.join(scratch, "tmp-"))
     const artifacts = mkdtempSync(path.join(scratch, "artifacts-"))
     for (const name of BUILT) writeFileSync(path.join(artifacts, name), `${name} of this run`)
-    return runScript(
+    const result = runScript(
       SCRIPT,
       [artifacts],
       { VERSION: "v0.35.1", COMMIT: SHA, CLOBBER: "true", TMPDIR: tmp },
       { "release view": shown },
       { bash, tools },
     )
+    return { ...result, left: readdirSync(tmp) }
   }
   const writes = (calls: ReadonlyArray<string>) =>
     calls.filter((call) => /^release (upload|delete-asset) /u.test(call))
@@ -1106,6 +1107,37 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
       ...refusal(result, [`targets ${SAME_SHORT}`, SHA]),
       writes: writes(result.calls),
     }).toEqual({ ...REFUSED, writes: [] })
+  })
+
+  it("leaves nothing in its TMPDIR, whether it uploads or refuses", () => {
+    const shown = (assets: ReadonlyArray<unknown>, isDraft = true): Answer => ({
+      out: JSON.stringify({ isDraft, targetCommitish: SHA, assets }),
+    })
+    const runs = {
+      uploaded: upload(shown([{ name: "SHA256SUMS" }])),
+      "an asset with no name": upload(shown([{ name: null }])),
+      published: upload(shown([{ name: "SHA256SUMS" }], false)),
+      "a name jq can't read": upload(shown([{ name: 5 }])),
+    }
+    expect(
+      Object.entries(runs).map(([run, { code, left }]) => ({ run, refused: code !== 0, left })),
+    ).toEqual([
+      { run: "uploaded", refused: false, left: [] },
+      { run: "an asset with no name", refused: true, left: [] },
+      { run: "published", refused: true, left: [] },
+      { run: "a name jq can't read", refused: true, left: [] },
+    ])
+  })
+
+  it("makes its file for the asset names in its TMPDIR, so that test can see what it leaves", () => {
+    // With an rm that removes nothing, the file stays where it was made.
+    const { code, left } = upload(view({ isDraft: true, targetCommitish: SHA, assets: [] }), {
+      tools: { rm: "exit 0" },
+    })
+    expect({ code, left: left.map((name) => name.replace(/\..*$/u, ".*")) }).toEqual({
+      code: 0,
+      left: ["upload-assets.*"],
+    })
   })
 
   it("refuses when it can't make the file for the asset names, changing nothing", () => {
