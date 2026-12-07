@@ -9,7 +9,9 @@ name: Build and Release
 #      anything: the version is vX.Y.Z; the commit is the full SHA of a
 #      commit in this repository, so no later commit can slip in between
 #      the draft and its publishing; main holds the commit; package.json's
-#      version at the commit is the version, so the uptick PR merged; and
+#      version at the commit is the version, so the uptick PR merged; the
+#      version is the next patch, minor or major of the highest published
+#      vX.Y.Z release, and has no published release or tag; and
 #      the app at that commit keeps its data in the released app's folder,
 #      `runbooks`, which the app imports each user's settings from: users
 #      who update would start with none of them (APP_USER_DATA in
@@ -86,6 +88,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/scripts/release/enforce-package-version.sh "$VERSION" "$COMMIT"
 
+      - name: Enforce an uptick from the published releases
+        id: uptick
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-uptick.sh "$VERSION"
+
       # Read at the release's commit: the checkout is the ref the workflow was
       # started from.
       - name: Enforce the released app's data folder
@@ -94,11 +103,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/scripts/release/enforce-app-user-data.sh "$COMMIT"
 
-      # Last, so a refused run leaves no draft behind.
+      # Last, so a refused run leaves no draft behind. GitHub's generated
+      # notes, from the highest published release on, are the raw material
+      # the release notes replace.
       - name: Create or reuse the draft release
         env:
           VERSION: ${{ inputs.version }}
           COMMIT: ${{ inputs.commit }}
+          PREVIOUS: ${{ steps.uptick.outputs.previous }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/scripts/release/create-draft.sh
 

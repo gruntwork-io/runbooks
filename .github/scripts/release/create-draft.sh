@@ -11,6 +11,8 @@ set -euo pipefail
 # Environment variables:
 #   VERSION: The version to release, vX.Y.Z (required)
 #   COMMIT: The full SHA of the commit to release (required)
+#   PREVIOUS: The highest published release's tag, where the draft's
+#     generated notes start (required)
 #   GH_TOKEN: GitHub token that can write releases (required): only such a
 #     token is shown drafts
 #   GITHUB_REPOSITORY: owner/repo, which GitHub Actions sets (required)
@@ -18,6 +20,7 @@ set -euo pipefail
 function main {
 	: "${VERSION:?ERROR: VERSION is a required environment variable}"
 	: "${COMMIT:?ERROR: COMMIT is a required environment variable}"
+	: "${PREVIOUS:?ERROR: PREVIOUS is a required environment variable}"
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"
 	: "${GITHUB_REPOSITORY:?ERROR: GITHUB_REPOSITORY is a required environment variable}"
 
@@ -46,7 +49,7 @@ function main {
 	count=$(grep -c . <<<"$drafts" || true)
 	case "$count" in
 	0)
-		gh release create "$VERSION" --draft --target "$COMMIT" --title "$VERSION" --generate-notes
+		gh release create "$VERSION" --draft --target "$COMMIT" --title "$VERSION" --generate-notes --notes-start-tag "$PREVIOUS"
 		printf 'Created the draft release %s, which targets %s.\n' "$VERSION" "$COMMIT"
 		;;
 	1)
