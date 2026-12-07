@@ -63,7 +63,7 @@ bun install
 # Build the app into app-out/
 just build
 
-# Package it for this machine into out/, unsigned and as a folder
+# Package it for this machine into out/ as a folder, on macOS signed ad hoc and with a dmg
 just package-local
 
 # Or build this machine's installers into out/

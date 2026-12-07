@@ -129,8 +129,22 @@ const LOGIN: Saved = {
   payload: {
     provider: "cloud",
     source: "sso",
-    targets: { account: { id: "111", name: "acct-111" }, role: null },
-    values: { CLOUD_TOKEN: { value: "tok-SECRET", secret: true } },
+    identity: {
+      principal: "arn:cloud::111:role/Admin",
+      kind: "role",
+      method: "sso",
+      targets: { account: { id: "111", name: "acct-111" }, role: null },
+      expiresAt: DateTime.makeUnsafe("2026-12-07T12:00:00Z"),
+    },
+    values: {
+      CLOUD_TOKEN: { value: "tok-SECRET", secret: true, to: ["env"], file: false },
+      CLOUD_CREDENTIALS: {
+        value: "/state/cloud/credentials.json",
+        secret: false,
+        to: ["env", "output"],
+        file: true,
+      },
+    },
   },
 }
 
@@ -925,6 +939,14 @@ describe("a run's saved log", () => {
     const saved = savedLogOf([...wide, out("f")], 6)
     expect(saved).toEqual({ omitted: 2, lines: [...wide.slice(2), out("f")] })
   })
+
+  it("counts characters as JavaScript counts a string's length, in UTF-16 code units: an emoji is two", () => {
+    // Five lines of 16,384 code units each, 8,193 characters to a person: four come to the bound, and the fifth is over it.
+    const emoji = String.fromCodePoint(0x1f600)
+    const wide = ["a", "b", "c", "d", "e"].map((c) => out(`${emoji.repeat(8_191)}${c}${c}`))
+    expect(wide.map(({ text }) => text.length)).toEqual(wide.map(() => 16_384))
+    expect(savedLogOf(wide, 5)).toEqual({ omitted: 1, lines: wide.slice(1) })
+  })
 })
 
 describe("the files a run touched, saved", () => {
@@ -951,6 +973,22 @@ describe("the files a run touched, saved", () => {
     // A Windows path's backslashes are two characters each in JSON.
     const windows = file(`C:${"\\".repeat(MAX_SAVED_FILES_CHARS / 2)}`)
     expect(savedFilesOf([windows], false)).toEqual({ filesTruncated: true })
+  })
+
+  it("count characters as JavaScript counts a string's length, in UTF-16 code units: an emoji is two", () => {
+    // Four files of a quarter of the bound each, made mostly of emoji: counted as people count, they would take half of it, and a fifth would fit.
+    const emoji = String.fromCodePoint(0x1f600)
+    const saved = JSON.stringify(file("/")).length + 1
+    const left = MAX_SAVED_FILES_CHARS / 4 - saved
+    const pairs = Math.floor((left - 1) / 2)
+    const quarter = (c: string) => file(`/${emoji.repeat(pairs)}${c.repeat(left - 2 * pairs)}`)
+    const four = ["a", "b", "c", "d"].map(quarter)
+    expect(JSON.stringify(four[0]).length + 1).toBe(MAX_SAVED_FILES_CHARS / 4)
+    expect(savedFilesOf(four, false)).toEqual({ files: four })
+    expect(savedFilesOf([...four, file("/e")], false)).toEqual({
+      files: four,
+      filesTruncated: true,
+    })
   })
 })
 

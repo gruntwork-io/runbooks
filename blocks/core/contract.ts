@@ -1858,16 +1858,18 @@ export interface CredentialRequest {
   readonly levelFields?: { readonly [level: string]: string }
   /**
    * The view offers a Ready block's person a button to change its first
-   * level after sign-in that the block does not pin (`Ready.change`). The
-   * engine takes a ChangeTarget at any such level whether it is set or not.
-   * False when absent.
+   * level after sign-in that the block does not pin and `changeFixedFor`
+   * does not fix (`Ready.change`). The engine takes a ChangeTarget at any
+   * level after sign-in that the block does not pin and `changeFixedFor`
+   * does not fix, whether it is set or not. False when absent.
    */
   readonly offersChange?: boolean
   /**
-   * With `offersChange`, by level name, the identity kinds whose target at
-   * that level their login fixes (a service principal's tenant): a Ready
-   * block with such an identity has no button to change that level, though
-   * the engine still takes a ChangeTarget there. None when absent.
+   * By level name, the identity kinds whose target at that level the block
+   * fixes, such as a service principal's tenant: a Ready block with such an
+   * identity has no button to change that level, and the engine takes no
+   * ChangeTarget there, nor a ChooseTarget on the Ready block: both are
+   * NotOffered. None when absent.
    */
   readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
   /**

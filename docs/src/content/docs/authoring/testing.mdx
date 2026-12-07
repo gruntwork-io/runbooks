@@ -181,7 +181,7 @@ steps:
 | `ready` | Only for a [pull request block](#testing-pull-request-blocks), which never runs in a test: the block would run now. The step reads the block and doesn't run it. When the block isn't ready, the step fails and says what the block waits for. |
 | `skip` | Don't run this block. On a sign-in block, such as an `<AwsAuth>` in a test that has no AWS credentials, the step still looks for a login, and passes only when it finds none: see [Testing sign-in blocks](#testing-sign-in-blocks). [Pull request blocks](#testing-pull-request-blocks) can only be tested with `ready`, `blocked` or `skip`. |
 | `hidden` | Block is hidden by its [`showWhenBlock`](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result): the block it names hasn't run, or its latest run didn't end with the status the prop gives. Or it is inside a [`<ShowWhen>`](/authoring/blocks/showwhen/) whose condition doesn't hold for the outputs so far. The block doesn't run. |
-| `config_error` | Block has a configuration error, such as a missing prop. |
+| `config_error` | Block has a configuration error, such as a missing prop. A test case with a `config_error` step expects the runbook's configuration errors: see [Configuration errors](#configuration-errors). |
 
 A block that runs past the `timeout` setting is cancelled and gets the status `timeout`. No `expect` value matches it, so the step fails. For `dependsOn` and `showWhenBlock`, it counts as `fail`.
 
@@ -681,7 +681,21 @@ A block that was still running, or ran again, may have logged more than the runn
 
 The runner prints each runbook's configuration warnings, such as a [deprecated prop](/authoring/inputs-and-outputs/#credentials-from-sign-in-blocks), under the runbook's name and counts them in the summary line. In a JUnit report they go in the suite's `<system-err>`. A warning doesn't fail a test.
 
-It prints each block's configuration errors there too, in file order, whether or not a step runs the block: a duplicate block ID and a prop with the wrong type are two. They fail no test case of their own. A step that runs the block fails with `config_error`, which a step can expect, and a block no step names is left alone. To fail on any such error, run [`runbooks validate`](/commands/cli-reference/#runbooks-validate).
+### Configuration errors
+
+The runner prints each runbook's configuration errors under its name, in file order, whether or not a step runs the block: a duplicate block ID and a prop with the wrong type are two. Once a test case has opened the runbook, they are the errors the app lists when it opens it, the ones only the engine finds among them, such as an output that names a field its form doesn't have. If no test case opened it, such as when its test file is not valid, they are the parser's alone, as `runbooks validate` lists them. A runbook lists its first 100 errors and counts the rest, as the app does. The JSON report holds them in each runbook's `errors`, and the JUnit report in the suite's `<system-err>`.
+
+A runbook with a configuration error fails each of its test cases that has no `config_error` step. The test case fails before any block runs. The first one to fail gives the number of errors, then each as the app lists it: the block's tag, the line, and the error. Each later test case of the runbook says it has the same, so the report holds the errors once.
+
+```text
+  ✗ runs-setup (0.02s)
+    Error: The runbook has 1 configuration error, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.
+    [Command] Line 5: <Command> on line 3 already has the id "setup". Each block needs its own id.
+  ✗ builds (0.01s)
+    Error: The runbook has the same 1 configuration error, listed above, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.
+```
+
+A test case with a `config_error` step expects the runbook's errors, and its steps judge it, as they judge any test case: a `config_error` step passes when its block has an error that contains `error_contains`, and a step that expects `success` of a block with an error fails. Use one to test a runbook that has errors on purpose, such as a runbook that shows how a block refuses a prop. [`runbooks validate`](/commands/cli-reference/#runbooks-validate) lists a runbook's errors and runs nothing.
 
 ### CI output
 
@@ -887,4 +901,4 @@ tests:
 ## Best practices
 
 - Start with one test case and no `steps`, so every block runs in document order. Add inputs, steps, and assertions from there.
-- Cover the failure paths too: `expect: fail` for a script that should exit non-zero, `expect: blocked` with `missing_outputs` for a block whose dependency hasn't run, and `expect: config_error` with `error_contains` for a misconfigured block.
+- Cover the failure paths too: `expect: fail` for a script that should exit non-zero, `expect: blocked` with `missing_outputs` for a block whose dependency hasn't run, and `expect: config_error` with `error_contains` for a misconfigured block. A runbook with [configuration errors](#configuration-errors) fails each test case that has no such step.

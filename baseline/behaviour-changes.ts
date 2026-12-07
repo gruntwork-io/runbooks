@@ -1,5 +1,5 @@
 /**
- * The forty behaviour changes the rebuild makes on purpose
+ * The forty-nine behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -60,6 +60,15 @@ export type BehaviourChange =
   | "inheritedVariable"
   | "templateInputWait"
   | "keyOfKeylessField"
+  | "sensitiveTypedText"
+  | "valueRenderBounds"
+  | "typedValueLoop"
+  | "typedValueWaits"
+  | "waitingChipMask"
+  | "testsFailOnConfigErrors"
+  | "fileLimits"
+  | "slowRunbooks"
+  | "longMarkdown"
 
 interface Change {
   readonly before: string
@@ -507,6 +516,128 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A configuration error at the place it is written, naming the field, its form and its type; runbooks validate doesn't report it",
     unpinned:
       "No baseline fixture reads a key of a field (testdata/ has no {{ .inputs.X.Y }}), and no old e2e spec does. packages/core/src/engine/engine.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts test the error.",
+  },
+  /**
+   * What a form does with a value typed with `{{ }}` in it, and the chips of
+   * a default (blocks/inputs/docs.mdx, "What's different from earlier
+   * versions"; docs/src/content/docs/authoring/migrating.mdx). A sensitive
+   * field's typed value is the person's secret, so it is never given to the
+   * renderer, which would put it in a template's text and its errors.
+   */
+  sensitiveTypedText: {
+    before:
+      "A value typed with {{ }} in a sensitive field renders as a template, and the field shows one chip naming the values its default uses",
+    after:
+      "A sensitive field's typed value is taken as typed, never rendered, and the field shows no chips",
+    unpinned:
+      "No baseline fixture or old e2e spec types a value with {{ }} into a sensitive field: no runbook_test.yml input in testdata/ holds one, and web/e2e/template-defaults.spec.ts types only plain values. packages/core/src/engine/form.test.ts tests that a sensitive field's typed {{ }} is taken as typed, and that a sensitive field has no parts.",
+  },
+  /**
+   * A form renders each field's templates in the engine, as the runbook
+   * opens, before the person trusts it, so they are bounded: the time the
+   * fields' templates have between them, the memory of a render, the parts
+   * of a value, and the characters of what is entered.
+   */
+  valueRenderBounds: {
+    before:
+      "A field's templates render for as long and in as much memory as they take, and a value or an entry of values holds any number of parts and characters",
+    after:
+      "Each field's templates render within 2 seconds between them, or the field shows an error, and within 1 GiB of memory; a value holds at most 256 parts, and what a person enters in a form at most 1,048,576 characters",
+    unpinned:
+      "No baseline fixture or old e2e spec comes near a bound: the defaults in testdata/ hold at most three {{ }} each, on lines under 600 characters. packages/core/src/engine/valueTemplates.test.ts tests the parts and the time, form.test.ts the entry's characters, and packages/platform-node/src/integration/layers/wasmWorker.test.ts the memory.",
+  },
+  /**
+   * A typed value that reads a field whose default reads it back can never
+   * be worked out. Today's app used the value as typed.
+   */
+  typedValueLoop: {
+    before:
+      "A value typed with {{ }} that uses a field whose default uses it back is left as typed, with no error",
+    after:
+      "The value is an error, and so is that default, each naming the field it reads: a value can't read itself, or a field whose template reads it",
+    unpinned:
+      "No baseline fixture or old e2e spec types such a value: no runbook_test.yml input in testdata/ holds {{ }}. packages/core/src/engine/form.test.ts tests the error for a value that reads itself, one that reads a default that reads it, and two that read each other, in every order the form lists them.",
+  },
+  /**
+   * Today's app gave the blocks that read a typed value the {{ }} as
+   * written until the output it names existed; the rebuild waits for it, as
+   * it does for a default.
+   */
+  typedValueWaits: {
+    before:
+      "A value typed with {{ }} that uses a block's output gives the blocks that read it the {{ }} as written until that block has run",
+    after:
+      "The value waits for the block, as a default does, and the blocks that read it wait with it; it shows what it comes to once the block has run",
+    unpinned:
+      "No baseline fixture or old e2e spec types a value with {{ }} that uses an output: no runbook_test.yml input in testdata/ holds one. packages/core/src/engine/form.test.ts tests that such a value waits for a block that has not run, and that its readers wait with it.",
+  },
+  /**
+   * A value typed in place of a yellow chip, which waits for a block's
+   * output, may be that output's secret: the person typed it knowing what
+   * the output will be. It shows once the block has run and the output
+   * isn't sensitive.
+   */
+  waitingChipMask: {
+    before:
+      "A value typed in place of a chip that waits for a block's output shows as typed, in a text box",
+    after:
+      "It goes in a password box, which the window gets back empty, until the block has run; once it has, and the output isn't a secret, the value shows",
+  },
+  /**
+   * Today's test CLI listed a runbook's configuration errors and failed no
+   * test case for them: only a step that ran a block with an error failed.
+   */
+  testsFailOnConfigErrors: {
+    before:
+      "A runbook with configuration errors in blocks no step runs passes its test cases; the errors are listed",
+    after:
+      "Each test case with no config_error step fails before any block runs; the first to fail lists the errors as the window does, and each later one says it has the same; a case with one is judged by its steps",
+    unpinned:
+      "The one baseline fixture with errors, testdata/sample-runbooks/error-scenarios, has config_error steps, as does each blocks/*/testdata/misconfigured case. packages/cli/src/testCommand.test.ts tests the failure and the case that expects the errors",
+  },
+  /**
+   * What a file or folder a block names may hold, and the inputs its files
+   * read (`RUNBOOK_FILE_LIMITS`, packages/core/src/document/files.ts;
+   * docs/src/content/docs/authoring/migrating.mdx, "Limits"). The loader
+   * refuses a path past the first four, and the parse counts the inputs.
+   * Today's app reads any path a block names, and any number of inputs.
+   */
+  fileLimits: {
+    before: "A file or folder a block names, and the inputs its files read, have no limit",
+    after:
+      "A file over 1 MiB, a folder over 8 MiB, 2,000 files and folders or 16 levels, a block whose files read over 1,000 distinct inputs, and each block after the runbook's blocks have read 10,000 between them, is a configuration error at the path the block names",
+    unpinned:
+      "No baseline fixture or old e2e spec names a path near a limit: of the 140 runbooks under testdata/, blocks/*/testdata/ and e2e/runbooks/ that parse, the largest file a block names is 11,250 bytes (demo2's templates/infra-live-elements/README.md), the largest folder 25,512 bytes in 10 files and folders (that same folder), and the most inputs a runbook's files read is 11 (demo3), 9 in one block (lambda). packages/core/src/test-utils/runbookFilesContract.ts tests the loader's limits for each file system, and packages/core/src/document/parse.test.ts and fileReadsMemory.test.ts the inputs'.",
+  },
+  /**
+   * What reading a runbook may cost (packages/core/src/document/
+   * expressionWork.ts, markdownWork.ts and mdx.ts; migrating.mdx,
+   * "Limits"): each limit is checked as the runbook is read, so the app
+   * is not held for minutes by a runbook that takes them. Today's app
+   * reads any runbook, however long that takes.
+   */
+  slowRunbooks: {
+    before:
+      "A runbook of any size, and any expression, list, table or nesting in it, opens, however long it takes to read",
+    after:
+      "A runbook file over 256 KiB, or one that would take seconds to read, doesn't open: a configuration error at the place it passes a limit, for its expressions together (more than an env of about 1,000 closing braces over 10 KB costs), more than 5,000 list items, more than 3,000 of the characters [, *, ~, | and _ that make links, emphasis and tables, or nesting past 100 levels of blocks, elements, quotes and lists, or of the [, { and ( of an expression",
+    unpinned:
+      "No baseline fixture or old e2e spec has a runbook near one: the largest runbook under testdata/, blocks/ and e2e/ is 22 KB, the one with the most list items (kitchen-sink) has 50, and the deepest of the repository's 87 MDX files goes 17 levels (the comment of MAX_NESTING in mdx.ts). packages/core/src/document/parse.test.ts, mdx.test.ts, expressionWork.test.ts and markdownWork.test.ts test them, and e2e/too-slow.spec.ts and e2e/runbook.spec.ts the window's refusal.",
+  },
+  /**
+   * How long a text the author writes may be before the window stops
+   * drawing it as markdown (`MAX_BLOCK_MARKDOWN_CHARS`, packages/core/src/
+   * document/markdown.ts; blocks.md, "Long text in a block"). A markdown
+   * tree is up to 23 times the size of its text, and the core builds it
+   * again for each view.
+   */
+  longMarkdown: {
+    before:
+      "A block's description, a text prop that is inline markdown, a form field's description, a step of text in instruction mode, and the help a sign-in block shows under its sign-in methods are drawn as markdown, however long",
+    after:
+      "Over 1,000 characters, as written, each is drawn as plain text, its markdown marks as written",
+    unpinned:
+      "No baseline fixture or old e2e spec has one over 1,000 characters: the longest description of a block under testdata/, blocks/ and e2e/ is 202 characters (193 in testdata/), and while `runbooks test` ran their fixtures, the longest description of a field was 394, of a step of instruction text 260, and of a sign-in method's markdown 567. packages/core/src/document/markdown.test.ts, engine/engine.test.ts, engine/form.test.ts and engine/credentials.test.ts test it.",
   },
 }
 

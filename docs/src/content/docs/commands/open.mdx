@@ -142,12 +142,12 @@ These tokens are used only for HTTPS sources. SSH sources (`git@...` or `ssh://.
 
 | Flag | Effect |
 |------|--------|
-| `--runbook <source>` | Names the runbook to open, as the positional `<source>` does. |
+| `--runbook <source>` | The command's flag for the runbook to open, as the positional `<source>` is, for when the CLI builds it. The app has no such flag, but `--runbook <source>` opens the source, because it is then the first word that doesn't start with `-`; `--runbook=<source>` shows the welcome screen. Write the source as a plain argument. |
 | `--watch` | Turns on [watch mode](/commands/watch/), which reloads the runbook when you save it. |
 | `--disable-live-file-reload` | With `--watch`, reloads the runbook but keeps the files its blocks name as Runbooks first read them. See [Flags](/commands/watch/#flags). |
 | `--no-telemetry` | Has no effect, because Runbooks sends no usage data (see [Telemetry](/security/telemetry/)). It is still accepted so existing launch commands keep working. |
 
-`--watch` and `--disable-live-file-reload` are read only when they start the app, and the app reads them itself. `--runbook` and `--no-telemetry` are the command's: the app ignores them. The global flags `--log-level`, `--completions`, `--help` and `--version` work as for every command, and the app ignores them too: see the [CLI reference](/commands/cli-reference/).
+`--watch` and `--disable-live-file-reload` are read only when they start the app, and the app reads them itself. `--no-telemetry` is the command's: the app ignores it. So is `--runbook`: the app ignores the flag, and `--runbook <source>` opens the source only because it is the first word that doesn't start with `-` (see [Starting the app without the `runbooks` command](#starting-the-app-without-the-runbooks-command)). The global flags `--log-level`, `--completions`, `--help` and `--version` work as for every command, and the app ignores them too: see the [CLI reference](/commands/cli-reference/).
 
 ## What it does
 

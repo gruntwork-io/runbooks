@@ -16,11 +16,10 @@
  * stopped following the session, since nothing reloads or saves then. The words are plain: the old app
  * held no reload back, and its watch-mode spec says nothing of either.
  */
-import type { DocumentView, ReloadHeld } from "@runbooks/core/protocol"
+import { type DocumentView, place, type ReloadHeld } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
 import { useEnded, useNotSaved, useReloadHeld, useUnwatched } from "./following.ts"
 import { useShownFrames } from "./markdown.tsx"
-import { place } from "./place.ts"
 
 export function WatchNotes({
   document,

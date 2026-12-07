@@ -79,3 +79,7 @@ tests:
     steps:
       - block: off
         expect: skip
+      # The runbook's errors are on purpose: a case expects them with a `config_error` step.
+      - block: bad_prefix
+        expect: config_error
+        error_contains: "a prefix is upper-case letters"

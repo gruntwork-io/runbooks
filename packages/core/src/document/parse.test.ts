@@ -13,8 +13,10 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
+import * as saidModule from "../domain/boilerplate/said.ts"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
+import { spreadLimit } from "../test-utils/spreadLimit.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import * as configErrorModule from "./configError.ts"
 import { type ConfigError, type ConfigWarning, MAX_ERRORS, MAX_WARNINGS } from "./configError.ts"
@@ -1083,7 +1085,7 @@ describe("parseRunbook", () => {
   })
 
   describe("nesting", () => {
-    const TOO_DEEP = `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`
+    const TOO_DEEP = `Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`
     /** A runbook whose `bottom` is inside `quotes` blockquotes, on line 3. */
     const quoted = (quotes: number) => `# Deep\n\n${"> ".repeat(quotes)}bottom\n`
     /** A runbook whose `bottom` is inside `elements` divs, on line 3. */
@@ -1103,7 +1105,7 @@ describe("parseRunbook", () => {
       expect(brief(found)).toEqual([["tooDeep", 3, TOO_DEEP]])
       // The text `bottom`, after the quotes' markers.
       expect(found[0]?.location.span.start.column).toBe(2 * (MAX_NESTING - 1) + 1)
-      expect(found[0]?.expected).toBe(`at most ${MAX_NESTING} levels of nesting`)
+      expect(found[0]?.expected).toStartWith(`at most ${MAX_NESTING} levels of nesting`)
     })
 
     it("names the first part too deep in the runbook, when two parts are", () => {
@@ -1137,6 +1139,107 @@ describe("parseRunbook", () => {
     })
   })
 
+  // acorn reads a nested `[`, `{` or `(` by calling itself. In a new process it ran out of stack at
+  // 581 `(` and 632 `[` under Node 24, and at 3,988 and about 4,300 under Bun 1.4, which MDX reported as
+  // a syntax error.
+  describe("the `[`, `{` and `(` an expression nests", () => {
+    const shapes: ReadonlyArray<readonly [string, (depth: number) => string, number]> = [
+      [
+        "arrays in a prop",
+        (depth) => `<Run id="a" args={${"[".repeat(depth)}${"]".repeat(depth)}} />`,
+        18,
+      ],
+      [
+        "objects in a prop",
+        (depth) => `<Run id="a" env={${"{a:".repeat(depth)}1${"}".repeat(depth)}} />`,
+        17,
+      ],
+      [
+        "parentheses in a prop",
+        (depth) => `<Run id="a" args={${"(".repeat(depth)}1${")".repeat(depth)}} />`,
+        18,
+      ],
+      [
+        "templates in a prop",
+        (depth) => `<Run id="a" args={${"`${".repeat(depth)}1${"}`".repeat(depth)}} />`,
+        18,
+      ],
+      ["arrays in the text", (depth) => `{${"[".repeat(depth)}${"]".repeat(depth)}}`, 1],
+      [
+        "arrays in an ESM block",
+        (depth) => `export const a = ${"[".repeat(depth)}${"]".repeat(depth)}`,
+        1,
+      ],
+    ]
+    const codesOf = (source: string) =>
+      configErrors(parse(`# Deploy\n\n${source}\n`)).map((error) => String(error.code))
+
+    it.each(shapes)("reads %s as deep as MAX_NESTING", (_what, shape) => {
+      const codes = codesOf(shape(MAX_NESTING))
+      expect(codes).not.toContain("tooDeep")
+      expect(codes).not.toContain("syntax")
+    })
+
+    it.each(shapes)("refuses %s one level deeper, at the `{`", (_what, shape, column) => {
+      const found = errors(`# Deploy\n\n${shape(MAX_NESTING + 1)}\n`)
+      expect(found.map((error) => error.code)).toEqual(["tooDeep"])
+      expect(found[0]?.location.span.start).toEqual({ line: 3, column })
+    })
+
+    // More than acorn reads under Node (632 `[` in a new process, 1,171 after many reads), and
+    // fewer than it reads under Bun (about 4,300). More than 3,000 `[` are refused by the markdown pass
+    // as too slow (MAX_INLINE_MARKS), before an expression is read.
+    it("refuses 2,000 levels, past where acorn's stack runs out under Node, as too deep", () => {
+      for (const [, shape] of shapes) {
+        expect(codesOf(shape(2_000))).toEqual(["tooDeep"])
+      }
+    })
+
+    // A chain of arrow functions or conditions nests with no bracket to count, and runs acorn out of
+    // stack all the same: at 544 arrows in a new process under Node 24, and 3,511 under Bun 1.4.
+    it.each([
+      ["arrow functions", (depth: number) => `${"a=>".repeat(depth)}c`],
+      ["conditions", (depth: number) => `${"a?b:".repeat(depth)}c`],
+    ])("refuses a chain of %s thousands deep as too deep, at the `{`", (_what, chain) => {
+      const found = errors(`# Deploy\n\n<Run id="a" args={${chain(20_000)}} />\n`)
+      expect(found.map((error) => error.code)).toEqual(["tooDeep"])
+      expect(found[0]?.location.span.start).toEqual({ line: 3, column: 18 })
+    })
+
+    // The tree of a flat expression is looked at node by node, and a node holds as many parts as an
+    // author writes: 248 KB of `1,` is an array of 124,000. Node 24 spreads about 124,000 values into
+    // one call and Bun 1.4 about 638,000, past which it throws the `RangeError` a stack that ran out does.
+    it.each([
+      ["elements of an array", (count: number) => `[${"1,".repeat(count)}1]`],
+      ["holes of an array", (count: number) => `[${",".repeat(count)}]`],
+      ["arguments of a call", (count: number) => `f(${"a,".repeat(count)}a)`],
+    ])("reads the %s past where one call takes them spread, not as too deep", (_what, flat) => {
+      const codes = codesOf(`{${flat(spreadLimit() + 1_000)}}`)
+      expect(codes).not.toContain("tooDeep")
+      expect(codes).not.toContain("syntax")
+    })
+
+    it("refuses a chain of arrow functions in an ESM block as too deep, at its first character", () => {
+      const found = errors(`export const a = ${"a=>".repeat(20_000)}c\n\n# Deploy\n`)
+      expect(found.map((error) => error.code)).toEqual(["tooDeep"])
+      expect(found[0]?.location.span.start).toEqual({ line: 1, column: 1 })
+    })
+
+    it("reads a list of 500 options, which is long and nests little", () => {
+      const options = Array.from({ length: 500 }, (_, i) => `{ value: "v${i}", label: [("L")] }`)
+      expect(codesOf(`<Run id="a" args={[${options.join(", ")}]} />`)).not.toContain("tooDeep")
+    })
+
+    it("counts the deepest place, as a pair that is closed no longer nests", () => {
+      const down = (levels: number) => `${"[".repeat(levels)}${"]".repeat(levels)}`
+      // Two of MAX_NESTING - 1 side by side in one are MAX_NESTING deep, and two of MAX_NESTING one more.
+      const side = (levels: number) =>
+        codesOf(`<Run id="a" args={[${down(levels)}, ${down(levels)}]} />`)
+      expect(side(MAX_NESTING - 1)).not.toContain("tooDeep")
+      expect(side(MAX_NESTING)).toContain("tooDeep")
+    })
+  })
+
   describe("the time its expressions take to read", () => {
     /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes, far below what it took. */
     const MOST_MILLIS = 3_000
@@ -1159,12 +1262,13 @@ describe("parseRunbook", () => {
       expect(error?.location.span.start).toEqual({ line: 3, column: 17 })
     }, 90_000)
 
-    it("refuses an env of thousands of references, 130 KB, and braces nested thousands deep", () => {
+    it("refuses an env of thousands of references, 130 KB, and braces nested thousands deep, each within a moment", () => {
       const keys = Array.from({ length: 4_000 }, (_, i) => `K${i}: "{{ .outputs.b.v${i} }}"`)
       expect(timed(`<Run id="a" env={{ ${keys.join(", ")} }} />\n`).codes).toEqual(["tooSlow"])
+      // Nested deeper than an expression may be, it is refused for that and not for its time.
       const nested = `<Run id="a" env={{ A: ${"{a:".repeat(8_000)}1${"}".repeat(8_000)} }} />\n`
       const { codes, millis } = timed(nested)
-      expect(codes).toEqual(["tooSlow"])
+      expect(codes).toEqual(["tooDeep"])
       expect(millis).toBeLessThan(MOST_MILLIS)
     }, 90_000)
 
@@ -1905,9 +2009,9 @@ describe("parseRunbook", () => {
         ]),
       )
 
-    /** A line of each of `count` reads of a block no block has, by its own key. */
-    const reads = (count: number) =>
-      Array.from({ length: count }, (_, index) => `{{ .outputs.gone.k${index} }}`).join("\n")
+    /** A line of each of `count` reads of an output of `block`, a block no block has unless a test makes it, by its own key. */
+    const reads = (count: number, block = "gone") =>
+      Array.from({ length: count }, (_, index) => `{{ .outputs.${block}.k${index} }}`).join("\n")
 
     // The count says how many, at the first of them, as a warning's does.
     const more = (count: number) => `And ${count} more errors from here on, not listed one by one.`
@@ -2049,6 +2153,115 @@ describe("parseRunbook", () => {
       expect(searches(MAX_ERRORS)).toEqual([MAX_ERRORS, MAX_ERRORS])
       // The reads past the errors listed are counted, and searched for no more.
       expect(searches(MAX_ERRORS + 50)).toEqual([MAX_ERRORS, MAX_ERRORS])
+    })
+
+    // A message says the block, the file's name and the output it names, each cut as
+    // a message cuts it (`said`), and a read past the errors listed gets no error to say them in.
+    // Each place the graph reports a reference builds its message the same way.
+    it.each([
+      [
+        "a read of an output of a block no block has",
+        "missingReference",
+        (count: number) => withFile(reads(count)),
+      ],
+      [
+        "a read of an output a block doesn't declare",
+        "undeclaredOutput",
+        (count: number) =>
+          withFile(
+            reads(count, "build"),
+            '<Run id="build" command="true" />\n\n<Run id="t" path="files/t.txt" />',
+          ),
+      ],
+      [
+        "a prop that names a block that doesn't give what it needs",
+        "missingCapability",
+        (count: number) =>
+          parse(
+            [
+              '<Run id="build" command="true" />',
+              ...Array.from(
+                { length: count },
+                (_, index) => `<Run id="r${index}" command="x" inputsId="build" />`,
+              ),
+            ].join("\n\n"),
+          ),
+      ],
+      [
+        "a prop that names a credential block of another kind",
+        "missingCapability",
+        (count: number) =>
+          parse(
+            [
+              '<GoogleLogin id="g" />',
+              ...Array.from(
+                { length: count },
+                (_, index) => `<Run id="r${index}" command="x" awsAuthId="g" />`,
+              ),
+            ].join("\n\n"),
+          ),
+      ],
+      [
+        "a block that waits for itself",
+        "cycle",
+        (count: number) =>
+          parse(
+            Array.from(
+              { length: count },
+              (_, index) => `<Run id="c${index}" command="x" dependsOn="c${index}" />`,
+            ).join("\n\n"),
+          ),
+      ],
+      [
+        "a show condition that reads an output its block declares sensitive",
+        "badProp",
+        (count: number) =>
+          parse(
+            [
+              '<CloudLogin id="cloud" />',
+              ...Array.from({ length: count }, () => '<When of="cloud" key="token" is={["x"]} />'),
+            ].join("\n\n"),
+          ),
+      ],
+      [
+        "a show condition that reads the result of its own block",
+        "badProp",
+        (count: number) =>
+          parse(
+            Array.from(
+              { length: count },
+              (_, index) => `<When id="w${index}" of="w${index}" key="K" is={["x"]} />`,
+            ).join("\n\n"),
+          ),
+      ],
+    ])("builds the message of %s only for an error it lists", (_what, code, source) => {
+      // Only the names the graph says: a warning, which a parse builds as it finds it, says the
+      // block's too (`awsAuthId` warns that it is the old way to name a credential).
+      const saysFor = (reading: number) => {
+        const said = saidModule.said
+        let byTheGraph = 0
+        const say = spyOn(saidModule, "said").mockImplementation((text: string) => {
+          if ((new Error().stack ?? "").includes("/document/graph.ts")) byTheGraph += 1
+          return said(text)
+        })
+        try {
+          const listed = configErrors(source(reading))
+          return {
+            codes: [...new Set(listed.slice(0, MAX_ERRORS).map((error) => String(error.code)))],
+            listed: listed.length,
+            said: byTheGraph,
+          }
+        } finally {
+          say.mockRestore()
+        }
+      }
+      // One read past the errors it lists, which it counts.
+      const one = saysFor(MAX_ERRORS + 1)
+      expect(one.codes).toEqual([code])
+      expect(one.listed).toBe(MAX_ERRORS + 1)
+      expect(one.said).toBeGreaterThan(0)
+      // 49 more reads are counted, and said no more.
+      expect(saysFor(MAX_ERRORS + 50)).toEqual(one)
     })
 
     // A file of a MiB holds tens of thousands of reads, most of the same few
@@ -2202,6 +2415,74 @@ describe("parseRunbook", () => {
         expect(listed.map((error) => [error.code, error.location.block?.id])).toEqual([
           ["badFile", "u"],
         ])
+      })
+
+      // Any number of blocks may name one folder, and each holds its own entry for each input.
+      describe("between all of a runbook's blocks", () => {
+        /** The most the files of all a runbook's blocks may read between them: 10 blocks of MOST. */
+        const BETWEEN = 10 * MOST
+        const runBlocks = (count: number) =>
+          Array.from({ length: count }, (_, at) => `<Run id="t${at}" path="files" />`).join("\n\n")
+
+        it("reads the files of blocks up to the most they may between them, each block counting its own", () => {
+          const { blocks, listed } = parsedWith(
+            { files: [inputs(MOST)] },
+            runBlocks(BETWEEN / MOST),
+          )
+          expect(listed).toEqual([])
+          expect(blocks.map((node) => node.inputs.length)).toEqual(
+            Array.from({ length: BETWEEN / MOST }, () => MOST),
+          )
+        })
+
+        it("refuses each block whose files read an input past that, at the path it names, and keeps none of its inputs", () => {
+          const count = BETWEEN / MOST + 3
+          const { blocks, listed } = parsedWith({ files: [inputs(MOST)] }, runBlocks(count))
+          expect(listed.map((error) => [error.code, error.location.block?.id])).toEqual([
+            ["badFile", "t10"],
+            ["badFile", "t11"],
+            ["badFile", "t12"],
+          ])
+          expect(listed[0]?.location.prop).toBe("path")
+          expect(listed[0]?.message).toContain("files/t0.txt")
+          expect(listed[0]?.message).toContain("10,000")
+          expect(blocks.map((node) => node._tag)).toEqual([
+            ...Array.from({ length: BETWEEN / MOST }, () => "Configured" as const),
+            "Misconfigured",
+            "Misconfigured",
+            "Misconfigured",
+          ])
+          expect(blocks.slice(BETWEEN / MOST).map((node) => node.inputs.length)).toEqual([0, 0, 0])
+        })
+
+        it("says the block's own limit, not the runbook's, where one input passes both", () => {
+          // Nine blocks read 9,000 between them, and the tenth 1,000: its 1,001st input is the 1,001st
+          // of its own, and the 10,001st of the runbook's.
+          const source = [runBlocks(BETWEEN / MOST - 1), '<Run id="last" path="more" />'].join(
+            "\n\n",
+          )
+          const { listed } = parsedWith({ files: [inputs(MOST)], more: [inputs(MOST + 1)] }, source)
+          expect(listed.map((error) => [error.code, error.location.block?.id])).toEqual([
+            ["badFile", "last"],
+          ])
+          expect(listed[0]?.message).toContain("A block may read at most 1,000")
+          expect(listed[0]?.message).not.toContain("10,000")
+        })
+
+        it("refuses the block that reads the one input past it, and none that reads nothing more", () => {
+          const source = [
+            runBlocks(BETWEEN / MOST),
+            '<Run id="one" path="more" />',
+            '<Run id="plain" path="plain" />',
+          ].join("\n\n")
+          const { listed } = parsedWith(
+            { files: [inputs(MOST)], more: ["{{ .inputs.extra }}"], plain: ["no inputs here"] },
+            source,
+          )
+          expect(listed.map((error) => [error.code, error.location.block?.id])).toEqual([
+            ["badFile", "one"],
+          ])
+        })
       })
     })
 
@@ -3338,10 +3619,18 @@ describe("what is wrong with a file in a folder a block names", () => {
     )
   })
 
+  it("says where the files of the runbook's blocks pass the inputs they may read between them, which the parse finds", () => {
+    expect(fileProblem(folder, { _tag: "OverLimit", limit: "runbookInputs", path: inside })).toBe(
+      `, and ${marked} in it is where the files the runbook's blocks name pass 10,000 inputs between them, each block counting the distinct inputs its own files read as \`{{ .inputs.<name> }}\`. A runbook may read at most 10,000.`,
+    )
+  })
+
   it("lets the loader name no limit it doesn't find, the inputs a block's files read among them", () => {
     // @ts-expect-error: the loader never finds the inputs a block's files read: the parse counts them.
     const found: FileFact = { _tag: "OverLimit", limit: "inputs", path: inside }
-    expect(found._tag).toBe("OverLimit")
+    // @ts-expect-error: nor the inputs the files of all a runbook's blocks read between them.
+    const between: FileFact = { _tag: "OverLimit", limit: "runbookInputs", path: inside }
+    expect([found._tag, between._tag]).toEqual(["OverLimit", "OverLimit"])
   })
 
   it("cuts a path of 200,000 characters at 1,024", () => {
