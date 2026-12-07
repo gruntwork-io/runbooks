@@ -338,6 +338,21 @@ describe("the reference graph", () => {
       ])
     })
 
+    // A cycle names each block of its loop by its id, which the author wrote, of any length: each
+    // is quoted as a message quotes a name, so a loop of long ids is not as long as they are.
+    it("names each block of a cycle as a message names an id: its first 60 characters", () => {
+      const long = (letter: string) => letter.repeat(100_000)
+      const cut = (letter: string) => `${letter.repeat(60)}…`
+      const [found, ...rest] = errors([
+        `<Run id="${long("a")}" command="ls" dependsOn={["${long("b")}"]} />`,
+        `<Run id="${long("b")}" command="ls" dependsOn={["${long("a")}"]} />`,
+      ])
+      expect(rest).toEqual([])
+      expect(found?.message).toBe(
+        `These blocks wait for each other, so none of them can go first: ${cut("a")} → ${cut("b")} → ${cut("a")}.`,
+      )
+    })
+
     it("refuses a block that waits for itself", () => {
       expect(brief(errors(['<Run id="a" command="ls" dependsOn={["a"]} />']))).toEqual([
         [
