@@ -1,9 +1,10 @@
 /**
  * What GitPullRequest's view asks of its block's lookup, and holds of the
- * answers: one answer for the ask it has now, loading until it comes. An
- * ask that moves on stops the one before it, and an answer to an ask that
- * was replaced is never taken, so the list never shows the answer to an
- * ask the person has asked again.
+ * answers. `useReply`: one answer for the ask it has now, loading until it
+ * comes; an ask that moves on stops the one before it, and an answer to an
+ * ask that was replaced is never taken, so the list never shows the answer
+ * to an ask the person has asked again. `usePolled`: the same ask again,
+ * one at a time, a little after each answer.
  */
 import { Option, Schema } from "effect"
 import { useEffect, useEffectEvent, useState } from "react"
@@ -58,4 +59,63 @@ export function useReply<A>(
   return Option.isNone(decoded)
     ? { _tag: "Failed", said: "the window can't read the answer." }
     : { _tag: "Listed", reply: decoded.value }
+}
+
+/** How long after an answer a polled ask is made again, as the Files panel's poll is. */
+export const POLL_MILLIS = 3_000
+
+/**
+ * Asks `request` while there is one, and again `POLL_MILLIS` after each
+ * answer, a failure's too: one ask is out at a time, however long it takes.
+ * It gives the latest answer decoded with `reply`, which stays while the
+ * next is asked for, and for a new `request` until its answer comes (loading
+ * only before the first). A new request, or none, stops the ask out and the
+ * wait, and an answer to one replaced is never taken. None: idle.
+ */
+export function usePolled<A>(
+  lookup: Lookup,
+  request: PullRequestAsk | undefined,
+  reply: Schema.Codec<A, Schema.Json>,
+): Listing<A> {
+  const key = request === undefined ? undefined : JSON.stringify(request)
+  const [answered, setAnswered] = useState<Looked | undefined>(undefined)
+  const ask = useEffectEvent((done: (outcome: Looked) => void) =>
+    request === undefined ? () => {} : lookup(request, done),
+  )
+  useEffect(() => {
+    if (key === undefined) return
+    let current = true
+    let stop = () => {}
+    let wait: ReturnType<typeof setTimeout> | undefined
+    const once = () => {
+      stop = ask((outcome) => {
+        if (!current) return
+        setAnswered(outcome)
+        wait = setTimeout(once, POLL_MILLIS)
+      })
+    }
+    once()
+    return () => {
+      current = false
+      stop()
+      clearTimeout(wait)
+    }
+  }, [key])
+  if (key === undefined) return IDLE
+  if (answered === undefined) return LOADING
+  if (answered._tag === "Failed") return { _tag: "Failed", said: answered.said }
+  const decoded = Schema.decodeUnknownOption(reply)(answered.reply)
+  return Option.isNone(decoded)
+    ? { _tag: "Failed", said: "the window can't read the answer." }
+    : { _tag: "Listed", reply: decoded.value }
+}
+
+/** `value`, once it has stayed the same for `millis`: it starts as `value` is. */
+export function useSettled<A>(value: A, millis: number): A {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const wait = setTimeout(() => setSettled(value), millis)
+    return () => clearTimeout(wait)
+  }, [value, millis])
+  return settled
 }

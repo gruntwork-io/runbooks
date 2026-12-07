@@ -282,6 +282,8 @@ export const gitPullRequest = defineTask({
     const { title } = formNoun(p.provider)
     return { run: `Create ${title}`, running: `Creating ${title}...` }
   },
+  // The view says "pull request" or "merge request" in what it draws.
+  shown: { props: ["provider"] },
   cosmetic: ["title"],
 })
 

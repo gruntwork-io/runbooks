@@ -1,9 +1,9 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { Schema } from "effect"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { installDom } from "@runbooks/ui/test-dom"
-import { codePointName } from "@runbooks/core/protocol"
-import type { PullRequestReply } from "./asks.ts"
+import { codePointName, FieldView } from "@runbooks/core/protocol"
+import type { ChangesReply, PullRequestReply } from "./asks.ts"
 
 // The view draws with Radix and cmdk through the kit, which decide as they
 // load whether there is a page: it loads once a page is installed
@@ -14,6 +14,8 @@ afterAll(uninstall)
 const { GitPullRequestView } = await import("./View.tsx")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 afterEach(cleanup)
+beforeEach(() => jest.useFakeTimers())
+afterEach(() => jest.useRealTimers())
 
 // What GitPullRequest's view asks its block's lookup for, and what it gives
 // the form's Labels field from the answers. It sees only the lookup and the
@@ -58,18 +60,45 @@ const oneLine = (text: string) =>
 
 const replied = (reply: PullRequestReply): Looked => ({ _tag: "Replied", reply })
 
-/** Draws the view as its block is in `shown`, its slot a div that notes what the view gave the Labels field. */
+/** The form's Base Branch field, holding `value`: the one field the view reads. */
+const baseField = (value: string | undefined) =>
+  Schema.decodeUnknownSync(FieldView)({
+    name: "baseBranch",
+    type: "string",
+    description: { type: "root", children: [] },
+    required: false,
+    sensitive: false,
+    validations: [],
+    reviewed: false,
+    linkedDefault: false,
+    unresolved: [],
+    ...(value === undefined ? {} : { value: { _tag: "Shown", value } }),
+  })
+
+/** What the view is drawn with, which the test changes between draws. */
+interface Drawn {
+  readonly status: BlockStatus | undefined
+  readonly instructionMode: boolean
+  /** The Base Branch typed: none when the field holds no value. */
+  readonly base: string | undefined
+  readonly provider: "github" | "gitlab" | undefined
+}
+
+/** Draws the view as its block is in `shown`, its slots divs that note what the view gave them. */
 const draw = (
   look: ReturnType<typeof makeLookup>,
   shown: BlockStatus | undefined,
   instructionMode = false,
+  provider?: Drawn["provider"],
 ) => {
-  const element = (current: BlockStatus | undefined, instructed: boolean) => (
+  const element = (now: Drawn) => (
     <GitPullRequestView
-      status={current}
-      instructionMode={instructed}
+      props={now.provider === undefined ? {} : { provider: now.provider }}
+      status={now.status}
+      instructionMode={now.instructionMode}
       oneLine={oneLine}
       lookup={look.lookup}
+      fields={[baseField(now.base)]}
       slot={(field, { node, placeholder, options }) => (
         <div
           data-slot={field}
@@ -79,9 +108,11 @@ const draw = (
           {node}
         </div>
       )}
+      sectionSlot={(section, { node }) => <div data-section-slot={section}>{node}</div>}
     />
   )
-  const view = render(element(shown, instructionMode))
+  let now: Drawn = { status: shown, instructionMode, base: undefined, provider }
+  const view = render(element(now))
   return {
     /** What the view gave the Labels field's slot now: undefined when it drew none. */
     given: (): Given | undefined => {
@@ -95,8 +126,16 @@ const draw = (
         ...(options === null ? {} : { options: JSON.parse(options) as ReadonlyArray<string> }),
       }
     },
-    again: (current: BlockStatus | undefined, instructed = false) =>
-      view.rerender(element(current, instructed)),
+    /** Draws the view again, with what the block now has. */
+    again: (current: BlockStatus | undefined, instructed = false) => {
+      now = { ...now, status: current, instructionMode: instructed }
+      view.rerender(element(now))
+    },
+    /** The person types `base` in the form's Base Branch. */
+    types: (base: string | undefined) => {
+      now = { ...now, base }
+      view.rerender(element(now))
+    },
   }
 }
 
@@ -250,5 +289,232 @@ describe("GitPullRequest's view asks for the repository's labels", () => {
     draw(look, IDLE)
     cleanup()
     expect(look.stopped).toEqual([{ _tag: "Labels" }])
+  })
+})
+
+describe("GitPullRequest's view draws what the request would commit", () => {
+  const NAME = "What files will be committed?"
+  const changes = (
+    over: Partial<Extract<ChangesReply, { readonly _tag: "Changes" }>> = {},
+  ): Looked =>
+    replied({
+      _tag: "Changes",
+      files: 0,
+      counted: 0,
+      additions: 0,
+      deletions: 0,
+      nested: [],
+      nestedCount: 0,
+      ahead: 0,
+      ...over,
+    })
+  const toggle = () => screen.getByRole("button", { name: NAME })
+  /** Each Changes ask made so far, with the base it carries. */
+  const changesAsked = (look: ReturnType<typeof makeLookup>) =>
+    look.asked.flatMap(({ request }) =>
+      (request as { _tag: string })._tag === "Changes" ? [request] : [],
+    )
+  /** What the disclosure says: its paragraph, as a reader reads it. */
+  const said = () => toggle().nextElementSibling?.textContent ?? undefined
+  /** Opens the disclosure and answers its first ask with `looked`. */
+  const opened = (looked: Looked, provider?: Drawn["provider"]) => {
+    const look = makeLookup()
+    const view = draw(look, IDLE, false, provider)
+    fireEvent.click(toggle())
+    act(() =>
+      look.asked
+        .find(({ request }) => (request as { _tag: string })._tag === "Changes")
+        ?.done(looked),
+    )
+    return { look, view }
+  }
+
+  it("is a folded disclosure with its help icon, drawn in the slot after Customize commit, and asks nothing until it is opened", () => {
+    const look = makeLookup()
+    draw(look, IDLE)
+    const slot = document.querySelector("[data-section-slot]")
+    expect(slot?.getAttribute("data-section-slot")).toBe("Customize commit")
+    expect(slot?.contains(toggle())).toBe(true)
+    expect(toggle().getAttribute("aria-expanded")).toBe("false")
+    expect(
+      toggle().querySelector("svg.lucide-circle-help, svg.lucide-circle-question-mark"),
+    ).not.toBeNull()
+    expect(said()).toBeUndefined()
+    expect(changesAsked(look)).toEqual([])
+  })
+
+  it("asks once it is opened, one ask at a time, again 3 seconds after each answer, and stops when it is folded", () => {
+    const look = makeLookup()
+    draw(look, IDLE)
+    fireEvent.click(toggle())
+    expect(toggle().getAttribute("aria-expanded")).toBe("true")
+    expect(changesAsked(look)).toEqual([{ _tag: "Changes" }])
+    // While the answer is out, no second ask is made, however long it takes.
+    act(() => void jest.advanceTimersByTime(10_000))
+    expect(changesAsked(look)).toHaveLength(1)
+    expect(said()).toBe("Reading the repository's changes...")
+    const answer = (at: number) =>
+      look.asked.filter(({ request }) => (request as { _tag: string })._tag === "Changes")[at]
+    act(() => answer(0)?.done(changes()))
+    act(() => void jest.advanceTimersByTime(2_999))
+    expect(changesAsked(look)).toHaveLength(1)
+    act(() => void jest.advanceTimersByTime(1))
+    expect(changesAsked(look)).toHaveLength(2)
+    act(() => answer(1)?.done(changes()))
+    act(() => void jest.advanceTimersByTime(3_000))
+    expect(changesAsked(look)).toHaveLength(3)
+    // Folded, the ask out is stopped and no more is made.
+    fireEvent.click(toggle())
+    expect(look.stopped).toEqual([{ _tag: "Changes" }])
+    act(() => void jest.advanceTimersByTime(30_000))
+    expect(changesAsked(look)).toHaveLength(3)
+    // Opened again, it asks at once.
+    fireEvent.click(toggle())
+    expect(changesAsked(look)).toHaveLength(4)
+  })
+
+  it("says how many files it will commit, with the lines, and where to review them", () => {
+    opened(changes({ files: 3, counted: 3, additions: 12, deletions: 4 }))
+    expect(said()).toBe(
+      "This pull request will commit 3 files (+12, \u22124) from the Changed files tab in the workspace panel. Review your changes there before creating the pull request.",
+    )
+  })
+
+  it("says it for a merge request on GitLab, and adds the commits already on the branch", () => {
+    opened(changes({ files: 1, counted: 1, additions: 1, ahead: 2 }), "gitlab")
+    expect(said()).toBe(
+      "This merge request will commit 1 file (+1, \u22120) from the Changed files tab in the workspace panel. Review your changes there before creating the merge request. It will also include the 2 commits already on this branch that the base branch does not have.",
+    )
+  })
+
+  it("says the commits alone when no file changed, one as one", () => {
+    opened(changes({ ahead: 1 }))
+    expect(said()).toBe(
+      "There are no uncommitted file changes. This pull request will include the 1 commit already on this branch that the base branch does not have.",
+    )
+    cleanup()
+    opened(changes({ ahead: 5 }))
+    expect(said()).toBe(
+      "There are no uncommitted file changes. This pull request will include the 5 commits already on this branch that the base branch does not have.",
+    )
+  })
+
+  it("says nothing was detected, and what to do, when there are no changes and no commits", () => {
+    opened(changes())
+    expect(said()).toBe(
+      "No file changes detected yet. Run a command that modifies files in the cloned repository, then check the Changed files tab in the workspace panel.",
+    )
+  })
+
+  it("says the total and the lines it counted when more files changed than it counts the lines of", () => {
+    opened(changes({ files: 1200, counted: 500, additions: 800, deletions: 90 }))
+    expect(said()).toBe(
+      "This pull request will commit 1200 files (+800, \u221290, lines counted for the first 500) from the Changed files tab in the workspace panel. Review your changes there before creating the pull request.",
+    )
+  })
+
+  it("names the folders that are repositories of their own, which it leaves out, and how many more there are", () => {
+    opened(changes({ files: 1, counted: 1, additions: 1, nested: ["vendor"], nestedCount: 1 }))
+    expect(said()).toContain("It leaves out 1 folder that is a git repository of its own: vendor.")
+    cleanup()
+    opened(changes({ nested: ["a", "b"], nestedCount: 2 }))
+    expect(said()).toContain(
+      "It leaves out 2 folders that are git repositories of their own: a, b.",
+    )
+    cleanup()
+    opened(changes({ nested: ["a", "b"], nestedCount: 25 }))
+    expect(said()).toContain(
+      "It leaves out 25 folders that are git repositories of their own: a, b, and 23 more.",
+    )
+    // With no file changed, it still says why a folder isn't counted.
+    expect(said()).toMatch(/^No file changes detected yet\./)
+  })
+
+  it("says why it couldn't read the changes, and keeps asking", () => {
+    const { look } = opened({
+      _tag: "Failed",
+      said: "git could not list the changes in /work/s/infra: fatal",
+    })
+    expect(said()).toBe(
+      "Runbooks couldn't read the repository's changes: git could not list the changes in /work/s/infra: fatal",
+    )
+    act(() => void jest.advanceTimersByTime(3_000))
+    expect(changesAsked(look)).toHaveLength(2)
+    act(() =>
+      look.asked
+        .filter(({ request }) => (request as { _tag: string })._tag === "Changes")[1]
+        ?.done(changes({ files: 1, counted: 1, additions: 1 })),
+    )
+    expect(said()).toContain("will commit 1 file")
+  })
+
+  it("says it can't read an answer that is another's, and one with no repository as none to read", () => {
+    opened({ _tag: "Replied", reply: { _tag: "Labels", names: [], truncated: false } })
+    expect(said()).toBe(
+      "Runbooks couldn't read the repository's changes: the window can't read the answer.",
+    )
+    cleanup()
+    opened(replied({ _tag: "NoRepository" }))
+    expect(said()).toBe(
+      "No file changes detected yet. Run a command that modifies files in the cloned repository, then check the Changed files tab in the workspace panel.",
+    )
+  })
+
+  it("carries the Base Branch typed once the typing has settled for 300 ms, and asks again at once for it", () => {
+    const look = makeLookup()
+    const view = draw(look, IDLE)
+    fireEvent.click(toggle())
+    act(() => look.asked[look.asked.length - 1]?.done(changes()))
+    view.types("rel")
+    view.types("release")
+    act(() => void jest.advanceTimersByTime(299))
+    expect(changesAsked(look)).toHaveLength(1)
+    act(() => void jest.advanceTimersByTime(1))
+    expect(changesAsked(look)).toEqual([{ _tag: "Changes" }, { _tag: "Changes", base: "release" }])
+    // The ask for the old base is stopped, and its answer is never taken.
+    expect(look.stopped).toEqual([{ _tag: "Changes" }])
+    // Cleared, the base is the repository's branch again.
+    view.types("   ")
+    act(() => void jest.advanceTimersByTime(300))
+    expect(changesAsked(look).at(-1)).toEqual({ _tag: "Changes" })
+  })
+
+  it("is not drawn while its block waits or runs, once it is misconfigured, before its status is known, or in instruction mode, and asks nothing then", () => {
+    for (const [shown, instructed] of [
+      [undefined, false],
+      [BLOCKED, false],
+      [status({ _tag: "Running" }), false],
+      [MISCONFIGURED, false],
+      [IDLE, true],
+    ] as const) {
+      const look = makeLookup()
+      draw(look, shown, instructed)
+      expect(screen.queryByRole("button", { name: NAME })).toBeNull()
+      expect(changesAsked(look)).toEqual([])
+      cleanup()
+    }
+  })
+
+  it("keeps the disclosure as it was through a run, which draws none, and asks again where it is drawn again", () => {
+    const look = makeLookup()
+    const view = draw(look, IDLE)
+    fireEvent.click(toggle())
+    expect(changesAsked(look)).toHaveLength(1)
+    view.again(status({ _tag: "Running" }))
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull()
+    expect(look.stopped).toContainEqual({ _tag: "Changes" })
+    view.again(status({ _tag: "Done", outcome: "success" }))
+    expect(toggle().getAttribute("aria-expanded")).toBe("true")
+    expect(changesAsked(look)).toHaveLength(2)
+  })
+
+  it("draws the folders' names and the failure with the characters a reader doesn't see marked", () => {
+    opened(changes({ nested: ["a\u202Eb"], nestedCount: 1 }))
+    expect(said()).toContain("a‹U+202E›b")
+    expect(document.body.innerHTML).not.toMatch(/[\u202E\u200B]/u)
+    cleanup()
+    opened({ _tag: "Failed", said: "bad\u200Bpath" })
+    expect(said()).toContain("bad‹U+200B›path")
+    expect(document.body.innerHTML).not.toMatch(/[\u202E\u200B]/u)
   })
 })
