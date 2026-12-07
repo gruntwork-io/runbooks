@@ -1,0 +1,259 @@
+import { describe, expect, it } from "bun:test"
+import { Redacted } from "effect"
+import { withoutValues } from "@runbooks/blocks-core/template"
+import { redactSourceCredentials } from "../../remote-source.ts"
+import {
+  type Exemption,
+  firstLeak,
+  type Hidden,
+  problemWith,
+  SCRUBBER_EXEMPTIONS,
+  SCRUBBERS,
+  type ScrubberName,
+  SPLIT_KINDS,
+  splitsProblemWith,
+  unknownExemptions,
+} from "../../test-utils/secretLeaks.ts"
+import { quoted } from "./forge-failure.ts"
+import { redactSecrets } from "./redact.ts"
+
+// A secret a scrubber is told of leaves no run of 8 of its characters in
+// what it returns, however a host's sentence holds it: whole, split, encoded,
+// or in a URL or a header. What each scrubber lets through today is listed,
+// with its reason, in SCRUBBER_EXEMPTIONS (test-utils/secretLeaks.ts); the
+// git credential provider's sign-in errors are in gitAuth/failureText.test.ts.
+
+/** The scrubbers this file checks: the git credential provider's failure text is in gitAuth/failureText.test.ts. */
+const CHECKED = [
+  "redactSecrets",
+  "redactSecretsPatterns",
+  "quoted",
+  "withoutValues",
+  "redactSourceCredentials",
+] as const satisfies ReadonlyArray<ScrubberName>
+
+/** Each of them, given a form of the token as a host's sentence holds it. */
+const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
+  redactSecrets: ({ text, token }) => redactSecrets(text, [token]),
+  redactSecretsPatterns: ({ text }) => redactSecrets(text),
+  quoted: ({ text, token }) => quoted(text, token),
+  withoutValues: ({ text, token }) =>
+    withoutValues(text, new Map([["v", Redacted.make(token)]]), new Map()),
+  redactSourceCredentials: ({ text }) => redactSourceCredentials(text),
+}
+
+/** Fail with `problem`, if there is one: its message is the fix to make. */
+const expectNone = (problem: string | undefined): void => {
+  if (problem !== undefined) throw new Error(problem)
+}
+
+for (const name of CHECKED) {
+  const scrub = SCRUBS[name]
+  const { cases, splits } = SCRUBBERS[name]
+  describe(name, () => {
+    for (const hidden of cases)
+      it(`leaves no run of a token that is ${hidden.how}`, () => {
+        expectNone(problemWith(name, hidden, firstLeak(scrub(hidden), hidden.secrets)))
+      })
+    if (splits)
+      for (const kind of SPLIT_KINDS)
+        it(`leaves no run of a token split by ${kind.title}`, async () => {
+          expectNone(
+            await splitsProblemWith(name, kind, (hidden) =>
+              firstLeak(scrub(hidden), hidden.secrets),
+            ),
+          )
+        })
+  })
+}
+
+describe("the leak check", () => {
+  const token = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
+  /** `token` in pieces of 5 characters, none of 8, joined by `separator`. */
+  const pieces = (separator: string) => token.match(/.{1,5}/g)?.join(separator) ?? ""
+  const everyByte = (text: string) =>
+    Array.from(
+      new TextEncoder().encode(text),
+      (byte) => `%${byte.toString(16).padStart(2, "0")}`,
+    ).join("")
+
+  it("sees a run of 8 characters as it is, and not one of 7", () => {
+    expect(firstLeak(`the host said: ${token.slice(5, 13)} (end)`, [token])?.run).toBe(
+      token.slice(5, 13),
+    )
+    expect(firstLeak(`the host said: ${token.slice(5, 12)} (end)`, [token])).toBeUndefined()
+  })
+
+  it("sees a run once whitespace is taken out", () => {
+    expect(firstLeak(`said ${pieces(" ")} end`, [token])?.seenWhen).toContain("whitespace")
+    expect(firstLeak(`said ${pieces("\r\n")} end`, [token])?.seenWhen).toContain("whitespace")
+  })
+
+  it("sees a run once the characters a reader doesn't see are taken out", () => {
+    const soft = String.fromCodePoint(0xad)
+    expect(firstLeak(`said ${pieces(soft)} end`, [token])?.seenWhen).toContain(
+      "a reader doesn't see",
+    )
+  })
+
+  it("sees a run once it is percent-decoded, and reads what can't be decoded as it is", () => {
+    expect(firstLeak(`said ${everyByte(token)} end`, [token])?.seenWhen).toContain(
+      "percent-decoded",
+    )
+    expect(firstLeak(`said 100% ${everyByte(token)} end`, [token])).toBeUndefined()
+  })
+
+  it("sees a run of the encoded form of a secret when it is given one", () => {
+    const encoded = btoa(token)
+    expect(firstLeak(`said ${encoded} end`, [token, encoded])?.run).toBe(encoded.slice(0, 8))
+    expect(firstLeak(`said ${encoded} end`, [token])).toBeUndefined()
+  })
+})
+
+describe("the exemptions' bookkeeping", () => {
+  const exempt = (...transforms: string[]): ReadonlyArray<Exemption> =>
+    transforms.map((transform) => ({ scrubber: "quoted", transform, reason: "a reason" }))
+  const hidden = (name: string): Hidden => ({
+    name,
+    how: "written whole",
+    token: "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ",
+    text: "",
+    secrets: [],
+  })
+  const leak = { run: "Kx7aq2Zp", seenWhen: "" }
+
+  it("fails a leak with no entry, naming the scrubber, its file, the run and the fix", () => {
+    const problem = problemWith("quoted", hidden("whole"), leak, [])
+    expect(problem).toContain("quoted (packages/core/src/domain/vcs/forge-failure.ts)")
+    expect(problem).toContain("'Kx7aq2Zp'")
+    expect(problem).toContain("when the token is written whole")
+    expect(problem).toContain("make quoted leave out words")
+    expect(problem).not.toContain("exempt")
+  })
+
+  it("passes a leak with an entry, and fails an entry whose case passes", () => {
+    expect(problemWith("quoted", hidden("whole"), leak, exempt("whole"))).toBeUndefined()
+    expect(problemWith("quoted", hidden("whole"), undefined, exempt("whole"))).toBe(
+      "remove this entry from SCRUBBER_EXEMPTIONS: quoted × whole now passes",
+    )
+    expect(problemWith("quoted", hidden("whole"), undefined, [])).toBeUndefined()
+  })
+
+  /** The kind of `SPLIT_KINDS` called `name`. */
+  const kindNamed = (name: string) => {
+    const found = SPLIT_KINDS.find((kind) => kind.name === name)
+    if (found === undefined) throw new Error(`no kind of split is called ${name}`)
+    return found
+  }
+
+  it("splits by each whitespace, control, format and other invisible character, each in one kind, and by no surrogate", async () => {
+    const tried = new Map<string, string[]>()
+    for (const kind of SPLIT_KINDS) {
+      const names: string[] = []
+      await splitsProblemWith("quoted", kind, (split) => {
+        names.push(split.name)
+        return undefined
+      })
+      tried.set(kind.name, names)
+    }
+    const kinds = {
+      "whitespace character": [
+        "U+0009",
+        "U+000A",
+        "U+000B",
+        "U+0020",
+        "U+00A0",
+        "U+2028",
+        "U+3000",
+        "U+FEFF",
+      ],
+      "control character": ["U+0000", "U+0008", "U+000E", "U+001B", "U+007F", "U+009F"],
+      "format character": ["U+00AD", "U+200B", "U+202E", "U+E0041"],
+      "other invisible character": ["U+034F", "U+3164", "U+2800"],
+    }
+    for (const [kind, codePoints] of Object.entries(kinds))
+      for (const codePoint of codePoints) expect(tried.get(kind)).toContain(`${kind} ${codePoint}`)
+    const everyName = [...tried.values()].flat()
+    expect(new Set(everyName.map((name) => name.split(" ").at(-1))).size).toBe(everyName.length)
+    expect(everyName.some((name) => /U\+D[89A-F][0-9A-F]{2}$/.test(name))).toBe(false)
+    expect(everyName).not.toContain("control character U+0020")
+    expect(tried.get("whitespace character")).toHaveLength(25)
+  })
+
+  it("fails the characters that leak with no entry, naming them and their kind", async () => {
+    const problem = await splitsProblemWith(
+      "quoted",
+      kindNamed("format character"),
+      (split) => (/U\+(00AD|200B)$/.test(split.name) ? leak : undefined),
+      [],
+    )
+    expect(problem).toContain("split by U+00AD, U+200B (format characters)")
+    expect(problem).toContain("make quoted leave out words")
+  })
+
+  it("passes the characters that leak with an entry each, or one for every character of the kind", async () => {
+    const format = kindNamed("format character")
+    const leaks = (split: Hidden) => (split.name.endsWith("U+00AD") ? leak : undefined)
+    expect(
+      await splitsProblemWith("quoted", format, leaks, exempt("format character U+00AD")),
+    ).toBeUndefined()
+    expect(
+      await splitsProblemWith("quoted", format, leaks, exempt("every format character")),
+    ).toContain(
+      "remove this entry from SCRUBBER_EXEMPTIONS: quoted × every format character now passes for U+",
+    )
+    expect(
+      await splitsProblemWith("quoted", format, () => leak, exempt("every format character")),
+    ).toBeUndefined()
+  })
+
+  it("does not take an entry for one kind as an entry for another", async () => {
+    expect(
+      await splitsProblemWith(
+        "quoted",
+        kindNamed("control character"),
+        () => leak,
+        exempt("every format character"),
+      ),
+    ).toContain("split by U+0000")
+  })
+
+  it("fails an entry for a character that leaks nothing", async () => {
+    expect(
+      await splitsProblemWith(
+        "quoted",
+        kindNamed("control character"),
+        () => undefined,
+        exempt("control character U+001B"),
+      ),
+    ).toBe(
+      "remove this entry from SCRUBBER_EXEMPTIONS: quoted × control character U+001B now passes",
+    )
+  })
+
+  it("finds an entry for a form that is not checked", () => {
+    expect(
+      unknownExemptions([
+        ...exempt("whole", "format character U+00AD", "every control character"),
+        { scrubber: "redactSourceCredentials", transform: "every control character", reason: "x" },
+        { scrubber: "quoted", transform: "base65", reason: "x" },
+        { scrubber: "quoted", transform: "format character U+D800", reason: "x" },
+        { scrubber: "quoted", transform: "control character U+00AD", reason: "x" },
+        { scrubber: "quoted", transform: "invisible U+00AD", reason: "x" },
+      ]),
+    ).toEqual([
+      "redactSourceCredentials × every control character",
+      "quoted × base65",
+      "quoted × format character U+D800",
+      "quoted × control character U+00AD",
+      "quoted × invisible U+00AD",
+    ])
+  })
+})
+
+describe("SCRUBBER_EXEMPTIONS", () => {
+  it("names only scrubbers and forms of a token that are checked, each with its reason", () => {
+    expect(unknownExemptions()).toEqual([])
+    expect(SCRUBBER_EXEMPTIONS.filter(({ reason }) => reason.trim() === "")).toEqual([])
+  })
+})
