@@ -98,8 +98,12 @@ Check:
 bun check                               # with the view registered, blocks/viewMap.ts checks its props
 bun run lint                            # exit 0: no block-name-outside-its-folder, so the tag collides with nothing
 bun test --isolate blocks/index.test.ts blocks/views.test.ts
-                                        # only "ships docs.mdx, and testdata ..." fails, until steps 5 and 6
+                                        # fails only the tests below, each until its step
 ```
+
+- "every block in the registry > ships docs.mdx, and testdata ...": until steps 5 and 6.
+- A task or credential block: "every block's instruction > shows no value it reads, for each task and credential block in each block's testdata": until step 6 gives it a fixture with the block written well-formed.
+- A block with `cosmetic` props: "every block's cosmetic props > change nothing its functions give, for each block in each block's testdata": until step 6 too. If they go beyond `title` and `description`, "every block's cosmetic props > are the watch mode page's table, but title and description ...": until the row in `watch.mdx` above is there.
 
 ## 5. Write the docs page
 
@@ -199,6 +203,11 @@ Two places outside the folder change with any new block, though AGENTS.md's list
   ```bash
   for p in baseline/gate/toys/*.patch; do t=$(basename "$p" .patch); just gate-toy-block-put "$t" && just gate-toy-block-patch "$t"; done
   ```
+
+Before you update them, two tests in these three files fail:
+
+- `baseline/gate/coverage.test.ts`: "the block coverage matrix's cells > counts N cells covered, ...", for the old totals.
+- `baseline/gate/entryPoints.test.ts`: "bun baseline/gate/toyBlock.ts put and patch > writes back a toy put in and not changed byte for byte, so a second patch changes nothing", for a stale patch.
 
 Check:
 
