@@ -1304,7 +1304,8 @@ export type FileChange = typeof FileChange.Type
  * step's markdown also comes as the tree the window walks, as a field's
  * description does: the core parses it (`markdownTree`), and the window
  * only walks it. `tree` is absent when the markdown nests too deep to
- * draw, and the window then shows the markdown as written.
+ * draw, or is longer than `MAX_BLOCK_MARKDOWN_CHARS`, and the window then
+ * shows the markdown as written.
  */
 export const InstructionStep = Schema.Union([
   Schema.Struct({
