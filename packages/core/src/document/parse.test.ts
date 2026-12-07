@@ -2368,6 +2368,20 @@ describe("parseRunbook", () => {
           expect(blocks.slice(BETWEEN / MOST).map((node) => node.inputs.length)).toEqual([0, 0, 0])
         })
 
+        it("says the block's own limit, not the runbook's, where one input passes both", () => {
+          // Nine blocks read 9,000 between them, and the tenth 1,000: its 1,001st input is the 1,001st
+          // of its own, and the 10,001st of the runbook's.
+          const source = [runBlocks(BETWEEN / MOST - 1), '<Run id="last" path="more" />'].join(
+            "\n\n",
+          )
+          const { listed } = parsedWith({ files: [inputs(MOST)], more: [inputs(MOST + 1)] }, source)
+          expect(listed.map((error) => [error.code, error.location.block?.id])).toEqual([
+            ["badFile", "last"],
+          ])
+          expect(listed[0]?.message).toContain("A block may read at most 1,000")
+          expect(listed[0]?.message).not.toContain("10,000")
+        })
+
         it("refuses the block that reads the one input past it, and none that reads nothing more", () => {
           const source = [
             runBlocks(BETWEEN / MOST),
