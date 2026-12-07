@@ -11,7 +11,7 @@
  * come to, for a block's form: a block may load this module (it loads no
  * Node built-in).
  */
-import { Effect } from "effect"
+import { Effect, Stream } from "effect"
 import { cutText } from "../../cut-text.ts"
 import { lineDiff } from "./lineDiff.ts"
 import {
@@ -292,33 +292,86 @@ const countsOf = (folder: string, paths: ReadonlyArray<string>) =>
     return new Map(counts.map((stat) => [stat.path, stat]))
   })
 
+/** git takes a file for binary when a NUL byte is among its first 8,000 bytes (`buffer_is_binary`). */
+const GIT_BINARY_BYTES = 8_000
+
+/** What counting the lines of a file left off at: its lines, and the line it ended on, for the next chunk. */
+interface Counting {
+  readonly lines: number
+  /** The last byte seen: a file whose last byte is not a line break ends in a line of its own. */
+  readonly last: number
+  /** The bytes seen so far, to know when the first `GIT_BINARY_BYTES` are past. */
+  readonly seen: number
+  readonly binary: boolean
+}
+
+const LINE_BREAK = 0x0a
+
+/** `counting` once it has seen `chunk`: its line breaks, and a NUL byte among the first `GIT_BINARY_BYTES`. */
+const seeing = (counting: Counting, chunk: Uint8Array): Counting => {
+  if (counting.binary || chunk.length === 0) return counting
+  const head = chunk.subarray(0, Math.max(0, GIT_BINARY_BYTES - counting.seen))
+  if (head.includes(0)) return { ...counting, binary: true }
+  let lines = counting.lines
+  for (let at = chunk.indexOf(LINE_BREAK); at !== -1; at = chunk.indexOf(LINE_BREAK, at + 1))
+    lines++
+  return {
+    lines,
+    last: chunk[chunk.length - 1] ?? counting.last,
+    seen: counting.seen + chunk.length,
+    binary: false,
+  }
+}
+
 /**
- * The lines `file` adds and deletes: git's own counts for a file it has
- * counts for, which is any tracked file that changed (none for a binary
- * file, which git counts with `-`), else, for a file created that git has
- * no counts for (an untracked one), its lines read from the file. Any other
- * file, one git could not count, has none.
+ * The lines git would add for the untracked `file`, as it counts a file it
+ * adds (`git add -N` then `git diff --numstat`): each line break, and the
+ * last line when the file does not end with one; none for an empty file or a
+ * binary one (`GIT_BINARY_BYTES`); one for a link, which git stores as one
+ * line. The file's bytes are read in chunks and counted, never held or
+ * diffed. A file longer than `MAX_COUNTED_FILE_BYTES` or `room`, the bytes
+ * left of `MAX_COUNTED_BYTES`, is not read: none. A file that is gone, is no
+ * regular file or can't be read has no lines, as in the tab.
  */
-const linesOf = (folder: string, file: Listed, stat: DiffCount | undefined) =>
+const untrackedLines = (folder: string, file: Listed, room: number) =>
   Effect.gen(function* () {
-    if (stat !== undefined) return { additions: stat.additions, deletions: stat.deletions }
-    if (file.change !== "created") return { additions: 0, deletions: 0 }
-    const { additions, deletions } = yield* diffOf(
-      folder,
-      file,
-      undefined,
-      LIMITS.maxRepositoryDiffChars,
-    )
-    return { additions, deletions }
-  })
+    const fs = yield* FileSystem
+    const at = joinedPath(folder, file.path)
+    if (yield* fs.isSymbolicLink(at)) return { lines: 1, bytes: 0 }
+    // A link the repository holds may lead anywhere: none is read past its folder.
+    if (!(yield* fs.isContainedInReal(at, folder))) return { lines: 0, bytes: 0 }
+    const { size, isFile } = yield* fs.stat(at)
+    if (!isFile || size === 0) return { lines: 0, bytes: 0 }
+    if (size > MAX_COUNTED_FILE_BYTES || size > room) return undefined
+    const seen = yield* fs
+      .readFileRange(at, 0, size - 1)
+      .pipe(
+        Stream.runFold(
+          (): Counting => ({ lines: 0, last: LINE_BREAK, seen: 0, binary: false }),
+          seeing,
+        ),
+      )
+    return {
+      lines: seen.binary ? 0 : seen.lines + (seen.last === LINE_BREAK ? 0 : 1),
+      bytes: size,
+    }
+  }).pipe(
+    Effect.catchTags({
+      FileNotFoundError: () => Effect.succeed({ lines: 0, bytes: 0 }),
+      FileReadError: () => Effect.succeed({ lines: 0, bytes: 0 }),
+    }),
+  )
 
 /**
  * What the changes of the repository at `folder` come to: the first
  * `LIMITS.maxRepositoryChanges` files, in path order, have their lines
  * counted, a tracked file's as git counts them (`GitClient.diffCounts`, one
  * git for all of them: no file's text is read or diffed here, so 500 files
- * of any size cost what git costs), an untracked file's from the file as
- * `readRepositoryChanges` reads it. The commits ahead of `base` are counted
+ * of any size cost what git costs), an untracked file's by its line breaks
+ * (`untrackedLines`), as git counts a file it adds, within
+ * `MAX_COUNTED_FILE_BYTES` for a file and `MAX_COUNTED_BYTES` for all: the
+ * first file past them ends the count, and `counted` is the files before
+ * it. The commits ahead of `base` are counted
  * as the run decides whether there is anything to commit
  * (`commitsAheadOfBase`); with no `base`, or when git can't count them, none.
  */
@@ -330,23 +383,38 @@ export const repositoryChangeSummary = (
     const listed = yield* listChanges(folder)
     const shown = listed.slice(0, LIMITS.maxRepositoryChanges).filter((file) => !file.folder)
     const tracked = shown.filter((file) => !file.untracked)
-    const counts =
+    const known =
       tracked.length === 0
         ? new Map<string, DiffCount>()
         : yield* countsOf(
             folder,
             tracked.map((file) => file.path),
           )
-    const lines = yield* Effect.forEach(shown, (file) =>
-      linesOf(folder, file, counts.get(file.path)),
-    )
+    // In path order, until the next file's lines can't be counted within the bounds.
+    let counted = 0
+    let additions = 0
+    let deletions = 0
+    let room = MAX_COUNTED_BYTES
+    for (const file of shown) {
+      const stat = known.get(file.path)
+      if (stat !== undefined) {
+        additions += stat.additions
+        deletions += stat.deletions
+      } else if (file.change === "created") {
+        const read = yield* untrackedLines(folder, file, room)
+        if (read === undefined) break
+        additions += read.lines
+        room -= read.bytes
+      }
+      counted++
+    }
     const nested = listed.filter((file) => file.folder).map((file) => file.path)
     const ahead = base === undefined ? 0 : yield* commitsAheadOfBase(folder, base)
     return {
       files: listed.length - nested.length,
-      counted: shown.length,
-      additions: lines.reduce((total, each) => total + each.additions, 0),
-      deletions: lines.reduce((total, each) => total + each.deletions, 0),
+      counted,
+      additions,
+      deletions,
       nested: nested.slice(0, MAX_NESTED_LISTED).map(cutPath),
       nestedCount: nested.length,
       ahead: Number.isInteger(ahead) && ahead >= 0 ? ahead : 0,

@@ -357,8 +357,31 @@ const withLookups = <A>(
   const base = testFileSystem({ [RUNBOOK]: runbook() }, ["/rb"])
   // The repository's files, wherever the engine puts its folder: read by their path in it.
   const inRepository = /^.*\/(?:infra|trunk)\//
+  /** What the world holds of the file at `at`, a path under the repository. */
+  const heldAt = (at: string) => world?.files?.[at.replace(inRepository, "")]
   const files = {
     ...base,
+    stat: (at: string) => {
+      const held = heldAt(at)
+      return held === undefined
+        ? base.stat(at)
+        : Effect.succeed({
+            size: Buffer.byteLength(held),
+            isFile: true,
+            isDirectory: false,
+            mtime: new Date(0),
+            mode: Option.none(),
+            identity: Option.none(),
+          })
+    },
+    isSymbolicLink: (at: string) =>
+      heldAt(at) === undefined ? base.isSymbolicLink(at) : Effect.succeed(false),
+    readFileRange: (at: string, start: number, end: number) => {
+      const held = heldAt(at)
+      return held === undefined
+        ? base.readFileRange(at, start, end)
+        : Stream.make(new TextEncoder().encode(held).subarray(start, end + 1))
+    },
     isContainedInReal: (at: string, container: string) =>
       inRepository.test(at) ? Effect.succeed(true) : base.isContainedInReal(at, container),
     readFileUpTo: (at: string, limit: number) => {
