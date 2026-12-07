@@ -143,6 +143,7 @@ import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
 import { followWindowColors, serveTheme, windowFrame } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
+import { removeTodaysSessions } from "./system/todaysSessions.ts"
 import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
@@ -179,7 +180,8 @@ const BOILERPLATE = appBoilerplate(
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA,
 // today's app's folder too. A user who updates keeps today's settings,
 // which the app imports from it until it has settings of its own, and
-// the app keeps its own sessions there, apart from today's (`LAYOUT_FOLDER`). An app Electron
+// the app keeps its own sessions there, apart from today's (`LAYOUT_FOLDER`),
+// which a packaged app removes (`removeTodaysSessions`). An app Electron
 // starts from a file, as electron-vite and Playwright start this one, is
 // named "Electron", and every such app would share that name's folder.
 // `--user-data-dir` still chooses another, as `just app-dev` does.
@@ -223,6 +225,19 @@ const removeClonesFolder = removeClones(clones).pipe(
     ),
   ),
   Effect.provide(NodeFileSystemLive),
+)
+
+/**
+ * Removes the saved sessions of the version before, in the background of the
+ * engine's scope: the engine has started by then, with today's settings
+ * imported, and the window doesn't wait for a folder of thousands of files.
+ */
+const removeTodaysSessionsLater = Effect.forkScoped(
+  removeTodaysSessions({
+    userData: app.getPath("userData"),
+    isPackaged: app.isPackaged,
+    log: (line) => console.warn(line),
+  }),
 )
 
 // Before the app is ready, and in one call: Electron allows only one.
@@ -465,7 +480,10 @@ if (firstInstance)
             Effect.andThen(
               Effect.andThen(
                 Effect.andThen(
-                  Effect.andThen(serveRunbookAssets, serveTheme(nativeTheme)),
+                  Effect.andThen(
+                    Effect.andThen(removeTodaysSessionsLater, serveRunbookAssets),
+                    serveTheme(nativeTheme),
+                  ),
                   serveTrust,
                 ),
                 serveApplicationMenu({
