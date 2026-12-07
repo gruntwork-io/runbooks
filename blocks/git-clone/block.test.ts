@@ -2204,8 +2204,8 @@ describe("a clone", () => {
       expect(lines).toContain(`Cloning ${REPO_URL} into ${working}/${SHOWN_FOLDER}`)
     })
 
-    it("in the failure that its folder is already there, a run told what to do with it nothing", async () => {
-      const folder = `/work/s/${FOLDER}`
+    /** The run of a clone into `folder`, a folder already there, told what to do with it nothing. */
+    const runIntoFolderThere = (folder: string) => {
       const fs = testFileSystem({ [`${folder}/old.txt`]: "old" }, ["/work/s", folder])
       const input: Parameters<typeof runGitClone>[0] = {
         env: {},
@@ -2219,12 +2219,16 @@ describe("a clone", () => {
         envSources: new Map(),
         answer: Option.none(),
       }
-      const exit = await Effect.runPromiseExit(
+      return Effect.runPromiseExit(
         Stream.runCollect(runGitClone(input)).pipe(
           Effect.scoped,
           Effect.provide(withGitClient(fs, fakeGit(fs, REMOTE).spawner)),
         ),
       )
+    }
+
+    it("in the failure that its folder is already there, a run told what to do with it nothing", async () => {
+      const exit = await runIntoFolderThere(`/work/s/${FOLDER}`)
       expect(exit).toMatchObject({
         _tag: "Failure",
         cause: {
@@ -2232,6 +2236,24 @@ describe("a clone", () => {
             {
               error: {
                 message: expect.stringContaining(`/work/s/${SHOWN_FOLDER} is already there. `),
+              },
+            },
+          ],
+        },
+      })
+    })
+
+    it("in the failure that its folder is already there, keeping U+FE0F after the heart that takes it, and naming one after a letter", async () => {
+      const exit = await runIntoFolderThere("/work/s/in\u2764\uFE0Ffra\uFE0F")
+      expect(exit).toMatchObject({
+        _tag: "Failure",
+        cause: {
+          reasons: [
+            {
+              error: {
+                message: expect.stringContaining(
+                  "/work/s/in\u2764\uFE0Ffra<U+FE0F> is already there. ",
+                ),
               },
             },
           ],

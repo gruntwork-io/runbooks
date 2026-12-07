@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
+import { markedOneLine } from "../../document/invisible.ts"
 import {
   exportLines,
   MAX_SHELL_WORD,
@@ -308,5 +309,98 @@ describe("a word of a command a person pastes", () => {
     // A lone surrogate is half a character, which no UTF-8 holds: named, as a whole emoji is not.
     expect(namedWord("a\uD800b\uDC00c", 40)).toBe("a<U+D800>b<U+DC00>c")
     expect(namedWord("\u{1F600}", 40)).toBe("\u{1F600}")
+  })
+
+  // One owner decides what is invisible (`INVISIBLE_CHARACTER`): U+FE0F after
+  // a character that takes it is an emoji's colour form, drawn, and is kept.
+  it("keeps U+FE0F after a character that takes it and names one anywhere else, as the window marks it", () => {
+    expect(namedWord("in\u2764\uFE0Ffra", 40)).toBe("in\u2764\uFE0Ffra")
+    expect(namedWord("a\u26A0\uFE0F 1\uFE0F\u20E3 \u{1F3F3}\uFE0F", 40)).toBe(
+      "a\u26A0\uFE0F 1\uFE0F\u20E3 \u{1F3F3}\uFE0F",
+    )
+    expect(namedWord("a\uFE0Fb1\uFE0F\uFE0F", 40)).toBe("a<U+FE0F>b1<U+FE0F><U+FE0F>")
+    expect(namedWord("\u2764\uFE0F\uFE0F", 40)).toBe("\u2764\uFE0F<U+FE0F>")
+  })
+
+  it("names the characters markedOneLine marks, no more and no fewer", () => {
+    const texts = [
+      "\u0000",
+      "\t",
+      "\n",
+      "\r",
+      "\u001B",
+      "\u007F",
+      "\u0085",
+      "\u00AD",
+      "\u034F",
+      "\u0600",
+      "\u200B",
+      "\u200D",
+      "\u200E",
+      "\u202E",
+      "\u2028",
+      "\u2029",
+      "\u2066",
+      "\u2800",
+      "\u3164",
+      "\uFE00",
+      "\uFE0E",
+      "\uFEFF",
+      "\uFFF9",
+      "\u{E0041}",
+      "\u{E0100}",
+      "\uD800",
+      "\uDC00",
+      "\uFE0F",
+      "a\uFE0F",
+      " \uFE0F",
+      "1\uFE0F",
+      "#\uFE0F",
+      "*\uFE0F",
+      "1\uFE0F\u20E3",
+      "#\uFE0F\u20E3",
+      "\u2764\uFE0F",
+      "\u00A9\uFE0F",
+      "\u{1F600}\uFE0F",
+      "\u{1F3F3}\uFE0F\u200D\u{1F308}",
+      "\u{1F1FA}\u{1F1F8}",
+      "\u{1F44D}\u{1F3FD}",
+      "\u0301",
+      "e\u0301",
+      "\u200A",
+      "\u00A0",
+    ]
+    // A text of one such character, so no run of them is one mark.
+    for (const text of texts) {
+      const around = `x${text}y`
+      expect([text, namedWord(around, 40)]).toEqual([
+        text,
+        markedOneLine(around).replace(/\[(U\+[0-9A-F]+)\]/gu, "<$1>"),
+      ])
+    }
+  })
+
+  it("keeps what it names within the limit, a control character taking eight: 4,096 escapes name to at most 4,096 characters and the note", () => {
+    const named = namedWord("\u001B".repeat(4_096), 4_096)
+    expect(named.length).toBeLessThanOrEqual(4_096 + "…".length)
+    expect(named).toBe(`${"<U+001B>".repeat(512)}…`)
+    expect(namedWord("\u001B".repeat(5_000), 40).length).toBeLessThanOrEqual(41)
+  })
+
+  it("cuts between names and between characters, never inside either, and says it cut", () => {
+    // A name that doesn't fit is left out whole, and the text before it stays.
+    expect(namedWord("ab\u001Bcd", 6)).toBe("ab…")
+    expect(namedWord("ab\u001Bcd", 9)).toBe("ab…")
+    // Exactly what fits, then more, or nothing more.
+    expect(namedWord("ab\u001Bcd", 10)).toBe("ab<U+001B>…")
+    expect(namedWord("ab\u001B", 10)).toBe("ab<U+001B>")
+    expect(namedWord("\u001B", 8)).toBe("<U+001B>")
+    // Text after the last name that overruns the limit is cut to fit, not in half an emoji.
+    expect(namedWord("\u001Babc", 10)).toBe("<U+001B>ab…")
+    expect(namedWord("\u001B\u{1F600}", 9)).toBe("<U+001B>…")
+    expect(namedWord("\u001B\u{1F600}", 10)).toBe("<U+001B>\u{1F600}")
+    // A word cut before it is named: its tail is not read, and the note says so.
+    expect(namedWord("x".repeat(41), 40)).toBe(`${"x".repeat(40)}…`)
+    expect(namedWord("", 40)).toBe("")
   })
 })
