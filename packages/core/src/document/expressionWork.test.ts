@@ -119,6 +119,13 @@ describe("expressionReader", () => {
       expect(whyUnread(expressionReader(), quoted)).toBeUndefined()
     })
 
+    it("leaves a chain unread that runs acorn out of stack, by the error's type, as it does a count past the limit", () => {
+      expect(whyUnread(expressionReader(), `${"a=>".repeat(20_000)}c`)).toBe("tooDeep")
+      expect(whyUnread(expressionReader(), `${"a?b:".repeat(20_000)}c`)).toBe("tooDeep")
+      // A text acorn can't read for another reason is still its syntax error.
+      expect(() => whyUnread(expressionReader(), "a=>(")).toThrow(SyntaxError)
+    })
+
     it("remembers the first it left unread, whatever the reason", () => {
       const reader = expressionReader()
       expect(whyUnread(reader, "[".repeat(MAX_NESTING + 1))).toBe("tooDeep")

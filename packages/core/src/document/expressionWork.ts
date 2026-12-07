@@ -19,7 +19,9 @@
  * 1.4 reads 3,988 or 4,313; after many reads each reads a little more or
  * less (Node 683 and 1,171, Bun 3,126). An expression that nests more than
  * a limit the parse gives is left unread in the same way, before acorn
- * reads it.
+ * reads it. A chain with no bracket to count, such as `a=>a=>...` (544 under
+ * Node 24, 3,511 under Bun 1.4), runs it out of stack all the same, and is
+ * left unread when acorn throws the `RangeError` of a stack that ran out.
  */
 import { Parser, tokTypes } from "acorn"
 import acornJsx from "acorn-jsx"
@@ -61,6 +63,15 @@ const CLOSING = new Set([tokTypes.bracketR, tokTypes.braceR, tokTypes.parenR])
 
 /** Thrown out of a parse that nests more than it may. */
 class NestsTooDeep extends Error {}
+
+/**
+ * Whether `error`, thrown by acorn, says the expression nests too deep to
+ * read: it counted past the limit, or its stack ran out, which is a
+ * `RangeError` under every engine we run on and nothing else acorn throws.
+ * Its type says so: its words differ by engine.
+ */
+const nestsTooDeep = (error: unknown): boolean =>
+  error instanceof NestsTooDeep || error instanceof RangeError
 
 /**
  * A parser that stops, as it moves past the `[`, `{`, `(` or `${` that opens
@@ -162,7 +173,7 @@ export function expressionReader(nesting: number): ExpressionReader {
         const program = parser.parse(value, options)
         return fits(value, program) ? program : empty("tooSlow")
       } catch (error) {
-        if (error instanceof NestsTooDeep) return empty("tooDeep")
+        if (nestsTooDeep(error)) return empty("tooDeep")
         throw error
       }
     },
@@ -184,7 +195,7 @@ export function expressionReader(nesting: number): ExpressionReader {
         const expression = parser.parseExpressionAt(value, index, options)
         return fits(value, expression) ? expression : empty("tooSlow")
       } catch (error) {
-        if (error instanceof NestsTooDeep) return empty("tooDeep")
+        if (nestsTooDeep(error)) return empty("tooDeep")
         throw error
       }
     },
