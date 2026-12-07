@@ -2880,6 +2880,38 @@ tests:
         expect(seen.runs).toBe(0)
       })
 
+      it("lists the errors again for a later test case that leaves another set, though it starts at the same block", async () => {
+        runbook(
+          [
+            "# Three broken",
+            '<Script id="one" exit="x" />',
+            '<Script id="two" exit="y" />',
+            '<Script id="three" exit="z" />',
+          ].join("\n\n"),
+          `version: 1
+tests:
+  - name: leaves one and two
+    steps:
+      - block: three
+        expect: config_error
+  - name: leaves one and three
+    steps:
+      - block: two
+        expect: config_error
+`,
+        )
+        const { code, stdout } = await runTest(["rb", "--output", "json"])
+        expect(code).toBe(1)
+        const [first, second] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+        expect(first!.message).toStartWith("The runbook has 2 configuration errors")
+        expect(first!.message).toContain("\n[Script] Line 5:")
+        expect(first!.message).not.toContain("Line 7:")
+        // Both leave "one", but not the same errors: the second lists its own.
+        expect(second!.message).toStartWith("The runbook has 2 configuration errors")
+        expect(second!.message).toContain("\n[Script] Line 7:")
+        expect(second!.message).not.toContain("Line 5:")
+      })
+
       it("says a later test case has the same errors when its steps name the same blocks in another order", async () => {
         runbook(
           [

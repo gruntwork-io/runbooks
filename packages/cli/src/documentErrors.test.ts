@@ -209,6 +209,17 @@ describe("why a test case fails on its runbook's errors", () => {
     expect(many).not.toContain('"f"')
   })
 
+  it("names one id in the singular and two or more in the plural", () => {
+    const one = failedOnErrors(listing, true, named, ["onee"])
+    expect(one).toContain(
+      'The `config_error` step for "onee" names no block: the runbook has no block with that id.',
+    )
+    const two = failedOnErrors(listing, true, named, ["onee", "twoo"])
+    expect(two).toContain(
+      'The `config_error` steps for "onee", "twoo" name no block: the runbook has no block with those ids.',
+    )
+  })
+
   it("writes what a reader doesn't see in a step's id as its code point", () => {
     const message = failedOnErrors(listing, true, named, [`one${String.fromCodePoint(0x202e)}`])
     expect(message).toContain("one[U+202E]")
