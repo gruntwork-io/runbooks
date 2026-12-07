@@ -186,7 +186,9 @@ describe("wasmBoilerplate's renderTemplate", () => {
     expect(Result.isFailure(result)).toBe(true)
     if (Result.isFailure(result)) {
       expect(result.failure).toBeInstanceOf(RenderError)
-      expect(result.failure.message).toContain("65,536 characters")
+      expect(result.failure.message).toBe(
+        "Runbooks stopped boilerplate: it printed more than 65,536 characters.",
+      )
     }
   })
 
@@ -204,7 +206,10 @@ describe("wasmBoilerplate's renderTemplate", () => {
     expect(Result.isSuccess(await rendering(1_000))).toBe(true)
     const stopped = await rendering(1_001)
     expect(Result.isFailure(stopped)).toBe(true)
-    if (Result.isFailure(stopped)) expect(stopped.failure.message).toContain("1,000 lines")
+    if (Result.isFailure(stopped))
+      expect(stopped.failure.message).toBe(
+        "Runbooks stopped boilerplate: it printed more than 1,000 lines.",
+      )
   })
 
   it("takes a CLI that prints 65,536 characters, as a render that succeeds", async () => {
