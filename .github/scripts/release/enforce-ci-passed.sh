@@ -21,10 +21,8 @@ function main {
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"
 	: "${GITHUB_REPOSITORY:?ERROR: GITHUB_REPOSITORY is a required environment variable}"
 
-	if [[ -z "$commit" ]]; then
-		echo "ERROR: No commit provided. Pass it as an argument or set COMMIT." >&2
-		exit 1
-	fi
+	# Run alone, nothing has checked the commit, and it goes into an API path.
+	[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { printf '::error::Input commit is %q: expected the full 40-character SHA of a commit.\n' "$commit"; exit 1; }
 
 	local runs
 	if ! runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/$CI_WORKFLOW/runs?head_sha=$commit&event=push&branch=main&per_page=100"); then

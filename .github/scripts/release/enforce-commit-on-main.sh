@@ -18,10 +18,8 @@ function main {
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"
 	: "${GITHUB_REPOSITORY:?ERROR: GITHUB_REPOSITORY is a required environment variable}"
 
-	if [[ -z "$commit" ]]; then
-		echo "ERROR: No commit provided. Pass it as an argument or set COMMIT." >&2
-		exit 1
-	fi
+	# Run alone, nothing has checked the commit, and it goes into an API path.
+	[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { printf '::error::Input commit is %q: expected the full 40-character SHA of a commit.\n' "$commit"; exit 1; }
 
 	# per_page=1 lists one of the commits between them; only the status is read.
 	local compare
