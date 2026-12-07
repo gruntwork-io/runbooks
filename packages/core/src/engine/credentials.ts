@@ -551,7 +551,10 @@ const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyAr
  * `methods` with the field the block names for the level of the target the
  * provider says the person must sign in to (`CredentialRequest.levelFields`)
  * filled in with its id, in each method that has it, in place of the block's
- * own default. A secret field is left alone: a view shows none.
+ * own default. A secret field is left alone: a view shows none. So is the
+ * field of a level the block pins: the pin may name the target another way
+ * than its id, such as a tenant by its domain, and a field that names it by
+ * its id is a different pin to the provider.
  */
 const withTargetFilled = (
   methods: ReadonlyArray<MethodView>,
@@ -562,7 +565,8 @@ const withTargetFilled = (
   const field =
     interaction === undefined ||
     request.levelFields === undefined ||
-    !Object.hasOwn(request.levelFields, interaction.level)
+    !Object.hasOwn(request.levelFields, interaction.level) ||
+    Object.hasOwn(request.pins, interaction.level)
       ? undefined
       : request.levelFields[interaction.level]
   if (interaction === undefined || field === undefined) return methods

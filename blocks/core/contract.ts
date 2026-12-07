@@ -1835,8 +1835,10 @@ export interface CredentialRequest {
    * level, as AzureAuth's Tenant ID takes a tenant's. When a detection
    * fails with the provider's `interactionRequired` for a target at the
    * level, the block is signed out with that field filled in, in each method
-   * that has it, with the target's id: the person signs in to it there. Never
-   * sent to the provider. None when absent.
+   * that has it, with the target's id: the person signs in to it there. A
+   * level the block pins keeps its field as the block wrote it, since the
+   * pin may name the target another way than by its id. Never sent to the
+   * provider. None when absent.
    */
   readonly levelFields?: { readonly [level: string]: string }
   /**
