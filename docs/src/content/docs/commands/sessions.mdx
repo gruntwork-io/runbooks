@@ -75,7 +75,7 @@ The blocks come back as you left them, and so does the runbook's [progress](/aut
 | [\<GitAuth\>](/authoring/blocks/gitauth/), [\<GitHubAuth\>](/authoring/blocks/githubauth/) and [\<GitLabAuth\>](/authoring/blocks/gitlabauth/) | The account you signed in to. The session's token is still sent only to the host you signed in to. | That the token still works for that host, and still belongs to that account. |
 | [\<GoogleAuth\>](/authoring/blocks/googleauth/) | The account you signed in to, when the sign-in can be done again. | That the credential still signs in as that account. Runbooks then signs in again the same way. |
 
-A check that can't reach AWS, GitHub or GitLab, because you are offline for example, leaves the sign-in as it is.
+A check that can't be made, because you are offline for example, or because the tool it needs isn't there, leaves the sign-in as it was saved: the block is signed in, with the account, tenant or host it had, though nothing has checked it since. A step that uses it gets the credentials it had, and fails on its own if they no longer work. Check again on the block looks for it once the check can be made. A check that the provider refuses, such as a token that was revoked or a login that ended, drops the sign-in, and the block looks for one again. A sign-in that expired while Runbooks was closed is dropped too.
 
 An auth block takes back a sign-in it found by its `detectCredentials` only while that prop still lists where it found it. Edit the prop between quitting and resuming to drop that source, such as `env`, and the block forgets the sign-in and looks for one again.
 
@@ -93,7 +93,7 @@ A resumed block's [plan](/authoring/blocks/command/#showing-a-plan) is badged th
 
 \<GoogleAuth\> can sign in again from a gcloud configuration, from credentials it detected in the environment or in gcloud's application default credentials, from a key file you chose, or from another block's outputs. It can't from a key you pasted or from **Sign in with Google**: Runbooks deletes the credential files it writes for those when it quits. A block signed in that way says so and asks you to sign in again.
 
-A \<GoogleAuth\> credential that now signs in as another account is not used: the block asks you to sign in again, and later resumes start over. When signing in again fails for any other reason, such as a key file that was moved or no network, the block asks you to sign in, and the next resume tries again.
+A \<GoogleAuth\> credential that now signs in as another account is not used: the block asks you to sign in again, and later resumes start over. When signing in again fails for any other reason than the network, such as a key file that was moved, the block asks you to sign in, and the next resume tries again.
 
 See [The session's history](#the-sessions-history) for what is saved and when.
 

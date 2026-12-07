@@ -2243,9 +2243,12 @@ export function makeCredentials(
    * After the provider lost a Ready block's login, as a plugin that started
    * again has, or as one whose login ended does: the login found again in
    * the values the block's `env` last gave, which the block is Ready with
-   * now. Otherwise the block moves to Expired, for an `expired` error, or
-   * to SignedOut, which withdraws its outputs and makes the blocks that
-   * need it wait, and the run fails with `lost`.
+   * now. A provider that lost it for being signed out, and cannot make the
+   * check (`leavesLoginUnchecked`), leaves the block Ready with the values
+   * it last had, as a resumed login is kept: the run goes on with them.
+   * Otherwise the block moves to Expired, for an `expired` error, or to
+   * SignedOut, which withdraws its outputs and makes the blocks that need
+   * it wait, and the run fails with `lost`.
    */
   const loginLost = (
     credential: Credential,
@@ -2256,27 +2259,28 @@ export function makeCredentials(
   ): Effect.Effect<CredentialEnv, CredentialError> =>
     Effect.gen(function* () {
       const last = host.store.get(credential.slot.id)
-      const again =
+      const checked =
         last === undefined
-          ? Option.none<ToReady>()
-          : foundIn(
-              yield* foundAgain(
-                credential,
-                opened,
-                valuesOf(last),
-                ready.source,
-                ready.identity.targets,
-              ),
+          ? undefined
+          : yield* foundAgain(
+              credential,
+              opened,
+              valuesOf(last),
+              ready.source,
+              ready.identity.targets,
             )
       const outcome = yield* host.update((emit): Option.Option<CredentialEnv> | "gone" => {
         const current = credential.state
         if (credential.turn !== turn || current?._tag !== "Ready") return "gone"
         // Another run found the login again, or refreshed it, meanwhile.
         if (current !== ready) return Option.fromUndefinedOr(host.store.get(credential.slot.id))
-        if (Option.isSome(again)) {
-          move(credential, again.value, emit)
-          return Option.some(again.value.env)
+        if (checked?._tag === "Found") {
+          move(credential, checked.ready, emit)
+          return Option.some(checked.ready.env)
         }
+        // One the provider calls expired is not kept: only the check it could not make is open.
+        if (checked?._tag === "Unchecked" && lost.kind !== "expired")
+          return Option.fromUndefinedOr(last)
         move(
           credential,
           lost.kind === "expired"

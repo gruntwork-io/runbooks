@@ -159,6 +159,19 @@ const run = defineTask({
   run: (p) => SCRIPTS[p.command ?? ""] ?? Stream.empty,
 })
 
+/** A `<Run>` whose run gives the account its `envFrom` sign-in gave it, as its `account` output. */
+const echoes = defineTask({
+  ...TOY_REGISTRY.Run,
+  name: "Echo",
+  outputs: () => ({ account: { sensitive: false } }),
+  run: (_p, input) =>
+    Stream.make({
+      _tag: "Output",
+      key: "account",
+      value: Redacted.value(input.env["CLOUD_ACCOUNT"] ?? Redacted.make("none")),
+    } as const),
+})
+
 /** What a toy `<Finds>` run finds: a count, which its schema encodes as text, and a note. */
 const Found = Schema.Struct({
   count: Schema.FiniteFromString,
@@ -268,6 +281,7 @@ const REGISTRY = {
   ...TOY_REGISTRY,
   Checked: checked,
   Branched: branched,
+  Echo: echoes,
   Run: run,
   Script: defineTask({
     ...TOY_REGISTRY.Script,
@@ -3838,6 +3852,28 @@ describe("resuming a credential", () => {
       })
       expect(on.database.events().filter(({ kind: saved }) => saved === "credential")).toEqual([])
     }
+  })
+
+  it("gives the first run after such a resume the login it had, and the block stays Ready", async () => {
+    const on = machine(`${PINNED}\n\n<Echo id="echo" envFrom={["cloud"]} />`)
+    await start(on, signedIn, { providers: { cloud: inEnvironment } })
+    // A plugin that started again holds no login, and is offline: its env says so, and so does its check.
+    const offline = failsToCheck("network", {
+      env: Effect.fail(new CredentialError({ kind: "notSignedIn", message: "Sign in first." })),
+    })
+    const after = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.until("cloud", "Ready")
+        yield* rb.run("echo")
+        return { echo: yield* rb.task("echo"), cloud: yield* rb.credential("cloud") }
+      }),
+      { providers: { cloud: offline } },
+    )
+    expect(after.echo.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(after.echo.outputs).toEqual({ account: { _tag: "Shown", value: "111" } })
+    expect(after.cloud.credential).toMatchObject({ _tag: "Ready", identity: WHO })
   })
 
   it("brings a login that has no role back Ready once trusted, without listing a role", async () => {
