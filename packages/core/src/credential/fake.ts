@@ -26,9 +26,10 @@
  * differences all three share:
  * - An unknown sign-in method: the plugin lists its methods, the fake says
  *   it has no method.
- * - Params that do not match the schema, such as an unknown requirement kind:
- *   the plugin names the schema (`credential.schema.json#/$defs/...Params`),
- *   the fake says only that the params of the call do not match its schema.
+ * - Params that fail the schema are refused in the words the plugin gives
+ *   params it can't read. The plugin reads them with serde, which checks no
+ *   length or count the schema sets, so it answers some such calls in other
+ *   words, or takes them.
  * - A requirement the login does not meet: the plugin names the scopes or
  *   roles it lacks, the fake says it lacks what the block requires.
  * - A value a refusal quotes is escaped as Rust's `{:?}` does, by the
@@ -817,7 +818,7 @@ const invalid = (message: string) => refusal("invalidParams", message)
 const decodeParams = <T>(schema: Schema.Codec<T, unknown>, params: unknown, method: string) =>
   Effect.mapError(Schema.decodeUnknownEffect(schema)(params), () => ({
     kind: "invalidParams",
-    message: `The params of ${method} do not match its schema.`,
+    message: `the params of ${method} do not match credential.schema.json#/$defs/${method}Params`,
   }))
 
 /**
