@@ -10,6 +10,7 @@ import {
   markedKeepingColour,
   markedOneLine,
   markedOneLineWithin,
+  startMarkedWithin,
 } from "./invisible.ts"
 
 const invisible = (codePoint: number): boolean =>
@@ -181,6 +182,34 @@ describe("a text's invisible characters marked for a reader with no window", () 
     // Each result fits, whatever the text holds.
     for (const text of ["\u202e".repeat(50), "\n\t".repeat(30), "ab\u200b".repeat(40)])
       expect(markedOneLineWithin(text, 40).length).toBeLessThanOrEqual(40)
+  })
+
+  // A start that ends between U+FE0F and the keycap U+20E3 after it marks the selector alone: it is longer marked
+  // than the start that holds the keycap. The longest start that fits is found past it.
+  it("cuts at the longest start whose marks fit when a keycap is cut, whole or not at all", () => {
+    const keycap = "1\uFE0F\u20E3"
+    const letters = (count: number) => "x".repeat(count)
+    // 95 letters and a keycap are 98 characters, which marked are 98: the start of 99 with a letter after fits.
+    expect(markedOneLineWithin(`${letters(95)}${keycap}tail`, 100)).toBe(
+      `${letters(95)}${keycap}t…`,
+    )
+    expect(startMarkedWithin(`${letters(95)}${keycap}tail`, 99, markedOneLine)).toBe(
+      `${letters(95)}${keycap}t`,
+    )
+    expect(startMarkedWithin(`${letters(95)}${keycap}tail`, 99, markedInvisible)).toBe(
+      `${letters(95)}${keycap}t`,
+    )
+    // The keycap doesn't fit: the start ends before it, with the digit, never after the digit's selector marked alone.
+    expect(markedOneLineWithin(`${letters(97)}${keycap}tail`, 100)).toBe(`${letters(97)}1…`)
+    expect(startMarkedWithin(`${letters(97)}${keycap}`, 99, markedOneLine)).toBe(`${letters(97)}1`)
+    // Each result fits, whatever the keycaps and marks in the text.
+    for (const text of [
+      keycap.repeat(40),
+      `${keycap}\u202E`.repeat(20),
+      `a\u200B${keycap}`.repeat(15),
+    ])
+      for (const max of [10, 40, 41, 99, 100])
+        expect([max, markedOneLineWithin(text, max).length <= max]).toEqual([max, true])
   })
 
   it("writes a lone surrogate, half of a character, as a mark, a run of one as one, and leaves a whole character", () => {
