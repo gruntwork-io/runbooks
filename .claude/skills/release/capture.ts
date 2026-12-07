@@ -55,6 +55,18 @@ import {
   type Page,
 } from "@playwright/test"
 import { runInMain } from "../../../e2e/main-process.ts"
+import {
+  BASE_ENV,
+  enabledInTime,
+  type PrivateText,
+  privateTextOf,
+  refuseLines,
+  requireTool,
+  stopPageWatch,
+  watchPage,
+} from "./capture-checks.ts"
+
+export { type PrivateText, privateTextOf }
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..", "..")
 const MAIN = path.join(ROOT, "app-out", "main", "index.js")
@@ -76,21 +88,10 @@ const HOLD_MS = 1500
 const FIRST_DRAW_MS = 30_000
 const TRUST_MS = 10_000
 const BUTTON_MS = 30_000
-/** How long a block's run button may stay disabled after trust, while the engine settles the block. */
-const ENABLED_MS = 10_000
 /** How long one block's run may take before the capture gives up on it. */
 const RUN_MS = 180_000
 /** How long the app may take to close before it is killed. */
 const CLOSE_MS = 5_000
-
-/** The app's environment, but for HOME. `--env`, or `openHidden`'s `env`, adds to it or replaces. */
-const BASE_ENV = {
-  PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-  SHELL: "/bin/bash",
-  TMPDIR: "/tmp",
-  LANG: "en_US.UTF-8",
-  RUNBOOKS_FAKE_CREDENTIALS: "1",
-} as const
 
 /**
  * Chromium switches that keep a window that is never shown rendering as if
@@ -129,12 +130,6 @@ export interface Written {
   readonly width: number
   readonly height: number
   readonly bytes: number
-}
-
-/** Text a picture must not show, by what it is. */
-export interface PrivateText {
-  readonly what: string
-  readonly pattern: RegExp
 }
 
 /** The app, launched and trusted, and how to close it. */
@@ -316,15 +311,11 @@ async function ended(page: Page, block: string): Promise<string> {
 export async function runButtonOf(page: Page, block: string): Promise<Locator | undefined> {
   const button = frameOf(page, block).getByRole("button", { name: RUN_BUTTON }).first()
   if ((await button.count()) === 0) return undefined
-  const deadline = Date.now() + ENABLED_MS
-  while (!(await button.isEnabled())) {
-    if (Date.now() > deadline) {
-      const status = (await frameOf(page, block).getAttribute("data-status")) ?? "no status"
-      throw new Error(
-        `Block ${block} can't run: its ${await button.innerText()} button stays disabled, with the block ${status}. A block that waits for a form or a sign-in needs a script of its own (media.md, "More steps than running blocks").`,
-      )
-    }
-    await sleep(100)
+  if (!(await enabledInTime(() => button.isEnabled()))) {
+    const status = (await frameOf(page, block).getAttribute("data-status")) ?? "no status"
+    throw new Error(
+      `Block ${block} can't run: its ${await button.innerText()} button stays disabled, with the block ${status}. A block that waits for a form or a sign-in needs a script of its own (media.md, "More steps than running blocks").`,
+    )
   }
   return button
 }
@@ -340,35 +331,6 @@ export async function runToDone(page: Page, block: string): Promise<void> {
   if (status !== "Done") throw new Error(`Block ${block} ended ${status}, not Done.`)
 }
 
-/** What a picture must not show of this machine's: its home folder, user name and host name. */
-export function privateTextOf(machine: {
-  readonly home: string
-  readonly user: string
-  readonly host: string
-}): ReadonlyArray<PrivateText> {
-  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const word = (text: string) => new RegExp(`\\b${escaped(text)}\\b`, "i")
-  const shortHost = machine.host.split(".")[0] ?? ""
-  return [
-    { what: "home folder", pattern: new RegExp(escaped(machine.home)) },
-    ...(machine.user.length >= 3 ? [{ what: "user name", pattern: word(machine.user) }] : []),
-    ...(shortHost.length >= 3 ? [{ what: "host name", pattern: word(shortHost) }] : []),
-  ]
-}
-
-/** Fails, with each of `lines` that holds any of `refused`, the private text masked. */
-function refuseLines(lines: ReadonlyArray<string>, refused: ReadonlyArray<PrivateText>): void {
-  const found = refused.flatMap(({ what, pattern }) =>
-    lines
-      .filter((line) => pattern.test(line))
-      .map((line) => `  your ${what}: ${line.replace(new RegExp(pattern, "gi"), `<${what}>`)}`),
-  )
-  if (found.length > 0)
-    throw new Error(
-      `The picture would show what is private to this machine, so it isn't written:\n${[...new Set(found)].join("\n")}`,
-    )
-}
-
 /** Fails, as refuseLines does, if `target`'s text or the values of its fields hold any of `refused`. */
 async function refusePrivate(target: Locator, refused: ReadonlyArray<PrivateText>): Promise<void> {
   const text = await target.evaluate((element) => {
@@ -382,73 +344,22 @@ async function refusePrivate(target: Locator, refused: ReadonlyArray<PrivateText
 }
 
 /**
- * Watches the page's text, as refusePrivate reads it, for any of `refused`,
- * from now until the returned function stops the watch and gives each line
- * seen that held one. A MutationObserver reads it after each change to the
- * page, in the microtask before the browser can draw the change; an input
- * event, after each keystroke; and each animation frame reads the fields'
- * values, which a script can set with no change to the page.
+ * Watches the page's text, as refusePrivate reads it, for any of `refused`
+ * (watchPage), from now until the returned function stops the watch and
+ * gives each line seen that held one.
  */
 async function watchText(
   page: Page,
   refused: ReadonlyArray<PrivateText>,
 ): Promise<() => Promise<ReadonlyArray<string>>> {
   await page.evaluate(
-    (patterns) => {
-      const tests = patterns.map(({ source, flags }) => new RegExp(source, flags))
-      const seen = new Set<string>()
-      const read = (text: string) => {
-        for (const line of text.split("\n"))
-          if (tests.some((test) => test.test(line))) seen.add(line)
-      }
-      const values = () =>
-        Array.from(document.querySelectorAll("input, textarea"), (field) =>
-          field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
-            ? field.value
-            : "",
-        ).join("\n")
-      const check = () => read(`${document.body.innerText}\n${values()}`)
-      const observer = new MutationObserver(check)
-      observer.observe(document.body, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-        attributes: true,
-      })
-      document.addEventListener("input", check, true)
-      let frame = requestAnimationFrame(function everyFrame() {
-        read(values())
-        frame = requestAnimationFrame(everyFrame)
-      })
-      check()
-      Reflect.set(window, "captureStopWatch", () => {
-        observer.disconnect()
-        document.removeEventListener("input", check, true)
-        cancelAnimationFrame(frame)
-        check()
-        return [...seen]
-      })
-    },
+    watchPage,
     refused.map(({ pattern }) => ({ source: pattern.source, flags: pattern.flags })),
   )
   return async () => {
-    const seen: unknown = await page.evaluate(() => {
-      const stop: unknown = Reflect.get(window, "captureStopWatch")
-      return typeof stop === "function" ? stop() : undefined
-    })
+    const seen = await page.evaluate(stopPageWatch)
     if (!Array.isArray(seen)) throw new Error("The watch of the page's text was lost.")
     return seen.filter((line): line is string => typeof line === "string")
-  }
-}
-
-/** Fails, before the app is launched, when `tool` doesn't run: `picture` is made with it. */
-export function requireTool(tool: "ffmpeg" | "cwebp", picture: string): void {
-  try {
-    execFileSync(tool, ["-version"], { stdio: "ignore" })
-  } catch {
-    throw new Error(
-      `${tool} doesn't run, and ${picture} is made with it: install it (media.md, "Before taking any") and run again.`,
-    )
   }
 }
 
