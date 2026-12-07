@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, rebuild/main]
+    branches: [main]
   pull_request:
 
 # A newer head of a pull request supersedes the checks of the one before:
@@ -18,8 +18,8 @@ permissions:
 jobs:
   # On a stack of pull requests only the tip tests (scripts/stack-tip.ts): a
   # pull request below it passes on the tip's run, whose tree holds it. A push,
-  # a fork's pull request, one whose head is a push branch (the cutover of
-  # rebuild/main into main), and one whose tip doesn't hold its head test in full.
+  # a fork's pull request, one whose head is main, and one whose tip doesn't
+  # hold its head test in full.
   stack-tip:
     name: Stack tip
     runs-on: ubuntu-latest
@@ -200,8 +200,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build the rebuilt app
-        run: just app-build
+      - name: Build the app
+        run: just build
 
   test-plugins:
     name: Plugin Binaries
@@ -336,11 +336,11 @@ jobs:
         timeout-minutes: 10
         run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
 
-      - name: Run the rebuilt app's E2E tests
+      - name: Run the app's E2E tests
         # Without -noreset, Xvfb resets when its last client leaves and closes
         # a launch still connecting as the other worker's app quits
         # (e2e/x-server.ts). The screen is xvfb-run's default.
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just app-test-e2e
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just test-e2e
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -352,8 +352,8 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-  # The rebuilt app as a release packages it, unsigned and as a folder (`just
-  # app-package`): the Playwright specs tagged @packaged against its
+  # The app as a release packages it, unsigned and as a folder (`just
+  # package-local`): the Playwright specs tagged @packaged against its
   # executable, and its runbooks-test on fixtures that use the bin and wasm
   # folders beside it. A packaged app refuses the fake credential providers,
   # the agent test port, Linux's hardcoded session key and the test trash
@@ -364,7 +364,7 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
-    # app-package's fetch-boilerplate and fetch-plugins ask for each file up
+    # package-local's fetch-boilerplate and fetch-plugins ask for each file up
     # to 4 times, 5 minutes a try. electron-builder asks for Electron up to
     # 4 times, 10 minutes a try, again on a 5xx or the CDN's 618, so the job
     # needs no retry of its own as E2E Tests' install.js does. apt has no
@@ -382,8 +382,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Package the rebuilt app
-        run: just app-package
+      - name: Package the app
+        run: just package-local
 
       # The specs keep Chromium's sandbox on (e2e/fixtures.ts), and an
       # unpacked package's chrome-sandbox is the runner user's.
@@ -405,7 +405,7 @@ jobs:
       - name: Run the specs tagged @packaged against the package
         # As E2E Tests runs them: without -noreset, Xvfb resets when its last
         # client leaves and closes a launch still connecting (e2e/x-server.ts).
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just app-test-e2e-packaged
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just test-e2e-packaged
 
       - name: Run the package's runbooks-test on fixtures
         if: ${{ !cancelled() }}
@@ -421,7 +421,7 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-  # The rebuilt `runbooks test` over every fixture in testdata/, through the
+  # `runbooks test` over every fixture in testdata/, through the
   # baseline gate's fixture runner (baseline/gate/fixtures.ts): it applies the
   # behaviour-change patches to a copy of testdata/ and runs packages/cli from
   # source with this job's environment, so the test credentials reach the
@@ -592,7 +592,7 @@ jobs:
 
       - name: The toy blocks in the checks, runbooks test, runbooks mcp and the window
         if: ${{ !cancelled() }}
-        # As E2E Tests runs the rebuilt app's specs: without -noreset, Xvfb
+        # As E2E Tests runs the app's specs: without -noreset, Xvfb
         # resets when its last client leaves and closes a launch still
         # connecting (e2e/x-server.ts).
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just gate-toy-block

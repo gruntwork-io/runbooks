@@ -1,6 +1,6 @@
 /**
  * Agent access, end to end: the old app's electron/e2e/agent-access.spec.ts
- * as the rebuild's MCP tools change it (`agentTools` and `unsubmittedReader`
+ * as the app's MCP tools change it (`agentTools` and `unsubmittedReader`
  * in baseline/behaviour-changes.ts, which baseline/gate/e2eSpecs.ts names for
  * it): the tools take the engine's arguments and give its results, and the
  * person answers an agent's request in the block, with Approve or Deny. As
@@ -28,7 +28,7 @@
  * - With access off, the app writes no endpoint, and `runbooks mcp --app`
  *   answers each call AppUnavailable.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import net from "node:net"

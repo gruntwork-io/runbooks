@@ -1,7 +1,7 @@
 /**
  * How the app fits into the person's system, end to end: the old app's
  * electron/e2e/system.spec.ts (step 0), ported test by test as the
- * rebuilt app gets each part. The application menu is
+ * app got each part. The application menu is
  * packages/app-main/src/system/.
  *
  * Ported:
@@ -42,7 +42,7 @@
  *   why in a box on the window, and of several files dropped the first
  *   opens, and a box says so.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import * as net from "node:net"

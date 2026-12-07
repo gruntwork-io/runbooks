@@ -23,11 +23,12 @@
  *
  * A waiting chip is a link to the block it waits for: clicked, or Enter,
  * it scrolls to the block's frame and focuses it (`BlockLink`'s `focus`),
- * the rebuild's own choice. A pencil beside it types over the part, as
- * clicking today's waiting chip does.
+ * this app's own choice. A pencil beside it types over the part, as
+ * clicking the waiting chip of 0.35 and earlier did.
  *
- * A chip a person presses shows the rebuild's focus ring (`ring-2`), as
- * its other controls do, where today's chip has the browser's outline.
+ * A chip a person presses shows this app's focus ring (`ring-2`), as
+ * its other controls do, where the chip of 0.35 and earlier had the
+ * browser's outline.
  *
  * Its look is Tailwind's classes here, with the theme's tokens, which dark
  * mode sets again (packages/ui/src/theme.css), not app.css's, as the

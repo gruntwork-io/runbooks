@@ -1,8 +1,8 @@
 /**
- * Launching the rebuilt app as a person does: with a runbook on the command
+ * Launching the app as a person does: with a runbook on the command
  * line, with none, and again while it runs.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  * Each test launches it through the shared fixture (fixtures.ts).
  */
 import { execFileSync } from "node:child_process"
@@ -95,7 +95,7 @@ function leftInClones(userDataDir: string): string[] {
   return fs.existsSync(clones) ? fs.readdirSync(clones) : []
 }
 
-test.describe("launching the rebuilt app", () => {
+test.describe("launching the app", () => {
   test(
     "with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook, Open from URL and Install buttons",
     { tag: "@packaged" },

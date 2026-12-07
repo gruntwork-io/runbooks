@@ -34,7 +34,7 @@
  * clipboard, the welcome screen's words) are today's. File > Open Runbook…
  * and View > Reload are clicked in the application menu, the native file
  * dialog made to pick the runbook, where today's spec sent the page
- * `file:open-runbook` and called `webContents.reload()`: the rebuilt main
+ * `file:open-runbook` and called `webContents.reload()`: this app's main
  * asks for the runbook itself (system/applicationMenu.ts), and its page
  * takes no such message.
  *
@@ -43,7 +43,7 @@
  * one. So each launch passes its own --user-data-dir, through
  * `defaultUserData`, which leaves out the fixture's.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"

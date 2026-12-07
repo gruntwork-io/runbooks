@@ -1,5 +1,5 @@
 /**
- * The rebuilt app's Electron main process. It opens one window, secure by
+ * The app's Electron main process. It opens one window, secure by
  * default:
  *
  * - The window is sandboxed and context-isolated, runs no Node, and keeps
@@ -182,7 +182,7 @@ const BOILERPLATE = appBoilerplate(
 // the app keeps its own sessions there, apart from today's (`LAYOUT_FOLDER`). An app Electron
 // starts from a file, as electron-vite and Playwright start this one, is
 // named "Electron", and every such app would share that name's folder.
-// `--user-data-dir` still chooses another, as `just app-dev` does.
+// `--user-data-dir` still chooses another, as `just dev` does.
 if (!app.commandLine.hasSwitch("user-data-dir")) {
   app.setPath("userData", path.join(app.getPath("appData"), APP_USER_DATA))
 }

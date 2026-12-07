@@ -23,7 +23,7 @@
  * block ids it finds on the page is the kitchen sink's, which this row does
  * not port.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

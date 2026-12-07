@@ -10,7 +10,7 @@
  * (`test.fail()`), once all before it has passed: a launch or a step that
  * fails is then a failure of its own.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import { expect, expectCleanRunbook, test } from "./fixtures.ts"

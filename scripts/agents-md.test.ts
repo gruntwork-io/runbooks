@@ -190,7 +190,7 @@ describe("recipesOf", () => {
     const recipes = recipesOf(ROOT)
     expect(recipes.has("_electron-binary")).toBe(true)
     expect(recipes.has("test-unit")).toBe(true)
-    expect(recipes.has("compile-test-cli")).toBe(false)
+    expect(recipes.has("test-backend")).toBe(false)
   })
 })
 
