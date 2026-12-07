@@ -47,6 +47,17 @@ const ACCOUNTS = {
   ghe: { provider: "github", host: "git.acme.dev", token: "ghp-fake-token-for-ghes-22" },
   gl: { provider: "gitlab", host: "gitlab.com", token: "glpat-fake-token-for-gitlab-3" },
   corp: { provider: "gitlab", host: "gitlab.corp.example", token: "glpat-fake-token-corp-66" },
+  // Logins whose host is written as a URL, as a self-hosted instance's sign-in may keep it.
+  corpurl: {
+    provider: "gitlab",
+    host: "https://gitlab.corp.example/",
+    token: "glpat-fake-token-corp-url-77",
+  },
+  gheurl: {
+    provider: "github",
+    host: "https://git.acme.dev/api/v3",
+    token: "ghp-fake-token-ghes-url-88",
+  },
   other: { provider: "bitbucket", host: "bitbucket.org", token: "bb-fake-token-for-other-5" },
   // Tokens of no shape the redaction knows (ghp_, glpat-): only the lookup's own check hides them.
   ghplain: { provider: "github", host: "github.com", token: "FAKESECRET1234" },
@@ -82,6 +93,8 @@ const PAGE = {
   "pr-ghe": { repository: "ghes", account: "ghe" },
   "pr-gl": { repository: "lab", account: "gl" },
   "pr-corp": { repository: "selfhosted", account: "corp" },
+  "pr-corpurl": { repository: "selfhosted", account: "corpurl" },
+  "pr-gheurl": { repository: "ghes", account: "gheurl" },
   "pr-bare": { repository: "infra" },
   "pr-other": { repository: "infra", account: "other" },
   // A GitHub block locked to GitHub, whose login is GitLab's.
@@ -472,6 +485,25 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
           ["listLabels", ACCOUNTS.ghe.token, "git.acme.dev", "acme", "infra"],
           ["listLabels", ACCOUNTS.gl.token, "gitlab.com", "acme/platform", "lab"],
           ["listLabels", ACCOUNTS.corp.token, "gitlab.corp.example", "acme", "infra"],
+        ])
+      }),
+    )
+  })
+
+  it("sends the token to origin's host when the login keeps its host as a URL, for a self-hosted GitLab and GitHub Enterprise Server", async () => {
+    await withLookups(labelled(["bug"]), ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("corpurl", "pr-corpurl")
+        yield* signIn("gheurl", "pr-gheurl")
+        for (const block of ["pr-corpurl", "pr-gheurl"] as const)
+          expect(yield* ask(block, LABELS)).toEqual({
+            _tag: "Labels",
+            names: ["bug"],
+            truncated: false,
+          })
+        expect(calls.map(({ call, token, host, args }) => [call, token, host, ...args])).toEqual([
+          ["listLabels", ACCOUNTS.corpurl.token, "gitlab.corp.example", "acme", "infra"],
+          ["listLabels", ACCOUNTS.gheurl.token, "git.acme.dev", "acme", "infra"],
         ])
       }),
     )
