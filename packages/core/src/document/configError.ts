@@ -125,9 +125,11 @@ export type BlockErrorCode = typeof BlockErrorCode.Type
 export const ConfigErrorCode = Schema.Union([RunbookErrorCode, BlockErrorCode])
 export type ConfigErrorCode = typeof ConfigErrorCode.Type
 
+const RUNBOOK_ERROR_CODES: ReadonlySet<ConfigErrorCode> = new Set(RunbookErrorCode.literals)
+
 /** Whether an error refuses the whole runbook, rather than stopping one block. */
 export const refusesRunbook = (code: ConfigErrorCode): code is RunbookErrorCode =>
-  Schema.is(RunbookErrorCode)(code)
+  RUNBOOK_ERROR_CODES.has(code)
 
 /**
  * File order for errors and warnings: the runbook's own first, then those in
