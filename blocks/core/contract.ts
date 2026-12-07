@@ -1802,7 +1802,18 @@ export interface TaskBlock<
 export interface CredentialRequest {
   /** Where to look for an existing login. Empty turns detection off. */
   readonly detect: ReadonlyArray<DetectSource>
-  /** Keyed by target level: account, role, project, tenant, subscription, host. */
+  /**
+   * Keyed by target level: account, role, project, tenant, subscription,
+   * host. A pin is the text the block's props gave, which the provider
+   * matches its own way: Azure takes a tenant by its domain or its id in
+   * either case, and a subscription by its id or name. The provider refuses
+   * a login whose target at a pinned level does not meet it (`pinMismatch`).
+   * The engine takes the target the provider answers at a pinned level,
+   * whatever its id, and refuses an answer with no target there. Where the
+   * identity has none at a level chosen after sign-in, it selects the pin's
+   * own text, so a provider that matches a pin by more than its id answers
+   * that level's target at `detect` and `signIn`.
+   */
   readonly pins: { readonly [level: string]: string }
   /** Scopes or roles the identity must hold. */
   readonly requirements: ReadonlyArray<Requirement>

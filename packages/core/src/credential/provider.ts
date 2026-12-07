@@ -264,7 +264,12 @@ export type ResolvedSource =
     }
   | { readonly kind: "named"; readonly name: string }
 
-/** What `detect` and `signIn` check an identity against. */
+/**
+ * What `detect` and `signIn` check an identity against. The provider
+ * matches each pin its own way and refuses (`pinMismatch`) a login that
+ * does not meet one, so the engine, which cannot resolve a domain or a
+ * name to an id, takes the target the provider answers at a pinned level.
+ */
 export interface Constraints {
   readonly pins: CredentialRequest["pins"]
   readonly requirements: ReadonlyArray<Requirement>

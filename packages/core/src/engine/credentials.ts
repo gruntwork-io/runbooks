@@ -25,7 +25,10 @@
  *   Confirming while the provider checks it. Cancel there starts detection
  *   over, at Detecting, as CheckAgain does: stopping the check can stop a
  *   plugin that held the found login. Ready always means every pinned
- *   level's target is the pin: the engine checks, not only the provider.
+ *   level has a target. Whether it is the pin's is the provider's to say,
+ *   as it matches a pin its own way (Azure takes a tenant by its domain
+ *   and a subscription by its name), so the engine takes the target it
+ *   answers and refuses only an answer with none.
  * - Every move goes through `move`, which refuses one `TRANSITIONS` does
  *   not list and keeps the credential store to its rule: it holds a
  *   block's values exactly while the block is Ready. It redacts the
@@ -1841,8 +1844,9 @@ export function makeCredentials(
   /**
    * Takes an identity the block may use, with the targets chosen so far:
    * selects each pinned level after sign-in they do not name, and stops to
-   * choose one that is neither chosen nor pinned; checks the pins; then gets
-   * the values a run will have, and is Ready. No target counts as a choice
+   * choose one that is neither chosen nor pinned; refuses an identity with no
+   * target at a pinned level; then gets the values a run will have, and is
+   * Ready. No target counts as a choice
    * only at an optional level: a provider's null anywhere else is not chosen.
    */
   const accept = (
