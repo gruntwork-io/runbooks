@@ -85,6 +85,20 @@ describe("a runbook's errors as its document lists them", () => {
   })
 })
 
+describe("a message that holds characters nobody sees", () => {
+  const ESCAPE = String.fromCodePoint(0x1b)
+  const OVERRIDE = String.fromCodePoint(0x202e)
+
+  it("lists an error as one line, with each such character written as its code point", () => {
+    const hostile = error(3, { message: `one\ntwo\r${ESCAPE}[31mred${OVERRIDE}\tend` })
+    const listing = documentErrors([{ tag: "Wid\nget", errors: [hostile] }], RUNBOOK)
+    expect(listing.lines).toEqual([
+      "[Wid[U+000A]get] Line 3: one[U+000A]two[U+000D][U+001B][31mred[U+202E][U+0009]end",
+    ])
+    expect(failedOnErrors(listing, false).split("\n")).toHaveLength(1 + 1)
+  })
+})
+
 describe("why a test case fails on its runbook's errors", () => {
   const listing = documentErrors([block(error(3)), block(error(7))], RUNBOOK)
 
