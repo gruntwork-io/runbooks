@@ -2203,6 +2203,60 @@ describe("parseRunbook", () => {
           ["badFile", "u"],
         ])
       })
+
+      // Any number of blocks may name one folder, and each holds its own entry for each input.
+      describe("between all of a runbook's blocks", () => {
+        /** The most the files of all a runbook's blocks may read between them: 10 blocks of MOST. */
+        const BETWEEN = 10 * MOST
+        const runBlocks = (count: number) =>
+          Array.from({ length: count }, (_, at) => `<Run id="t${at}" path="files" />`).join("\n\n")
+
+        it("reads the files of blocks up to the most they may between them, each block counting its own", () => {
+          const { blocks, listed } = parsedWith(
+            { files: [inputs(MOST)] },
+            runBlocks(BETWEEN / MOST),
+          )
+          expect(listed).toEqual([])
+          expect(blocks.map((node) => node.inputs.length)).toEqual(
+            Array.from({ length: BETWEEN / MOST }, () => MOST),
+          )
+        })
+
+        it("refuses each block whose files read an input past that, at the path it names, and keeps none of its inputs", () => {
+          const count = BETWEEN / MOST + 3
+          const { blocks, listed } = parsedWith({ files: [inputs(MOST)] }, runBlocks(count))
+          expect(listed.map((error) => [error.code, error.location.block?.id])).toEqual([
+            ["badFile", "t10"],
+            ["badFile", "t11"],
+            ["badFile", "t12"],
+          ])
+          expect(listed[0]?.location.prop).toBe("path")
+          expect(listed[0]?.message).toContain("files/t0.txt")
+          expect(listed[0]?.message).toContain("10,000")
+          expect(blocks.map((node) => node._tag)).toEqual([
+            ...Array.from({ length: BETWEEN / MOST }, () => "Configured" as const),
+            "Misconfigured",
+            "Misconfigured",
+            "Misconfigured",
+          ])
+          expect(blocks.slice(BETWEEN / MOST).map((node) => node.inputs.length)).toEqual([0, 0, 0])
+        })
+
+        it("refuses the block that reads the one input past it, and none that reads nothing more", () => {
+          const source = [
+            runBlocks(BETWEEN / MOST),
+            '<Run id="one" path="more" />',
+            '<Run id="plain" path="plain" />',
+          ].join("\n\n")
+          const { listed } = parsedWith(
+            { files: [inputs(MOST)], more: ["{{ .inputs.extra }}"], plain: ["no inputs here"] },
+            source,
+          )
+          expect(listed.map((error) => [error.code, error.location.block?.id])).toEqual([
+            ["badFile", "one"],
+          ])
+        })
+      })
     })
 
     it("searches for an unknown block's suggestion only for an error it lists", () => {
