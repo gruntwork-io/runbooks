@@ -96,10 +96,13 @@ On the maintainer's go, start the workflow. This one step creates the draft rele
 ```bash
 before=$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId // 0')
 gh workflow run release.yml -f version=vX.Y.Z -f commit=<sha>
-gh run list --workflow release.yml --limit 5 --json databaseId,url --jq ".[] | select(.databaseId > $before) | .url"
+gh run list --workflow release.yml --limit 5 --json databaseId,headSha,url \
+  --jq ".[] | select(.databaseId > $before) | [.headSha, .url] | @tsv"
 ```
 
-Don't add `--ref`: the run takes `main`'s copy of the workflow, and builds `<sha>`. The last command prints the new run's URL, whose last part is its id; GitHub can take a few seconds to list it, so until it prints one, run it again. `--limit 1` alone, right after the dispatch, can list the previous release's run.
+Don't add `--ref`: the run takes `main`'s copy of the workflow, and builds `<sha>`. The last command prints the head commit and URL of each run started since `before`, the URL's last part its id; GitHub can take a few seconds to list a new run, so until it prints one, run it again. `--limit 1` alone, right after the dispatch, can list the previous release's run.
+
+When it prints more than one, another person started a run too: take the one whose head commit is `<sha>`. A dispatched run's head is `main`'s tip when it started, not its `commit` input, so it is `<sha>` only while nothing has merged since the uptick. When none matches, add `--user "$(gh api user --jq .login)"` to the last command, which then lists only the runs of the account `gh` signs in as.
 
 Its Validate Release job checks these in order, before it creates anything. A refused run creates nothing; its error annotation names the input, its value and what was expected (`gh run view <run id> --log-failed`):
 
