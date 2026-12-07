@@ -1,0 +1,264 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { Effect, Layer } from "effect"
+import { FileWriteError } from "@runbooks/core/errors"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
+import { removeTodaysSessions } from "./todaysSessions.ts"
+
+// What the app does with the folder the earlier version kept its saved
+// sessions in, `v0` in the user data folder, on a packaged app's launch. Each
+// test works in a scratch folder of its own, which holds the user data
+// folder and a stand-in for the person's home folder, and sets HOME there
+// for its length: nothing it removes, or must not, is a real folder's.
+
+let scratch = ""
+let userData = ""
+let home = ""
+let log: string[] = []
+const saved: Record<string, string | undefined> = {}
+
+beforeEach(() => {
+  scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-todays-sessions-")))
+  userData = path.join(scratch, "runbooks")
+  home = path.join(scratch, "home")
+  mkdirSync(userData)
+  mkdirSync(path.join(home, "Documents"), { recursive: true })
+  writeFileSync(path.join(home, "Documents", "notes.txt"), "mine\n")
+  for (const name of ["HOME", "USERPROFILE"]) {
+    saved[name] = process.env[name]
+    process.env[name] = home
+  }
+  log = []
+})
+
+afterEach(() => {
+  for (const name of ["HOME", "USERPROFILE"]) {
+    if (saved[name] === undefined) delete process.env[name]
+    else process.env[name] = saved[name]
+  }
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+const v0 = () => path.join(userData, "v0")
+
+/** What today's app keeps: a database, a folder of files for each session, and its sign-ins' folders. */
+function writeTodaysSessions(): void {
+  const sessions = path.join(v0(), "sessions")
+  mkdirSync(path.join(sessions, "db"), { recursive: true })
+  writeFileSync(path.join(sessions, "db", "sessions.db"), "sqlite")
+  mkdirSync(path.join(sessions, "dirs", "s-1"), { recursive: true })
+  writeFileSync(path.join(sessions, "dirs", "s-1", "terraform.tfvars"), "token = 1\n")
+  mkdirSync(path.join(sessions, "credentials", "s-1", "azure"), { recursive: true })
+  writeFileSync(path.join(sessions, "credentials", "s-1", "azure", "msal_token_cache.json"), "{}")
+}
+
+/** The files and folders under `folder`, relative, links not followed. */
+function listing(folder: string): string[] {
+  return readdirSync(folder, { recursive: true, encoding: "utf8" }).sort()
+}
+
+const record = (line: string) => void log.push(line)
+
+const removeIn = (options: { readonly isPackaged: boolean; readonly userData?: string }) =>
+  Effect.runPromise(
+    removeTodaysSessions({ userData, log: record, ...options }).pipe(
+      Effect.provide(NodeFileSystemLive),
+    ),
+  )
+
+describe("removing the earlier version's saved sessions", () => {
+  it("removes v0 and everything in it from a packaged app's user data folder, and logs its path once", async () => {
+    writeTodaysSessions()
+
+    const outcome = await removeIn({ isPackaged: true })
+
+    expect(outcome).toEqual({ _tag: "Removed", folder: v0() })
+    expect(existsSync(v0())).toBe(false)
+    expect(log).toHaveLength(1)
+    expect(log[0]).toContain(v0())
+  })
+
+  it("names no file in the log, since a session's folder may hold secrets", async () => {
+    writeTodaysSessions()
+
+    await removeIn({ isPackaged: true })
+
+    expect(log.join("\n")).not.toMatch(/sessions\.db|s-1|terraform|msal_token/u)
+  })
+
+  it("leaves what is beside it: v1, a sibling that only starts with v0, and the settings", async () => {
+    writeTodaysSessions()
+    mkdirSync(path.join(userData, "v1", "sessions"), { recursive: true })
+    writeFileSync(path.join(userData, "v1", "sessions", "sessions.db"), "new")
+    for (const sibling of ["v0-backup", "v01", "xv0"]) {
+      mkdirSync(path.join(userData, sibling))
+      writeFileSync(path.join(userData, sibling, "kept.txt"), sibling)
+    }
+    writeFileSync(path.join(userData, "settings.json"), "{}")
+    const besideV0 = () =>
+      listing(userData).filter((entry) => entry !== "v0" && !entry.startsWith(`v0${path.sep}`))
+    const before = besideV0()
+    expect(before).toContain("v0-backup")
+
+    await removeIn({ isPackaged: true })
+
+    expect(existsSync(v0())).toBe(false)
+    expect(besideV0()).toEqual(before)
+    expect(readFileSync(path.join(userData, "v0-backup", "kept.txt"), "utf8")).toBe("v0-backup")
+  })
+
+  it("keeps v0 as it is when the app is not packaged, and logs nothing", async () => {
+    writeTodaysSessions()
+    const before = listing(v0())
+
+    const outcome = await removeIn({ isPackaged: false })
+
+    expect(outcome).toEqual({ _tag: "NotPackaged" })
+    expect(listing(v0())).toEqual(before)
+    expect(readFileSync(path.join(v0(), "sessions", "db", "sessions.db"), "utf8")).toBe("sqlite")
+    expect(log).toEqual([])
+  })
+
+  it("does nothing, and logs nothing, when there is no v0, and again on the launch after one that removed it", async () => {
+    expect(await removeIn({ isPackaged: true })).toEqual({ _tag: "Absent" })
+
+    writeTodaysSessions()
+    await removeIn({ isPackaged: true })
+    log = []
+
+    expect(await removeIn({ isPackaged: true })).toEqual({ _tag: "Absent" })
+    expect(log).toEqual([])
+  })
+
+  it("does nothing when there is no user data folder yet", async () => {
+    const outcome = await removeIn({ isPackaged: true, userData: path.join(scratch, "not-made") })
+
+    expect(outcome).toEqual({ _tag: "Absent" })
+    expect(log).toEqual([])
+  })
+
+  it("removes a link inside v0 and not what it leads to", async () => {
+    writeTodaysSessions()
+    symlinkSync(home, path.join(v0(), "sessions", "dirs", "s-1", "home"), "dir")
+    symlinkSync(
+      path.join(home, "Documents", "notes.txt"),
+      path.join(v0(), "sessions", "dirs", "s-1", "notes"),
+      "file",
+    )
+
+    await removeIn({ isPackaged: true })
+
+    expect(existsSync(v0())).toBe(false)
+    expect(readFileSync(path.join(home, "Documents", "notes.txt"), "utf8")).toBe("mine\n")
+  })
+
+  it("removes v0 when it is a link to a home folder, the link only", async () => {
+    symlinkSync(home, v0(), "dir")
+
+    const outcome = await removeIn({ isPackaged: true })
+
+    expect(outcome).toEqual({ _tag: "Removed", folder: v0() })
+    expect(() => lstatSync(v0())).toThrow()
+    expect(readFileSync(path.join(home, "Documents", "notes.txt"), "utf8")).toBe("mine\n")
+  })
+
+  it("removes v0 when it is a link to nothing", async () => {
+    symlinkSync(path.join(scratch, "gone"), v0(), "dir")
+
+    const outcome = await removeIn({ isPackaged: true })
+
+    expect(outcome).toEqual({ _tag: "Removed", folder: v0() })
+    expect(() => lstatSync(v0())).toThrow()
+  })
+
+  it("leaves v0 alone when it leads to the user data folder itself, and says so", async () => {
+    writeFileSync(path.join(userData, "settings.json"), "{}")
+    symlinkSync(userData, v0(), "dir")
+
+    const outcome = await removeIn({ isPackaged: true })
+
+    expect(outcome).toMatchObject({ _tag: "Refused", why: "LeadsToUserData" })
+    expect(lstatSync(v0()).isSymbolicLink()).toBe(true)
+    expect(readFileSync(path.join(userData, "settings.json"), "utf8")).toBe("{}")
+    expect(log).toHaveLength(1)
+    expect(log[0]).toContain(v0())
+  })
+
+  it("leaves everything alone when the user data folder is itself a link, and says so", async () => {
+    const real = path.join(home, "Library")
+    mkdirSync(path.join(real, "v0", "sessions"), { recursive: true })
+    writeFileSync(path.join(real, "v0", "sessions", "kept.txt"), "kept")
+    const linked = path.join(scratch, "linked")
+    symlinkSync(real, linked, "dir")
+
+    const outcome = await removeIn({ isPackaged: true, userData: linked })
+
+    expect(outcome).toMatchObject({ _tag: "Refused", why: "UserDataIsALink" })
+    expect(readFileSync(path.join(real, "v0", "sessions", "kept.txt"), "utf8")).toBe("kept")
+    expect(log).toHaveLength(1)
+    expect(log[0]).toContain(linked)
+  })
+
+  it("leaves a v0 that is a file", async () => {
+    writeFileSync(v0(), "not a folder")
+
+    const outcome = await removeIn({ isPackaged: true })
+
+    expect(outcome).toMatchObject({ _tag: "Refused", why: "NotAFolder" })
+    expect(readFileSync(v0(), "utf8")).toBe("not a folder")
+  })
+
+  it("logs the path and the error's code, no file name, and goes on when the removal fails", async () => {
+    writeTodaysSessions()
+    // A removal the OS refuses, as a read-only folder does, with the file in its message.
+    const refusing = Layer.effect(
+      FileSystem,
+      Effect.gen(function* () {
+        const real = yield* FileSystem
+        return FileSystem.of({
+          ...real,
+          rm: (target) =>
+            Effect.fail(
+              new FileWriteError({
+                path: target,
+                cause: Object.assign(
+                  new Error(
+                    `EACCES: permission denied, unlink '${v0()}/sessions/dirs/s-1/terraform.tfvars'`,
+                  ),
+                  { code: "EACCES" },
+                ),
+              }),
+            ),
+        })
+      }),
+    ).pipe(Layer.provide(NodeFileSystemLive))
+
+    const outcome = await Effect.runPromise(
+      removeTodaysSessions({ userData, isPackaged: true, log: record }).pipe(
+        Effect.provide(refusing),
+      ),
+    )
+
+    expect(outcome).toEqual({ _tag: "Failed", folder: v0(), code: "EACCES" })
+    expect(log).toHaveLength(1)
+    expect(log[0]).toContain(v0())
+    expect(log[0]).toContain("EACCES")
+    expect(log[0]).not.toMatch(/s-1|terraform/u)
+    // What it could not remove is still there, for the next launch.
+    expect(existsSync(path.join(v0(), "sessions", "dirs", "s-1", "terraform.tfvars"))).toBe(true)
+  })
+})
