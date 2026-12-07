@@ -2472,6 +2472,78 @@ tests:
     expect(text.stdout).toMatch(/^ {2}rb\/runbook\.mdx:\d+:\d+: error badProp/m)
   })
 
+  describe("a runbook with configuration errors", () => {
+    const MISCONFIGURED = [
+      "# Misconfigured",
+      '<Script id="fine" say={["fine"]} />',
+      '<Script id="twice" say={["one"]} />',
+      '<Script id="twice" say={["two"]} />',
+      '<Script id="broken" exit="one" />',
+    ].join("\n\n")
+
+    it("fails a test case with no config_error step before any block runs, naming each error as the window lists it", async () => {
+      runbook(
+        MISCONFIGURED,
+        `version: 1
+tests:
+  - name: fine only
+    steps:
+      - block: fine
+  - name: every block
+`,
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      const [runbookReport] = decodeReport(JSON.parse(stdout)).runbooks
+      const [twice, broken] = runbookReport!.errors
+      expect(runbookReport!.tests.map((test) => [test.name, test.outcome, test.steps])).toEqual([
+        ["fine only", "failed", []],
+        ["every block", "failed", []],
+      ])
+      for (const test of runbookReport!.tests) {
+        expect(test.message).toStartWith("The runbook has 2 configuration errors")
+        expect(test.message).toContain(`\n[Script] Line 7: ${twice!.message}`)
+        expect(test.message).toContain(`\n[Script] Line 9: ${broken!.message}`)
+      }
+      expect(seen.runs).toBe(0)
+      const text = await runTest(["rb"])
+      expect(text.code).toBe(1)
+      expect(text.stdout).toContain("✗ fine only")
+      expect(text.stdout).toContain("Results: 0 passed, 2 failed")
+    })
+
+    it("passes a test case with a config_error step, judged by its steps, and leaves the errors of other blocks alone", async () => {
+      runbook(
+        MISCONFIGURED,
+        `version: 1
+tests:
+  - name: expects an error
+    steps:
+      - block: fine
+      - block: broken
+        expect: config_error
+        error_contains: EXIT
+  - name: expects the wrong error
+    steps:
+      - block: broken
+        expect: config_error
+        error_contains: no such file
+`,
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      const [expects, wrong] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(expects!.outcome).toBe("passed")
+      expect(expects!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+        ["fine", "success", true],
+        ["broken", "config_error", true],
+      ])
+      expect(wrong!.outcome).toBe("failed")
+      expect(wrong!.message).toContain('No configuration error contains "no such file"')
+      expect(seen.runs).toBe(1)
+    })
+  })
+
   it("fails every test case of a runbook file over 256 KiB, naming its size and the cap", async () => {
     const cap = 256 * 1024
     const big = `# Big\n\n${"a".repeat(cap)}\n`
