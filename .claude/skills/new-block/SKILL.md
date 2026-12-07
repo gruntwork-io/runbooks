@@ -13,7 +13,7 @@ Throughout, `<Tag>` is the MDX tag (PascalCase), `<name>` its folder in kebab ca
 
 Write these down before any code. They go in the PR description.
 
-- **Its tag**, in PascalCase, a word no code in `packages/` or `blocks/` already uses as a string, a key or a name: once the tag is registered, the lint rule `block-name-outside-its-folder` fails at every such use (registering `Note` fails it at Admonition's "Note", among others). Before the folder exists, `grep -rlE '"<Tag>"|<<Tag>' packages blocks` must print nothing.
+- **Its tag**, in PascalCase, a word no code in `packages/` or `blocks/` already uses as a string, a key or a name. Once the tag is registered, the lint rule `block-name-outside-its-folder` fails at each use outside the block's folder and its registry lines: a string that is the tag or holds `<Tag`, and an object or interface key, a JSX element or an export named it. Comments don't count. Registering `Note` fails it at Admonition's "Note", among others, and `Reason` at the `Reason` field of `packages/core/src/domain/plan/summary.ts`. A grep for the string misses a key such as that one, so ask the rule itself, in the check below.
 - **What it does**, in one sentence an author would read in the docs.
 - **Its props**: each name, type, whether it is required, its default, and a one-sentence description. The descriptions become the docs' props table.
 - **What it gives the runbook**: nothing; values a person submits; outputs, files and a pass or fail; or environment under a named scope. That picks the class (below).
@@ -36,7 +36,14 @@ Pick the class from what it gives the runbook (`BlockClass` and the four block t
 - If it is an existing block with some props locked, it is an alias: one registry line and no folder (`gitHubAuth` in `blocks/git-auth/block.ts`).
 - `baseline/gate/toys/` holds the smallest block of each class as a patch (`toy.patch` a task, `toy-form.patch`, `toy-display.patch`, `toy-auth.patch` an in-process credential block). Read the one of your class for the least a block must declare.
 
-Check: the class is one row of the table, and every prop, output, reference and failure has a line in your notes.
+Check: the class is one row of the table, and every prop, output, reference and failure has a line in your notes. The tag collides with nothing: the rule reads the tags from `blocks/index.ts`, so append step 4's first line there now, though the folder isn't there yet, and lint:
+
+```bash
+echo 'export { <camelName> as <Tag> } from "./<name>/block.ts"' >> blocks/index.ts
+bun run lint 2>&1 | grep block-name-outside-its-folder   # prints nothing
+```
+
+A line it prints names the file, the line and the use that collides: pick another tag, and edit the line in `blocks/index.ts`. Lint itself exits 1 until step 2's `block.ts` is there, on one warning, at `blocks/index.test.ts`.
 
 ## 2. Write `blocks/<name>/block.ts`
 
@@ -74,7 +81,7 @@ Check: `bun check` passes.
 
 The toy-block gate (`baseline/gate/toyBlock.ts`, `just gate-toy-block-count`) proves a block needs only its folder and at most two lines outside it:
 
-1. `blocks/index.ts`: `export { <camelName> as <Tag> } from "./<name>/block.ts"`, anywhere in the file.
+1. `blocks/index.ts`: `export { <camelName> as <Tag> } from "./<name>/block.ts"`, anywhere in the file. Step 1 added it.
 2. With a view, `blocks/views.ts`: `export { <Tag>View as <Tag> } from "./<name>/View.tsx"`. With an in-process provider instead, `blocks/inProcess.ts`.
 
 Outside code, a block also changes:
