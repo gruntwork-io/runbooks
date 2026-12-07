@@ -1286,7 +1286,7 @@ describe("GitPullRequest's run", () => {
   })
 
   // Since 0.34.0 (main's #1602) the app takes the request already open
-  // from the branch, so the rebuild does too.
+  // from the branch.
   const alreadyThere = () =>
     Effect.fail(
       new GitHubApiError({
@@ -1926,9 +1926,9 @@ describe("GitPullRequest's run", () => {
 // Two requests on one page, in a session of the engine. Before main's #669,
 // its second PR/MR block showed the first one's log, error, status and
 // request, and registered its outputs: the blocks shared one IPC channel.
-// The rebuild's page talks to the engine over one channel too, but each
-// event names its block, and a log line its run, so the rebuild carries
-// none of #669's fix: these tests show each block keeps its own.
+// This app's page talks to the engine over one channel too, but each
+// event names its block, and a log line its run, so it carries none of
+// #669's fix: these tests show each block keeps its own.
 // ---------------------------------------------------------------------------
 
 describe("Two GitPullRequest blocks on one page", () => {

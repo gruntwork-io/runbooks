@@ -1,11 +1,12 @@
 /*
- * Today's theme, for the rebuilt window and the blocks' views: the tokens and
- * base styles of web/src/css/App.css, then web/src/css/index.css, as they are.
+ * The theme of 0.35 and earlier, for the window and the blocks' views: the
+ * tokens and base styles of its web/src/css/App.css, then web/src/css/index.css,
+ * as they were.
  * A stylesheet that imports this after `@import "tailwindcss"` gets the kit's
  * classes too (`@source` below).
  *
  * Light by default. The `dark` class on <html> selects the dark tokens and the
- * `dark:` variant, as today's ThemeContext sets it. The rebuilt window sets it as
+ * `dark:` variant, as the ThemeContext of 0.35 and earlier set it. The window sets it as
  * the `theme` setting says (packages/app-renderer/src/system/colorScheme.ts).
  */
 @import "tw-animate-css";

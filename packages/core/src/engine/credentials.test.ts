@@ -72,7 +72,7 @@ import {
   SIGN_IN_TIMEOUT_MILLIS,
   MAX_UNMET_NAMES,
 } from "./credentials.ts"
-import { Engine } from "./engine.ts"
+import { Engine, type LiveEnvironment } from "./engine.ts"
 import {
   type ActResult,
   type ApprovalId,
@@ -294,6 +294,8 @@ const withCloud = <A>(
     readonly wallClockAhead?: () => number
     readonly settings?: Layer.Layer<SettingsStore>
     readonly processEnvironment?: Readonly<Record<string, string>>
+    /** What the entry point sets over `processEnvironment` after the engine starts (`EngineOptions.liveEnvironment`). */
+    readonly liveEnvironment?: LiveEnvironment
     readonly formValues?: FormValues
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
     readonly systemTrust?: SystemTrustShape
@@ -443,6 +445,33 @@ describe("detecting a credential", () => {
     expect(
       Object.fromEntries(Array.from(environment, ([name, value]) => [name, Redacted.value(value)])),
     ).toEqual({ PATH: "/usr/bin:/bin", HOME: "/home/someone", CLOUD_TOKEN: "tok-AMBIENT" })
+  })
+
+  it("opens a provider again on CheckAgain with the PATH the entry point has then, so a tool installed since the app started is found", async () => {
+    let searchPath = "/usr/bin"
+    const liveEnvironment: LiveEnvironment = {
+      now: Effect.sync(() => ({ PATH: searchPath })),
+      freshPath: Effect.succeedNone,
+    }
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          // The person installs the tool, and the window comes to the front: main reads PATH again.
+          searchPath = "/usr/bin:/opt/homebrew/bin"
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "SignedOut")
+        }),
+      { processEnvironment: { PATH: "/usr/bin", HOME: "/home/someone" }, liveEnvironment },
+    )
+    expect(
+      argsOf("cloud", "open").map(([, config]) =>
+        Redacted.value((config as ProviderConfig).environment.get("PATH") ?? Redacted.make("")),
+      ),
+    ).toEqual(["/usr/bin", "/usr/bin:/opt/homebrew/bin"])
   })
 
   it("opens the block's provider with the CA bundle main hands on and the proxy the settings hold, never the custom CA setting's own file", async () => {
@@ -5808,6 +5837,36 @@ describe("changing a ready block's target", () => {
     expect(argsOf("cloud", "targets")).toEqual([])
   })
 
+  it("refuses a level the request fixes for the login's kind, to ChangeTarget and to ChooseTarget alike, and takes it for another kind", async () => {
+    const fixedFor = (kind: string) =>
+      `<CloudLogin id="cloud" account="111" changeFixedFor={{ role: ["${kind}"] }} />`
+    // The login is a role's.
+    await withCloud(fixedFor("role"), { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        for (const action of [
+          changeRole,
+          { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const,
+        ])
+          expect(yield* rb.act("cloud", action)).toEqual({
+            _tag: "NotOffered",
+            field: "level",
+            value: "role",
+            offered: [],
+          })
+        expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("Ready")
+      }),
+    )
+    expect(argsOf("cloud", "targets")).toEqual([])
+    await withCloud(fixedFor("user"), { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        expect(yield* rb.act("cloud", changeRole)).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "ChoosingTarget")
+      }),
+    )
+  })
+
   it("stays Ready, saying why, when the provider cannot list the level, and a run still gets the values", async () => {
     await withCloud(
       runbookOf(BLOCK, DEPLOY),
@@ -6668,6 +6727,132 @@ describe("signing out", () => {
     )
   })
 
+  it("answers other blocks' commands while the provider signs out, and signs the block out once it answers", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    await withCloud(
+      runbookOf(pinned, UNRELATED),
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          signOut: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(give)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const signingOut = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(asked)
+          const open = yield* sessionStaysOpen(rb)
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* Fiber.join(signingOut)).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "SignedOut")
+          expect(open).toBe(true)
+        }),
+    )
+  })
+
+  it("leaves a second Sign out NotAllowed once the first one's answer has signed the block out", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    await withCloud(
+      pinned,
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          signOut: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(give)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const first = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(asked)
+          const second = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.succeed(give, undefined)
+          const answers = [yield* Fiber.join(first), yield* Fiber.join(second)]
+          expect(answers).toContainEqual({ _tag: "Accepted" })
+          expect(answers).toContainEqual({ _tag: "NotAllowed", state: "SignedOut" })
+          expect(yield* rb.until("cloud", "SignedOut")).not.toHaveProperty("lastError")
+        }),
+    )
+  })
+
+  it("leaves the login the person signed in with meanwhile alone when the provider's sign-out answers late", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    let signOuts = 0
+    let providerHoldsLogin = true
+    await withCloud(
+      pinned,
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          signIn: () => Stream.make(signedIn(who("111"))),
+          signOut: Effect.suspend(() =>
+            ++signOuts === 1
+              ? Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(give))
+              : Effect.void,
+          ),
+          env: Effect.suspend(() =>
+            providerHoldsLogin
+              ? Effect.succeed(cloudEnv("tok-SECRET"))
+              : Effect.fail(credentialError("notSignedIn", "The login ended.")),
+          ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const signingOut = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(asked)
+          providerHoldsLogin = false
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "SignedOut")
+          providerHoldsLogin = true
+          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })).toEqual({
+            _tag: "Accepted",
+          })
+          const signedInAgain = yield* rb.until("cloud", "Ready")
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* Fiber.join(signingOut)).toEqual({ _tag: "NotAllowed", state: "Ready" })
+          expect((yield* credentialOf(rb, "cloud")).credential).toEqual(signedInAgain)
+          expect((yield* rb.outputs).cloud).toEqual({
+            account: { _tag: "Shown", value: "111" },
+            token: { _tag: "Hidden" },
+          })
+        }),
+    )
+  })
+
+  it("answers other blocks' commands while the provider signs out a first choice Cancel gives up", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" account="111" />', UNRELATED),
+      {
+        cloud: cloud({
+          detect: () => found(roleNotChosen),
+          targets: () => Effect.succeed(ROLES),
+          signOut: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(give)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "ChoosingTarget")
+          const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
+          yield* Deferred.await(asked)
+          const open = yield* sessionStaysOpen(rb)
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* Fiber.join(cancelling)).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+            lastError: { kind: "cancelled" },
+          })
+          expect(open).toBe(true)
+        }),
+    )
+  })
+
   it("signs out even when the provider cannot, and says why", async () => {
     await withCloud(
       pinned,
@@ -7042,6 +7227,60 @@ describe("a run that names the block in envFrom", () => {
       expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
     })
 
+    /** A provider whose login is lost on its second `env` with `lost`, and whose check of the values `env` gave fails with `check`. */
+    const losingToACheckThatFails = (check: CredentialError, lost: CredentialError) => {
+      let envCalls = 0
+      return cloud({
+        detect: (sources) => (ownLogin(sources) ? Effect.fail(check) : found(who("111"))),
+        env: Effect.suspend(() => {
+          envCalls += 1
+          return envCalls === 2 ? Effect.fail(lost) : Effect.succeed(cloudEnv("tok-SECRET"))
+        }),
+      })
+    }
+
+    it("keeps the block Ready, and gives the run the values it had, when the check of the login cannot be made", async () => {
+      await withCloud(
+        runbookOf(pinned, DEPLOY),
+        {
+          cloud: losingToACheckThatFails(
+            credentialError("network", "The network is down."),
+            credentialError("notSignedIn", "Sign in first."),
+          ),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            expect(yield* rb.run("deploy")).toEqual(done)
+            expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
+            expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("Ready")
+          }),
+      )
+      expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+    })
+
+    it("signs the block out when the provider refuses the login it checks", async () => {
+      await withCloud(
+        runbookOf(pinned, DEPLOY),
+        {
+          cloud: losingToACheckThatFails(
+            credentialError("accessDenied", "The token was revoked."),
+            credentialError("notSignedIn", "Sign in first."),
+          ),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.start("deploy")
+            expect(yield* rb.wait("deploy")).toMatchObject({
+              _tag: "Failed",
+              error: { credential: { block: "cloud", kind: "notSignedIn" } },
+            })
+            yield* rb.until("cloud", "SignedOut")
+          }),
+      )
+    })
+
     it("leaves the block Ready when its env fails for another reason, such as the network", async () => {
       await withCloud(
         runbookOf(pinned, DEPLOY),
@@ -7061,6 +7300,28 @@ describe("a run that names the block in envFrom", () => {
       )
       expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
       expect(callsOf("cloud").filter((method) => method === "detect")).toHaveLength(1)
+    })
+
+    it("moves the block to Expired when its login expired and the check of it cannot be made", async () => {
+      await withCloud(
+        runbookOf(pinned, DEPLOY, AFTER),
+        {
+          cloud: losingToACheckThatFails(
+            credentialError("network", "The network is down."),
+            credentialError("expired", "The session expired."),
+          ),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            yield* rb.start("deploy")
+            expect(yield* rb.wait("deploy")).toMatchObject({
+              _tag: "Failed",
+              error: { credential: { block: "cloud", kind: "expired" } },
+            })
+            yield* rb.until("cloud", "Expired")
+          }),
+      )
     })
 
     it("moves the block to Expired when its login expired and is not found again", async () => {
@@ -7827,6 +8088,7 @@ describe("the credential store", () => {
           scope,
           stateFolder: "/state/s1",
           environment: () => new Map(),
+          environmentNow: () => Effect.succeed(new Map()),
           secrets: [],
           store,
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
@@ -7886,6 +8148,7 @@ describe("the credential store", () => {
           scope,
           stateFolder: "/state/s1",
           environment: () => new Map(),
+          environmentNow: () => Effect.succeed(new Map()),
           secrets: [],
           store,
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),

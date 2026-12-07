@@ -8,7 +8,7 @@
  * TemplateInline's two, today's, are the others: Copy raw file and Copy
  * local path put the file it shows, and its name, there.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import os from "node:os"

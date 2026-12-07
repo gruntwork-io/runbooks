@@ -1,9 +1,9 @@
 /**
- * Quitting the rebuilt app while a script runs, as a user would: the script
+ * Quitting the app while a script runs, as a user would: the script
  * is stopped with SIGTERM and has its grace to clean up before the app
  * exits. The page drives the engine over IPC, as the window will.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -27,7 +27,7 @@ test.beforeEach(({}, testInfo) => {
 })
 test.afterEach(() => fs.rmSync(folder, { recursive: true, force: true }))
 
-test.describe("quitting the rebuilt app", () => {
+test.describe("quitting the app", () => {
   test("gives a running script its grace to clean up before the app exits", async ({ launch }) => {
     const runbook = path.join(folder, "runbook")
     const probe = path.join(folder, "probe")

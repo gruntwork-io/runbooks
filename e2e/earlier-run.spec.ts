@@ -9,7 +9,7 @@
  * in. Every launch has its own mock Keychain's key, the same one
  * (fixtures.ts); Linux CI takes the hardcoded key only when asked.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

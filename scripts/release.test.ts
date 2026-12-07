@@ -305,9 +305,9 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     expect(holding).toEqual([`build-macos: ${PACKAGE}`])
   })
 
-  it("gives them to electron-builder alone, so cli-build and every other command runs without them", () => {
+  it("gives them to electron-builder alone, so compile-test-cli and every other command runs without them", () => {
     const calls = packageFor(fake("MACOS_CERTIFICATE"))
-    expect(calls.filter(({ call }) => call.startsWith("just cli-build")).length).toBe(2)
+    expect(calls.filter(({ call }) => call.startsWith("just compile-test-cli")).length).toBe(2)
     expect(
       calls
         .filter(({ call }) => !isBuilder(call))
@@ -375,5 +375,27 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     expect(checks.find(({ job }) => job === "build-macos")?.run).toContain(
       "just check-packaged-cli out/mac-arm64/",
     )
+  })
+})
+
+describe("Permissions in release.yml", () => {
+  it("grants the workflow nothing, so a job holds only what it names", () => {
+    expect(at(workflow, "permissions")).toEqual({})
+  })
+
+  it("lets only Validate Release and Upload Release Assets write: each calls gh release, and a draft is shown only to a token that can write", () => {
+    const granted = Object.fromEntries(
+      Object.entries(isRecord(jobs) ? jobs : {}).map(([name, job]) => [
+        name,
+        at(job, "permissions"),
+      ]),
+    )
+    expect(granted).toEqual({
+      validate: { contents: "write" },
+      "build-macos": { contents: "read" },
+      "build-linux": { contents: "read" },
+      "build-windows": { contents: "read" },
+      "upload-assets": { contents: "write" },
+    })
   })
 })

@@ -21,7 +21,7 @@
  * longer makes it, makes it twice, or is skipped or left unrun.
  * e2eSpecs.test.ts checks, with the unit tests, that the map names every
  * spec of the baseline's and only those, that each credit and citation
- * holds, in a spec `just app-test-e2e` runs.
+ * holds, in a spec `just test-e2e` runs.
  */
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
@@ -1322,6 +1322,22 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           },
         ],
       },
+      {
+        what: 'the value typed in that box shows in it, a text box (:26-28, toHaveValue("111111111111")): the rebuilt box is a password box the window gets back empty until create_account has run',
+        change: "waitingChipMask",
+        cites: [
+          {
+            file: "e2e/template-defaults.spec.ts",
+            test: "show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own",
+            asserts: 'await expect(accountId).toHaveAttribute("type", "password")',
+          },
+          {
+            file: "e2e/template-defaults.spec.ts",
+            test: "show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own",
+            asserts: 'await expect(accountId).toHaveValue("")',
+          },
+        ],
+      },
     ],
   },
   "web/e2e/test-sample-runbooks.spec.ts": {
@@ -1614,7 +1630,7 @@ interface Stale extends SpecProof {
 }
 
 /**
- * Whether a file, by its path from the root, is a spec `just app-test-e2e`
+ * Whether a file, by its path from the root, is a spec `just test-e2e`
  * runs: one in e2e/ itself that exists and that its Playwright config's
  * `testMatch` matches.
  */

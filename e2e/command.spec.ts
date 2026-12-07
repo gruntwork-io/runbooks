@@ -17,7 +17,7 @@
  * it, following the form it reads; Run runs what it shows; and a sensitive
  * value never shows.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"

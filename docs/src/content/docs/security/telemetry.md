@@ -18,7 +18,7 @@ If that release is newer than yours, Runbooks tells you, downloads it from GitHu
 
 These requests go to GitHub, not to Gruntwork. GitHub sees your IP address, as it does for any request. electron-updater also sends an `x-user-staging-id` header with a random ID that it creates once and keeps in a file named `.updaterId` in the Runbooks data folder. The ID is not derived from your machine or your account. GitHub counts how often each release file is downloaded, and Gruntwork can see those counts but not who made the downloads.
 
-An app that isn't packaged, such as one you run from source with `just app-dev`, does not check for updates. There is no setting to turn the check off.
+An app that isn't packaged, such as one you run from source with `just dev`, does not check for updates. There is no setting to turn the check off.
 
 The update check is in [`packages/app-main/src/system/updater.ts`](https://github.com/gruntwork-io/runbooks/blob/main/packages/app-main/src/system/updater.ts).
 

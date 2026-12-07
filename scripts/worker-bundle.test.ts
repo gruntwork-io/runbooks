@@ -6,7 +6,7 @@
  * character-reference's browser build does (electron.vite.app.config.ts
  * swaps in its other build for the worker). No unit test starts the built
  * worker, so this builds the renderer with its own config, as
- * `just app-build` does, and runs the worker's bundle in a scope that has
+ * `just build` does, and runs the worker's bundle in a scope that has
  * no `document`.
  *
  * Under Vite's dev server the worker's packages are not that bundle: the

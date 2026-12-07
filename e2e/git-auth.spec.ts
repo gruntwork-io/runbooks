@@ -45,7 +45,7 @@
  * self-hosted instance starts on it, and the token typed goes there, and
  * a token typed while another host showed goes when the host changes.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

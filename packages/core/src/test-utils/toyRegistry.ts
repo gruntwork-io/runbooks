@@ -720,6 +720,8 @@ const cloudLogin = defineCredential({
     looks: Schema.optionalKey(Schema.Boolean),
     /** Asks its view for a button to change a Ready block's first level it does not pin. */
     offersChange: Schema.optionalKey(Schema.Boolean),
+    /** By level name, the identity kinds whose target at the level the block fixes. */
+    changeFixedFor: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
     /** Draws its methods with `CLOUD_LOOKS`, each picker listing this many regions. */
     pickerSize: Schema.optionalKey(Schema.Number),
   }),
@@ -770,6 +772,7 @@ const cloudLogin = defineCredential({
         : {}
       : { methodLooks: lookWithPickerOf(p.pickerSize) }),
     ...(p.offersChange === true ? { offersChange: true } : {}),
+    ...(p.changeFixedFor === undefined ? {} : { changeFixedFor: p.changeFixedFor }),
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],

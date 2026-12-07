@@ -62,6 +62,7 @@ import {
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
+import { IdentityKind } from "@runbooks/core/credential/provider"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import {
   defaultSources,
@@ -372,11 +373,16 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
     methodLooks: LOOKS,
     levelFields: { tenant: "tenantId" },
+    offersChange: true,
     // Today's app offers Change tenant with neither the tenant nor the subscription pinned. A
-    // pinned subscription with a free tenant would pick a pair that may not exist.
-    offersChange: subscription === undefined || tenant !== undefined,
+    // pinned subscription with a free tenant would pick a pair that may not exist, for any login.
     // A service principal is in the one tenant it signed in to.
-    changeFixedFor: { tenant: ["servicePrincipal"] },
+    changeFixedFor: {
+      tenant:
+        subscription !== undefined && tenant === undefined
+          ? IdentityKind.literals
+          : ["servicePrincipal"],
+    },
   }
 }
 
