@@ -29,6 +29,19 @@ const repositoryPart = (path: string) =>
 const SCP = /^[^/@:]+@(\[[^\]/]+\]|[^[\]:/@]+):(.+)$/
 
 /**
+ * `part` as the path of `web`'s address, percent-encoded as a URL's path is:
+ * the path of an origin written `user@host:path` is no URL, so no parser has
+ * encoded it, and the author's characters would reach the link as written.
+ * Undefined when no URL holds the host.
+ */
+const encodedLink = (web: string, part: string): string | undefined => {
+  const link = URL.parse(web)
+  if (link === null) return undefined
+  link.pathname = part
+  return link.href
+}
+
+/**
  * The name the panel gives the repository in `folder`, and the web page
  * it links to: `owner/name` from an `origin` on a host, linked over https
  * (an http(s) origin keeps its own scheme and port), or the last part of
@@ -39,14 +52,21 @@ export const repositoryName = (
   remoteUrl: string | undefined,
 ): { readonly label: string; readonly href?: string } => {
   if (remoteUrl === undefined) return { label: lastPart(folder) }
-  const named = (web: string | undefined, path: string) => {
+  const named = (
+    web: string | undefined,
+    path: string,
+    linkTo = (part: string): string | undefined => `${web}/${part}`,
+  ) => {
     const part = repositoryPart(path)
     if (part === "") return { label: lastPart(folder) }
-    return web === undefined ? { label: part } : { label: part, href: `${web}/${part}` }
+    const href = web === undefined ? undefined : linkTo(part)
+    return href === undefined ? { label: part } : { label: part, href }
   }
   const scp = SCP.exec(remoteUrl)
-  if (scp !== null && !remoteUrl.includes("://"))
-    return named(`https://${scp[1] ?? ""}`, scp[2] ?? "")
+  if (scp !== null && !remoteUrl.includes("://")) {
+    const web = `https://${scp[1] ?? ""}`
+    return named(web, scp[2] ?? "", (part) => encodedLink(web, part))
+  }
   const url = URL.parse(remoteUrl)
   if (url !== null && url.hostname !== "" && url.protocol !== "file:")
     return named(
