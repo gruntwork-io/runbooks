@@ -494,15 +494,27 @@ describe("Validate Release in release.yml: the version is an uptick from the pub
   })
 
   it("refuses when GitHub can't list the releases or the tags", () => {
-    const unlisted = runScript(SCRIPT, ["v0.35.1"], {}, { [RELEASES]: { fail: "gh: HTTP 502" } })
-    expect(refusal(unlisted, ["Input version is v0.35.1:", "could not list"])).toEqual(REFUSED)
+    const unlisted = runScript(
+      SCRIPT,
+      ["v0.35.1"],
+      {},
+      { [RELEASES]: { fail: "gh: HTTP 502" }, [tags("v0.35.1")]: { out: "[]" } },
+    )
+    expect(
+      refusal(unlisted, [
+        "Input version is v0.35.1:",
+        "the published releases of o/r, but GitHub could not list them",
+      ]),
+    ).toEqual(REFUSED)
     const untagged = runScript(
       SCRIPT,
       ["v0.35.1"],
       {},
       { [RELEASES]: listing(...PUBLISHED), [tags("v0.35.1")]: { fail: "gh: HTTP 502" } },
     )
-    expect(refusal(untagged, ["Input version is v0.35.1:", "could not list"])).toEqual(REFUSED)
+    expect(
+      refusal(untagged, ["Input version is v0.35.1:", "could not list the tags of o/r"]),
+    ).toEqual(REFUSED)
   })
 })
 
