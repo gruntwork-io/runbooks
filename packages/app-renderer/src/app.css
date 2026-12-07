@@ -1550,9 +1550,9 @@
   .form-markdown .form-markdown-write textarea {
     @apply rounded-none border-0 focus:ring-0;
   }
-  /* Today's preview: as tall as the box at least, in GitHub's 14px for a description. The headings' em sizes scale with it. */
+  /* Today's preview: as tall as the box it takes the place of (its style; 9rem with no box measured), scrolling inside, in GitHub's 14px for a description. The headings' em sizes scale with it. */
   .form-markdown-preview {
-    @apply min-h-36 overflow-y-auto bg-card px-3 py-2;
+    @apply h-36 overflow-y-auto bg-card px-3 py-2;
     font-size: 0.875rem;
   }
   .form-preview-note,
