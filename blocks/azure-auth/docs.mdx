@@ -257,8 +257,8 @@ A guest tenant often requires its own multi-factor authentication, so `az login`
 If the login Runbooks finds, such as your own `az` login, is in a tenant that wants multi-factor authentication, the block doesn't use it. It says the tenant needs you to sign in, in the words the Azure CLI gave, and names it, so you sign in there, multi-factor authentication included. What each tab's **Tenant ID** holds then depends on `tenantId`:
 
 - With no `tenantId`, the block fills in the tenant's ID.
-- With `tenantId`, the field keeps it as you wrote it, by ID or by domain, and you sign in to the tenant it pins. The block still names the tenant the login is in, which may be another. A Tenant ID that names the pinned tenant the other way, such as its ID where `tenantId` is its domain, is refused: the plugin takes the two as different pins.
-- When the login is in a tenant that doesn't want it, and `tenantId` names by domain another tenant that does, the block says that domain needs you to sign in, and names no tenant.
+- With `tenantId`, the field keeps it as you wrote it, by ID or by domain, and you sign in to the tenant it pins. Once you choose a subscription there, the block is ready, in the tenant's own ID however `tenantId` wrote it: a domain, or an ID in capitals. The block still names the tenant the login is in, which may be another. A Tenant ID that names the pinned tenant the other way, such as its ID where `tenantId` is its domain, is refused: the plugin takes the two as different pins.
+- When the login is in a tenant that doesn't want it, and `tenantId` names by domain another tenant that does, the block says that domain needs you to sign in, and names no tenant. Signing in with the tab then goes on as above.
 
 ## Tenants the runbook uses
 
