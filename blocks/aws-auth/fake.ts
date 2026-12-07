@@ -31,15 +31,15 @@
  *   accounts, so the person chooses an account, then a role.
  * - Local Profile `fake-dev`: as the static key's user.
  *
- * It also answers differently from the plugin where:
+ * It also answers differently from the plugin in these ways, among others:
  *
  * - A select that leaves a pin is refused in other words. The plugin says
  *   "this block needs account X, not Y: choose account X", or the same of
  *   a role; the fake says "The block pins account X, not Y."
- * - A select with a null target is invalidParams in both, whether or not
- *   the level is pinned, as no AWS level is optional. The plugin says
- *   "targets.account is null, but AWS's account level is not optional"; the
- *   fake says "Choose a AWS account."
+ * - For an SSO login, a select with a null target is invalidParams in both,
+ *   whether or not the level is pinned, as no AWS level is optional. The
+ *   plugin says "targets.account is null, but AWS's account level is not
+ *   optional"; the fake says "Choose a AWS account."
  */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 

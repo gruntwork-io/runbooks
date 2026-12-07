@@ -74,14 +74,15 @@
  *
  * Unlike the plugin, it reads no key file or client file.
  *
- * It also answers differently from the plugin where:
+ * It also answers differently from the plugin in these ways, among others:
  *
  * - A select of a project other than the pinned one is refused in other
  *   words. The plugin says "The block pins project X, so Y can't be
  *   selected."; the fake says "The block pins project X, not Y."
  * - A select with a null or empty project is invalidParams in both, whether
  *   or not the project is pinned. The plugin says "select needs
- *   targets.project"; the fake says "Choose a Project."
+ *   targets.project" for both; the fake says "Choose a Project." for a null
+ *   one and " is not a Project the login can choose." for an empty one.
  */
 import { type FakeMachine, type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
