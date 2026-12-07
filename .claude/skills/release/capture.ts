@@ -17,13 +17,14 @@
  * - The window is never shown, so it never comes in front or takes focus:
  *   e2e/start-gate.mjs holds the app's start, and this patches the window's
  *   show before it lets the app go. The app runs with --use-mock-keychain,
- *   so it never opens the Keychain, on a user data folder of its own under
- *   /tmp, removed when it closes.
- * - The app's environment is HOME, PATH=/usr/bin:/bin:/usr/sbin:/sbin,
+ *   so it never opens the Keychain, on a folder of its own under /tmp that
+ *   holds its user data and an empty home folder, removed when it closes.
+ * - The app's environment is that empty HOME, PATH=/usr/bin:/bin:/usr/sbin:/sbin,
  *   SHELL=/bin/bash, TMPDIR=/tmp, LANG and RUNBOOKS_FAKE_CREDENTIALS=1, so
  *   AwsAuth, GoogleAuth and AzureAuth sign in against their fakes
- *   (blocks/fakes.ts) and GitAuth takes a token at face value, without
- *   reading your own logins. `--env` adds a variable or replaces one.
+ *   (blocks/fakes.ts), GitAuth takes a token at face value, and a script
+ *   the runbook runs reads none of your dotfiles, such as git's identity.
+ *   `--env` adds a variable or replaces one, HOME too.
  * - It refuses to write a picture whose text holds your home folder, user
  *   name or host name, and says where it saw it.
  *
@@ -74,6 +75,15 @@ const ENABLED_MS = 10_000
 /** How long one block's run may take before the capture gives up on it. */
 const RUN_MS = 180_000
 
+/** The app's environment, but for HOME. `--env`, or `openHidden`'s `env`, adds to it or replaces. */
+const BASE_ENV = {
+  PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+  SHELL: "/bin/bash",
+  TMPDIR: "/tmp",
+  LANG: "en_US.UTF-8",
+  RUNBOOKS_FAKE_CREDENTIALS: "1",
+} as const
+
 /**
  * Chromium switches that keep a window that is never shown rendering as if
  * it were: its timers, animations and frames run at full rate.
@@ -123,7 +133,7 @@ export interface PrivateText {
 export interface Opened {
   readonly app: ElectronApplication
   readonly page: Page
-  /** Closes the app and removes its user data folder. */
+  /** Closes the app and removes its folder. */
   readonly close: () => Promise<void>
 }
 
@@ -138,13 +148,15 @@ export const frameOf = (page: Page, block: string): Locator =>
 
 /**
  * Launches the build in app-out/ with `runbook` open, its window never
- * shown, on a user data folder of its own under /tmp with the `theme`
- * setting; lays the page out at `size`, 2x; and trusts the runbook.
+ * shown, on a folder of its own under /tmp that holds its user data, with
+ * the `theme` setting, and an empty home folder; lays the page out at
+ * `size`, 2x; and trusts the runbook. The app's environment is BASE_ENV,
+ * HOME that home folder, and `env` over them.
  */
 export async function openHidden(
   runbook: string,
   options: {
-    readonly env: Readonly<Record<string, string>>
+    readonly env?: Readonly<Record<string, string>>
     readonly theme: Theme
     readonly size: { readonly width: number; readonly height: number }
   },
@@ -152,7 +164,12 @@ export async function openHidden(
   if (!fs.existsSync(MAIN))
     throw new Error(`No build at ${path.relative(ROOT, MAIN)}: run \`just build\` first.`)
   // Under /tmp, not the per-user temporary folder macOS names, which a block may show.
-  const userData = fs.realpathSync(fs.mkdtempSync("/tmp/runbooks-capture-"))
+  const root = fs.realpathSync(fs.mkdtempSync("/tmp/runbooks-capture-"))
+  const userData = path.join(root, "user-data")
+  // Empty, so a script the runbook runs reads none of your dotfiles, such as git's identity.
+  const home = path.join(root, "home")
+  fs.mkdirSync(userData)
+  fs.mkdirSync(home)
   fs.writeFileSync(
     path.join(userData, "settings.json"),
     `${JSON.stringify({ version: 1, settings: { theme: options.theme } })}\n`,
@@ -160,7 +177,7 @@ export async function openHidden(
   let app: ElectronApplication | undefined
   const close = async () => {
     await app?.close()
-    fs.rmSync(userData, { recursive: true, force: true })
+    fs.rmSync(root, { recursive: true, force: true })
   }
   try {
     app = await electron.launch({
@@ -173,7 +190,7 @@ export async function openHidden(
         ...RENDER_HIDDEN,
         runbook,
       ],
-      env: { ...options.env },
+      env: { HOME: home, ...BASE_ENV, ...options.env },
       chromiumSandbox: true,
     })
     // The app makes its window only once start-gate.mjs lets it start, so the patch is in place first.
@@ -501,9 +518,8 @@ async function recordRun(
   })
 }
 
-/** What a capture needs from outside:this machine's private text, its home folder, and where lines go. */
+/** What a capture needs from outside: this machine's private text, and where lines go. */
 export interface Context {
-  readonly home: string
   readonly refused: ReadonlyArray<PrivateText>
   readonly out: (line: string) => void
   readonly err: (line: string) => void
@@ -527,7 +543,6 @@ const ENV_ENTRY = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s
 /** The request `argv` makes, or every problem with it. */
 function requestOf(
   argv: ReadonlyArray<string>,
-  home: string,
 ):
   | { readonly _tag: "Request"; readonly request: Request }
   | { readonly _tag: "Usage"; readonly problems: ReadonlyArray<string> } {
@@ -570,14 +585,7 @@ function requestOf(
     problems.push(`<out>: ${out} ends in "${extension}": expected .png, .webp or .mp4`)
   if (out !== "" && !fs.existsSync(path.dirname(path.resolve(out))))
     problems.push(`<out>: no folder ${path.dirname(out)} to write it in`)
-  const env: Record<string, string> = {
-    HOME: home,
-    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-    SHELL: "/bin/bash",
-    TMPDIR: "/tmp",
-    LANG: "en_US.UTF-8",
-    RUNBOOKS_FAKE_CREDENTIALS: "1",
-  }
+  const env: Record<string, string> = {}
   for (const entry of values.env) {
     const match = ENV_ENTRY.exec(entry)
     if (match?.[1] === undefined)
@@ -596,7 +604,7 @@ function requestOf(
 
 /** Takes the picture `argv` asks for. */
 export async function main(argv: ReadonlyArray<string>, context: Context): Promise<number> {
-  const parsed = requestOf(argv, context.home)
+  const parsed = requestOf(argv)
   if (parsed._tag === "Usage") {
     for (const problem of parsed.problems) context.err(problem)
     context.err(USAGE)
@@ -630,7 +638,6 @@ export async function main(argv: ReadonlyArray<string>, context: Context): Promi
 if (import.meta.main) {
   const home = os.homedir()
   process.exitCode = await main(process.argv.slice(2), {
-    home,
     refused: privateTextOf({ home, user: os.userInfo().username, host: os.hostname() }),
     out: (line) => process.stdout.write(`${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
