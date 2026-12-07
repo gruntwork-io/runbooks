@@ -291,7 +291,10 @@ function reportCycles(
     const from = blocks[start]
     if (reference === undefined || from === undefined) continue
     const chain = [...loop.map((position) => edges[position]?.from), start]
-      .map((index) => (index === undefined ? "" : blocks[index]?.idAsWritten))
+      .map((index) => {
+        const written = index === undefined ? undefined : blocks[index]?.idAsWritten
+        return written === undefined ? "" : said(written)
+      })
       .join(" → ")
     const message =
       loop.length === 1
