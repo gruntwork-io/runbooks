@@ -31,9 +31,9 @@ const pr = (
   isCrossRepository,
 })
 
-// rebuild/main <- a (#1) <- b (#2) <- c (#3), and d (#4) off rebuild/main on its own.
-const A = pr(1, "a", "rebuild/main")
-const STACK = [A, pr(2, "b", "a"), pr(3, "c", "b"), pr(4, "d", "rebuild/main")]
+// main <- a (#1) <- b (#2) <- c (#3), and d (#4) off main on its own.
+const A = pr(1, "a", "main")
+const STACK = [A, pr(2, "b", "a"), pr(3, "c", "b"), pr(4, "d", "main")]
 const always = () => true
 const numbers = (prs: ReadonlyArray<OpenPullRequest>) => prs.map((p) => p.number)
 
@@ -50,7 +50,7 @@ describe("decide", () => {
     expect(decide(STACK, "a", always)).toEqual({ run: false, coveredBy: [3] })
   })
 
-  it("tests a pull request off rebuild/main that none is based on", () => {
+  it("tests a pull request off main that none is based on", () => {
     expect(decide(STACK, "d", always)).toEqual({ run: true })
   })
 
@@ -72,7 +72,7 @@ describe("decide", () => {
 
   it("tests a pull request whose stack above it a closed pull request broke", () => {
     // x <- y (closed, so not listed) <- z: z is based on y's branch, not x's.
-    const broken = [pr(10, "x", "rebuild/main"), pr(12, "z", "y")]
+    const broken = [pr(10, "x", "main"), pr(12, "z", "y")]
     expect(decide(broken, "x", always)).toEqual({ run: true })
     expect(decide(broken, "z", always)).toEqual({ run: true })
   })
@@ -103,12 +103,12 @@ describe("tipsAbove", () => {
 describe("below", () => {
   it("walks down from the tip's base, nearest first, to a branch that is no pull request's head", () => {
     expect(numbers(below(STACK, "b"))).toEqual([2, 1])
-    expect(numbers(below(STACK, "rebuild/main"))).toEqual([])
+    expect(numbers(below(STACK, "main"))).toEqual([])
   })
 
   it("stops at a closed pull request, and skips a fork's of the same branch name", () => {
-    expect(numbers(below([pr(10, "x", "rebuild/main"), pr(12, "z", "y")], "y"))).toEqual([])
-    expect(numbers(below([pr(30, "a", "rebuild/main", true), ...STACK], "b"))).toEqual([2, 1])
+    expect(numbers(below([pr(10, "x", "main"), pr(12, "z", "y")], "y"))).toEqual([])
+    expect(numbers(below([pr(30, "a", "main", true), ...STACK], "b"))).toEqual([2, 1])
   })
 
   it("ends on a cycle of bases", () => {
@@ -437,7 +437,7 @@ describe("runCancelBelow", () => {
 describe("gh's list limits", () => {
   // Pull requests on branches of their own, none above or below another of the stack.
   const loose = (count: number) =>
-    Array.from({ length: count }, (_, i) => pr(100 + i, `loose-${i}`, "rebuild/main"))
+    Array.from({ length: count }, (_, i) => pr(100 + i, `loose-${i}`, "main"))
 
   it("warns when gh pr list returns its limit of 1000, and not below it", () => {
     const full = runDecide(fakeGh({ prs: [...STACK, ...loose(1000)] }).gh, "o/r", "c", "sha-c")
@@ -475,9 +475,9 @@ describe("gh's list limits", () => {
   })
 })
 
-describe("the roots: test.yml's push branches, main and rebuild/main", () => {
-  // The cutover: rebuild/main's own pull request into main, under every stack off rebuild/main.
-  const TREE = [...STACK, pr(50, "rebuild/main", "main")]
+describe("the roots: test.yml's push branches, main", () => {
+  // main's own pull request into another branch, under every stack off main.
+  const TREE = [...STACK, pr(50, "main", "release")]
 
   it("are test.yml's on.push.branches", () => {
     const workflow = readFileSync(
@@ -489,32 +489,30 @@ describe("the roots: test.yml's push branches, main and rebuild/main", () => {
   })
 
   it("test a pull request whose head is one, though stacks sit on it", () => {
-    expect(decide(TREE, "rebuild/main", always)).toEqual({ run: true })
-    const fake = fakeGh({ prs: TREE, compare: { "sha-rebuild/main...sha-c": "ahead" } })
-    expect(runDecide(fake.gh, "o/r", "rebuild/main", "sha-rebuild/main").lines).toEqual([
-      "run=true",
-    ])
+    expect(decide(TREE, "main", always)).toEqual({ run: true })
+    const fake = fakeGh({ prs: TREE, compare: { "sha-main...sha-c": "ahead" } })
+    expect(runDecide(fake.gh, "o/r", "main", "sha-main").lines).toEqual(["run=true"])
   })
 
   it("end the walk below before a pull request whose head is one", () => {
     expect(numbers(below(TREE, "b"))).toEqual([2, 1])
-    expect(numbers(below(TREE, "rebuild/main"))).toEqual([])
+    expect(numbers(below(TREE, "main"))).toEqual([])
   })
 
   it("leave the testing run of a pull request whose head is one, though the tip holds its head", () => {
-    const cutover: FakeRun = {
+    const root: FakeRun = {
       databaseId: 50,
-      headBranch: "rebuild/main",
-      headSha: "sha-rebuild/main",
+      headBranch: "main",
+      headSha: "sha-main",
       status: "in_progress",
       jobs: TESTING,
     }
-    const compare = { "sha-rebuild/main...sha-c": "ahead", "sha-rebuild/main...sha-d": "ahead" }
+    const compare = { "sha-main...sha-c": "ahead", "sha-main...sha-d": "ahead" }
     for (const [base, tip] of [
       ["b", "sha-c"],
-      ["rebuild/main", "sha-d"],
+      ["main", "sha-d"],
     ] as const) {
-      const fake = fakeGh({ prs: TREE, runs: [cutover], compare })
+      const fake = fakeGh({ prs: TREE, runs: [root], compare })
       runCancelBelow(fake.gh, "o/r", "CI", base, tip, false)
       expect(fake.cancelled()).toEqual([])
     }

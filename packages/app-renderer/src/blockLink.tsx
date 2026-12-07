@@ -3,8 +3,8 @@
  * element id, a scroll that brings the frame to the middle of the window,
  * and the link itself, which the frame's "Waiting for:" list, the page's
  * notes and a form's waiting chip draw. On the page shown it scrolls only,
- * as today's does; a form's waiting chip moves focus to the frame too
- * (`focus`), the rebuild's own choice, so a person at the keyboard goes on
+ * as 0.35 and earlier did; a form's waiting chip moves focus to the frame
+ * too (`focus`), this app's own choice, so a person at the keyboard goes on
  * from the block the chip waits for. A frame on a page of the runbook the
  * window hides (`pages.tsx`) shows its page first, and takes focus: the
  * page the link was on is hidden by it, and focus would fall to nothing.

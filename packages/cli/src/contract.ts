@@ -230,7 +230,7 @@ export const mcpConfig = {
   ),
   app: Flag.Boolean("app").pipe(
     Flag.withDescription(
-      "Attach to the running app's session instead of starting a headless one. The same tools either way.",
+      "Forward each call to the running app, and so to every session open in it, instead of starting a headless one. The same tools either way.",
     ),
     withEnv("app", Config.Boolean),
     Flag.withDefault(false),
@@ -352,8 +352,12 @@ export const RunbookTestReport = Schema.Struct({
   path: Schema.String,
   durationMillis: Millis,
   /**
-   * A runbook that does not open, for an error that refuses it, fails every
-   * test before any block runs. An error in one block stops only that block.
+   * Its configuration errors as the session's document lists them, the
+   * engine's among the parser's, or the parser's alone if no test opened a
+   * session: at most `MAX_ERRORS`, then one that counts the parser's rest
+   * and one the engine's, each only if some are left out. A runbook that does not open, for an error that refuses it,
+   * fails every test before any block runs. An error in one block stops
+   * only that block, and fails each test with no `config_error` step.
    */
   errors: Schema.Array(ConfigError),
   warnings: Schema.Array(ConfigWarning),

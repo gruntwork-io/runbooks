@@ -209,3 +209,13 @@ describe("FoundErrors", () => {
     ])
   })
 })
+
+describe("the error that counts the rest", () => {
+  it("carries how many errors it counts, and no other error carries one", () => {
+    const errors = new FoundErrors(RUNBOOK, 2)
+    for (const line of [1, 2, 3, 4, 5]) errors.add(found(line))
+    const { errors: first, more } = errors.list()
+    expect(more!.error).toMatchObject({ rest: 3 })
+    expect(first.map(({ error }) => "rest" in error)).toEqual([false, false])
+  })
+})

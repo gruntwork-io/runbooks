@@ -472,6 +472,15 @@ const changingProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
+/** A runbook whose one block is signed in as `swap` is, but whose provider can't list the roles. */
+const OFFLINE = "/rb/offline.mdx"
+
+/** `changingProvider`, that fails to list a level: the provider is offline. */
+const offlineProvider = (): ScriptedProvider => ({
+  ...changingProvider(),
+  targets: () => Effect.fail(new CredentialError({ kind: "network", message: "Offline." })),
+})
+
 /** A runbook whose one block's provider refuses each login it finds as lacking a scope, in a megabyte of words. */
 const REFUSING = "/rb/refusing.mdx"
 
@@ -596,14 +605,16 @@ const served = (
             const block = blockOfStateDir(config.stateDir)
             return block === "swap"
               ? changingProvider()
-              : block === "hostile"
-                ? hostileProvider(HOSTILE_IDENTITY)
-                : block === "huge"
-                  ? hostileProvider({
-                      ...HOSTILE_IDENTITY,
-                      principal: "p".repeat(MCP_LIMITS.maxResultChars),
-                    })
-                  : refusingProvider()
+              : block === "offline"
+                ? offlineProvider()
+                : block === "hostile"
+                  ? hostileProvider(HOSTILE_IDENTITY)
+                  : block === "huge"
+                    ? hostileProvider({
+                        ...HOSTILE_IDENTITY,
+                        principal: "p".repeat(MCP_LIMITS.maxResultChars),
+                      })
+                    : refusingProvider()
           },
         },
         [],
@@ -633,6 +644,7 @@ const FILES = () =>
       [SIGNIN]: '<GitLogin id="git" />',
       [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
       [CHANGING]: '<CloudLogin id="swap" account="111" />',
+      [OFFLINE]: '<CloudLogin id="offline" account="111" />',
       [HOSTILE_RUNBOOK]: '<CloudLogin id="hostile" />\n\n<CloudLogin id="huge" />',
       [PLANNING]: [
         '<Plan id="hostile" command="hostile" />',
@@ -1869,6 +1881,60 @@ describe("the MCP tools", () => {
       for (let i = 0; i < 100 && (await stateOf())?._tag !== "Ready"; i++) await Bun.sleep(10)
       expect(await stateOf()).toEqual(ready)
     })
+  })
+
+  it("gives an agent, once the person approves its ChangeTarget, ApprovalResolved and a CredentialChanged when the targets listed; when the provider can't list them, neither the provider's words nor a CredentialChanged, and the block Ready", async () => {
+    const afterApproval = async (path: string, name: string) => {
+      let seen:
+        | { events: ReadonlyArray<string>; resolved: unknown; block: unknown; text: string }
+        | undefined
+      await withTools(AGENTS, async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, path))
+        const block = async () =>
+          (await call(mcp, "get_block", { session, block: name })).structured?.result
+        for (let i = 0; i < 100 && (await block())?.credential?._tag !== "Ready"; i++)
+          await Bun.sleep(10)
+        const opened = (await call(mcp, "get_session", { session })).structured?.result
+        const asked = await call(mcp, "act_on_block", {
+          session,
+          block: name,
+          action: { _tag: "ChangeTarget", level: "role" },
+        })
+        expect(asked.structured?.result._tag).toBe("AwaitingApproval")
+        // Answered, so the action is taken: ResolveApproval returns once it has been.
+        await person((client) =>
+          client.ResolveApproval({
+            session,
+            approval: asked.structured?.result.approval,
+            approve: true,
+          }),
+        )
+        const read = await call(mcp, "read_events", {
+          session,
+          after: opened?.sequence,
+          limit: 50,
+          timeoutMillis: 200,
+        })
+        const events: ReadonlyArray<{ event: { _tag: string } }> = read.structured?.result.events
+        seen = {
+          events: events.map(({ event }) => event._tag),
+          resolved: events.find(({ event }) => event._tag === "ApprovalResolved")?.event,
+          block: await block(),
+          text: [read.text, JSON.stringify(await block())].join("\n"),
+        }
+      })
+      if (seen === undefined) throw new Error("the tools ran no call")
+      return seen
+    }
+    const listed = await afterApproval(CHANGING, "swap")
+    expect(listed.events).toContain("CredentialChanged")
+    expect(listed.block).toMatchObject({ credential: { _tag: "ChoosingTarget" } })
+    const offline = await afterApproval(OFFLINE, "offline")
+    expect(offline.resolved).toMatchObject({ approved: true })
+    expect(offline.events).not.toContain("CredentialChanged")
+    expect(offline.block).toMatchObject({ credential: { _tag: "Ready" } })
+    // The provider's words are in no answer an agent reads: only the person's window has them, if any.
+    expect(offline.text).not.toContain("Offline.")
   })
 
   it("gives a page of a provider's megabyte of words, in get_block's state and status and in get_session", async () => {

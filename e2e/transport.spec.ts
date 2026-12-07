@@ -4,7 +4,7 @@
  * nothing, a reload gives the new page a client of its own, and the page
  * holds the bridge and nothing more of Electron's.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Page } from "@playwright/test"

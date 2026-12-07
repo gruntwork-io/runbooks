@@ -15,6 +15,15 @@ import {
 } from "./configError.ts"
 import { saidBlock } from "../domain/boilerplate/said.ts"
 
+/**
+ * What the error that counts `rest` errors a document does not list says.
+ * A document gives that error, which carries `rest`, to each block with none
+ * of its own listed, so a client that lists the document's errors meets it
+ * once for each of those blocks.
+ */
+export const restMessage = (rest: number): string =>
+  `And ${rest} more ${rest === 1 ? "error" : "errors"} from here on, not listed one by one.`
+
 /** What a `ConfigError` is made of, held until it is known to be listed. */
 export interface FoundError {
   readonly code: ConfigErrorCode
@@ -111,8 +120,9 @@ export class FoundErrors {
     const rest = this.unlisted
     const error = new ConfigError({
       code: first.code,
-      message: `And ${rest} more ${rest === 1 ? "error" : "errors"} from here on, not listed one by one.`,
+      message: restMessage(rest),
       location: quotedBlock(first.location),
+      rest,
     })
     return { errors, more: { error, blocks } }
   }

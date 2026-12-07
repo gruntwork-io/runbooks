@@ -40,7 +40,7 @@ The first Ctrl-C or SIGTERM stops the test run. The running block is cancelled, 
 
 Prints the configuration errors and warnings that parsing each runbook finds, each with its file, line and column. It reads each runbook and the files its blocks name, and runs nothing.
 
-It opens no session, so it misses the errors the engine finds when a runbook opens: a form's fields, read from the files its blocks name (a `boilerplate.yml` that names a field twice, for one), an output that names a field its form doesn't have, and a key of a field that isn't a map, such as `{{ .inputs.region.name }}` of a string field. A runbook with only those is `valid`. The app reports them when it opens the runbook. `runbooks test` lists the errors the parser finds, as `validate` does, but reports one the engine finds only when a step runs the block that has it, as that step's failure, so a test with no step for the block passes.
+It opens no session, so it misses the errors the engine finds when a runbook opens: a form's fields, read from the files its blocks name (a `boilerplate.yml` that names a field twice, for one), an output that names a field its form doesn't have, and a key of a field that isn't a map, such as `{{ .inputs.region.name }}` of a string field. A runbook with only those is `valid`. The app reports them when it opens the runbook. `runbooks test` opens each runbook, so it finds them too: each fails a test case that has no `config_error` step.
 
 It does read each form's fields to check the fields an `env` value reads (`unknownField`), and checks no `env` value that reads a form whose fields it can't read.
 
@@ -72,7 +72,7 @@ Without `--app`, it opens and trusts each runbook you name, as you, before it se
 
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
-| `--app` | `RUNBOOKS_APP` | off | Forwards each call to the running app instead of serving with an engine of its own. Name no runbooks with it: the app opens its own. |
+| `--app` | `RUNBOOKS_APP` | off | Forwards each call to the running app, and so to every session open in it, instead of serving with an engine of its own. Name no runbooks with it: the app opens its own. |
 | `--user-data-dir DIR` | `RUNBOOKS_USER_DATA_DIR` | the app's folder | With `--app`, the app's user data folder, when you started the app with `--user-data-dir`. Without `--app`, the command refuses it and fails. |
 
 ## `runbooks open`
@@ -85,7 +85,7 @@ runbooks open [flags] [<source>]
 
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
-| `--runbook SOURCE` | | | The runbook to open, as a flag. The same as the source. |
+| `--runbook SOURCE` | | | The runbook to open, as a flag, for when this CLI builds `open`. The app has no such flag, but `--runbook SOURCE` opens it, because `SOURCE` is then the first word that doesn't start with `-`. `--runbook=SOURCE` shows the welcome screen. Write the source as an argument. |
 | `--watch` | | off | Reloads the runbook each time you save it. See [watch mode](/commands/watch/). |
 | `--disable-live-file-reload` | | off | With `--watch`, reloads the runbook but not the scripts it names. |
 | `--no-telemetry` | | off | Has no effect: Runbooks sends no usage data. |
@@ -160,7 +160,7 @@ A command line that is refused still gets its report when it asked for JSON, wit
 |-------|---------------|
 | `path` | The runbook file. |
 | `durationMillis` | How long its tests took. |
-| `errors` | Its [configuration errors](#configuration-errors-and-warnings). A runbook with an error that stops it opening fails each of its test cases before any block runs. An error in one block stops only that block, and fails no test case of its own: a step that runs the block gets `config_error`. The report lists each such error, in file order, whether or not a step runs the block. |
+| `errors` | Its [configuration errors](#configuration-errors-and-warnings), the engine's among the parser's, as the app lists them, or the parser's alone if no test case opened the runbook. A runbook with an error that stops it opening fails each of its test cases before any block runs. So does one with an error in a block, for each test case that has no `config_error` step: the first to fail lists the errors as the app does, such as `[Command] Line 5: …`, and each later one says it has the same. A test case with a `config_error` step expects the errors and its steps judge it. The report lists the errors in file order, whether or not a step runs the block. |
 | `warnings` | Its configuration warnings. |
 | `tests` | Its test cases, as `runbook_test.yml` names them. |
 
@@ -238,6 +238,7 @@ Both reports give each runbook's configuration errors and warnings the same way.
 | `expected` | What was expected, for an error, such as `a block id`. |
 | `received` | The kind of value that was given, for an error: text, a number, a list, an object, true, false or null. Never the value itself, as a prop may hold a secret. |
 | `suggestion` | The likely fix. For a `deprecatedProp` warning, the `envFrom` that replaces the old props. Otherwise the nearest name, such as a block id or prop name, chosen from at most 500 candidates: with more, there is none. |
+| `rest` | For an error, how many errors it counts: only the one that counts the errors a runbook leaves out, as in `And 50 more errors from here on, not listed one by one.` Absent on every other error. |
 
 A runbook lists its first 100 errors and its first 100 warnings, each in file order. With more, one more of that kind, at the first of the rest, counts them: `And 50 more errors from here on, not listed one by one.` or `And 50 more ignored settings from here on, not listed one by one.` Errors that refuse the runbook rank ahead of the others, whatever their place in the file, so a refused runbook lists the error that refuses it. Of more than 100 of them, it lists the first 100 and counts the rest. A block whose errors are all in the rest shows that count in its place, and doesn't run.
 

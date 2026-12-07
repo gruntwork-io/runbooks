@@ -18,7 +18,7 @@
  * changes: a sensitive value reaches the page `<redacted>`, the outputs
  * come once the page set every one, and Reload withdraws them.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

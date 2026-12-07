@@ -223,7 +223,7 @@ describe("the compiled runbooks in a folder it doesn't trust", () => {
   })
 })
 
-describe("cli-build's script", () => {
+describe("compile-test-cli's script", () => {
   it("refuses a platform the app isn't built for, naming the ones it is", () => {
     const err: string[] = []
     const code = main(["--os", "plan9", "--arch", "amd64"], {
@@ -252,7 +252,7 @@ describe("cli-build's script", () => {
   // A stand-in for Bun, which records its arguments and exits with the code in its folder's `exit`.
   let stand = ""
   beforeAll(() => {
-    stand = realpathSync(mkdtempSync(path.join(tmpdir(), "cli-build-")))
+    stand = realpathSync(mkdtempSync(path.join(tmpdir(), "compile-test-cli-")))
     writeFileSync(
       path.join(stand, "bun"),
       '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$(dirname "$0")/argv"\nexit "$(cat "$(dirname "$0")/exit")"\n',

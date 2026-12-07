@@ -1,5 +1,5 @@
 /**
- * The rebuilt app's window: the React root, over one engine client per
+ * The app's window: the React root, over one engine client per
  * page load (`engine.ts`), which lasts as long as the page, and the
  * window's commands (`palette/windowCommands.ts`), which the application
  * menu runs by id, from the page's sources (`pageSources`), and the colourer

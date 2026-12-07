@@ -121,6 +121,8 @@ A render that takes over 2 seconds, the time limit of a [`<Command>`](/authoring
 
 On macOS and Linux, a render whose `boilerplate` CLI holds more than 1 GiB of memory is stopped too, and the block fails, saying so and what to change: make the template render less, or split its largest file into several. On Windows it has no such limit. The CLI holds each file whole while it renders it, four and a half to six and a half times its size by how the template builds it, so a template that repeats its text to hundreds of megabytes reaches 1 GiB in a fraction of a second, before the 2 seconds are up and before the 64 MiB limit below is measured. One file of 61 MiB takes 280 to 390 MiB, and the same text in eight files 76 to 160 MiB.
 
+A render whose `boilerplate` CLI prints more than 65,536 characters or 1,000 lines on standard output is stopped as well, and the block fails with the reason "Runbooks stopped boilerplate: it printed more than 65,536 characters." or "Runbooks stopped boilerplate: it printed more than 1,000 lines." It names the limit, not how much the CLI printed.
+
 <Aside type="caution">
 A template may not run anything, or write outside its folder:
 

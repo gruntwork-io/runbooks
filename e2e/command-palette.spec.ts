@@ -7,15 +7,15 @@
  * find bar. View > Command Palette… opens and closes it, and Escape
  * closes it; a theme command applies.
  *
- * Today's spec opens the palette by the menu item, as Cmd/Ctrl+K would,
- * since there the native accelerator is the only binding. The rebuilt
+ * The old spec opens the palette by the menu item, as Cmd/Ctrl+K would,
+ * since there the native accelerator is the only binding. This app's
  * window has the shortcut itself, so these open it by the key and keep
  * the menu item's check, and they add that the key toggles it, and that
  * Go to chapter… and Jump to section follow the chapter shown (index line
  * 1229). The page's Content-Security-Policy refuses nothing meanwhile: a
  * modal dialog's or menu's `<style>` would be refused.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

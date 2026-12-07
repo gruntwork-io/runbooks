@@ -1,6 +1,6 @@
 /**
  * Find in page, end to end: the old app's electron/e2e/find-in-page.spec.ts
- * on the rebuilt window (packages/app-renderer/src/find). No behaviour change
+ * on this app's window (packages/app-renderer/src/find). No behaviour change
  * touches what it tests, so it has no behaviour-change patch. What differs:
  *
  * - Find…, Find Next and Find Previous are the Edit menu's items, clicked
@@ -23,7 +23,7 @@
  * along a code line or under the find bar, which floats over the top of
  * the runbook, scrolls into view: jsdom lays nothing out, so this checks it.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

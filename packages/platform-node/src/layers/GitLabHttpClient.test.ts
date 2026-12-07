@@ -672,7 +672,7 @@ describe("GitLabHttpClient.createPullRequest", () => {
 })
 
 // Since 0.34.0 (main's #1602) the app takes the request already open
-// from the branch, so the rebuild does too.
+// from the branch.
 describe("GitLabHttpClient.findOpenPullRequest", () => {
   /** A merge request as GitLab lists one: open, from the project's runbook/123 into its main. */
   const mr = (over: Record<string, unknown> = {}) => ({

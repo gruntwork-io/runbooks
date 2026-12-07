@@ -164,6 +164,9 @@ export { codePointName } from "../document/invisible.ts"
 /** One line of text, such as a path, with its invisible characters, tabs and line breaks written as marks: for a tooltip or a label. */
 export { markedOneLine } from "../document/invisible.ts"
 
+/** Where a configuration error or warning is, and a misconfigured block's error, as the window says them. */
+export { blockErrorLine, place } from "../document/place.ts"
+
 /** Text of several lines with its invisible characters written as marks, its tabs and line breaks kept: for a box of several lines' placeholder. */
 export { markedInvisible } from "../document/invisible.ts"
 
@@ -938,10 +941,14 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
 
 /**
  * The other credential actions, which never wait: they start nothing on
- * the machine and take no login into use or leave one. Decline and Cancel
- * give up what was offered. CheckAgain looks for a login again, in the
- * block's sources, or on a Ready block reads the login it already has, as a
- * run would, and changes neither it nor its target. None is in
+ * the machine and take no login into use. Decline and Cancel give up what
+ * was offered. CheckAgain looks for a login again, in the block's sources,
+ * or on a Ready block reads the login it already has, as a run would, and
+ * keeps it and its target. It changes the block only where the provider
+ * lost the login and refuses the values it last had: the block is then
+ * signed out, or Expired for a login that ended by expiring. A check that
+ * cannot be made, for the network or a tool that cannot serve the block,
+ * leaves the block Ready, or Expired if its login has expired. None is in
  * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's
  * approvedAction does not compile until it is in one.
  */
@@ -958,7 +965,7 @@ export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
  * window, while `Settings.confirmAgentRuns` is on: a task's run, or one of
  * `APPROVED_CREDENTIAL_ACTIONS`. A form's Submit, and
  * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and
- * choose no login to use or leave, so none waits. A block has at most one: the same request again gives the same
+ * choose no login to use, so none waits. A block has at most one: the same request again gives the same
  * approval, and another credential action replaces it. While a run waits,
  * its block's actions hold `cancel`.
  *

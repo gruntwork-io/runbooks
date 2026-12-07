@@ -14,7 +14,11 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ReachRow } from "@runbooks/core/credential/lifecycle"
 import { type FakeScript, fakeCredentialPlugin } from "@runbooks/core/credential/fake"
 import { MAX_REACH_IDS, pluginCredentialProviders } from "@runbooks/core/credential/plugin"
-import { type CredentialProvider, CredentialProviders } from "@runbooks/core/credential/provider"
+import {
+  type CredentialProvider,
+  CredentialProviders,
+  IdentityKind,
+} from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -2958,10 +2962,12 @@ describe("AzureAuth's Change tenant, against the fake", () => {
   })
 
   it("offers no change of tenant where the subscription is pinned and the tenant is not, as today's app doesn't, since the pair may not exist", async () => {
-    expect(request(props({ subscriptionId: MANAGEMENT })).offersChange).toBe(false)
-    expect(request(props({ subscriptionId: MANAGEMENT, tenantId: CONTOSO })).offersChange).toBe(
-      true,
-    )
+    expect(request(props({ subscriptionId: MANAGEMENT })).changeFixedFor).toEqual({
+      tenant: IdentityKind.literals,
+    })
+    expect(
+      request(props({ subscriptionId: MANAGEMENT, tenantId: CONTOSO })).changeFixedFor,
+    ).toEqual({ tenant: ["servicePrincipal"] })
     const seen = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${MANAGEMENT}" />`,
       (s) =>
@@ -3000,6 +3006,41 @@ describe("AzureAuth's Change tenant, against the fake", () => {
     expect(pinned.credential).toMatchObject({
       change: { level: "subscription", label: "Subscription" },
     })
+  })
+
+  it("answers an agent's ChangeTarget at the tenant NotOffered where the block fixes the tenant, whichever way it asks", async () => {
+    const SP =
+      '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} defaultTab="service_principal" />'
+    const PINNED_SUBSCRIPTION = `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${MANAGEMENT}" />`
+    const notOffered = (offered: ReadonlyArray<string>) =>
+      ({ _tag: "NotOffered", field: "level", value: "tenant", offered }) as const
+    const asked = (s: Opened) =>
+      Effect.all([
+        act(s, "azure", { _tag: "ChangeTarget", level: "tenant" }),
+        act(s, "azure", { _tag: "ChooseTarget", level: "tenant", id: CONTOSO }),
+      ])
+    // A subscription pinned with no tenant: another tenant may not hold it.
+    const subscription = await trusted(PINNED_SUBSCRIPTION, (s) =>
+      Effect.gen(function* () {
+        yield* once(s, "azure", "SignedOut")
+        yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+        yield* choose(s, "azure", "tenant", CONTOSO)
+        yield* once(s, "azure", "Ready")
+        return yield* asked(s)
+      }),
+    )
+    expect(subscription).toEqual([notOffered([]), notOffered([])])
+    // A service principal with no tenant pin: it is in the one tenant it signed in to.
+    const principal = await trusted(SP, (s) =>
+      Effect.gen(function* () {
+        yield* once(s, "azure", "SignedOut")
+        yield* signInWithSecret(s, "azure")
+        yield* choose(s, "azure", "subscription", WORKLOAD)
+        yield* once(s, "azure", "Ready")
+        return yield* asked(s)
+      }),
+    )
+    expect(principal).toEqual([notOffered(["subscription"]), notOffered(["subscription"])])
   })
 
   it("lists both tenants with the current one marked, goes back on Cancel to the same sign-in, and changes the tenant and then the subscription it chooses", async () => {
