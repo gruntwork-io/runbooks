@@ -476,6 +476,32 @@ describe("a word of a command a person pastes", () => {
     )
   })
 
+  // A word cut inside an emoji sequence names the joiner or tag it ends in, or ends before it: a joiner or a tag
+  // at the end would be written as it is, in no sequence.
+  it("never ends in the joiner or tag character of an emoji sequence it cuts, at any limit", () => {
+    const hidden = /[\u200D\u{E0020}-\u{E007F}]…?$/u
+    for (const text of [`a\u202E${FAMILY}`, `x${ENGLAND}`, `${FLAG}${FAMILY}`])
+      for (let max = 1; max <= 24; max++) {
+        const named = namedWord(text, max)
+        const whole = named === text || !named.endsWith("…")
+        expect([max, whole || !hidden.test(named), named.length <= max + 1]).toEqual([
+          max,
+          true,
+          true,
+        ])
+      }
+    // 9 characters of `a`, U+202E named and the family's first person, then the family's joiner, which would be raw.
+    expect(namedWord(`a\u202E${FAMILY}`, 12)).toBe(`a<U+202E>${String.fromCodePoint(0x1f468)}…`)
+    // The family fits whole, with its joiners, at the limit that holds it.
+    expect(namedWord(`a\u202E${FAMILY}`, 17)).toBe(`a<U+202E>${FAMILY}`)
+    // A start that ends inside the sequence and fits names each joiner it holds.
+    expect(namedWord(`${FAMILY}`, 12)).toBe(`${FAMILY}`)
+    expect(namedWord(`${SMILE}${ZWJ}${SMILE}${SMILE}`, 13)).toBe(`${SMILE}<U+200D>${SMILE}…`)
+    // England's flag is 14 units: a limit short of it cuts before its first tag, not after one.
+    expect(namedWord(`x${ENGLAND}`, 14)).toBe(`x${String.fromCodePoint(0x1f3f4)}…`)
+    expect(namedWord(`x${ENGLAND}`, 15)).toBe(`x${ENGLAND}`)
+  })
+
   it("names the characters markedOneLine marks, no more and no fewer", () => {
     const texts = [
       "\u0000",
