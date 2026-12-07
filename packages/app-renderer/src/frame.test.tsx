@@ -3778,7 +3778,7 @@ describe("a task's default view", () => {
     expect(outputs?.hidden).toBe(false)
   })
 
-  it("draws an output's invisible characters as marks, in its text and its hover, keeps its line breaks, and copies its characters whole", async () => {
+  it("draws an output's invisible characters and line breaks as marks, in its text and its hover, and copies its characters whole", async () => {
     const [short, lines, long] = ["a\u202Eb", "one\u200Btwo\nthree", `c\u2066${"y".repeat(120)}`]
     render(
       <FollowingContext
@@ -3809,11 +3809,11 @@ describe("a task's default view", () => {
     const values = [...document.querySelectorAll<HTMLElement>(".block-output-value")]
     expect(values.map((value) => value.textContent)).toEqual([
       "aU+202Eb",
-      "oneU+200Btwo\nthree",
+      "oneU+200BtwoU+000Athree",
       `cU+2066${"y".repeat(120)}`,
     ])
     expect(values.map((value) => value.querySelectorAll("mark.next-run-invisible").length)).toEqual(
-      [1, 1, 1],
+      [1, 2, 1],
     )
     // The hover of the long one says its marks too, never its characters.
     expect(values.map((value) => value.title)).toEqual(["", "", `c[U+2066]${"y".repeat(120)}`])

@@ -155,7 +155,6 @@ import {
   type IconName,
   type Instruction,
   type LogPage,
-  markedInvisible,
   markedOneLine,
   type NextRun,
   type OutputView,
@@ -2051,7 +2050,8 @@ const SENSITIVE_MASK = "••••••••"
  * Today's table cut a value at 100 characters, the whole of it on hover: a
  * value longer than that has its whole on hover here too, and app.css cuts
  * it to three lines, about as long, so its text stays whole for a find or a
- * copy of the page.
+ * copy of the page. A value is one line, as today's is: a line break in it
+ * is drawn as a mark, in the chip and on hover.
  */
 const SHOWN_CHARS = 100
 
@@ -2206,11 +2206,9 @@ function OutputValue({
         <dd>
           <span
             className="block-output-value"
-            title={
-              shown !== value || value.length > SHOWN_CHARS ? markedInvisible(value) : undefined
-            }
+            title={shown !== value || value.length > SHOWN_CHARS ? markedOneLine(value) : undefined}
           >
-            <ScriptText text={shown} />
+            <ScriptText text={shown} oneLine />
           </span>
           <button
             type="button"
