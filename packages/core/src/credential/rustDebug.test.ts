@@ -29,6 +29,11 @@ describe("debugQuoted", () => {
     expect(codes.map((code) => quoted(code))).toEqual(codes.map(written))
   })
 
+  it("escapes the format characters that are neither marks nor default-ignorable, which only their category names", () => {
+    const codes = [0x0600, 0x0605, 0x06dd, 0x070f]
+    expect(codes.map((code) => quoted(code))).toEqual(codes.map(written))
+  })
+
   it("escapes a mark in the middle of a text as well as at its start", () => {
     expect(debugQuoted(`a${String.fromCodePoint(0x09be)}b`)).toBe('"a\\u{9be}b"')
   })
