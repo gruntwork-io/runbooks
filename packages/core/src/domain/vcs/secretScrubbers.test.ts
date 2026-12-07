@@ -10,6 +10,7 @@ import {
   SCRUBBER_EXEMPTIONS,
   SCRUBBERS,
   type ScrubberName,
+  SPLIT_KINDS,
   splitsProblemWith,
   unknownExemptions,
 } from "../../test-utils/secretLeaks.ts"
@@ -55,11 +56,14 @@ for (const name of CHECKED) {
         expectNone(problemWith(name, hidden, firstLeak(scrub(hidden), hidden.secrets)))
       })
     if (splits)
-      it("leaves no run of a token split by a character a reader doesn't see", async () => {
-        expectNone(
-          await splitsProblemWith(name, (hidden) => firstLeak(scrub(hidden), hidden.secrets)),
-        )
-      })
+      for (const kind of SPLIT_KINDS)
+        it(`leaves no run of a token split by a ${kind.name}`, async () => {
+          expectNone(
+            await splitsProblemWith(name, kind, (hidden) =>
+              firstLeak(scrub(hidden), hidden.secrets),
+            ),
+          )
+        })
   })
 }
 
@@ -135,58 +139,114 @@ describe("the exemptions' bookkeeping", () => {
     expect(problemWith("quoted", hidden("whole"), undefined, [])).toBeUndefined()
   })
 
-  it("tries each character a reader doesn't see, and no surrogate", async () => {
-    const tried: string[] = []
-    await splitsProblemWith("quoted", (split) => {
-      tried.push(split.name)
-      return undefined
-    })
-    for (const name of ["U+00AD", "U+200B", "U+202E", "U+001B", "U+E0041"])
-      expect(tried).toContain(`invisible ${name}`)
-    expect(tried).not.toContain("invisible U+0041")
-    expect(tried).not.toContain("invisible U+0009")
-    expect(tried.some((name) => /U\+D[89A-F][0-9A-F]{2}$/.test(name))).toBe(false)
+  /** The kind of `SPLIT_KINDS` called `name`. */
+  const kindNamed = (name: string) => {
+    const found = SPLIT_KINDS.find((kind) => kind.name === name)
+    if (found === undefined) throw new Error(`no kind of split is called ${name}`)
+    return found
+  }
+
+  it("splits by each whitespace, control, format and other invisible character, each in one kind, and by no surrogate", async () => {
+    const tried = new Map<string, string[]>()
+    for (const kind of SPLIT_KINDS) {
+      const names: string[] = []
+      await splitsProblemWith("quoted", kind, (split) => {
+        names.push(split.name)
+        return undefined
+      })
+      tried.set(kind.name, names)
+    }
+    const kinds = {
+      "whitespace character": [
+        "U+0009",
+        "U+000A",
+        "U+000B",
+        "U+0020",
+        "U+00A0",
+        "U+2028",
+        "U+3000",
+        "U+FEFF",
+      ],
+      "control character": ["U+0000", "U+0008", "U+000E", "U+001B", "U+007F", "U+009F"],
+      "format character": ["U+00AD", "U+200B", "U+202E", "U+E0041"],
+      "other invisible character": ["U+034F", "U+3164", "U+2800"],
+    }
+    for (const [kind, codePoints] of Object.entries(kinds))
+      for (const codePoint of codePoints) expect(tried.get(kind)).toContain(`${kind} ${codePoint}`)
+    const everyName = [...tried.values()].flat()
+    expect(new Set(everyName.map((name) => name.split(" ").at(-1))).size).toBe(everyName.length)
+    expect(everyName.some((name) => /U\+D[89A-F][0-9A-F]{2}$/.test(name))).toBe(false)
+    expect(everyName).not.toContain("control character U+0020")
+    expect(tried.get("whitespace character")).toHaveLength(25)
   })
 
-  it("fails the characters that leak with no entry, naming them", async () => {
+  it("fails the characters that leak with no entry, naming them and their kind", async () => {
     const problem = await splitsProblemWith(
       "quoted",
+      kindNamed("format character"),
       (split) => (/U\+(00AD|200B)$/.test(split.name) ? leak : undefined),
       [],
     )
-    expect(problem).toContain("split by U+00AD, U+200B")
+    expect(problem).toContain("split by U+00AD, U+200B (format characters)")
     expect(problem).toContain("make quoted leave out words")
   })
 
-  it("passes the characters that leak with an entry each, or one for every split", async () => {
+  it("passes the characters that leak with an entry each, or one for every character of the kind", async () => {
+    const format = kindNamed("format character")
     const leaks = (split: Hidden) => (split.name.endsWith("U+00AD") ? leak : undefined)
-    expect(await splitsProblemWith("quoted", leaks, exempt("invisible U+00AD"))).toBeUndefined()
-    expect(await splitsProblemWith("quoted", leaks, exempt("every invisible split"))).toContain(
-      "remove this entry from SCRUBBER_EXEMPTIONS: quoted × every invisible split now passes for U+0000",
+    expect(
+      await splitsProblemWith("quoted", format, leaks, exempt("format character U+00AD")),
+    ).toBeUndefined()
+    expect(
+      await splitsProblemWith("quoted", format, leaks, exempt("every format character")),
+    ).toContain(
+      "remove this entry from SCRUBBER_EXEMPTIONS: quoted × every format character now passes for U+",
     )
-    expect(await splitsProblemWith("quoted", () => leak, exempt("every invisible split"))).toBe(
-      undefined,
-    )
+    expect(
+      await splitsProblemWith("quoted", format, () => leak, exempt("every format character")),
+    ).toBeUndefined()
+  })
+
+  it("does not take an entry for one kind as an entry for another", async () => {
+    expect(
+      await splitsProblemWith(
+        "quoted",
+        kindNamed("control character"),
+        () => leak,
+        exempt("every format character"),
+      ),
+    ).toContain("split by U+0000")
   })
 
   it("fails an entry for a character that leaks nothing", async () => {
-    expect(await splitsProblemWith("quoted", () => undefined, exempt("invisible U+001B"))).toBe(
-      "remove this entry from SCRUBBER_EXEMPTIONS: quoted × invisible U+001B now passes",
+    expect(
+      await splitsProblemWith(
+        "quoted",
+        kindNamed("control character"),
+        () => undefined,
+        exempt("control character U+001B"),
+      ),
+    ).toBe(
+      "remove this entry from SCRUBBER_EXEMPTIONS: quoted × control character U+001B now passes",
     )
   })
 
   it("finds an entry for a form that is not checked", () => {
     expect(
       unknownExemptions([
-        ...exempt("whole", "invisible U+00AD", "every invisible split"),
-        { scrubber: "redactSourceCredentials", transform: "every invisible split", reason: "x" },
+        ...exempt("whole", "format character U+00AD", "every control character"),
+        { scrubber: "redactSourceCredentials", transform: "every control character", reason: "x" },
         { scrubber: "quoted", transform: "base65", reason: "x" },
-        { scrubber: "quoted", transform: "invisible U+D800", reason: "x" },
+        { scrubber: "quoted", transform: "format character U+D800", reason: "x" },
+        { scrubber: "quoted", transform: "control character U+00AD", reason: "x" },
+        { scrubber: "quoted", transform: "invisible U+00AD", reason: "x" },
       ]),
     ).toEqual([
-      "redactSourceCredentials × every invisible split",
+      "redactSourceCredentials × every control character",
       "quoted × base65",
-      "quoted × invisible U+D800",
+      "quoted × format character U+D800",
+      "quoted × control character U+00AD",
+      "quoted × invisible U+00AD",
     ])
   })
 })

@@ -12,11 +12,13 @@ import {
   type Leak,
   problemWith,
   SCRUBBERS,
+  SPLIT_KINDS,
   splitsProblemWith,
 } from "../../test-utils/secretLeaks.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { gitCredentialProvider } from "./live.ts"
+import { MinPollSeconds } from "./provider.ts"
 
 // The git credential provider's sign-in error leaves no run of 8 characters
 // of the token the host was sent, whichever way the host's answer holds it:
@@ -43,15 +45,15 @@ const config: ProviderConfig = {
 }
 
 const opened = (clients: {
-  readonly github: GitHubClientShape
-  readonly gitlab: GitLabClientShape
+  readonly github?: GitHubClientShape
+  readonly gitlab?: GitLabClientShape
 }) =>
   Effect.runPromise(
     Effect.scoped(Effect.flatMap(gitCredentialProvider, (construct) => construct(config))).pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.succeed(GitHubClient, clients.github),
-          Layer.succeed(GitLabClient, clients.gitlab),
+          Layer.succeed(GitHubClient, clients.github ?? ({} as unknown as GitHubClientShape)),
+          Layer.succeed(GitLabClient, clients.gitlab ?? ({} as unknown as GitLabClientShape)),
           makeRecordingSpawner(() => ({ lines: [], exitCode: 1 })).layer,
           Layer.succeed(FileSystem, testFileSystem({}, ["/home/app"])),
           Layer.succeed(Environment, {
@@ -84,35 +86,78 @@ const signInError = async (
   return result._tag === "Failure" ? Option.some(result.failure) : Option.none()
 }
 
-/** The answers a host gives that the provider quotes: a bad request, a missing page, no gateway, and a certificate it can't trust. */
-const ANSWERS = [
-  { status: 400, tls: false },
-  { status: 404, tls: false },
-  { status: 502, tls: false },
-  { status: 0, tls: true },
-] as const
+/** What a host answers that the provider quotes. */
+interface Answer {
+  readonly label: string
+  readonly status: number
+  readonly tls?: true
+  readonly rateLimited?: true
+}
+
+/** A bad request, a missing page, no gateway, a certificate it can't trust, and a rate limit. */
+const ANSWERS: ReadonlyArray<Answer> = [
+  { label: "400", status: 400 },
+  { label: "404", status: 404 },
+  { label: "502", status: 502 },
+  { label: "a certificate it can't trust", status: 0, tls: true },
+  { label: "a rate limit", status: 429, rateLimited: true },
+]
+
+/** The error's fields for `answer`, whose message is `message`. */
+const fieldsOf = (answer: Answer, message: string) => ({
+  status: answer.status,
+  message,
+  ...(answer.tls === true && { kind: "tls" as const }),
+  ...(answer.rateLimited === true && { rateLimited: true, retryAfterMillis: 12 * 60_000 }),
+})
+
+/** The error a GitHub sign-in with its device flow ends with, when the host answers a poll with `message`, and the device code is `deviceCode`. */
+const deviceFlowError = async (answer: Answer, message: string, deviceCode: string) => {
+  const provider = await opened({
+    github: {
+      startOAuthDeviceFlow: () =>
+        Effect.succeed({
+          deviceCode,
+          userCode: "ABCD-1234",
+          verificationUri: "https://github.com/login/device",
+          interval: 0,
+          expiresIn: 900,
+        }),
+      pollOAuthToken: () => Effect.fail(new GitHubApiError(fieldsOf(answer, message))),
+    } as unknown as GitHubClientShape,
+  })
+  const result = await Effect.runPromise(
+    Effect.result(
+      Stream.runDrain(
+        provider.signIn("oauth", {}, { pins: { provider: "github" }, requirements: [] }),
+      ),
+    ).pipe(Effect.provide(Layer.succeed(MinPollSeconds, 0))),
+  )
+  return result._tag === "Failure" ? Option.some(result.failure) : Option.none()
+}
 
 /**
- * The first leak in the sign-in error for each host and answer, when the
- * host's message is `hidden`'s text, which holds the token it was sent.
+ * The first leak in a sign-in's error, when the host's message is `hidden`'s
+ * text, which holds the secret it was sent: the token a check sends to
+ * each host, and the device code a poll sends to GitHub.
  */
 const firstLeakInSignInErrors = async (hidden: Hidden): Promise<Leak | undefined> => {
-  for (const { status, tls } of ANSWERS)
+  for (const answer of ANSWERS) {
     for (const at of ["github", "gitlab"] as const) {
-      const message = hidden.text
       const provider = await opened({
-        github: github(
-          new GitHubApiError({ status, message, ...(tls && { kind: "tls" as const }) }),
-        ),
-        gitlab: gitlab(
-          new GitLabApiError({ status, message, ...(tls && { kind: "tls" as const }) }),
-        ),
+        github: github(new GitHubApiError(fieldsOf(answer, hidden.text))),
+        gitlab: gitlab(new GitLabApiError(fieldsOf(answer, hidden.text))),
       })
       const error = Option.getOrThrow(await signInError(provider, at, hidden.token))
       const leak = firstLeak(error.message, hidden.secrets)
       if (leak !== undefined)
-        return { ...leak, at: `${at} answering ${status}${tls ? " (tls)" : ""}` }
+        return { ...leak, at: `${at}'s check of a token, answering ${answer.label}` }
     }
+    const polled = Option.getOrThrow(await deviceFlowError(answer, hidden.text, hidden.token))
+    const leak = firstLeak(polled.message, hidden.secrets)
+    if (leak !== undefined)
+      return { ...leak, at: `github's poll of a device code, answering ${answer.label}` }
+  }
   return undefined
 }
 
@@ -122,13 +167,14 @@ const expectNone = (problem: string | undefined): void => {
 
 describe("the git credential provider's sign-in error", () => {
   for (const hidden of SCRUBBERS.gitCredentialProvider.cases)
-    it(`leaves no run of a token that is ${hidden.how}, in a host's answer to a check of it`, async () => {
+    it(`leaves no run of a secret that is ${hidden.how}, in a host's answer to a check or a poll`, async () => {
       expectNone(
         problemWith("gitCredentialProvider", hidden, await firstLeakInSignInErrors(hidden)),
       )
     })
 
-  it("leaves no run of a token split by a character a reader doesn't see", async () => {
-    expectNone(await splitsProblemWith("gitCredentialProvider", firstLeakInSignInErrors))
-  })
+  for (const kind of SPLIT_KINDS)
+    it(`leaves no run of a secret split by a ${kind.name}`, async () => {
+      expectNone(await splitsProblemWith("gitCredentialProvider", kind, firstLeakInSignInErrors))
+    })
 })

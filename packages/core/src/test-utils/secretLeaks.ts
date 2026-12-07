@@ -81,8 +81,6 @@ const base64 = btoa(SYMBOL_TOKEN)
 /** The forms of one token that a scrubber told of the token must not let through. */
 const HIDDEN: ReadonlyArray<Hidden> = [
   inSentence("whole", "written whole", PLAIN_TOKEN, PLAIN_TOKEN),
-  inSentence("space", "split by a space", PLAIN_TOKEN, splitBy(PLAIN_TOKEN, " ")),
-  inSentence("lineFeed", "split by a line feed", PLAIN_TOKEN, splitBy(PLAIN_TOKEN, "\n")),
   inSentence(
     "crlf",
     "split by a carriage return and a line feed",
@@ -160,6 +158,12 @@ const PATTERN_SHAPES: ReadonlyArray<Hidden> = [
     `https://${PLAIN_TOKEN}@example.com/x`,
   ),
   inSentence(
+    "emptyPassword",
+    "the user name of a URL whose password is empty",
+    PLAIN_TOKEN,
+    `https://${PLAIN_TOKEN}:@example.com/x`,
+  ),
+  inSentence(
     "tokenParam",
     "the value of a token= parameter",
     PLAIN_TOKEN,
@@ -221,6 +225,12 @@ const SOURCE_SHAPES: ReadonlyArray<Hidden> = [
     `https://${PLAIN_TOKEN}@example.com/o/r.git`,
   ),
   asGiven(
+    "emptyPassword",
+    "the user name of a URL whose password is empty",
+    PLAIN_TOKEN,
+    `https://${PLAIN_TOKEN}:@example.com/o/r.git`,
+  ),
+  asGiven(
     "scp",
     "the password in an scp-style address",
     PLAIN_TOKEN,
@@ -258,39 +268,77 @@ const SOURCE_SHAPES: ReadonlyArray<Hidden> = [
   ),
 ]
 
+const WHITESPACE_CHARACTER = "whitespace character"
+const CONTROL_CHARACTER = "control character"
+const FORMAT_CHARACTER = "format character"
+const OTHER_INVISIBLE_CHARACTER = "other invisible character"
+
+/** A set of characters that split a token, and what an exemption calls each. */
+interface SplitKind {
+  /** What the case titles and the exemptions call one of its characters: `<name> U+XXXX`. */
+  readonly name: string
+  /** What a failure calls its characters, in the plural. */
+  readonly plural: string
+  /** Its characters, as code points. */
+  readonly codePoints: ReadonlyArray<number>
+}
+
 /**
- * Each character `INVISIBLE_CHARACTER` matches, as a code point, found by
- * trying every one at run time: the set changes with the Unicode version, so
- * it is not written here.
+ * The characters that split a token, in four kinds that share none, each
+ * found by trying every code point at run time: the set changes with the
+ * Unicode version, so it is not written here. Each kind has a test of its
+ * own, so a fix that closes one kind turns that test green and no other.
+ *
+ * - whitespace: each character `\s` matches, one a reader sees as a gap;
+ * - control: each other control character (`\p{Cc}`) `INVISIBLE_CHARACTER` matches;
+ * - format: each other format character (`\p{Cf}`) it matches;
+ * - the other characters it matches: the combining grapheme joiner, the
+ *   fillers, the variation selectors and the blank Braille pattern.
  */
-const INVISIBLE_CODE_POINTS: ReadonlyArray<number> = (() => {
+export const SPLIT_KINDS: ReadonlyArray<SplitKind> = (() => {
   const invisible = new RegExp(INVISIBLE_CHARACTER.source, "u")
-  const found: number[] = []
-  for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++)
-    if (
-      !(codePoint >= 0xd800 && codePoint <= 0xdfff) &&
-      invisible.test(String.fromCodePoint(codePoint))
-    )
-      found.push(codePoint)
-  return found
+  const found = {
+    whitespace: [] as number[],
+    control: [] as number[],
+    format: [] as number[],
+    other: [] as number[],
+  }
+  for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++) {
+    if (codePoint >= 0xd800 && codePoint <= 0xdfff) continue
+    const character = String.fromCodePoint(codePoint)
+    if (/\s/u.test(character)) found.whitespace.push(codePoint)
+    else if (!invisible.test(character)) continue
+    else if (/\p{Cc}/u.test(character)) found.control.push(codePoint)
+    else if (/\p{Cf}/u.test(character)) found.format.push(codePoint)
+    else found.other.push(codePoint)
+  }
+  return [
+    { name: WHITESPACE_CHARACTER, plural: "whitespace characters", codePoints: found.whitespace },
+    { name: CONTROL_CHARACTER, plural: "control characters", codePoints: found.control },
+    { name: FORMAT_CHARACTER, plural: "format characters", codePoints: found.format },
+    {
+      name: OTHER_INVISIBLE_CHARACTER,
+      plural: "other invisible characters",
+      codePoints: found.other,
+    },
+  ]
 })()
 
-/** What names a split by one character in the exemptions and the case titles. */
-const SPLIT_NAME = "invisible "
+/** What names a split by one character of `kind` in the exemptions and the case titles. */
+const splitName = (kind: SplitKind, codePoint: number): string =>
+  `${kind.name} ${codePointName(codePoint)}`
 
-/** The token, split by the character `codePoint`. */
-const splitByInvisible = (codePoint: number): Hidden => {
-  const name = codePointName(codePoint)
-  return inSentence(
-    `${SPLIT_NAME}${name}`,
-    `split by ${name}`,
+/** The token, split by the character `codePoint` of `kind`. */
+const splitByCharacter = (kind: SplitKind, codePoint: number): Hidden =>
+  inSentence(
+    splitName(kind, codePoint),
+    `split by ${codePointName(codePoint)}`,
     PLAIN_TOKEN,
     splitBy(PLAIN_TOKEN, String.fromCodePoint(codePoint)),
   )
-}
 
-/** An exemption that holds for a split by each character `INVISIBLE_CHARACTER` matches. */
-const EVERY_INVISIBLE_SPLIT = "every invisible split"
+/** What names an exemption that holds for a split by each character of the kind called `kind`. */
+const everyOf = (kind: string): string => `every ${kind}`
 
 /** A scrubber under test, where it is, and what it is given. */
 interface Scrubber {
@@ -300,7 +348,7 @@ interface Scrubber {
   readonly file: string
   /** The forms of the token it is given. */
   readonly cases: ReadonlyArray<Hidden>
-  /** Whether it is also given the token split by each character a reader doesn't see. */
+  /** Whether it is also given the token split by each character of each kind in `SPLIT_KINDS`. */
   readonly splits: boolean
   /** What to change when it lets the token through when it is `how`. */
   readonly fix: (how: string) => string
@@ -357,7 +405,7 @@ export type ScrubberName = keyof typeof SCRUBBERS
 /** A form of a scrubber's input, as an exemption names it with its scrubber. */
 export interface Exemption {
   readonly scrubber: ScrubberName
-  /** A `Hidden`'s name, `invisible U+XXXX` for a split by that character, or `EVERY_INVISIBLE_SPLIT`. */
+  /** A `Hidden`'s name, `<kind> U+XXXX` for a split by that character of a kind (`SPLIT_KINDS`), or `every <kind>`. */
   readonly transform: string
   readonly reason: string
 }
@@ -366,6 +414,20 @@ const ENCODED_NOT_COVERED =
   "not covered yet: redact.ts never claims encoded forms, and no surface echoes an encoded token today"
 const WHITESPACE_NOT_COVERED =
   "not covered yet: redact.ts finds a value split by a character a reader doesn't see, not one split by whitespace"
+
+/**
+ * The whitespace characters that split a value past `redactSecrets`: those
+ * `INVISIBLE_CHARACTER` doesn't match (a space, U+00A0, U+1680, U+2000 to
+ * U+200A, U+202F, U+205F and U+3000), and the tab, line feed and carriage
+ * return, which it keeps so that a pattern's value ends with its line. It
+ * takes out U+000B, U+000C, U+2028, U+2029 and U+FEFF.
+ */
+const REDACT_SECRETS_WHITESPACE: ReadonlyArray<number> = [
+  0x0009, 0x000a, 0x000d, 0x0020, 0x00a0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
+  0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x202f, 0x205f, 0x3000,
+]
+const URL_USER_NOT_COVERED =
+  "not covered yet: a token in a URL's user name, with no password or an empty one, is not found, and the pattern for a URL's password needs user:password@"
 const EXACT_MATCH_ONLY = "exact match only: a template's error quotes the value as it was given"
 
 /**
@@ -377,12 +439,15 @@ const EXACT_MATCH_ONLY = "exact match only: a template's error quotes the value 
  * An entry whose case passes fails its test, so the list can't go stale.
  */
 export const SCRUBBER_EXEMPTIONS: ReadonlyArray<Exemption> = [
-  { scrubber: "redactSecrets", transform: "space", reason: WHITESPACE_NOT_COVERED },
-  { scrubber: "redactSecrets", transform: "lineFeed", reason: WHITESPACE_NOT_COVERED },
   { scrubber: "redactSecrets", transform: "crlf", reason: WHITESPACE_NOT_COVERED },
+  ...REDACT_SECRETS_WHITESPACE.map((codePoint): Exemption => ({
+    scrubber: "redactSecrets",
+    transform: `${WHITESPACE_CHARACTER} ${codePointName(codePoint)}`,
+    reason: WHITESPACE_NOT_COVERED,
+  })),
   {
     scrubber: "redactSecrets",
-    transform: `${SPLIT_NAME}${codePointName(0x1b)}`,
+    transform: `${CONTROL_CHARACTER} ${codePointName(0x1b)}`,
     reason:
       "by design: a value stops at ESC, which starts a colour sequence in log text (packages/core/src/domain/vcs/redact.ts)",
   },
@@ -391,20 +456,21 @@ export const SCRUBBER_EXEMPTIONS: ReadonlyArray<Exemption> = [
   { scrubber: "redactSecrets", transform: "base64", reason: ENCODED_NOT_COVERED },
   { scrubber: "redactSecrets", transform: "base64url", reason: ENCODED_NOT_COVERED },
   { scrubber: "redactSecrets", transform: "hex", reason: ENCODED_NOT_COVERED },
-  {
-    scrubber: "redactSecretsPatterns",
-    transform: "userOnly",
-    reason:
-      "not covered yet: a URL whose userinfo is a token alone has no password, and the pattern for a URL's password needs user:password@",
-  },
+  { scrubber: "redactSecretsPatterns", transform: "userOnly", reason: URL_USER_NOT_COVERED },
+  { scrubber: "redactSecretsPatterns", transform: "emptyPassword", reason: URL_USER_NOT_COVERED },
   { scrubber: "quoted", transform: "percent", reason: ENCODED_NOT_COVERED },
   { scrubber: "quoted", transform: "percentEveryByte", reason: ENCODED_NOT_COVERED },
   { scrubber: "quoted", transform: "base64", reason: ENCODED_NOT_COVERED },
   { scrubber: "quoted", transform: "base64url", reason: ENCODED_NOT_COVERED },
   { scrubber: "quoted", transform: "hex", reason: ENCODED_NOT_COVERED },
-  { scrubber: "withoutValues", transform: EVERY_INVISIBLE_SPLIT, reason: EXACT_MATCH_ONLY },
-  { scrubber: "withoutValues", transform: "space", reason: EXACT_MATCH_ONLY },
-  { scrubber: "withoutValues", transform: "lineFeed", reason: EXACT_MATCH_ONLY },
+  { scrubber: "withoutValues", transform: everyOf(WHITESPACE_CHARACTER), reason: EXACT_MATCH_ONLY },
+  { scrubber: "withoutValues", transform: everyOf(CONTROL_CHARACTER), reason: EXACT_MATCH_ONLY },
+  { scrubber: "withoutValues", transform: everyOf(FORMAT_CHARACTER), reason: EXACT_MATCH_ONLY },
+  {
+    scrubber: "withoutValues",
+    transform: everyOf(OTHER_INVISIBLE_CHARACTER),
+    reason: EXACT_MATCH_ONLY,
+  },
   { scrubber: "withoutValues", transform: "crlf", reason: EXACT_MATCH_ONLY },
   { scrubber: "withoutValues", transform: "percent", reason: EXACT_MATCH_ONLY },
   { scrubber: "withoutValues", transform: "percentEveryByte", reason: EXACT_MATCH_ONLY },
@@ -506,25 +572,27 @@ const named = (codePoints: ReadonlyArray<number>): string => {
 }
 
 /**
- * What a scrubber fails with for the token split by each character
- * `INVISIBLE_CHARACTER` matches, or undefined: `leakOf` gives the leak in
- * the scrubber's output for one split. A character that leaks fails unless
- * the scrubber has an exemption for it, or for `EVERY_INVISIBLE_SPLIT`, and
- * an exemption for a character that leaks nothing fails.
+ * What a scrubber fails with for the token split by each character of
+ * `kind`, or undefined: `leakOf` gives the leak in the scrubber's output for
+ * one split. A character that leaks fails unless the scrubber has an
+ * exemption for it, or for every character of the kind, and an exemption for
+ * a character that leaks nothing fails.
  */
 export async function splitsProblemWith(
   scrubber: ScrubberName,
+  kind: SplitKind,
   leakOf: (hidden: Hidden) => Leak | undefined | Promise<Leak | undefined>,
   exemptions: ReadonlyArray<Exemption> = SCRUBBER_EXEMPTIONS,
 ): Promise<string | undefined> {
   const leaking = new Map<number, Leak>()
-  for (const codePoint of INVISIBLE_CODE_POINTS) {
-    const leak = await leakOf(splitByInvisible(codePoint))
+  for (const codePoint of kind.codePoints) {
+    const leak = await leakOf(splitByCharacter(kind, codePoint))
     if (leak !== undefined) leaking.set(codePoint, leak)
   }
-  const every = exemptionFor(exemptions, scrubber, EVERY_INVISIBLE_SPLIT) !== undefined
-  const exempt = (codePoint: number) =>
-    every || exemptionFor(exemptions, scrubber, splitByInvisible(codePoint).name) !== undefined
+  const every = exemptionFor(exemptions, scrubber, everyOf(kind.name)) !== undefined
+  const namedExemption = (codePoint: number) =>
+    exemptionFor(exemptions, scrubber, splitName(kind, codePoint))
+  const exempt = (codePoint: number) => every || namedExemption(codePoint) !== undefined
   const problems: string[] = []
   const unexplained = [...leaking].filter(([codePoint]) => !exempt(codePoint))
   const [firstUnexplained] = unexplained
@@ -533,17 +601,17 @@ export async function splitsProblemWith(
       leakMessage(
         scrubber,
         firstUnexplained[1],
-        `split by ${named(unexplained.map(([codePoint]) => codePoint))}`,
+        `split by ${named(unexplained.map(([codePoint]) => codePoint))} (${kind.plural})`,
       ),
     )
-  const passing = INVISIBLE_CODE_POINTS.filter((codePoint) => !leaking.has(codePoint))
+  const passing = kind.codePoints.filter((codePoint) => !leaking.has(codePoint))
   if (every && passing.length > 0)
     problems.push(
-      `${REMOVE_ENTRY}: ${scrubber} × ${EVERY_INVISIBLE_SPLIT} now passes for ${named(passing)}; exempt by name the characters that still leak`,
+      `${REMOVE_ENTRY}: ${scrubber} × ${everyOf(kind.name)} now passes for ${named(passing)}; exempt by name the characters that still leak`,
     )
   for (const codePoint of passing)
-    if (exemptionFor(exemptions, scrubber, splitByInvisible(codePoint).name) !== undefined)
-      problems.push(`${REMOVE_ENTRY}: ${scrubber} × ${splitByInvisible(codePoint).name} now passes`)
+    if (namedExemption(codePoint) !== undefined)
+      problems.push(`${REMOVE_ENTRY}: ${scrubber} × ${splitName(kind, codePoint)} now passes`)
   return problems.length === 0 ? undefined : problems.join("\n")
 }
 
@@ -559,8 +627,10 @@ export function unknownExemptions(
     const known: Scrubber = SCRUBBERS[scrubber]
     const names = new Set(known.cases.map(({ name }) => name))
     if (known.splits) {
-      names.add(EVERY_INVISIBLE_SPLIT)
-      for (const codePoint of INVISIBLE_CODE_POINTS) names.add(splitByInvisible(codePoint).name)
+      for (const kind of SPLIT_KINDS) {
+        names.add(everyOf(kind.name))
+        for (const codePoint of kind.codePoints) names.add(splitName(kind, codePoint))
+      }
     }
     return names.has(transform) ? [] : [`${scrubber} × ${transform}`]
   })
