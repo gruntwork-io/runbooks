@@ -74,6 +74,21 @@ const nestsTooDeep = (error: unknown): boolean =>
   error instanceof NestsTooDeep || error instanceof RangeError
 
 /**
+ * What `read`, a call of acorn's parser, gives, or undefined where it
+ * stopped because the expression nests too deep to read. Only acorn's call
+ * is guarded: a `RangeError` of the budget's own, or of any code after it,
+ * is not an expression that nests too deep.
+ */
+const readUnlessTooDeep = <Read>(read: () => Read): Read | undefined => {
+  try {
+    return read()
+  } catch (error) {
+    if (nestsTooDeep(error)) return undefined
+    throw error
+  }
+}
+
+/**
  * A parser that stops, as it moves past the `[`, `{`, `(` or `${` that opens
  * a level more than `most`, before it calls itself once more for it. One
  * class for each `most`, kept: a class made for each parse is one the
@@ -131,7 +146,8 @@ export function expressionReader(nesting: number): ExpressionReader {
     for (let next = pending.pop(); next !== undefined && count <= most; next = pending.pop()) {
       if (typeof next !== "object" || next === null) continue
       if ("type" in next && typeof next.type === "string") count++
-      pending.push(...Object.values(next))
+      // One at a time: an engine spreads only so many values into a call, and a node holds as many as it is written.
+      for (const part of Object.values(next)) pending.push(part)
     }
     return count
   }
@@ -169,13 +185,9 @@ export function expressionReader(nesting: number): ExpressionReader {
         )
       if (unread !== undefined || (spent += value.length) > MAX_EXPRESSION_WORK)
         return empty("tooSlow")
-      try {
-        const program = parser.parse(value, options)
-        return fits(value, program) ? program : empty("tooSlow")
-      } catch (error) {
-        if (nestsTooDeep(error)) return empty("tooDeep")
-        throw error
-      }
+      const program = readUnlessTooDeep(() => parser.parse(value, options))
+      if (program === undefined) return empty("tooDeep")
+      return fits(value, program) ? program : empty("tooSlow")
     },
     parseExpressionAt(value, index, options) {
       const empty = (why: Unread) =>
@@ -191,13 +203,9 @@ export function expressionReader(nesting: number): ExpressionReader {
         )
       if (unread !== undefined || (spent += value.length) > MAX_EXPRESSION_WORK)
         return empty("tooSlow")
-      try {
-        const expression = parser.parseExpressionAt(value, index, options)
-        return fits(value, expression) ? expression : empty("tooSlow")
-      } catch (error) {
-        if (nestsTooDeep(error)) return empty("tooDeep")
-        throw error
-      }
+      const expression = readUnlessTooDeep(() => parser.parseExpressionAt(value, index, options))
+      if (expression === undefined) return empty("tooDeep")
+      return fits(value, expression) ? expression : empty("tooSlow")
     },
   }
 

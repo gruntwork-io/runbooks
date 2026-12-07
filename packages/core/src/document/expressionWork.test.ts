@@ -150,4 +150,21 @@ describe("an expression of many parts", () => {
   ])("is read past the %s one call takes spread", (_what, flat) => {
     expect(whyUnread(expressionReader(), flat(past))).toBeUndefined()
   })
+
+  // Only acorn's own `RangeError` says an expression nests too deep. The budget's check, which comes
+  // after, reads the text through its iterator: a text whose iterator throws one stands for a
+  // `RangeError` of the reader's own, which is no nesting and is thrown as what it is.
+  it("is not left unread as too deep for a RangeError of the reader's own, after acorn read it", () => {
+    const text = Object.assign(new String("[1]"), {
+      [Symbol.iterator]: (): never => {
+        throw new RangeError("the reader's own")
+      },
+    })
+    expect(() =>
+      expressionReader().acorn.parseExpressionAt(text as unknown as string, 0, OPTIONS),
+    ).toThrow(RangeError)
+    expect(() => expressionReader().acorn.parse(text as unknown as string, OPTIONS)).toThrow(
+      RangeError,
+    )
+  })
 })
