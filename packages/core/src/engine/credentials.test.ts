@@ -3125,6 +3125,35 @@ describe("signing in", () => {
     )
   })
 
+  // A provider's label, or a field's name it doesn't list, is any text, and each invisible character in it is
+  // named in eight: five names of 59 such characters and a digit made 2,500 characters, past the 2,000 a
+  // message keeps, so the limit was cut off its end.
+  it("keeps the limit in the refusal whatever the fields are named: names of 59 invisible characters and a digit", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = Object.fromEntries(
+            Array.from({ length: 8 }, (_, at) => [
+              `${"\u200B".repeat(59)}${at + 1}`,
+              Redacted.make("x".repeat(33_000 + at)),
+            ]),
+          )
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          const state = yield* rb.until("cloud", "SignedOut")
+          const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+          // Each name is cut as a name is: 7 whole names of 8 characters, then an ellipsis.
+          const name = `${"<U+200B>".repeat(7)}…`
+          expect(message).toBe(
+            `${name} (33,000), ${name} (33,001), ${name} (33,002), ${name} (33,003), ${name} (33,004) and 3 more are longer than 32,768 characters, the most a sign-in takes. Shorten them and sign in again.`,
+          )
+          expect(message.length).toBeLessThan(500)
+        }),
+    )
+  })
+
   it("refuses an action the block's state does not take, and changes nothing", async () => {
     await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {

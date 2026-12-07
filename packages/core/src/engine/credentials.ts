@@ -628,10 +628,12 @@ function codePointCount(text: string): number {
  * than MAX_SIGN_IN_FIELD characters, by the label the form shows, cut as a
  * name is (`said`), with its length, and the limit. At most
  * MAX_NAMED_FIELDS are named, in the order they came, then how many more.
- * A provider's label may be any length, and a message is cut at
- * MAX_PROVIDER_WORDS: the limit comes after the labels, and labels that fill
- * the message would take it with it. Never the text of a field: it may be a
- * secret.
+ * A provider's label may be any text, and a message is cut at
+ * MAX_PROVIDER_WORDS: the limit comes after the labels, so each label is cut
+ * as a name is (`said`: at most SAID_CHARS characters once each invisible
+ * one is written as its code point), and five of them with their lengths
+ * stay far inside the message with the limit after them. Never the text of a
+ * field: it may be a secret.
  */
 const fieldsTooLong = (
   method: MethodView | undefined,
