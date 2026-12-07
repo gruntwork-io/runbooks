@@ -826,6 +826,21 @@ tests:
     expect(stdout).toContain("✓ setup: success (expected success")
   })
 
+  // The label of each line is the runbook's path, whose folders the runbook's author or the
+  // repository named: a terminal would draw a right-to-left override in one as it is.
+  it("writes each hidden character in the runbook's path as a code point in each line --verbose streams", async () => {
+    const odd = "in\u202Efra\u200Bx"
+    runbook(DEPLOY, DEPLOY_TEST, odd)
+    const { code, stderr } = await runTest([odd, "--verbose"])
+    expect(code).toBe(1)
+    expect(stderr.split("\n")).toEqual([
+      "in[U+202E]fra[U+200B]x/runbook.mdx setup | setting up",
+      "in[U+202E]fra[U+200B]x/runbook.mdx deploy | deploying",
+      "in[U+202E]fra[U+200B]x/runbook.mdx deploy | boom",
+    ])
+    expect(stderr).not.toMatch(INVISIBLE_CHARACTER)
+  })
+
   it("prints each input of a test case with --verbose, in order, cut at 80 characters, a sensitive field's value hidden", async () => {
     runbook(
       [
