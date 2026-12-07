@@ -1292,6 +1292,57 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     })
   })
 
+  describe("for a login whose own tenant wants the person", () => {
+    const OWN = "fake-billing-token"
+    /** A login that comes with billing, which wants the person. */
+    const OWNED: FakeScript = {
+      ...TENANTS,
+      logins: [
+        ...TENANTS.logins,
+        { token: OWN, principal: "billing-user", kind: "user", targets: { tenant: BILLING } },
+      ],
+    }
+    const asks = {
+      kind: "interactionRequired",
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
+    }
+
+    it("answers for that tenant, whatever the pin, as the plugin takes the sign-in's own token before it reads a pin", async () => {
+      const [unpinned, pinnedElsewhere, pinnedByDomain] = await withFake(
+        (provider) =>
+          Effect.all(
+            [{}, { tenant: HOME }, { tenant: "home.example" }].map((pins) =>
+              Effect.flip(signIn(provider, "token", { token: OWN }, { pins, requirements: [] })),
+            ),
+          ),
+        { script: OWNED },
+      )
+      expect(unpinned).toMatchObject(asks)
+      expect(pinnedElsewhere).toMatchObject(asks)
+      expect(pinnedByDomain).toMatchObject(asks)
+    })
+
+    it("answers pinMismatch for a pin of another tenant once the person has signed in to the one it comes with", async () => {
+      const kind = await withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(provider, "token", { token: TOKEN })
+            yield* Stream.runCollect(signInTo(provider, BILLING))
+            return yield* kindOf(
+              signIn(
+                provider,
+                "token",
+                { token: OWN },
+                { pins: { tenant: HOME }, requirements: [] },
+              ),
+            )
+          }),
+        { script: OWNED },
+      )
+      expect(kind).toBe("pinMismatch")
+    })
+  })
+
   it("answers interactionRequired to a sign-in without the browser that pins a tenant that wants the person", async () => {
     const kind = await withFake(
       (provider) =>

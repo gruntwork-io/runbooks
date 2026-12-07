@@ -3006,7 +3006,7 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
     })
   })
 
-  it("fills in, and names no tenant by, the domain the block pins the tenant by, as the plugin names it", async () => {
+  it("names the tenant by its id and its name when the block pins it by its domain, as the plugin names the login's own tenant", async () => {
     const view = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="fakefabrikam.onmicrosoft.com" />`,
       (s) => once(s, "azure", "SignedOut"),
@@ -3016,16 +3016,24 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
       _tag: "SignedOut",
       lastError: {
         kind: "interactionRequired",
-        interaction: { level: "tenant", id: "fakefabrikam.onmicrosoft.com" },
+        interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
       },
-      methods: [
-        { name: "cli", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
-        { name: "device_code", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
-        { name: "service_principal", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
-      ],
     })
-    const asked = view.credential?._tag === "SignedOut" ? view.credential.lastError : undefined
-    expect(asked?.interaction).not.toHaveProperty("name")
+  })
+
+  it("answers for the tenant the login is in when the block pins another, before it refuses the pin", async () => {
+    const view = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${CONTOSO}" />`,
+      (s) => once(s, "azure", "SignedOut"),
+      { ARM_CLIENT_SECRET: MFA },
+    )
+    expect(view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "interactionRequired",
+        interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
+      },
+    })
   })
 
   it("names the tenant when the block pins it by its id, in either case", async () => {
