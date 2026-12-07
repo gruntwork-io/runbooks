@@ -60,6 +60,15 @@ export const MAX_BLOCK_MARKDOWN_CHARS = 1_000
 export const drawsAsMarkdown = (text: string): boolean => text.length <= MAX_BLOCK_MARKDOWN_CHARS
 
 /**
+ * `source` as the window walks a text that is not parsed: the text alone,
+ * in a root.
+ */
+export const textTree = (source: string): TreeNode => ({
+  type: "root",
+  children: [{ type: "text", value: source }],
+})
+
+/**
  * `source`, a block's markdown as `markdownTree` has it, or undefined where
  * it is too long to draw as markdown (`drawsAsMarkdown`) as well as where
  * it nests too deep.

@@ -736,7 +736,8 @@ const fieldViewFields = {
    * The field's description, which the author writes as markdown, as the
    * tree the window walks: the core parses it (`markdownTree`), as plain
    * markdown, not MDX, and the window only walks it. A root with no
-   * children when there is none.
+   * children when there is none, and the text alone in a root when it is
+   * longer than `MAX_BLOCK_MARKDOWN_CHARS` as written.
    */
   description: TreeNode,
   /** The window shows the description behind an (i) beside the label (`Field.descriptionAsTip`). */
