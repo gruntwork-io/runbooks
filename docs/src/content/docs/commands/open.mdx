@@ -142,7 +142,7 @@ These tokens are used only for HTTPS sources. SSH sources (`git@...` or `ssh://.
 
 | Flag | Effect |
 |------|--------|
-| `--runbook <source>` | Names the runbook to open, as the positional `<source>` does. |
+| `--runbook <source>` | The command's flag for the runbook to open, as the positional `<source>` is, for when the CLI builds it. The app ignores it: write the source as a plain argument. |
 | `--watch` | Turns on [watch mode](/commands/watch/), which reloads the runbook when you save it. |
 | `--disable-live-file-reload` | With `--watch`, reloads the runbook but keeps the files its blocks name as Runbooks first read them. See [Flags](/commands/watch/#flags). |
 | `--no-telemetry` | Has no effect, because Runbooks sends no usage data (see [Telemetry](/security/telemetry/)). It is still accepted so existing launch commands keep working. |
