@@ -2387,3 +2387,84 @@ describe("what a card says of a file", () => {
     ])
   })
 })
+
+// A clone's folder is the runbook author's text: the window draws each
+// character in it that a reader doesn't see as a mark, and a copy gives the
+// path as it is.
+describe("a folder the Files panel draws", () => {
+  const ODD = "/work/s/in\u202Efra\u001B[31m\nx"
+  const LAST = "in[U+202E]fra[U+001B][31m[U+000A]x"
+  const MARKED = `/work/s/${LAST}`
+  const DRAWN = "inU+202EfraU+001B[31mU+000Ax"
+  /** The characters of `html` that the folder holds and a reader doesn't see. */
+  const hiddenIn = (html: string | undefined) =>
+    Array.from(html ?? "").filter((one) => "\u202E\u001B\n".includes(one))
+
+  it("marks each hidden character in the generated files' folder, in its text, its hover and its copy button's name, and copies the path as it is", async () => {
+    const written: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: (copied: string) => (written.push(copied), Promise.resolve()) },
+    })
+    const { split } = await shown({ generated: { folder: ODD, files: TEMPLATE } })
+    await screen.findByText("3 files generated")
+    const path = split.querySelector<HTMLElement>(".files-path")
+    if (path === null) throw new Error("no folder")
+    const name = path.querySelector("span[title]")
+    expect([
+      name?.getAttribute("title"),
+      name?.textContent,
+      name?.querySelectorAll("mark.next-run-invisible").length,
+    ]).toEqual([MARKED, `session/${DRAWN}`, 3])
+    const copy = within(path).getByRole("button", { name: `Copy full path: ${MARKED}` })
+    expect(copy.getAttribute("title")).toBe(`Copy full path: ${MARKED}`)
+    expect(hiddenIn(path.innerHTML)).toEqual([])
+    await userEvent.click(copy)
+    expect(written).toEqual([ODD])
+    Reflect.deleteProperty(navigator, "clipboard")
+  })
+
+  it("marks them in a repository's name, folder and checked-out branch, in its header", async () => {
+    await shown({
+      generated: { folder: FOLDER, files: TEMPLATE },
+      repositories: [{ block: "repo", folder: ODD }],
+      changes: { folder: ODD, files: [], total: 0 },
+      info: () => ({ folder: ODD, ref: "re\u202Elease", refType: "branch" }),
+    })
+    const section = await screen.findByTestId("filetree-repository")
+    await waitFor(() => expect(section.querySelector(".files-checkout-ref")).not.toBeNull())
+    const folder = section.querySelector(".files-path span[title]")
+    expect([
+      section.querySelector(".files-checkout-name")?.textContent,
+      section.querySelector(".files-checkout-ref")?.textContent,
+      folder?.textContent,
+      folder?.getAttribute("title"),
+    ]).toEqual([DRAWN, "reU+202Elease", `./${DRAWN}`, MARKED])
+    expect(within(section).getByRole("button", { name: `Copy full path: ${MARKED}` })).toBeDefined()
+    expect(hiddenIn(section.querySelector(".files-checkout")?.innerHTML)).toEqual([])
+    expect(hiddenIn(section.querySelector(".files-path")?.innerHTML)).toEqual([])
+  })
+
+  it("marks them in the dropdown of a session's repositories", async () => {
+    await shown({
+      generated: { folder: FOLDER, files: TEMPLATE },
+      repositories: [
+        { block: "repo", folder: ODD },
+        { block: "other", folder: "/work/s/other" },
+      ],
+      changes: { folder: ODD, files: [], total: 0 },
+      info: (block) => ({
+        folder: block === "repo" ? ODD : "/work/s/other",
+        ref: "main",
+        refType: "branch",
+      }),
+    })
+    const choice = await screen.findByRole("combobox", { name: "Repository shown" })
+    await waitFor(() =>
+      expect(Array.from(choice.querySelectorAll("option"), (option) => option.textContent)).toEqual(
+        [`${LAST} (main) in ./${LAST}`, "other (main) in ./other"],
+      ),
+    )
+    expect(hiddenIn(choice.innerHTML)).toEqual([])
+  })
+})
