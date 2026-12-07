@@ -1194,6 +1194,17 @@ describe("parseRunbook", () => {
       }
     })
 
+    // A chain of arrow functions or conditions nests with no bracket to count, and runs acorn out of
+    // stack all the same: at 544 arrows in a new process under Node 24, and 3,511 under Bun 1.4.
+    it.each([
+      ["arrow functions", (depth: number) => `${"a=>".repeat(depth)}c`],
+      ["conditions", (depth: number) => `${"a?b:".repeat(depth)}c`],
+    ])("refuses a chain of %s thousands deep as too deep, at the `{`", (_what, chain) => {
+      const found = errors(`# Deploy\n\n<Run id="a" args={${chain(20_000)}} />\n`)
+      expect(found.map((error) => error.code)).toEqual(["tooDeep"])
+      expect(found[0]?.location.span.start).toEqual({ line: 3, column: 18 })
+    })
+
     it("reads a list of 500 options, which is long and nests little", () => {
       const options = Array.from({ length: 500 }, (_, i) => `{ value: "v${i}", label: [("L")] }`)
       expect(codesOf(`<Run id="a" args={[${options.join(", ")}]} />`)).not.toContain("tooDeep")
