@@ -1,28 +1,34 @@
 /**
- * Every process Runbooks waits on gives up on one that never answers.
+ * A process Runbooks starts through ProcessSpawner and waits on gives up on
+ * one that never answers.
  *
  * Each git method and each other caller of ProcessSpawner in the core runs
- * here on the test's clock, once for each process it starts: that process
- * never prints, exits or closes a stream, and the others answer at once. A
- * call still waiting after days of that clock would wait for ever on a git
- * or a gh that hangs (on a credential prompt, a network that drops
- * packets, a lock), and the person waiting sees a spinner that never ends.
- * A call gives up when it ends, failing or not, with the silent process
- * stopped.
+ * here on the test's clock, once from each place in the order of the
+ * processes it starts: from that place on, each process never prints,
+ * exits or closes a stream, and each before it answers at once with
+ * nothing. A call still waiting after days of that clock would wait for
+ * ever on a git or a gh that hangs (on a credential prompt, a network that
+ * drops packets, a lock), and the person waiting sees a spinner that never
+ * ends. A call gives up when it ends, failing or not, with its silent
+ * processes stopped. A call that never ends though each process it started
+ * answered waits on something that isn't a process, and fails too.
  *
  * Every file under packages/ and blocks/ that spawns through ProcessSpawner
- * is named in SPAWN_SITES: run here, covered by a named test elsewhere, or
- * exempt with its reason. A new spawn site fails until it is named, and a
- * new GitClient method fails the typecheck until it has a case.
+ * is run by a case here (RUN_HERE, from the cases), or named in
+ * SPAWN_SITES: covered by a test it names, or exempt with its reason. A new
+ * spawn site fails until it is named, and a new GitClient method fails the
+ * typecheck until it has a case.
+ *
+ * Not covered: a process a call starts only after another printed
+ * something, since each process that answers prints nothing.
  */
 import { describe, expect, it } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
-import { cliScopes } from "../domain/github/auth.ts"
+import { cliScopes, detectCliCredentials } from "../domain/github/auth.ts"
 import { detectCliCredentialsForHost } from "../domain/gitlab/auth.ts"
-import { detectCliToken } from "../domain/git/cli-token.ts"
 import { gitCliClient } from "../domain/git/gitCliClient.ts"
 import { coldReadSystemPems } from "../domain/tls/system-ca.ts"
 import { probeGhStatus, probeGlabStatus } from "../domain/vcs/cli-status.ts"
@@ -40,9 +46,9 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../..")
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
- * How many days of the test's clock a call gets to give up on its silent
- * process: more than one, so a call that waits out a deadline and then
- * starts its silent process again is still followed to its end.
+ * How many days of the test's clock a call gets to give up: more than one,
+ * so a call that gives up on one silent process and starts another, silent
+ * too (a fallback, a retry), is followed to its end.
  */
 const DAYS = 8
 
@@ -51,28 +57,32 @@ const SETTLE_TURNS = 200
 
 type Needs = GitClient | ProcessSpawner | FileSystem | Environment
 
-/** The most processes one call is followed through, each in turn the silent one. */
+/**
+ * The most processes one call is followed through. A call that reaches one
+ * more fails the test, so none is left unchecked past it.
+ */
 const MAX_PROCESSES = 12
 
-/** What a call did when one of its processes never answered and the rest answered at once. */
+/** What a call did when its processes went silent from one place in its order on. */
 interface Silence {
   /** Each process it started: its command and first argument. */
   readonly started: ReadonlyArray<string>
-  /** Whether it started the silent one at all. */
+  /** Whether it started a process at the place silence begins. */
   readonly reached: boolean
   /** Whether it ended within DAYS days of the test's clock. */
   readonly ended: boolean
-  /** Whether the silent process was still running when it ended. */
+  /** Whether a silent process was still running when it ended. */
   readonly leftRunning: boolean
 }
 
 /**
- * Runs `call`. The process it starts `silentAt`-th (from 0) never prints,
- * exits or closes a stream; each other process ends at once, with nothing
- * said and exit code 0. Following the silent one through each place in
- * turn reaches each process a call starts, not only its first: a call
- * whose first process is a config read with a deadline still has its
- * command reached.
+ * Runs `call`. Each process it starts from the `silentAt`-th on (from 0)
+ * never prints, exits or closes a stream; each before it ends at once,
+ * with nothing said and exit code 0. Moving the place silence begins
+ * through the call's order reaches each process it starts, not only its
+ * first: a call whose first process is a config read with a deadline still
+ * has its command reached, and a fallback started after a silent process
+ * is silent too, as a peer that stopped answering stays stopped.
  */
 const silence = (
   call: Effect.Effect<unknown, unknown, Needs>,
@@ -80,9 +90,9 @@ const silence = (
 ): Promise<Silence> => {
   const spawner = makeControlledSpawner()
   const answered = new Set<number>()
-  const answerOthers = () =>
+  const answerBefore = () =>
     spawner.processes.forEach((process, index) => {
-      if (index === silentAt || answered.has(index)) return
+      if (index >= silentAt || answered.has(index)) return
       answered.add(index)
       process.finish(0)
     })
@@ -92,7 +102,7 @@ const silence = (
       const fiber = yield* Effect.forkChild(Effect.exit(call))
       const settle = Effect.gen(function* () {
         for (let turn = 0; turn < SETTLE_TURNS && fiber.pollUnsafe() === undefined; turn++) {
-          answerOthers()
+          answerBefore()
           yield* Effect.yieldNow
         }
       })
@@ -102,12 +112,13 @@ const silence = (
         yield* settle
       }
       const ended = fiber.pollUnsafe() !== undefined
-      const silent = spawner.processes[silentAt]
       const outcome = {
         started: started(),
-        reached: silent !== undefined,
+        reached: spawner.processes.length > silentAt,
         ended,
-        leftRunning: ended && silent !== undefined && !silent.killed(),
+        leftRunning:
+          ended &&
+          spawner.processes.some((process, index) => index >= silentAt && !process.killed()),
       }
       if (!ended) yield* Fiber.interrupt(fiber)
       return outcome
@@ -196,8 +207,8 @@ const GIT_METHODS: { readonly [M in keyof GitClientShape]: GivesUp | StartsNone 
 
 /** The other callers of ProcessSpawner in the core, each by the call that reaches its spawn. */
 const OTHER_CALLS: Readonly<Record<string, GivesUp>> = {
-  "detectCliToken (gh auth token)": givesUp(
-    detectCliToken("gh", ["auth", "token"], 5_000),
+  "detectCliCredentials (gh auth token)": givesUp(
+    detectCliCredentials(),
     "packages/core/src/domain/git/cli-token.ts",
   ),
   "probeGhStatus (gh version)": givesUp(
@@ -232,27 +243,29 @@ const SILENT_PEER_EXEMPTIONS: Readonly<Record<string, string>> = {
     "it hands its caller the running git, which waits on it as it needs: its one caller, GitClone's run (blocks/git-clone/run.ts), is stopped by the engine at the block's timeLimit, CLONE_DEADLINE_MS",
 }
 
+/** The files whose spawn a case here runs: the GitClient's, and each other call's. */
+const RUN_HERE: ReadonlySet<string> = new Set([
+  GIT_CLIENT,
+  ...Object.values(OTHER_CALLS).map((call) => call.file),
+])
+
 /**
- * Each file under packages/ and blocks/ that spawns through ProcessSpawner,
- * and where its spawn is held to a deadline. This list only shrinks in its
- * exemptions: a site is never made exempt without the reason it is safe to
- * wait, and an exempt site that stops spawning fails the test until its
- * entry is removed.
+ * Each other file under packages/ and blocks/ that spawns through
+ * ProcessSpawner: covered by a test it names, or exempt with its reason. A
+ * file a case here runs is in RUN_HERE, from the cases themselves, so a
+ * case taken away takes its file out with it.
+ *
+ * This list only shrinks in its exemptions: a site is never made exempt
+ * without the reason it is safe to wait, and a site that stops spawning
+ * fails the test until its entry is removed.
  */
 const SPAWN_SITES: Readonly<
   Record<
     string,
-    | { readonly here: string }
     | { readonly coveredBy: { readonly file: string; readonly test: string } }
     | { readonly exempt: string }
   >
 > = {
-  [GIT_CLIENT]: { here: "each GitClient method" },
-  "packages/core/src/domain/git/cli-token.ts": { here: "detectCliToken" },
-  "packages/core/src/domain/vcs/cli-status.ts": { here: "probeGhStatus, probeGlabStatus" },
-  "packages/core/src/domain/github/auth.ts": { here: "cliScopes" },
-  "packages/core/src/domain/gitlab/auth.ts": { here: "detectCliCredentialsForHost" },
-  "packages/core/src/domain/tls/system-ca.ts": { here: "coldReadSystemPems" },
   "blocks/prerequisites/check.ts": {
     coveredBy: {
       file: "blocks/prerequisites/block.test.ts",
@@ -272,38 +285,62 @@ const SPAWN_SITES: Readonly<
 /** The place of a process in a call's order, for a person: 1st, 2nd, 3rd. */
 const nth = (index: number) => `${index + 1}${["st", "nd", "rd"][index] ?? "th"}`
 
-/** A message for a call that is still waiting: what to change. */
+/** A message for a call still waiting on a silent process: what to change. */
 const stillWaiting = (name: string, call: GivesUp, outcome: Silence, silentAt: number) =>
-  `${name} was still waiting after ${DAYS} days of the test's clock on the ${nth(silentAt)} process it started, \`${outcome.started[silentAt]}\`, which never printed or exited (it started ${outcome.started.map((s) => `\`${s}\``).join(", ")}). Give that spawn a deadline in ${call.file}: stop the process and fail once it has run past it, as runGit's limits do${call.file === GIT_CLIENT ? "" : ` in ${GIT_CLIENT}`}, or collectOutput's timeout.`
+  `${name} was still waiting after ${DAYS} days of the test's clock once the ${nth(silentAt)} process it started, \`${outcome.started[silentAt]}\`, and every one after it never printed or exited (it started ${outcome.started.map((s) => `\`${s}\``).join(", ")}). Give that spawn a deadline in ${call.file}: stop the process and fail once it has run past it, as runGit's limits do${call.file === GIT_CLIENT ? "" : ` in ${GIT_CLIENT}`}, or collectOutput's timeout.`
 
-/** Whether `call` gives up on each process it starts, that one silent and the rest answering. */
-const eachSilence = async (call: Effect.Effect<unknown, unknown, Needs>) => {
+/** A message for a call still waiting though each process it started answered. */
+const waitsOnNoProcess = (name: string, outcome: Silence) =>
+  `${name} never ended though each process it started (${outcome.started.map((s) => `\`${s}\``).join(", ") || "none"}) answered at once: it waits on something that isn't a process. Give that wait a deadline.`
+
+/** What a call did with silence from each place in its order on, and whether it started more processes than MAX_PROCESSES. */
+interface Silences {
+  /** By the place silence began: the call's outcome. */
+  readonly outcomes: ReadonlyArray<Silence>
+  readonly pastMax: boolean
+}
+
+/**
+ * Runs `call` with silence from each place in its order on, until it ends
+ * without reaching that place. A run that reaches no silent process and
+ * still never ends is kept: the call waits on something that isn't a
+ * process, and fails.
+ */
+const eachSilence = async (call: Effect.Effect<unknown, unknown, Needs>): Promise<Silences> => {
   const outcomes: Array<Silence> = []
-  for (let silentAt = 0; silentAt < MAX_PROCESSES; silentAt++) {
+  for (let silentAt = 0; silentAt <= MAX_PROCESSES; silentAt++) {
     const outcome = await silence(call, silentAt)
-    if (!outcome.reached) break
+    if (!outcome.reached) {
+      if (!outcome.ended) outcomes.push(outcome)
+      return { outcomes, pastMax: false }
+    }
+    if (silentAt === MAX_PROCESSES) return { outcomes, pastMax: true }
     outcomes.push(outcome)
   }
-  return outcomes
+  return { outcomes, pastMax: true }
 }
 
 /** Checks `name`'s call, or that its exemption is still needed. */
 const check = async (name: string, call: GivesUp | StartsNone) => {
-  const outcomes = await eachSilence(call.call)
+  const { outcomes, pastMax } = await eachSilence(call.call)
+  expect(
+    pastMax,
+    `${name} started more than ${MAX_PROCESSES} processes, which this test doesn't follow: raise MAX_PROCESSES`,
+  ).toBe(false)
   if (call.kind === "starts no process") {
+    const [outcome] = outcomes
     expect(
-      outcomes.map((outcome) => outcome.started),
-      `${name} started a process: give it a case that gives up on a silent one`,
-    ).toEqual([])
+      outcomes.length === 0 ? undefined : waitsOnNoProcess(name, outcome!),
+      `${name} must start no process and end`,
+    ).toBeUndefined()
     return
   }
   expect(
-    outcomes.length,
+    outcomes.some((outcome) => outcome.reached),
     `${name} started no process, so this case never reaches its spawn: give it the arguments or files that do`,
-  ).toBeGreaterThan(0)
+  ).toBe(true)
   const waiting = outcomes.findIndex((outcome) => !outcome.ended || outcome.leftRunning)
-  const exempt = SILENT_PEER_EXEMPTIONS[name]
-  if (exempt !== undefined) {
+  if (SILENT_PEER_EXEMPTIONS[name] !== undefined) {
     expect(
       waiting,
       `remove this entry from SILENT_PEER_EXEMPTIONS: ${name} now gives up on each process it starts`,
@@ -312,10 +349,11 @@ const check = async (name: string, call: GivesUp | StartsNone) => {
   }
   const outcome = outcomes[waiting]
   if (outcome === undefined) return
+  if (!outcome.reached) expect(outcome.ended, waitsOnNoProcess(name, outcome)).toBe(true)
   expect(outcome.ended, stillWaiting(name, call, outcome, waiting)).toBe(true)
   expect(
     outcome.leftRunning,
-    `${name} ended with its ${nth(waiting)} process, \`${outcome.started[waiting]}\`, still running: stop each process it started when it gives up (spawn it in a scope that closes)`,
+    `${name} ended with a process it started from the ${nth(waiting)} on, \`${outcome.started[waiting]}\` or after, still running: stop each process it started when it gives up (spawn it in a scope that closes)`,
   ).toBe(false)
 }
 
@@ -355,7 +393,11 @@ const programFiles = (): ReadonlyArray<string> =>
       ),
   )
 
-/** Whether `text` spawns through a ProcessSpawner: a `.spawn(` on one. */
+/**
+ * Whether `text` spawns through a ProcessSpawner: a `.spawn(` on one. It
+ * misses a spawn reached another way, such as `const { spawn } = yield*
+ * ProcessSpawner` then `spawn(…)`, which no file does today.
+ */
 const spawnsThroughSpawner = (text: string) =>
   /\bProcessSpawner\b/.test(text) && /\.\s*spawn\(/.test(text)
 
@@ -364,19 +406,24 @@ describe("each spawn site", () => {
     spawnsThroughSpawner(readFileSync(resolve(REPO_ROOT, file), "utf8")),
   )
 
-  it("is named in SPAWN_SITES, run here, covered by a named test, or exempt with its reason", () => {
-    const unnamed = sites.filter((file) => SPAWN_SITES[file] === undefined)
+  it("is run here, covered by a test it names, or exempt with its reason", () => {
+    const unnamed = sites.filter((file) => !RUN_HERE.has(file) && SPAWN_SITES[file] === undefined)
     expect(
       unnamed,
-      `these files spawn through ProcessSpawner and are not in SPAWN_SITES: give each call a case here that gives up on a silent process, or name the test that shows it does`,
+      `these files spawn through ProcessSpawner and nothing here names them: give each call a case in OTHER_CALLS that gives up on a silent process, or name in SPAWN_SITES the test that shows it does`,
     ).toEqual([])
   })
 
-  it("still spawns, for each site SPAWN_SITES names", () => {
-    const gone = Object.keys(SPAWN_SITES).filter((file) => !sites.includes(file))
+  it("is named once: run here or in SPAWN_SITES, not both", () => {
+    const both = Object.keys(SPAWN_SITES).filter((file) => RUN_HERE.has(file))
+    expect(both, `remove these entries from SPAWN_SITES: a case here runs their spawn`).toEqual([])
+  })
+
+  it("still spawns, for each file a case runs or SPAWN_SITES names", () => {
+    const gone = [...RUN_HERE, ...Object.keys(SPAWN_SITES)].filter((file) => !sites.includes(file))
     expect(
       gone,
-      `remove these entries from SPAWN_SITES: they no longer spawn through ProcessSpawner`,
+      `these files no longer spawn through ProcessSpawner: remove their entries from SPAWN_SITES, or point their cases' file at the one that spawns`,
     ).toEqual([])
   })
 
