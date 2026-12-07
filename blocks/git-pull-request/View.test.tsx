@@ -503,6 +503,13 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     )
   })
 
+  it("lets a long folder name break anywhere, so no name of 255 characters pushes the line past the form", () => {
+    opened(
+      changes({ files: 1, counted: 1, additions: 1, nested: ["x".repeat(255)], nestedCount: 1 }),
+    )
+    expect(toggle().nextElementSibling?.className).toContain("[overflow-wrap:anywhere]")
+  })
+
   it("names the folders that are repositories of their own, which it leaves out, and how many more there are", () => {
     opened(changes({ files: 1, counted: 1, additions: 1, nested: ["vendor"], nestedCount: 1 }))
     expect(said()).toContain("It leaves out 1 folder that is a git repository of its own: vendor.")

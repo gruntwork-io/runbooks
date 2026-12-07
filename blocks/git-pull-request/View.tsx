@@ -265,7 +265,7 @@ function Disclosure({
         <span className="font-medium">{DISCLOSURE}</span>
       </button>
       {open ? (
-        <p className="m-0 mt-1.5 ml-5 text-xs leading-relaxed text-muted-foreground">
+        <p className="m-0 mt-1.5 ml-5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
           <Summary changes={changes} noun={noun} oneLine={oneLine} />
         </p>
       ) : null}
