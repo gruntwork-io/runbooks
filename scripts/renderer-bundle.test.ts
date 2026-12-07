@@ -23,14 +23,16 @@ const ENTRY_ID = "renderer-bundle-entry"
 
 /**
  * Gzipped bytes the bundle may reach, so a change that pulls in much more of
- * Effect fails here. Measured at 43,627 on 2026-12-01 with Effect 4.1.2 and
- * Vite 8.3.6. A bundle keeps every top-level schema of a module it loads,
- * used or not, unless it is marked `@__PURE__`: the protocol imports modules
- * that hold only what the window reads (document/tree.ts, not
- * document/document.ts), and scripts/plugin-types.ts marks each generated
- * schema.
+ * Effect fails here. Measured at 62,046 on 2026-12-07 with Effect 4.1.5 and
+ * Vite 8.3.8, with the window's client of the engine in it, and set about
+ * 5.5 KiB above that: the room the event decoder alone had under 48 KiB
+ * when it measured 43,627 on 2026-12-01. A bundle keeps every top-level
+ * schema of a module it loads, used or not, unless it is marked
+ * `@__PURE__`: the protocol imports modules that hold only what the window
+ * reads (document/tree.ts, not document/document.ts), and
+ * scripts/plugin-types.ts marks each generated schema.
  */
-const MAX_GZIP_BYTES = 48 * 1024
+const MAX_GZIP_BYTES = 66 * 1024
 
 let dir: string
 let chunk: Rollup.OutputChunk
