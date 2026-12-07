@@ -89,13 +89,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before: "A Command exiting 2 is shown as a failure",
     after: "A warning that publishes outputs",
     unpinned:
-      "No fixture has a Command that exits 2. The Checks that do already expect warn. The engine's exit-code table (phase 2, work product 2.5) tests it for every task.",
+      "No fixture has a Command that exits 2. The Checks that do already expect warn. The engine's exit-code table (packages/core/src/engine/exitCodes.test.ts) tests it for every task.",
   },
   ambientCredentials: {
     before: "Ambient credential variables are loaded into every script",
     after: "Stripped unless a credential block is named",
     unpinned:
-      "The fixtures' tests already blank the credential variables they care about, and the runs that read credentials without naming a block use gh or az, which read their own config files, and are skipped in tests. The per-run environment builder (phase 2, work product 2.4) tests the stripping.",
+      "The fixtures' tests already blank the credential variables they care about, and the runs that read credentials without naming a block use gh or az, which read their own config files, and are skipped in tests. The per-run environment builder (packages/core/src/engine/env.test.ts) tests the stripping.",
   },
   generateButton: {
     before: "TemplateInline with generateFile writes on mount",
@@ -111,7 +111,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before: 'A mistyped block reference waits ("Waiting for…") forever',
     after: "A configuration error with the line",
     unpinned:
-      "No fixture has a mistyped reference. parseRunbook (phase 1, work product 1.4) tests it; the document contract's tests already state it.",
+      "No fixture has a mistyped reference. parseRunbook tests it; the document contract's tests already state it.",
   },
   repository: {
     before: 'A pull request block on a page with two repositories uses the "active" one',
