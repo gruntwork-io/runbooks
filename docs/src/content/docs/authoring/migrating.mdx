@@ -13,7 +13,7 @@ Run [`runbooks validate`](/commands/cli-reference/#runbooks-validate) on your ru
 runbooks validate ./...
 ```
 
-A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names something that still runs but may not do what you meant, such as a prop `envFrom` replaces, and what to write instead. The app shows both in the runbook, and a [runbook test](/authoring/testing/) fails each test case that has no `config_error` step on it. A runbook lists its first 100 errors, in file order, and one more that counts the rest: fix those, then run `runbooks validate` again.
+A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names something that still runs but may not do what you meant, such as a prop `envFrom` replaces, and what to write instead. The app shows both in the runbook, and a [runbook test](/authoring/testing/) fails each test case that has no `config_error` step on it. A runbook lists its first 100 errors, in file order, and counts the rest: fix those, then run `runbooks validate` again.
 
 `runbooks validate` reports most changes, but these change what a runbook does with no error and no warning:
 

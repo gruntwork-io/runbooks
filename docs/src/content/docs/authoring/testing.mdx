@@ -683,7 +683,7 @@ The runner prints each runbook's configuration warnings, such as a [deprecated p
 
 ### Configuration errors
 
-The runner prints each runbook's configuration errors under its name, in file order, whether or not a step runs the block: a duplicate block ID and a prop with the wrong type are two. They are the errors the app lists when it opens the runbook, the ones only the engine finds among them, such as an output that names a field its form doesn't have. A runbook lists its first 100 errors and one more that counts the rest, as the app does. The JSON report holds them in each runbook's `errors`, and the JUnit report in the suite's `<system-err>`.
+The runner prints each runbook's configuration errors under its name, in file order, whether or not a step runs the block: a duplicate block ID and a prop with the wrong type are two. Once a test case has opened the runbook, they are the errors the app lists when it opens it, the ones only the engine finds among them, such as an output that names a field its form doesn't have. If no test case opened it, such as when its test file is not valid, they are the parser's alone, as `runbooks validate` lists them. A runbook lists its first 100 errors and counts the rest, as the app does. The JSON report holds them in each runbook's `errors`, and the JUnit report in the suite's `<system-err>`.
 
 A runbook with a configuration error fails each of its test cases that has no `config_error` step. The test case fails before any block runs. The first one to fail gives the number of errors, then each as the app lists it: the block's tag, the line, and the error. Each later test case of the runbook says it has the same, so the report holds the errors once.
 
