@@ -68,6 +68,9 @@ export const command = defineTask({
   // The old app's wording: "Run this command:" for an inline one, "Run this script:" for a file.
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this command:", file: "Run this script:" }),
+  // Run and Running, as the frame says them for a block with no words, and the Reset the window
+  // draws once a run has ended: a task offers one only where its block names it.
+  labels: { run: "Run", running: "Running", reset: "Reset" },
   shown: {
     props: ["successMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "failMessage", "runningMessage"],

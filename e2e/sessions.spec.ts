@@ -24,9 +24,8 @@
  *   (`TaskBlock.staysDone`);
  * - a submitted form is Done and offers Submit and Undo Submit, where
  *   today's hid Submit (`submitStays` in baseline/behaviour-changes.ts);
- * - a GitClone that used its checkout is Done and offers Reset, where
- *   today's offered Stop using this repo (blocks/git-clone/docs.mdx, What
- *   changed);
+ * - a GitClone that used its checkout is Done and offers Stop using this
+ *   repo, as today's does (blocks/git-clone/docs.mdx, What changed);
  * - a new session asks for trust again (finish.spec.ts), so each wait for
  *   the runbook trusts it if the app asks.
  *
@@ -540,7 +539,9 @@ test.describe("Saved sessions", () => {
       await expect(use).toBeEnabled({ timeout: 30_000 })
       await use.click()
       await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
-      await expect(block.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
+      await expect(
+        block.getByRole("button", { name: "Stop using this repo", exact: true }),
+      ).toBeVisible()
     } finally {
       await first.app.close()
     }
@@ -551,7 +552,9 @@ test.describe("Saved sessions", () => {
       // The checkout is still in use, and its outputs are there for the next block.
       const block = blockOf(second.page, "repo")
       await expect(block.locator(".block-status")).toHaveText("Done")
-      await expect(block.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
+      await expect(
+        block.getByRole("button", { name: "Stop using this repo", exact: true }),
+      ).toBeVisible()
       const where = await run(second.page, "where")
       await expect(where.getByLabel("Log output", { exact: true })).toContainText(
         `repo=${checkout}`,
@@ -570,7 +573,9 @@ test.describe("Saved sessions", () => {
       ).toBeVisible({
         timeout: 30_000,
       })
-      await expect(block.getByRole("button", { name: "Reset", exact: true })).toHaveCount(0)
+      await expect(
+        block.getByRole("button", { name: "Stop using this repo", exact: true }),
+      ).toHaveCount(0)
       // Its outputs went with it.
       await expect(
         blockOf(third.page, "where").getByRole("button", { name: "Run", exact: true }),

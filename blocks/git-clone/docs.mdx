@@ -218,9 +218,9 @@ For a repository past a limit:
 
 ## Outputs
 
-Once a clone is done, the block says **Clone complete** in green in place of its form, with how many files it downloaded and its **Local path** in the session's working folder, which the button beside it copies in full. **Reset** brings the form back.
+Once a clone is done, the block says **Clone complete** in green in place of its form, with how many files it downloaded and its **Local path** in the session's working folder, which the button beside it copies in full. **Clone again** brings the form back.
 
-Once a [local checkout](#using-a-local-checkout) is in use, the block says **Using local checkout** in the same green in place of its form, with how many files the checkout tracks, its **Remote** (the URL its config names, without a password or token, left out when it has none) and its **Repository path** in the session's working folder, which the button beside it copies in full. **Reset** brings the form back, and is how a user stops using the checkout: the blocks that read the block's outputs or its repository wait for it again, and the folder stays. **Use existing** clones nothing and has no summary: the block keeps its form.
+Once a [local checkout](#using-a-local-checkout) is in use, the block says **Using local checkout** in the same green in place of its form, with how many files the checkout tracks, its **Remote** (the URL its config names, without a password or token, left out when it has none) and its **Repository path** in the session's working folder, which the button beside it copies in full. **Stop using this repo** brings the form back and stops using the checkout: the blocks that read the block's outputs or its repository wait for it again, and the folder stays. **Use existing** clones nothing and has no summary: the block keeps its form.
 
 Below the log, **View Outputs** lists the outputs, as every block's does, closed until the user opens it (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)). A clone in the session's working folder shows there as `session/infra`, with its whole path on hover.
 
@@ -238,7 +238,7 @@ Later blocks read them as `{{ .outputs.<id>.clone_path }}`. A block that names t
 
 ## In a resumed session
 
-A [resumed session](/commands/sessions/#resuming-a-session) shows the block as it was, with its outputs, and then checks that its repository is still there: a git checkout whose top folder is the one the block cloned or selected. If it isn't, the block starts over, as **Reset** starts it: its outputs are withdrawn, and the blocks that read them or its repository wait for it again. The block then says **This block's repository is gone**, and why:
+A [resumed session](/commands/sessions/#resuming-a-session) shows the block as it was, with its outputs, and then checks that its repository is still there: a git checkout whose top folder is the one the block cloned or selected. If it isn't, the block starts over, as **Clone again** and **Stop using this repo** start it: its outputs are withdrawn, and the blocks that read them or its repository wait for it again. The block then says **This block's repository is gone**, and why:
 
 - there is no folder there;
 - it is a file, not a folder;
@@ -319,7 +319,7 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - The clone's settings are a form: the user edits **Ref**, **Repo Path** and **Local Path** in **Additional Settings** and clicks **Clone**. On the local source the same button says **Use This Repo**, as before.
 - **Clone** stays clickable while the only problem is the form's own fields: clicking it clones nothing, shows each field's message, and says how many there are. Before, it was off while **Git URL** was empty.
 - A clone into a folder that is already there asks to **Delete & Clone**, **Use existing** or **Cancel**. Before, it offered **Delete & Clone** and **Cancel**. **Use existing** is new: it uses a checkout of the same repository as the clone's result.
-- After a run, the block offers **Clone** (or **Use This Repo**) and **Reset**. **Clone** runs it again at once, so a clone into the folder it made asks what to do with the folder. **Reset** starts the block over: the blocks that read its outputs or its repository wait for it again, and the folder stays. Before, the block offered one button, **Clone again**, or **Stop using this repo** on the local source, which started it over as **Reset** does.
+- Once the block is done, **Clone again**, or **Stop using this repo** on the local source, takes the place of **Clone** (or **Use This Repo**) in the buttons below the result, where earlier versions drew it in the result's heading. It starts the block over as before: the blocks that read its outputs or its repository wait for it again, the folder stays, and the form comes back.
 - A local checkout must be in the session's working folder, named relative to it. Before, `prefilledRepoDir` and **Browse…** took any folder, an absolute path included. A checkout anywhere else is adopted instead: **Adopt Checkout** clones it into the working folder, with no network (see [Adopting a checkout](#adopting-a-checkout)).
 - A local checkout must be its top folder. Before, any folder inside a checkout worked.
 - A local checkout needs Git 2.38 or later. Before, Git 2.31 to 2.37 worked too, with a check of their own for folders of repository files.

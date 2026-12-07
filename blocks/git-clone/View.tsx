@@ -13,8 +13,9 @@
  * It draws the summary from what the run found (`CloneFindings`), which a
  * run that is Use existing's doesn't give, so that one draws only the
  * markdown. Today's "Clone again" and "Stop using this repo" are the
- * frame's Reset below the summary. The frame's task view
- * below draws the form, the buttons, the log and the outputs. As the block
+ * frame's button below the summary, the words the block names for its
+ * reset (`TaskLabels.reset`). The frame's task view below draws the form,
+ * the buttons, the log and the outputs. As the block
  * folds them (`folds`), the frame draws no form while the summary shows,
  * and the outputs start folded, as today's.
  *

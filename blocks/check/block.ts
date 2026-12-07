@@ -78,7 +78,8 @@ export const check = defineTask({
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this check:", file: "Run this check script:" }),
   // Today's button and running line. The frame's status line has no ellipsis, as Command's "Running" has none.
-  labels: { run: "Check", running: "Checking" },
+  // Its Reset is the one the window draws once a run has ended, as Command's is.
+  labels: { run: "Check", running: "Checking", reset: "Reset" },
   shown: {
     props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
