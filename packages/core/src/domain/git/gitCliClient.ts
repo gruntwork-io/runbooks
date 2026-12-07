@@ -1085,7 +1085,17 @@ function makeGitClient(deps: Deps): GitClientShape {
 
     getInfo: (repoPath: string) =>
       Effect.gen(function* () {
-        const branchLines = yield* runGit(deps, ["rev-parse", "--abbrev-ref", "HEAD"], repoPath)
+        // HEAD's commit, none on an unborn branch (a repository with no commit
+        // yet). git can't abbreviate an unborn HEAD, so it is asked for the
+        // branch HEAD names: the repository's checkout is that branch.
+        const commitSha = yield* resolveHead(deps, repoPath)
+        const branchLines = yield* runGit(
+          deps,
+          commitSha === undefined
+            ? ["symbolic-ref", "--short", "HEAD"]
+            : ["rev-parse", "--abbrev-ref", "HEAD"],
+          repoPath,
+        )
         let branch = branchLines[0] ?? ""
 
         // Determine ref type. A named branch is a branch even when its tip is
@@ -1114,12 +1124,6 @@ function makeGitClient(deps: Deps): GitClientShape {
           Effect.map((lines) => lines[0] && stripUrlCredentials(lines[0])),
           Effect.orElseSucceed(() => undefined),
         )
-
-        // Get commit SHA
-        const shaLines = yield* runGit(deps, ["rev-parse", "HEAD"], repoPath).pipe(
-          Effect.catch(() => Effect.succeed([] as string[])),
-        )
-        const commitSha = shaLines[0]
 
         return { branch, refType, remoteUrl, commitSha } satisfies GitInfo
       }),

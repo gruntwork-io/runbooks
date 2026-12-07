@@ -4228,8 +4228,8 @@ export type RepositoryInfo = typeof RepositoryInfo.Type
  * Person only, as the Files panel's other reads. What the block's
  * repository has checked out, and its `origin`: what the Repository
  * context's header shows, and the repository dropdown tells apart. A
- * repository with no commit yet has no ref git can name: it is
- * `RepositoryUnreadable`.
+ * repository with no commit yet gives the branch HEAD names, and no
+ * commit.
  */
 export class GetRepositoryInfo extends Rpc.make("GetRepositoryInfo", {
   payload: block,
