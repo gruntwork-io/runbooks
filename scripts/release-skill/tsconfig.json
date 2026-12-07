@@ -1,0 +1,13 @@
+// The release skill's tests. Its scripts are in .claude/skills/release/,
+// where bun test doesn't look, so their tests are here. They run under bun
+// test, so they get Bun's types, and the DOM's, which the page's side of
+// the capture's watch (capture-checks.ts) is written against.
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["bun-types"],
+    "tsBuildInfoFile": "../../node_modules/.tmp/scripts-release-skill.tsbuildinfo"
+  },
+  "include": ["*.ts"]
+}

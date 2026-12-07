@@ -3,6 +3,7 @@
 // package. scripts/plugins/, scripts/boilerplate/, scripts/cli/,
 // scripts/docs/, scripts/source/ and scripts/test-files/ import the new
 // tree's packages by name, through their own tsconfig.json.
+// scripts/release-skill/ has its own for the DOM's types.
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
@@ -16,6 +17,7 @@
     "boilerplate/**",
     "cli/**",
     "docs/**",
+    "release-skill/**",
     "source/**",
     "test-files/**"
   ]
