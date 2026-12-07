@@ -831,6 +831,30 @@ describe("the fake credential plugin", () => {
     expect(result.pinned).toBe("pinMismatch")
   })
 
+  it("answers pinMismatch to a select that leaves the pins of its sign-in, as the plugins do, and takes the pinned target", async () => {
+    const pinned: Constraints = {
+      pins: { account: "111111111111", role: "Admin" },
+      requirements: [],
+    }
+    const result = await withFake((provider) =>
+      Effect.gen(function* () {
+        yield* signIn(provider, "token", { token: TOKEN }, pinned)
+        const other = yield* kindOf(provider.select({ account: "222222222222", role: "Admin" }))
+        const none = yield* kindOf(provider.select({ account: "111111111111", role: null }))
+        const same = yield* provider.select({ account: "111111111111", role: "Admin" })
+        return { other, none, same: same.targets }
+      }),
+    )
+    expect(result).toEqual({
+      other: "pinMismatch",
+      none: "pinMismatch",
+      same: {
+        account: { id: "111111111111", name: "Production" },
+        role: { id: "Admin", name: "Admin" },
+      },
+    })
+  })
+
   it("answers any error a script names, one this app does not know included", async () => {
     const kinds = await withFake(
       (provider) => Effect.all([kindOf(provider.detect([], NONE)), kindOf(provider.env)]),
