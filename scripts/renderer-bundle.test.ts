@@ -3,9 +3,9 @@
  * through its client (packages/app-renderer/src/engine.ts), which makes an
  * `RpcClient` of the whole engine protocol, and decodes every event with
  * the protocol's schemas. This bundles exactly that for the browser with
- * Vite, as the renderer build does, and checks that the result needs
- * nothing from Node, never evaluates code (so the app's CSP can drop
- * 'unsafe-eval'), runs, and stays within a size budget.
+ * Vite and checks that the result needs nothing from Node, never evaluates
+ * code (so the app's CSP can drop 'unsafe-eval'), runs, and stays within a
+ * size budget.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -22,11 +22,14 @@ const CLIENT = path.join(ROOT, "packages/app-renderer/src/engine.ts")
 const ENTRY_ID = "renderer-bundle-entry"
 
 /**
- * Gzipped bytes the bundle may reach, so a change that pulls in much more of
- * Effect fails here. Measured at 62,046 on 2026-12-07 with Effect 4.1.5 and
- * Vite 8.3.8, with the window's client of the engine in it, and set about
- * 5.5 KiB above that: the room the event decoder alone had under 48 KiB
- * when it measured 43,627 on 2026-12-01. A bundle keeps every top-level
+ * Gzipped bytes the bundle may reach, minified, so a change that pulls in
+ * much more of Effect fails here: Stream adds about 25 KB. The window's own
+ * build doesn't minify, and ships these modules in about 3.6 times the
+ * bytes (223,591 unminified), so this measures their share of the window,
+ * not what it loads. Measured at 62,046 on 2026-12-07 with Effect 4.1.5 and
+ * Vite 8.3.8, with the window's client of the engine in it, and set 5,538
+ * bytes above that: the room the event decoder alone had under 48 KiB when
+ * it measured 43,627 on 2026-12-01. A bundle keeps every top-level
  * schema of a module it loads, used or not, unless it is marked
  * `@__PURE__`: the protocol imports modules that hold only what the window
  * reads (document/tree.ts, not document/document.ts), and
@@ -80,7 +83,11 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-describe("the renderer bundle of Effect Schema and the engine protocol", () => {
+describe("the renderer bundle of the window's client of the engine and its event decoder", () => {
+  it("holds the window's client of the engine", () => {
+    expect(chunk.moduleIds).toContain(path.join(ROOT, "packages/app-renderer/src/engine.ts"))
+  })
+
   it("imports nothing, from Node or anywhere else", () => {
     expect(chunk.imports).toEqual([])
     expect(chunk.dynamicImports).toEqual([])
