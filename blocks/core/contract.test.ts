@@ -40,7 +40,7 @@ import {
   type TaskEvent,
   TaskFailed,
   type TaskInput,
-  type TaskLabels,
+  TaskLabels,
   type TaskQuestion,
   type TaskReads,
   type TaskValues,
@@ -208,6 +208,20 @@ describe("labelsOf", () => {
   })
 })
 
+describe("TaskLabels", () => {
+  const decode = Schema.decodeUnknownResult(TaskLabels)
+  const words = { run: "Generate", running: "Generating" }
+
+  it("keeps the size its block draws its run button at, and refuses one the window has no name for", () => {
+    expect(Result.getOrThrow(decode({ ...words, size: "default" }))).toEqual({
+      ...words,
+      size: "default",
+    })
+    expect(Result.getOrThrow(decode(words))).toEqual(words)
+    expect(Result.isFailure(decode({ ...words, size: "huge" }))).toBe(true)
+  })
+})
+
 describe("block definitions", () => {
   it("accepts one block of each class", () => {
     const note = defineDisplay({
@@ -311,6 +325,8 @@ describe("what the compiler rejects", () => {
       running: "Probing"
       again: "Probe again"
     }>().toExtend<TaskLabels>()
+    expectTypeOf<{ run: "Probe"; running: "Probing"; size: "default" }>().toExtend<TaskLabels>()
+    expectTypeOf<{ run: "Probe"; running: "Probing"; size: "huge" }>().not.toExtend<TaskLabels>()
   })
 
   it("a message that is no prop the task shows, or not text, or for no status", () => {

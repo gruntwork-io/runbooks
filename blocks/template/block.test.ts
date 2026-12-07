@@ -447,11 +447,13 @@ describe("Template's contract", () => {
       step: true,
       effects: ["files"],
     })
+    // Today's Generate is a button of the kit's default size, where Clone and Create Pull Request are small.
     expect(asTask(view).labels).toEqual({
       run: "Generate",
       running: "Generating",
       again: "Update",
       done: "Up to date",
+      size: "default",
     })
   })
 

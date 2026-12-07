@@ -1089,6 +1089,24 @@ describe("GitClone's form", () => {
     const useIt = { run: "Use This Repo", running: "Selecting" }
     expect(labels).toEqual([useIt, useIt, { run: "Clone", running: "Cloning" }])
   })
+
+  it("draws its run at the frame's small size on each source, as today's Clone and Use This Repo: its words declare no size", async () => {
+    const labels = await withSession(
+      [
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        '<GitClone id="local" title="Use it" prefilledRepoDir="infra-live" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.forEach(["c", "local"], (id) =>
+          Effect.map(
+            s.client.GetBlock({ session: s.session, block: blockId(id) }),
+            (view) => asTask(view).labels,
+          ),
+        ),
+      REMOTE,
+    )
+    expect(labels.map((words) => words !== undefined && "size" in words)).toEqual([false, false])
+  })
 })
 
 describe("GitClone runs no git", () => {

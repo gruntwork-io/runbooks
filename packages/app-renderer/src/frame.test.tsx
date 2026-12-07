@@ -2478,7 +2478,7 @@ describe("a task's default view", () => {
     ])
   })
 
-  it("draws a filled run button for a task with a form of its own, as today's Clone and Generate, and Cancel only while it runs", () => {
+  it("draws a filled run button for a task with a form of its own, as today's Clone, and Cancel only while it runs", () => {
     const clone = placed({ id: "clone", effects: ["process", "network"] })
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
@@ -2502,6 +2502,31 @@ describe("a task's default view", () => {
       ["Clone", true],
       ["Cancel", false],
     ])
+  })
+
+  it("draws a run button at the size its block declares: small, as today's Clone, unless it says the default, as today's Generate", () => {
+    const run = (labels: Record<string, unknown>, fields: ReadonlyArray<unknown>) =>
+      rowOf(
+        page(
+          followingViews(
+            view("gen", { _tag: "Idle" }, { actions: ["run", "setValues"], fields, labels }),
+          ),
+          placed({ id: "gen" }),
+        ),
+      )[0]?.look
+    const clone = { run: "Clone", running: "Cloning" }
+    const generate = { run: "Generate", running: "Generating", size: "default" }
+    // With a form of its own it is filled.
+    expect(run(clone, [REGION])).toBe(cn(buttonVariants({ variant: "default", size: "sm" })))
+    expect(run(generate, [REGION])).toBe(
+      cn(buttonVariants({ variant: "default", size: "default" })),
+    )
+    // Without one it is outlined.
+    const probe = { run: "Probe", running: "Probing" }
+    expect(run(probe, [])).toBe(cn(buttonVariants(OUTLINE)))
+    expect(run({ ...probe, size: "default" }, [])).toBe(
+      cn(buttonVariants({ variant: "outline", size: "default" })),
+    )
   })
 
   it("says a run in its block's own words, on its button and while it runs", () => {
