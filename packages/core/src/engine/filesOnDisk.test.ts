@@ -4,7 +4,8 @@ import { Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { FileFact, FileText } from "../document/files.ts"
-import { diffHunks, filesOnDiskOf, lineDiff, lineDiffHead } from "./filesOnDisk.ts"
+import { diffHunks, lineDiff, lineDiffHead } from "../domain/files/lineDiff.ts"
+import { filesOnDiskOf } from "./filesOnDisk.ts"
 import { FilesOnDisk, LIMITS } from "./protocol.ts"
 
 const at = Schema.decodeSync(RunbookPath)

@@ -8,7 +8,7 @@
  */
 import path from "node:path"
 import { Effect } from "effect"
-import { lineDiff } from "../../engine/filesOnDisk.ts"
+import { lineDiff } from "./lineDiff.ts"
 import {
   type DiffLine,
   LIMITS,

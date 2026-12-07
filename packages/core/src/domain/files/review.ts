@@ -15,7 +15,7 @@
  *   app reviews it as empty text, so every line shows as added.
  * - A file that is gone is new again if it comes back.
  */
-import { lineDiff } from "../../engine/filesOnDisk.ts"
+import { lineDiff } from "./lineDiff.ts"
 import {
   type GeneratedFile,
   type GeneratedFiles,
