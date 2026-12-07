@@ -3877,7 +3877,11 @@ describe("resuming a credential", () => {
   })
 
   describe("a saved login's values", () => {
-    /** Values that go to a run's environment, and to the block's outputs, one of which is the path of a file the provider wrote. */
+    /**
+     * Values that go to a run's environment, to the block's outputs, or to
+     * both, one of which is the path of a file the provider wrote. The block
+     * declares no `CLOUD_ACCOUNT` output, so that value shows only in a run.
+     */
     const ROUTED: CredentialEnv = {
       values: [
         {
@@ -3891,7 +3895,7 @@ describe("resuming a credential", () => {
           name: "CLOUD_ACCOUNT",
           value: Redacted.make("111"),
           sensitive: false,
-          to: ["env"],
+          to: ["env", "output"],
           file: false,
         },
         {
@@ -3922,7 +3926,7 @@ describe("resuming a credential", () => {
           : Effect.succeed(Option.none()),
     })
 
-    /** Where each value of the block's saved login goes, and whether it is a file, as the session store holds it. */
+    /** Where each value of the block's saved login goes, as a set (sorted), and whether it is a file, as the session store holds it. */
     const savedRouting = (on: Machine) => {
       const row = on.database.events().find(({ kind }) => kind === "credential")
       if (row === undefined) throw new Error("The login was not saved.")
@@ -3936,11 +3940,16 @@ describe("resuming a credential", () => {
           }),
         ),
       )(Option.getOrThrow(testPlaintext(row.payload)))
-      return saved.values
+      return Object.fromEntries(
+        Object.entries(saved.values).map(([name, { to, file }]) => [
+          name,
+          { to: [...to].sort(), file },
+        ]),
+      )
     }
     const WHERE = {
       CLOUD_TOKEN: { to: ["env"], file: false },
-      CLOUD_ACCOUNT: { to: ["env"], file: false },
+      CLOUD_ACCOUNT: { to: ["env", "output"], file: false },
       token: { to: ["output"], file: false },
       account: { to: ["output"], file: true },
     }
