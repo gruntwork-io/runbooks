@@ -86,8 +86,9 @@ import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from
 import {
   type DocumentErrors,
   documentErrors,
-  type ErroredBlock,
   failedOnErrors,
+  kindsOf,
+  type MisconfiguredBlock,
 } from "./documentErrors.ts"
 
 type AssertionResult = typeof AssertionReport.Type
@@ -1743,17 +1744,24 @@ interface SharedErrors {
   readonly listed: Set<string>
 }
 
-/** The blocks a test case's `config_error` steps name, by index: each expects the errors of the blocks with its id. */
+/**
+ * The blocks a test case's `config_error` steps name, by index: each expects
+ * the errors of the blocks with its id. And the ids of those steps that
+ * name no block, each once, in step order.
+ */
 function namedForErrors(
   document: RunbookDocument,
   steps: ReadonlyArray<Step>,
-): ReadonlySet<number> {
+): { readonly named: ReadonlySet<number>; readonly missing: ReadonlyArray<string> } {
   const named = new Set<number>()
+  const missing = new Set<string>()
   for (const step of steps) {
     if (step.expect !== "config_error") continue
-    for (const node of nodesNamed(document, step.block)) named.add(node.index)
+    const nodes = nodesNamed(document, step.block)
+    if (nodes.length === 0) missing.add(step.block)
+    for (const node of nodes) named.add(node.index)
   }
-  return named
+  return { named, missing: [...missing] }
 }
 
 /**
@@ -1763,14 +1771,14 @@ function namedForErrors(
  * to name. A block with none left is left out.
  */
 function unexpectedBlocks(
-  misconfigured: ReadonlyArray<ErroredBlock & { readonly index: number }>,
+  misconfigured: ReadonlyArray<MisconfiguredBlock>,
   named: ReadonlySet<number>,
-): ReadonlyArray<ErroredBlock & { readonly index: number }> {
+): ReadonlyArray<MisconfiguredBlock> {
   return misconfigured.flatMap((block) => {
     const errors = named.has(block.index)
       ? block.errors.filter((error) => error.rest !== undefined)
       : block.errors
-    return errors.length === 0 ? [] : [{ index: block.index, tag: block.tag, errors }]
+    return errors.length === 0 ? [] : [{ ...block, errors }]
   })
 }
 
@@ -1779,7 +1787,7 @@ function unexpectedBlocks(
  * `r` when the error that counts the rest is one of them. Two cases that
  * leave the same errors have the same name, whichever steps leave them.
  */
-const setOf = (left: ReadonlyArray<ErroredBlock & { readonly index: number }>): string =>
+const setOf = (left: ReadonlyArray<MisconfiguredBlock>): string =>
   left
     .map(
       ({ index, errors }) =>
@@ -1815,12 +1823,12 @@ const runCaseFrom = <R extends Registry, E, Q>(
     if (misconfigured.length > 0) {
       const errors = (shared.errors ??= documentErrors(misconfigured, loaded.file))
       // A `config_error` step expects its own block's errors and no other's.
-      const named = namedForErrors(loaded.document, test.steps ?? [])
+      const { named, missing } = namedForErrors(loaded.document, test.steps ?? [])
       const left = unexpectedBlocks(misconfigured, named)
       if (left.length > 0) {
         const unexpected = named.size === 0 ? errors : documentErrors(left, loaded.file)
         const set = setOf(left)
-        const message = failedOnErrors(unexpected, shared.listed.has(set))
+        const message = failedOnErrors(unexpected, shared.listed.has(set), kindsOf(left), missing)
         shared.listed.add(set)
         return yield* failedCase(test.name, started, message)
       }
