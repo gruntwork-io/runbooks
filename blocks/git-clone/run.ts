@@ -125,6 +125,13 @@ const failed = (message: string) => new TaskFailed({ message })
 const namedPath = (path: string): string => namedWord(path, MAX_SHELL_WORD)
 
 /**
+ * What the system said of a path it could not use, as a message names a
+ * path (`namedPath`): its reason holds the path, which the repository or the
+ * author chose, so it is cut and its invisible characters are named too.
+ */
+const namedReason = (cause: unknown): string => namedPath(errorMessage(cause))
+
+/**
  * The failure of a clone from Git URL into `folder` that holds more than
  * `bound` allows, naming the bound, or the path too long to measure under,
  * and what the person can do instead: clone less, with Repo Path, when
@@ -577,13 +584,13 @@ const deleteCheckout = (folder: string, working: string) =>
       GitAsideError: ({ cause }) =>
         Effect.fail(
           failed(
-            `Runbooks deleted nothing: it could not move ${namedPath(folder)}/.git aside, which goes first: ${errorMessage(cause)}.`,
+            `Runbooks deleted nothing: it could not move ${namedPath(folder)}/.git aside, which goes first: ${namedReason(cause)}.`,
           ),
         ),
       FileWriteError: ({ cause }) =>
         Effect.fail(
           failed(
-            `Runbooks could not delete all of ${namedPath(folder)}: ${errorMessage(cause)}. Part of it may be deleted already, but its .git went first, so it is no longer a checkout Use existing would take. Delete what is left, or run the block again to delete it once it can be deleted.`,
+            `Runbooks could not delete all of ${namedPath(folder)}: ${namedReason(cause)}. Part of it may be deleted already, but its .git went first, so it is no longer a checkout Use existing would take. Delete what is left, or run the block again to delete it once it can be deleted.`,
           ),
         ),
     }),
@@ -603,9 +610,7 @@ const madeAnew = (folder: string, working: string) =>
     const fs = yield* FileSystem
     const couldNot = ({ cause }: { readonly cause: unknown }) =>
       Effect.fail(
-        failed(
-          `Runbooks could not make ${namedPath(folder)} to clone into: ${errorMessage(cause)}`,
-        ),
+        failed(`Runbooks could not make ${namedPath(folder)} to clone into: ${namedReason(cause)}`),
       )
     yield* fs.mkdir(parentOf(folder), { recursive: true }).pipe(Effect.catch(couldNot))
     yield* fs
@@ -668,8 +673,8 @@ const removedAfter = (
           refused._tag === "PathTraversalError"
             ? `it now leads out of ${namedPath(working)} through a symbolic link, or the links on its way can't be followed`
             : refused._tag === "GitAsideError"
-              ? `its .git, which goes first, could not be moved aside: ${namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)}`
-              : namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)
+              ? `its .git, which goes first, could not be moved aside: ${namedReason(refused.cause)}`
+              : namedReason(refused.cause)
         return `Runbooks could not remove ${namedPath(folder)}, so it is still there, in whole or in part: ${why}.`
       },
     }),
@@ -912,7 +917,7 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
     ]).pipe(
       Effect.mapError((error) =>
         failed(
-          `Runbooks can't follow the links in ${namedPath(source)} or ${namedPath(folder)}, so it can't tell that the clone stays out of the checkout: ${errorMessage(error.cause)}`,
+          `Runbooks can't follow the links in ${namedPath(source)} or ${namedPath(folder)}, so it can't tell that the clone stays out of the checkout: ${namedReason(error.cause)}`,
         ),
       ),
     )
@@ -1051,7 +1056,7 @@ const promisorPacks = (folder: string, env: GitEnvironment) =>
         Effect.catchTag("FileReadError", (error) =>
           Effect.flatMap(fs.exists(packs), (there) =>
             there
-              ? Effect.fail(failed(`${cant}: ${errorMessage(error.cause)}`))
+              ? Effect.fail(failed(`${cant}: ${namedReason(error.cause)}`))
               : Effect.succeed<string[]>([]),
           ),
         ),
@@ -1123,7 +1128,7 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
     yield* requireSafeGit(yield* (yield* GitClient).environment(inherited), words.using)
     const fs = yield* FileSystem
     const cantRead = (cause: unknown) =>
-      failed(`Runbooks can't read ${namedPath(written)}${words.where}: ${errorMessage(cause)}`)
+      failed(`Runbooks can't read ${namedPath(written)}${words.where}: ${namedReason(cause)}`)
     const stat = yield* fs
       .stat(folder)
       .pipe(
@@ -1190,7 +1195,7 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
       )
     const realTop = yield* resolve(top, (cause) =>
       failed(
-        `Runbooks can't read the top folder of the checkout ${namedPath(written)} is in, ${namedPath(top)}: ${errorMessage(cause)}`,
+        `Runbooks can't read the top folder of the checkout ${namedPath(written)} is in, ${namedPath(top)}: ${namedReason(cause)}`,
       ),
     )
     if (realTop !== real)
