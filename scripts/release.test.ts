@@ -40,6 +40,111 @@ const writeTool = (dir: string, name: string, body: string) => {
   chmodSync(path.join(dir, name), 0o755)
 }
 
+/** What the fake `gh` answers a call with: its output, or the error it fails with. */
+type Answer = { readonly out: string } | { readonly fail: string }
+
+/** The file the fake `gh` reads a call's answer from, named for the endpoint or command. */
+const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
+
+/**
+ * A release script, run with bash as its step runs it, given `args` and
+ * `env` in repository o/r, with a fake `gh` on PATH. The fake answers
+ * `gh api <endpoint>` and `gh <command> <subcommand>` from `answers`, fails
+ * as GitHub does for an endpoint `answers` doesn't hold, and succeeds
+ * silently at any other command. It records each call's arguments, a line
+ * a call, and the script's step outputs.
+ */
+const runScript = (
+  script: string,
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> = {},
+  answers: Readonly<Record<string, Answer>> = {},
+) => {
+  const run = mkdtempSync(path.join(scratch, "run-"))
+  const bin = path.join(run, "bin")
+  const dir = path.join(run, "answers")
+  mkdirSync(dir)
+  for (const [key, answer] of Object.entries(answers))
+    if ("out" in answer) writeFileSync(path.join(dir, answerFile(key)), answer.out)
+    else writeFileSync(path.join(dir, `${answerFile(key)}.fail`), answer.fail)
+  writeTool(
+    bin,
+    "gh",
+    [
+      'printf \'%s\\n\' "$*" >>"$GH_CALLS"',
+      'key="$1 $2"',
+      'if [[ "$1" == api ]]; then for arg in "$@"; do if [[ "$arg" == repos/* ]]; then key="$arg"; fi; done; fi',
+      "file=\"$GH_ANSWERS/$(printf '%s' \"$key\" | tr -c 'A-Za-z0-9._-' '_')\"",
+      'if [[ -f "$file.fail" ]]; then cat "$file.fail" >&2; exit 1; fi',
+      'if [[ -f "$file" ]]; then cat "$file"; exit 0; fi',
+      'if [[ "$1" == api ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
+      "exit 0",
+    ].join("\n"),
+  )
+  const calls = path.join(run, "calls")
+  const output = path.join(run, "output")
+  writeFileSync(calls, "")
+  writeFileSync(output, "")
+  const result = Bun.spawnSync(["bash", path.join(ROOT, script), ...args], {
+    cwd: run,
+    env: {
+      PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+      GH_TOKEN: "token",
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_OUTPUT: output,
+      GH_CALLS: calls,
+      GH_ANSWERS: dir,
+      ...env,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean)
+  return {
+    code: result.exitCode,
+    out: result.stdout.toString(),
+    calls: lines(calls),
+    outputs: Object.fromEntries(
+      lines(output).map((line) => [
+        line.slice(0, line.indexOf("=")),
+        line.slice(line.indexOf("=") + 1),
+      ]),
+    ),
+  }
+}
+
+/** Whether a gate's refusal is an error annotation that says each of `parts`. */
+const refusal = (
+  result: { readonly code: number; readonly out: string },
+  parts: ReadonlyArray<string>,
+) => ({
+  code: result.code,
+  annotated: result.out.startsWith("::error"),
+  missing: parts.filter((part) => !result.out.includes(part)),
+})
+const REFUSED = { code: 1, annotated: true, missing: [] }
+
+describe("Validate Release in release.yml: the version is vX.Y.Z", () => {
+  const SCRIPT = ".github/scripts/release/validate-semver.sh"
+
+  it("passes a version of the form vX.Y.Z", () => {
+    for (const version of ["v0.35.1", "v1.0.0", "v10.20.30"])
+      expect({ version, code: runScript(SCRIPT, [version]).code }).toEqual({ version, code: 0 })
+  })
+
+  it("refuses any other version, naming the input, its value and the form it expects", () => {
+    for (const version of ["v1.0.0-rc1", "v1.0.0+build.1", "1.0.0", "v1", "v01.0.0", "main"])
+      expect({
+        version,
+        ...refusal(runScript(SCRIPT, [version]), [`Input version is ${version}:`, "vX.Y.Z"]),
+      }).toEqual({
+        version,
+        ...REFUSED,
+      })
+    expect(refusal(runScript(SCRIPT, [""]), ["Input version is '':", "vX.Y.Z"])).toEqual(REFUSED)
+  })
+})
+
 describe("Validate Release in release.yml: the released app's data folder", () => {
   const SCRIPT = ".github/scripts/release/enforce-app-user-data.sh"
   const CONTRACT = "packages/platform-node/src/mcp/contract.ts"
