@@ -5,11 +5,11 @@ description: Cut a Runbooks release - check main is ready, open the uptick PR, r
 
 # Releasing Runbooks
 
-A release is a GitHub release pinned to one commit of `main`. The Build and Release workflow (`.github/workflows/release.yml`), started by hand with a version and a commit, checks both, makes the draft release, builds the app for macOS, Linux and Windows from that commit, and attaches the installers to the draft. The maintainer publishes the draft, which creates the tag.
+A release is a GitHub release pinned to one commit of `main`. The Build and Release workflow (`.github/workflows/release.yml`), started by hand with a version and a commit, refuses anything but a proper release, creates the draft release of the version targeting the commit, builds the app for macOS, Linux and Windows from that commit, and attaches the installers to the draft. The maintainer publishes the draft, which creates the tag. `docs/src/content/docs/development/workflow.md` ("Releasing") describes the workflow.
 
-Do the steps in order. `X.Y.Z` is the new version, `vX.Y.Z` its tag, `vPREV` the last published tag, and `<sha>` the full 40-character commit released.
+Do the steps in order. `X.Y.Z` is the new version, `vX.Y.Z` its tag, `vPREV` the last published tag, and `<sha>` the full 40-character lowercase SHA of the commit released.
 
-**Wait for the maintainer's go before each outward step**: pushing and opening the uptick PR, starting the workflow, and writing the notes into the draft. Never merge the uptick PR and never publish the release: both are the maintainer's.
+**Wait for the maintainer's go before each outward step**: pushing and opening the uptick PR, starting the workflow (which both creates the draft and starts the build), rerunning its jobs, deleting a draft, and writing the notes into the draft. Never merge the uptick PR and never publish the release: both are the maintainer's.
 
 Work in worktrees of your own (`git worktree add`), never in a checkout another session may be using.
 
@@ -27,7 +27,7 @@ Stop and report the first check that fails.
    git log --oneline vPREV..origin/main
    ```
 
-   The second command lists drafts: a draft already there for the version you pick is a release someone else started, so ask. Pick `X.Y.Z` with the maintainer: the next patch for fixes only, the next minor for anything new or changed. The workflow accepts only the next patch, minor or major of the highest published version.
+   The second command lists drafts: a draft already there for the version you pick is a release someone else started, and the workflow reuses it only for the commit it targets, so ask. Pick `X.Y.Z` with the maintainer: the next patch for fixes only, the next minor for anything new or changed. The workflow accepts only the next patch, minor or major of the highest published `vX.Y.Z` release by semver, not a draft and not a prerelease, and only a version with no published release or tag.
 3. **The uptick worktree.** `git worktree add <dir> -b chore/uptick-X.Y.Z origin/main`. Run the next two checks in `<dir>`.
 4. **`main` is green.** CI runs on each push to `main`:
 
@@ -59,14 +59,14 @@ The uptick changes only `"version"` in `package.json`, as every release from 0.2
      -f tag_name=vX.Y.Z -f target_commitish=main -f previous_tag_name=vPREV --jq .body
    ```
 
-4. Wait for its CI to pass and for the maintainer to merge it. Then take the commit it made on `main`:
+4. Wait for its CI to pass and for the maintainer to merge it. `<sha>` is the commit the merge made on `main`, which `git rev-parse origin/main` also prints right after the merge:
 
    ```bash
    gh pr view <number> --json state,mergeCommit --jq '[.state, .mergeCommit.oid] | @tsv'   # MERGED  <sha>
    git fetch origin && git show <sha>:package.json | grep '"version"'                       # "version": "X.Y.Z"
    ```
 
-   and wait for `main`'s CI at `<sha>` to pass (step 1.4's command with `--commit <sha>`).
+   Then wait for CI's push run on `main` at `<sha>` to conclude `success`: step 1.4's command with `--commit <sha>`. The workflow refuses the commit until it has.
 
 ### The macOS floor
 
@@ -82,14 +82,32 @@ macOS 13 is Darwin 22, 14 is 23, 15 is 24, 26 is 25. If the floor is above `MINI
 
 ## 3. Start the build
 
-On the maintainer's go:
+On the maintainer's go, start the workflow. This one step creates the draft release and starts the build:
 
 ```bash
 gh workflow run release.yml -f version=vX.Y.Z -f commit=<sha>
 gh run list --workflow release.yml --limit 1 --json databaseId,url,createdAt   # the run just started
 ```
 
-The workflow file comes from `main`, the code it builds from `<sha>`. `validate` refuses a version that isn't the next patch, minor or major of the highest published release, a `<sha>` whose `package.json` doesn't hold `X.Y.Z`, that isn't on `main`, or whose CI didn't pass, and an app that keeps its data in another folder than `runbooks`, which earlier versions use (`APP_USER_DATA` in `packages/platform-node/src/mcp/contract.ts`). Then it makes the draft release `vX.Y.Z` pinned to `<sha>`. A rerun reuses the draft for the same version and commit.
+Don't add `--ref`: the run takes `main`'s copy of the workflow, and builds `<sha>`.
+
+Its Validate Release job checks these in order, before it creates anything. A refused run creates nothing; its error annotation names the input, its value and what was expected (`gh run view <run id> --log-failed`):
+
+| Gate | Fix when it refuses |
+| --- | --- |
+| `version` is `vX.Y.Z`, with no pre-release or build suffix | Pass it with its `v`, as `v0.36.0`. |
+| `commit` is the full 40-character lowercase SHA of a commit in this repository | Pass `<sha>` as `gh pr view` printed it, never a branch or a short SHA. |
+| `main` holds the commit | Pass the uptick's merge commit, not its PR branch's head. |
+| `package.json` at the commit holds `X.Y.Z` | The uptick hasn't merged, or the commit is older than it: pass its merge commit. |
+| `version` is the next patch, minor or major of the highest published `vX.Y.Z`, with no published release or tag | Pass one of the three versions the annotation lists. One already published or tagged needs a new uptick to another version. |
+| CI (`test.yml`) concluded `success` on a push to `main` at the commit | No such run: pass a commit that was `main`'s head when CI ran. One under way or failed: wait for it, or rerun it on the maintainer's go, then start again. |
+| `APP_USER_DATA` in `packages/platform-node/src/mcp/contract.ts` is `"runbooks"` | Stop and tell the maintainer: a PR to `main` must set it back, and the release is of a commit after it. |
+
+Last, it creates the draft release `vX.Y.Z`, titled `vX.Y.Z`, targeting `<sha>`, with GitHub's generated notes from `vPREV` on, which step 7 replaces. If drafts of the version are already there:
+
+- One that targets `<sha>` is reused.
+- One that targets another commit is refused, naming both. Run with the draft's commit to build it again, or, on the maintainer's go, `gh release delete vX.Y.Z` and run again.
+- Two or more are refused. On the maintainer's go, delete all but the one to build.
 
 ## 4. Watch it and check the draft
 
@@ -97,12 +115,14 @@ The workflow file comes from `main`, the code it builds from `<sha>`. `validate`
 gh run watch <run id> --exit-status      # in the background; exits 0 once every job passed
 ```
 
+A second run of the same version waits for the first to finish; it doesn't cancel it. Upload Release Assets attaches only to a draft that still targets `<sha>`: if the draft is published or retargeted during the build, it uploads nothing. Never pass `--target` to `gh release edit`.
+
 The last four releases' runs took 12 to 17 minutes: Validate under 15 s, Build Linux 1.5 to 2.5 min, Build Windows 3 to 4 min, Build macOS 10.5 to 14.5 min, Upload 1 to 2.5 min. Those runs built an app without the plugins or the compiled CLI. Build macOS, which packages both architectures one after the other, now fetches the plugins and compiles the CLI for each too, so expect it to run longer. Write the notes (step 5) meanwhile.
 
 When it passes, check the draft:
 
 ```bash
-gh release view vX.Y.Z --json isDraft,targetCommitish --jq '[.isDraft, .targetCommitish] | @tsv'   # true  <sha>
+gh release view vX.Y.Z --json isDraft,targetCommitish,name --jq '[.isDraft, .targetCommitish, .name] | @tsv'   # true  <sha>  vX.Y.Z
 v=X.Y.Z
 diff <(gh release view "v$v" --json assets --jq '.assets[].name' | sort) <(printf '%s\n' \
   "Runbooks-$v-mac-arm64.dmg" "Runbooks-$v-mac-arm64.zip" "Runbooks-$v-mac-x64.dmg" "Runbooks-$v-mac-x64.zip" \
@@ -112,7 +132,10 @@ gh release download "v$v" -p SHA256SUMS -O - | wc -l                            
 gh release download "v$v" -p latest-mac.yml -O - | grep -E 'url:|minimumSystemVersion' # both arches, and the floor
 ```
 
-If a job fails, read `gh run view <run id> --log-failed` and report the failing step with its lines. Rerunning failed jobs is safe, since uploads overwrite: `gh run rerun <run id> --failed`, on the maintainer's go. A fix that needs a new commit changes `<sha>`: ask the maintainer how to proceed.
+If a job fails, read `gh run view <run id> --log-failed` and report the failing step with its lines. Then, on the maintainer's go:
+
+- `gh run rerun <run id> --failed` runs the failed jobs again ("Re-run failed jobs"). A new run with the same version and commit works too: it reuses the draft. Upload Release Assets deletes every asset an earlier run left on the draft before it uploads.
+- A fix that needs a new commit: merge it to `main` and wait for its CI, then `gh release delete vX.Y.Z`, since the draft targets the old commit, and start the workflow with the new `<sha>`.
 
 ### Not proven before a release
 
@@ -131,13 +154,12 @@ Tell the maintainer these are unproven, so they can install from the draft's ass
 
 ```bash
 git log --oneline vPREV..<sha>
-gh api repos/gruntwork-io/runbooks/releases/generate-notes \
-  -f tag_name=vX.Y.Z -f target_commitish=<sha> -f previous_tag_name=vPREV --jq .body
+gh release view vX.Y.Z --json body --jq .body
 git show <sha>:.github/release-notes/unreleased.md
 ```
 
 - `unreleased.md` holds entries written ahead, with the changes that make them: start from them. The first PR after the release empties it, down to its comment.
-- The second command gives GitHub's PR list, which goes at the bottom. Read each user-facing PR's description and diff, not only its title. A commit pushed straight to `main` has no PR: add it by hand.
+- The second command gives the notes the workflow put on the draft: GitHub's list of the PRs since `vPREV`, which goes under "All changes", and its Full Changelog line. Read each user-facing PR's description and diff, not only its title. A commit pushed straight to `main` has no PR: add it by hand.
 
 ### Format
 
@@ -209,11 +231,11 @@ Read [media.md](media.md) before taking any: it builds the release commit and ru
 
 1. Write the notes to a file in the scratch folder, with a `📎 <file name>` line where each picture goes.
 2. Show the maintainer the notes, and each picture's full path and size.
-3. On their go, put the notes on the draft and check it is still the same draft:
+3. On their go, replace the draft's generated notes with yours and check it is still the same draft:
 
    ```bash
    gh release edit vX.Y.Z --notes-file <file>
-   gh release view vX.Y.Z --json isDraft,targetCommitish --jq '[.isDraft, .targetCommitish] | @tsv'   # true  <sha>
+   gh release view vX.Y.Z --json isDraft,targetCommitish,name --jq '[.isDraft, .targetCommitish, .name] | @tsv'   # true  <sha>  vX.Y.Z
    ```
 
 4. Report to the maintainer:
