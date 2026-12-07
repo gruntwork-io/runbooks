@@ -71,6 +71,7 @@ import {
   LaunchNotice,
   LIMITS,
   ListSavedSessions,
+  MarkdownNotPreviewed,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   NextRun,
   NextRunScript,
@@ -83,6 +84,7 @@ import {
   OpenFromUrl,
   PickPath,
   OpenSession,
+  PreviewMarkdown,
   QuestionView,
   type Origin,
   PERSON_ONLY,
@@ -216,6 +218,7 @@ const Handlers = EngineProtocol.toLayer({
   GetRepositoryFolder: unused,
   GetRepositoryFile: unused,
   Lookup: unused,
+  PreviewMarkdown: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
@@ -2908,6 +2911,54 @@ describe("engine protocol", () => {
     }
     expect(PERSON_ONLY).toContain("Lookup")
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("Lookup")
+  })
+
+  it("takes a person's text to preview up to LIMITS.maxPreviewMarkdownChars characters and gives its tree, or why it is not previewed, through JSON", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(PreviewMarkdown.payloadSchema))
+    const longest = "a".repeat(LIMITS.maxPreviewMarkdownChars)
+    expect(LIMITS.maxPreviewMarkdownChars).toBe(65_536)
+    expect(payload({ text: longest })).toEqual({ text: longest })
+    expect(payload({ text: "" })).toEqual({ text: "" })
+    expect(() => payload({ text: `${longest}a` })).toThrow()
+    // The text may hold a value filled into it, a secret among them: the refusal says the limit, never the text.
+    const refusal = (() => {
+      try {
+        payload({ text: `secret${longest}` })
+        return ""
+      } catch (error) {
+        return String(error)
+      }
+    })()
+    expect(refusal).not.toBe("")
+    expect(refusal).not.toContain("secret")
+    const tree = {
+      type: "root",
+      children: [{ type: "paragraph", children: [{ type: "text", value: "Adds the VPC module" }] }],
+    }
+    const success = Schema.toCodecJson(PreviewMarkdown.successSchema)
+    expect(
+      Schema.decodeUnknownSync(success)(
+        JSON.parse(JSON.stringify(Schema.encodeSync(success)(tree))),
+      ),
+    ).toEqual(tree)
+    const errors = Schema.toCodecJson(PreviewMarkdown.errorSchema)
+    for (const reason of ["tooMuch", "tooDeep", "tooLarge"] as const) {
+      const failure = new MarkdownNotPreviewed({ reason, message: "It isn't previewed." })
+      const decoded = Schema.decodeUnknownSync(errors)(
+        JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure))),
+      )
+      expect(decoded).toBeInstanceOf(MarkdownNotPreviewed)
+      expect(decoded).toEqual(failure)
+    }
+    expect(() =>
+      Schema.decodeUnknownSync(errors)({
+        _tag: "MarkdownNotPreviewed",
+        reason: "tooBad",
+        message: "x",
+      }),
+    ).toThrow()
+    expect(PERSON_ONLY).toContain("PreviewMarkdown")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("PreviewMarkdown")
   })
 
   it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {

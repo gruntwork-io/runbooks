@@ -10,6 +10,7 @@ import {
   Exit,
   Fiber,
   Layer,
+  Logger,
   Option,
   Queue,
   Redacted,
@@ -40,6 +41,7 @@ import {
 import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
 import * as configErrorModule from "../document/configError.ts"
 import { MAX_ERRORS } from "../document/configError.ts"
+import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "../document/markdownWork.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { PathPicker } from "../domain/system/pathPicker.ts"
@@ -71,6 +73,7 @@ import {
   Forbidden,
   LIMITS,
   type LoginPathState,
+  MarkdownNotPreviewed,
   PERSON_ONLY,
   SessionId,
   type SessionView,
@@ -2394,6 +2397,7 @@ describe("agent access", () => {
       GetRepositoryFolder: agent.GetRepositoryFolder(block("greet")),
       GetRepositoryFile: agent.GetRepositoryFile({ ...block("greet"), path: "main.tf" }),
       Lookup: agent.Lookup({ ...block("greet"), request: {} }),
+      PreviewMarkdown: agent.PreviewMarkdown({ text: "# Summary" }),
       SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
       ConfirmValues: agent.ConfirmValues(block("config")),
       RunBlock: agent.RunBlock(block("greet")),
@@ -2491,6 +2495,56 @@ describe("agent access", () => {
           expect(refusedAsPersonOnly.sort()).toEqual([...PERSON_ONLY].sort())
         }),
     )
+  })
+})
+
+describe("a person's preview of markdown", () => {
+  it("gives the tree the window walks for the text, with a tag as an html part, and none to an agent", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const tree = yield* person.PreviewMarkdown({
+          text: "# Summary\n\n- Adds the VPC module <b>now</b>",
+        })
+        expect(tree.children?.map(({ type }) => type)).toEqual(["heading", "list"])
+        expect(JSON.stringify(tree)).toContain('{"type":"html","value":"<b>"}')
+        expect(yield* Effect.flip(agent.PreviewMarkdown({ text: "# Summary" }))).toEqual(
+          new Forbidden({ command: "PreviewMarkdown", origin: "agent", reason: "personOnly" }),
+        )
+      }),
+    )
+  })
+
+  it("says why a text is not previewed, as an error a client branches on", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const refused = (text: string) =>
+          Effect.map(Effect.flip(person.PreviewMarkdown({ text })), (error) =>
+            error instanceof MarkdownNotPreviewed ? error.reason : error,
+          )
+        expect(yield* refused("*a ".repeat(MAX_INLINE_MARKS + 1))).toBe("tooMuch")
+        expect(yield* refused("- a\n".repeat(MAX_LIST_ITEMS + 1))).toBe("tooMuch")
+        expect(yield* refused(`${"> ".repeat(MAX_NESTING)}x`)).toBe("tooDeep")
+      }),
+    )
+  })
+
+  it("never writes the text to the log, or into a refusal, as the text may hold a secret filled into it", async () => {
+    const SECRET = "ghp-fake-token-for-the-preview-test"
+    const logged: Array<string> = []
+    const capture = Logger.make<unknown, void>(({ message, cause }) => {
+      logged.push(inspect({ message, cause }, { depth: 6 }))
+    })
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        yield* person.PreviewMarkdown({ text: `token ${SECRET}` })
+        const refusal = yield* Effect.flip(
+          person.PreviewMarkdown({ text: `${SECRET} ${"*a ".repeat(MAX_INLINE_MARKS + 1)}` }),
+        )
+        expect(refusal).toBeInstanceOf(MarkdownNotPreviewed)
+        expect(JSON.stringify(refusal)).not.toContain(SECRET)
+      }).pipe(Effect.provide(Logger.layer([capture]))),
+    )
+    expect(logged.join("\n")).not.toContain(SECRET)
   })
 })
 
@@ -2596,6 +2650,7 @@ const UNUSED = {
   GetRepositoryFolder: unused,
   GetRepositoryFile: unused,
   Lookup: unused,
+  PreviewMarkdown: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: unused,

@@ -15,6 +15,7 @@ import {
   Random,
   Redacted,
   Ref,
+  Result,
   Schema,
   Scope,
   Semaphore,
@@ -44,6 +45,7 @@ import { bugInRunbooks } from "../errors/bug.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
+import { previewTree } from "../document/markdown.ts"
 import { withinRenderSize } from "../domain/files/renderSize.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -76,12 +78,14 @@ import {
   type GetSession,
   LIMITS,
   type LoginPathState,
+  MarkdownNotPreviewed,
   NoRepository,
   type ConfirmValues,
   type ListSessions,
   type OpenSession,
   type Origin,
   type PersonOnly,
+  type PreviewMarkdown,
   type ReadEvents,
   type ReloadFiles,
   type RenameSession,
@@ -219,6 +223,8 @@ export interface EngineShape {
   readonly getRepositoryFile: Command<typeof GetRepositoryFile, Caller>
   /** Person only: what an account can see is the person's to choose from. */
   readonly lookup: Command<typeof Lookup, Caller>
+  /** Person only: what a preview draws is the person's to look at. The text is never logged. */
+  readonly previewMarkdown: Command<typeof PreviewMarkdown, Caller>
   /** Enters values as if typed. An agent's are reviewed; a value a person changes is not. */
   readonly setValues: Command<typeof SetValues, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
@@ -397,6 +403,14 @@ const RENDER_FOLDER_MODE = 0o700
  * oldest go, but never one a session is open on.
  */
 const MAX_REMOTE_RUNBOOKS = 256
+
+/**
+ * The characters, as JSON, of the tree a preview gives (`previewTree`). A
+ * tree is up to 23 times the size of its text, so this is 24 times the
+ * most text a preview takes: a backstop, as the limits on what the parse
+ * reads hold a tree well under it.
+ */
+const MAX_PREVIEW_TREE_CHARS = 24 * LIMITS.maxPreviewMarkdownChars
 
 const decodeSessionId = Schema.decodeSync(SessionId)
 const isAbsolutePath = Schema.is(AbsolutePath)
@@ -1590,6 +1604,15 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           lookup: Effect.fn("Engine.lookup")(function* ({ session, block, request }) {
             yield* personOnly("Lookup")
             return yield* (yield* lookup(session)).lookup(block, request)
+          }),
+
+          // No log line, span attribute or error holds `text`: a person's draft may hold a secret filled into it.
+          previewMarkdown: Effect.fn("Engine.previewMarkdown")(function* ({ text }) {
+            yield* personOnly("PreviewMarkdown")
+            const previewed = previewTree(text, MAX_PREVIEW_TREE_CHARS)
+            if (Result.isFailure(previewed))
+              return yield* new MarkdownNotPreviewed(previewed.failure)
+            return previewed.success
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {

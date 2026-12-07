@@ -371,6 +371,13 @@ export const LIMITS = {
    */
   maxLookupsInFlight: 4,
   /**
+   * The characters of text a preview takes (`PreviewMarkdown`), in UTF-16
+   * code units as a string's length counts them: GitHub's limit on a pull
+   * request's body. A longer text is not sent, and its window says it is
+   * not previewed. The tree it makes may be up to 24 times as large.
+   */
+  maxPreviewMarkdownChars: 65_536,
+  /**
    * How long one render of a template that a block shows may take, a file
    * it shows rendered or a field's value: one that takes longer is stopped.
    */
@@ -4424,6 +4431,51 @@ export class Lookup extends Rpc.make("Lookup", {
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, LookupRefused, LookupFailed]),
 }) {}
 
+/** Why a text is not previewed. A closed set; a client branches on it. */
+export const MarkdownRefusal = Schema.Literals([
+  /** It holds more list items, or link, emphasis and table characters, than a runbook may: they take too long to read. */
+  "tooMuch",
+  /** It nests quotes, lists and other parts deeper than a runbook may. */
+  "tooDeep",
+  /** What it comes to is larger than the window takes. */
+  "tooLarge",
+])
+export type MarkdownRefusal = typeof MarkdownRefusal.Type
+
+/**
+ * A text the engine did not preview: `reason` for a client to branch on,
+ * and `message` for the person, which says where the text goes past what a
+ * preview takes where it can and never quotes the text, which may hold a
+ * secret.
+ */
+export class MarkdownNotPreviewed extends Schema.TaggedError<MarkdownNotPreviewed>()(
+  "MarkdownNotPreviewed",
+  { reason: MarkdownRefusal, message: Schema.String },
+) {}
+
+/**
+ * Person only. Reads `text`, which the person is writing, such as a pull
+ * request's description (`FieldView.markdown`), as the markdown the window
+ * draws for a Preview: the tree the window's walk draws, which the core
+ * parses so the window has no parser (`previewTree`). A tag comes back as
+ * an html part, which the walk draws as text, and an image and a link as
+ * the walk limits them. The text is not saved, kept or logged, and the
+ * engine reads no value of the session for it: what a preview shows is
+ * what the window sent.
+ *
+ * An agent is `Forbidden` and MCP has no tool for it: an agent reads the
+ * text it set, and what is drawn from it is the person's to look at.
+ * Bounded: at most `LIMITS.maxPreviewMarkdownChars` characters of text.
+ *
+ * - `MarkdownNotPreviewed` when the text is one the engine does not
+ *   parse or draw: `reason` says which.
+ */
+export class PreviewMarkdown extends Rpc.make("PreviewMarkdown", {
+  payload: { text: Schema.String.check(Schema.isMaxLength(LIMITS.maxPreviewMarkdownChars)) },
+  success: TreeNode,
+  error: Schema.Union([Forbidden, MarkdownNotPreviewed]),
+}) {}
+
 /**
  * At most `LIMITS.maxValues` values, of at most `LIMITS.maxValuesChars`
  * characters as JSON. The error names the limit, never a value, which may
@@ -5047,6 +5099,7 @@ export const EngineProtocol = RpcGroup.make(
   GetRepositoryFile,
   GetNextFiles,
   Lookup,
+  PreviewMarkdown,
   SetValues,
   ConfirmValues,
   RunBlock,
@@ -5093,8 +5146,9 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
  * `runbooks` command, picking a path in the OS's dialog, asking a task
- * what its block lists for the person to choose from (`Lookup`), reading
- * the custom CA file's certificates, whether main reads PATH again, taking
+ * what its block lists for the person to choose from (`Lookup`), drawing a
+ * text the person is writing as markdown for a preview (`PreviewMarkdown`),
+ * reading the custom CA file's certificates, whether main reads PATH again, taking
  * why the app's own launch did not open, a task's next files, and the Files panel's: the generated files and a
  * repository's files, folders and changes, which no read redacts, the
  * repositories it lists, what each has checked out, and which generated
@@ -5120,6 +5174,7 @@ export const PERSON_ONLY = [
   "GetRepositoryFile",
   "GetNextFiles",
   "Lookup",
+  "PreviewMarkdown",
   "ResolveApproval",
   "ChangeSettings",
   "HideInRunbook",
