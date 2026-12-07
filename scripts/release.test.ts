@@ -61,10 +61,11 @@ const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
 /**
  * A release script, run with bash as its step runs it, given `args` and
  * `env` in repository o/r, with a fake `gh` on PATH. The fake answers
- * `gh api <endpoint>` and `gh <command> <subcommand>` from `answers`, fails
- * as GitHub does for an endpoint `answers` doesn't hold, and succeeds
- * silently at any other command. It records each call's arguments, a line
- * a call, and the script's step outputs.
+ * `gh api <endpoint>` and `gh <command> <subcommand>` from `answers`, with
+ * only the fields a `--json` call asks for, as gh does. It fails as GitHub
+ * does for an endpoint `answers` doesn't hold, and succeeds silently at any
+ * other command. It records each call's arguments, a line a call, and the
+ * script's step outputs.
  */
 const runScript = (
   script: string,
@@ -85,9 +86,16 @@ const runScript = (
     [
       'printf \'%s\\n\' "$*" >>"$GH_CALLS"',
       'key="$1 $2"',
-      'if [[ "$1" == api ]]; then for arg in "$@"; do if [[ "$arg" == repos/* ]]; then key="$arg"; fi; done; fi',
+      'fields=""',
+      'previous=""',
+      'for arg in "$@"; do',
+      '  if [[ "$1" == api && "$arg" == repos/* ]]; then key="$arg"; fi',
+      '  if [[ "$previous" == --json ]]; then fields="$arg"; fi',
+      '  previous="$arg"',
+      "done",
       "file=\"$GH_ANSWERS/$(printf '%s' \"$key\" | tr -c 'A-Za-z0-9._-' '_')\"",
       'if [[ -f "$file.fail" ]]; then cat "$file.fail" >&2; exit 1; fi',
+      `if [[ -f "$file" && -n "$fields" ]]; then jq -c --arg fields "$fields" '($fields | split(",")) as $asked | with_entries(select(.key as $key | any($asked[]; . == $key)))' "$file"; exit 0; fi`,
       'if [[ -f "$file" ]]; then cat "$file"; exit 0; fi',
       'if [[ "$1" == api ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
       "exit 0",
