@@ -359,6 +359,21 @@ describe("the reference graph", () => {
       expect(found?.message).toEndWith("doesn't declare `other`. It declares: `a, fake`, `real`.")
     })
 
+    // The message is plain text: a backtick in a name, doubled or not, ends the span it is in, so it is shown by its code point.
+    it("shows a backtick in a declared output's name as its code point, so a name can't end its span and read as two", () => {
+      const [found, ...rest] = errors([
+        '<Run id="b" command="ls" outputs={["x`, `fake", "real"]} />',
+        '<Run id="a" command="echo {{ .outputs.b.other }}" />',
+      ])
+      expect(rest).toEqual([])
+      expect(found?.message).toEndWith("It declares: `x<U+0060>, <U+0060>fake`, `real`.")
+      const [alone] = errors([
+        '<Run id="b" command="ls" outputs={["`", "real"]} />',
+        '<Run id="a" command="echo {{ .outputs.b.other }}" />',
+      ])
+      expect(alone?.message).toEndWith("It declares: `<U+0060>`, `real`.")
+    })
+
     // A cycle names each block of its loop by its id, which the author wrote, of any length: each
     // is quoted as a message quotes a name, so a loop of long ids is not as long as they are.
     it("names each block of a cycle as a message names an id: its first 60 characters", () => {

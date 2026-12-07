@@ -731,6 +731,17 @@ describe("a boilerplate config's form", () => {
       ])
     })
 
+    it("shows a backtick in the rule or the pattern it quotes in backticks as its code point", () => {
+      const rule = rulesOf("length(`1`, 64)").problems[0]?.message
+      expect(rule).toStartWith(
+        'the length validation of the field "x" has the rule `length(<U+0060>1<U+0060>, 64)`, which can\'t be read: ',
+      )
+      const pattern = rulesOf('regex("(?=`a`)")').problems[0]?.message
+      expect(pattern).toStartWith(
+        'the regex validation of the field "x" has the pattern `(?=<U+0060>a<U+0060>)`, which can\'t be checked: ',
+      )
+    })
+
     it("refuses a pattern Go can't compile, in either form, naming it and why", () => {
       expect(rulesOf('regex("(?=a)")').problems).toEqual([
         {
