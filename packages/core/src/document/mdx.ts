@@ -9,6 +9,7 @@ import remarkGfm from "remark-gfm"
 import remarkMdx from "remark-mdx"
 import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
+import { bugInRunbooksError } from "../errors/bug.ts"
 import type { Position, Span } from "./configError.ts"
 import { type ExpressionReader, expressionReader } from "./expressionWork.ts"
 import { markedInvisible } from "./invisible.ts"
@@ -99,9 +100,16 @@ function refusedFor(
 ): { readonly tooDeep: Span } | { readonly tooSlow: TooSlow } | undefined {
   const unread = reading.unreadAt()
   if (unread === undefined) return undefined
-  return unread.why === "tooDeep"
-    ? { tooDeep: { start: unread.at, end: unread.at } }
-    : { tooSlow: { of: "expressions", at: unread.at } }
+  switch (unread.why) {
+    case "tooDeep":
+      return { tooDeep: { start: unread.at, end: unread.at } }
+    case "tooSlow":
+      return { tooSlow: { of: "expressions", at: unread.at } }
+    default: {
+      const unhandled: never = unread.why
+      throw bugInRunbooksError(`no refusal for an expression left unread as ${String(unhandled)}`)
+    }
+  }
 }
 
 /**
