@@ -16,8 +16,8 @@ const invisible = (codePoint: number): boolean =>
   INVISIBLE_CHARACTER.test(String.fromCodePoint(codePoint))
 
 // Each class the rule's properties hold, and which way it goes: every one
-// is invisible, listed where a text is shown, but U+FE0F. A row per class, so
-// a change to one fails its own row.
+// is invisible, listed where a text is shown, but U+FE0F after a character that
+// takes it. A row per class, so a change to one fails its own row.
 describe("which characters are invisible", () => {
   it.each([
     ["the zero-width space and joiner", [0x200b, 0x200d], true],
@@ -46,7 +46,7 @@ describe("which characters are invisible", () => {
       [0x2028, 0x2029, 0x2800],
       true,
     ],
-    ["U+FE0F, which asks for an emoji's colour form", [0xfe0f], false],
+    ["U+FE0F with no character before it that takes it", [0xfe0f], true],
     [
       "the tab, the line feed and the carriage return, which lay a text out",
       [0x09, 0x0a, 0x0d],
@@ -61,6 +61,31 @@ describe("which characters are invisible", () => {
     expect(codePoints.map((codePoint) => [codePoint, invisible(codePoint)])).toEqual(
       codePoints.map((codePoint) => [codePoint, expected]),
     )
+  })
+
+  it("passes U+FE0F, which asks for an emoji's colour form, only after a character that takes it", () => {
+    const marked = (text: string) => markedInvisible(text)
+    // After an emoji, a symbol that has one, a digit's keycap and an emoji past U+FFFF.
+    for (const text of ["\u26A0\uFE0F", "\u00A9\uFE0F", "1\uFE0F\u20E3", "\u{1F600}\uFE0F"])
+      expect(marked(text)).toBe(text)
+    // After a letter, a space, a mark of its own, another U+FE0F or nothing it is as invisible as it is there.
+    expect([
+      marked("a\uFE0F"),
+      marked(" \uFE0F"),
+      marked("\uFE0F"),
+      marked("\u26A0\uFE0F\uFE0F"),
+      marked("\u202E\uFE0F"),
+      marked("a\uFE0F\uFE0Fb"),
+    ]).toEqual([
+      "a[U+FE0F]",
+      " [U+FE0F]",
+      "[U+FE0F]",
+      "\u26A0\uFE0F[U+FE0F]",
+      "[U+202E][U+FE0F]",
+      "a[U+FE0F ×2]b",
+    ])
+    // One line's marks hold it alike.
+    expect(markedOneLine("x\uFE0F\n\u26A0\uFE0F")).toBe("x[U+FE0F][U+000A]\u26A0\uFE0F")
   })
 
   it("is the rule the protocol gives a window, which marks a script's with it", () => {
