@@ -1,7 +1,34 @@
-# Each case that writes a prop and lists no error or warning, one full name a
-# line, sorted: configErrors.test.ts drops these, which have nothing to check.
-# This list only shrinks. A case dropped that isn't here fails, as a check
-# that gave it a message is gone; remove an entry once its case lists one.
+# The tags this list holds, a `tag <Tag>` line each: every tag registered
+# when it was written, those with no case below too. A tag not named here
+# (a block added later, or a toy block the baseline gate adds) is not held
+# to it. Then each case of those tags that writes a prop and lists no error
+# or warning, one full name a line: configErrors.test.ts drops these, which
+# have nothing to check. Each part is sorted. This list only shrinks: a case
+# dropped that isn't here fails, as a check that gave it a message is gone;
+# remove an entry once its case lists one.
+
+tag Admonition
+tag AwsAuth
+tag AzureAuth
+tag Chapter
+tag Check
+tag Command
+tag DirPicker
+tag Finish
+tag GitAuth
+tag GitClone
+tag GitHubAuth
+tag GitHubPullRequest
+tag GitLabAuth
+tag GitLabMergeRequest
+tag GitPullRequest
+tag GoogleAuth
+tag Iframe
+tag Inputs
+tag Prerequisites
+tag ShowWhen
+tag Template
+tag TemplateInline
 
 AwsAuth own defaultRegion HTTPS titled
 AwsAuth own defaultRegion http titled

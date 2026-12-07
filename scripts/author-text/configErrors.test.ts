@@ -20,11 +20,14 @@ import { parseRunbook, type WrittenProp, writtenProps } from "@runbooks/core/doc
 // gives must be one line, hold no tab and no character a reader doesn't see
 // as it is, and be at most MAX_CHARACTERS long.
 //
-// A case that lists no error or warning has no message to check, so it is
-// not a test: a prop that takes any text lists nothing when it is written
-// with a title beside it. A case that is not written for one prop (a long id,
-// a cycle, an output, an unknown prop, a deprecated id) must list one, and
-// fails if it doesn't.
+// A case that writes a prop and lists no error or warning has no message to
+// check, so it is not a test: a prop that takes any text lists nothing when
+// it is written with a title beside it. Such a case is dropped only if
+// configErrors.dropped.txt lists it, for a tag that list names; a tag it
+// doesn't name (a block added after it, or a toy block the baseline gate
+// adds) is not held to it, and its cases that list nothing are dropped. A
+// case that is not written for one prop (a long id, a cycle, an output, an
+// unknown prop, a deprecated id) must list one, and fails if it doesn't.
 //
 // It imports the registry, the parser and the invisible-character rule only:
 // it reads what a parse lists, not how a message is built. A message only a
@@ -135,7 +138,11 @@ const propCases = (tag: string, props: ReadonlyArray<WrittenProp>): ReadonlyArra
 
 /** The cases of `tag` that no prop makes: each lists a message for any block. */
 const otherCases = (tag: string): ReadonlyArray<Case> => [
-  { name: "long id", runbook: runbook(`<${tag} id="${long("b")}" />`) },
+  // Twice, so the parser lists the id as taken: a block with no required prop lists nothing for one alone.
+  {
+    name: "long id",
+    runbook: runbook(`<${tag} id="${long("b")}" />`, `<${tag} id="${long("b")}" />`),
+  },
   {
     name: "dependsOn cycle",
     runbook: runbook(
@@ -280,26 +287,47 @@ const check = (tag: string, test: Listed): void => {
 const reachesMessage = ({ problems }: Listed): boolean =>
   problems instanceof Error || problems.length > 0
 
-/** The file that lists, one full name a line and sorted, each case that writes a prop and lists no message. */
+/**
+ * The file that lists the tags it holds, a `tag <Tag>` line each, and each
+ * case of those tags that writes a prop and lists no message, one full name
+ * a line, each part sorted. Lines that start with `#` are comments.
+ */
 const DROPPED_LIST = "configErrors.dropped.txt"
 
-/**
- * Each case that writes a prop and lists no error or warning on the tree
- * today: it has nothing to check, and is dropped. This list only shrinks.
- * A case dropped that isn't on it fails, as a check that gave it a message
- * is gone (a parser that stops refusing a value); a case on it that lists a
- * message now fails until its entry is removed. Lines that start with `#`
- * are comments.
- */
-const LISTED_DROPPED: ReadonlyArray<string> = readFileSync(
+const TAG_LINE = "tag "
+
+const DROPPED_LINES: ReadonlyArray<string> = readFileSync(
   resolve(import.meta.dirname, DROPPED_LIST),
   "utf8",
 )
   .split("\n")
   .filter((line) => line !== "" && !line.startsWith("#"))
 
-/** The full name of each prop case dropped for listing no message. */
-const DROPPED = new Set<string>()
+/**
+ * The tags the list holds: each tag registered when it was written, those
+ * with no case dropped too. A tag it doesn't name, a block added later or a
+ * toy block the baseline gate adds, is not held to it: its cases that list
+ * nothing are dropped. A check that every tag is named would fail the toy
+ * gate, whose toy changes nothing outside its folder but its registry lines.
+ */
+const HELD_TAGS: ReadonlyArray<string> = DROPPED_LINES.filter((line) =>
+  line.startsWith(TAG_LINE),
+).map((line) => line.slice(TAG_LINE.length))
+
+/**
+ * Each case of a held tag that writes a prop and lists no error or warning
+ * on the tree today: it has nothing to check, and is dropped. This list
+ * only shrinks. A case of a held tag dropped that isn't on it fails, as a
+ * check that gave it a message is gone (a parser that stops refusing a
+ * value); a case on it that lists a message now fails until its entry is
+ * removed.
+ */
+const LISTED_DROPPED: ReadonlyArray<string> = DROPPED_LINES.filter(
+  (line) => !line.startsWith(TAG_LINE),
+)
+
+/** The full name of each prop case dropped for listing no message, with its tag. */
+const DROPPED = new Map<string, string>()
 
 /** The full name of each case that writes a prop, dropped or not. */
 const PROP_CASES = new Set<string>()
@@ -312,7 +340,7 @@ for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
     const props = propCases(tag, propsOf(registry, entry)).map(listed)
     for (const test of props) {
       PROP_CASES.add(`${tag} ${test.name}`)
-      if (!reachesMessage(test)) DROPPED.add(`${tag} ${test.name}`)
+      if (!reachesMessage(test)) DROPPED.set(`${tag} ${test.name}`, tag)
     }
     const tests = [...props.filter(reachesMessage), ...otherCases(tag).map(listed)]
     for (const test of tests) {
@@ -330,26 +358,39 @@ describe("deprecated ids", () => {
 })
 
 describe("cases that list no message", () => {
-  it(`are each listed in ${DROPPED_LIST}`, () => {
+  it(`are each listed in ${DROPPED_LIST}, for each tag it names`, () => {
+    const held = new Set(HELD_TAGS)
     const onTheList = new Set(LISTED_DROPPED)
-    const fresh = [...DROPPED].filter((name) => !onTheList.has(name))
-    if (fresh.length > 0)
-      throw new Error(
-        fresh
-          .map((name) => `${name} now lists no message: restore the check that gave it`)
-          .join("\n"),
-      )
+    const fresh = [...DROPPED]
+      .filter(([name, tag]) => held.has(tag) && !onTheList.has(name))
+      .map(([name]) => `${name} now lists no message: restore the check that gave it`)
+    if (fresh.length > 0) throw new Error(fresh.join("\n"))
   })
 
   it(`are each still dropped, for each case ${DROPPED_LIST} lists`, () => {
-    const stale = LISTED_DROPPED.filter((name) => !DROPPED.has(name)).map((name) =>
-      PROP_CASES.has(name)
-        ? `remove this entry from ${DROPPED_LIST}: ${name} lists a message now`
-        : `remove this entry from ${DROPPED_LIST}: ${name} is no longer a case`,
-    )
-    const sorted = [...new Set(LISTED_DROPPED)].sort()
-    if (sorted.join("\n") !== LISTED_DROPPED.join("\n"))
-      stale.push(`sort ${DROPPED_LIST} and list each case once`)
+    const held = new Set(HELD_TAGS)
+    const registered = new Set(Object.keys(registry))
+    const stale = [
+      ...HELD_TAGS.filter((tag) => !registered.has(tag)).map(
+        (tag) =>
+          `remove this entry from ${DROPPED_LIST}: ${TAG_LINE}${tag} is no longer registered`,
+      ),
+      ...LISTED_DROPPED.filter((name) => !DROPPED.has(name)).map((name) =>
+        PROP_CASES.has(name)
+          ? `remove this entry from ${DROPPED_LIST}: ${name} lists a message now`
+          : `remove this entry from ${DROPPED_LIST}: ${name} is no longer a case`,
+      ),
+      ...LISTED_DROPPED.flatMap((name) => {
+        const tag = DROPPED.get(name)
+        return tag !== undefined && !held.has(tag)
+          ? [`add ${TAG_LINE}${tag} to ${DROPPED_LIST}, which lists ${name}`]
+          : []
+      }),
+    ]
+    const ordered = (lines: ReadonlyArray<string>) =>
+      [...new Set(lines)].sort().join("\n") === lines.join("\n")
+    if (!ordered(HELD_TAGS) || !ordered(LISTED_DROPPED))
+      stale.push(`sort the tags and the cases of ${DROPPED_LIST}, and list each once`)
     if (stale.length > 0) throw new Error(stale.join("\n"))
   })
 })
