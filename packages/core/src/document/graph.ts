@@ -242,7 +242,9 @@ function fits(
   report(
     "undeclaredOutput",
     `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${said(source.key)}\`. ${
-      declared.length > 0 ? `It declares: ${declared.join(", ")}.` : "It declares no outputs."
+      declared.length > 0
+        ? `It declares: ${declared.map(said).join(", ")}.`
+        : "It declares no outputs."
     }`,
     reference.span,
     { ...at(reference, from), suggestion: () => nearest(source.key, declared) },
