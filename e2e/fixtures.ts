@@ -1,5 +1,5 @@
 /**
- * How the rebuilt app's specs launch it: the build in app-out/ (`just
+ * How the app's specs launch it: the build in app-out/ (`just
  * build`), each launch on a user data folder of the test's own
  * (`--user-data-dir`), so no spec reads or writes the real one, and with
  * Chromium's sandbox kept (`chromiumSandbox: true`), so the renderer runs
@@ -602,8 +602,9 @@ export async function dragBy(page: Page, handle: Locator, dx: number): Promise<v
 
 /**
  * A copy of `runbook`, a folder under testdata/, in `folder`, with each of
- * `patches` (baseline/behaviour-changes/) applied: the runbook as the tree
- * holds it once the rebuilt app replaces today's (baseline/behaviour-changes.ts).
+ * `patches` (baseline/behaviour-changes/) applied: the runbook as this app
+ * needs it, with the behaviour changes since 0.35 and earlier
+ * (baseline/behaviour-changes.ts).
  * Returns the copy's folder, its symlinks resolved, as Electron reports
  * it. Each patch must change files of `runbook` alone. git applies them
  * outside any repository, reading no config of the person's: inside one,

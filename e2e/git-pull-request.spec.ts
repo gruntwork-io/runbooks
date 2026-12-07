@@ -470,7 +470,7 @@ async function twoRequests(testInfo: TestInfo, answer: Answer) {
 }
 
 // Main's #669: before it, a second PR/MR block on a page showed the first
-// one's log, status and request, and registered its outputs. The rebuild
+// one's log, status and request, and registered its outputs. This app
 // carries none of that fix: this test shows each block keeps its own. Each
 // state asserted here was first read from the app's engine on the same
 // runbook.

@@ -1,5 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -12,6 +20,10 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 /** `value`'s `key`, when `value` is a map. */
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
+
+// A test runs a script with bash once or more, each starting gh and jq: on a
+// loaded machine each run takes about a second, past bun's 5 second default.
+setDefaultTimeout(30_000)
 
 const ROOT = path.join(import.meta.dir, "..")
 const workflow: unknown = Bun.YAML.parse(
@@ -40,10 +52,709 @@ const writeTool = (dir: string, name: string, body: string) => {
   chmodSync(path.join(dir, name), 0o755)
 }
 
+/**
+ * What the fake `gh` answers a call with: its output, a listing's pages, or
+ * the error it fails with.
+ */
+type Answer =
+  | { readonly out: string }
+  | { readonly pages: readonly [string, ...ReadonlyArray<string>] }
+  | { readonly fail: string }
+
+/** The file the fake `gh` reads a call's answer from, named for the endpoint or command. */
+const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
+
+/**
+ * A release script, run with bash as its step runs it, given `args` and
+ * `env` in repository o/r, with a fake `gh` on PATH. The fake answers
+ * `gh api <endpoint>` and `gh <command> <subcommand>` from `answers`, with
+ * only the fields a `--json` call asks for, as gh does (an answer jq can't
+ * read, as given), and with a listing's first page alone unless the call
+ * asks for every page with `--paginate`, when it prints each page in turn.
+ * It fails as GitHub does for an endpoint `answers` doesn't hold, and
+ * succeeds silently at any other command. It records each call's
+ * arguments, a line a call, and the script's step outputs.
+ */
+const runScript = (
+  script: string,
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> = {},
+  answers: Readonly<Record<string, Answer>> = {},
+) => {
+  const run = mkdtempSync(path.join(scratch, "run-"))
+  const bin = path.join(run, "bin")
+  const dir = path.join(run, "answers")
+  mkdirSync(dir)
+  for (const [key, answer] of Object.entries(answers))
+    if ("out" in answer) writeFileSync(path.join(dir, answerFile(key)), answer.out)
+    else if ("pages" in answer) {
+      const [first, ...rest] = answer.pages
+      writeFileSync(path.join(dir, answerFile(key)), first)
+      writeFileSync(path.join(dir, `${answerFile(key)}.more`), rest.join("\n"))
+    } else writeFileSync(path.join(dir, `${answerFile(key)}.fail`), answer.fail)
+  writeTool(
+    bin,
+    "gh",
+    [
+      'printf \'%s\\n\' "$*" >>"$GH_CALLS"',
+      'key="$1 $2"',
+      'fields=""',
+      'paginate=""',
+      'previous=""',
+      'for arg in "$@"; do',
+      '  if [[ "$1" == api && "$arg" == repos/* ]]; then key="$arg"; fi',
+      '  if [[ "$previous" == --json ]]; then fields="$arg"; fi',
+      '  if [[ "$arg" == --paginate ]]; then paginate=1; fi',
+      '  previous="$arg"',
+      "done",
+      "file=\"$GH_ANSWERS/$(printf '%s' \"$key\" | tr -c 'A-Za-z0-9._-' '_')\"",
+      'if [[ -f "$file.fail" ]]; then cat "$file.fail" >&2; exit 1; fi',
+      `if [[ -f "$file" && -n "$fields" ]]; then jq -c --arg fields "$fields" '($fields | split(",")) as $asked | with_entries(select(.key as $key | any($asked[]; . == $key)))' "$file" 2>/dev/null || cat "$file"; exit 0; fi`,
+      'if [[ -f "$file" && -n "$paginate" && -f "$file.more" ]]; then cat "$file"; echo; cat "$file.more"; exit 0; fi',
+      'if [[ -f "$file" ]]; then cat "$file"; exit 0; fi',
+      'if [[ "$1" == api ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
+      "exit 0",
+    ].join("\n"),
+  )
+  const calls = path.join(run, "calls")
+  const output = path.join(run, "output")
+  writeFileSync(calls, "")
+  writeFileSync(output, "")
+  const result = Bun.spawnSync(["bash", path.join(ROOT, script), ...args], {
+    cwd: run,
+    env: {
+      PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+      GH_TOKEN: "token",
+      GITHUB_REPOSITORY: "o/r",
+      GITHUB_OUTPUT: output,
+      GH_CALLS: calls,
+      GH_ANSWERS: dir,
+      ...env,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean)
+  return {
+    code: result.exitCode,
+    out: result.stdout.toString(),
+    calls: lines(calls),
+    outputs: Object.fromEntries(
+      lines(output).map((line) => [
+        line.slice(0, line.indexOf("=")),
+        line.slice(line.indexOf("=") + 1),
+      ]),
+    ),
+  }
+}
+
+/** Whether a gate's refusal is an error annotation that says each of `parts`. */
+const refusal = (
+  result: { readonly code: number; readonly out: string },
+  parts: ReadonlyArray<string>,
+) => ({
+  code: result.code,
+  annotated: result.out.startsWith("::error"),
+  missing: parts.filter((part) => !result.out.includes(part)),
+})
+const REFUSED = { code: 1, annotated: true, missing: [] }
+
+describe("Validate Release in release.yml: the version is vX.Y.Z", () => {
+  const SCRIPT = ".github/scripts/release/validate-semver.sh"
+
+  it("passes a version of the form vX.Y.Z", () => {
+    for (const version of ["v0.35.1", "v1.0.0", "v10.20.30"])
+      expect({ version, code: runScript(SCRIPT, [version]).code }).toEqual({ version, code: 0 })
+  })
+
+  it("refuses any other version, naming the input, its value and the form it expects", () => {
+    for (const version of ["v1.0.0-rc1", "v1.0.0+build.1", "1.0.0", "v1", "v01.0.0", "main"])
+      expect({
+        version,
+        ...refusal(runScript(SCRIPT, [version]), [`Input version is ${version}:`, "vX.Y.Z"]),
+      }).toEqual({
+        version,
+        ...REFUSED,
+      })
+    expect(refusal(runScript(SCRIPT, [""]), ["Input version is '':", "vX.Y.Z"])).toEqual(REFUSED)
+  })
+})
+
+const SHA = "0123456789abcdef0123456789abcdef01234567"
+const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
+/** Another commit whose SHA starts with SHA's first 7 characters, as `git log --oneline` shows it. */
+const SAME_SHORT = `${SHA.slice(0, 7)}${OTHER.slice(7)}`
+/** Targets a draft made or retargeted by hand can hold that no run can be given as its commit. */
+const NOT_A_SHA = [
+  "main",
+  OTHER.slice(0, 7),
+  OTHER.toUpperCase(),
+  OTHER.slice(0, 39),
+  `${OTHER}0`,
+  `${OTHER}/../x`,
+]
+const RELEASES = "repos/o/r/releases?per_page=100"
+
+/** A release as GitHub's API lists it. */
+const release = (tag: string, state: "draft" | "published" | "prerelease", target = SHA) => ({
+  tag_name: tag,
+  draft: state === "draft",
+  prerelease: state === "prerelease",
+  target_commitish: target,
+  html_url: `https://github.com/o/r/releases/${state === "draft" ? "untagged-1" : `tag/${tag}`}`,
+})
+const listing = (...releases: ReadonlyArray<ReturnType<typeof release>>): Answer => ({
+  out: JSON.stringify(releases),
+})
+
+describe("Validate Release in release.yml: the inputs, the gates and the draft", () => {
+  it("takes the version and the commit to release, both required, with no default", () => {
+    const inputs = at(at(at(workflow, "on"), "workflow_dispatch"), "inputs")
+    expect(
+      Object.entries(isRecord(inputs) ? inputs : {}).map(([name, input]) => ({
+        name,
+        required: at(input, "required"),
+        type: at(input, "type"),
+        default: at(input, "default"),
+      })),
+    ).toEqual([
+      { name: "version", required: true, type: "string", default: undefined },
+      { name: "commit", required: true, type: "string", default: undefined },
+    ])
+  })
+
+  it("runs one release of a version at a time, cancelling none, so two runs can't each create a draft", () => {
+    expect(at(workflow, "concurrency")).toEqual({
+      group: "release-${{ inputs.version }}",
+      "cancel-in-progress": false,
+    })
+  })
+
+  it("runs every gate on the inputs, in order, then creates the draft in its last step", () => {
+    const gates = stepsOf("validate").flatMap((step) => {
+      const run = at(step, "run")
+      const found =
+        typeof run === "string" ? /^\.github\/scripts\/release\/(\S+\.sh)\b/u.exec(run) : null
+      return found === null ? [] : [{ script: found[1], env: at(step, "env") }]
+    })
+    expect(gates).toMatchObject([
+      { script: "validate-semver.sh", env: { VERSION: "${{ inputs.version }}" } },
+      {
+        script: "enforce-commit-sha.sh",
+        env: { COMMIT: "${{ inputs.commit }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+      },
+      {
+        script: "enforce-commit-on-main.sh",
+        env: { COMMIT: "${{ inputs.commit }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+      },
+      {
+        script: "enforce-package-version.sh",
+        env: {
+          VERSION: "${{ inputs.version }}",
+          COMMIT: "${{ inputs.commit }}",
+          GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}",
+        },
+      },
+      {
+        script: "enforce-uptick.sh",
+        env: { VERSION: "${{ inputs.version }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+      },
+      {
+        script: "enforce-ci-passed.sh",
+        env: { COMMIT: "${{ inputs.commit }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+      },
+      { script: "enforce-app-user-data.sh", env: { COMMIT: "${{ inputs.commit }}" } },
+      {
+        script: "create-draft.sh",
+        env: {
+          VERSION: "${{ inputs.version }}",
+          COMMIT: "${{ inputs.commit }}",
+          PREVIOUS: "${{ steps.uptick.outputs.previous }}",
+        },
+      },
+    ])
+    expect(
+      stepsOf("validate").find((step) => String(at(step, "run")).includes("enforce-uptick.sh")),
+    ).toMatchObject({ id: "uptick" })
+    expect(gates.length).toBe(stepsOf("validate").length - 1)
+  })
+
+  it("creates a release in that step alone, so a refused run leaves no draft behind", () => {
+    const dir = path.join(ROOT, ".github/scripts/release")
+    const creating = readdirSync(dir).filter((file) =>
+      readFileSync(path.join(dir, file), "utf8").includes("gh release create"),
+    )
+    expect(creating).toEqual(["create-draft.sh"])
+    expect(JSON.stringify(workflow)).not.toContain("release create")
+  })
+
+  it("hands every later job the version and the commit it passed", () => {
+    expect(at(at(jobs, "validate"), "outputs")).toEqual({
+      version: "${{ inputs.version }}",
+      commit: "${{ inputs.commit }}",
+    })
+    const checkouts = ["build-macos", "build-linux", "build-windows", "upload-assets"].map(
+      (job) => ({
+        job,
+        ref: at(
+          at(
+            stepsOf(job).find((step) => String(at(step, "uses")).startsWith("actions/checkout@")),
+            "with",
+          ),
+          "ref",
+        ),
+      }),
+    )
+    expect(checkouts).toEqual(
+      checkouts.map(({ job }) => ({ job, ref: "${{ needs.validate.outputs.commit }}" })),
+    )
+  })
+})
+
+describe("Validate Release in release.yml: the commit is a full SHA of a commit in this repository", () => {
+  const SCRIPT = ".github/scripts/release/enforce-commit-sha.sh"
+  const COMMITS = `repos/o/r/commits/${SHA}`
+
+  it("passes a full SHA that GitHub finds in the repository", () => {
+    const { code, calls } = runScript(SCRIPT, [SHA], {}, { [COMMITS]: { out: `{"sha":"${SHA}"}` } })
+    expect({ code, calls }).toEqual({ code: 0, calls: [`api ${COMMITS}`] })
+  })
+
+  it("refuses a full SHA that isn't a commit in the repository, with what GitHub answered", () => {
+    const answer = `gh: No commit found for SHA: ${SHA} (HTTP 422)`
+    expect(
+      refusal(runScript(SCRIPT, [SHA], {}, { [COMMITS]: { fail: answer } }), [
+        `Input commit is ${SHA}:`,
+        "a commit in o/r",
+        answer,
+      ]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses a branch name or a short SHA, naming the input, its value and what it expects", () => {
+    for (const commit of ["main", SHA.slice(0, 9), SHA.toUpperCase(), `${SHA}0`])
+      expect({
+        commit,
+        ...refusal(runScript(SCRIPT, [commit]), [
+          `Input commit is ${commit}:`,
+          "the full 40-character SHA",
+        ]),
+      }).toEqual({ commit, ...REFUSED })
+    expect(
+      refusal(runScript(SCRIPT, [""]), ["Input commit is '':", "the full 40-character SHA"]),
+    ).toEqual(REFUSED)
+  })
+})
+
+describe("Validate Release in release.yml: each script that reads GitHub at the commit, run alone", () => {
+  /** Each script's arguments, given the commit. Each checks the commit's form with its own copy of the pattern. */
+  const SCRIPTS: Readonly<Record<string, (commit: string) => ReadonlyArray<string>>> = {
+    "enforce-commit-sha.sh": (commit) => [commit],
+    "enforce-commit-on-main.sh": (commit) => [commit],
+    "enforce-ci-passed.sh": (commit) => [commit],
+    "enforce-app-user-data.sh": (commit) => [commit],
+    "enforce-package-version.sh": (commit) => ["v0.35.1", commit],
+  }
+  /** Commits that aren't a full lowercase SHA, each with how the refusal prints it (%q). */
+  const MALFORMED: ReadonlyArray<readonly [string, string]> = [
+    ["abc/../../releases", "abc/../../releases"],
+    [SHA.toUpperCase(), SHA.toUpperCase()],
+    [SHA.slice(0, 39), SHA.slice(0, 39)],
+    [`${SHA}0`, `${SHA}0`],
+    [`${SHA}/../x`, `${SHA}/../x`],
+    [`${SHA}\n`, `$'${SHA}\\n'`],
+  ]
+
+  for (const [script, args] of Object.entries(SCRIPTS))
+    it(`${script} refuses a commit that isn't a full lowercase SHA before it calls gh`, () => {
+      const results = MALFORMED.map(([commit, shown]) => {
+        const result = runScript(`.github/scripts/release/${script}`, args(commit))
+        return {
+          commit,
+          ...refusal(result, [`Input commit is ${shown}:`, "the full 40-character SHA"]),
+          calls: result.calls,
+        }
+      })
+      expect(results).toEqual(MALFORMED.map(([commit]) => ({ commit, ...REFUSED, calls: [] })))
+    })
+})
+
+describe("Validate Release in release.yml: the commit is on main", () => {
+  const SCRIPT = ".github/scripts/release/enforce-commit-on-main.sh"
+  const COMPARE = `repos/o/r/compare/${SHA}...main?per_page=1`
+  const onMain = (answer: Answer) => runScript(SCRIPT, [SHA], {}, { [COMPARE]: answer })
+  const status = (value: string): Answer => ({ out: JSON.stringify({ status: value }) })
+
+  it("passes a commit main is at or ahead of, as GitHub compares them", () => {
+    for (const value of ["identical", "ahead"]) {
+      const { code, calls } = onMain(status(value))
+      expect({ value, code, calls }).toEqual({ value, code: 0, calls: [`api ${COMPARE}`] })
+    }
+  })
+
+  it("refuses a commit main doesn't hold, naming the input, its value and how main compares", () => {
+    for (const value of ["behind", "diverged", "unrelated"])
+      expect({
+        value,
+        ...refusal(onMain(status(value)), [`Input commit is ${SHA}:`, "on main", value]),
+      }).toEqual({ value, ...REFUSED })
+  })
+
+  it("refuses when GitHub can't compare them", () => {
+    expect(
+      refusal(onMain({ fail: "gh: Not Found (HTTP 404)" }), [
+        `Input commit is ${SHA}:`,
+        "on main",
+        "could not compare",
+      ]),
+    ).toEqual(REFUSED)
+  })
+})
+
+describe("Validate Release in release.yml: package.json's version at the commit is the version", () => {
+  const SCRIPT = ".github/scripts/release/enforce-package-version.sh"
+  const PACKAGE = `repos/o/r/contents/package.json?ref=${SHA}`
+  const withVersion = (version: string, answer: Answer) =>
+    runScript(SCRIPT, [version, SHA], {}, { [PACKAGE]: answer })
+  const packageJson = (version: string): Answer => ({
+    out: `${JSON.stringify({ name: "runbooks", version, private: true }, null, 2)}\n`,
+  })
+
+  it("passes when package.json's version at the commit is the version without its v", () => {
+    const { code, calls } = withVersion("v0.35.1", packageJson("0.35.1"))
+    expect({ code, calls }).toEqual({
+      code: 0,
+      calls: [`api -H Accept: application/vnd.github.raw ${PACKAGE}`],
+    })
+  })
+
+  it("refuses another version, naming the input, its value, package.json's version and the one expected", () => {
+    expect(
+      refusal(withVersion("v0.36.0", packageJson("0.35.0")), [
+        `Input version is v0.36.0`,
+        `package.json's version at ${SHA} is 0.35.0`,
+        "expected 0.36.0",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses a package.json version that only starts with the version", () => {
+    expect(
+      refusal(withVersion("v0.35.1", packageJson("0.35.10")), [
+        "Input version is v0.35.1",
+        "is 0.35.10",
+        "expected 0.35.1",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses a pre-release of the version in package.json", () => {
+    expect(
+      refusal(withVersion("v0.35.1", packageJson("0.35.1-rc.1")), [
+        "Input version is v0.35.1",
+        "is 0.35.1-rc.1",
+        "expected 0.35.1",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses when it can't read package.json at the commit, or package.json has no version", () => {
+    for (const answer of [{ fail: "gh: Not Found (HTTP 404)" }, { out: "{}" }, { out: "not json" }])
+      expect({
+        answer,
+        ...refusal(withVersion("v0.36.0", answer), [
+          "Input version is v0.36.0",
+          `package.json at ${SHA}`,
+        ]),
+      }).toEqual({ answer, ...REFUSED })
+  })
+})
+
+describe("Validate Release in release.yml: the version is an uptick from the published releases", () => {
+  const SCRIPT = ".github/scripts/release/enforce-uptick.sh"
+  const tags = (version: string) => `repos/o/r/git/matching-refs/tags/${version}`
+  /** The releases as GitHub lists them, newest first: v0.9.0 is the newest, v0.35.0 the highest. */
+  const PUBLISHED = [
+    release("v0.9.0", "published"),
+    release("v0.50.0", "draft"),
+    release("v0.40.0", "prerelease"),
+    release("v0.35.0", "published"),
+    release("beta-v1.0.0", "published"),
+    release("v0.36.0-rc1", "published"),
+    release("v0.34.0", "published"),
+  ]
+  const uptick = (
+    version: string,
+    releases: ReadonlyArray<ReturnType<typeof release>> = PUBLISHED,
+    refs: ReadonlyArray<string> = [],
+  ) =>
+    runScript(
+      SCRIPT,
+      [version],
+      {},
+      {
+        [RELEASES]: listing(...releases),
+        [tags(version)]: { out: JSON.stringify(refs.map((ref) => ({ ref }))) },
+      },
+    )
+
+  it("passes the next patch, minor or major of the highest published vX.Y.Z release by semver, and hands on its tag", () => {
+    for (const version of ["v0.35.1", "v0.36.0", "v1.0.0"]) {
+      const { code, outputs } = uptick(version)
+      expect({ version, code, outputs }).toEqual({
+        version,
+        code: 0,
+        outputs: { previous: "v0.35.0" },
+      })
+    }
+  })
+
+  it("refuses any other version, naming the input, its value, the highest published release and the three it allows", () => {
+    for (const version of [
+      "v0.34.9",
+      "v0.37.0",
+      "v0.35.2",
+      "v0.10.0",
+      "v0.41.0",
+      "v0.51.0",
+      "v2.0.0",
+    ])
+      expect({
+        version,
+        ...refusal(uptick(version), [
+          `Input version is ${version}:`,
+          "v0.35.0",
+          "v0.35.1, v0.36.0 or v1.0.0",
+        ]),
+      }).toEqual({ version, ...REFUSED })
+  })
+
+  it("passes over a draft of the version, which a rerun reuses", () => {
+    expect(uptick("v0.35.1", [...PUBLISHED, release("v0.35.1", "draft")]).code).toBe(0)
+  })
+
+  it("reads every page of the listing when gh prints each page's array in turn", () => {
+    const pages: Answer = {
+      pages: [JSON.stringify(PUBLISHED.slice(0, 1)), JSON.stringify(PUBLISHED.slice(1))],
+    }
+    const { code, outputs } = runScript(
+      SCRIPT,
+      ["v0.36.0"],
+      {},
+      { [RELEASES]: pages, [tags("v0.36.0")]: { out: "[]" } },
+    )
+    expect({ code, outputs }).toEqual({ code: 0, outputs: { previous: "v0.35.0" } })
+  })
+
+  it("refuses a version with a published release or a tag, naming it", () => {
+    const published = uptick("v0.35.0")
+    expect(refusal(published, ["Input version is v0.35.0:", "already published"])).toEqual(REFUSED)
+    const prerelease = uptick("v0.35.1", [...PUBLISHED, release("v0.35.1", "prerelease")])
+    expect(refusal(prerelease, ["Input version is v0.35.1:", "already published"])).toEqual(REFUSED)
+    const tagged = uptick("v0.35.1", PUBLISHED, ["refs/tags/v0.35.1"])
+    expect(refusal(tagged, ["Input version is v0.35.1:", "tag v0.35.1 already exists"])).toEqual(
+      REFUSED,
+    )
+    expect(uptick("v0.35.1", PUBLISHED, ["refs/tags/v0.35.10"]).code).toBe(0)
+  })
+
+  it("refuses when no vX.Y.Z release is published, saying so", () => {
+    const none = uptick("v0.35.1", [
+      release("v0.35.0", "draft"),
+      release("v0.34.0", "prerelease"),
+      release("beta-v0.10.0", "published"),
+    ])
+    expect(refusal(none, ["Input version is v0.35.1:", "no published vX.Y.Z release"])).toEqual(
+      REFUSED,
+    )
+  })
+
+  it("refuses when GitHub can't list the releases or the tags", () => {
+    const unlisted = runScript(
+      SCRIPT,
+      ["v0.35.1"],
+      {},
+      { [RELEASES]: { fail: "gh: HTTP 502" }, [tags("v0.35.1")]: { out: "[]" } },
+    )
+    expect(
+      refusal(unlisted, [
+        "Input version is v0.35.1:",
+        "the published releases of o/r, but GitHub could not list them",
+      ]),
+    ).toEqual(REFUSED)
+    const untagged = runScript(
+      SCRIPT,
+      ["v0.35.1"],
+      {},
+      { [RELEASES]: listing(...PUBLISHED), [tags("v0.35.1")]: { fail: "gh: HTTP 502" } },
+    )
+    expect(
+      refusal(untagged, ["Input version is v0.35.1:", "could not list the tags of o/r"]),
+    ).toEqual(REFUSED)
+  })
+})
+
+describe("Validate Release in release.yml: CI passed at the commit", () => {
+  const SCRIPT = ".github/scripts/release/enforce-ci-passed.sh"
+  const RUNS = `repos/o/r/actions/workflows/test.yml/runs?head_sha=${SHA}&event=push&branch=main&per_page=100`
+  /** A run of CI on a push to main at the commit, as the Actions API lists it. */
+  const ciRun = (id: number, status: string, conclusion: string | null) => ({
+    id,
+    head_sha: SHA,
+    event: "push",
+    head_branch: "main",
+    status,
+    conclusion,
+    html_url: `https://github.com/o/r/actions/runs/${id}`,
+  })
+  const ci = (...runs: ReadonlyArray<ReturnType<typeof ciRun>>) =>
+    runScript(
+      SCRIPT,
+      [SHA],
+      {},
+      {
+        [RUNS]: { out: JSON.stringify({ total_count: runs.length, workflow_runs: runs }) },
+      },
+    )
+
+  it("passes when CI has a run for the commit, on a push to main, that concluded success", () => {
+    const { code, calls } = ci(ciRun(1, "completed", "failure"), ciRun(2, "completed", "success"))
+    expect({ code, calls }).toEqual({ code: 0, calls: [`api --paginate ${RUNS}`] })
+  })
+
+  it("refuses when no such run concluded success, naming the input, its value and each run", () => {
+    expect(
+      refusal(ci(), [`Input commit is ${SHA}:`, "test.yml", "push to main", "no run"]),
+    ).toEqual(REFUSED)
+    expect(
+      refusal(ci(ciRun(3, "completed", "failure"), ciRun(4, "in_progress", null)), [
+        `Input commit is ${SHA}:`,
+        "concluded success",
+        "failure (https://github.com/o/r/actions/runs/3)",
+        "in_progress (https://github.com/o/r/actions/runs/4)",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses when GitHub can't list CI's runs", () => {
+    expect(
+      refusal(runScript(SCRIPT, [SHA], {}, { [RUNS]: { fail: "gh: HTTP 403" } }), [
+        `Input commit is ${SHA}:`,
+        "could not list",
+      ]),
+    ).toEqual(REFUSED)
+  })
+})
+
+describe("Validate Release in release.yml: create the draft, or reuse it on a rerun", () => {
+  const SCRIPT = ".github/scripts/release/create-draft.sh"
+  const create = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+    runScript(
+      SCRIPT,
+      [],
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+      { [RELEASES]: listing(...releases) },
+    )
+  const created = (calls: ReadonlyArray<string>) =>
+    calls.filter((call) => call.startsWith("release create"))
+
+  it("creates a draft of the version, pinned to the commit and titled with the version, when it has no release", () => {
+    const { code, calls } = create(release("v0.35.0", "published", OTHER))
+    expect({ code, created: created(calls) }).toEqual({
+      code: 0,
+      created: [
+        `release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --generate-notes --notes-start-tag v0.35.0`,
+      ],
+    })
+  })
+
+  it("reuses the version's draft when it targets the commit, so a failed build can run again", () => {
+    const { code, out, calls } = create(release("v0.35.1", "draft"))
+    expect({ code, created: created(calls), says: out.includes(SHA) }).toEqual({
+      code: 0,
+      created: [],
+      says: true,
+    })
+  })
+
+  it("reads every page of the listing when gh prints each page's array in turn", () => {
+    const pages: Answer = {
+      pages: [
+        JSON.stringify([release("v0.35.0", "published")]),
+        JSON.stringify([release("v0.35.1", "draft", OTHER)]),
+      ],
+    }
+    const result = runScript(
+      SCRIPT,
+      [],
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+      { [RELEASES]: pages },
+    )
+    expect({
+      ...refusal(result, [`Input commit is ${SHA}`, `targets ${OTHER}`]),
+      created: created(result.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+
+  it("refuses the version's draft when it targets another commit, naming both", () => {
+    const result = create(release("v0.35.1", "draft", OTHER))
+    expect({
+      ...refusal(result, [`Input commit is ${SHA}`, `targets ${OTHER}`, "v0.35.1"]),
+      created: created(result.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+
+  it("refuses when GitHub can't list the releases, creating nothing", () => {
+    const unlisted = runScript(
+      SCRIPT,
+      [],
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+      { [RELEASES]: { fail: "gh: HTTP 502" } },
+    )
+    expect({
+      ...refusal(unlisted, ["Could not list the releases of o/r"]),
+      created: created(unlisted.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+
+  it("advises building the draft's commit only when the draft targets a full SHA, which the SHA step passes", () => {
+    expect(create(release("v0.35.1", "draft", OTHER)).out).toContain(`Run with commit ${OTHER}`)
+    const results = NOT_A_SHA.map((target) => {
+      const result = create(release("v0.35.1", "draft", target))
+      return {
+        target,
+        ...refusal(result, [`targets ${target}`, "gh release delete v0.35.1"]),
+        advises: result.out.includes("with commit"),
+      }
+    })
+    expect(results).toEqual(NOT_A_SHA.map((target) => ({ target, ...REFUSED, advises: false })))
+  })
+
+  it("refuses a draft that targets another commit with the same short SHA", () => {
+    const result = create(release("v0.35.1", "draft", SAME_SHORT))
+    expect({
+      ...refusal(result, [`Input commit is ${SHA}`, `targets ${SAME_SHORT}`]),
+      created: created(result.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+
+  it("refuses a version already published, or with more than one draft", () => {
+    const published = create(release("v0.35.1", "published"))
+    expect({
+      ...refusal(published, ["Input version is v0.35.1", "already published"]),
+      created: created(published.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+    const twice = create(release("v0.35.1", "draft"), release("v0.35.1", "draft"))
+    expect({
+      ...refusal(twice, ["Input version is v0.35.1", "2 draft releases"]),
+      created: created(twice.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+})
+
 describe("Validate Release in release.yml: the released app's data folder", () => {
   const SCRIPT = ".github/scripts/release/enforce-app-user-data.sh"
   const CONTRACT = "packages/platform-node/src/mcp/contract.ts"
-  const SHA = "0123456789abcdef0123456789abcdef01234567"
   const contract = readFileSync(path.join(ROOT, CONTRACT), "utf8")
   /** contract.ts as it is, with APP_USER_DATA's line set to `value`'s. */
   const withFolder = (value: string) =>
@@ -94,14 +805,14 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     const step = steps[index]
     expect({
       after: index > names.indexOf("Enforce commit SHA target"),
-      ref: at(at(step, "env"), "REF"),
+      commit: at(at(step, "env"), "COMMIT"),
       token: at(at(step, "env"), "GH_TOKEN"),
       run: at(step, "run"),
     }).toEqual({
       after: true,
-      ref: "${{ steps.resolve.outputs.ref }}",
+      commit: "${{ inputs.commit }}",
       token: "${{ secrets.GITHUB_TOKEN }}",
-      run: `${SCRIPT} "$REF"`,
+      run: `${SCRIPT} "$COMMIT"`,
     })
     const needsValidate = Object.entries(isRecord(jobs) ? jobs : {})
       .filter(([name]) => name !== "validate")
@@ -205,6 +916,147 @@ describe("Validate Release in release.yml: the released app's data folder", () =
       `${CONTRACT}:${line} has \`export const APP_USER_DATA = "runbooks"\\r\``,
     )
     expect(said.indentation).toContain("has no line that starts `export const APP_USER_DATA`")
+  })
+})
+
+describe("Upload Release Assets in release.yml: a rerun replaces what an earlier run left", () => {
+  const SCRIPT = ".github/scripts/release/upload-assets.sh"
+  const BUILT = ["Runbooks-0.35.1-arm64.dmg", "SHA256SUMS", "latest-mac.yml"]
+  /** The release as `gh release view` shows it. */
+  const view = (draft: {
+    isDraft: boolean
+    targetCommitish: string
+    assets: ReadonlyArray<string>
+  }): Answer => ({
+    out: JSON.stringify({ ...draft, assets: draft.assets.map((name) => ({ name })) }),
+  })
+  /** upload-assets.sh on this run's installers, with `gh release view` answering `shown`. */
+  const upload = (shown: Answer) => {
+    const artifacts = mkdtempSync(path.join(scratch, "artifacts-"))
+    for (const name of BUILT) writeFileSync(path.join(artifacts, name), `${name} of this run`)
+    return runScript(
+      SCRIPT,
+      [artifacts],
+      { VERSION: "v0.35.1", COMMIT: SHA, CLOBBER: "true" },
+      { "release view": shown },
+    )
+  }
+  const writes = (calls: ReadonlyArray<string>) =>
+    calls.filter((call) => /^release (upload|delete-asset) /u.test(call))
+
+  it("deletes every asset an earlier run left on the draft, then uploads this run's", () => {
+    const { code, calls } = upload(
+      view({
+        isDraft: true,
+        targetCommitish: SHA,
+        assets: ["Runbooks-0.35.1-arm64.dmg", "Runbooks-0.35.1-x64.dmg", "SHA256SUMS"],
+      }),
+    )
+    expect({ code, writes: writes(calls) }).toEqual({
+      code: 0,
+      writes: [
+        "release delete-asset v0.35.1 Runbooks-0.35.1-arm64.dmg --yes",
+        "release delete-asset v0.35.1 Runbooks-0.35.1-x64.dmg --yes",
+        "release delete-asset v0.35.1 SHA256SUMS --yes",
+        ...[...BUILT].sort().map((name) => `release upload v0.35.1 ${name} --clobber`),
+      ],
+    })
+  })
+
+  it("uploads to an empty draft without deleting anything", () => {
+    const { code, calls } = upload(view({ isDraft: true, targetCommitish: SHA, assets: [] }))
+    expect({ code, writes: writes(calls) }).toEqual({
+      code: 0,
+      writes: [...BUILT].sort().map((name) => `release upload v0.35.1 ${name} --clobber`),
+    })
+  })
+
+  it("refuses a release published, or retargeted, since validate made its draft, changing nothing", () => {
+    const published = upload(view({ isDraft: false, targetCommitish: SHA, assets: ["SHA256SUMS"] }))
+    expect({
+      ...refusal(published, ["v0.35.1", "published"]),
+      writes: writes(published.calls),
+    }).toEqual({ ...REFUSED, writes: [] })
+    const retargeted = upload(
+      view({ isDraft: true, targetCommitish: OTHER, assets: ["SHA256SUMS"] }),
+    )
+    expect({
+      ...refusal(retargeted, ["v0.35.1", `targets ${OTHER}`, SHA]),
+      writes: writes(retargeted.calls),
+    }).toEqual({ ...REFUSED, writes: [] })
+  })
+
+  it("advises building the draft's commit only when the draft was retargeted to a full SHA", () => {
+    expect(upload(view({ isDraft: true, targetCommitish: OTHER, assets: [] })).out).toContain(
+      `with commit ${OTHER}`,
+    )
+    const results = NOT_A_SHA.map((target) => {
+      const result = upload(view({ isDraft: true, targetCommitish: target, assets: [] }))
+      return {
+        target,
+        ...refusal(result, [`targets ${target}`, "gh release delete v0.35.1"]),
+        advises: result.out.includes("with commit"),
+        writes: writes(result.calls),
+      }
+    })
+    expect(results).toEqual(
+      NOT_A_SHA.map((target) => ({ target, ...REFUSED, advises: false, writes: [] })),
+    )
+  })
+
+  it("refuses a draft retargeted to another commit with the same short SHA, changing nothing", () => {
+    const result = upload(
+      view({ isDraft: true, targetCommitish: SAME_SHORT, assets: ["SHA256SUMS"] }),
+    )
+    expect({
+      ...refusal(result, [`targets ${SAME_SHORT}`, SHA]),
+      writes: writes(result.calls),
+    }).toEqual({ ...REFUSED, writes: [] })
+  })
+
+  it("refuses when it can't read the release, changing nothing", () => {
+    const unread = upload({ fail: "release not found" })
+    expect({
+      ...refusal(unread, ["Could not read the draft release v0.35.1"]),
+      writes: writes(unread.calls),
+    }).toEqual({ ...REFUSED, writes: [] })
+  })
+
+  it("refuses a release it can't read in full, naming what it couldn't read, changing nothing", () => {
+    const draft = { isDraft: true, targetCommitish: SHA, assets: [{ name: "SHA256SUMS" }] }
+    const { isDraft: _isDraft, ...withoutIsDraft } = draft
+    const { targetCommitish: _target, ...withoutTarget } = draft
+    const { assets: _assets, ...withoutAssets } = draft
+    /** What gh prints, and the field the refusal names. */
+    const shown: ReadonlyArray<readonly [string, string]> = [
+      [JSON.stringify(withoutAssets), "assets"],
+      [JSON.stringify(withoutIsDraft), "isDraft"],
+      [JSON.stringify(withoutTarget), "targetCommitish"],
+      [JSON.stringify(draft).slice(0, -2), "isDraft"],
+      ["", "isDraft"],
+    ]
+    const results = shown.map(([out, field]) => {
+      const result = upload({ out })
+      return {
+        out,
+        ...refusal(result, [
+          "Could not read",
+          field,
+          "the release v0.35.1",
+          "Nothing was uploaded or deleted",
+        ]),
+        writes: writes(result.calls),
+      }
+    })
+    expect(results).toEqual(shown.map(([out]) => ({ out, ...REFUSED, writes: [] })))
+  })
+
+  it("is given the commit validate passed", () => {
+    const step = stepsOf("upload-assets").find((each) => String(at(each, "run")).includes(SCRIPT))
+    expect(at(step, "env")).toMatchObject({
+      VERSION: "${{ needs.validate.outputs.version }}",
+      COMMIT: "${{ needs.validate.outputs.commit }}",
+    })
   })
 })
 
@@ -375,5 +1227,27 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     expect(checks.find(({ job }) => job === "build-macos")?.run).toContain(
       "just check-packaged-cli out/mac-arm64/",
     )
+  })
+})
+
+describe("Permissions in release.yml", () => {
+  it("grants the workflow nothing, so a job holds only what it names", () => {
+    expect(at(workflow, "permissions")).toEqual({})
+  })
+
+  it("lets only Validate Release and Upload Release Assets write: each calls gh release, and a draft is shown only to a token that can write", () => {
+    const granted = Object.fromEntries(
+      Object.entries(isRecord(jobs) ? jobs : {}).map(([name, job]) => [
+        name,
+        at(job, "permissions"),
+      ]),
+    )
+    expect(granted).toEqual({
+      validate: { contents: "write", actions: "read" },
+      "build-macos": { contents: "read" },
+      "build-linux": { contents: "read" },
+      "build-windows": { contents: "read" },
+      "upload-assets": { contents: "write" },
+    })
   })
 })

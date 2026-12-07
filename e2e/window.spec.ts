@@ -1,5 +1,5 @@
 /**
- * The rebuilt app's window, as its page and its user can find it: it shows
+ * The app's window, as its page and its user can find it: it shows
  * the renderer, runs no string as code, has no Node, runs in the OS sandbox,
  * stays on its page, opens no other window, denies every permission, and
  * keeps nothing in storage across a restart.
@@ -53,7 +53,7 @@ async function rendererConfinement(
   return { confinement: { type, seccomp }, seen }
 }
 
-test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
+test.describe("the app's window", { tag: "@packaged" }, () => {
   test("shows the renderer's page", async ({ launch }) => {
     const { page } = await launch()
     expect(page.url()).toBe(PAGE)

@@ -1,7 +1,7 @@
 /**
  * How the app fits into the person's system, end to end: the old app's
  * electron/e2e/system.spec.ts (step 0), ported test by test as the
- * rebuilt app gets each part. The application menu is
+ * app got each part. The application menu is
  * packages/app-main/src/system/.
  *
  * Ported:

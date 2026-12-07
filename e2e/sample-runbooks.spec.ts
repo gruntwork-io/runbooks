@@ -10,8 +10,8 @@
  * demo1, demo3, markdown-only-full and my-first-runbook open in place: the
  * app writes nothing in a runbook's folder. demo2, homepage-demo and
  * next-app open as copies with their baseline/behaviour-changes patches
- * applied (`patchedTestdata`), as the tree holds them once the rebuilt app
- * replaces today's.
+ * applied (`patchedTestdata`): the runbooks as this app needs them, with
+ * the behaviour changes since 0.35 and earlier.
  *
  * What needs a forge or a tool a machine may lack is shown, not run:
  * demo2's gh and mise, and its Commands that create the repository and the

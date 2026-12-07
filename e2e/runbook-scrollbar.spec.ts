@@ -1,6 +1,6 @@
 /**
  * Where the runbook's scrollbar sits, end to end: the old app's
- * electron/e2e/runbook-scrollbar.spec.ts on the rebuilt window. The pane
+ * electron/e2e/runbook-scrollbar.spec.ts on this app's window. The pane
  * (`.app-main`, the window's `main`) scrolls, not the runbook's bordered
  * box, so the scrollbar sits at the pane's right edge, outside the box. The
  * box keeps the same border and padding on both sides, and the pane leaves
