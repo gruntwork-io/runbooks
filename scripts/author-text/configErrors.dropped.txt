@@ -1,0 +1,338 @@
+# The tags this list holds, a `tag <Tag>` line each: every tag registered
+# when it was written, those with no case below too. A tag not named here
+# (a block added later, or a toy block the baseline gate adds) is not held
+# to it. Then each case of those tags that writes a prop and lists no error
+# or warning, one full name a line: configErrors.test.ts drops these, which
+# have nothing to check. Each part is sorted. This list only shrinks: a case
+# dropped that isn't here fails, as a check that gave it a message is gone;
+# remove an entry once its case lists one.
+
+tag Admonition
+tag AwsAuth
+tag AzureAuth
+tag Chapter
+tag Check
+tag Command
+tag DirPicker
+tag Finish
+tag GitAuth
+tag GitClone
+tag GitHubAuth
+tag GitHubPullRequest
+tag GitLabAuth
+tag GitLabMergeRequest
+tag GitPullRequest
+tag GoogleAuth
+tag Iframe
+tag Inputs
+tag Prerequisites
+tag ShowWhen
+tag Template
+tag TemplateInline
+
+AwsAuth own defaultRegion HTTPS titled
+AwsAuth own defaultRegion http titled
+AwsAuth own defaultRegion httpTemplateLong titled
+AwsAuth own defaultRegion httpTemplateMarked titled
+AwsAuth own defaultRegion long titled
+AwsAuth own defaultRegion text titled
+AwsAuth own defaultTab HTTPS titled
+AwsAuth own defaultTab httpTemplateLong titled
+AwsAuth own defaultTab httpTemplateMarked titled
+AwsAuth own ssoAccountId HTTPS titled
+AwsAuth own ssoAccountId http titled
+AwsAuth own ssoAccountId httpTemplateLong titled
+AwsAuth own ssoAccountId httpTemplateMarked titled
+AwsAuth own ssoAccountId long titled
+AwsAuth own ssoAccountId text titled
+AwsAuth own ssoRegion HTTPS titled
+AwsAuth own ssoRegion http titled
+AwsAuth own ssoRegion httpTemplateLong titled
+AwsAuth own ssoRegion httpTemplateMarked titled
+AwsAuth own ssoRegion long titled
+AwsAuth own ssoRegion text titled
+AwsAuth own ssoRoleName HTTPS titled
+AwsAuth own ssoRoleName http titled
+AwsAuth own ssoRoleName httpTemplateLong titled
+AwsAuth own ssoRoleName httpTemplateMarked titled
+AwsAuth own ssoRoleName long titled
+AwsAuth own ssoRoleName text titled
+AwsAuth own ssoStartUrl HTTPS titled
+AwsAuth own ssoStartUrl http titled
+AwsAuth own ssoStartUrl httpTemplateLong titled
+AwsAuth own ssoStartUrl httpTemplateMarked titled
+AwsAuth own ssoStartUrl long titled
+AwsAuth own ssoStartUrl text titled
+AwsAuth own title HTTPS
+AwsAuth own title http
+AwsAuth own title httpTemplateLong
+AwsAuth own title httpTemplateMarked
+AwsAuth own title long
+AwsAuth own title text
+AwsAuth shared description HTTPS titled
+AwsAuth shared description http titled
+AwsAuth shared description httpTemplateLong titled
+AwsAuth shared description httpTemplateMarked titled
+AwsAuth shared description long titled
+AwsAuth shared description text titled
+AzureAuth own cloud HTTPS titled
+AzureAuth own cloud httpTemplateLong titled
+AzureAuth own cloud httpTemplateMarked titled
+AzureAuth own defaultTab HTTPS titled
+AzureAuth own defaultTab httpTemplateLong titled
+AzureAuth own defaultTab httpTemplateMarked titled
+AzureAuth own subscriptionId HTTPS titled
+AzureAuth own subscriptionId http titled
+AzureAuth own subscriptionId httpTemplateLong titled
+AzureAuth own subscriptionId httpTemplateMarked titled
+AzureAuth own subscriptionId long titled
+AzureAuth own subscriptionId text titled
+AzureAuth own tenantId HTTPS titled
+AzureAuth own tenantId http titled
+AzureAuth own tenantId httpTemplateLong titled
+AzureAuth own tenantId httpTemplateMarked titled
+AzureAuth own tenantId long titled
+AzureAuth own tenantId text titled
+AzureAuth own title HTTPS
+AzureAuth own title http
+AzureAuth own title httpTemplateLong
+AzureAuth own title httpTemplateMarked
+AzureAuth own title long
+AzureAuth own title text
+AzureAuth shared description HTTPS titled
+AzureAuth shared description http titled
+AzureAuth shared description httpTemplateLong titled
+AzureAuth shared description httpTemplateMarked titled
+AzureAuth shared description long titled
+AzureAuth shared description text titled
+Chapter own title HTTPS
+Chapter own title http
+Chapter own title httpTemplateLong
+Chapter own title httpTemplateMarked
+Chapter own title long
+Chapter own title text
+Check own command http
+Check own command http titled
+Check own command long
+Check own command long titled
+Check own command text
+Check own command text titled
+Command own command http
+Command own command http titled
+Command own command long
+Command own command long titled
+Command own command text
+Command own command text titled
+DirPicker own rootDir HTTPS titled
+DirPicker own rootDir http titled
+DirPicker own rootDir httpTemplateLong titled
+DirPicker own rootDir httpTemplateMarked titled
+DirPicker own rootDir long titled
+DirPicker own rootDir text titled
+Finish own command http titled
+Finish own command long titled
+Finish own command text titled
+Finish own failMessage HTTPS titled
+Finish own failMessage http titled
+Finish own failMessage httpTemplateLong titled
+Finish own failMessage httpTemplateMarked titled
+Finish own failMessage long titled
+Finish own failMessage text titled
+Finish own outputs list titled
+Finish own runningMessage HTTPS titled
+Finish own runningMessage http titled
+Finish own runningMessage httpTemplateLong titled
+Finish own runningMessage httpTemplateMarked titled
+Finish own runningMessage long titled
+Finish own runningMessage text titled
+Finish own successMessage HTTPS titled
+Finish own successMessage http titled
+Finish own successMessage httpTemplateLong titled
+Finish own successMessage httpTemplateMarked titled
+Finish own successMessage long titled
+Finish own successMessage text titled
+Finish own title HTTPS
+Finish own title http
+Finish own title httpTemplateLong
+Finish own title httpTemplateMarked
+Finish own title long
+Finish own title text
+Finish own warnMessage HTTPS titled
+Finish own warnMessage http titled
+Finish own warnMessage httpTemplateLong titled
+Finish own warnMessage httpTemplateMarked titled
+Finish own warnMessage long titled
+Finish own warnMessage text titled
+Finish shared description HTTPS titled
+Finish shared description http titled
+Finish shared description httpTemplateLong titled
+Finish shared description httpTemplateMarked titled
+Finish shared description long titled
+Finish shared description text titled
+GitAuth own defaultTab HTTPS titled
+GitAuth own defaultTab httpTemplateLong titled
+GitAuth own defaultTab httpTemplateMarked titled
+GitAuth own host HTTPS titled
+GitAuth own host httpTemplateLong titled
+GitAuth own host httpTemplateMarked titled
+GitAuth own instanceUrl HTTPS titled
+GitAuth own oauthClientId HTTPS titled
+GitAuth own oauthClientId http titled
+GitAuth own oauthClientId httpTemplateLong titled
+GitAuth own oauthClientId httpTemplateMarked titled
+GitAuth own oauthClientId long titled
+GitAuth own oauthClientId text titled
+GitAuth own oauthScopes list titled
+GitAuth own oauthScopes markedList titled
+GitAuth own title HTTPS
+GitAuth own title http
+GitAuth own title httpTemplateLong
+GitAuth own title httpTemplateMarked
+GitAuth own title long
+GitAuth own title text
+GitAuth shared description HTTPS titled
+GitAuth shared description http titled
+GitAuth shared description httpTemplateLong titled
+GitAuth shared description httpTemplateMarked titled
+GitAuth shared description long titled
+GitAuth shared description text titled
+GitClone own prefilledLocalPath HTTPS titled
+GitClone own prefilledLocalPath http titled
+GitClone own prefilledLocalPath httpTemplateLong titled
+GitClone own prefilledLocalPath httpTemplateMarked titled
+GitClone own prefilledLocalPath long titled
+GitClone own prefilledLocalPath text titled
+GitClone own prefilledRef HTTPS titled
+GitClone own prefilledRef http titled
+GitClone own prefilledRef httpTemplateLong titled
+GitClone own prefilledRef httpTemplateMarked titled
+GitClone own prefilledRef long titled
+GitClone own prefilledRef text titled
+GitClone own prefilledRepoDir HTTPS titled
+GitClone own prefilledRepoDir http titled
+GitClone own prefilledRepoDir httpTemplateLong titled
+GitClone own prefilledRepoDir httpTemplateMarked titled
+GitClone own prefilledRepoDir long titled
+GitClone own prefilledRepoDir text titled
+GitClone own prefilledRepoPath HTTPS titled
+GitClone own prefilledRepoPath http titled
+GitClone own prefilledRepoPath httpTemplateLong titled
+GitClone own prefilledRepoPath httpTemplateMarked titled
+GitClone own prefilledRepoPath long titled
+GitClone own prefilledRepoPath text titled
+GitClone own prefilledUrl HTTPS titled
+GitClone own prefilledUrl http titled
+GitClone own prefilledUrl httpTemplateLong titled
+GitClone own prefilledUrl httpTemplateMarked titled
+GitClone own prefilledUrl long titled
+GitClone own prefilledUrl text titled
+GitClone own title HTTPS
+GitClone own title http
+GitClone own title httpTemplateLong
+GitClone own title httpTemplateMarked
+GitClone own title long
+GitClone own title text
+GitClone shared description HTTPS titled
+GitClone shared description http titled
+GitClone shared description httpTemplateLong titled
+GitClone shared description httpTemplateMarked titled
+GitClone shared description long titled
+GitClone shared description text titled
+GitHubAuth own defaultTab HTTPS titled
+GitHubAuth own defaultTab httpTemplateLong titled
+GitHubAuth own defaultTab httpTemplateMarked titled
+GitHubAuth own host HTTPS titled
+GitHubAuth own host httpTemplateLong titled
+GitHubAuth own host httpTemplateMarked titled
+GitHubAuth own oauthClientId HTTPS titled
+GitHubAuth own oauthClientId http titled
+GitHubAuth own oauthClientId httpTemplateLong titled
+GitHubAuth own oauthClientId httpTemplateMarked titled
+GitHubAuth own oauthClientId long titled
+GitHubAuth own oauthClientId text titled
+GitHubAuth own oauthScopes list titled
+GitHubAuth own oauthScopes markedList titled
+GitHubAuth own title HTTPS
+GitHubAuth own title http
+GitHubAuth own title httpTemplateLong
+GitHubAuth own title httpTemplateMarked
+GitHubAuth own title long
+GitHubAuth own title text
+GitHubAuth shared description HTTPS titled
+GitHubAuth shared description http titled
+GitHubAuth shared description httpTemplateLong titled
+GitHubAuth shared description httpTemplateMarked titled
+GitHubAuth shared description long titled
+GitHubAuth shared description text titled
+GitLabAuth own defaultTab HTTPS titled
+GitLabAuth own defaultTab httpTemplateLong titled
+GitLabAuth own defaultTab httpTemplateMarked titled
+GitLabAuth own host HTTPS titled
+GitLabAuth own instanceUrl HTTPS titled
+GitLabAuth own oauthClientId HTTPS titled
+GitLabAuth own oauthClientId http titled
+GitLabAuth own oauthClientId httpTemplateLong titled
+GitLabAuth own oauthClientId httpTemplateMarked titled
+GitLabAuth own oauthClientId long titled
+GitLabAuth own oauthClientId text titled
+GitLabAuth own oauthScopes list titled
+GitLabAuth own oauthScopes markedList titled
+GitLabAuth own title HTTPS
+GitLabAuth own title http
+GitLabAuth own title httpTemplateLong
+GitLabAuth own title httpTemplateMarked
+GitLabAuth own title long
+GitLabAuth own title text
+GitLabAuth shared description HTTPS titled
+GitLabAuth shared description http titled
+GitLabAuth shared description httpTemplateLong titled
+GitLabAuth shared description httpTemplateMarked titled
+GitLabAuth shared description long titled
+GitLabAuth shared description text titled
+GoogleAuth own defaultRegion HTTPS titled
+GoogleAuth own defaultRegion http titled
+GoogleAuth own defaultRegion httpTemplateLong titled
+GoogleAuth own defaultRegion httpTemplateMarked titled
+GoogleAuth own defaultRegion long titled
+GoogleAuth own defaultRegion text titled
+GoogleAuth own defaultTab HTTPS titled
+GoogleAuth own defaultTab httpTemplateLong titled
+GoogleAuth own defaultTab httpTemplateMarked titled
+GoogleAuth own defaultZone HTTPS titled
+GoogleAuth own defaultZone http titled
+GoogleAuth own defaultZone httpTemplateLong titled
+GoogleAuth own defaultZone httpTemplateMarked titled
+GoogleAuth own defaultZone long titled
+GoogleAuth own defaultZone text titled
+GoogleAuth own gcloudConfiguration HTTPS titled
+GoogleAuth own gcloudConfiguration http titled
+GoogleAuth own gcloudConfiguration httpTemplateLong titled
+GoogleAuth own gcloudConfiguration httpTemplateMarked titled
+GoogleAuth own gcloudConfiguration long titled
+GoogleAuth own gcloudConfiguration text titled
+GoogleAuth own oauthClientFile HTTPS titled
+GoogleAuth own oauthClientFile http titled
+GoogleAuth own oauthClientFile httpTemplateLong titled
+GoogleAuth own oauthClientFile httpTemplateMarked titled
+GoogleAuth own oauthClientFile long titled
+GoogleAuth own oauthClientFile text titled
+GoogleAuth own project HTTPS titled
+GoogleAuth own project http titled
+GoogleAuth own project httpTemplateLong titled
+GoogleAuth own project httpTemplateMarked titled
+GoogleAuth own project long titled
+GoogleAuth own project text titled
+GoogleAuth own scopes list titled
+GoogleAuth own scopes markedList titled
+GoogleAuth own title HTTPS
+GoogleAuth own title http
+GoogleAuth own title httpTemplateLong
+GoogleAuth own title httpTemplateMarked
+GoogleAuth own title long
+GoogleAuth own title text
+GoogleAuth shared description HTTPS titled
+GoogleAuth shared description http titled
+GoogleAuth shared description httpTemplateLong titled
+GoogleAuth shared description httpTemplateMarked titled
+GoogleAuth shared description long titled
+GoogleAuth shared description text titled
