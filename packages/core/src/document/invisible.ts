@@ -194,6 +194,23 @@ export function markedOneLine(text: string): string {
 }
 
 /**
+ * `text` as one line, marked as `markedOneLine` marks it, in at most `max`
+ * characters: a text that doesn't fit is its longest start whose marks fit,
+ * then "…". For a tooltip or a label that names something a runbook or a
+ * tool gave, which may run to a megabyte. A start is cut between
+ * characters, so never inside a mark or half a character, and only the
+ * first `max` characters of a long text are read.
+ */
+export function markedOneLineWithin(text: string, max: number): string {
+  if (text.length <= max) {
+    const whole = markedOneLine(text)
+    if (whole.length <= max) return whole
+  }
+  // A mark is never shorter than the character it names, so what fits is in the first `max`.
+  return `${markedOneLine(startMarkedWithin(cutText(text, max), max - 1, markedOneLine))}…`
+}
+
+/**
  * The longest start of `text` that `mark` (`markedInvisible` or
  * `markedOneLine`) writes in at most `max` characters: so a text cut to
  * fit once marked is never cut inside a mark, as a mark is longer than the

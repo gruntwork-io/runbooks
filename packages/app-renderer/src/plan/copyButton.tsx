@@ -13,28 +13,7 @@ import { useState } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { COPY_TOOLTIP_FEEDBACK, useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { cn } from "@runbooks/ui/cn"
-import { Tip } from "./tooltip.tsx"
-
-/** The most characters of a value its tooltip says, a cut's ellipsis and the marks of its invisible characters counted. */
-const MAX_SHOWN = 100
-
-/**
- * `value` as one line, marked, in at most MAX_SHOWN characters: a longer one
- * is its longest start whose marks fit, then an ellipsis. A start is cut
- * between characters, so never inside a mark or half a character.
- */
-function shownOf(value: string): string {
-  const whole = markedOneLine(value)
-  if (whole.length <= MAX_SHOWN) return whole
-  const characters = Array.from(value)
-  const room = MAX_SHOWN - 1
-  // A longer start never marks shorter, so the first to fit is the longest.
-  for (let kept = room; kept > 0; kept--) {
-    const start = markedOneLine(characters.slice(0, kept).join(""))
-    if (start.length <= room) return `${start}…`
-  }
-  return "…"
-}
+import { Tip, tipName } from "./tooltip.tsx"
 
 export function CopyButton({
   value,
@@ -50,7 +29,7 @@ export function CopyButton({
 }) {
   const [hovered, setHovered] = useState(false)
   const { result: said, copy } = useCopyToClipboard(COPY_TOOLTIP_FEEDBACK)
-  const shown = shownOf(value)
+  const shown = tipName(value)
   // The button's name says all of the value, for a screen reader; its tooltip says as much as fits.
   const label = `Copy ${what} ${markedOneLine(value)}`
   return (

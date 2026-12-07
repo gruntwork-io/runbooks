@@ -9,6 +9,7 @@ import {
   markedInvisible,
   markedKeepingColour,
   markedOneLine,
+  markedOneLineWithin,
 } from "./invisible.ts"
 
 const invisible = (codePoint: number): boolean =>
@@ -94,6 +95,20 @@ describe("a text's invisible characters marked for a reader with no window", () 
     expect(markedOneLine("a\u202eb\tc\r\nd\t\te\u26a0\ufe0f")).toBe(
       "a[U+202E]b[U+0009]c[U+000D][U+000A]d[U+0009 ×2]e\u26a0\ufe0f",
     )
+  })
+
+  it("marks one line as markedOneLine does, and cuts what doesn't fit to its longest start whose marks fit, then an ellipsis, never inside a mark or a character", () => {
+    expect(markedOneLineWithin("a\u202eb\nc", 20)).toBe("a[U+202E]b[U+000A]c")
+    // 20 characters whole, 15 of marks of "a" and three of its own: the start that fits is "a[U+202E]b".
+    expect(markedOneLineWithin("a\u202eb\nc", 11)).toBe("a[U+202E]b…")
+    expect(markedOneLineWithin("a\u202eb\nc", 1)).toBe("…")
+    // Half of an emoji is no start, and a long text is read only as far as it can show.
+    expect(markedOneLineWithin("\u{1F600}\u{1F600}", 3)).toBe("\u{1F600}…")
+    const long = `${"x".repeat(1_000_000)}\u202e`
+    expect(markedOneLineWithin(long, 100)).toBe(`${"x".repeat(99)}…`)
+    // Each result fits, whatever the text holds.
+    for (const text of ["\u202e".repeat(50), "\n\t".repeat(30), "ab\u200b".repeat(40)])
+      expect(markedOneLineWithin(text, 40).length).toBeLessThanOrEqual(40)
   })
 
   it("writes a lone surrogate, half of a character, as a mark, a run of one as one, and leaves a whole character", () => {

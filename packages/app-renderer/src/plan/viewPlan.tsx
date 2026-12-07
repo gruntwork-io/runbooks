@@ -24,7 +24,7 @@ import {
   type ResultKind,
   type TabKey,
 } from "./planView.ts"
-import { Tip } from "./tooltip.tsx"
+import { Tip, tipName } from "./tooltip.tsx"
 import { UnitDetail } from "./unitDetail.tsx"
 
 interface ViewPlanProps {
@@ -248,7 +248,12 @@ export function ViewPlan({
                 {segments.map(({ action, count, text }, index) => {
                   const says = `${text} in ${markedOneLine(unit.name)}`
                   return (
-                    <BarTip key={action} text={says} side="top" sideOffset={UNIT_BAR_TIP_OFFSET}>
+                    <BarTip
+                      key={action}
+                      text={`${text} in ${tipName(unit.name)}`}
+                      side="top"
+                      sideOffset={UNIT_BAR_TIP_OFFSET}
+                    >
                       <button
                         type="button"
                         aria-label={says}

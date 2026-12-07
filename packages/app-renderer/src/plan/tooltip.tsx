@@ -6,7 +6,18 @@
  */
 import { Arrow, Content, Portal, Provider, Root, Trigger } from "@radix-ui/react-tooltip"
 import type { ReactElement, ReactNode } from "react"
+import { markedOneLineWithin } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
+
+/** The most characters of a name a tooltip says, a cut's ellipsis and the marks of its invisible characters counted. */
+const MAX_NAME = 100
+
+/**
+ * `name`, a unit's name or a value, as a tooltip says it: one line with each
+ * invisible character marked, and its start when it is longer, so a tooltip
+ * stays a line whatever the name is.
+ */
+export const tipName = (name: string): string => markedOneLineWithin(name, MAX_NAME)
 
 export function Tip({
   text,
