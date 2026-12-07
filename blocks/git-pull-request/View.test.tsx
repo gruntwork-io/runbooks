@@ -54,9 +54,9 @@ const makeLookup = () => {
   return { asked, stopped, lookup: lookup as never }
 }
 
-/** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E and U+200B each as ‹U+XXXX›. */
+/** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E, U+200B, a tab and a line break each as ‹U+XXXX›. */
 const oneLine = (text: string) =>
-  text.replace(/[\u202E\u200B]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
+  text.replace(/[\u202E\u200B\t\r\n]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
 
 const replied = (reply: PullRequestReply): Looked => ({ _tag: "Replied", reply })
 
@@ -250,6 +250,24 @@ describe("GitPullRequest's view asks for the repository's labels", () => {
     act(() => look.asked[0]?.done({ _tag: "Failed", said: `GitHub said a${RLO}b${ZWSP}c` }))
     expect(document.body.innerHTML).not.toMatch(new RegExp(`[${RLO}${ZWSP}]`, "u"))
     expect(document.body.textContent).toContain("GitHub said a‹U+202E›b‹U+200B›c")
+  })
+
+  it("draws the run's words about another host as one line, a line break and the characters a reader doesn't see marked, as it draws a failure's", () => {
+    const look = makeLookup()
+    draw(look, IDLE)
+    act(() =>
+      look.asked[0]?.done(
+        replied({
+          _tag: "NoLabels",
+          why: "otherHost",
+          said: `The token is for a${RLO}b${ZWSP}c.\nName a block.`,
+        }),
+      ),
+    )
+    expect(document.body.innerHTML).not.toMatch(new RegExp(`[${RLO}${ZWSP}\\n]`, "u"))
+    expect(document.body.textContent).toContain(
+      "The token is for a‹U+202E›b‹U+200B›c.‹U+000A›Name a block.",
+    )
   })
 
   it("asks nothing before it knows its block's status, while its block waits (which it does before trust), once it is misconfigured, or in instruction mode", () => {
