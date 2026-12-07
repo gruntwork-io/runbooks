@@ -6,7 +6,7 @@ import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import type { DiffEntry, GitClientShape, StatusEntry } from "../../services/GitClient.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../../test-utils/TestLayer.ts"
-import { readRepositoryChanges } from "./changes.ts"
+import { readRepositoryChanges, repositoryChangeSummary } from "./changes.ts"
 
 const FOLDER = "/work/s1/infra"
 
@@ -425,5 +425,195 @@ describe("reading a repository's changed files", () => {
       folder: FOLDER,
       message: `git could not list the changes in ${FOLDER}: fatal: not a git repository`,
     })
+  })
+})
+
+/** What the summary reads of a repository holding `files`, of which git says `status` changed, `ahead` of `main` in the commits it holds. */
+const summarize = (
+  { files, status, diff }: Pick<Repository, "files" | "status" | "diff">,
+  base: string | undefined,
+  count: GitClientShape["countCommitsNotIn"] = () => Effect.die("no commits counted"),
+) => {
+  const fs = testFileSystem(
+    Object.fromEntries(
+      Object.entries(files).map(([path, content]) => [`${FOLDER}/${path}`, content]),
+    ),
+    [FOLDER],
+  )
+  return Effect.runPromise(
+    repositoryChangeSummary(FOLDER, base).pipe(
+      Effect.provide(
+        Layer.merge(
+          Layer.succeed(FileSystem, fs),
+          makeTestGitClient({
+            status: () => Effect.succeed([...status]),
+            diff: diff ?? (() => Effect.die("no tracked file changed, so no diff")),
+            countCommitsNotIn: count,
+          }),
+        ),
+      ),
+    ),
+  )
+}
+
+describe("summarizing a repository's changed files", () => {
+  const unreachable = (ref: string) =>
+    Effect.fail(
+      new GitError({ command: `git rev-list ${ref}..HEAD`, stderr: "bad ref", exitCode: 128 }),
+    )
+
+  it("counts the files the commit would carry and their lines, as the Changed files tab shows them, and the commits ahead of the base", async () => {
+    const repository = {
+      files: {
+        "main.tf": MAIN_TF.replace("us-east-1", "eu-west-1"),
+        "added.txt": "one\ntwo\n",
+      },
+      status: [
+        { path: "old.txt", status: "D" },
+        { path: "main.tf", status: "M" },
+        { path: "added.txt", status: "??" },
+      ],
+      diff: () => Effect.succeed([tracked("main.tf", MAIN_TF), tracked("old.txt", "a\nb\nc\n")]),
+    }
+    const summary = await summarize(repository, "main", (_folder, ref) =>
+      ref === "refs/remotes/origin/main" ? Effect.succeed(2) : Effect.die("origin's copy first"),
+    )
+    expect(summary).toEqual({
+      files: 3,
+      counted: 3,
+      // added.txt +2; main.tf +1 -1; old.txt -3.
+      additions: 3,
+      deletions: 4,
+      nested: [],
+      nestedCount: 0,
+      ahead: 2,
+    })
+    // The tab's own numbers: the same lines, summed.
+    const changes = await read(repository)
+    expect(summary.additions).toBe(changes.files.reduce((total, file) => total + file.additions, 0))
+    expect(summary.deletions).toBe(changes.files.reduce((total, file) => total + file.deletions, 0))
+  })
+
+  it("is zero files and lines for a repository with nothing changed", async () => {
+    expect(await summarize({ files: {}, status: [] }, "main", () => Effect.succeed(0))).toEqual({
+      files: 0,
+      counted: 0,
+      additions: 0,
+      deletions: 0,
+      nested: [],
+      nestedCount: 0,
+      ahead: 0,
+    })
+  })
+
+  it("leaves out a folder that is a repository of its own, which the run does not commit, naming it", async () => {
+    const summary = await summarize(
+      {
+        files: { "a.txt": "a\n" },
+        status: [
+          { path: "vendor/", status: "??" },
+          { path: "a.txt", status: "??" },
+          { path: "tools/cli/", status: "??" },
+        ],
+      },
+      undefined,
+    )
+    expect(summary).toMatchObject({
+      files: 1,
+      counted: 1,
+      additions: 1,
+      nested: ["tools/cli", "vendor"],
+      nestedCount: 2,
+    })
+  })
+
+  it("says how many files changed past the bound, counting lines over the first files only, and finds the nested folders after them", async () => {
+    const count = LIMITS.maxRepositoryChanges + 20
+    const paths = Array.from({ length: count }, (_, i) => `f${String(i).padStart(3, "0")}.txt`)
+    const summary = await summarize(
+      {
+        files: Object.fromEntries(paths.map((path) => [path, "line\n"])),
+        status: [
+          ...paths.map((path) => ({ path, status: "??" })),
+          { path: "z-lib/", status: "??" },
+        ],
+      },
+      undefined,
+    )
+    expect(summary).toMatchObject({
+      files: count,
+      counted: LIMITS.maxRepositoryChanges,
+      additions: LIMITS.maxRepositoryChanges,
+      deletions: 0,
+      nested: ["z-lib"],
+      nestedCount: 1,
+    })
+  })
+
+  it("names at most 20 nested folders, each cut to 255 characters, and counts them all", async () => {
+    const folders = Array.from({ length: 25 }, (_, i) => `vendor/lib-${String(i).padStart(2, "0")}`)
+    const long = `deep/${"x".repeat(300)}`
+    const summary = await summarize(
+      {
+        files: {},
+        status: [...folders, long].map((path) => ({ path: `${path}/`, status: "??" })),
+      },
+      undefined,
+    )
+    expect(summary.nestedCount).toBe(26)
+    expect(summary.nested).toHaveLength(20)
+    // Path order: "deep/…" first, then vendor/lib-00 on.
+    expect(summary.nested[0]).toBe(`${long.slice(0, 254)}…`)
+    expect(summary.nested[0]).toHaveLength(255)
+    expect(summary.nested.slice(1)).toEqual(folders.slice(0, 19))
+    expect(summary.files).toBe(0)
+  })
+
+  it("counts the commits ahead of the local base when origin's copy can't be read, and none when neither can", async () => {
+    const asked: string[] = []
+    const local = await summarize({ files: {}, status: [] }, "main", (_folder, ref) => {
+      asked.push(ref)
+      return ref === "refs/heads/main" ? Effect.succeed(4) : unreachable(ref)
+    })
+    expect(local.ahead).toBe(4)
+    expect(asked).toEqual(["refs/remotes/origin/main", "refs/heads/main"])
+    expect(
+      (await summarize({ files: {}, status: [] }, "main", (_f, ref) => unreachable(ref))).ahead,
+    ).toBe(0)
+  })
+
+  it("asks git for no commit count without a base, and counts none for an answer that is no count", async () => {
+    expect((await summarize({ files: {}, status: [] }, undefined)).ahead).toBe(0)
+    for (const answer of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY])
+      expect(
+        (await summarize({ files: {}, status: [] }, "main", () => Effect.succeed(answer))).ahead,
+      ).toBe(0)
+  })
+
+  it("fails with the folder, and git's words, when git can't list the changes", async () => {
+    const exit = await Effect.runPromise(
+      Effect.flip(
+        repositoryChangeSummary(FOLDER, "main").pipe(
+          Effect.provide(
+            Layer.merge(
+              Layer.succeed(FileSystem, testFileSystem({}, [FOLDER])),
+              makeTestGitClient({
+                status: () =>
+                  Effect.fail(
+                    new GitError({
+                      command: "git status",
+                      stderr: "fatal: not a git repository",
+                      exitCode: 128,
+                    }),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      ),
+    )
+    expect(exit._tag).toBe("RepositoryUnreadable")
+    expect(exit.folder).toBe(FOLDER)
+    expect(exit.message).toContain("fatal: not a git repository")
   })
 })

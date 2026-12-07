@@ -5,8 +5,11 @@
  * each with a line diff of its committed version and the one on disk,
  * within the protocol's bounds. git runs through `GitClient`, which runs
  * no command the repository's own config names, and a read writes nothing.
+ * `repositoryChangeSummary` is what those changes come to, for a block's
+ * form: a block may load this module (it loads no Node built-in).
  */
 import { Effect } from "effect"
+import { cutText } from "../../cut-text.ts"
 import { lineDiff } from "./lineDiff.ts"
 import {
   type DiffLine,
@@ -20,6 +23,7 @@ import type { GitError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { type DiffEntry, GitClient, type StatusEntry } from "../../services/GitClient.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
+import { commitsAheadOfBase } from "../git/operations.ts"
 
 type Change = RepositoryChange["change"]
 
@@ -146,16 +150,13 @@ const gitFailure = (error: GitError | SpawnError): string =>
   error._tag === "GitError" && error.stderr !== "" ? `: ${error.stderr}` : "."
 
 /**
- * The changed files of the repository at `folder`, its top folder,
- * absolute, as `GetRepositoryChanges` gives them: the first
- * `LIMITS.maxRepositoryChanges` in path order, read in that order. A file
- * whose lines would take the answer past `LIMITS.maxRepositoryDiffChars`
- * goes without them (`Skipped`), so a later, smaller one may still have
- * its lines.
+ * Every changed file of the repository at `folder`, as git lists them: in
+ * path order, each path once, a folder that is a repository of its own among
+ * them as one entry (`Listed.folder`).
  */
-export const readRepositoryChanges = (
+const listChanges = (
   folder: string,
-): Effect.Effect<RepositoryChanges, RepositoryUnreadable, FileSystem | GitClient> =>
+): Effect.Effect<ReadonlyArray<Listed>, RepositoryUnreadable, GitClient> =>
   Effect.gen(function* () {
     const git = yield* GitClient
     const status = yield* git.status(folder).pipe(
@@ -168,11 +169,22 @@ export const readRepositoryChanges = (
       ),
     )
     const seen = new Set<string>()
-    const listed = [...listedOf(status)].sort(byPath).filter(({ path: at }) => {
+    return [...listedOf(status)].sort(byPath).filter(({ path: at }) => {
       if (seen.has(at)) return false
       seen.add(at)
       return true
     })
+  })
+
+/**
+ * The first `LIMITS.maxRepositoryChanges` of `listed`, read in that order:
+ * each with its line diff of its committed version and the one on disk. A
+ * file whose lines would take the answer past `LIMITS.maxRepositoryDiffChars`
+ * goes without them (`Skipped`), so a later, smaller one may still have
+ * its lines.
+ */
+const readListed = (folder: string, listed: ReadonlyArray<Listed>) =>
+  Effect.gen(function* () {
     const shown = listed.slice(0, LIMITS.maxRepositoryChanges)
     const tracked = shown.filter((file) => file.change !== "created" && !file.folder)
     const committed =
@@ -194,5 +206,77 @@ export const readRepositoryChanges = (
       if (read.diff._tag === "Lines") chars += linesChars(read.diff.lines)
       files.push({ path: file.path, change: file.change, ...read })
     }
+    return files
+  })
+
+/**
+ * The changed files of the repository at `folder`, its top folder,
+ * absolute, as `GetRepositoryChanges` gives them: the first
+ * `LIMITS.maxRepositoryChanges` in path order, read in that order, as
+ * `readListed` reads them.
+ */
+export const readRepositoryChanges = (
+  folder: string,
+): Effect.Effect<RepositoryChanges, RepositoryUnreadable, FileSystem | GitClient> =>
+  Effect.gen(function* () {
+    const listed = yield* listChanges(folder)
+    const files = yield* readListed(folder, listed)
     return { folder, files, total: listed.length }
+  })
+
+/** The most nested repositories a summary names, and the most characters it keeps of each path. */
+export const MAX_NESTED_LISTED = 20
+export const MAX_NESTED_PATH_CHARS = 255
+
+/**
+ * What a repository's changes come to, for the summary of what a pull
+ * request would commit: the Changed files tab's numbers, and the commits
+ * the branch already has.
+ */
+export interface RepositoryChangeSummary {
+  /** The files the commit would carry: every changed file, past the bound too, a repository of its own left out (the run skips it). */
+  readonly files: number
+  /** How many of them `additions` and `deletions` count the lines of: the first `LIMITS.maxRepositoryChanges`, in path order. */
+  readonly counted: number
+  readonly additions: number
+  readonly deletions: number
+  /** The first `MAX_NESTED_LISTED` folders that are repositories of their own, in path order, each cut to `MAX_NESTED_PATH_CHARS` characters. */
+  readonly nested: ReadonlyArray<string>
+  /** How many such folders there are, whether `nested` names them or not. */
+  readonly nestedCount: number
+  /** The commits `HEAD` has that the base branch doesn't: none when git can't tell, and none without a base. */
+  readonly ahead: number
+}
+
+/** `path`, cut to `MAX_NESTED_PATH_CHARS` characters with `…` as the last when it was cut. */
+const cutPath = (path: string): string =>
+  path.length <= MAX_NESTED_PATH_CHARS ? path : `${cutText(path, MAX_NESTED_PATH_CHARS - 1)}…`
+
+/**
+ * What the changes of the repository at `folder` come to, read as
+ * `readRepositoryChanges` reads them, so the lines add up to the tab's. The
+ * commits ahead of `base` are counted as the run decides whether there is
+ * anything to commit (`commitsAheadOfBase`); with no `base`, or when git
+ * can't count them, none.
+ */
+export const repositoryChangeSummary = (
+  folder: string,
+  base: string | undefined,
+): Effect.Effect<RepositoryChangeSummary, RepositoryUnreadable, FileSystem | GitClient> =>
+  Effect.gen(function* () {
+    const listed = yield* listChanges(folder)
+    const read = yield* readListed(folder, listed)
+    const nested = listed.filter((file) => file.folder).map((file) => file.path)
+    // `read` is the first of `listed`, in the same order: a folder it holds has no lines.
+    const counted = read.length - listed.slice(0, read.length).filter((file) => file.folder).length
+    const ahead = base === undefined ? 0 : yield* commitsAheadOfBase(folder, base)
+    return {
+      files: listed.length - nested.length,
+      counted,
+      additions: read.reduce((total, file) => total + file.additions, 0),
+      deletions: read.reduce((total, file) => total + file.deletions, 0),
+      nested: nested.slice(0, MAX_NESTED_LISTED).map(cutPath),
+      nestedCount: nested.length,
+      ahead: Number.isInteger(ahead) && ahead >= 0 ? ahead : 0,
+    }
   })
