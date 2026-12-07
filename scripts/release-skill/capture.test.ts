@@ -1,13 +1,18 @@
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { BASE_ENV } from "../../.claude/skills/release/capture-checks.ts"
+import {
+  BASE_ENV,
+  privateTextOf,
+  refuseLines,
+} from "../../.claude/skills/release/capture-checks.ts"
 
 /**
- * The release skill's capture script, .claude/skills/release/capture.ts.
- * It launches Electron, which a unit test can't, so its launch is pinned in
- * its source: what keeps the app off the person's screen, keychain, user
- * data and home folder.
+ * The release skill's capture script, .claude/skills/release/capture.ts,
+ * and the parts of it that run without the app, capture-checks.ts, which
+ * run here. capture.ts launches Electron, which a unit test can't, so its
+ * launch is pinned in its source: what keeps the app off the person's
+ * screen, keychain, user data and home folder.
  */
 const SKILL = path.join(import.meta.dir, "../../.claude/skills/release")
 
@@ -54,5 +59,40 @@ describe("capture.ts's launch", () => {
     expect(hide).toBeGreaterThan(-1)
     expect(source).toContain("BrowserWindow.prototype.showInactive = () => {}")
     expect(source.indexOf("start()", hide)).toBeGreaterThan(hide)
+  })
+})
+
+describe("the private text a picture is refused for", () => {
+  // A made-up machine's, not this one's.
+  const refused = privateTextOf({ home: "/Users/grace", user: "grace", host: "grace-mbp.local" })
+  /** The refusal of `lines`, or "" when they may be shown. */
+  const refusalOf = (lines: ReadonlyArray<string>): string => {
+    try {
+      refuseLines(lines, refused)
+      return ""
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  it("is the home folder, anywhere in a line, masked in the refusal", () => {
+    expect(refusalOf(["cd /Users/grace/project"])).toContain(
+      "your home folder: cd <home folder>/project",
+    )
+  })
+
+  it("is the user name and the host's short name as words, in any case", () => {
+    expect(refusalOf(["running as Grace"])).toContain("your user name: running as <user name>")
+    expect(refusalOf(["ssh grace-mbp"])).toContain("your host name: ssh <host name>")
+    expect(refusalOf(["gracefully done"])).toBe("")
+  })
+
+  it("leaves out a user or host name shorter than three letters, which words hold by chance", () => {
+    const short = privateTextOf({ home: "/home/al", user: "al", host: "ab.local" })
+    expect(short.map(({ what }) => what)).toEqual(["home folder"])
+  })
+
+  it("passes lines that hold none of it", () => {
+    expect(refusalOf(["author: Ada <ada@example.com>", "/tmp/runbooks-capture-x/home"])).toBe("")
   })
 })
