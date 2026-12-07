@@ -15,12 +15,15 @@
  * unsaved session go when one clears them. None shows once the window
  * stopped following the session, since nothing reloads or saves then. The words are plain: the old app
  * held no reload back, and its watch-mode spec says nothing of either.
+ * Each message is the system's or the runbook's words, so each invisible
+ * character in one is marked where it is (`ScriptText`).
  */
 import type { DocumentView, ReloadHeld } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
 import { useEnded, useNotSaved, useReloadHeld, useUnwatched } from "./following.ts"
 import { useShownFrames } from "./markdown.tsx"
 import { place } from "./place.ts"
+import { ScriptText } from "./scriptText.tsx"
 
 export function WatchNotes({
   document,
@@ -40,10 +43,14 @@ export function WatchNotes({
     <>
       {notSaved === undefined ? null : (
         <p role="status" className="not-saved">
-          {notSaved.message}
+          <ScriptText text={notSaved.message} />
         </p>
       )}
-      {unwatched === undefined ? null : <p className="unwatched">{unwatched.message}</p>}
+      {unwatched === undefined ? null : (
+        <p className="unwatched">
+          <ScriptText text={unwatched.message} />
+        </p>
+      )}
       {held === undefined ? null : (
         <section className="reload-held" aria-label="Reload held back">
           <Held held={held} document={document} runbook={runbook} />
@@ -87,14 +94,22 @@ function Held({
           </p>
           <ul>
             {held.errors.map((error, index) => (
-              <li key={index}>{`${place(error.location, runbook)}: ${error.message}`}</li>
+              <li key={index}>
+                {`${place(error.location, runbook)}: `}
+                <ScriptText text={error.message} />
+              </li>
             ))}
           </ul>
         </>
       )
     case "Unreadable":
       return (
-        <p>{`This runbook changed on disk, but the saved runbook could not be read, so this is still the runbook as it was: ${held.message}`}</p>
+        <p>
+          {
+            "This runbook changed on disk, but the saved runbook could not be read, so this is still the runbook as it was: "
+          }
+          <ScriptText text={held.message} />
+        </p>
       )
     default: {
       const unhandled: never = held
