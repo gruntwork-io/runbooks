@@ -1,7 +1,7 @@
 /**
  * Prerequisites in the window, end to end: its test runbook
  * (blocks/prerequisites/testdata/end-to-end) opened in place. Before it is
- * trusted, the trust prompt names each check, and each check's view lists
+ * trusted, the trust prompt names the checks' tag, and each check's view lists
  * its tools and the command it runs to read each version. Then, trusted, it
  * runs in the window as its runbook_test.yml runs it, block by block, with
  * the "Check the tools" button: each block's status, the view's message,
@@ -104,12 +104,9 @@ test.describe("Prerequisites in the window", () => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
     await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
+    // One row for the tags that may do the same things, in the order each first appears.
     await expect(prompt.getByRole("listitem")).toHaveText([
-      "<Prerequisites> before The demo tool, before it is installed may run commands and scripts on this computer.",
-      "<Command> install may run commands and scripts on this computer.",
-      "<Prerequisites> tools Tools this runbook needs may run commands and scripts on this computer.",
-      "<Command> uses may run commands and scripts on this computer.",
-      "<Prerequisites> broken The demo tool, with an argument it refuses may run commands and scripts on this computer.",
+      "<Prerequisites> <Command> may run commands and scripts on this computer.",
     ])
 
     const tools = page.locator("#runbook-block-tools")

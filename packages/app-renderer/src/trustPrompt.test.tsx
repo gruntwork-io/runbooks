@@ -193,8 +193,6 @@ const listedIn = (markup: string): ReadonlyArray<string> => {
   const list = /<ul aria-label="What trusting it allows">(.*?)<\/ul>/.exec(markup)?.[1] ?? ""
   return [...list.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) =>
     (item ?? "")
-      .replaceAll("<q>", "“")
-      .replaceAll("</q>", "”")
       .replaceAll(/<[^>]+>/g, "")
       .replaceAll("&lt;", "<")
       .replaceAll("&gt;", ">"),
@@ -219,21 +217,21 @@ describe("the trust prompt", () => {
     expect(asked).toBe(1)
   })
 
-  it("quotes a block's title as the author's own text, with its invisible characters marked, so it can't pass for the prompt's words", () => {
+  it("draws no block's id, title or count, only its tag, so an author's text can't pass for the prompt's words", () => {
     const hostile = "x) may only read files. ("
-    const markup = page([{ ...COMMAND, title: hostile }])
-    expect(markup).toContain(`<q>${hostile}</q>`)
-    const reordered = page([{ ...COMMAND, title: "ok\u202Eevil" }])
-    expect(reordered).not.toContain("\u202E")
-    expect(reordered).toMatch(/<q>ok<mark [^>]*data-code-point="8238"[^>]*>[^<]*<\/mark>evil<\/q>/)
-  })
-
-  it("draws a line break or a tab in a block's title as a mark, since a title is one line and a break could start a line that passes for the prompt's own", () => {
-    const markup = page([{ ...COMMAND, title: "Set up\nthe tools\tfirst" }])
-    expect(markup).not.toMatch(/<q>[^<]*[\n\t]/)
-    expect(markup).toMatch(
-      /<q>Set up<mark [^>]*data-code-point="10"[^>]*>[^<]*<\/mark>the tools<mark [^>]*data-code-point="9"[^>]*>[^<]*<\/mark>first<\/q>/,
-    )
+    const shown = page([
+      { ...COMMAND, id: "set_up", idAsWritten: "set-up", title: hostile },
+      { ...COMMAND, id: "deploy", title: "ok\u202Eevil\nthe tools\tfirst" },
+    ])
+    const prompt =
+      /<section class="trust[^"]*" aria-label="Trust this runbook">.*?<\/section>/s.exec(
+        shown,
+      )?.[0] ?? ""
+    expect(prompt).toContain("What trusting it allows")
+    for (const text of [hostile, "set-up", "set_up", "deploy", "evil", "the tools", "<q>"])
+      expect(prompt).not.toContain(text)
+    expect(prompt).not.toContain("×")
+    expect(listedIn(shown)).toEqual(["<Shell> may run commands and scripts on this computer."])
   })
 
   it("disables its button while the engine is asked, so the ask can't be sent twice", () => {
@@ -332,9 +330,7 @@ describe("the trust prompt", () => {
       "and 2 more files",
     ])
     // Still the prompt it was: what trusting it allows, and its button.
-    expect(listedIn(shown)).toEqual([
-      "<Shell> setup “Set up” may run commands and scripts on this computer.",
-    ])
+    expect(listedIn(shown)).toEqual(["<Shell> may run commands and scripts on this computer."])
   })
 
   it(`draws each path the engine names as it names it, marks and all, and takes none longer than ${LIMITS.maxTrustChangePathChars} characters`, () => {
@@ -574,18 +570,72 @@ describe("the trust prompt", () => {
     expect(shown).toContain("Make sure you trust this runbook")
     expect(shown).toContain("Until you trust this one, nothing in it runs.")
     expect(listedIn(shown)).toEqual([
-      "<Shell> setup “Set up” may run commands and scripts on this computer.",
-      "<CloudAuth> cloud may connect over the network and open your web browser.",
+      "<Shell> may run commands and scripts on this computer.",
+      "<CloudAuth> may connect over the network and open your web browser.",
     ])
     expect(shown).toContain('<button type="button">I trust this runbook</button>')
   })
 
-  it("names each block it lists by its id as the author wrote it", () => {
+  it("lists each tag once, however many blocks of it the runbook holds, with no count", () => {
+    const shown = page([COMMAND, { ...COMMAND, id: "deploy" }, NOTE, { ...COMMAND, id: "check" }])
+    expect(listedIn(shown)).toEqual(["<Shell> may run commands and scripts on this computer."])
+  })
+
+  it("gives two tags that may do the same things one row, naming both", () => {
+    const shown = page([COMMAND, { tag: "Probe", id: "probe", effects: ["process"] }])
+    expect(listedIn(shown)).toEqual([
+      "<Shell> <Probe> may run commands and scripts on this computer.",
+    ])
+  })
+
+  it("gives two tags one row when they list the same things in another order, and words them in the order the effects are defined", () => {
     const shown = page([
-      { tag: "Shell", id: "set_up", idAsWritten: "set-up", effects: ["process"] },
+      { tag: "Fetch", id: "fetch", effects: ["network", "process"] },
+      { tag: "Pull", id: "pull", effects: ["process", "network"] },
     ])
     expect(listedIn(shown)).toEqual([
-      "<Shell> set-up may run commands and scripts on this computer.",
+      "<Fetch> <Pull> may run commands and scripts on this computer and connect over the network.",
+    ])
+  })
+
+  it("orders the rows, and the tags in a row, by where each tag first appears", () => {
+    const shown = page([
+      SIGN_IN,
+      COMMAND,
+      { tag: "Login", id: "login", class: "credential", effects: ["browser", "network"] },
+      PICKER,
+      { tag: "Probe", id: "probe", effects: ["process"] },
+      { ...SIGN_IN, id: "other" },
+    ])
+    expect(listedIn(shown)).toEqual([
+      "<CloudAuth> <Login> may connect over the network and open your web browser.",
+      "<Shell> <Probe> may run commands and scripts on this computer.",
+      "<Picker> may list the folders under its root folder.",
+    ])
+  })
+
+  it("gives a tag whose blocks differ what any of them may do, each thing once, in that set's row and no other", () => {
+    const shown = page([
+      {
+        tag: "Preview",
+        class: "display",
+        step: false,
+        viewDataDoes: "render the file its template shows",
+      },
+      { tag: "Shell", id: "a", effects: ["network"] },
+      { ...GENERATE, id: "generated" },
+      {
+        tag: "Preview",
+        id: "written",
+        effects: ["files"],
+        viewDataDoes: "render the file its template shows",
+      },
+      { tag: "Shell", id: "b", effects: ["process", "network"] },
+      { tag: "Shell", id: "quiet", class: "form" },
+    ])
+    expect(listedIn(shown)).toEqual([
+      "<Preview> <Generate> may create and change files and render the file its template shows.",
+      "<Shell> may run commands and scripts on this computer and connect over the network.",
     ])
   })
 
@@ -598,7 +648,7 @@ describe("the trust prompt", () => {
       },
     ])
     expect(listedIn(shown)).toEqual([
-      "<Shell> setup may run commands and scripts on this computer, create and change files, clone and change git repositories, connect over the network, push changes to remote repositories and open your web browser.",
+      "<Shell> may run commands and scripts on this computer, create and change files, clone and change git repositories, connect over the network, push changes to remote repositories and open your web browser.",
     ])
   })
 
@@ -613,12 +663,12 @@ describe("the trust prompt", () => {
 
   // A runbook whose only lifecycle blocks are sign-ins could otherwise never be trusted, and they would wait forever.
   it.each([
-    ["task", COMMAND, ["<Shell> setup “Set up” may run commands and scripts on this computer."]],
+    ["task", COMMAND, ["<Shell> may run commands and scripts on this computer."]],
     ["form", FORM, []],
     [
       "credential",
       SIGN_IN,
-      ["<CloudAuth> cloud may connect over the network and open your web browser."],
+      ["<CloudAuth> may connect over the network and open your web browser."],
     ],
   ] as const)(
     "is shown when the only block that waits for trust is a %s block",
@@ -641,9 +691,9 @@ describe("the trust prompt", () => {
 
   it("says what a block's read of view data does, after what its effects allow: a task's, or a form's with no effect", () => {
     expect(listedIn(page([COMMAND, GENERATE, PICKER]))).toEqual([
-      "<Shell> setup “Set up” may run commands and scripts on this computer.",
-      "<Generate> config may create and change files and render the file its template shows.",
-      "<Picker> target may list the folders under its root folder.",
+      "<Shell> may run commands and scripts on this computer.",
+      "<Generate> may create and change files and render the file its template shows.",
+      "<Picker> may list the folders under its root folder.",
     ])
   })
 
@@ -695,7 +745,7 @@ describe("the trust prompt", () => {
     expect(shown).toContain(
       "This runbook changed since the window showed it, so nothing was trusted. This is what it holds now.",
     )
-    expect(listedIn(shown)).toEqual(["<Upload> upload may push changes to remote repositories."])
+    expect(listedIn(shown)).toEqual(["<Upload> may push changes to remote repositories."])
   })
 
   it("lists the page's blocks, and says nothing changed, once the page draws another runbook than the one it asked over", () => {
@@ -709,9 +759,7 @@ describe("the trust prompt", () => {
       },
     })
     expect(shown).not.toContain("This runbook changed since the window showed it")
-    expect(listedIn(shown)).toEqual([
-      "<Shell> setup “Set up” may run commands and scripts on this computer.",
-    ])
+    expect(listedIn(shown)).toEqual(["<Shell> may run commands and scripts on this computer."])
   })
 
   it("says why nothing was trusted when the ask failed", () => {
