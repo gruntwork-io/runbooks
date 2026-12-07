@@ -181,6 +181,8 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # The job takes under 30 seconds. Its installs have no time limit of their own.
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -559,6 +561,8 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
+    # The job takes under 40 seconds. Its installs have no time limit of their own.
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -586,6 +590,8 @@ jobs:
       ]
     runs-on: ubuntu-latest
     if: always()
+    # It reads the other jobs' results in a shell script, in a few seconds.
+    timeout-minutes: 5
     steps:
       - name: Check results
         env:
