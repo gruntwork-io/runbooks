@@ -186,13 +186,13 @@ const firstLeakInSignInErrors = async (hidden: Hidden): Promise<Leak | undefined
 
 /**
  * How long a kind's test may take, which grows with its characters: for each
- * one, the provider signs in with every answer, at each host and in a poll,
- * about 1.2 ms a character in CI, where the 4,037 other invisible characters
- * took 4.7 s and, on a loaded runner, more than bun's default of 5 s. 5 ms a
- * character, and no less than that default.
+ * one, the provider signs in with every answer, at each host and in a poll.
+ * CI ran it at 1.2 to about 1.8 ms a character, so the 4,037 other invisible
+ * characters took more than bun's default of 5 s on a loaded runner. 10 ms a
+ * character, about 5 times the worst, and no less than that default.
  */
 const timeoutOf = (kind: (typeof SPLIT_KINDS)[number]): number =>
-  Math.max(5_000, kind.codePoints.length * 5)
+  Math.max(5_000, kind.codePoints.length * 10)
 
 const expectNone = (problem: string | undefined): void => {
   if (problem !== undefined) throw new Error(problem)
