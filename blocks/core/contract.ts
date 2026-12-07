@@ -2057,23 +2057,35 @@ export const MAX_REACH_ROLE_NAME = 64
 /** The most characters a role's label or `when` has: a line of a row. */
 export const MAX_REACH_TEXT = 200
 
-/** The most characters a target's id has, as the block gives it to the provider: a tenant ID is 36, a domain name 253 at most. */
+/**
+ * The most characters, counted by code point, a target's id has, as the
+ * block gives it to the provider: a tenant ID is 36, a domain name 253 at
+ * most. The credential schema and the plugins count code points.
+ */
 export const MAX_REACH_ID = 256
 
 /**
  * What is wrong with a target's id before any provider sees it, whatever
- * the provider: more than `MAX_REACH_ID` characters, or a control
+ * the provider: more than `MAX_REACH_ID` code points, or a control
  * character, in which a flag, a path or a line break could hide. Undefined
  * when nothing is, as a phrase for after the role's name.
  */
 export const reachIdIssue = (id: string): string | undefined => {
-  if (id.length > MAX_REACH_ID)
-    return `is ${id.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_ID} an id may have`
+  let length = 0
+  let control: number | undefined
   for (const character of id) {
+    length++
     const code = character.codePointAt(0) ?? 0
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029)
-      return `has a control character, U+${code.toString(16).toUpperCase().padStart(4, "0")}, in it`
+    if (
+      control === undefined &&
+      (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029)
+    )
+      control = code
   }
+  if (length > MAX_REACH_ID)
+    return `is ${length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_ID} an id may have`
+  if (control !== undefined)
+    return `has a control character, U+${control.toString(16).toUpperCase().padStart(4, "0")}, in it`
   return undefined
 }
 
