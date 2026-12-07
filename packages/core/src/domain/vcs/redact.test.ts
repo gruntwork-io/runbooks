@@ -129,6 +129,7 @@ describe("redactSecrets: a token split by one invisible character", () => {
 
   it.each([
     ["a zero-width space", 0x200b],
+    ["a zero-width joiner", 0x200d],
     ["the emoji colour selector", 0xfe0f],
     ["the combining grapheme joiner", 0x034f],
     ["the Hangul filler", 0x3164],
@@ -143,6 +144,21 @@ describe("redactSecrets: a token split by one invisible character", () => {
   ])("redacts ghp_ split by %s", (_, codePoint) => {
     const split = `ghp_${FIRST}${String.fromCodePoint(codePoint)}${SECOND}`
     expect(redactSecrets(`token ${split} end`)).toBe("token [REDACTED] end")
+  })
+})
+
+// The window draws a joiner between two emoji as part of them and marks none there, but a secret that holds emoji
+// is still one a joiner splits: marking's exception is not redaction's.
+describe("redactSecrets: a joiner between two emoji", () => {
+  it("is looked past, as the one that joins nothing is", () => {
+    const joiner = String.fromCodePoint(0x200d)
+    const family = String.fromCodePoint(0x1f468, 0x1f469)
+    const split = String.fromCodePoint(0x1f468, 0x200d, 0x1f469)
+    expect(INVISIBLE_CHARACTER.test(joiner)).toBe(true)
+    expect(INVISIBLE_CHARACTER.test(split)).toBe(false)
+    expect(redactSecrets(`used fake-${split}-value-0001 end`, [`fake-${family}-value-0001`])).toBe(
+      "used [REDACTED] end",
+    )
   })
 })
 

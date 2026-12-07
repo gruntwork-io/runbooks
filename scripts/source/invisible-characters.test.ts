@@ -62,6 +62,15 @@ describe("invisible format characters in source", () => {
     expect(invisibleIn("\u200a\u2010\u2030\ufefe\uff00 \u00e9 \u2764\ufe0f")).toEqual([])
   })
 
+  // Built with fromCodePoint, so no file holds a joiner as the character itself, which this scan finds.
+  it("pass U+200D where it joins two emoji, as in a family or a flag, and find it anywhere else", () => {
+    const flag = String.fromCodePoint(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)
+    const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+    const joiner = String.fromCodePoint(0x200d)
+    expect(invisibleIn(`a ${flag} b\n${family}`)).toEqual([])
+    expect(invisibleIn(`a${joiner}b\n${family}${joiner}`)).toEqual(["1:2 U+200D", "2:9 U+200D"])
+  })
+
   // A U+202E in
   // .github/scripts/release/merge-mac-latest.mjs or e2e/start-gate.mjs
   // passed, as the scan read only .ts, .tsx, .mdx, .json and .yml files.

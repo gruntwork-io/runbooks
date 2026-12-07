@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { cutText } from "../cut-text.ts"
 import { INVISIBLE_CHARACTER as PROTOCOL_INVISIBLE_CHARACTER } from "../engine/protocol.ts"
 import {
   codePointName,
@@ -132,8 +133,84 @@ describe("which characters are invisible", () => {
       "a[U+FE0F]\u20E3",
     ])
     expect(markedOneLine("build1\uFE0F")).toBe("build1[U+FE0F]")
-    // A rainbow flag is a flag, U+FE0F and a joiner, which is marked as it is anywhere.
-    expect(marked("\u{1F3F3}\uFE0F\u200D\u{1F308}")).toBe("\u{1F3F3}\uFE0F[U+200D]\u{1F308}")
+  })
+
+  // Unicode's emoji ZWJ sequences: one emoji of several, drawn as one. Built with fromCodePoint, so no file holds a
+  // joiner as the character itself, which the scan of the repo's files finds.
+  const ZWJ = String.fromCodePoint(0x200d)
+  const SMILE = String.fromCodePoint(0x1f600)
+  const JOINED = [
+    ["a rainbow flag: a flag, U+FE0F, a joiner and a rainbow", [0x1f3f3, 0xfe0f, 0x200d, 0x1f308]],
+    ["a family: three joined people", [0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467]],
+    ["a woman technologist with a skin tone", [0x1f469, 0x1f3fd, 0x200d, 0x1f4bb]],
+    ["a heart on fire: a heart, U+FE0F and a flame", [0x2764, 0xfe0f, 0x200d, 0x1f525]],
+  ] as const
+
+  it.each(JOINED)("passes U+200D where it joins two emoji, in %s", (_, codePoints) => {
+    const sequence = String.fromCodePoint(...codePoints)
+    expect([markedInvisible(sequence), markedOneLine(sequence)]).toEqual([sequence, sequence])
+    // In a name with text on both sides, and one of them beside another.
+    expect(markedOneLine(`in${sequence}fra ${sequence}${sequence}`)).toBe(
+      `in${sequence}fra ${sequence}${sequence}`,
+    )
+  })
+
+  // A joiner that joins nothing is as invisible as it was: it can hide a character's end or sit unseen in a name.
+  it.each([
+    ["alone", ZWJ, "[U+200D]"],
+    ["after a letter", `a${ZWJ}${SMILE}`, `a[U+200D]${SMILE}`],
+    ["before a letter", `${SMILE}${ZWJ}a`, `${SMILE}[U+200D]a`],
+    ["between two letters", `a${ZWJ}b`, "a[U+200D]b"],
+    ["between two digits, which are emoji only in a keycap", `1${ZWJ}2`, "1[U+200D]2"],
+    ["at the start of a text", `${ZWJ}${SMILE}`, `[U+200D]${SMILE}`],
+    ["at the end of a text", `${SMILE}${ZWJ}`, `${SMILE}[U+200D]`],
+    [
+      "after a sequence's last emoji, at the end",
+      `${SMILE}${ZWJ}${SMILE}${ZWJ}`,
+      `${SMILE}${ZWJ}${SMILE}[U+200D]`,
+    ],
+    [
+      "twice in a row between two emoji",
+      `${SMILE}${ZWJ}${ZWJ}${SMILE}`,
+      `${SMILE}[U+200D ×2]${SMILE}`,
+    ],
+    ["after a line break", `${SMILE}\n${ZWJ}${SMILE}`, `${SMILE}\n[U+200D]${SMILE}`],
+    ["before a line break", `${SMILE}${ZWJ}\n${SMILE}`, `${SMILE}[U+200D]\n${SMILE}`],
+    ["after a U+FE0F that follows a letter", `a\uFE0F${ZWJ}${SMILE}`, `a[U+FE0F][U+200D]${SMILE}`],
+    [
+      "after a skin tone that follows no emoji",
+      `\u{1F3FD}${ZWJ}${SMILE}`,
+      `\u{1F3FD}[U+200D]${SMILE}`,
+    ],
+    ["beside an emoji and a letter", `${SMILE}x${ZWJ}${SMILE}`, `${SMILE}x[U+200D]${SMILE}`],
+  ])("marks U+200D %s", (_, text, marked) => {
+    expect(markedInvisible(text)).toBe(marked)
+    expect(markedOneLine(text)).toBe(marked.replaceAll("\n", "[U+000A]"))
+  })
+
+  // The tag characters are marked on their own, as they were: only the joiner's own verdict skips them.
+  it("looks past tag characters between an emoji and its joiner, and marks the tags", () => {
+    expect(markedInvisible(`${SMILE}\u{E0067}${ZWJ}${SMILE}`)).toBe(
+      `${SMILE}[U+E0067]${ZWJ}${SMILE}`,
+    )
+  })
+
+  // The look back from a joiner over its skin tones read the whole run at each of its characters: 80,000 took 3 s,
+  // 400,000 more than a minute.
+  it("reads a long run of skin tones before a joiner once, so a text of 400,000 is marked within a test's time", () => {
+    const tone = String.fromCodePoint(0x1f3fd)
+    const text = `${SMILE}${tone.repeat(400_000)}${ZWJ}${SMILE}`
+    expect([markedInvisible(text) === text, Array.from(invisibleCharactersIn(text))]).toEqual([
+      true,
+      [],
+    ])
+    expect(markedInvisible(`x${tone.repeat(400_000)}${ZWJ}${SMILE}`)).toBe(
+      `x${tone.repeat(400_000)}[U+200D]${SMILE}`,
+    )
+  })
+
+  it("is invisible for the lone U+200D, and its code point is one the protocol names", () => {
+    expect([invisible(0x200d), PROTOCOL_INVISIBLE_CHARACTER.test(ZWJ)]).toEqual([true, true])
   })
 
   it("is the rule the protocol gives a window, which marks a script's with it", () => {
@@ -210,6 +287,34 @@ describe("a text's invisible characters marked for a reader with no window", () 
     ])
       for (const max of [10, 40, 41, 99, 100])
         expect([max, markedOneLineWithin(text, max).length <= max]).toEqual([max, true])
+  })
+
+  // A start that ends right after a joiner marks it alone, `[U+200D]`, longer than the start that holds the emoji
+  // after it, which marks the joiner as nothing: the longest start that fits is found past it.
+  it("cuts at the longest start whose marks fit when a joiner between two emoji is cut, whole or not at all", () => {
+    const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+    const flag = String.fromCodePoint(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)
+    const longest = (text: string, max: number): string => {
+      let best = ""
+      for (let length = 0; length <= text.length; length++) {
+        const start = cutText(text, length)
+        if (markedOneLine(start).length <= max && start.length >= best.length) best = start
+      }
+      return best
+    }
+    for (const text of [
+      `xxxxx${family}tail`,
+      `${family}${family}`,
+      `ab${flag}${flag}c`,
+      `a${family}\u202E${flag}`,
+    ])
+      for (let max = 0; max <= markedOneLine(text).length; max++)
+        expect([max, startMarkedWithin(text, max, markedOneLine)]).toEqual([
+          max,
+          longest(text, max),
+        ])
+    // 5 letters and a family are 13 characters: a start of 12 ends after the second joiner, and marks as 20.
+    expect(markedOneLineWithin(`xxxxx${family}tail`, 14)).toBe(`xxxxx${family}…`)
   })
 
   it("writes a lone surrogate, half of a character, as a mark, a run of one as one, and leaves a whole character", () => {
