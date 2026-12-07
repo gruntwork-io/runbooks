@@ -19,7 +19,13 @@ import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { spreadLimit } from "../test-utils/spreadLimit.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import * as configErrorModule from "./configError.ts"
-import { type ConfigError, type ConfigWarning, MAX_ERRORS, MAX_WARNINGS } from "./configError.ts"
+import {
+  type ConfigError,
+  type ConfigWarning,
+  didYouMean,
+  MAX_ERRORS,
+  MAX_WARNINGS,
+} from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
@@ -2929,17 +2935,15 @@ describe("parseRunbook", () => {
           '`awsAuthId` still works, and `envFrom` replaces it: envFrom={["setup", "aws-prod"]}, in place of `envFrom` and `awsAuthId`, passes the same variables.',
         ],
       ])
-      expect(doc.warnings[0]?.suggestion).toBe('envFrom={["setup", "aws-prod"]}')
+      // The message says it, so the warning has no suggestion for a window to say again.
+      expect(doc.warnings[0]).not.toHaveProperty("suggestion")
     })
 
     it("names, at each *AuthId of a block, the one envFrom that replaces them all", () => {
       const doc = parsed(
         '<Run id="a" command="ls" awsAuthId="cloud" githubAuthId="gh" />\n\n<CloudLogin id="cloud" />\n\n<GitHubLogin id="gh" />',
       )
-      expect(doc.warnings.map((w) => [w.location.prop, w.suggestion])).toEqual([
-        ["awsAuthId", 'envFrom={["cloud", "gh"]}'],
-        ["githubAuthId", 'envFrom={["cloud", "gh"]}'],
-      ])
+      expect(doc.warnings.map((w) => w.location.prop)).toEqual(["awsAuthId", "githubAuthId"])
       expect(doc.warnings.map((w) => w.message)).toEqual([
         '`awsAuthId` still works, and `envFrom` replaces it: envFrom={["cloud", "gh"]}, in place of `awsAuthId` and `githubAuthId`, passes the same variables.',
         '`githubAuthId` still works as `gitAuthId`, its generic name, and `envFrom` replaces both: envFrom={["cloud", "gh"]}, in place of `awsAuthId` and `githubAuthId`, passes the same variables.',
@@ -2948,16 +2952,16 @@ describe("parseRunbook", () => {
       const spelled = parsed(
         '<Run id="a" command="ls" envFrom="git_auth" githubAuthId="git-auth" googleAuthId="g-cloud" />\n\n<GitLogin id="git-auth" />\n\n<GoogleLogin id="g-cloud" />',
       )
-      expect(spelled.warnings.map((w) => w.suggestion)).toEqual([
-        'envFrom={["git_auth", "g-cloud"]}',
-        'envFrom={["git_auth", "g-cloud"]}',
+      expect(spelled.warnings.map((w) => w.message)).toEqual([
+        expect.stringContaining('envFrom={["git_auth", "g-cloud"]}'),
+        expect.stringContaining('envFrom={["git_auth", "g-cloud"]}'),
       ])
       // One that is not an id is an error, and is not in the envFrom the others name.
       const bad = parse(
         '<Run id="a" command="ls" awsAuthId="a b" githubAuthId="gh" />\n\n<GitHubLogin id="gh" />',
       )
-      expect(bad._tag === "Parsed" ? bad.document.warnings.map((w) => w.suggestion) : []).toEqual([
-        'envFrom={["gh"]}',
+      expect(bad._tag === "Parsed" ? bad.document.warnings.map((w) => w.message) : []).toEqual([
+        expect.stringContaining('envFrom={["gh"]}'),
       ])
     })
 
@@ -2982,10 +2986,29 @@ describe("parseRunbook", () => {
         expect(doc.edges.map((e) => [e.from, e.to, e.source])).toEqual([
           [0, 1, { _tag: "Prop", prop: key, capability: "env" }],
         ])
-        expect(doc.warnings.map((w) => [w.code, w.location.prop, w.suggestion])).toEqual([
-          ["deprecatedProp", key, 'envFrom={["login"]}'],
+        expect(doc.warnings.map((w) => [w.code, w.location.prop])).toEqual([
+          ["deprecatedProp", key],
         ])
         expect(doc.warnings[0]?.message).toBe(message)
+      }
+    })
+
+    // A window says ` Did you mean "..."?` after a problem's message when it has a suggestion.
+    it("names the prop that replaces an *AuthId once: what a window shows is the message, with no suggestion after it", () => {
+      const sources = [
+        '<Run id="a" command="ls" awsAuthId="login" />\n\n<CloudLogin id="login" />',
+        '<Run id="a" command="ls" googleAuthId="login" />\n\n<GoogleLogin id="login" />',
+        '<Run id="a" command="ls" azureAuthId="login" />\n\n<AzureLogin id="login" />',
+        '<Run id="a" command="ls" githubAuthId="login" />\n\n<GitHubLogin id="login" />',
+        '<Run id="a" command="ls" gitAuthId="login" />\n\n<GitLogin id="login" />',
+        '<Run id="a" command="ls" envFrom={["setup"]} awsAuthId="aws-prod" />\n\n<Run id="setup" command="make" />\n\n<CloudLogin id="aws-prod" />',
+        '<Clone id="g" url="https://example.com/r.git" githubAuthId="gh" />\n\n<GitHubLogin id="gh" />',
+      ]
+      for (const source of sources) {
+        const found = parsed(source).warnings
+        expect(found.map((w) => w.code)).toContain("deprecatedProp")
+        for (const warning of found)
+          expect(`${warning.message}${didYouMean(warning)}`).toBe(warning.message)
       }
     })
 
@@ -2996,8 +3019,8 @@ describe("parseRunbook", () => {
       )
       expect(doc.blocks.flatMap(errorsOf)).toEqual([])
       expect(doc.blocks[0]?.shared.envFrom).toEqual([id("git_auth")])
-      expect(doc.warnings.map((w) => [w.code, w.location.prop, w.suggestion])).toEqual([
-        ["deprecatedProp", "githubAuthId", 'envFrom={["git-auth"]}'],
+      expect(doc.warnings.map((w) => [w.code, w.location.prop])).toEqual([
+        ["deprecatedProp", "githubAuthId"],
       ])
       // An example in its error writes the new name.
       expect(errors('<Run id="a" command="ls" githubAuthId={3} />').map((e) => e.message)).toEqual([
@@ -3141,7 +3164,7 @@ describe("parseRunbook", () => {
           '`githubAuthId` still works as `gitAuthId`, its generic name: gitAuthId="gh" names the same block.',
         ],
       ])
-      expect(doc.warnings[0]?.suggestion).toBe('gitAuthId="gh"')
+      expect(doc.warnings[0]).not.toHaveProperty("suggestion")
     })
 
     it("leaves an *AuthId prop to a block that has it as its own", () => {

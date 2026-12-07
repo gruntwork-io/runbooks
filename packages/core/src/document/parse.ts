@@ -1721,7 +1721,6 @@ class Parse {
       alias.span,
       where,
       GIT_AUTH_ID_ALIAS,
-      `${prop}="${alias.value}"`,
     )
   }
 
@@ -1884,7 +1883,8 @@ class Parse {
       })
     }
     // Each warning names the one envFrom that replaces every *AuthId of the block and its own envFrom.
-    const suggestion = `envFrom={[${envFrom.map((id) => `"${asWritten.get(id) ?? id}"`).join(", ")}]}`
+    // The message holds it, so the warning has no suggestion: a window would say it again after the message.
+    const replacement = `envFrom={[${envFrom.map((id) => `"${asWritten.get(id) ?? id}"`).join(", ")}]}`
     const replaced = [
       ...(decoded.success.envFrom === undefined ? [] : ["envFrom"]),
       ...read.map(([key]) => key),
@@ -1897,11 +1897,10 @@ class Parse {
           : `\`${key}\` still works, and \`envFrom\` replaces it`
       this.warn(
         "deprecatedProp",
-        `${works}: ${suggestion}${inPlaceOf} passes the same variables.`,
+        `${works}: ${replacement}${inPlaceOf} passes the same variables.`,
         prop.span,
         where,
         key,
-        suggestion,
       )
     }
     return envFrom.length > 0 ? { ...decoded.success, envFrom } : decoded.success

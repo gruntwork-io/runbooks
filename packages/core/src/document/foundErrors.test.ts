@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
 import { SAID_CHARS } from "../domain/boilerplate/said.ts"
-import { MAX_ERRORS } from "./configError.ts"
+import { ConfigError, MAX_ERRORS } from "./configError.ts"
 import { type FoundError, FoundErrors } from "./foundErrors.ts"
 
 const RUNBOOK = "demo/runbook.mdx"
@@ -217,5 +218,23 @@ describe("the error that counts the rest", () => {
     const { errors: first, more } = errors.list()
     expect(more!.error).toMatchObject({ rest: 3 })
     expect(first.map(({ error }) => "rest" in error)).toEqual([false, false])
+  })
+
+  it("reads as a ConfigError only with a whole count of at least one", () => {
+    const decode = Schema.decodeUnknownExit(ConfigError)
+    const error = (rest: unknown) => ({
+      _tag: "ConfigError",
+      code: "badProp",
+      message: "And some more errors from here on, not listed one by one.",
+      location: at(1),
+      rest,
+    })
+    expect([1, 50].map((rest) => decode(error(rest))._tag)).toEqual(["Success", "Success"])
+    expect([0, -1, 1.5, "3"].map((rest) => decode(error(rest))._tag)).toEqual([
+      "Failure",
+      "Failure",
+      "Failure",
+      "Failure",
+    ])
   })
 })

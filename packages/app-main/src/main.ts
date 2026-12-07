@@ -143,6 +143,7 @@ import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
 import { followWindowColors, serveTheme, windowFrame } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
+import { removeTodaysSessions } from "./system/todaysSessions.ts"
 import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
@@ -179,7 +180,8 @@ const BOILERPLATE = appBoilerplate(
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA,
 // today's app's folder too. A user who updates keeps today's settings,
 // which the app imports from it until it has settings of its own, and
-// the app keeps its own sessions there, apart from today's (`LAYOUT_FOLDER`). An app Electron
+// the app keeps its own sessions there, apart from today's (`LAYOUT_FOLDER`),
+// which a packaged app removes (`removeTodaysSessions`). An app Electron
 // starts from a file, as electron-vite and Playwright start this one, is
 // named "Electron", and every such app would share that name's folder.
 // `--user-data-dir` still chooses another, as `just dev` does.
@@ -224,6 +226,24 @@ const removeClonesFolder = removeClones(clones).pipe(
   ),
   Effect.provide(NodeFileSystemLive),
 )
+
+/**
+ * Removes the saved sessions of the version before, in the background of the
+ * engine's scope, once the window's first load has settled, which `loaded`
+ * says: the removal of thousands of files holds up the other file reads the
+ * launch waits for. The fork returns at once, so a load that never settles holds up
+ * nothing: the folder stays for the next start.
+ */
+const removeTodaysSessionsAfter = (loaded: Effect.Effect<void>) =>
+  Effect.forkScoped(
+    removeTodaysSessions({
+      userData: app.getPath("userData"),
+      isPackaged: app.isPackaged,
+      appPath: app.getAppPath(),
+      loaded,
+      log: (line) => console.warn(line),
+    }),
+  )
 
 // Before the app is ready, and in one call: Electron allows only one.
 //
@@ -453,9 +473,11 @@ if (firstInstance)
             page,
             log: (line) => console.warn(line),
           })
-          appWindow
-            .loadURL(page.href)
-            .catch((error: unknown) => console.error("The window could not load its page:", error))
+          // Settled once the first load has finished or failed (loadURL rejects on did-fail-load).
+          const firstLoad = appWindow.loadURL(page.href).then(
+            () => undefined,
+            (error: unknown) => console.error("The window could not load its page:", error),
+          )
           // Clones an earlier run left, as a crash or a quit past its deadline
           // does. The single-instance lock keeps every other app off them.
           yield* removeClonesFolder
@@ -465,7 +487,13 @@ if (firstInstance)
             Effect.andThen(
               Effect.andThen(
                 Effect.andThen(
-                  Effect.andThen(serveRunbookAssets, serveTheme(nativeTheme)),
+                  Effect.andThen(
+                    Effect.andThen(
+                      removeTodaysSessionsAfter(Effect.promise(() => firstLoad)),
+                      serveRunbookAssets,
+                    ),
+                    serveTheme(nativeTheme),
+                  ),
                   serveTrust,
                 ),
                 serveApplicationMenu({

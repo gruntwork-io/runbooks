@@ -150,6 +150,7 @@ import {
   assetUrl,
   type BlockAction,
   type BlockView,
+  didYouMean,
   type DocumentBlock,
   fieldLabel,
   type IconName,
@@ -692,7 +693,7 @@ export function BlockFrame({
                 {block.errors.map((error, index) => (
                   <li key={index}>
                     {`${place(error.location, runbook)}: `}
-                    {oneLine(error.message)}
+                    {oneLine(`${error.message}${didYouMean(error)}`)}
                   </li>
                 ))}
               </ul>

@@ -170,6 +170,34 @@ describe("the issues bar", () => {
     expect(screen.getByRole("button", { name: "Copied!" })).toBeDefined()
   })
 
+  it("copies the nearest name an issue found after its message", async () => {
+    const user = userEvent.setup()
+    const copied: Array<string> = []
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text: string) => void copied.push(text) },
+      configurable: true,
+    })
+    bar({
+      blocks: [
+        misconfigured(0, "first", [
+          {
+            ...error(3, "`inputsId` names a block, and no block has that id."),
+            suggestion: "config",
+          },
+        ]),
+      ],
+      warnings: [{ ...warning, suggestion: "color" }],
+    })
+    await user.click(screen.getByRole("button", { name: "Copy" }))
+    await act(() => Bun.sleep(0))
+    expect(copied).toEqual([
+      [
+        '[Example] Line 3: `inputsId` names a block, and no block has that id. Did you mean "config"?',
+        'Line 2: <Example> has no `colour` prop, so it is ignored. Did you mean "color"?',
+      ].join("\n"),
+    ])
+  })
+
   it("says why it copied nothing when the clipboard takes nothing, and copies on the next click", async () => {
     const user = userEvent.setup()
     let refuse = true

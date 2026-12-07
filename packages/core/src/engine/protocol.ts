@@ -158,6 +158,9 @@ export { MAX_FORM_TARGETS } from "../credential/lifecycle.ts"
  */
 export { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 
+/** What a window says after a problem's message when the parser found its likely fix: ` Did you mean "config"?`. */
+export { didYouMean } from "../document/configError.ts"
+
 /** How a mark names a code point, the window's and the engine's alike. */
 export { codePointName } from "../document/invisible.ts"
 
@@ -4237,8 +4240,8 @@ export type RepositoryInfo = typeof RepositoryInfo.Type
  * Person only, as the Files panel's other reads. What the block's
  * repository has checked out, and its `origin`: what the Repository
  * context's header shows, and the repository dropdown tells apart. A
- * repository with no commit yet has no ref git can name: it is
- * `RepositoryUnreadable`.
+ * repository with no commit yet gives the branch HEAD names, and no
+ * commit.
  */
 export class GetRepositoryInfo extends Rpc.make("GetRepositoryInfo", {
   payload: block,

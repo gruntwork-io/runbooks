@@ -113,11 +113,12 @@ const page = (
   )
 }
 
-const configError = (file: string, line: number, message: string) => ({
+const configError = (file: string, line: number, message: string, suggestion?: string) => ({
   _tag: "ConfigError",
   code: "syntax",
   message,
   location: { file, span: { start: { line, column: 1 }, end: { line, column: 9 } } },
+  ...(suggestion === undefined ? {} : { suggestion }),
 })
 
 describe("what the page says of the runbook on disk", () => {
@@ -156,6 +157,19 @@ describe("what the page says of the runbook on disk", () => {
     )
     expect(shown).toContain("<li>Line 7: Expected a closing tag for `&lt;Run&gt;`.</li>")
     expect(shown).toContain("<li>scripts/setup.yml, line 2: The YAML does not parse.</li>")
+  })
+
+  it("says the nearest name a saved runbook's error found", () => {
+    const shown = page({
+      held: {
+        _tag: "Invalid",
+        errors: [configError(RUNBOOK, 7, "This runbook uses <Rn>.", "<Run>")],
+        warnings: [],
+      },
+    })
+    expect(shown).toContain(
+      "<li>Line 7: This runbook uses &lt;Rn&gt;. Did you mean &quot;&lt;Run&gt;&quot;?</li>",
+    )
   })
 
   it("says why the saved runbook could not be read", () => {

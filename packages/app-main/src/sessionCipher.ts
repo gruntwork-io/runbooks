@@ -31,9 +31,9 @@ export const INSECURE_SESSION_KEY = "RUNBOOKS_TEST_INSECURE_SESSION_KEY"
  * Whether sessions may be encrypted with the key Chromium hardcodes, where
  * Linux has no secret service, so an e2e run on such a machine (Linux CI)
  * can resume a session. Only an app that is not packaged (Electron's
- * `app.isPackaged`, which an environment cannot change), started with
- * RUNBOOKS_TEST_INSECURE_SESSION_KEY=1. A packaged app never does, whatever
- * its environment says.
+ * `app.isPackaged`, which ELECTRON_FORCE_IS_PACKAGED sets true, and such an
+ * app never takes the key), started with RUNBOOKS_TEST_INSECURE_SESSION_KEY=1.
+ * A packaged app never does, whatever its environment says.
  */
 export const insecureSessionKeyOn = (
   packaged: boolean,

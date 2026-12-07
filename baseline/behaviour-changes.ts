@@ -1,5 +1,5 @@
 /**
- * The forty-nine behaviour changes the rebuild makes on purpose
+ * The fifty behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -69,6 +69,7 @@ export type BehaviourChange =
   | "fileLimits"
   | "slowRunbooks"
   | "longMarkdown"
+  | "earlierSessionsRemoved"
 
 interface Change {
   readonly before: string
@@ -638,6 +639,19 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Over 1,000 characters, as written, each is drawn as plain text, its markdown marks as written",
     unpinned:
       "No baseline fixture or old e2e spec has one over 1,000 characters: the longest description of a block under testdata/, blocks/ and e2e/ is 202 characters (193 in testdata/), and while `runbooks test` ran their fixtures, the longest description of a field was 394, of a step of instruction text 260, and of a sign-in method's markdown 567. packages/core/src/document/markdown.test.ts, engine/engine.test.ts, engine/form.test.ts and engine/credentials.test.ts test it.",
+  },
+  /**
+   * The rebuilt app keeps its sessions in `v1`, in a database of its own,
+   * and reads nothing of today's, which sit in `v0` in the same user data
+   * folder (packages/app-main/src/system/userData.ts). Left there, they
+   * would sit on the disk unread, with the sign-in files of each session.
+   */
+  earlierSessionsRemoved: {
+    before: "An earlier version's saved sessions stay in the user data folder's v0",
+    after:
+      "The first start of the packaged app removes v0, with each session's folder (which holds the repositories its blocks cloned, so a commit not pushed from one is deleted with it) and sign-in files, and the saved sessions don't carry over. An app that isn't packaged never removes it",
+    unpinned:
+      "No baseline fixture or old e2e spec keeps sessions across versions. packages/app-main/src/system/todaysSessions.test.ts tests what is removed and what never is, and e2e/saved-sessions.spec.ts launches the app, packaged and not, on a user data folder that holds a v0.",
   },
 }
 

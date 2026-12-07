@@ -37,6 +37,7 @@ import {
 } from "@runbooks/core/services/ProcessSpawner"
 import type { OutputLine, SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
+import { deleteBranch } from "@runbooks/core/domain/git/operations"
 import {
   CHECK_IGNORE_DEADLINE_MS,
   DIFF_PATHS_CHARS,
@@ -490,6 +491,125 @@ describe("GitCliClientLive.getInfo (real repo)", () => {
       refType: "detached",
       commitSha: sha,
     })
+  })
+})
+
+describe("GitCliClientLive.getInfo on a repository with no commit yet", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitinfo-unborn-"))
+    git(repoPath, "init")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("reports the branch HEAD names, with no commit", async () => {
+    const info = await runInfo(repoPath)
+
+    expect(info).toMatchObject({ branch: "main", refType: "branch" })
+    expect(info.commitSha).toBeUndefined()
+  })
+
+  it("reports the origin it already has", async () => {
+    git(repoPath, "remote", "add", "origin", "https://github.com/acme/infra.git")
+
+    expect(await runInfo(repoPath)).toMatchObject({
+      branch: "main",
+      remoteUrl: "https://github.com/acme/infra.git",
+    })
+  })
+
+  it("still fails for a folder that is not a repository", async () => {
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitinfo-none-"))
+    const saved = process.env.GIT_CEILING_DIRECTORIES
+    process.env.GIT_CEILING_DIRECTORIES = path.dirname(elsewhere)
+    try {
+      const result = await Effect.runPromise(
+        Effect.flatMap(GitClient, (client) => client.getInfo(elsewhere)).pipe(
+          Effect.provide(layer),
+          Effect.result,
+        ),
+      )
+      expect(result._tag).toBe("Failure")
+      if (result._tag === "Failure") expect(result.failure).toMatchObject({ _tag: "GitError" })
+    } finally {
+      restoreEnv("GIT_CEILING_DIRECTORIES", saved)
+      fs.rmSync(elsewhere, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("GitCliClientLive.getCurrentBranch (real repo)", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  const runCurrentBranch = (folder: string) =>
+    Effect.runPromise(
+      Effect.flatMap(GitClient, (client) => client.getCurrentBranch(folder)).pipe(
+        Effect.provide(layer),
+      ),
+    )
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitbranch-"))
+    git(repoPath, "init")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("names the branch checked out", async () => {
+    git(repoPath, "commit", "--allow-empty", "-m", "first")
+    git(repoPath, "checkout", "-q", "-b", "feature/x")
+
+    expect(await runCurrentBranch(repoPath)).toBe("feature/x")
+  })
+
+  it("says HEAD when HEAD is detached", async () => {
+    git(repoPath, "commit", "--allow-empty", "-m", "first")
+    git(repoPath, "checkout", "-q", "--detach")
+
+    expect(await runCurrentBranch(repoPath)).toBe("HEAD")
+  })
+
+  it("names the branch HEAD names in a repository with no commit yet", async () => {
+    expect(await runCurrentBranch(repoPath)).toBe("main")
+
+    git(repoPath, "checkout", "-q", "-b", "feature/x")
+    expect(await runCurrentBranch(repoPath)).toBe("feature/x")
+  })
+})
+
+describe("deleteBranch of the branch a repository with no commit yet is on", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitdelete-"))
+    git(repoPath, "init")
+    git(repoPath, "checkout", "-q", "-b", "feature/x")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("refuses it as the branch checked out, in Runbooks' words, not git's about a worktree", async () => {
+    const outcome = await Effect.runPromise(
+      deleteBranch(repoPath, "feature/x").pipe(Effect.provide(layer), Effect.result),
+    )
+
+    expect(outcome._tag).toBe("Failure")
+    const failure = outcome._tag === "Failure" ? outcome.failure : undefined
+    expect(failure).toBeInstanceOf(GitError)
+    expect(failure instanceof GitError ? failure.stderr : undefined).toBe(
+      "Cannot delete branch feature/x because it is currently checked out",
+    )
   })
 })
 
@@ -1609,8 +1729,36 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
           }
         }),
     )
-    expect(outcome.args).toEqual(["rev-parse", "--abbrev-ref", "HEAD"])
+    expect(outcome.args).toEqual(["rev-parse", "--verify", "--quiet", "HEAD"])
     expect(outcome.before).toBeUndefined()
+    expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
+    expect(outcome.killed).toBe(true)
+  })
+
+  it("answers a failure, not a repository with no commit, when the git that resolves HEAD is stopped at 60 seconds", async () => {
+    const outcome = await whileGitRuns(
+      (client) => client.hasCommits(os.tmpdir()),
+      (run, running) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(MINUTE)
+          return { args: running.args, after: yield* endOfRun(run), killed: running.killed() }
+        }),
+    )
+    expect(outcome.args).toEqual(["rev-parse", "--verify", "--quiet", "HEAD"])
+    expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
+    expect(outcome.killed).toBe(true)
+  })
+
+  it("answers a failure, not that there is no such branch, when the git that looks for it is stopped at 60 seconds", async () => {
+    const outcome = await whileGitRuns(
+      (client) => client.hasLocalBranch(os.tmpdir(), "feature/x"),
+      (run, running) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(MINUTE)
+          return { args: running.args, after: yield* endOfRun(run), killed: running.killed() }
+        }),
+    )
+    expect(outcome.args).toEqual(["rev-parse", "--verify", "--quiet", "refs/heads/feature/x"])
     expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
     expect(outcome.killed).toBe(true)
   })

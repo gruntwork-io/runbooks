@@ -164,7 +164,7 @@ A resumed session's **Generated** panel lists the files its blocks wrote, and hi
 
 ## Where sessions are stored
 
-Sessions live in the `v1/sessions` folder of the app's data directory. Earlier versions kept theirs in `v0/sessions`, in the same directory, which this version doesn't read and leaves as it is: see [Saved sessions and settings](/authoring/migrating/#saved-sessions-and-settings).
+Sessions live in the `v1/sessions` folder of the app's data directory. Earlier versions kept theirs in `v0/sessions`, in the same directory. This version doesn't read them, and removes them the first time it starts, with the repositories their blocks cloned: push or copy out any work you want from a session's folder before you update. See [Saved sessions and settings](/authoring/migrating/#saved-sessions-and-settings).
 
 | OS | Path |
 |----|------|

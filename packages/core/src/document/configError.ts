@@ -5,6 +5,7 @@
  * stops only that block.
  */
 import { Schema } from "effect"
+import { markedOneLine } from "./invisible.ts"
 
 /** A 1-based place in a file. */
 export const Position = Schema.Struct({
@@ -167,6 +168,15 @@ export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError"
    */
   rest: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 }) {}
+
+/**
+ * What a window says after a problem's message when the parser found its
+ * likely fix: ` Did you mean "config"?`, or nothing. The suggestion is a
+ * name the runbook wrote, so its invisible characters, tabs and line
+ * breaks are marked, as a message marks the names it quotes.
+ */
+export const didYouMean = ({ suggestion }: { readonly suggestion?: string }): string =>
+  suggestion === undefined ? "" : ` Did you mean "${markedOneLine(suggestion)}"?`
 
 /**
  * The most errors a runbook's document lists, in file order, as

@@ -679,6 +679,32 @@ describe("createPullRequest retry (real git)", () => {
     )
   })
 
+  it("commits and pushes a repository with no commit yet whose branch already has the head branch's name", async () => {
+    // `git init`, then the branch HEAD names is the head branch: nothing to resume, nothing to create.
+    const fresh = path.join(tmp, "fresh")
+    fs.mkdirSync(fresh)
+    git(fresh, "init")
+    git(fresh, "checkout", "-b", "runbook/123")
+    git(fresh, "config", "user.name", "Test")
+    git(fresh, "config", "user.email", "test@example.com")
+    git(fresh, "remote", "add", "origin", hosted)
+    fs.writeFileSync(path.join(fresh, "generated.tf"), "resource {}\n")
+
+    const outcome = await Effect.runPromise(
+      createPullRequest("tok", { ...params, repoPath: fresh }).pipe(
+        Effect.result,
+        Effect.provide(layer),
+      ),
+    )
+
+    expect(outcome).toMatchObject({ _tag: "Success", success: { number: 42 } })
+    expect(opened).toEqual(["runbook/123"])
+    expect(git(remote, "show", "--name-only", "--format=", "runbook/123").trim()).toBe(
+      "generated.tf",
+    )
+    expect(git(fresh, "symbolic-ref", "--short", "HEAD").trim()).toBe("runbook/123")
+  })
+
   it("pushes the failed attempt's commit under a new branch name", async () => {
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
 

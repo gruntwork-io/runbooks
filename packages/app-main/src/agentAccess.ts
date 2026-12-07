@@ -9,8 +9,9 @@
  *   off and on again keeps it, and a client registered with it keeps
  *   working until the app quits.
  * - It listens on `DEFAULT_PORT`. An app that is not packaged (Electron's
- *   `app.isPackaged`, which an environment cannot change) listens on the
- *   port RUNBOOKS_TEST_AGENT_PORT names instead, 0 for any free one, so
+ *   `app.isPackaged`, which an environment can set true with
+ *   ELECTRON_FORCE_IS_PACKAGED: that app keeps `DEFAULT_PORT`) listens on
+ *   the port RUNBOOKS_TEST_AGENT_PORT names instead, 0 for any free one, so
  *   e2e runs on one machine do not collide (`agentPort`).
  * - The endpoint's files an earlier run left, as a crash does, are removed
  *   when it starts, before access is read.
