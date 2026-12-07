@@ -601,6 +601,19 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     }).toEqual({ ...REFUSED, created: [] })
   })
 
+  it("refuses when GitHub can't list the releases, creating nothing", () => {
+    const unlisted = runScript(
+      SCRIPT,
+      [],
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+      { [RELEASES]: { fail: "gh: HTTP 502" } },
+    )
+    expect({
+      ...refusal(unlisted, ["Could not list the releases of o/r"]),
+      created: created(unlisted.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+
   it("refuses a version already published, or with more than one draft", () => {
     const published = create(release("v0.35.1", "published"))
     expect({
