@@ -9,7 +9,7 @@ import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
 import { type AnyBlock, blocksOf, providesOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
 import type { Edge, EdgeSource, NodeFields } from "./document.ts"
-import { said, saidPath } from "../domain/boilerplate/said.ts"
+import { said, saidInCode, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 
 /**
@@ -241,9 +241,9 @@ function fits(
   }
   report(
     "undeclaredOutput",
-    `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${said(source.key)}\`. ${
+    `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${saidInCode(source.key)}\`. ${
       declared.length > 0
-        ? `It declares: ${declared.map((key) => `\`${said(key)}\``).join(", ")}.`
+        ? `It declares: ${declared.map((key) => `\`${saidInCode(key)}\``).join(", ")}.`
         : "It declares no outputs."
     }`,
     reference.span,

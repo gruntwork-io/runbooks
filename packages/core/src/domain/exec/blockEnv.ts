@@ -173,6 +173,9 @@ export function unsafeShellWord(
 /** Each character a word names (`namedWord`), found one at a time. */
 const NAMED_CHARACTER = new RegExp(ONE_LINE_CHARACTER.source, "gu")
 
+/** The same, and a backtick: what a word in backticks names (`namedWord`'s `inCode`). */
+const NAMED_CHARACTER_IN_CODE = new RegExp(`${ONE_LINE_CHARACTER.source}|\``, "gu")
+
 /**
  * `word` as a step that leaves it out names it: each character
  * `markedOneLine` marks (`ONE_LINE_CHARACTER`: an invisible one, a lone
@@ -183,13 +186,20 @@ const NAMED_CHARACTER = new RegExp(ONE_LINE_CHARACTER.source, "gu")
  * `…`, which it also writes when the word was cut first (`cutText`, which
  * reads `max` characters, as a name is never shorter than what it names). A
  * caller that draws it as markdown puts it in inline code; a configuration
- * error's message is drawn as text, so quotes do there.
+ * error's message is drawn as text, so quotes do there. A word a message
+ * puts between backticks is `inCode`: a backtick in it is named too, as it
+ * would end the span, and the message is plain text, where doubling it
+ * escapes nothing.
  */
-export function namedWord(word: string, max: number): string {
+export function namedWord(
+  word: string,
+  max: number,
+  { inCode = false }: { readonly inCode?: boolean } = {},
+): string {
   const kept = cutText(word, max)
   let named = ""
   let from = 0
-  for (const found of kept.matchAll(NAMED_CHARACTER)) {
+  for (const found of kept.matchAll(inCode ? NAMED_CHARACTER_IN_CODE : NAMED_CHARACTER)) {
     const plain = kept.slice(from, found.index)
     const name = `<${codePointName(found[0].codePointAt(0) ?? 0)}>`
     if (named.length + plain.length + name.length > max)

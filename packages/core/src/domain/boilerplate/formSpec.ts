@@ -36,7 +36,7 @@ import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
 import { goRegexRule } from "./goRegex.ts"
 import { listedOptions, optionItemsOf, parseOptionsReference } from "./options.ts"
 import { parseRuleText } from "./ruleText.ts"
-import { said } from "./said.ts"
+import { said, saidInCode } from "./said.ts"
 import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
 
 /** What is wrong in a boilerplate config, and where in its data. */
@@ -469,7 +469,7 @@ function validationsOf(
     }
     if (called !== undefined && Result.isFailure(called))
       return refuse(
-        `has the rule \`${said(typeText.trim())}\`, which can't be read: ${called.failure.problem}`,
+        `has the rule \`${saidInCode(typeText.trim())}\`, which can't be read: ${called.failure.problem}`,
       )
     switch (kind) {
       case "length": {
@@ -495,7 +495,9 @@ function validationsOf(
         const pattern = String(args[0])
         const rule = goRegexRule(pattern, message)
         return Result.isFailure(rule)
-          ? refuse(`has the pattern \`${said(pattern)}\`, which can't be checked: ${rule.failure}`)
+          ? refuse(
+              `has the pattern \`${saidInCode(pattern)}\`, which can't be checked: ${rule.failure}`,
+            )
           : [rule.success]
       }
       case "required":

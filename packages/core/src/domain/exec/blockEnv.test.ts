@@ -403,6 +403,14 @@ describe("a word of a command a person pastes", () => {
     }
   })
 
+  it("names a backtick too for a word a message puts between backticks, within the same limit", () => {
+    expect(namedWord("a`b", 40)).toBe("a`b")
+    expect(namedWord("a`b", 40, { inCode: true })).toBe("a<U+0060>b")
+    expect(namedWord("`", 40, { inCode: true })).toBe("<U+0060>")
+    expect(namedWord("`".repeat(100), 20, { inCode: true })).toBe(`${"<U+0060>".repeat(2)}…`)
+    expect(namedWord("\u202E`", 40, { inCode: true })).toBe("<U+202E><U+0060>")
+  })
+
   it("names a lone high surrogate that ends the word, as markedOneLine marks it", () => {
     for (const word of ["ab\uD800", "\uD800", "x\u{1F600}\uD800"])
       expect([word, namedWord(word, 100)]).toEqual([

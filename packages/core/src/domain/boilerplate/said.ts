@@ -17,6 +17,14 @@ export const SAID_CHARS = 60
  */
 export const said = (text: string): string => namedWord(text, SAID_CHARS)
 
+/**
+ * `text` from a config as a message quotes it between backticks: as `said`
+ * quotes a name, and each backtick in it as `<U+0060>`, so it can't end the
+ * span early and read as two names. The message is plain text, where
+ * doubling a backtick escapes nothing.
+ */
+export const saidInCode = (text: string): string => namedWord(text, SAID_CHARS, { inCode: true })
+
 /** The most characters of a path a message quotes: a path on macOS holds at most 1,024 (PATH_MAX). */
 export const SAID_PATH_CHARS = 1_024
 
