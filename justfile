@@ -341,9 +341,11 @@ test-e2e-run: fetch-boilerplate
 #
 # On macOS it then signs the app ad hoc and builds a dmg from it,
 # out/Runbooks-0.1.0-local-<arch>.dmg. electron-builder on a host with no
-# Developer ID certificate skips signing entirely, which leaves Electron's
-# own Team ID on the framework, and macOS 14 and later crash such an app at
-# launch. So the app is signed here, each Mach-O file before the bundle that
+# Developer ID certificate skips signing entirely, which leaves each binary
+# with only the linker's ad hoc signature and the bundles unsealed:
+# `codesign --verify --deep --strict` refuses the app ("code has no
+# resources but signature indicates they must be present"). So the app is
+# signed here, each Mach-O file before the bundle that
 # holds it (dylibs and .node addons in Frameworks, each framework's Helpers
 # and Libraries, its main binary, the framework, the helper apps, the app),
 # and the dmg is made after, so it holds the signed app. The plugin
