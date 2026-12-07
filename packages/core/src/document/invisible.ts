@@ -224,26 +224,44 @@ export function markedOneLineWithin(text: string, max: number): string {
 }
 
 /**
+ * Where a start of `text` that is `length` long ends: at `length`, or after
+ * the keycap's U+20E3 when `length` falls between it and the U+FE0F before
+ * it, which a digit, # or * has before it. A start that ends between them
+ * marks the selector alone (`1[U+FE0F]`, 9 characters), longer than the
+ * start that holds the keycap, which marks as itself (3): the one place a
+ * longer start marks shorter. The start that holds the keycap is the longer
+ * one and fits when the shorter does, so a length between them stands for it.
+ */
+const startEnd = (text: string, length: number): number =>
+  text.charCodeAt(length) === 0x20e3 &&
+  text.charCodeAt(length - 1) === 0xfe0f &&
+  /[0-9#*]/u.test(text.charAt(length - 2))
+    ? length + 1
+    : length
+
+/**
  * The longest start of `text` that `mark` (`markedInvisible` or
  * `markedOneLine`) writes in at most `max` characters: so a text cut to
  * fit once marked is never cut inside a mark, as a mark is longer than the
  * character it names, nor in half a character (`cutText`). A longer start
- * never marks shorter, so it is found by halving.
+ * marks no shorter, but at a keycap, which `startEnd` steps over, so it is
+ * found by halving.
  */
 export function startMarkedWithin(
   text: string,
   max: number,
   mark: (text: string) => string,
 ): string {
+  const startOf = (length: number) => cutText(text, startEnd(text, length))
   const fits = (start: string) => mark(start).length <= max
   if (fits(text)) return text
   let [low, high] = [0, text.length]
   while (low < high) {
     const mid = Math.ceil((low + high) / 2)
-    if (fits(cutText(text, mid))) low = mid
+    if (fits(startOf(mid))) low = mid
     else high = mid - 1
   }
-  return cutText(text, low)
+  return startOf(low)
 }
 
 /** Where an invisible character is in a text, as the repo's scan names one: `line:column U+XXXX`. */
