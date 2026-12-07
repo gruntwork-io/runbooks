@@ -116,7 +116,7 @@ const PATH_LABEL = "tool.path"
 function checkingBash(
   real: ProcessSpawnerShape,
   prints: ReadonlyArray<OutputLine>,
-  ending: { readonly exit: number },
+  ending: { readonly exit: number | "never" },
 ): ProcessSpawnerShape {
   return {
     spawn: (command, args, options) => {
@@ -131,7 +131,13 @@ function checkingBash(
           }))
       return Effect.succeed({
         output: Stream.fromIterable(lines),
-        exitCode: Effect.succeed(probe ? ending.exit : 0),
+        // While a run is held its look for the tools ends and their versions are never read.
+        exitCode:
+          ending.exit === "never"
+            ? probe
+              ? Effect.never
+              : Effect.succeed(0)
+            : Effect.succeed(probe ? ending.exit : 0),
         overMemoryLimit: Effect.succeed(false),
         kill: Effect.void,
       })
@@ -227,6 +233,8 @@ const LOGIN_ENVIRONMENT = {
 /** How long the page may take to settle, and how long it must hold still to have. */
 const SETTLE_MILLIS = 8_000
 const STILL_MILLIS = 400
+/** The exit code a script ends with to warn, as a Check or a Finish takes it. */
+const WARNING_EXIT = 2
 /** The most pages the guard moves through in one runbook. */
 const MAX_PAGES = 12
 
@@ -314,7 +322,7 @@ function drawn(
 ): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
   // Each task runs twice, a failure and then an end that writes its outputs: `exit` is what the next spawn does.
-  const ending = { exit: 1 }
+  const ending: { exit: number | "never" } = { exit: 1 }
   const prints: ReadonlyArray<OutputLine> = [
     { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
     { line: `${RUN_LABELS[1]}${INVISIBLE}`, source: "stderr" },
@@ -448,7 +456,7 @@ function drawn(
       const tasks = blocks.filter(
         (block) => block.class === "task" && block.actions.includes("run"),
       )
-      for (const exit of [1, 0]) {
+      for (const exit of [1, 0, WARNING_EXIT]) {
         ending.exit = exit
         for (const task of tasks)
           yield* client
@@ -460,8 +468,33 @@ function drawn(
               Effect.ignore,
             )
         yield* settle
-        scan(exit === 0 ? "after a run that ended well" : "after a run")
+        scan(
+          exit === 0
+            ? "after a run that ended well"
+            : exit === WARNING_EXIT
+              ? "after a run that warned"
+              : "after a run",
+        )
       }
+      // A run that goes on, as it is while it does: what each block says while it runs. Then each is stopped.
+      ending.exit = "never"
+      for (const task of tasks)
+        yield* client
+          .RunBlock({ session: session.session.session, block: task.block })
+          .pipe(Effect.ignore)
+      yield* settle
+      scan("while a run goes on")
+      for (const task of tasks)
+        yield* client
+          .CancelBlock({ session: session.session.session, block: task.block })
+          .pipe(
+            Effect.andThen(
+              client.WaitForBlock({ session: session.session.session, block: task.block }),
+            ),
+            Effect.ignore,
+          )
+      ending.exit = 1
+      yield* settle
       // The plan the scripts left, opened as far as clicks go: its panel, each unit, and each resource's changes.
       for (const [step, panel, selector] of [
         ["its panel", /View Plan/u, "button[aria-expanded='false']"],
@@ -769,9 +802,14 @@ describe("the guard", () => {
   })
 
   it("held a run of the blocks that say something while one goes on or ends with a warning, and drew what they say", () => {
-    expect(drewRunWords.get("Command")).toEqual(["Command.runningMessage"])
-    expect(drewRunWords.get("Check")).toEqual(["Check.runningMessage", "Check.warnMessage"])
-    expect(drewRunWords.get("Finish")).toEqual(["Finish.runningMessage", "Finish.warnMessage"])
+    // A fixture draws the words of the other blocks in it too: a Finish's holds a Command.
+    expect(drewRunWords.get("Command")).toEqual(expect.arrayContaining(["Command.runningMessage"]))
+    expect(drewRunWords.get("Check")).toEqual(
+      expect.arrayContaining(["Check.runningMessage", "Check.warnMessage"]),
+    )
+    expect(drewRunWords.get("Finish")).toEqual(
+      expect.arrayContaining(["Finish.runningMessage", "Finish.warnMessage"]),
+    )
   })
 
   it("ran the scripts of the blocks that run one, and drew the plan they left, to a resource's changes", () => {
