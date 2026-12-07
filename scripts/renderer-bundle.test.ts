@@ -1,9 +1,11 @@
 /**
- * Can the renderer carry Effect Schema? The window will import the engine
- * protocol and decode every event with it. This bundles exactly that for
- * the browser with Vite, as the renderer build does, and checks that the
- * result needs nothing from Node, never evaluates code (so the app's CSP
- * can drop 'unsafe-eval'), runs, and stays within a size budget.
+ * Can the renderer carry Effect Schema? The window talks to the engine
+ * through its client (packages/app-renderer/src/engine.ts), which makes an
+ * `RpcClient` of the whole engine protocol, and decodes every event with
+ * the protocol's schemas. This bundles exactly that for the browser with
+ * Vite, as the renderer build does, and checks that the result needs
+ * nothing from Node, never evaluates code (so the app's CSP can drop
+ * 'unsafe-eval'), runs, and stays within a size budget.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -14,7 +16,9 @@ import { build, type Rollup } from "vite"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const PROTOCOL = path.join(ROOT, "packages/core/src/engine/protocol.ts")
-/** What the window will import: the protocol, and Schema to decode with it. */
+/** The window's client of the engine, which reaches every command, answer and error of the protocol. */
+const CLIENT = path.join(ROOT, "packages/app-renderer/src/engine.ts")
+/** What the window imports: its client of the engine, the protocol's events, and Schema to decode them with. */
 const ENTRY_ID = "renderer-bundle-entry"
 
 /**
@@ -36,6 +40,7 @@ beforeAll(async () => {
   const entry = [
     `import { Schema } from "effect"`,
     `import { EventEnvelope } from ${JSON.stringify(PROTOCOL)}`,
+    `export * from ${JSON.stringify(CLIENT)}`,
     `export const decodeEvent = Schema.decodeUnknownSync(Schema.toCodecJson(EventEnvelope))`,
   ].join("\n")
   const result = await build({
