@@ -235,6 +235,22 @@ describe("GitPullRequest's form", () => {
     expect(form.sections).toEqual([{ name: "Customize commit", collapsed: true }])
   })
 
+  it("gives the description alone as markdown, in the box's example words, for the window's Write and Preview", () => {
+    for (const [provider, name] of [
+      ["github", "PRDescription"],
+      ["gitlab", "MRDescription"],
+    ] as const) {
+      const form = formOf(decodeProps({ title: "Open", repository: "infra", provider }))
+      expect(form.fields.filter((f) => f.type === "string" && f.markdown === true)).toEqual([
+        expect.objectContaining({
+          name,
+          multiline: true,
+          placeholder: "Describe the changes...",
+        }),
+      ])
+    }
+  })
+
   it("shows each field's help behind an (i) beside its label, as today's form does", () => {
     const form = formOf(decodeProps({ title: "Open", repository: "infra" }))
     expect(form.fields.map((f) => [f.name, f.descriptionAsTip])).toEqual(
