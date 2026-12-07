@@ -18,6 +18,7 @@ import { ContentHash } from "../document/contentHash.ts"
 import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { LookupFailed } from "@runbooks/blocks-core/contract"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
+import { MarkdownRefusal } from "../document/tree.ts"
 import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
@@ -2942,7 +2943,7 @@ describe("engine protocol", () => {
       ),
     ).toEqual(tree)
     const errors = Schema.toCodecJson(PreviewMarkdown.errorSchema)
-    for (const reason of ["tooMuch", "tooDeep", "tooLarge"] as const) {
+    for (const reason of MarkdownRefusal.literals) {
       const failure = new MarkdownNotPreviewed({ reason, message: "It isn't previewed." })
       const decoded = Schema.decodeUnknownSync(errors)(
         JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure))),

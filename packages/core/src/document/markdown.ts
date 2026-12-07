@@ -13,7 +13,7 @@ import { unified } from "unified"
 import { bugInRunbooksError } from "../errors/bug.ts"
 import type { Position } from "./configError.ts"
 import { MAX_INLINE_MARKS, MAX_LIST_ITEMS, tooMuchMarkdown } from "./markdownWork.ts"
-import { MarkdownPart, type TreeNode } from "./tree.ts"
+import { MarkdownPart, type MarkdownRefusal, type TreeNode } from "./tree.ts"
 import { MAX_NESTING, type MdxNode, refuseTooDeep, TooDeep } from "./mdx.ts"
 
 /**
@@ -87,7 +87,7 @@ export function blockMarkdownTree(source: string): TreeNode | undefined {
  * preview takes where it can.
  */
 export interface PreviewRefused {
-  readonly reason: "tooMuch" | "tooDeep" | "tooLarge"
+  readonly reason: MarkdownRefusal
   readonly message: string
 }
 

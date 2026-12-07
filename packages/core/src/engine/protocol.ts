@@ -48,7 +48,7 @@ import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
-import { TreeNode } from "../document/tree.ts"
+import { MarkdownRefusal, TreeNode } from "../document/tree.ts"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
@@ -4431,17 +4431,6 @@ export class Lookup extends Rpc.make("Lookup", {
   success: LookupReplyJson,
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, LookupRefused, LookupFailed]),
 }) {}
-
-/** Why a text is not previewed. A closed set; a client branches on it. */
-export const MarkdownRefusal = Schema.Literals([
-  /** It holds more list items, or link, emphasis and table characters, than a runbook may: they take too long to read. */
-  "tooMuch",
-  /** It nests quotes, lists and other parts deeper than a runbook may. */
-  "tooDeep",
-  /** What it comes to is larger than the window takes. */
-  "tooLarge",
-])
-export type MarkdownRefusal = typeof MarkdownRefusal.Type
 
 /**
  * A text the engine did not preview: `reason` for a client to branch on,
