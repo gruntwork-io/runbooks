@@ -134,6 +134,18 @@ describe("the AWS fake's refusal of detection sources", () => {
       ]),
     ).toEqual({ result: { found: false } })
   })
+
+  it("shows a prefix it refuses whole up to 64 characters and cut to 64 past them, and takes a long one that is well formed", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    const shown = (length: number) => prefix(`"${"b".repeat(Math.min(length, 64))}"`)
+    for (const length of [63, 64, 65, 200])
+      expect(await refused(session.detect([{ kind: "env", prefix: "b".repeat(length) }]))).toEqual(
+        shown(length),
+      )
+    expect(await session.detect([{ kind: "env", prefix: `${"A".repeat(199)}_` }])).toEqual({
+      result: { found: false },
+    })
+  })
 })
 
 describe("the AWS fake's refusal of a sign-in's fields", () => {
