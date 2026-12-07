@@ -2,72 +2,87 @@ name: Build and Release
 
 # Manual release flow (modeled on gruntwork-io/terragrunt's release.yml):
 #
-#   1. A maintainer creates a DRAFT GitHub release for the version, targeting a
-#      specific commit (not a branch). The draft holds the release notes.
-#   2. They run this workflow via "Run workflow", passing that version.
-#   3. `validate` confirms the draft exists, the tag is strict semver, and the
-#      draft targets a full commit SHA (so no new commits can slip in between
-#      draft creation and publishing). It also refuses a commit whose app keeps
-#      its data in another folder than the released app's, `runbooks`, which
-#      the app imports each user's settings from: users who update would
-#      start with none of them (APP_USER_DATA in
+#   1. A maintainer runs this workflow via "Run workflow" (or
+#      `gh workflow run release.yml -f version=vX.Y.Z -f commit=<full SHA>`),
+#      passing the version and the full SHA of the commit to release.
+#   2. `validate` refuses anything but a proper release before it creates
+#      anything: the version is vX.Y.Z; the commit is a full SHA, so no
+#      later commit can slip in between the draft and its publishing; and
+#      the app at that commit keeps its data in the released app's folder,
+#      `runbooks`, which the app imports each user's settings from: users
+#      who update would start with none of them (APP_USER_DATA in
 #      packages/platform-node/src/mcp/contract.ts).
+#   3. `validate` then creates the DRAFT release of the version, targeting
+#      the commit, or reuses the draft an earlier run of the same version
+#      and commit created, so a failed build can run again.
 #   4. The per-platform `build-*` jobs build and package from that exact commit.
 #   5. `upload-assets` attaches the binaries + checksums to the draft release.
-#   6. The maintainer publishes the draft from the Releases page when ready.
+#   6. The maintainer writes the notes and publishes the draft from the
+#      Releases page when ready.
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build (must match an existing draft release, e.g. v1.0.2)"
+        description: "Version to release, vX.Y.Z (e.g. v1.0.2)"
         required: true
         type: string
+      commit:
+        description: "Full 40-character SHA of the commit to release"
+        required: true
+        type: string
+
+# One run of a version at a time, so two can't each create a draft of it. A
+# second run waits rather than cancel a build under way.
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
 
 # No job holds a permission it doesn't name: each sets its own.
 permissions: {}
 
 jobs:
-  # Validate the release is an existing release with a valid semver tag,
-  # targeting an explicit commit SHA.
+  # Refuse anything but a proper release, then create the draft release of
+  # the version, targeting the commit, or reuse the one an earlier run made.
   validate:
     name: Validate Release
     runs-on: ubuntu-latest
     permissions:
-      contents: write # gh release view reads the draft, shown only to a token that can write
+      contents: write # gh release create makes the draft, and the releases API shows drafts only to a token that can write
     outputs:
-      version: ${{ steps.resolve.outputs.version }}
-      ref: ${{ steps.resolve.outputs.ref }}
+      version: ${{ inputs.version }}
+      commit: ${{ inputs.commit }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Resolve version and ref
-        id: resolve
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/scripts/release/resolve-version-ref.sh
-
       - name: Validate semver
         env:
-          VERSION: ${{ steps.resolve.outputs.version }}
+          VERSION: ${{ inputs.version }}
         run: .github/scripts/release/validate-semver.sh "$VERSION"
 
       - name: Enforce commit SHA target
         env:
-          REF: ${{ steps.resolve.outputs.ref }}
-        run: .github/scripts/release/enforce-commit-sha.sh "$REF"
+          COMMIT: ${{ inputs.commit }}
+        run: .github/scripts/release/enforce-commit-sha.sh "$COMMIT"
 
       # Read at the release's commit: the checkout is the ref the workflow was
       # started from.
       - name: Enforce the released app's data folder
         env:
-          REF: ${{ steps.resolve.outputs.ref }}
+          COMMIT: ${{ inputs.commit }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/scripts/release/enforce-app-user-data.sh "$REF"
+        run: .github/scripts/release/enforce-app-user-data.sh "$COMMIT"
+
+      # Last, so a refused run leaves no draft behind.
+      - name: Create or reuse the draft release
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/create-draft.sh
 
   build-macos:
     name: Build macOS
@@ -80,7 +95,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.validate.outputs.ref }}
+          ref: ${{ needs.validate.outputs.commit }}
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -237,7 +252,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.validate.outputs.ref }}
+          ref: ${{ needs.validate.outputs.commit }}
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -293,7 +308,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.validate.outputs.ref }}
+          ref: ${{ needs.validate.outputs.commit }}
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
 
@@ -356,7 +371,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.validate.outputs.ref }}
+          ref: ${{ needs.validate.outputs.commit }}
 
       - name: Check if release exists
         id: check_release
