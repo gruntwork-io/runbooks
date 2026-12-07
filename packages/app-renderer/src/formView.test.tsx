@@ -1025,6 +1025,23 @@ describe("FormView's Write and Preview", () => {
     expect(engine.previewed).toEqual([])
   })
 
+  it("draws Write and Preview over any multiline markdown string, whatever its name", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("ReleaseNotes", "string", { multiline: true, markdown: true, value: shown(TEXT) }),
+    ])
+    engine.previews(SUMMARY)
+    engine.page()
+    expect(
+      inside(screen.getByRole("tablist", { name: "Write or preview" }))
+        .getAllByRole("tab")
+        .map((each) => each.textContent),
+    ).toEqual(["Write", "Preview"])
+    await user.click(tab("Preview"))
+    expect(await screen.findByRole("heading", { name: "Summary", level: 2 })).toBeDefined()
+    expect(engine.previewed).toEqual([TEXT])
+  })
+
   it("draws no tabs on a string that is not both multiline and markdown, nor on a secret", () => {
     lateEngine([
       field("Title", "string", { markdown: true }),
