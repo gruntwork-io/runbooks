@@ -163,6 +163,21 @@ describe("Field", () => {
     )
   })
 
+  it("has no markdown field of one line or a secret, in the type as in the decode", () => {
+    // @ts-expect-error: a one-line box has no preview, so markdown needs multiline.
+    const oneLine: Field = { ...COMMON, type: "string", markdown: true }
+    const secret: Field = {
+      ...COMMON,
+      type: "string",
+      sensitive: true,
+      multiline: true,
+      // @ts-expect-error: a preview draws the value in clear, so markdown is never sensitive.
+      markdown: true,
+    }
+    const markdown: Field = { ...COMMON, type: "string", multiline: true, markdown: true }
+    expect([oneLine.type, secret.type, markdown.type]).toEqual(["string", "string", "string"])
+  })
+
   it("gives an enum options, written out with at least one, or from an output", () => {
     expect(strict(Field, { ...COMMON, type: "enum" })).toContain('at ["options"]')
     expect(

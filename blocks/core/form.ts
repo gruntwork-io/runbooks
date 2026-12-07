@@ -392,6 +392,21 @@ const fieldFields = {
 }
 
 /**
+ * What a text field has, whether it is markdown or not. `markdown` is a
+ * member of its own (`Field`): it needs `multiline` and a value that is no
+ * secret, so a field with `markdown` and neither is no field.
+ */
+const textFields = {
+  /**
+   * An example of what to type, which the window shows in the empty
+   * box, such as `https://github.com/org/repo.git`. Never a value: the
+   * field stays empty. Absent: none.
+   */
+  placeholder: Schema.optionalKey(Schema.String),
+  browse: Browse,
+}
+
+/**
  * A form's field, by its type: each type carries only what it uses. A
  * decode that refuses a key the struct lacks (`onExcessProperty: "error"`)
  * refuses one on the wrong type, such as `multiline` on an enum.
@@ -407,21 +422,25 @@ export const Field = Schema.Union([
      * has. A sensitive one is still a password box.
      */
     multiline: Schema.optionalKey(Schema.Literal(true)),
+    /** Not markdown: the next member is. */
+    markdown: Schema.optionalKey(Schema.Never),
+    ...textFields,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("string"),
+    ...fieldFields,
+    /** Never a secret: the preview would draw its value in clear. */
+    sensitive: Schema.Literal(false),
+    /** A one-line box has no preview. */
+    multiline: Schema.Literal(true),
     /**
      * Its value is markdown, such as a pull request's description: the
      * window offers Write and Preview of it, the preview drawn as the
-     * window draws any author's markdown (`PreviewMarkdown`). Only with
-     * `multiline`: a one-line box has no preview. The value is still the
-     * text typed, as written. Absent: plain text.
+     * window draws any author's markdown (`PreviewMarkdown`). The value
+     * is still the text typed, as written. Absent: plain text.
      */
-    markdown: Schema.optionalKey(Schema.Literal(true)),
-    /**
-     * An example of what to type, which the window shows in the empty
-     * box, such as `https://github.com/org/repo.git`. Never a value: the
-     * field stays empty. Absent: none.
-     */
-    placeholder: Schema.optionalKey(Schema.String),
-    browse: Browse,
+    markdown: Schema.Literal(true),
+    ...textFields,
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldFields }),
   Schema.Struct({ type: Schema.Literal("enum"), ...fieldFields, options: Options, tabs: Tabs }),

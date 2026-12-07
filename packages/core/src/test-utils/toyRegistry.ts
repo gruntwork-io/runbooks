@@ -348,7 +348,15 @@ export const ToyField = Schema.Union([
     type: Schema.Literal("string"),
     ...toyFields,
     multiline: Schema.optionalKey(Schema.Literal(true)),
-    markdown: Schema.optionalKey(Schema.Literal(true)),
+    markdown: Schema.optionalKey(Schema.Never),
+  }),
+  // Markdown, as a `Field`'s is: for a box of several lines, and no secret.
+  Schema.Struct({
+    type: Schema.Literal("string"),
+    ...toyFields,
+    sensitive: Schema.optionalKey(Schema.Literal(false)),
+    multiline: Schema.Literal(true),
+    markdown: Schema.Literal(true),
   }),
   Schema.Struct({ type: Schema.Literal("int"), ...toyFields }),
   Schema.Struct({ type: Schema.Literal("float"), ...toyFields }),
