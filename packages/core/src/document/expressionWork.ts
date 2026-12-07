@@ -16,7 +16,7 @@
  * acorn reads a `[`, `{`, `(` or `${` inside another by calling itself, so
  * an expression that nests deep runs it out of stack. In a new process,
  * Node 24 reads 581 `(` or 632 `[` inside one another and no more, and Bun
- * 1.4 reads 3,988 or 4,313; after many reads each reads a little more or
+ * 1.4 reads 3,988 or about 4,300; after many reads each reads a little more or
  * less (Node 683 and 1,171, Bun 3,126). An expression that nests more than
  * a limit the parse gives is left unread in the same way, before acorn
  * reads it. A chain with no bracket to count, such as `a=>a=>...` (544 under
