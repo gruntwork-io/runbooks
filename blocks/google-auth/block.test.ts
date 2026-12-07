@@ -2652,11 +2652,15 @@ describe("GoogleAuth's gcloud configuration, against the fake's machine", () => 
     )
 
   it("signs in with an untouched field, a configuration the machine has, and none present and empty", async () => {
-    for (const fields of [{}, { configuration: "default" }, { configuration: "" }])
-      expect((await gcloudSignedIn(fields)).credential).toMatchObject({
+    // The provider gets each as chosen: an untouched field sends no configuration, and "" is No configuration.
+    for (const fields of [{}, { configuration: "default" }, { configuration: "" }]) {
+      const signedIn = await gcloudSignedIn(fields)
+      expect(signedIn.sent).toEqual(fields)
+      expect(signedIn.credential).toMatchObject({
         _tag: "Ready",
         identity: { principal: "fake-gcloud@example.com" },
       })
+    }
   })
 
   it("refuses a configuration a block names that the machine lacks, saying which and what the machine has", async () => {
