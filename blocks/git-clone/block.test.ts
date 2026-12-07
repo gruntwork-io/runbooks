@@ -1091,6 +1091,21 @@ describe("GitClone runs no git", () => {
   })
 })
 
+/**
+ * What a system says of a path it can't use: its reason, which names a path
+ * the repository or the author chose, past the 4,096 characters a message
+ * keeps of it, with a line break and a right-to-left override in it.
+ */
+const REASON_START = "EACCES: permission denied, rename 'evil\n\u202E"
+const REASON = `${REASON_START}${"r".repeat(5_000)}'`
+/** `REASON` as a message names it: its first 4,096 characters, each character a reader doesn't see as its code point, then an ellipsis. */
+const SHOWN_REASON = `EACCES: permission denied, rename 'evil<U+000A><U+202E>${"r".repeat(4_096 - REASON_START.length)}…`
+/** A message that holds no control or invisible character, and no more than the reason it quotes. */
+const expectNamed = (message: string) => {
+  expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  expect(message.length).toBeLessThan(5_000)
+}
+
 describe("a clone", () => {
   it("clones the URL into a folder named for the repository, and gives every output, the ones that don't apply empty", async () => {
     const [ended, outputs, spawns, working] = await withSession(
@@ -2252,6 +2267,79 @@ describe("a clone", () => {
       )
       expect(messageOf(ended)).not.toMatch(/[\p{Cc}\p{Cf}]/u)
     })
+
+    // The system's reason names the path it could not use, which the repository or the author chose.
+    it("in the system's reason its .git can't be moved aside, which holds a path", async () => {
+      const [ended, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(`${s.working}/infra/.git`, { recursive: true })
+            yield* s.fs.writeFile(`${s.working}/infra/.git/HEAD`, "ref: refs/heads/main\n")
+            expect((yield* s.ask("c"))._tag).toBe("Asked")
+            expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
+            return [yield* s.wait("c"), s.working] as const
+          }),
+        REMOTE,
+        {
+          served: () => ({
+            rename: (from) =>
+              Effect.fail(new FileWriteError({ path: from, cause: new Error(REASON) })),
+          }),
+        },
+      )
+      expect(messageOf(ended)).toContain(
+        `Runbooks deleted nothing: it could not move ${working}/infra/.git aside, which goes first: ${SHOWN_REASON}.`,
+      )
+      expectNamed(messageOf(ended))
+    })
+
+    it("in the system's reason a delete stopped part of the way, which holds a path", async () => {
+      const [ended, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(`${s.working}/infra/.git`, { recursive: true })
+            yield* s.fs.writeFile(`${s.working}/infra/.git/HEAD`, "ref: refs/heads/main\n")
+            expect((yield* s.ask("c"))._tag).toBe("Asked")
+            expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
+            return [yield* s.wait("c"), s.working] as const
+          }),
+        REMOTE,
+        {
+          served: (fs) => ({
+            rm: (at, options) =>
+              at.endsWith("/infra")
+                ? Effect.fail(new FileWriteError({ path: at, cause: new Error(REASON) }))
+                : fs.rm(at, options),
+          }),
+        },
+      )
+      expect(messageOf(ended)).toContain(
+        `Runbooks could not delete all of ${working}/infra: ${SHOWN_REASON}. Part of it`,
+      )
+      expectNamed(messageOf(ended))
+    })
+
+    it("in the system's reason the folder to clone into can't be made, which holds a path", async () => {
+      const [ended, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+        REMOTE,
+        {
+          served: (fs) => ({
+            mkdir: (at, options) =>
+              at.endsWith("/infra") && options?.recursive !== true
+                ? Effect.fail(new FileWriteError({ path: at, cause: new Error(REASON) }))
+                : fs.mkdir(at, options),
+          }),
+        },
+      )
+      expect(messageOf(ended)).toBe(
+        `Runbooks could not make ${working}/infra to clone into: ${SHOWN_REASON}`,
+      )
+      expectNamed(messageOf(ended))
+    })
   })
 
   it("says that a clone past a bound it can't remove is still there, and where", async () => {
@@ -2766,6 +2854,40 @@ describe("a local checkout", () => {
     }
   })
 
+  // The system's reason names the path it could not read, which the author chose.
+  it("refuses a checkout it can't read, naming the system's reason as a message names a path", async () => {
+    for (const [served, checkout] of [
+      [
+        (fs: FileSystemShape) => ({
+          stat: (at: string) =>
+            at.endsWith("/infra-live")
+              ? Effect.fail(new FileReadError({ path: at, cause: new Error(REASON) }))
+              : fs.stat(at),
+        }),
+        {},
+      ],
+      [
+        (fs: FileSystemShape) => ({
+          realpath: (at: string) =>
+            at.endsWith("/infra")
+              ? Effect.fail(new FileReadError({ path: at, cause: new Error(REASON) }))
+              : fs.realpath(at),
+        }),
+        { top: "infra" },
+      ],
+    ] as const) {
+      const ended = await withSession(
+        LOCAL,
+        (s) => Effect.andThen(made(s), s.run("c")),
+        { checkouts: { "infra-live": checkout } },
+        { served },
+      )
+      expect(ended?._tag).toBe("Failed")
+      expect(messageOf(ended)).toEndWith(`: ${SHOWN_REASON}`)
+      expectNamed(messageOf(ended))
+    }
+  })
+
   // A checkout folder Runbooks can't read was "no folder",
   // and one it couldn't resolve was compared unresolved.
   it("refuses a checkout it can't read, saying why, never as absent", async () => {
@@ -3132,6 +3254,43 @@ describe("adopting a checkout", () => {
       "git@github.com:acme/infra.git",
       "https://github.com/acme/infra",
     ])
+  })
+
+  it("refuses a checkout whose links it can't follow, naming the system's reason as a message names a path", async () => {
+    const [[end]] = await withSession(ADOPT, (s) => Effect.all([adopt(s)]), adoptable(), {
+      served: (fs) => ({
+        canonicalPath: (at) =>
+          at === MINE
+            ? Effect.fail(new FileReadError({ path: at, cause: REASON }))
+            : fs.canonicalPath(at),
+      }),
+    })
+    expect(messageOf(end)).toEndWith(`: ${SHOWN_REASON}`)
+    expectNamed(messageOf(end))
+  })
+
+  it("refuses a checkout whose packs it can't list, naming the system's reason as a message names a path", async () => {
+    const [[end]] = await withSession(
+      ADOPT,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${MINE}/.git/objects/pack`, { recursive: true })
+          return [yield* adopt(s)] as const
+        }),
+      adoptable(),
+      {
+        served: (fs) => ({
+          readdir: (at) =>
+            at.endsWith("/.git/objects/pack")
+              ? Effect.fail(new FileReadError({ path: at, cause: new Error(REASON) }))
+              : fs.readdir(at),
+        }),
+      },
+    )
+    expect(messageOf(end)).toBe(
+      `Runbooks could not look for a partial clone's packs in ${MINE}: ${SHOWN_REASON}`,
+    )
+    expectNamed(messageOf(end))
   })
 
   it("refuses a checkout whose path's links it can't follow, as it can't tell the clone stays out of it", async () => {
