@@ -2291,6 +2291,30 @@ describe("a clone", () => {
       expect(messageOf(ended)).not.toMatch(/[\p{Cc}\p{Cf}]/u)
     })
 
+    it("in the system's reason the .git of a clone it can't remove can't be moved aside, which holds a path", async () => {
+      const [ended, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="${FOLDER}" />`,
+        (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+        REMOTE,
+        {
+          served: (fs) => ({
+            folderUse: (dir, bounds) =>
+              dir.endsWith(`/${FOLDER}`)
+                ? Effect.succeed({ bytes: 0, entries: CLONE_MAX_FILES + 1, tooLong: Option.none() })
+                : fs.folderUse(dir, bounds),
+            rename: (from, to) =>
+              from.endsWith(`/${FOLDER}/.git`)
+                ? Effect.fail(new FileWriteError({ path: from, cause: new Error(REASON) }))
+                : fs.rename(from, to),
+          }),
+        },
+      )
+      expect(messageOf(ended)).toContain(
+        `Runbooks could not remove ${working}/${SHOWN_FOLDER}, so it is still there, in whole or in part: its .git, which goes first, could not be moved aside: ${SHOWN_REASON}.`,
+      )
+      expectNamed(messageOf(ended))
+    })
+
     // The system's reason names the path it could not use, which the repository or the author chose.
     it("in the system's reason its .git can't be moved aside, which holds a path", async () => {
       const [ended, working] = await withSession(
