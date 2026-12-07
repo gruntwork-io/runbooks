@@ -203,7 +203,7 @@ test.describe("GitPullRequest in the window", () => {
       await expect(disclosure).toHaveAttribute("aria-expanded", "false")
       await disclosure.click()
       await expect(summary).toContainText(
-        "This pull request will commit 1 file (+1, \u22120) from the Changed files tab in the workspace panel. Review your changes there before creating the pull request.",
+        "This pull request will commit 1 file (+1) from the Changed files tab in the workspace panel. Review your changes there before creating the pull request.",
       )
       await expect(summary).not.toContainText("It will also include")
 
@@ -259,7 +259,7 @@ test.describe("GitPullRequest in the window", () => {
         { timeout: POLLED },
       )
       await run("more")
-      await expect(summary).toContainText("This pull request will commit 1 file (+1, \u22120)", {
+      await expect(summary).toContainText("This pull request will commit 1 file (+1)", {
         timeout: POLLED,
       })
       await expect(summary).toContainText(

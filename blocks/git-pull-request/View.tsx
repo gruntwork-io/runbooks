@@ -280,12 +280,42 @@ const figure = (text: string | number, tone?: string): ReactNode => (
 
 const CHANGED_FILES = <span className="font-semibold">Changed files</span>
 
+/** The classes that colour the lines added and the lines deleted. */
+const ADDITIONS_TONE = "text-success-muted-foreground"
+const DELETIONS_TONE = "text-destructive"
+
 /** `count` and its noun, one or many. */
 const counted = (count: number, one: string, many: string): ReactNode => (
   <>
     {figure(count)} {count === 1 ? one : many}
   </>
 )
+
+/**
+ * The lines the files add and delete, in parentheses after their count, as
+ * earlier versions said them: each side only when it is not zero, and no
+ * parentheses when neither is. `counting`, when the lines were counted for
+ * fewer files than changed, is how many, which is said whatever the sides.
+ */
+const lineCounts = (additions: number, deletions: number, counting: number | undefined) => {
+  const parts: ReactNode[] = [
+    ...(additions > 0 ? [figure(`+${additions}`, ADDITIONS_TONE)] : []),
+    ...(deletions > 0 ? [figure(`\u2212${deletions}`, DELETIONS_TONE)] : []),
+    ...(counting === undefined ? [] : [`lines counted for the first ${counting}`]),
+  ]
+  return parts.length === 0 ? null : (
+    <>
+      {" ("}
+      {parts.map((part, at) => (
+        <Fragment key={at}>
+          {at === 0 ? "" : ", "}
+          {part}
+        </Fragment>
+      ))}
+      {")"}
+    </>
+  )
+}
 
 /** What the request would commit, from the lookup's answer: the three wordings, then the folders it leaves out. */
 function Summary({
@@ -314,10 +344,8 @@ function Summary({
     <>
       {files > 0 ? (
         <>
-          This {noun} will commit {counted(files, "file", "files")} (
-          {figure(`+${additions}`, "text-success-muted-foreground")},{" "}
-          {figure(`\u2212${deletions}`, "text-destructive")}
-          {linesOf < files ? `, lines counted for the first ${linesOf}` : ""}) from the{" "}
+          This {noun} will commit {counted(files, "file", "files")}
+          {lineCounts(additions, deletions, linesOf < files ? linesOf : undefined)} from the{" "}
           {CHANGED_FILES} tab in the workspace panel. Review your changes there before creating the{" "}
           {noun}.{ahead > 0 ? <> It will also include the {commits}.</> : null}
         </>
