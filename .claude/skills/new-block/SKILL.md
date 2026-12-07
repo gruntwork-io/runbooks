@@ -5,7 +5,7 @@ description: Add a block (a new MDX tag) to Runbooks - settle its contract and c
 
 # Adding a block
 
-A block is its folder, `blocks/<name>/`, plus one or two registry lines and the few files step 4 and step 10 name. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks section, "Adding a block" with it, holds the rules. This skill orders them into steps, each ending in a check. Read that section before step 1.
+A block is its folder, `blocks/<name>/`, plus one or two registry lines, its window spec `e2e/<name>.spec.ts`, and the few files steps 4, 7, 9 and 10 name. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks section, "Adding a block" with it, holds the rules. This skill orders them into steps, each ending in a check. Read that section before step 1.
 
 Throughout, `<Tag>` is the MDX tag (PascalCase), `<name>` its folder in kebab case (`AwsAuth` is `aws-auth`), `<camelName>` its export in camel case (`awsAuth`), and `<case>` a fixture's folder. Work the steps in order: each check must pass before the next step.
 
@@ -195,9 +195,9 @@ Then write `e2e/<name>.spec.ts` for what a person does in the window beyond the 
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts   # every test passed
 ```
 
-## 10. Commit, then update the two files every block changes
+## 10. Commit, then update the six files every block changes
 
-Two places outside the folder change with any new block, though AGENTS.md's list doesn't name them. Commit the block first: `just gate-toy-block-patch` refuses registry lines that aren't committed.
+Six files outside the folder change with any new block, whatever its class: the totals and the five toy patches below. Commit the block first: `just gate-toy-block-patch` refuses registry lines that aren't committed.
 
 - `baseline/gate/coverage.test.ts` holds the coverage matrix's totals, in a test's title and its `expect`. Set both to the counts `just gate-coverage` prints on its line "N covered, ... not applicable".
 - `baseline/gate/toys/*.patch` hold the registry files' blob hashes and line numbers, so each goes stale and `baseline/gate/entryPoints.test.ts` fails ("writes back a toy put in and not changed byte for byte"). Write each again:
