@@ -232,6 +232,28 @@ describe("a plugin-backed provider, as a process", () => {
     expect(errors[0]?.message).toContain("mode 644")
     expect(errors[1]?.message).toContain("outside its state folder")
   })
+
+  it("names the tenant an interactionRequired error asks the person to sign in to, as the plugin's own process sends it", async () => {
+    const BILLING = "00000000-0000-0000-0000-0000000b1111"
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      levels: [{ name: "tenant", label: "Tenant", chosen: "afterSignIn" }],
+      targets: { tenant: [{ id: BILLING, name: "Billing", domain: "billing.example" }] },
+      reach: { level: "tenant", refused: { [BILLING]: "needsMfa" } },
+    }
+    const error = await withFake(
+      (provider) =>
+        Effect.andThen(
+          Stream.runDrain(signIn(provider, "token", { token: TOKEN })),
+          failure(provider.select({ tenant: BILLING })),
+        ),
+      { script },
+    )
+    expect(error).toMatchObject({
+      kind: "interactionRequired",
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
+    })
+  })
 })
 
 describe("a plugin-backed provider whose binary is missing or not the pinned one", () => {

@@ -38,7 +38,12 @@ import {
   type StreamMethod,
 } from "./transport.ts"
 
-/** The error a plugin answers with: its `data.kind`, its message, and the rest of its `data`. */
+/**
+ * The error a plugin answers with: its error kind, its message, and the
+ * rest of its `data`. On the wire the kind is also `data.kind`. The
+ * transport gives the client `data` without it, in memory as over a
+ * process.
+ */
 export interface PluginRefusal {
   readonly kind: string
   readonly message: string
@@ -153,7 +158,9 @@ const start = <K extends string, P, C, R>(
         : "unknown",
       rawKind: refusal.kind,
       message: refusal.message,
-      data: refusal.data ?? {},
+      data: Object.fromEntries(
+        Object.entries(refusal.data ?? {}).filter(([field]) => field !== "kind"),
+      ),
     })
     const limitOf = (method: string): Effect.Effect<number> => {
       const limit = Object.hasOwn(limits, method) ? limits[method] : undefined

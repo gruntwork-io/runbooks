@@ -41,7 +41,7 @@ export interface RoleRead {
 const MAX_QUOTED = 40
 
 /** The start of `id`, in quotes, with "…" where it was cut, never in half a character. */
-const quoted = (id: string): string =>
+export const quoted = (id: string): string =>
   `"${id.length <= MAX_QUOTED ? id : `${cutText(id, MAX_QUOTED)}…`}"`
 
 /**
