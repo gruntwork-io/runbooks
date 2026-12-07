@@ -13,7 +13,7 @@ import {
 } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Layer, Schema } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { FileWriteError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
@@ -89,11 +89,16 @@ const removeIn = (options: {
   readonly isPackaged: boolean
   readonly appPath?: string
   readonly userData?: string
+  readonly loaded?: Effect.Effect<void>
 }) =>
   Effect.runPromise(
-    removeTodaysSessions({ userData, appPath: PACKAGED_APP_PATH, log: record, ...options }).pipe(
-      Effect.provide(NodeFileSystemLive),
-    ),
+    removeTodaysSessions({
+      userData,
+      appPath: PACKAGED_APP_PATH,
+      loaded: Effect.void,
+      log: record,
+      ...options,
+    }).pipe(Effect.provide(NodeFileSystemLive)),
   )
 
 describe("removing the earlier version's saved sessions", () => {
@@ -180,6 +185,72 @@ describe("removing the earlier version's saved sessions", () => {
     expect(outcome).toEqual({ _tag: "NotPackaged" })
     expect(listing(v0())).toEqual(before)
     expect(log).toEqual([])
+  })
+
+  // The removal fills the pool the other async file reads of main wait in, so
+  // it starts once the window's first page has loaded, not as the engine starts.
+  it("leaves v0 until the window's first load has finished, then removes it", async () => {
+    writeTodaysSessions()
+
+    const seen = await Effect.runPromise(
+      Effect.gen(function* () {
+        const loaded = yield* Deferred.make<void>()
+        const removing = yield* Effect.forkChild(
+          removeTodaysSessions({
+            userData,
+            isPackaged: true,
+            appPath: PACKAGED_APP_PATH,
+            loaded: Deferred.await(loaded),
+            log: record,
+          }),
+        )
+        yield* Effect.sleep("100 millis")
+        const during = { there: existsSync(v0()), logged: [...log] }
+        yield* Deferred.succeed(loaded, undefined)
+        const done = yield* Fiber.join(removing)
+        return { during, after: existsSync(v0()), outcome: done }
+      }).pipe(Effect.provide(NodeFileSystemLive)),
+    )
+
+    expect(seen.during).toEqual({ there: true, logged: [] })
+    expect(seen.after).toBe(false)
+    expect(seen.outcome).toEqual({ _tag: "Removed", folder: v0() })
+  })
+
+  it("leaves v0, and holds up nothing, while the first load never finishes", async () => {
+    writeTodaysSessions()
+    const before = listing(v0())
+
+    const waiting = await Effect.runPromise(
+      Effect.gen(function* () {
+        const removing = yield* Effect.forkChild(
+          removeTodaysSessions({
+            userData,
+            isPackaged: true,
+            appPath: PACKAGED_APP_PATH,
+            loaded: Effect.never,
+            log: record,
+          }),
+        )
+        // The fork returned, so what starts the launch's next step goes on while it waits.
+        yield* Effect.sleep("100 millis")
+        const poll = yield* Fiber.await(removing).pipe(Effect.timeoutOption("1 millis"))
+        yield* Fiber.interrupt(removing)
+        return poll._tag === "None"
+      }).pipe(Effect.provide(NodeFileSystemLive)),
+    )
+
+    expect(waiting).toBe(true)
+    expect(listing(v0())).toEqual(before)
+    expect(log).toEqual([])
+  })
+
+  it("doesn't wait for the load when the app isn't packaged", async () => {
+    writeTodaysSessions()
+
+    const outcome = await removeIn({ isPackaged: false, loaded: Effect.never })
+
+    expect(outcome).toEqual({ _tag: "NotPackaged" })
   })
 
   it("names the archive electron-builder makes: its config in package.json doesn't turn asar off", () => {
@@ -315,6 +386,7 @@ describe("removing the earlier version's saved sessions", () => {
         userData,
         isPackaged: true,
         appPath: PACKAGED_APP_PATH,
+        loaded: Effect.void,
         log: record,
       }).pipe(Effect.provide(refusing)),
     )
