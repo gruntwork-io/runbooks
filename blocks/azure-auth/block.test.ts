@@ -3175,6 +3175,76 @@ describe("AzureAuth, signing in to the tenant it pins by its domain, which wants
   })
 })
 
+describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals", () => {
+  /** Each way the plugin takes a pin of Fake Fabrikam: its domain, in either case, and its id in capitals. */
+  const PINS = [
+    "fakefabrikam.onmicrosoft.com",
+    "FakeFabrikam.OnMicrosoft.com",
+    FABRIKAM.toUpperCase(),
+  ]
+  const pinning = (pinned: string) =>
+    `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${pinned}" />`
+  const MFA = "fake-azure-mfa-0001"
+
+  /** The block's view once it is Ready, or signed out with a reason. */
+  const readyOrRefused = (s: Opened) =>
+    viewWhen(
+      s,
+      "azure",
+      asCredential,
+      (view) =>
+        view.credential?._tag === "Ready" ||
+        (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+    )
+
+  it("is Ready in the tenant's own id once the person chooses a subscription in it", async () => {
+    for (const pinned of PINS) {
+      const seen = await trusted(
+        `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenantId="${pinned}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "azure", "SignedOut")
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+            yield* choose(s, "azure", "subscription", FABRIKAM_PROD)
+            return yield* readyOrRefused(s)
+          }),
+      )
+      expect(seen.credential).toMatchObject({
+        _tag: "Ready",
+        identity: { targets: { tenant: { id: FABRIKAM }, subscription: { id: FABRIKAM_PROD } } },
+      })
+      expect(seen.outputs).toEqual(
+        shown({ AZURE_TENANT_ID: FABRIKAM, AZURE_SUBSCRIPTION_ID: FABRIKAM_PROD }),
+      )
+    }
+  })
+
+  it("is Ready once the person signs in with the tab's Tenant ID, which keeps the pin as written, where the login found wants multi-factor authentication", async () => {
+    for (const pinned of PINS) {
+      const seen = await trusted(
+        pinning(pinned),
+        (s) =>
+          Effect.gen(function* () {
+            const asked = yield* once(s, "azure", "SignedOut")
+            const form =
+              asked.credential?._tag === "SignedOut"
+                ? asked.credential.methods.find((method) => method.name === "cli")?.defaults
+                : undefined
+            expect(form).toEqual({ tenantId: pinned })
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: redacted(form ?? {}) })
+            yield* choose(s, "azure", "subscription", FABRIKAM_PROD)
+            return yield* readyOrRefused(s)
+          }),
+        { ARM_CLIENT_SECRET: MFA },
+      )
+      expect(seen.credential).toMatchObject({
+        _tag: "Ready",
+        identity: { targets: { tenant: { id: FABRIKAM } } },
+      })
+    }
+  })
+})
+
 describe("AzureAuth's picker, when the tenant it chose wants the person", () => {
   const CLI = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />'
   /** The fake's script with the sign-in to a tenant waiting for the person, who never finishes it. */
