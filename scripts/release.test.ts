@@ -221,6 +221,10 @@ describe("Validate Release in release.yml: the inputs, the gates and the draft",
         script: "enforce-uptick.sh",
         env: { VERSION: "${{ inputs.version }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
       },
+      {
+        script: "enforce-ci-passed.sh",
+        env: { COMMIT: "${{ inputs.commit }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+      },
       { script: "enforce-app-user-data.sh", env: { COMMIT: "${{ inputs.commit }}" } },
       {
         script: "create-draft.sh",
@@ -471,6 +475,58 @@ describe("Validate Release in release.yml: the version is an uptick from the pub
       { [RELEASES]: listing(...PUBLISHED), [tags("v0.35.1")]: { fail: "gh: HTTP 502" } },
     )
     expect(refusal(untagged, ["Input version is v0.35.1:", "could not list"])).toEqual(REFUSED)
+  })
+})
+
+describe("Validate Release in release.yml: CI passed at the commit", () => {
+  const SCRIPT = ".github/scripts/release/enforce-ci-passed.sh"
+  const RUNS = `repos/o/r/actions/workflows/test.yml/runs?head_sha=${SHA}&event=push&branch=main&per_page=100`
+  /** A run of CI on a push to main at the commit, as the Actions API lists it. */
+  const ciRun = (id: number, status: string, conclusion: string | null) => ({
+    id,
+    head_sha: SHA,
+    event: "push",
+    head_branch: "main",
+    status,
+    conclusion,
+    html_url: `https://github.com/o/r/actions/runs/${id}`,
+  })
+  const ci = (...runs: ReadonlyArray<ReturnType<typeof ciRun>>) =>
+    runScript(
+      SCRIPT,
+      [SHA],
+      {},
+      {
+        [RUNS]: { out: JSON.stringify({ total_count: runs.length, workflow_runs: runs }) },
+      },
+    )
+
+  it("passes when CI has a run for the commit, on a push to main, that concluded success", () => {
+    const { code, calls } = ci(ciRun(1, "completed", "failure"), ciRun(2, "completed", "success"))
+    expect({ code, calls }).toEqual({ code: 0, calls: [`api --paginate ${RUNS}`] })
+  })
+
+  it("refuses when no such run concluded success, naming the input, its value and each run", () => {
+    expect(
+      refusal(ci(), [`Input commit is ${SHA}:`, "test.yml", "push to main", "no run"]),
+    ).toEqual(REFUSED)
+    expect(
+      refusal(ci(ciRun(3, "completed", "failure"), ciRun(4, "in_progress", null)), [
+        `Input commit is ${SHA}:`,
+        "concluded success",
+        "failure (https://github.com/o/r/actions/runs/3)",
+        "in_progress (https://github.com/o/r/actions/runs/4)",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses when GitHub can't list CI's runs", () => {
+    expect(
+      refusal(runScript(SCRIPT, [SHA], {}, { [RUNS]: { fail: "gh: HTTP 403" } }), [
+        `Input commit is ${SHA}:`,
+        "could not list",
+      ]),
+    ).toEqual(REFUSED)
   })
 })
 
@@ -877,7 +933,7 @@ describe("Permissions in release.yml", () => {
       ]),
     )
     expect(granted).toEqual({
-      validate: { contents: "write" },
+      validate: { contents: "write", actions: "read" },
       "build-macos": { contents: "read" },
       "build-linux": { contents: "read" },
       "build-windows": { contents: "read" },
