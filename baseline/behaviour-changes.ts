@@ -1,5 +1,5 @@
 /**
- * The forty behaviour changes the rebuild makes on purpose
+ * The forty-five behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -60,6 +60,11 @@ export type BehaviourChange =
   | "inheritedVariable"
   | "templateInputWait"
   | "keyOfKeylessField"
+  | "sensitiveTypedText"
+  | "valueRenderBounds"
+  | "typedValueLoop"
+  | "typedValueWaits"
+  | "waitingChipMask"
 
 interface Change {
   readonly before: string
@@ -507,6 +512,73 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A configuration error at the place it is written, naming the field, its form and its type; runbooks validate doesn't report it",
     unpinned:
       "No baseline fixture reads a key of a field (testdata/ has no {{ .inputs.X.Y }}), and no old e2e spec does. packages/core/src/engine/engine.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts test the error.",
+  },
+  /**
+   * What a form does with a value typed with `{{ }}` in it, and the chips of
+   * a default (blocks/inputs/docs.mdx, "What's different from earlier
+   * versions"; docs/src/content/docs/authoring/migrating.mdx). A sensitive
+   * field's typed value is the person's secret, so it is never given to the
+   * renderer, which would put it in a template's text and its errors.
+   */
+  sensitiveTypedText: {
+    before:
+      "A value typed with {{ }} in a sensitive field renders as a template, and the field shows one chip naming the values its default uses",
+    after:
+      "A sensitive field's typed value is taken as typed, never rendered, and the field shows no chips",
+    unpinned:
+      "No baseline fixture or old e2e spec types a value with {{ }} into a sensitive field: no runbook_test.yml input in testdata/ holds one, and web/e2e/template-defaults.spec.ts types only plain values. packages/core/src/engine/form.test.ts tests that a sensitive field's typed {{ }} is taken as typed, and that a sensitive field has no parts.",
+  },
+  /**
+   * A form renders each field's templates in the engine, as the runbook
+   * opens, before the person trusts it, so they are bounded: the time the
+   * fields' templates have between them, the memory of a render, the parts
+   * of a value, and the characters of what is entered.
+   */
+  valueRenderBounds: {
+    before:
+      "A field's templates render for as long and in as much memory as they take, and a value or an entry of values holds any number of parts and characters",
+    after:
+      "Each field's templates render within 2 seconds between them, or the field shows an error, and within 1 GiB of memory; a value holds at most 256 parts, and what a person enters in a form at most 1,048,576 characters",
+    unpinned:
+      "No baseline fixture or old e2e spec comes near a bound: the defaults in testdata/ hold at most three {{ }} each, on lines under 600 characters. packages/core/src/engine/valueTemplates.test.ts tests the parts and the time, form.test.ts the entry's characters, and packages/platform-node/src/integration/layers/wasmWorker.test.ts the memory.",
+  },
+  /**
+   * A typed value that reads a field whose default reads it back can never
+   * be worked out. Today's app used the value as typed.
+   */
+  typedValueLoop: {
+    before:
+      "A value typed with {{ }} that uses a field whose default uses it back is left as typed, with no error",
+    after:
+      "The value is an error, and so is that default, each naming the field it reads: a value can't read itself, or a field whose template reads it",
+    unpinned:
+      "No baseline fixture or old e2e spec types such a value: no runbook_test.yml input in testdata/ holds {{ }}. packages/core/src/engine/form.test.ts tests the error for a value that reads itself, one that reads a default that reads it, and two that read each other, in every order the form lists them.",
+  },
+  /**
+   * Today's app gave the blocks that read a typed value the {{ }} as
+   * written until the output it names existed; the rebuild waits for it, as
+   * it does for a default.
+   */
+  typedValueWaits: {
+    before:
+      "A value typed with {{ }} that uses a block's output gives the blocks that read it the {{ }} as written until that block has run",
+    after:
+      "The value waits for the block, as a default does, and the blocks that read it wait with it; it shows what it comes to once the block has run",
+    unpinned:
+      "No baseline fixture or old e2e spec types a value with {{ }} that uses an output: no runbook_test.yml input in testdata/ holds one. packages/core/src/engine/form.test.ts tests that such a value waits for a block that has not run, and that its readers wait with it.",
+  },
+  /**
+   * A value typed in place of a yellow chip, which waits for a block's
+   * output, may be that output's secret: the person typed it knowing what
+   * the output will be. It shows once the block has run and the output
+   * isn't sensitive.
+   */
+  waitingChipMask: {
+    before: "A value typed in place of a chip that waits for a block's output shows as typed",
+    after:
+      "It goes in a password box and is hidden until the block has run; once it has, and the output isn't a secret, the value shows",
+    unpinned:
+      "No baseline fixture or old e2e spec reads the typed value as text: web/e2e/template-defaults.spec.ts types one in place of a waiting chip and checks the box's value, which a password box holds too. packages/app-renderer/src/formView.test.tsx tests the password box, and e2e/template-defaults.spec.ts checks the box is one.",
   },
 }
 
