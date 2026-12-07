@@ -10,6 +10,10 @@
  * block by its configuration. The first step that does not end as it
  * expects ends the test case, as today.
  *
+ * A runbook with configuration errors fails each test case that has no
+ * `config_error` step, before any block runs. A case with one expects the
+ * errors and is judged by its steps.
+ *
  * The caller is a person (`Origin` "person"): the person running
  * `runbooks test` chose these runbooks on the command line, which is how the
  * CLI trusts a runbook, and only a person may trust one.
@@ -40,6 +44,7 @@ import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { blockName } from "@runbooks/core/document/graph"
+import { blockErrorLine } from "@runbooks/core/document/place"
 import {
   type ConditionReads,
   conditionHolds,
@@ -51,6 +56,7 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type BlockView,
+  type DocumentBlock,
   type EngineClient,
   type EngineCommand,
   type EngineEvent,
@@ -1627,6 +1633,25 @@ export const streamLogs = (
     }
   })
 
+/**
+ * Why a test case fails on its runbook's configuration errors: how many, then
+ * each as the window lists it, in the runbook at `runbook`.
+ */
+const configErrorsFailure = (
+  blocks: ReadonlyArray<Extract<DocumentBlock, { readonly _tag: "Misconfigured" }>>,
+  runbook: string,
+): string => {
+  const lines = blocks.flatMap((block) =>
+    block.errors.map((error) => blockErrorLine(block.tag, error, runbook)),
+  )
+  const count =
+    lines.length === 1 ? "1 configuration error" : `${lines.length} configuration errors`
+  return [
+    `The runbook has ${count}, so no block ran. Fix the errors, or give the test case a \`config_error\` step that expects them.`,
+    ...lines,
+  ].join("\n")
+}
+
 const failedCase = (name: string, started: bigint, message: string) =>
   Effect.map(millisSince(started), (durationMillis): TestCaseReport => ({
     name,
@@ -1721,11 +1746,18 @@ const runCaseFrom = <R extends Registry, E, Q>(
     const opened = yield* open(env.success, envPrefixesOf(test))
     if (Result.isFailure(opened)) return yield* failedCase(test.name, started, opened.failure)
     const { client, session, generated } = opened.success
+    const misconfigured = (yield* client.GetDocument({ session })).blocks.flatMap((block) =>
+      block._tag === "Misconfigured" ? [block] : [],
+    )
+    // A case expects the runbook's errors with a step that expects one, and is judged by its steps.
+    if (
+      misconfigured.length > 0 &&
+      !(test.steps ?? []).some((step) => step.expect === "config_error")
+    )
+      return yield* failedCase(test.name, started, configErrorsFailure(misconfigured, loaded.file))
     const configErrors = new Map(
-      (yield* client.GetDocument({ session })).blocks.flatMap((block) =>
-        block._tag === "Misconfigured"
-          ? [[block.index, block.errors.map((error) => error.message)] as const]
-          : [],
+      misconfigured.map(
+        (block) => [block.index, block.errors.map((error) => error.message)] as const,
       ),
     )
     const invalidInputs = new Map<BlockId, ReadonlyArray<string>>()
