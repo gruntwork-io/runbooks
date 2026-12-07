@@ -160,7 +160,7 @@ A command line that is refused still gets its report when it asked for JSON, wit
 |-------|---------------|
 | `path` | The runbook file. |
 | `durationMillis` | How long its tests took. |
-| `errors` | Its [configuration errors](#configuration-errors-and-warnings), the engine's among the parser's, as the app lists them, or the parser's alone if no test case opened the runbook. A runbook with an error that stops it opening fails each of its test cases before any block runs. So does one with an error in a block, for each test case that has no `config_error` step: the first to fail lists the errors as the app does, such as `[Command] Line 5: …`, and each later one says it has the same. A test case with a `config_error` step expects the errors and its steps judge it. The report lists the errors in file order, whether or not a step runs the block. |
+| `errors` | Its [configuration errors](#configuration-errors-and-warnings), the engine's among the parser's, as the app lists them, or the parser's alone if no test case opened the runbook. A runbook with an error that stops it opening fails each of its test cases before any block runs. So does one with an error in a block, for each test case that has no `config_error` step for that block: the first to fail lists the errors no step expects as the app does, such as `[Command] Line 5: …`, and each later one that fails on the same errors says it has the same. A `config_error` step expects the errors of its own block, and the steps then judge the test case. The report lists the errors in file order, whether or not a step runs the block. |
 | `warnings` | Its configuration warnings. |
 | `tests` | Its test cases, as `runbook_test.yml` names them. |
 
