@@ -52,8 +52,14 @@ const writeTool = (dir: string, name: string, body: string) => {
   chmodSync(path.join(dir, name), 0o755)
 }
 
-/** What the fake `gh` answers a call with: its output, or the error it fails with. */
-type Answer = { readonly out: string } | { readonly fail: string }
+/**
+ * What the fake `gh` answers a call with: its output, a listing's pages, or
+ * the error it fails with.
+ */
+type Answer =
+  | { readonly out: string }
+  | { readonly pages: readonly [string, ...ReadonlyArray<string>] }
+  | { readonly fail: string }
 
 /** The file the fake `gh` reads a call's answer from, named for the endpoint or command. */
 const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
@@ -62,9 +68,10 @@ const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
  * A release script, run with bash as its step runs it, given `args` and
  * `env` in repository o/r, with a fake `gh` on PATH. The fake answers
  * `gh api <endpoint>` and `gh <command> <subcommand>` from `answers`, with
- * only the fields a `--json` call asks for, as gh does. It fails as GitHub
- * does for an endpoint `answers` doesn't hold, and succeeds silently at any
- * other command. It records each call's arguments, a line a call, and the
+ * only the fields a `--json` call asks for, as gh does, and with a listing's
+ * first page alone unless the call asks for every page with `--paginate`,
+ * when it prints each page in turn. It fails as GitHub does for an endpoint
+ * `answers` doesn't hold, and succeeds silently at any other command. It records each call's arguments, a line a call, and the
  * script's step outputs.
  */
 const runScript = (
@@ -79,7 +86,11 @@ const runScript = (
   mkdirSync(dir)
   for (const [key, answer] of Object.entries(answers))
     if ("out" in answer) writeFileSync(path.join(dir, answerFile(key)), answer.out)
-    else writeFileSync(path.join(dir, `${answerFile(key)}.fail`), answer.fail)
+    else if ("pages" in answer) {
+      const [first, ...rest] = answer.pages
+      writeFileSync(path.join(dir, answerFile(key)), first)
+      writeFileSync(path.join(dir, `${answerFile(key)}.more`), rest.join("\n"))
+    } else writeFileSync(path.join(dir, `${answerFile(key)}.fail`), answer.fail)
   writeTool(
     bin,
     "gh",
@@ -87,15 +98,18 @@ const runScript = (
       'printf \'%s\\n\' "$*" >>"$GH_CALLS"',
       'key="$1 $2"',
       'fields=""',
+      'paginate=""',
       'previous=""',
       'for arg in "$@"; do',
       '  if [[ "$1" == api && "$arg" == repos/* ]]; then key="$arg"; fi',
       '  if [[ "$previous" == --json ]]; then fields="$arg"; fi',
+      '  if [[ "$arg" == --paginate ]]; then paginate=1; fi',
       '  previous="$arg"',
       "done",
       "file=\"$GH_ANSWERS/$(printf '%s' \"$key\" | tr -c 'A-Za-z0-9._-' '_')\"",
       'if [[ -f "$file.fail" ]]; then cat "$file.fail" >&2; exit 1; fi',
       `if [[ -f "$file" && -n "$fields" ]]; then jq -c --arg fields "$fields" '($fields | split(",")) as $asked | with_entries(select(.key as $key | any($asked[]; . == $key)))' "$file"; exit 0; fi`,
+      'if [[ -f "$file" && -n "$paginate" && -f "$file.more" ]]; then cat "$file"; echo; cat "$file.more"; exit 0; fi',
       'if [[ -f "$file" ]]; then cat "$file"; exit 0; fi',
       'if [[ "$1" == api ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
       "exit 0",
@@ -519,8 +533,9 @@ describe("Validate Release in release.yml: the version is an uptick from the pub
   })
 
   it("reads every page of the listing when gh prints each page's array in turn", () => {
-    const [first, ...rest] = PUBLISHED.map((each) => JSON.stringify(each))
-    const pages = { out: `[${first}]\n[${rest.join(",")}]` }
+    const pages: Answer = {
+      pages: [JSON.stringify(PUBLISHED.slice(0, 1)), JSON.stringify(PUBLISHED.slice(1))],
+    }
     const { code, outputs } = runScript(
       SCRIPT,
       ["v0.36.0"],
@@ -662,8 +677,11 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
   })
 
   it("reads every page of the listing when gh prints each page's array in turn", () => {
-    const pages = {
-      out: `${JSON.stringify([release("v0.35.0", "published")])}\n${JSON.stringify([release("v0.35.1", "draft", OTHER)])}`,
+    const pages: Answer = {
+      pages: [
+        JSON.stringify([release("v0.35.0", "published")]),
+        JSON.stringify([release("v0.35.1", "draft", OTHER)]),
+      ],
     }
     const result = runScript(
       SCRIPT,
