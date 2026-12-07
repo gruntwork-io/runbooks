@@ -13,7 +13,7 @@ import {
 } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { FileWriteError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
@@ -73,9 +73,22 @@ function listing(folder: string): string[] {
 
 const record = (line: string) => void log.push(line)
 
-const removeIn = (options: { readonly isPackaged: boolean; readonly userData?: string }) =>
+/** Where a packaged app's code is: the `app.asar` electron-builder makes, which `app.getAppPath()` names. */
+const PACKAGED_APP_PATH = path.join(
+  "/Applications",
+  "Runbooks.app",
+  "Contents",
+  "Resources",
+  "app.asar",
+)
+
+const removeIn = (options: {
+  readonly isPackaged: boolean
+  readonly appPath?: string
+  readonly userData?: string
+}) =>
   Effect.runPromise(
-    removeTodaysSessions({ userData, log: record, ...options }).pipe(
+    removeTodaysSessions({ userData, appPath: PACKAGED_APP_PATH, log: record, ...options }).pipe(
       Effect.provide(NodeFileSystemLive),
     ),
   )
@@ -131,6 +144,52 @@ describe("removing the earlier version's saved sessions", () => {
     expect(listing(v0())).toEqual(before)
     expect(readFileSync(path.join(v0(), "sessions", "db", "sessions.db"), "utf8")).toBe("sqlite")
     expect(log).toEqual([])
+  })
+
+  // Electron answers isPackaged true for an app started from a file when
+  // ELECTRON_FORCE_IS_PACKAGED is set. That app runs from a folder, or from an
+  // archive that isn't the one electron-builder makes.
+  it("keeps v0 as it is when Electron says the app is packaged but it doesn't run from an app.asar", async () => {
+    writeTodaysSessions()
+    const before = listing(v0())
+
+    for (const appPath of [
+      path.join("/work", "runbooks"),
+      path.join("/work", "runbooks", "app-out", "main"),
+      path.join("/Applications", "Runbooks.app", "Contents", "Resources", "app.asar.unpacked"),
+      "",
+    ]) {
+      const outcome = await removeIn({ isPackaged: true, appPath })
+
+      expect(outcome).toEqual({ _tag: "NotPackaged" })
+      expect(listing(v0())).toEqual(before)
+    }
+    expect(log).toEqual([])
+  })
+
+  it("keeps v0 as it is when the app runs from an app.asar but Electron says it isn't packaged", async () => {
+    writeTodaysSessions()
+    const before = listing(v0())
+
+    const outcome = await removeIn({ isPackaged: false, appPath: PACKAGED_APP_PATH })
+
+    expect(outcome).toEqual({ _tag: "NotPackaged" })
+    expect(listing(v0())).toEqual(before)
+    expect(log).toEqual([])
+  })
+
+  it("names the archive electron-builder makes: its config in package.json doesn't turn asar off", () => {
+    const Config = Schema.Struct({
+      build: Schema.Struct({ asar: Schema.optionalKey(Schema.Unknown) }),
+    })
+    const { build } = Schema.decodeUnknownSync(Config)(
+      JSON.parse(
+        readFileSync(path.resolve(import.meta.dirname, "../../../../package.json"), "utf8"),
+      ),
+    )
+
+    // electron-builder packs the app's code into app.asar unless `asar` is false.
+    expect(build.asar).not.toBe(false)
   })
 
   it("does nothing, and logs nothing, when there is no v0, and again on the launch after one that removed it", async () => {
@@ -248,9 +307,12 @@ describe("removing the earlier version's saved sessions", () => {
     ).pipe(Layer.provide(NodeFileSystemLive))
 
     const outcome = await Effect.runPromise(
-      removeTodaysSessions({ userData, isPackaged: true, log: record }).pipe(
-        Effect.provide(refusing),
-      ),
+      removeTodaysSessions({
+        userData,
+        isPackaged: true,
+        appPath: PACKAGED_APP_PATH,
+        log: record,
+      }).pipe(Effect.provide(refusing)),
     )
 
     expect(outcome).toEqual({ _tag: "Failed", folder: v0(), code: "EACCES" })

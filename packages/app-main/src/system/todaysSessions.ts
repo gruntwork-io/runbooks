@@ -7,6 +7,12 @@
  * don't carry over. An app that is not packaged never does: developers and
  * agents run it on machines whose `v0` belongs to the release they still use.
  *
+ * Packaged is Electron's `app.isPackaged` and the app running from the
+ * `app.asar` electron-builder packs it into. `isPackaged` alone is not
+ * enough: Electron answers it true for an app started from a file when
+ * ELECTRON_FORCE_IS_PACKAGED is set, and such an app, started from a
+ * folder, has no `app.asar`.
+ *
  * Main runs it once the engine has started, which has read the settings file
  * and imported today's settings, and off the path the window waits on: a
  * folder of sessions can hold thousands of files. A launch after one that
@@ -28,6 +34,7 @@ export type TodaysSessionsRefusal =
 
 /** What a launch did with `v0`. */
 export type TodaysSessionsOutcome =
+  /** Electron says the app isn't packaged, or it doesn't run from an `app.asar`. */
   | { readonly _tag: "NotPackaged" }
   | { readonly _tag: "Absent" }
   | { readonly _tag: "Removed"; readonly folder: string }
@@ -73,13 +80,18 @@ function lineOf(outcome: TodaysSessionsOutcome, userData: string): string | unde
   }
 }
 
+/** The archive electron-builder packs a packaged app's code into, which `app.getAppPath()` names. */
+const APP_ARCHIVE = "app.asar"
+
 /** The error code of what the OS refused with, such as `EACCES`. */
 const codeOf = (cause: unknown): string | undefined =>
   Predicate.hasProperty(cause, "code") && typeof cause.code === "string" ? cause.code : undefined
 
 /**
- * Removes `v0` from the user data folder `userData` when `isPackaged`, and
- * logs once what it did, `log` being given the line. It removes the entry
+ * Removes `v0` from the user data folder `userData` when `isPackaged` and
+ * `appPath`, the folder or archive the app's code runs from (Electron's
+ * `app.getAppPath()`), is an `app.asar`, and logs once what it did, `log`
+ * being given the line. It removes the entry
  * named `v0` directly in `userData`, no sibling that only starts with it,
  * and never what a link in it leads to: a `v0` that is a link loses the
  * link only. It leaves a `v0` that leads to `userData` itself, and every
@@ -89,12 +101,14 @@ const codeOf = (cause: unknown): string | undefined =>
 export const removeTodaysSessions = (options: {
   readonly userData: string
   readonly isPackaged: boolean
+  readonly appPath: string
   readonly log: (line: string) => void
 }): Effect.Effect<TodaysSessionsOutcome, never, FileSystem> => {
-  const { userData, isPackaged, log } = options
+  const { userData, isPackaged, appPath, log } = options
   const folder = path.join(userData, TODAYS_LAYOUT_FOLDER)
   const decided = Effect.gen(function* () {
-    if (!isPackaged) return { _tag: "NotPackaged" } as const
+    if (!isPackaged || path.basename(appPath) !== APP_ARCHIVE)
+      return { _tag: "NotPackaged" } as const
     const fs = yield* FileSystem
     const refused = (why: TodaysSessionsRefusal) => ({ _tag: "Refused", folder, why }) as const
     // Nothing is there when the user data folder is not either.

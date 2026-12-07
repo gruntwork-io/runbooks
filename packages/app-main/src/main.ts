@@ -236,6 +236,7 @@ const removeTodaysSessionsLater = Effect.forkScoped(
   removeTodaysSessions({
     userData: app.getPath("userData"),
     isPackaged: app.isPackaged,
+    appPath: app.getAppPath(),
     log: (line) => console.warn(line),
   }),
 )
