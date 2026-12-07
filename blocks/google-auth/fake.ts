@@ -96,6 +96,10 @@
  *   plugin uses it as the project.
  * - The `gcloud` source with an active configuration name gcloud would not
  *   accept finds no login; the plugin refuses it as invalidParams.
+ * - An env source whose CLOUDSDK_ACTIVE_CONFIG_NAME, under its prefix, is a
+ *   name gcloud would not accept finds the credentials beside it; the plugin
+ *   refuses it as invalidParams, "PREFIX_CLOUDSDK_ACTIVE_CONFIG_NAME must be
+ *   a gcloud configuration name".
  * - GOOGLE_APPLICATION_CREDENTIALS is not read: a file it names is not used
  *   and a missing one is not refused; the plugin's env source reads the file
  *   and refuses a missing one as notSignedIn.

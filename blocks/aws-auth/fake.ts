@@ -44,8 +44,9 @@
  *   role are fixed". An unknown level is "The fake has no level x"; the plugin
  *   lists its levels. `select` asks for a sign-in before it checks the levels;
  *   the plugin checks the levels first.
- * - A pin the credentials do not match is "The login comes with account A.",
- *   or "The login has no role."; the plugin says "these credentials are for
+ * - A pin the credentials do not match is "The login cannot reach account B."
+ *   for an account the login can't reach, "The login comes with account A."
+ *   for one it can, or "The login has no role."; the plugin says "these credentials are for
  *   account A, but this block needs account B", and the same for a role.
  * - An expired login is "The login has expired: sign in again." or "The
  *   credential has expired: sign in again."; the plugin says "the AWS
