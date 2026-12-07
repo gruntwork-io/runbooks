@@ -457,7 +457,7 @@ describe("Template's contract", () => {
     })
   })
 
-  it("names no Reset: Update is how it runs again, and an agent's reset is the engine's", async () => {
+  it("names no Reset, so the window draws none: Update is how it runs again", async () => {
     const view = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
       (s) => s.view("vpc"),

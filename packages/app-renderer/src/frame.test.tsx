@@ -2884,7 +2884,7 @@ describe("a task's default view", () => {
         { _tag: "Done", outcome: "success" },
         {
           actions: ["run", "cancel", "reset"],
-          labels: { run: "Clone", running: "Cloning", again: "Clone again" },
+          labels: { run: "Clone", running: "Cloning", reset: "Clone again" },
           question: {
             ...FOLDER_QUESTION,
             subject: path,

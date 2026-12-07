@@ -97,8 +97,8 @@ export type TaskLabelsOf<P> = TaskLabels | ((p: P, values: TaskValues) => TaskLa
  * The words `block`'s run is called by, for its decoded `props` and
  * `values`, its own form's but its sensitive fields' (`TaskBlock.labels`):
  * its `labels`, or what they give for these when they are a function of
- * them. Undefined when it has none, so the window says
- * "Run" and "Running". Every reader of a task's labels calls this, so none
+ * them. Undefined when it has none, so the window says "Run" and
+ * "Running", draws its run button small, and draws no reset. Every reader of a task's labels calls this, so none
  * branches on the two forms. An alias's props hold the props it locks, so
  * an alias's words are its block's for those props.
  */
@@ -1733,7 +1733,7 @@ export interface TaskBlock<
    * would not; and every client is sent the words. It reads a value only
    * to choose its words, never to say it. An alias of it has them too, for
    * the props the alias locks. Read through `labelsOf`. Absent: "Run" and
-   * "Running".
+   * "Running", a small run button, and no reset button.
    */
   readonly labels?: TaskLabelsOf<P>
   /**
