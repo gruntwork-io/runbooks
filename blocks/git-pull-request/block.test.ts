@@ -322,6 +322,17 @@ describe("GitPullRequest's words for its run", () => {
     })
   })
 
+  it("name no Reset: a pull request that was opened is run again for an update", () => {
+    for (const provider of ["github", "gitlab"] as const)
+      expect(
+        labelsOf(
+          gitPullRequest,
+          decodeProps({ title: "Open", repository: "infra", provider }),
+          new Map(),
+        ),
+      ).not.toHaveProperty("reset")
+  })
+
   it("draw its run at the frame's small size, as today's Create Pull Request: they declare no size", () => {
     for (const provider of ["github", "gitlab"] as const)
       expect(

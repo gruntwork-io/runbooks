@@ -457,6 +457,17 @@ describe("Template's contract", () => {
     })
   })
 
+  it("names no Reset: Update is how it runs again, and an agent's reset is the engine's", async () => {
+    const view = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => s.view("vpc"),
+      {
+        files: VPC,
+      },
+    )
+    expect(asTask(view).labels).not.toHaveProperty("reset")
+  })
+
   it("refuses a folder with no config and a file in place of a folder at `path`, and each problem in a malformed config at its place there", async () => {
     const runbook = [
       '<Template id="none" path="templates/empty" />',
