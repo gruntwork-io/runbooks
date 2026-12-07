@@ -120,6 +120,8 @@ Its Validate Release job refuses anything but a proper release before it creates
 
 It then creates the draft release of `version`, targeting the commit, with GitHub's generated notes from the highest published release on, for the release notes to replace. Running the workflow again with the same version and commit reuses that draft, so a failed build can run again. With another commit it is refused, naming both: delete the draft first to release another commit. One run of a version runs at a time. Upload Release Assets deletes any assets an earlier run left on the draft, then attaches the installers and `SHA256SUMS`. A maintainer publishes the draft, which creates the tag.
 
+Each job has a time limit of about three times its longest run in the last four releases, so a job that hangs fails rather than holding its runner. Notarization on Apple's side has no known upper bound, so on a slow day Build macOS can pass its 43 minutes and fail. Run the workflow again with the same version and commit: it reuses the draft.
+
 ### Boilerplate pins
 
 `resources/boilerplate.lock` pins the Boilerplate release the app bundles, with one SHA-256 per file the app runs: the CLI for each OS and architecture, the WASM build and its `wasm_exec.js`. Three recipes work from it:

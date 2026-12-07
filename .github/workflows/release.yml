@@ -137,6 +137,8 @@ jobs:
     name: Build macOS
     needs: validate
     runs-on: macos-latest
+    # Notarization on Apple's side has no known upper bound: on a slow day
+    # this job can pass its limit and fail, and a rerun reuses the draft.
     timeout-minutes: 43 # three times its longest of the last four releases, 858 s
     permissions:
       contents: read
