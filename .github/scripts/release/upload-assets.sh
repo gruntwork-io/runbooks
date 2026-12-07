@@ -39,7 +39,7 @@ function main {
 		exit 1
 	fi
 
-	local release is_draft target names
+	local release is_draft target
 	if ! release=$(gh release view "$VERSION" --json isDraft,targetCommitish,assets); then
 		echo "::error::Could not read the draft release $VERSION (the error gh printed is above). Nothing was uploaded. validate made the draft, so if it is gone it was deleted during the build: run the workflow again."
 		exit 1
@@ -53,9 +53,33 @@ function main {
 	if ! target=$(jq -er '.targetCommitish | strings' <<<"$release"); then
 		unreadable targetCommitish
 	fi
-	if ! names=$(jq -r '.assets[].name' <<<"$release"); then
+	# Each asset's name ends with a NUL, as a name can hold a newline. They
+	# go through a file, as bash drops a NUL from a $(...), removed as soon
+	# as it is read. Not by an EXIT trap: under bash 3.2, an error such as
+	# an unbound variable would then exit with the trap's status, 0.
+	# In TMPDIR, as named: given no template, macOS's mktemp ignores TMPDIR.
+	local names_file
+	if ! names_file=$(mktemp "${TMPDIR:-/tmp}/upload-assets.XXXXXXXX"); then
+		echo "::error::Could not make a temporary file for the asset names of the release $VERSION (the error mktemp printed is above). Nothing was uploaded or deleted."
+		exit 1
+	fi
+	if ! jq -j '.assets[].name + "\u0000"' <<<"$release" >"$names_file"; then
+		rm -f -- "$names_file"
 		unreadable assets
 	fi
+	local names=() name
+	while IFS= read -r -d '' name; do
+		names+=("$name")
+	done <"$names_file"
+	rm -f -- "$names_file"
+	# ${names[@]+...} expands to nothing for no names: bash before 4.4
+	# calls an empty array unbound under set -u.
+	for name in ${names[@]+"${names[@]}"}; do
+		if [[ -z "$name" ]]; then
+			echo "::error::The draft release $VERSION has an asset with no name, which gh can't delete by name. Nothing was uploaded or deleted. Delete that asset on the draft's page, then run the workflow again."
+			exit 1
+		fi
+	done
 	if [[ "$is_draft" != "true" ]]; then
 		echo "::error::Release $VERSION is published, not a draft: this run attaches installers only to the draft validate made. Nothing was uploaded or deleted."
 		exit 1
@@ -70,12 +94,12 @@ function main {
 		exit 1
 	fi
 
-	local name
-	while IFS= read -r name; do
-		[[ -n "$name" ]] || continue
-		echo "Deleting $name, which an earlier run left on the draft..."
-		gh release delete-asset "$VERSION" "$name" --yes
-	done <<<"$names"
+	for name in ${names[@]+"${names[@]}"}; do
+		printf 'Deleting %q, which an earlier run left on the draft...\n' "$name"
+		# gh reads every argument after -- as an argument, so a name that
+		# starts with -, such as --help, is deleted rather than read as a flag.
+		gh release delete-asset --yes -- "$VERSION" "$name"
+	done
 
 	# Build upload command with optional --clobber flag
 	local clobber_flag=""

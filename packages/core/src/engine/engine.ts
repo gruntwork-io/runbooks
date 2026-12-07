@@ -345,10 +345,10 @@ export interface EngineOptions<R extends Registry> {
    * What the entry point sets, or unsets, over `processEnvironment` after
    * the engine starts, and its reads of PATH for the runs that ask for one
    * (`LiveEnvironment`). The names the base leaves out stay out. A
-   * credential provider's environment does not read it: a provider gets
-   * main's file of the custom CA (`SystemTrust.caBundleFile`) when it
-   * opens. Absent: nothing, and a run that asks for PATH to be read again
-   * gets the PATH it has.
+   * credential provider's environment reads it when the provider opens,
+   * and Check again opens it anew, so a tool installed since the app
+   * started is found. Absent: nothing, and a run that asks for PATH to be
+   * read again gets the PATH it has.
    */
   readonly liveEnvironment?: LiveEnvironment
   /**
@@ -979,6 +979,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             stateFolder: path.join(stateFolders, id),
             providerEnvironment: (envNames) =>
               providerEnvironment(base, options.processEnvironment, envNames),
+            providerEnvironmentNow: (envNames) =>
+              Effect.map(baseNow, (now) =>
+                providerEnvironment(now, options.processEnvironment, envNames),
+              ),
             secrets: options.secrets ?? [],
             network,
             rereadTrust,

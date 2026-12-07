@@ -799,16 +799,16 @@ tests:
   it("runs a set_outputs on a block with configuration errors, though it names no output the block declares, and fails it with those errors", async () => {
     runbook(
       '<Embed id="page" outputs={["region", "zone"]} inputsId="nope" />',
-      "version: 1\ntests:\n  - name: sets\n    steps:\n      - block: page\n        set_outputs: { bogus: x }\n",
+      "version: 1\ntests:\n  - name: sets\n    steps:\n      - block: page\n        expect: config_error\n      - block: page\n        set_outputs: { bogus: x }\n",
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
     const test = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!
     // A file refused at its line is reported as a test named "config", with no steps.
     expect([test.name, test.steps.map(({ block, actual }) => `${block}: ${actual}`)]).toEqual([
       "sets",
-      ["page: fail"],
+      ["page: config_error", "page: fail"],
     ])
-    expect(test.steps[0]?.message).toContain(
+    expect(test.steps[1]?.message).toContain(
       "set_outputs.bogus: The block's configuration has errors, so it holds no values",
     )
     expect(code).toBe(1)
@@ -1139,6 +1139,8 @@ tests:
   - name: expects success
     steps:
       - block: broken
+        expect: config_error
+      - block: broken
 `,
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
@@ -1148,7 +1150,7 @@ tests:
     expect(expected!.steps[0]).toMatchObject({ expected: "config_error", actual: "config_error" })
     expect(other!.outcome).toBe("failed")
     expect(other!.message).toContain('No configuration error contains "no such file"')
-    expect(success!.steps[0]).toMatchObject({ actual: "config_error", passed: false })
+    expect(success!.steps[1]).toMatchObject({ actual: "config_error", passed: false })
     expect(seen.runs).toBe(0)
   })
 
@@ -1176,6 +1178,8 @@ tests:
   - name: expects success
     steps:
       - block: pick
+        expect: config_error
+      - block: pick
 `,
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
@@ -1196,19 +1200,21 @@ tests:
   - name: note
     steps:
       - block: note
+        expect: config_error
   - name: git
     steps:
       - block: git
+        expect: config_error
 `,
     )
     const { stdout } = await runTest(["rb", "--output", "json"])
     const [note, git] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
-    expect(note!.message).toBe(
-      'note: Expected success, got config_error: the `type` prop of <Note>: Expected "note" | "info" | "warning" | "danger"',
+    expect(note!.steps[0]).toMatchObject({ actual: "config_error", passed: true })
+    expect(note!.steps[0]!.message).toBe(
+      'the `type` prop of <Note>: Expected "note" | "info" | "warning" | "danger"',
     )
-    expect(git!.message).toStartWith(
-      "git: Expected success, got config_error: the `provider` prop of <GitLogin>:",
-    )
+    expect(git!.steps[0]).toMatchObject({ actual: "config_error", passed: true })
+    expect(git!.steps[0]!.message).toStartWith("the `provider` prop of <GitLogin>:")
   })
 
   it("cancels the running block on Ctrl-C, runs nothing more, and fails", async () => {
@@ -2441,7 +2447,7 @@ tests:
     expect(stdout).toContain("The runbook does not open")
   })
 
-  it("lists the errors of a block no step runs, and of a later block of a duplicate id, and still passes", async () => {
+  it("lists the errors of a block no step runs, and of a later block of a duplicate id, and passes a case that expects one", async () => {
     runbook(
       [
         "# Misconfigured",
@@ -2452,9 +2458,11 @@ tests:
       ].join("\n\n"),
       `version: 1
 tests:
-  - name: fine only
+  - name: fine and an error
     steps:
       - block: fine
+      - block: broken
+        expect: config_error
 `,
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
@@ -2470,6 +2478,183 @@ tests:
     expect(text.code).toBe(0)
     expect(text.stdout).toMatch(/^ {2}rb\/runbook\.mdx:\d+:\d+: error duplicateId/m)
     expect(text.stdout).toMatch(/^ {2}rb\/runbook\.mdx:\d+:\d+: error badProp/m)
+  })
+
+  describe("a runbook with configuration errors", () => {
+    const MISCONFIGURED = [
+      "# Misconfigured",
+      '<Script id="fine" say={["fine"]} />',
+      '<Script id="twice" say={["one"]} />',
+      '<Script id="twice" say={["two"]} />',
+      '<Script id="broken" exit="one" />',
+    ].join("\n\n")
+
+    it("fails a test case with no config_error step before any block runs, naming each error as the window lists it", async () => {
+      runbook(
+        MISCONFIGURED,
+        `version: 1
+tests:
+  - name: fine only
+    steps:
+      - block: fine
+  - name: every block
+`,
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      const [runbookReport] = decodeReport(JSON.parse(stdout)).runbooks
+      const [twice, broken] = runbookReport!.errors
+      expect(runbookReport!.tests.map((test) => [test.name, test.outcome, test.steps])).toEqual([
+        ["fine only", "failed", []],
+        ["every block", "failed", []],
+      ])
+      // The first case to fail lists the errors, and the next says it has the same.
+      const [first, next] = runbookReport!.tests
+      expect(first!.message).toStartWith("The runbook has 2 configuration errors")
+      expect(first!.message).toContain(`\n[Script] Line 7: ${twice!.message}`)
+      expect(first!.message).toContain(`\n[Script] Line 9: ${broken!.message}`)
+      expect(next!.message).toStartWith("The runbook has the same 2 configuration errors")
+      expect(next!.message).not.toContain("\n")
+      expect(seen.runs).toBe(0)
+      const text = await runTest(["rb"])
+      expect(text.code).toBe(1)
+      expect(text.stdout).toContain("✗ fine only")
+      expect(text.stdout).toContain("Results: 0 passed, 2 failed")
+    })
+
+    // Its one error is the engine's: it opens the session to find that the form has no `missing` field.
+    const ENGINE_ONLY = [
+      "# Engine",
+      '<Script id="fine" say={["fine"]} />',
+      [
+        '<Publisher id="pick" outputs={{ PATH: "missing" }}>',
+        "```yaml",
+        "- name: path",
+        "  type: string",
+        "```",
+        "</Publisher>",
+      ].join("\n"),
+    ].join("\n\n")
+    const ENGINE_ONLY_ERROR =
+      'The output "PATH" carries the field "missing", which the form does not have. Its fields: path.'
+
+    it("fails a test case with no config_error step on an error only the engine finds, which the parser doesn't", async () => {
+      runbook(
+        ENGINE_ONLY,
+        `version: 1
+tests:
+  - name: fine only
+    steps:
+      - block: fine
+`,
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      const [fineOnly] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(fineOnly).toMatchObject({ outcome: "failed", steps: [] })
+      expect(fineOnly!.message).toStartWith("The runbook has 1 configuration error")
+      expect(fineOnly!.message).toContain(`\n[Publisher] Line 5: ${ENGINE_ONLY_ERROR}`)
+      expect(seen.runs).toBe(0)
+    })
+
+    it("reports an error only the engine finds as it does the parser's: in the runbook's errors, and under its name", async () => {
+      runbook(
+        ENGINE_ONLY,
+        `version: 1
+tests:
+  - name: expects it
+    steps:
+      - block: fine
+      - block: pick
+        expect: config_error
+        error_contains: which the form does not have
+`,
+      )
+      const json = await runTest(["rb", "--output", "json"])
+      expect(json.code).toBe(0)
+      const [runbookReport] = decodeReport(JSON.parse(json.stdout)).runbooks
+      expect(runbookReport!.errors.map((found) => [found.code, found.message])).toEqual([
+        ["badProp", ENGINE_ONLY_ERROR],
+      ])
+      expect(runbookReport!.tests.map((test) => test.outcome)).toEqual(["passed"])
+      const text = await runTest(["rb"])
+      expect(text.stdout).toMatch(
+        new RegExp(`^ {2}rb/runbook\\.mdx:\\d+:\\d+: error badProp: ${ENGINE_ONLY_ERROR}`, "m"),
+      )
+    })
+
+    it("passes a test case of a runbook that has warnings and no errors", async () => {
+      runbook(
+        '# Warned\n\n<Script id="fine" say={["fine"]} bogus="x" />\n',
+        "version: 1\ntests:\n  - name: fine\n    steps:\n      - block: fine\n",
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      const report = decodeReport(JSON.parse(stdout))
+      expect(report.runbooks[0]!.warnings.map((warning) => warning.code)).toEqual(["unknownProp"])
+      expect(report.runbooks[0]!.errors).toEqual([])
+      expect(report.runbooks[0]!.tests.map((test) => test.outcome)).toEqual(["passed"])
+      expect(code).toBe(0)
+    })
+
+    it("keeps its report to a bound, however many blocks are broken and test cases fail on them", async () => {
+      const broken = 5_000
+      const cases = 50
+      runbook(
+        [
+          "# Broken",
+          ...Array.from({ length: broken }, (_, index) => `<Script id="b${index}" exit="x" />`),
+        ].join("\n\n"),
+        `version: 1\ntests:\n${Array.from({ length: cases }, (_, index) => `  - name: case-${index}\n    steps:\n      - block: b0\n`).join("")}`,
+      )
+      const { code, stdout } = await runTest(["rb"])
+      expect(code).toBe(1)
+      expect(stdout).toContain(`Results: 0 passed, ${cases} failed`)
+      // The window lists a runbook's first 100 errors and one that counts the rest,
+      // and so does the report: under the runbook's name, and in the first test
+      // case that fails on them. Each later case says it has the same.
+      // 406 lines and 27,270 bytes as measured; 250,305 lines and 20.8 MB when each case lists them all.
+      expect(stdout.split("\n").length).toBeLessThan(450)
+      expect(Buffer.byteLength(stdout)).toBeLessThan(50_000)
+      expect(stdout.match(/^ {4}\[Script\] /gm)).toHaveLength(100 + 1)
+      expect(stdout.match(/^ {4}Error: The runbook has 5000 configuration errors/gm)).toHaveLength(
+        1,
+      )
+      expect(
+        stdout.match(/^ {4}Error: The runbook has the same 5000 configuration errors/gm),
+      ).toHaveLength(cases - 1)
+      expect(stdout).toContain("And 4900 more errors from here on, not listed one by one.\n")
+    }, 180_000)
+
+    it("passes a test case with a config_error step, judged by its steps, and leaves the errors of other blocks alone", async () => {
+      runbook(
+        MISCONFIGURED,
+        `version: 1
+tests:
+  - name: expects an error
+    steps:
+      - block: fine
+      - block: broken
+        expect: config_error
+        error_contains: EXIT
+  - name: expects the wrong error
+    steps:
+      - block: broken
+        expect: config_error
+        error_contains: no such file
+`,
+      )
+      const { code, stdout } = await runTest(["rb", "--output", "json"])
+      expect(code).toBe(1)
+      const [expects, wrong] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(expects!.outcome).toBe("passed")
+      expect(expects!.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+        ["fine", "success", true],
+        ["broken", "config_error", true],
+      ])
+      expect(wrong!.outcome).toBe("failed")
+      expect(wrong!.message).toContain('No configuration error contains "no such file"')
+      expect(seen.runs).toBe(1)
+    })
   })
 
   it("fails every test case of a runbook file over 256 KiB, naming its size and the cap", async () => {

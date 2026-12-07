@@ -1322,6 +1322,22 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           },
         ],
       },
+      {
+        what: 'the value typed in that box shows in it, a text box (:26-28, toHaveValue("111111111111")): the rebuilt box is a password box the window gets back empty until create_account has run',
+        change: "waitingChipMask",
+        cites: [
+          {
+            file: "e2e/template-defaults.spec.ts",
+            test: "show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own",
+            asserts: 'await expect(accountId).toHaveAttribute("type", "password")',
+          },
+          {
+            file: "e2e/template-defaults.spec.ts",
+            test: "show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own",
+            asserts: 'await expect(accountId).toHaveValue("")',
+          },
+        ],
+      },
     ],
   },
   "web/e2e/test-sample-runbooks.spec.ts": {

@@ -93,4 +93,13 @@ describe("what a runbook's Template files hold of the outputs and inputs they re
     expect(read.listed).toBe(blocks)
     expect(read.last).toContain("1,000 distinct inputs")
   }, 120_000)
+
+  // Each of 1,000 blocks that read the same 1,000 inputs holds an entry for each of them.
+  it("holds under 300 MiB at its peak for 1,000 blocks that name one folder of 1,000 inputs, and refuses each block past the tenth", () => {
+    const blocks = 1_000
+    const read = parseInChild(blocks, 1, 1_000, "inputs")
+    expect(read.peakMiB).toBeLessThan(300)
+    expect(read.listed).toBe(MAX_ERRORS + 1)
+    expect(read.last).toBe(more(blocks - 10 - MAX_ERRORS))
+  }, 120_000)
 })
