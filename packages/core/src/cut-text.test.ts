@@ -12,6 +12,17 @@ describe("cutText", () => {
     expect(cutText(SMILE, 1)).toBe("")
   })
 
+  // Half of a character the text already has is its own to keep: only a pair this cut parts loses its first half.
+  it("keeps a high surrogate the text holds alone, at its end or before a unit that is no low half, and parts only a pair", () => {
+    expect(cutText("ab\ud800", 100)).toBe("ab\ud800")
+    expect(cutText("ab\ud800", 3)).toBe("ab\ud800")
+    expect(cutText("ab\ud800c", 3)).toBe("ab\ud800")
+    expect(cutText("\ud800", 1)).toBe("\ud800")
+    expect(cutText(`ab${SMILE}`, 3)).toBe("ab")
+    expect(cutText(`ab${SMILE}`, 4)).toBe(`ab${SMILE}`)
+    expect(cutText(`ab\ud800${SMILE}`, 3)).toBe("ab\ud800")
+  })
+
   it("keeps a text that fits whole, and nothing for no room", () => {
     expect(cutText(`a${SMILE}`, 3)).toBe(`a${SMILE}`)
     expect(cutText(`a${SMILE}`, 10)).toBe(`a${SMILE}`)

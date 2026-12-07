@@ -403,6 +403,16 @@ describe("a word of a command a person pastes", () => {
     }
   })
 
+  it("names a lone high surrogate that ends the word, as markedOneLine marks it", () => {
+    for (const word of ["ab\uD800", "\uD800", "x\u{1F600}\uD800"])
+      expect([word, namedWord(word, 100)]).toEqual([
+        word,
+        markedOneLine(word).replace(/\[(U\+[0-9A-F]+)\]/gu, "<$1>"),
+      ])
+    expect(namedWord("ab\uD800", 100)).toBe("ab<U+D800>")
+    expect(namedWord("ab\uD800cd", 100)).toBe("ab<U+D800>cd")
+  })
+
   it("keeps what it names within the limit, a control character taking eight: 4,096 escapes name to at most 4,096 characters and the note", () => {
     const named = namedWord("\u001B".repeat(4_096), 4_096)
     expect(named.length).toBeLessThanOrEqual(4_096 + "…".length)
