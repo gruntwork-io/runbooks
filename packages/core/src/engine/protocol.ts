@@ -944,7 +944,7 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
  * lost the login and refuses the values it last had: the block is then
  * signed out, or Expired for a login that ended by expiring. A check that
  * cannot be made, for the network or a tool that cannot serve the block,
- * leaves the block Ready. None is in
+ * leaves the block Ready, or Expired if its login has expired. None is in
  * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's
  * approvedAction does not compile until it is in one.
  */
