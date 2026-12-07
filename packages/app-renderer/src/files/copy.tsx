@@ -1,6 +1,8 @@
 /** A Files panel button that copies a path, and says whether it did, and a folder shown with one. */
 import { CheckIcon, Copy, Folder } from "lucide-react"
+import { markedOneLine } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { ScriptText } from "../scriptText.tsx"
 
 /** How long the check mark shows, as today's Files panel (LocalPathRow.tsx, CollapsibleFileHeader.tsx). */
 const COPIED_FOR = { copiedForMs: 1500 }
@@ -44,7 +46,10 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
  * The folder, as today's panel shows it (LocalPathRow.tsx), beside a folder
  * icon: its name in the folder `within` names (`session/generated`), or
  * `./` when the caller names none (`./infra`); and a button that copies
- * its full path.
+ * its full path, as it is. A clone's folder is the runbook author's text,
+ * so each character in it that a reader doesn't see, a line break too, is
+ * drawn as a mark: in its name (`ScriptText`), and in its hover and the
+ * button's name as one line (`markedOneLine`).
  */
 export function FolderPath({
   folder,
@@ -56,8 +61,10 @@ export function FolderPath({
   return (
     <div className="files-path">
       <Folder aria-hidden />
-      <span title={folder}>{`${within}/${folder.split(/[\\/]/).at(-1) ?? ""}`}</span>
-      <CopyButton text={folder} label={`Copy full path: ${folder}`} />
+      <span title={markedOneLine(folder)}>
+        <ScriptText text={`${within}/${folder.split(/[\\/]/).at(-1) ?? ""}`} oneLine />
+      </span>
+      <CopyButton text={folder} label={`Copy full path: ${markedOneLine(folder)}`} />
     </div>
   )
 }

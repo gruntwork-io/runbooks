@@ -6,7 +6,8 @@
  * two or more repositories, a dropdown in its place shows another one.
  */
 import { FolderGit2, GitBranch, GitCommitHorizontal, Tag } from "lucide-react"
-import type { Repository, RepositoryInfo } from "@runbooks/core/protocol"
+import { markedOneLine, type Repository, type RepositoryInfo } from "@runbooks/core/protocol"
+import { ScriptText } from "../scriptText.tsx"
 import type { InfoRead } from "./repositories.ts"
 
 /** A folder's last part: what the panel calls a repository with no `origin` it can name. */
@@ -98,15 +99,19 @@ export function CheckoutLine({
     <p className="files-checkout">
       <FolderGit2 aria-hidden />
       {href === undefined ? (
-        <span className="files-checkout-name">{label}</span>
+        <span className="files-checkout-name">
+          <ScriptText text={label} oneLine />
+        </span>
       ) : (
         <a className="files-checkout-name" href={href} target="_blank" rel="noopener noreferrer">
-          {label}
+          <ScriptText text={label} oneLine />
         </a>
       )}
       <span className="files-checkout-ref" title={commit}>
         <RefIcon refType={refType} />
-        <span>{refText(info.info)}</span>
+        <span>
+          <ScriptText text={refText(info.info)} oneLine />
+        </span>
       </span>
       {commit === undefined || refType === "detached" ? null : (
         <span className="files-checkout-commit" title={commit}>
@@ -117,12 +122,17 @@ export function CheckoutLine({
   )
 }
 
-/** What the dropdown calls a repository: its name, what it has checked out, and its folder. */
+/**
+ * What the dropdown calls a repository: its name, what it has checked out,
+ * and its folder, as one line with each character a reader doesn't see
+ * marked (`markedOneLine`): an option holds text only, and the folder, the
+ * origin and the branch are the author's and the remote's.
+ */
 export const optionText = (repository: Repository, info: InfoRead | undefined): string => {
   const folder = `./${lastPart(repository.folder)}`
-  if (info?._tag !== "Read") return folder
+  if (info?._tag !== "Read") return markedOneLine(folder)
   const { label } = repositoryName(repository.folder, info.info.remoteUrl)
-  return `${label} (${refText(info.info)}) in ${folder}`
+  return markedOneLine(`${label} (${refText(info.info)}) in ${folder}`)
 }
 
 /** The dropdown of the session's repositories: which one the panel shows, and nothing more. */
