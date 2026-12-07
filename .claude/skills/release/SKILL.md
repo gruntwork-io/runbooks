@@ -62,10 +62,11 @@ git diff --stat "$t^1" "$t"                                  # package.json | 2 
    ```bash
    gh api repos/gruntwork-io/runbooks/releases/generate-notes \
      -f tag_name=vX.Y.Z -f target_commitish=main -f previous_tag_name=vPREV --jq .body \
+     | tr -d '\r' \
      | sed -nE 's|^\* (.*) by @[^ ]+ in https://github\.com/gruntwork-io/runbooks/pull/([0-9]+)$|- \1 (#\2)|p'
    ```
 
-   Then `grep -c @` on the list must print 0: put a title that holds an `@`, such as a dependency's `@types/node`, in backticks.
+   `tr` takes out carriage returns first: a release body GitHub returns, such as `gh release view`'s, ends its lines with CRLF, and the `sed` matches none of them. Then `grep -c @` on the list must print 0: put a title that holds an `@`, such as a dependency's `@types/node`, in backticks.
 
 4. Wait for its CI to pass and for the maintainer to merge it. `<sha>` is the commit the merge made on `main`, which `git rev-parse origin/main` also prints right after the merge:
 
