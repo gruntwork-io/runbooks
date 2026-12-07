@@ -235,6 +235,15 @@ describe("the Azure fake's words for reach, signInTo and a block that is not sig
     )
   })
 
+  it("refuses params it can't read in the plugin's words, which name the method's params in the schema", async () => {
+    expect(await callOf("reach", { level: "tenant", ids: TENANT })).toEqual(
+      invalid("the params of reach do not match credential.schema.json#/$defs/reachParams"),
+    )
+    expect(await callOf("signInTo", { level: "tenant" })).toEqual(
+      invalid("the params of signInTo do not match credential.schema.json#/$defs/signInToParams"),
+    )
+  })
+
   it("refuses a signInTo for what is no tenant, or from a service principal, in the plugin's words", async () => {
     const tenant = (shown: string) =>
       invalid(
