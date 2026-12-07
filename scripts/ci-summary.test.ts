@@ -302,5 +302,6 @@ describe("The boilerplate pins in test.yml", () => {
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }
-  })
+    // Each fetching step is a bash process, about a second each on a loaded machine.
+  }, 30_000)
 })

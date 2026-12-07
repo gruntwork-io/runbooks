@@ -116,4 +116,29 @@ describe("the workflows' triggers, actions and secrets", () => {
     ])
     expect(granting).toEqual([])
   })
+
+  it("grant contents: write only to the release jobs that call gh release", () => {
+    const writes = (permissions: unknown): boolean => at(permissions, "contents") === "write"
+    const granting = FILES.flatMap((file) => [
+      ...(writes(at(parse(file), "permissions")) ? [file] : []),
+      ...jobsOf(file)
+        .filter(([, job]) => writes(at(job, "permissions")))
+        .map(([name]) => `${file} ${name}`),
+    ])
+    expect(granting.sort()).toEqual(["release.yml upload-assets", "release.yml validate"])
+  })
+
+  it("put no ${{ }} expression in a run: body, where its value would be read as shell code", () => {
+    const expanding = FILES.flatMap((file) =>
+      jobsOf(file).flatMap(([job, body]) =>
+        stepsOf(body)
+          .filter((step) => {
+            const run = at(step, "run")
+            return typeof run === "string" && run.includes("${{")
+          })
+          .map((step) => `${file} ${job}: ${String(at(step, "name") ?? at(step, "run"))}`),
+      ),
+    )
+    expect(expanding).toEqual([])
+  })
 })
