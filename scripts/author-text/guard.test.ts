@@ -59,9 +59,19 @@ const drewPlan: string[] = []
 const RUN_LABELS = ["run.stdout", "run.stderr"]
 /**
  * The value a script that ends well writes to each output its block
- * declares, through `$RUNBOOK_OUTPUT`, as a real one does.
+ * declares, through `$RUNBOOK_OUTPUT`, as a real one does: the label, then
+ * `INVISIBLE`, then a line break and a second line, as a value of several
+ * lines is written (`NAME<<END`).
  */
 const OUTPUT_LABEL = "run.output"
+const OUTPUT_END = "RUN_OUTPUT_END"
+
+/**
+ * What the window draws on one line, where a line break in the text would
+ * pass for a space: an output's value in its chip, which keeps today's one
+ * line and marks a break instead.
+ */
+const ONE_LINE = [".block-output-value"]
 
 /**
  * What a script that leaves a plan in `$RUNBOOK_PLAN_DIR` writes: a unit's
@@ -168,6 +178,9 @@ function rawIn(box: Element, labels: ReadonlyArray<string>): ReadonlyArray<strin
       )
     if (holdsValue) scan("value", `<${name}>`, element.value, element)
   }
+  for (const element of box.querySelectorAll(ONE_LINE.join(",")))
+    if (/[\r\n]/u.test(element.textContent ?? ""))
+      found.add(`line break in <${element.tagName.toLowerCase()} class="${element.className}">`)
   return [...found]
 }
 
@@ -200,7 +213,12 @@ function drawn(
       ],
       outputs:
         ending.exit === 0
-          ? document.outputs.map((name) => `${name}=${OUTPUT_LABEL}${INVISIBLE}`)
+          ? document.outputs.flatMap((name) => [
+              `${name}<<${OUTPUT_END}`,
+              `${OUTPUT_LABEL}${INVISIBLE}`,
+              "second line",
+              OUTPUT_END,
+            ])
           : [],
       exit: ending.exit,
     }
