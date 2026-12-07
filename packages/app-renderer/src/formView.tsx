@@ -1434,20 +1434,23 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
             value={adding.key}
             onChange={(event) => setAdding({ ...adding, key: event.target.value })}
           />
-          {schema.map(([name, type]) => {
+          {schema.map(([name, type], position) => {
             const shown = adding.values[name] ?? ""
-            // An id is never drawn, so `name` stays as written in it: marking it protects no reader.
+            // The box's id is its place, as a tuple's is, not its name: a name is the runbook's
+            // text, so one with an invisible character would be one in the id, and a field
+            // named "key" would take the id of the entry's own name.
+            const fieldId = `${id}-${position}`
             const set = (text: string) =>
               setAdding({ ...adding, values: { ...adding.values, [name]: text } })
             return (
               <div key={name} className="form-entry-field">
-                <label htmlFor={`${id}-${name}`}>
+                <label htmlFor={fieldId}>
                   <ScriptText text={name} oneLine />
                   {` (${type})`}
                 </label>
                 {type === "bool" ? (
                   <select
-                    id={`${id}-${name}`}
+                    id={fieldId}
                     value={shown === "" ? "false" : shown}
                     onChange={(event) => set(event.target.value)}
                   >
@@ -1457,7 +1460,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
                 ) : (
                   <input
                     type={isNumberElement(type) ? "number" : "text"}
-                    id={`${id}-${name}`}
+                    id={fieldId}
                     value={shown}
                     onChange={(event) => set(event.target.value)}
                   />

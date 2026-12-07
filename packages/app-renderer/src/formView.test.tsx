@@ -1237,6 +1237,21 @@ describe("FormView's lists and maps", () => {
     expect(engine.sent.at(-1)).toEqual({ Accounts: { prod: { count: "2.5" } } })
   })
 
+  it("labels each box of a map's new entry by its own, whatever a field of the schema is named, so a field named key is not the entry's name", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("Accounts", "map", { schema: { key: "string", "a b": "string", "": "string" } }),
+    ])
+    engine.page()
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    const boxes = screen.getAllByRole("textbox")
+    expect(boxes.map(({ id }) => id)).toHaveLength(new Set(boxes.map(({ id }) => id)).size)
+    await user.type(screen.getByRole("textbox", { name: /Entry name/ }), "prod")
+    await user.type(screen.getByRole("textbox", { name: "key (string)" }), "k")
+    await user.click(screen.getByRole("button", { name: "Save Entry" }))
+    expect(engine.sent.at(-1)).toEqual({ Accounts: { prod: { key: "k" } } })
+  })
+
   it("shows in a tuple's int element the whole number it sends", async () => {
     const engine = lateEngine([
       field("Endpoint", "list", { items: { _tag: "Tuple", schema: { "0": "int" } } }),
