@@ -212,6 +212,12 @@ describe("TaskLabels", () => {
   const decode = Schema.decodeUnknownResult(TaskLabels)
   const words = { run: "Generate", running: "Generating" }
 
+  it("keeps the words its block gives the button that sends a reset once a run has ended, text only", () => {
+    const reset = { ...words, reset: "Clone again" }
+    expect(Result.getOrThrow(decode(reset))).toEqual(reset)
+    expect(Result.isFailure(decode({ ...words, reset: 1 }))).toBe(true)
+  })
+
   it("keeps the size its block draws its run button at, and refuses one the window has no name for", () => {
     expect(Result.getOrThrow(decode({ ...words, size: "default" }))).toEqual({
       ...words,
@@ -326,6 +332,7 @@ describe("what the compiler rejects", () => {
       again: "Probe again"
     }>().toExtend<TaskLabels>()
     expectTypeOf<{ run: "Probe"; running: "Probing"; size: "default" }>().toExtend<TaskLabels>()
+    expectTypeOf<{ run: "Probe"; running: "Probing"; reset: 1 }>().not.toExtend<TaskLabels>()
     expectTypeOf<{ run: "Probe"; running: "Probing"; size: "huge" }>().not.toExtend<TaskLabels>()
   })
 

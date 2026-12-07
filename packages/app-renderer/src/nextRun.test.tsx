@@ -710,7 +710,14 @@ describe("a Run of the next run its frame drew", () => {
     drawn(
       following(
         [
-          view("greet", { _tag: "Done", outcome: "success" }, { actions: ["run", "reset"] }),
+          view(
+            "greet",
+            { _tag: "Done", outcome: "success" },
+            {
+              actions: ["run", "reset"],
+              labels: { run: "Run", running: "Running", reset: "Reset" },
+            },
+          ),
           view("later", READY, { actions: ["run"] }),
           view("plain", READY, { actions: ["run"] }),
           view("who", READY, { class: "form", actions: ["run"] }),

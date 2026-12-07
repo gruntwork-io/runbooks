@@ -1767,7 +1767,11 @@ describe("a block's frame, as the engine has the block", () => {
     const refusal = "It didn't reset: the block was running."
     const live = makeLiveStore()
     const set = (status: Record<string, unknown>, actions: string[]) =>
-      inReact(() => live.set({ blocks: new Map([["setup", view("setup", status, { actions })]]) }))
+      inReact(() =>
+        live.set({
+          blocks: new Map([["setup", view("setup", status, { actions, labels: RESETTABLE })]]),
+        }),
+      )
     set({ _tag: "Done", outcome: "warning" }, ["reset"])
     render(
       <FollowingContext value={{ ...followingViews(), live, act: () => Effect.succeed(refusal) }}>
@@ -2366,6 +2370,9 @@ const STOP = {
     "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent",
 }
 
+/** The words of a task whose block names a Reset, as Command's and Check's do. */
+const RESETTABLE = { run: "Run", running: "Running", reset: "Reset" }
+
 /** A quiet text button, a task's Reset once it has ended. */
 const QUIET = {
   variant: "ghost",
@@ -2433,37 +2440,138 @@ describe("a task's default view", () => {
     expect(stop?.look).toBe(cn(buttonVariants(STOP), STOP.className))
   })
 
-  it("draws Reset only once a task is done or failed, as a quiet text button, never while it runs", () => {
-    const shown = (status: Record<string, unknown>, actions: string[], fields = {}) =>
+  it("draws the Reset its block names once a run has ended, as a quiet text button after Stop, none for a block that names none, and never while it runs", async () => {
+    const shown = (
+      status: Record<string, unknown>,
+      actions: string[],
+      labels: Record<string, unknown> | undefined = RESETTABLE,
+    ) =>
       rowOf(
         page(
-          followingViews(view("setup", status, { actions, ...fields })),
+          followingViews(
+            view("setup", status, { actions, ...(labels === undefined ? {} : { labels }) }),
+          ),
           placed({ id: "setup", effects: ["process"] }),
         ),
       )
+    const labelsOf = (row: ReturnType<typeof shown>) => row.map(({ label }) => label)
+    const passed = { _tag: "Done", outcome: "success" }
+    const warned = { _tag: "Done", outcome: "warning" }
     const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 1" } }
-    for (const ended of [{ _tag: "Done", outcome: "success" }, failed]) {
-      const reset = shown(ended, ["run", "reset"]).find(({ label }) => label === "Reset")
-      expect(reset?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
-      expect(reset?.off).toBe(false)
+    for (const ended of [passed, warned, failed]) {
+      const row = shown(ended, ["run", "reset"])
+      expect(labelsOf(row)).toEqual(["Run", "Stop", "Reset"])
+      expect(row[2]?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
+      expect(row[2]?.off).toBe(false)
     }
-    // The engine offers it while a run goes on; the window draws it only after.
-    expect(shown({ _tag: "Running" }, ["cancel", "reset"]).map(({ label }) => label)).toEqual([
+    // Its words are the block's own.
+    expect(labelsOf(shown(passed, ["reset"], { ...RESETTABLE, reset: "Start over" }))).toEqual([
       "Run",
       "Stop",
+      "Start over",
     ])
-    // A task with a form of its own too, beside its Clone again.
-    const clone = shown({ _tag: "Done", outcome: "success" }, ["run", "reset", "setValues"], {
-      fields: [REGION],
-      labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-    })
-    expect(clone.map(({ label }) => label)).toEqual(["Clone again", "Reset"])
-    expect(clone[1]?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
-    const cloning = shown({ _tag: "Running" }, ["cancel", "reset", "setValues"], {
-      fields: [REGION],
-      labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-    })
-    expect(cloning.map(({ label }) => label)).toEqual(["Clone", "Cancel"])
+    // The engine offers it while a run goes on; the window draws it only after, and only if the engine does.
+    expect(labelsOf(shown({ _tag: "Running" }, ["cancel", "reset"]))).toEqual(["Run", "Stop"])
+    expect(labelsOf(shown({ _tag: "Idle" }, ["run"]))).toEqual(["Run", "Stop"])
+    expect(labelsOf(shown(passed, ["run"]))).toEqual(["Run", "Stop"])
+    // A block that names none has none, whatever its run did and whatever holds its Run now.
+    const plain = { run: "Run", running: "Running" }
+    for (const ended of [passed, warned, failed])
+      for (const labels of [plain, undefined])
+        for (const actions of [["run", "reset"], ["reset"]])
+          expect(labelsOf(shown(ended, actions, labels))).toEqual(["Run", "Stop"])
+
+    const asked: string[] = []
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(
+            view("setup", passed, { actions: ["run", "reset"], labels: RESETTABLE }),
+          ),
+          act: (_, request) =>
+            Effect.sync(() => {
+              asked.push(request._tag)
+              return undefined
+            }),
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "setup", effects: ["process"] }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    await userEvent.setup().click(screen.getByRole("button", { name: "Reset" }))
+    expect(asked).toEqual(["ResetBlock"])
+  })
+
+  it("draws the button a task with a form of its own names for starting over in place of its run once it is done, as today's Clone again, and a press asks the engine for a reset", async () => {
+    const words = { run: "Clone", running: "Cloning", reset: "Clone again" }
+    const shown = (
+      status: Record<string, unknown>,
+      actions: string[],
+      labels: Record<string, unknown> = words,
+    ) =>
+      rowOf(
+        page(
+          followingViews(view("clone", status, { actions, fields: [REGION], labels })),
+          placed({ id: "clone" }),
+        ),
+      )
+    const labelsOf = (row: ReturnType<typeof shown>) => row.map(({ label }) => label)
+    const passed = { _tag: "Done", outcome: "success" }
+    const warned = { _tag: "Done", outcome: "warning" }
+    const [again] = shown(passed, ["run", "reset", "setValues"])
+    expect([again?.label, again?.off]).toEqual(["Clone again", false])
+    expect(again?.look).toBe(cn(buttonVariants(OUTLINE)))
+    expect(labelsOf(shown(passed, ["run", "reset", "setValues"]))).toEqual(["Clone again"])
+    expect(labelsOf(shown(warned, ["reset", "setValues"]))).toEqual(["Clone again"])
+    // Its run is there before it has run, while it runs, and once a run failed.
+    const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 128" } }
+    expect(labelsOf(shown({ _tag: "Idle" }, ["run", "setValues"]))).toEqual(["Clone"])
+    expect(labelsOf(shown({ _tag: "Running" }, ["cancel", "reset", "setValues"]))).toEqual([
+      "Clone",
+      "Cancel",
+    ])
+    expect(labelsOf(shown(failed, ["run", "reset", "setValues"]))).toEqual(["Clone"])
+    // A block that names none keeps its run, and has no Reset.
+    const plain = { run: "Clone", running: "Cloning" }
+    expect(labelsOf(shown(passed, ["run", "reset", "setValues"], plain))).toEqual(["Clone"])
+
+    const asked: string[] = []
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(
+            view("clone", passed, {
+              actions: ["run", "reset", "setValues"],
+              fields: [REGION],
+              labels: words,
+            }),
+          ),
+          act: (_, request) =>
+            Effect.sync(() => {
+              asked.push(request._tag)
+              return undefined
+            }),
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "clone" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    await userEvent.setup().click(screen.getByRole("button", { name: "Clone again" }))
+    expect(asked).toEqual(["ResetBlock"])
   })
 
   it("draws a Stop for a task that runs no script only while its run can stop", () => {
@@ -3036,8 +3144,11 @@ describe("a task's default view", () => {
   it("asks the engine for each action as the view asks for it", () => {
     expect(
       buttonsFor(
-        { actions: ["run", "cancel", "reset", "setValues", "confirmValues", "credential"] },
-        { _tag: "script", runsProcess: true, ended: true },
+        {
+          actions: ["run", "cancel", "reset", "setValues", "confirmValues", "credential"],
+          status: { _tag: "Done", outcome: "success" },
+        },
+        { _tag: "script", runsProcess: true },
         { run: "Run", reset: "Reset" },
       ).map(({ label, request, off }) => ({ label, request, off })),
     ).toEqual([
@@ -3519,26 +3630,27 @@ describe("a task's default view", () => {
     ])
   })
 
-  it("holds every field's error back again once the block resets, a field the person left too", async () => {
+  it("holds every field's error back again once a form's submit is undone, a field the person left too", async () => {
     const user = userEvent.setup()
-    const clone = view(
-      "clone",
+    const config = view(
+      "config",
       { _tag: "Done", outcome: "success" },
       {
+        class: "form",
         actions: ["reset", "setValues", "confirmValues"],
         runNeedsInput: true,
         fields: [{ ...REGION, error: "Region is required" }, ZONE],
       },
     )
-    const { asked, errors, count } = heldBy(placed({ id: "clone" }), clone)
+    const { asked, errors, count } = heldBy(placed({ id: "config", class: "form" }), config)
     await user.click(screen.getByRole("textbox", { name: /^Region/ }))
     await user.click(globalThis.document.body)
     expect(errors()).toEqual(["Region is required"])
-    await user.click(screen.getByRole("button", { name: "Reset" }))
+    await user.click(screen.getByRole("button", { name: "Undo Submit" }))
     expect([errors(), asked]).toEqual([[], ["ResetBlock"]])
-    await user.click(screen.getByRole("button", { name: "Run" }))
+    await user.click(screen.getByRole("button", { name: "Submit" }))
     expect(errors()).toEqual(["Region is required", "Zone is required"])
-    await user.click(screen.getByRole("button", { name: "Reset" }))
+    await user.click(screen.getByRole("button", { name: "Undo Submit" }))
     expect([errors(), count(), asked]).toEqual([[], undefined, ["ResetBlock", "ResetBlock"]])
   })
 
@@ -3945,6 +4057,7 @@ describe("a task's default view", () => {
                 { _tag: "Done", outcome: "success" },
                 {
                   actions: ["run", "reset"],
+                  labels: RESETTABLE,
                   log: {
                     run: "run-1",
                     offset: 0,

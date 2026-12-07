@@ -1596,13 +1596,19 @@ describe("engine protocol", () => {
       status: idle,
       actions: [],
       outputs: {},
-      labels: { run: "Probe", running: "Probing", again: "Probe again", size: "default" },
+      labels: {
+        run: "Probe",
+        running: "Probing",
+        again: "Probe again",
+        size: "default",
+        reset: "Reset",
+      },
     }
     const wire = JSON.parse(
       JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(probe))),
     )
     expect(wire).toEqual(probe)
-    const { again: _, size: _size, ...twoWords } = probe.labels
+    const { again: _, size: _size, reset: _reset, ...twoWords } = probe.labels
     expect(taskView(Schema.decodeUnknownSync(json)({ ...probe, labels: twoWords })).labels).toEqual(
       twoWords,
     )

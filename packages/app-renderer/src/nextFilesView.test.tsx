@@ -236,10 +236,7 @@ describe("what Update would write, above a task's buttons", () => {
     ])
     expect(rowsOf("main.tf")).toEqual(['-name = "main"', '+name = "edge"', ' cidr = "10.0.0.0/16"'])
     expect(rowsOf("dev.tfvars")).toEqual(["-env"])
-    expect(buttonNames()).toEqual([
-      ["Update", false],
-      ["Reset", false],
-    ])
+    expect(buttonNames()).toEqual([["Update", false]])
     await user.click(screen.getByRole("button", { name: "Update" }))
     // The version the person read, the engine's newer one, not the state's.
     expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
@@ -267,7 +264,7 @@ describe("what Update would write, above a task's buttons", () => {
     expect(frame().querySelector(".next-files-note")?.textContent).toBe(
       `Nothing to update: the files in ${FOLDER} are as it would write them.`,
     )
-    expect(buttonNames()).toEqual([["Reset", false]])
+    expect(buttonNames()).toEqual([])
   })
 
   it("holds Update while it renders, or while the window reads the files, or can't", () => {
@@ -279,19 +276,13 @@ describe("what Update would write, above a task's buttons", () => {
     ] as const) {
       draw(following(state, storeShowing(shown)))
       expect(frame().querySelector(".next-files-note")?.textContent).toBe(checking)
-      expect(buttonNames()).toEqual([
-        ["Update", true],
-        ["Reset", false],
-      ])
+      expect(buttonNames()).toEqual([["Update", true]])
       cleanup()
     }
     const line = "This runbook's session closed, so what Update would write can't be shown."
     draw(following({ _tag: "Rendered", version: V1 }, storeShowing({ _tag: "Failed", line })))
     expect(frame().querySelector(".next-files-note")?.textContent).toBe(line)
-    expect(buttonNames()).toEqual([
-      ["Update", true],
-      ["Reset", false],
-    ])
+    expect(buttonNames()).toEqual([["Update", true]])
   })
 
   it("says why a render failed, and offers Update, which renders again", async () => {
