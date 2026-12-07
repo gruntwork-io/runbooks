@@ -73,4 +73,53 @@ test.describe("Saved sessions", () => {
     await app.close()
     expect(fs.readFileSync(file, "utf8")).toBe(garbage)
   })
+
+  /** What today's app (0.35 and earlier) keeps in `v0` in the user data folder, and a folder beside it that only starts with its name. */
+  function writeTodaysSessions(userDataDir: string): {
+    readonly v0: string
+    readonly beside: string
+  } {
+    const v0 = path.join(userDataDir, "v0")
+    fs.mkdirSync(path.join(v0, "sessions", "dirs", "s-1"), { recursive: true })
+    fs.mkdirSync(path.join(v0, "sessions", "db"), { recursive: true })
+    fs.writeFileSync(path.join(v0, "sessions", "db", "sessions.db"), "sqlite")
+    fs.writeFileSync(path.join(v0, "sessions", "dirs", "s-1", "values.tfvars"), "a = 1\n")
+    const beside = path.join(userDataDir, "v0-backup")
+    fs.mkdirSync(beside)
+    fs.writeFileSync(path.join(beside, "kept.txt"), "kept\n")
+    return { v0, beside }
+  }
+
+  // Not packaged, as every other launch of these specs, as a developer runs it
+  // on a machine whose v0 belongs to the release they still use.
+  test("leaves the folder today's app keeps its sessions in, v0, as it was when the app isn't packaged", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const { v0 } = writeTodaysSessions(userDataDir)
+
+    const { page } = await launch({ args: [RUNBOOK] })
+    await expectCleanRunbook(page)
+    // Past the engine's start, which is when a packaged app removes it.
+    await page.waitForTimeout(1_000)
+
+    expect(fs.readFileSync(path.join(v0, "sessions", "db", "sessions.db"), "utf8")).toBe("sqlite")
+    expect(fs.readFileSync(path.join(v0, "sessions", "dirs", "s-1", "values.tfvars"), "utf8")).toBe(
+      "a = 1\n",
+    )
+  })
+
+  test(
+    "removes the folder today's app keeps its sessions in, v0, when it starts packaged, and nothing beside it",
+    { tag: "@packaged-only" },
+    async ({ launch, userDataDir }) => {
+      const { v0, beside } = writeTodaysSessions(userDataDir)
+
+      const { page } = await launch()
+      await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
+
+      await expect.poll(() => fs.existsSync(v0)).toBe(false)
+      expect(fs.readFileSync(path.join(beside, "kept.txt"), "utf8")).toBe("kept\n")
+    },
+  )
 })
