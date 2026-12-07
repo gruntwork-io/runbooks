@@ -62,13 +62,37 @@ describe("invisible format characters in source", () => {
     expect(invisibleIn("\u200a\u2010\u2030\ufefe\uff00 \u00e9 \u2764\ufe0f")).toEqual([])
   })
 
-  // Built with fromCodePoint, so no file holds a joiner as the character itself, which this scan finds.
-  it("pass U+200D where it joins two emoji, as in a family or a flag, and find it anywhere else", () => {
+  // Built with fromCodePoint, so no file holds a joiner or a tag character as the character itself, which this scan
+  // finds.
+  it("pass U+200D and tag characters where they are in a recommended emoji sequence, as in a family or a flag, and find them anywhere else", () => {
     const flag = String.fromCodePoint(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)
     const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+    const england = String.fromCodePoint(
+      0x1f3f4,
+      0xe0067,
+      0xe0062,
+      0xe0065,
+      0xe006e,
+      0xe0067,
+      0xe007f,
+    )
     const joiner = String.fromCodePoint(0x200d)
-    expect(invisibleIn(`a ${flag} b\n${family}`)).toEqual([])
+    const smile = String.fromCodePoint(0x1f600)
+    expect(invisibleIn(`a ${flag} b\n${family} ${england}`)).toEqual([])
     expect(invisibleIn(`a${joiner}b\n${family}${joiner}`)).toEqual(["1:2 U+200D", "2:9 U+200D"])
+    // Two emoji are no sequence: a face, a joiner and a face hide the joiner.
+    expect(invisibleIn(`${smile}${joiner}${smile}`)).toEqual(["1:3 U+200D"])
+    // A flag that spells text in its tags is no flag.
+    expect(
+      invisibleIn(england.replace(String.fromCodePoint(0xe0065), String.fromCodePoint(0xe0061))),
+    ).toEqual([
+      "1:3 U+E0067",
+      "1:5 U+E0062",
+      "1:7 U+E0061",
+      "1:9 U+E006E",
+      "1:11 U+E0067",
+      "1:13 U+E007F",
+    ])
   })
 
   // A U+202E in

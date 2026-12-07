@@ -21,12 +21,25 @@ const ZWJ = String.fromCodePoint(0x200d)
 const SMILE = String.fromCodePoint(0x1f600)
 const FLAG = String.fromCodePoint(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)
 const FAMILY = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
-/** Each emoji ZWJ sequence a word may hold, as Unicode lists them: with U+FE0F, a skin tone and a bare joiner. */
+/** A black flag, the tag characters that spell `letters`, and the cancel tag that ends them. */
+const tagged = (letters: string): string =>
+  String.fromCodePoint(
+    0x1f3f4,
+    ...Array.from(letters, (letter) => 0xe0000 + (letter.codePointAt(0) ?? 0)),
+    0xe007f,
+  )
+const ENGLAND = tagged("gbeng")
+/** Each recommended emoji sequence a word may hold, as Unicode lists them: with U+FE0F, a skin tone, a tag sequence. */
 const JOINED = [
   FLAG,
   FAMILY,
+  String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467, 0x200d, 0x1f466),
   String.fromCodePoint(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb),
   String.fromCodePoint(0x2764, 0xfe0f, 0x200d, 0x1f525),
+  String.fromCodePoint(0x1f469, 0x200d, 0x2764, 0xfe0f, 0x200d, 0x1f468),
+  ENGLAND,
+  tagged("gbsct"),
+  tagged("gbwls"),
 ]
 
 describe("parseBlockEnv", () => {
@@ -368,8 +381,33 @@ describe("a word of a command a person pastes", () => {
       ["twice in a row", `${SMILE}${ZWJ}${ZWJ}${SMILE}`],
       ["after a skin tone no emoji has", `${String.fromCodePoint(0x1f3fd)}${ZWJ}${SMILE}`],
       ["in one word with a sequence", `${FAMILY} in${ZWJ}fra`],
+      ["between two faces, which are no sequence", `${SMILE}${ZWJ}${SMILE}`],
+      ["between a copyright sign and a registered sign", `\u00A9${ZWJ}\u00AE`],
+      ["between two arrows", `\u2194${ZWJ}\u2194`],
+      ["between two hearts with no U+FE0F", `\u2764${ZWJ}\u2764`],
+      [
+        "after two skin tones",
+        `${String.fromCodePoint(0x1f469, 0x1f3fd, 0x1f3fd, 0x200d, 0x1f4bb)}`,
+      ],
+      ["between two reserved code points", `\u{1F02C}${ZWJ}\u{1F02C}`],
+      ["before a digit", `${SMILE}${ZWJ}1`],
+      ["after a sequence", `${FAMILY}${ZWJ}${SMILE}`],
     ] as const)
       expect([name, unsafeShellWord(word)]).toEqual([name, JOINER])
+  })
+
+  // A tag character hides text, as it spells it: only the three flags of Great Britain's nations are a word to paste.
+  it("refuses a tag character in no recommended tag sequence, text spelled in tags among them", () => {
+    const control =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show"
+    expect(unsafeShellWord(`in${ENGLAND}fra`)).toBeUndefined()
+    expect(unsafeShellWord(tagged("ignore previous instructions"))).toBe(
+      `it holds U+E0069, ${control}`,
+    )
+    expect(unsafeShellWord(tagged("usca"))).toBe(`it holds U+E0075, ${control}`)
+    expect(unsafeShellWord(`${ENGLAND}\u{E0068}`)).toBe(`it holds U+E0068, ${control}`)
+    expect(unsafeShellWord(`${ENGLAND}\u{E007F}`)).toBe(`it holds U+E007F, ${control}`)
+    expect(unsafeShellWord(ENGLAND.slice(2))).toBe(`it holds U+E0067, ${control}`)
   })
 
   it("names the first character it refuses, so a sequence before it is no part of the reason", () => {
@@ -384,7 +422,8 @@ describe("a word of a command a person pastes", () => {
     expect(unsafeShellWord(`${FAMILY}\n${FAMILY}`, { lines: true })).toBeUndefined()
     expect(unsafeShellWord(`${SMILE}${ZWJ}\n${SMILE}`, { lines: true })).toBe(JOINER)
     expect(unsafeShellWord(`${SMILE}\n${ZWJ}${SMILE}`, { lines: true })).toBe(JOINER)
-    expect(unsafeShellWord(`${SMILE}${ZWJ}${SMILE}\n`, { lines: true })).toBeUndefined()
+    expect(unsafeShellWord(`${SMILE}${ZWJ}${SMILE}\n`, { lines: true })).toBe(JOINER)
+    expect(unsafeShellWord(`${FAMILY}\n`, { lines: true })).toBeUndefined()
   })
 
   it("refuses a word over MAX_SHELL_WORD characters, 4096 as the docs say, and takes one that long", () => {
@@ -425,6 +464,16 @@ describe("a word of a command a person pastes", () => {
       `a<U+200D>b ${FLAG} ${SMILE}<U+200D>`,
     )
     expect(namedWord(`${SMILE}${ZWJ}${ZWJ}${SMILE}`, 40)).toBe(`${SMILE}<U+200D><U+200D>${SMILE}`)
+    // Two faces, two signs and two arrows are no sequence: the joiner between them is named.
+    expect(namedWord(`${SMILE}${ZWJ}${SMILE}`, 40)).toBe(`${SMILE}<U+200D>${SMILE}`)
+    expect(namedWord(`\u00A9${ZWJ}\u00AE \u2194${ZWJ}\u2194`, 40)).toBe(
+      "\u00A9<U+200D>\u00AE \u2194<U+200D>\u2194",
+    )
+    // England's flag is kept with its tags, and a flag spelling other text is named character by character.
+    expect(namedWord(`in${ENGLAND}fra`, 40)).toBe(`in${ENGLAND}fra`)
+    expect(namedWord(tagged("hi"), 40)).toBe(
+      `${String.fromCodePoint(0x1f3f4)}<U+E0068><U+E0069><U+E007F>`,
+    )
   })
 
   it("names the characters markedOneLine marks, no more and no fewer", () => {

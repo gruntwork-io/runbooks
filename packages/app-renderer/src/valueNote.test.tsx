@@ -22,4 +22,25 @@ describe("a field's value note", () => {
     for (const value of ["us-east-1", "a\tb\nc", "", undefined, 3, true, ["a"], { a: "b" }])
       expect(renderToStaticMarkup(<ValueNote value={value} />)).toBe("")
   })
+
+  // A joiner in a recommended emoji sequence draws as one emoji, so it is nothing to note; between two faces it is.
+  it("is nothing for a family or England's flag, and says the joiner between two faces", () => {
+    const zwj = String.fromCodePoint(0x200d)
+    const smile = String.fromCodePoint(0x1f600)
+    const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+    const england = String.fromCodePoint(
+      0x1f3f4,
+      0xe0067,
+      0xe0062,
+      0xe0065,
+      0xe006e,
+      0xe0067,
+      0xe007f,
+    )
+    for (const value of [family, england, [family], { home: england }])
+      expect(renderToStaticMarkup(<ValueNote value={value} />)).toBe("")
+    expect(renderToStaticMarkup(<ValueNote value={`${smile}${zwj}${smile}`} />)).toContain(
+      `${smile}[U+200D]${smile}`,
+    )
+  })
 })

@@ -411,6 +411,49 @@ describe("a text drawn in colours", () => {
   })
 })
 
+// A joiner or a tag character is no mark where it is in a recommended emoji sequence (Unicode's RGI list), drawn as
+// one emoji, and is one anywhere else: the window reads the same rule as the engine does. Built with fromCodePoint,
+// so no file holds one as the character itself.
+describe("a text with emoji", () => {
+  const ZWJ = String.fromCodePoint(0x200d)
+  const SMILE = String.fromCodePoint(0x1f600)
+  const FAMILY = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467, 0x200d, 0x1f466)
+  const tagged = (letters: string): string =>
+    String.fromCodePoint(
+      0x1f3f4,
+      ...Array.from(letters, (letter) => 0xe0000 + (letter.codePointAt(0) ?? 0)),
+      0xe007f,
+    )
+  const marksOf = (text: string) =>
+    Array.from(
+      render(<ScriptText text={text} oneLine />).container.querySelectorAll("mark"),
+      (mark) => mark.textContent,
+    )
+
+  it("draws a family and England's flag as they are, with no mark", () => {
+    for (const text of [
+      `a ${FAMILY} b`,
+      `in ${tagged("gbeng")} fra`,
+      `${FAMILY}${tagged("gbwls")}`,
+    ])
+      expect([text, marksOf(text)]).toEqual([text, []])
+  })
+
+  it("marks the joiner between two faces and the tags of any other flag, one mark for each", () => {
+    expect(marksOf(`${SMILE}${ZWJ}${SMILE}`)).toEqual(["U+200D"])
+    expect(marksOf(`${FAMILY}${ZWJ}${SMILE}`)).toEqual(["U+200D"])
+    expect(marksOf(tagged("hi"))).toEqual(["U+E0068", "U+E0069", "U+E007F"])
+    expect(marksOf(tagged("gbeng").slice(2))).toEqual([
+      "U+E0067",
+      "U+E0062",
+      "U+E0065",
+      "U+E006E",
+      "U+E0067",
+      "U+E007F",
+    ])
+  })
+})
+
 describe("a script's source view", () => {
   it("copies the script's own characters from its box, a ZWJ or a BOM it holds too", () => {
     const text = "echo a\u200Db\uFEFFc\n"
