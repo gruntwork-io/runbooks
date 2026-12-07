@@ -55,6 +55,9 @@ afterEach(() => {
 
 const v0 = () => path.join(userData, "v0")
 
+/** The start of a path below v0. The scratch folder's own name, which holds `s-1`, never has it. */
+const inside = () => `${v0()}${path.sep}`
+
 /** What today's app keeps: a database, a folder of files for each session, and its sign-ins' folders. */
 function writeTodaysSessions(): void {
   const sessions = path.join(v0(), "sessions")
@@ -110,7 +113,8 @@ describe("removing the earlier version's saved sessions", () => {
 
     await removeIn({ isPackaged: true })
 
-    expect(log.join("\n")).not.toMatch(/sessions\.db|s-1|terraform|msal_token/u)
+    expect(log.join("\n")).not.toContain(inside())
+    expect(log.join("\n")).not.toMatch(/sessions\.db|terraform|msal_token/u)
   })
 
   it("leaves what is beside it: v1, a sibling that only starts with v0, and the settings", async () => {
@@ -319,7 +323,8 @@ describe("removing the earlier version's saved sessions", () => {
     expect(log).toHaveLength(1)
     expect(log[0]).toContain(v0())
     expect(log[0]).toContain("EACCES")
-    expect(log[0]).not.toMatch(/s-1|terraform/u)
+    expect(log[0]).not.toContain(inside())
+    expect(log[0]).not.toMatch(/terraform/u)
     // What it could not remove is still there, for the next launch.
     expect(existsSync(path.join(v0(), "sessions", "dirs", "s-1", "terraform.tfvars"))).toBe(true)
   })
