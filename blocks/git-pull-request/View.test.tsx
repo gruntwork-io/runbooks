@@ -489,7 +489,10 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(said()).toBe(
       "Runbooks couldn't read the repository's changes: git could not list the changes in /work/s/infra: fatal",
     )
-    act(() => void jest.advanceTimersByTime(3_000))
+    // After a failed answer it waits 6 seconds, twice the 3 it waits after one that came.
+    act(() => void jest.advanceTimersByTime(5_999))
+    expect(changesAsked(look)).toHaveLength(1)
+    act(() => void jest.advanceTimersByTime(1))
     expect(changesAsked(look)).toHaveLength(2)
     act(() =>
       look.asked

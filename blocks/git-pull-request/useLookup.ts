@@ -20,8 +20,23 @@ import type { PullRequestAsk } from "./asks.ts"
 export const POLL_MILLIS = 3_000
 
 /**
+ * The longest wait between polled asks after answers that failed: each
+ * failed answer doubles the wait (6, 12, 24 seconds), up to 30 seconds. A
+ * lookup that fails, such as git stopped after a minute in a repository too
+ * large to read, is asked again no sooner than that costs, not every 3
+ * seconds.
+ */
+const POLL_MAX_MILLIS = 30_000
+
+/** How long to wait after `failures` failed answers in a row: `POLL_MILLIS` after none. */
+const waitAfter = (failures: number): number =>
+  Math.min(POLL_MILLIS * 2 ** failures, POLL_MAX_MILLIS)
+
+/**
  * Asks `request` while there is one, and again `POLL_MILLIS` after each
- * answer, a failure's too: one ask is out at a time, however long it takes.
+ * answer, and twice as long after each failed answer in a row, up to
+ * `POLL_MAX_MILLIS` (`waitAfter`): one ask is out at a time, however long it
+ * takes.
  * It gives the latest answer decoded with `reply`, which stays while the
  * next is asked for, and for a new `request` until its answer comes (loading
  * only before the first). A new request, or none, stops the ask out and the
@@ -42,11 +57,13 @@ export function usePolled<A>(
     let current = true
     let stop = () => {}
     let wait: ReturnType<typeof setTimeout> | undefined
+    let failures = 0
     const once = () => {
       stop = ask((outcome) => {
         if (!current) return
         setAnswered(outcome)
-        wait = setTimeout(once, POLL_MILLIS)
+        failures = outcome._tag === "Failed" ? failures + 1 : 0
+        wait = setTimeout(once, waitAfter(failures))
       })
     }
     once()

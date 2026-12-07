@@ -82,7 +82,7 @@ The labels are asked for in the window only. An [AI agent](/commands/mcp/) sets 
 
 ### What files will be committed?
 
-After **Customize commit**, whether it is open or folded, the form has a folded **What files will be committed?** Opened, it says what the request would commit. It reads the repository's changes again 3 seconds after each answer while it stays open, and when **Base Branch** has stayed as typed for 300 milliseconds. It says one of three things:
+After **Customize commit**, whether it is open or folded, the form has a folded **What files will be committed?** Opened, it says what the request would commit. It reads the repository's changes again 3 seconds after each answer while it stays open, and when **Base Branch** has stayed as typed for 300 milliseconds. After an answer that failed it waits twice as long each time, 6, 12 and 24 seconds and then 30, and goes back to 3 seconds after one that comes. It says one of three things:
 
 - With files changed: "This pull request will commit **N** files (+A, −D) from the **Changed files** tab in the workspace panel. Review your changes there before creating the pull request." If the branch has commits the base branch doesn't, it adds: "It will also include the N commits already on this branch that the base branch does not have."
 - With no file changed and such commits: "There are no uncommitted file changes. This pull request will include the N commits already on this branch that the base branch does not have."

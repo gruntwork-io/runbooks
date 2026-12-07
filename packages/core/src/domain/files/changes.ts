@@ -24,7 +24,12 @@ import {
 } from "../../engine/protocol.ts"
 import type { GitError, SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
-import { type DiffEntry, GitClient, type StatusEntry } from "../../services/GitClient.ts"
+import {
+  type DiffCount,
+  type DiffEntry,
+  GitClient,
+  type StatusEntry,
+} from "../../services/GitClient.ts"
 import { joinedPath } from "../boilerplate/formSpec.ts"
 import { commitsAheadOfBase } from "../git/operations.ts"
 
@@ -39,6 +44,8 @@ interface Listed {
    * one entry, `/` at its end, when the folder is a repository of its own.
    */
   readonly folder: boolean
+  /** git lists it as `??`: no commit and no index entry has it, so git's diff against the commit has no counts for it. */
+  readonly untracked: boolean
 }
 
 /** Porcelain v1's XY code, trimmed, as a change against the commit. */
@@ -57,11 +64,11 @@ const changeOf = (status: string): Change =>
 const listedOf = (entries: ReadonlyArray<StatusEntry>): ReadonlyArray<Listed> =>
   entries.flatMap(({ path: at, status, origPath }): ReadonlyArray<Listed> => {
     const folder = at.endsWith("/")
-    const file = { path: folder ? at.slice(0, -1) : at, folder }
+    const file = { path: folder ? at.slice(0, -1) : at, folder, untracked: status === "??" }
     if (!/^[RC]/.test(status)) return [{ ...file, change: changeOf(status) }]
     const created = { ...file, change: "created" as const }
     return status.startsWith("R") && origPath !== undefined
-      ? [created, { path: origPath, change: "deleted", folder: false }]
+      ? [created, { path: origPath, change: "deleted", folder: false, untracked: false }]
       : [created]
   })
 
@@ -256,11 +263,53 @@ const cutPath = (path: string): string =>
   path.length <= MAX_NESTED_PATH_CHARS ? path : `${cutText(path, MAX_NESTED_PATH_CHARS - 1)}…`
 
 /**
- * What the changes of the repository at `folder` come to, read as
- * `readRepositoryChanges` reads them, so the lines add up to the tab's. The
- * commits ahead of `base` are counted as the run decides whether there is
- * anything to commit (`commitsAheadOfBase`); with no `base`, or when git
- * can't count them, none.
+ * git's line counts of `paths`, tracked files that changed, by path: one
+ * git that counts them, reading the text of none, or, should that fail (a
+ * blobless clone that can't fetch one file's committed version), one git
+ * for each path, so only a path git can't count goes without.
+ */
+const countsOf = (folder: string, paths: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const git = yield* GitClient
+    const all = yield* git.diffCounts(folder, paths).pipe(Effect.option)
+    const counts =
+      all._tag === "Some"
+        ? all.value
+        : yield* Effect.forEach(paths, (at) =>
+            git.diffCounts(folder, [at]).pipe(Effect.orElseSucceed((): DiffCount[] => [])),
+          ).pipe(Effect.map((each) => each.flat()))
+    return new Map(counts.map((stat) => [stat.path, stat]))
+  })
+
+/**
+ * The lines `file` adds and deletes: git's own counts for a file it has
+ * counts for, which is any tracked file that changed (none for a binary
+ * file, which git counts with `-`), else, for a file created that git has
+ * no counts for (an untracked one), its lines read from the file. Any other
+ * file, one git could not count, has none.
+ */
+const linesOf = (folder: string, file: Listed, stat: DiffCount | undefined) =>
+  Effect.gen(function* () {
+    if (stat !== undefined) return { additions: stat.additions, deletions: stat.deletions }
+    if (file.change !== "created") return { additions: 0, deletions: 0 }
+    const { additions, deletions } = yield* diffOf(
+      folder,
+      file,
+      undefined,
+      LIMITS.maxRepositoryDiffChars,
+    )
+    return { additions, deletions }
+  })
+
+/**
+ * What the changes of the repository at `folder` come to: the first
+ * `LIMITS.maxRepositoryChanges` files, in path order, have their lines
+ * counted, a tracked file's as git counts them (`GitClient.diffCounts`, one
+ * git for all of them: no file's text is read or diffed here, so 500 files
+ * of any size cost what git costs), an untracked file's from the file as
+ * `readRepositoryChanges` reads it. The commits ahead of `base` are counted
+ * as the run decides whether there is anything to commit
+ * (`commitsAheadOfBase`); with no `base`, or when git can't count them, none.
  */
 export const repositoryChangeSummary = (
   folder: string,
@@ -268,16 +317,25 @@ export const repositoryChangeSummary = (
 ): Effect.Effect<RepositoryChangeSummary, RepositoryUnreadable, FileSystem | GitClient> =>
   Effect.gen(function* () {
     const listed = yield* listChanges(folder)
-    const read = yield* readListed(folder, listed)
+    const shown = listed.slice(0, LIMITS.maxRepositoryChanges).filter((file) => !file.folder)
+    const tracked = shown.filter((file) => !file.untracked)
+    const counts =
+      tracked.length === 0
+        ? new Map<string, DiffCount>()
+        : yield* countsOf(
+            folder,
+            tracked.map((file) => file.path),
+          )
+    const lines = yield* Effect.forEach(shown, (file) =>
+      linesOf(folder, file, counts.get(file.path)),
+    )
     const nested = listed.filter((file) => file.folder).map((file) => file.path)
-    // `read` is the first of `listed`, in the same order: a folder it holds has no lines.
-    const counted = read.length - listed.slice(0, read.length).filter((file) => file.folder).length
     const ahead = base === undefined ? 0 : yield* commitsAheadOfBase(folder, base)
     return {
       files: listed.length - nested.length,
-      counted,
-      additions: read.reduce((total, file) => total + file.additions, 0),
-      deletions: read.reduce((total, file) => total + file.deletions, 0),
+      counted: shown.length,
+      additions: lines.reduce((total, each) => total + each.additions, 0),
+      deletions: lines.reduce((total, each) => total + each.deletions, 0),
       nested: nested.slice(0, MAX_NESTED_LISTED).map(cutPath),
       nestedCount: nested.length,
       ahead: Number.isInteger(ahead) && ahead >= 0 ? ahead : 0,

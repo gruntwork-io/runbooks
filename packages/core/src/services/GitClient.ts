@@ -158,12 +158,20 @@ export interface PushOptions {
   readonly setUpstream?: boolean
 }
 
-/** One file's worktree-vs-HEAD line counts (`git diff HEAD --numstat`). */
-export interface DiffEntry {
+/**
+ * One file's worktree-vs-HEAD line counts, as git counts them (`git diff
+ * HEAD --numstat`): none for a binary file, which git counts with `-`.
+ */
+export interface DiffCount {
   readonly path: string
-  readonly changeType: string
   readonly additions: number
   readonly deletions: number
+  readonly isBinary: boolean
+}
+
+/** One file's worktree-vs-HEAD line counts (`git diff HEAD --numstat`), and its committed text. */
+export interface DiffEntry extends DiffCount {
+  readonly changeType: string
   /** The file's content at HEAD; undefined when it has none (new file, unborn branch, binary), or when `originalTooLarge`. */
   readonly originalContent?: string | undefined
   /** The file's committed text is longer than GIT_FILE_BOUNDS, which `diff` doesn't hold. */
@@ -309,6 +317,17 @@ export interface GitClientShape {
     repoPath: string,
     paths?: ReadonlyArray<string>,
   ) => Effect.Effect<DiffEntry[], GitError | SpawnError>
+  /**
+   * The line counts of `paths`, each a path in the repository taken
+   * literally, as `diff` has them, without the committed text: one git that
+   * counts, and reads no file's text into Runbooks. A path that git does
+   * not list as changed has none. On an unborn branch it counts worktree vs
+   * index, as `diff` does. It writes nothing, the index included.
+   */
+  readonly diffCounts: (
+    repoPath: string,
+    paths: ReadonlyArray<string>,
+  ) => Effect.Effect<DiffCount[], GitError | SpawnError>
   /** Every changed and untracked file, as `git status --porcelain=v1`. It writes nothing, the index included (it takes no optional lock). */
   readonly status: (repoPath: string) => Effect.Effect<StatusEntry[], GitError | SpawnError>
   /**
