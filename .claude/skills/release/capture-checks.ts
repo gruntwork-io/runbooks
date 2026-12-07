@@ -139,8 +139,8 @@ export function watchPage(patterns: ReadonlyArray<PatternSource>): void {
 
 /**
  * Stops watchPage's watch, after one more read of the page, and gives each
- * line it saw that held one of its patterns: undefined when no watch runs.
- * It runs in the app's page, as watchPage does.
+ * line it saw that held one of its patterns, or undefined when watchPage
+ * hasn't run on the page. It runs in the app's page, as watchPage does.
  */
 export function stopPageWatch(): unknown {
   const stop: unknown = Reflect.get(window, "captureStopWatch")

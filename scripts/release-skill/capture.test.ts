@@ -153,3 +153,21 @@ describe("requireTool", () => {
     )
   })
 })
+
+describe("a recording's watch for private text", () => {
+  it("runs watchPage and stopPageWatch, which watch.test.ts tests, in the page", () => {
+    const watch = bodyOf("watchText")
+    expect(watch).toMatch(/await page\.evaluate\(\s*watchPage,/u)
+    expect(watch).toContain("await page.evaluate(stopPageWatch)")
+  })
+
+  it("starts before the first frame, and refuses what it saw before ffmpeg writes the file", () => {
+    const record = bodyOf("record")
+    const watch = record.indexOf("const stopWatch = await watchText(page, refused)")
+    const refuse = record.indexOf("refuseLines(await stopWatch(), refused)")
+    expect(watch).toBeGreaterThan(-1)
+    expect(watch).toBeLessThan(record.indexOf('"Page.startScreencast"'))
+    expect(refuse).toBeGreaterThan(record.indexOf('"Page.stopScreencast"'))
+    expect(refuse).toBeLessThan(record.indexOf('execFileSync("ffmpeg"'))
+  })
+})
