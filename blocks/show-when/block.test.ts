@@ -215,7 +215,7 @@ describe("ShowWhen's props", () => {
     expect(at('id="sw" equals="pick-provider" output="pick-provider.REGION"')).toEqual([
       "undeclaredOutput",
       "output",
-      '`output` on <ShowWhen id="sw"> reads pick-provider.REGION, and <Run id="pick-provider"> doesn\'t declare `REGION`. It declares: PROVIDER.',
+      '`output` on <ShowWhen id="sw"> reads pick-provider.REGION, and <Run id="pick-provider"> doesn\'t declare `REGION`. It declares: `PROVIDER`.',
     ])
     // A value naming the same block with another key is not what it reads.
     expect(at('id="sw" equals="pick-provider.PROVIDER" output="pick-provider.REGION"')[1]).toBe(

@@ -100,7 +100,7 @@ describe("the reference graph", () => {
       [
         "undeclaredOutput",
         5,
-        '`title` on <Run id="ship"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: path.',
+        '`title` on <Run id="ship"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: `path`.',
       ],
     ])
   })
@@ -144,7 +144,7 @@ describe("the reference graph", () => {
       [
         "undeclaredOutput",
         5,
-        '`title` on <CloudLogin id="cloud"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: path.',
+        '`title` on <CloudLogin id="cloud"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: `path`.',
       ],
     ])
   })
@@ -309,7 +309,7 @@ describe("the reference graph", () => {
         [
           "undeclaredOutput",
           5,
-          '`command` on <Run id="ship"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: path.',
+          '`command` on <Run id="ship"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: `path`.',
         ],
         [
           "undeclaredOutput",
@@ -346,7 +346,7 @@ describe("the reference graph", () => {
         '<Run id="a" command="echo {{ .outputs.b.other }}" />',
       ])
       expect(rest).toEqual([])
-      expect(found?.message).toEndWith(`It declares: ${"o".repeat(60)}…, ok.`)
+      expect(found?.message).toEndWith(`It declares: \`${"o".repeat(60)}…\`, \`ok\`.`)
     })
 
     // A name holds any text, a comma and a space too: a list of them shows where each starts and ends.
@@ -470,7 +470,7 @@ describe("the reference graph", () => {
         [
           "undeclaredOutput",
           12,
-          '`of` on <When> reads pick.REGION, and <Run id="pick"> doesn\'t declare `REGION`. It declares: PROVIDER.',
+          '`of` on <When> reads pick.REGION, and <Run id="pick"> doesn\'t declare `REGION`. It declares: `PROVIDER`.',
         ],
       ])
     })

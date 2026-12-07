@@ -163,7 +163,7 @@ test.describe("ShowWhen in the window", () => {
     await expect(
       frameOf(page, "no_key").getByLabel("Configuration errors", { exact: true }),
     ).toHaveText(
-      'Line 43: `output` on <ShowWhen id="no_key"> reads pick.REGION, and <Command id="pick"> doesn\'t declare `REGION`. It declares: PROVIDER.',
+      'Line 43: `output` on <ShowWhen id="no_key"> reads pick.REGION, and <Command id="pick"> doesn\'t declare `REGION`. It declares: `PROVIDER`.',
     )
     await expect(
       frameOf(page, "names_itself").getByLabel("Configuration errors", { exact: true }),
