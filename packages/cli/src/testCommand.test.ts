@@ -2805,6 +2805,65 @@ tests:
         expect(seen.runs).toBe(0)
       })
 
+      it("says a later test case has the same errors when it leaves out the same ones, whichever blocks its steps name", async () => {
+        runbook(
+          TWO_BROKEN,
+          `version: 1
+tests:
+  - name: names nothing
+    steps:
+      - block: fine
+  - name: names a block with no error
+    steps:
+      - block: fine
+        expect: config_error
+  - name: names it twice, and runs it
+    steps:
+      - block: fine
+        expect: config_error
+      - block: fine
+        expect: config_error
+      - block: fine
+`,
+        )
+        const { code, stdout } = await runTest(["rb", "--output", "json"])
+        expect(code).toBe(1)
+        const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+        expect(tests.map((test) => test.outcome)).toEqual(["failed", "failed", "failed"])
+        const [first, ...later] = tests
+        expect(first!.message).toStartWith("The runbook has 2 configuration errors")
+        expect(first!.message).toContain("\n[Script] Line 5:")
+        for (const test of later) {
+          expect(test.message).toStartWith("The runbook has the same 2 configuration errors")
+          expect(test.message).not.toContain("\n")
+        }
+        expect(seen.runs).toBe(0)
+      })
+
+      it("lists a set of errors once, however many test cases fail on it and whichever blocks they name", async () => {
+        const broken = 100
+        const cases = 40
+        runbook(
+          [
+            "# Broken",
+            ...Array.from({ length: broken }, (_, index) => `<Script id="b${index}" exit="x" />`),
+            ...Array.from({ length: cases }, (_, index) => `<Script id="c${index}" say={["x"]} />`),
+          ].join("\n\n"),
+          `version: 1\ntests:\n${Array.from({ length: cases }, (_, index) => `  - name: case-${index}\n    steps:\n      - block: c${index}\n        expect: config_error\n`).join("")}`,
+        )
+        const { code, stdout } = await runTest(["rb"])
+        expect(code).toBe(1)
+        expect(stdout).toContain(`Results: 0 passed, ${cases} failed`)
+        expect(stdout.match(/^ {4}Error: The runbook has 100 configuration errors/gm)).toHaveLength(
+          1,
+        )
+        expect(
+          stdout.match(/^ {4}Error: The runbook has the same 100 configuration errors/gm),
+        ).toHaveLength(cases - 1)
+        expect(stdout.match(/^ {4}\[Script\] /gm)).toHaveLength(broken)
+        expect(seen.runs).toBe(0)
+      }, 60_000)
+
       it("fails a test case on the error of a block with no id, which no step can name, though it names a repeated id", async () => {
         runbook(
           [
