@@ -287,11 +287,18 @@ const decodeExpiry = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.DateTi
  * invisible character) names nothing, and the error is a refusal as any
  * other. Its name, which a person reads, is marked and cut
  * (`shownTargetName`). The provider's line may be a megabyte, and each
- * client gets what is kept here.
+ * client gets what is kept here. `data` is what the error holds beyond its
+ * kind, which the transport takes out of it; the wire's type has the kind,
+ * so it is put back.
  */
-function interactionOf(data: unknown): NonNullable<CredentialError["interaction"]> | undefined {
+function interactionOf(data: {
+  readonly [field: string]: unknown
+}): NonNullable<CredentialError["interaction"]> | undefined {
   const named = Option.getOrUndefined(
-    Schema.decodeUnknownOption(Wire.InteractionRequiredData)(data),
+    Schema.decodeUnknownOption(Wire.InteractionRequiredData)({
+      ...data,
+      kind: "interactionRequired",
+    }),
   )
   if (named === undefined) return undefined
   const { level, id, name } = named
@@ -423,7 +430,8 @@ export const openPluginProvider = (
         Schema.decodeUnknownOption(RequirementsData)(error.data["unmet"]),
       )
       const tool = Option.getOrUndefined(Schema.decodeUnknownOption(ToolData)(error.data))
-      const interaction = interactionOf(error.data)
+      const interaction =
+        error.kind === "interactionRequired" ? interactionOf(error.data) : undefined
       return new CredentialError({
         kind: error.kind,
         message,
@@ -431,9 +439,7 @@ export const openPluginProvider = (
         ...(error.kind === "toolMissing" && tool !== undefined
           ? { tool: { name: tool.tool, installUrl: tool.installUrl } }
           : {}),
-        ...(error.kind === "interactionRequired" && interaction !== undefined
-          ? { interaction }
-          : {}),
+        ...(interaction === undefined ? {} : { interaction }),
       })
     }
 

@@ -147,6 +147,7 @@ import {
   type LevelLook,
   type MethodLook,
   type OutputDecls,
+  reachIdIssue,
   roleEnvName,
   roleKey,
 } from "@runbooks/blocks-core/contract"
@@ -191,7 +192,7 @@ import { CREDENTIAL_CALL_BOUNDS } from "../credential/plugin.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import { cutText } from "../cut-text.ts"
 import type { CredentialStore } from "./credentialStore.ts"
-import type { RoleRead } from "./roleIds.ts"
+import { quoted, type RoleRead } from "./roleIds.ts"
 import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { said } from "../domain/boilerplate/said.ts"
@@ -1455,16 +1456,16 @@ export function makeCredentials(
         ...(label === undefined ? {} : { label }),
         ...(when === undefined ? {} : { when }),
       }
+      const invalid = (words: string): ReachRow => ({
+        ...shown,
+        status: "invalid",
+        message: shownWords(words, secretsOf(credential)),
+      })
       if (id._tag === "NotNeeded") return { ...shown, status: "notNeeded" }
       if (id._tag === "Invalid")
-        return {
-          ...shown,
-          status: "invalid",
-          message: shownWords(
-            `The ID of the role "${role.role}"${id.quoted === undefined ? "" : `, ${id.quoted},`} ${id.problem}.`,
-            secretsOf(credential),
-          ),
-        }
+        return invalid(
+          `The ID of the role "${role.role}"${id.quoted === undefined ? "" : `, ${id.quoted},`} ${id.problem}.`,
+        )
       if (id._tag === "Pending")
         return {
           ...shown,
@@ -1472,6 +1473,14 @@ export function makeCredentials(
           ...(id.blocks.length === 0 ? {} : { pendingOn: id.blocks }),
         }
       const own = id._tag === "Own" ? identity.targets[reach.level] : undefined
+      // The provider names its own target, but the id goes back to it in a check as a role's id does.
+      if (own !== undefined && own !== null) {
+        const issue = reachIdIssue(own.id)
+        if (issue !== undefined)
+          return invalid(
+            `The ID of the role "${role.role}", ${quoted(own.id)}, from the sign-in, ${issue}.`,
+          )
+      }
       const target = id._tag === "Known" ? { id: id.id, name: undefined } : own
       if (target === undefined || target === null) return { ...shown, status: "pending" }
       const last = credential.answers.get(roleKey(role.role))
