@@ -78,6 +78,19 @@
  * - The plugin refuses with pinMismatch a subscription pin that is not in
  *   the pinned tenant or the login's own; the fake takes a subscription
  *   from any tenant.
+ * - A subscription pin alone makes the plugin answer the subscription's
+ *   tenant too; the fake answers the subscription only and leaves the
+ *   tenant unchosen, for a login that does not come with one.
+ * - The plugin refuses a select of a subscription other than the pinned one
+ *   naming the chosen subscription by its name, "The block pins
+ *   subscription X, not Fake Workload."; the fake names it by its id.
+ * - A tenant pin written in capitals: the plugin lower-cases it in the
+ *   words of a select it refuses, "The block pins tenant x, not y."; the
+ *   fake keeps it as written. Both keep a subscription pin as written.
+ * - A tenant pin that is neither an id nor a domain, a display name such as
+ *   Fake Fabrikam, is refused by the plugin with invalidParams at detect
+ *   and signIn, naming the pin; the fake refuses it with pinMismatch: "The
+ *   login cannot reach tenant Fake Fabrikam."
  */
 import type { FakeScript } from "@runbooks/core/credential/fake"
 
