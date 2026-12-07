@@ -572,6 +572,12 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           if (login.expired === true)
             return yield* refusal("expired", "The login has expired: sign in again.")
+          // The plugin takes the sign-in's token in its own tenant before it reads a pin, so a login
+          // whose own tenant wants the person is answered for that tenant, whatever the pin names.
+          for (const [level, id] of Object.entries(login.targets ?? {})) {
+            const own = targetOf(script, level, id)
+            if (own !== undefined) yield* needsInteraction(script, login, level, own)
+          }
           // A pin may name a target by its domain, as written: the checks take its id.
           const ids = Object.fromEntries(
             Object.entries(pins).map(([level, id]) => [
