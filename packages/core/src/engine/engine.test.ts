@@ -2529,6 +2529,46 @@ describe("Engine values", () => {
     )
   })
 
+  it("takes a map's default from an output's JSON, and keeps the map the person changed when the output moves", async () => {
+    let ran = 0
+    const reads: Script = () => {
+      ran += 1
+      const value = JSON.stringify({ app_dev: `${ran}111`, app_prod: `${ran}222` })
+      return Stream.make({ _tag: "Output", key: "ids", value })
+    }
+    const { script, seen } = recorder()
+    const runbook = [
+      '<Run id="read_ids" command="reads" outputs={["ids"]} />',
+      withFields('<Form id="ids">', [
+        "- name: SubscriptionIds",
+        "  type: map",
+        '  default: "{{ .outputs.read_ids.ids }}"',
+      ]),
+      '<Run id="use" command="record" inputsId="ids" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { reads, record: script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("read_ids")
+        yield* rb.wait("read_ids")
+        const [read] = (yield* rb.fields("ids")) ?? []
+        expect(read?.resolvedValue).toEqual(shown({ app_dev: "1111", app_prod: "1222" }))
+        yield* rb.set("ids", { SubscriptionIds: { app_dev: "9999", app_prod: "1222" } })
+        expect(yield* rb.run("ids")).toEqual({ _tag: "Submitted" })
+        yield* rb.run("read_ids")
+        yield* rb.wait("read_ids")
+        const [kept] = (yield* rb.fields("ids")) ?? []
+        expect(kept?.value).toEqual(shown({ app_dev: "9999", app_prod: "1222" }))
+        yield* rb.run("use")
+        yield* rb.wait("use")
+        expect(seen).toEqual([{ SubscriptionIds: { app_dev: "9999", app_prod: "1222" } }])
+      }),
+    )
+  })
+
   it("is the error of a default that reads a field with an error of a form its block reads, without its value", async () => {
     const runbook = [
       withFields('<Form id="f2">', [
