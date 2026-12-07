@@ -181,23 +181,30 @@ export interface CutLine {
  * `output` with each line that came in pieces joined, as `wholeLines` joins
  * them, but no more than `maxLength` characters of a line kept: the rest is
  * counted, not held. For a reader that shows lines, so a line of any length
- * costs it no more than `maxLength`.
+ * costs it no more than `maxLength`. The line is cut as `cutText` cuts it
+ * whole, whatever the pieces: one unit more than it keeps is held until the
+ * line ends, which says whether the cut parts a pair, as a piece may end
+ * between its two halves.
  */
 export const linesCut = <E, R>(
   output: Stream.Stream<OutputLine, E, R>,
   maxLength: number,
-): Stream.Stream<CutLine, E, R> =>
-  output.pipe(
+): Stream.Stream<CutLine, E, R> => {
+  /** A line held, with its one extra unit, as its readers get it. */
+  const finished = (held: CutLine): CutLine => {
+    const kept = cutText(held.line, maxLength)
+    return { ...held, line: kept, cut: held.cut + held.line.length - kept.length }
+  }
+  return output.pipe(
     Stream.mapAccum(
       (): ReadonlyMap<OutputLine["source"], CutLine> => new Map(),
       (started, piece) => {
         const before = started.get(piece.source) ?? { line: "", source: piece.source, cut: 0 }
-        // Once a line is cut, nothing after the cut is kept: not a unit that fits.
-        const kept = before.cut > 0 ? "" : cutText(piece.line, maxLength - before.line.length)
+        const held = piece.line.slice(0, Math.max(0, maxLength + 1 - before.line.length))
         const line: CutLine = {
-          line: before.line + kept,
+          line: before.line + held,
           source: piece.source,
-          cut: before.cut + piece.line.length - kept.length,
+          cut: before.cut + piece.line.length - held.length,
         }
         const next = new Map(started)
         if (piece.continues) {
@@ -205,12 +212,13 @@ export const linesCut = <E, R>(
           return [next, []] as const
         }
         next.delete(piece.source)
-        return [next, [line]] as const
+        return [next, [finished(line)]] as const
       },
       // As `wholeLines`: a line is left here only if output was cut short.
-      { onHalt: (started) => [...started.values()] },
+      { onHalt: (started) => [...started.values()].map(finished) },
     ),
   )
+}
 
 /**
  * The characters in `text` as a person counts them: Unicode code points, so
@@ -401,7 +409,10 @@ export interface DrainedOutput {
 /**
  * A collector of one source's lines as its pieces come, that holds what
  * `quoteLines(bounds)` keeps of them: each line cut at `bounds.lineChars`
- * as its pieces come, so a line of any length costs a bounded amount.
+ * as its pieces come, so a line of any length costs a bounded amount. One
+ * unit more than the line keeps is held until it ends, so `kept.add` cuts
+ * the line as it cuts it whole, whatever the pieces: a piece may end between
+ * the two halves of a pair, and the unit after the cut says whether it does.
  */
 const quotedSource = (bounds: TextBounds) => {
   const kept = keepHeadAndTail(bounds)
@@ -409,8 +420,7 @@ const quotedSource = (bounds: TextBounds) => {
   return {
     add: (piece: OutputLine): void => {
       const before = open ?? { line: "", cut: 0 }
-      // A piece cut here never ends in half a character, as `kept.add` cuts a whole line.
-      const text = cutText(piece.line, bounds.lineChars - before.line.length)
+      const text = piece.line.slice(0, Math.max(0, bounds.lineChars + 1 - before.line.length))
       open = { line: before.line + text, cut: before.cut + piece.line.length - text.length }
       if (piece.continues) return
       kept.add(open.line, open.cut)
