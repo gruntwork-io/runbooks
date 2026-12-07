@@ -71,7 +71,7 @@ const field = (
   name: string,
   rest:
     | DistributiveOmit<ToyField, "name">
-    | DistributiveOmit<Extract<ToyField, { readonly type: "string" }>, "name" | "type"> = {},
+    | Omit<Extract<ToyField, { readonly type: "string" }>, "name" | "type"> = {},
 ): ToyField => ({ name, type: "string", ...rest })
 
 /** A length rule from `min` to `max`. */

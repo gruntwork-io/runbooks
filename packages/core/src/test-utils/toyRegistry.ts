@@ -348,16 +348,25 @@ export const ToyField = Schema.Union([
     type: Schema.Literal("string"),
     ...toyFields,
     multiline: Schema.optionalKey(Schema.Literal(true)),
-    markdown: Schema.optionalKey(Schema.Never),
-  }),
-  // Markdown, as a `Field`'s is: for a box of several lines, and no secret.
-  Schema.Struct({
-    type: Schema.Literal("string"),
-    ...toyFields,
-    sensitive: Schema.optionalKey(Schema.Literal(false)),
-    multiline: Schema.Literal(true),
-    markdown: Schema.Literal(true),
-  }),
+    markdown: Schema.optionalKey(Schema.Literal(true)),
+  }).check(
+    // Markdown is a member of `Field` of its own, which a decode of a union would report the problems of
+    // with every string field's, so the one struct checks what that member's type says.
+    Schema.makeFilter(
+      (text: {
+        readonly multiline?: true
+        readonly markdown?: true
+        readonly sensitive?: boolean
+      }) =>
+        text.markdown === undefined
+          ? undefined
+          : text.multiline !== true
+            ? "its markdown needs multiline, as a one-line box has no preview"
+            : text.sensitive === true
+              ? "its markdown can't be sensitive, as a preview draws the value in clear"
+              : undefined,
+    ),
+  ),
   Schema.Struct({ type: Schema.Literal("int"), ...toyFields }),
   Schema.Struct({ type: Schema.Literal("float"), ...toyFields }),
   Schema.Struct({ type: Schema.Literal("bool"), ...toyFields }),
@@ -379,8 +388,9 @@ export type ToyField = typeof ToyField.Type
 const ruleOf = (rule: typeof ToyRule.Type): Validation =>
   rule.kind === "regex" ? Option.getOrThrow(regexRule(rule.pattern, rule.message)) : rule
 
-export const toyFormSpec = (fields: ReadonlyArray<ToyField>): FormSpec => ({
-  fields: fields.map((field): Field => ({
+/** A `Field` for a toy field, its flags defaulting to off. The decode of a markdown one checked that it is multiline and no secret. */
+const toField = (field: ToyField): Field => {
+  const filled = {
     description: "",
     required: false,
     sensitive: false,
@@ -388,7 +398,14 @@ export const toyFormSpec = (fields: ReadonlyArray<ToyField>): FormSpec => ({
     hidden: false,
     ...field,
     validations: (field.validations ?? []).map(ruleOf),
-  })),
+  }
+  if (filled.type !== "string") return filled
+  const { markdown, ...text } = filled
+  return markdown === true ? { ...text, sensitive: false, multiline: true, markdown } : text
+}
+
+export const toyFormSpec = (fields: ReadonlyArray<ToyField>): FormSpec => ({
+  fields: fields.map(toField),
   sections: [],
 })
 
