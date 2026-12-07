@@ -2565,6 +2565,34 @@ tests:
       expect(code).toBe(0)
     })
 
+    it("keeps its report to a bound, however many blocks are broken and test cases fail on them", async () => {
+      const broken = 5_000
+      const cases = 50
+      runbook(
+        [
+          "# Broken",
+          ...Array.from({ length: broken }, (_, index) => `<Script id="b${index}" exit="x" />`),
+        ].join("\n\n"),
+        `version: 1\ntests:\n${Array.from({ length: cases }, (_, index) => `  - name: case-${index}\n    steps:\n      - block: b0\n`).join("")}`,
+      )
+      const { code, stdout } = await runTest(["rb"])
+      expect(code).toBe(1)
+      expect(stdout).toContain(`Results: 0 passed, ${cases} failed`)
+      // The window lists a runbook's first 100 errors and one that counts the rest,
+      // and so does the report: under the runbook's name, and in the first test
+      // case that fails on them. Each later case says it has the same.
+      expect(stdout.split("\n").length).toBeLessThan(350)
+      expect(stdout.length).toBeLessThan(100_000)
+      expect(stdout.match(/^ {4}\[Script\] /gm)).toHaveLength(100 + 1)
+      expect(stdout.match(/^ {4}Error: The runbook has 5000 configuration errors/gm)).toHaveLength(
+        1,
+      )
+      expect(
+        stdout.match(/^ {4}Error: The runbook has the same 5000 configuration errors/gm),
+      ).toHaveLength(cases - 1)
+      expect(stdout).toContain("And 4900 more errors from here on, not listed one by one.\n")
+    }, 180_000)
+
     it("passes a test case with a config_error step, judged by its steps, and leaves the errors of other blocks alone", async () => {
       runbook(
         MISCONFIGURED,
