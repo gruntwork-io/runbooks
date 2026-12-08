@@ -82,9 +82,10 @@ export {
 /**
  * A block's id, as a summary or view names it, and the status of a block
  * with a lifecycle (`BlockSummary.status`), which a window reads by name:
- * it reaches the block contract through this module only.
+ * it reaches the block contract through this module only. The machine
+ * effects too, whose order the trust prompt lists them in.
  */
-export { BlockId } from "@runbooks/blocks-core/contract"
+export { BlockId, MachineEffect } from "@runbooks/blocks-core/contract"
 export { BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
 

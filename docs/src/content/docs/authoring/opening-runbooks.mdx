@@ -29,7 +29,7 @@ For remote sources, Runbooks clones the repository that holds the runbook and op
 
 A runbook opens untrusted. Until the person running it clicks **I trust this runbook**, nothing in it runs: no script, no sign-in, no clone, no template. Its blocks say "Waiting for you to trust this runbook." Markdown and display blocks, such as an `<Admonition>`, show as usual, but for a [`<TemplateInline>`](/authoring/blocks/templateinline/) preview: its template is code, so it renders only after the click. A [`<DirPicker>`](/authoring/blocks/dirpicker/) lists its folders only after it too, since listing reads this computer's disk.
 
-The prompt, "Make sure you trust this runbook", lists each block that declares what it may do:
+The prompt, "Make sure you trust this runbook", lists what its blocks may do:
 
 | The prompt says a block may | Blocks |
 |-----------------------------|--------|
@@ -39,10 +39,10 @@ The prompt, "Make sure you trust this runbook", lists each block that declares w
 | connect over the network | The sign-in blocks, `<GitClone>`, `<GitPullRequest>` |
 | push changes to remote repositories | `<GitPullRequest>` |
 | open your web browser | The sign-in blocks |
-| render the file its template shows | `<TemplateInline>`, with or without `generateFile` |
 | list the folders under its root folder | `<DirPicker>` |
+| render the file its template shows | `<TemplateInline>`, with or without `generateFile` |
 
-Each line names the block's tag, its `id` and its `title` in quotation marks, such as "`<Command>` deploy “Deploy the app” may run commands and scripts on this computer." The title is the runbook author's text, so the prompt quotes it and marks any invisible character in it. Give each block a `title` that says what it does: the prompt is where the reader decides.
+Each line names the tags whose blocks may do the same things, in the order each first appears in the runbook, then those things, in the table's order, such as "`<Command>` `<Check>` `<Finish>` may run commands and scripts on this computer." A tag is on one line, however many blocks of it the runbook holds, and says what any of them may do: a runbook with a `<TemplateInline>` that sets `generateFile` and one that doesn't gets "`<TemplateInline>` may create and change files and render the file its template shows." The prompt names no block by its `id` or `title`: each block says "Waiting for you to trust this runbook." where it shows.
 
 - **Trust covers what the reader was shown.** It is for the runbook and every file its blocks name, such as scripts and templates, as they were when the prompt showed them. If one changes before the click, nothing is trusted, and the prompt lists what the runbook holds now.
 - **Runbooks remembers it.** Opening the runbook again resumes its [session](/commands/sessions/) trusted, while the runbook and its files are unchanged. After a change, the reader is asked again, and each block whose text or files changed starts over.

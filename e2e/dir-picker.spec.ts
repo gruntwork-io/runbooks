@@ -39,8 +39,8 @@ test.describe("DirPicker in the window", () => {
     ).toBeVisible()
     await expect(target.getByRole("combobox")).toHaveCount(0)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    await expect(prompt.getByRole("listitem").filter({ hasText: "<DirPicker> target" })).toHaveText(
-      "<DirPicker> target Pick the environment folder may list the folders under its root folder.",
+    await expect(prompt.getByRole("listitem").filter({ hasText: "<DirPicker>" })).toHaveText(
+      "<DirPicker> may list the folders under its root folder.",
     )
     await trust(page)
 

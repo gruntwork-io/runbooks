@@ -76,8 +76,9 @@ test.describe("GitClone in the window", () => {
     const missing = page.locator("#runbook-block-missing")
 
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
-    await expect(prompt.getByRole("listitem").filter({ hasText: "<GitClone> clone" })).toHaveText(
-      "<GitClone> clone Clone the infrastructure repository may run commands and scripts on this computer, connect over the network and clone and change git repositories.",
+    // One row for the runbook's four GitClones: no other tag may do just what they may.
+    await expect(prompt.getByRole("listitem").filter({ hasText: "<GitClone>" })).toHaveText(
+      "<GitClone> may run commands and scripts on this computer, clone and change git repositories and connect over the network.",
     )
     await trust(page)
 

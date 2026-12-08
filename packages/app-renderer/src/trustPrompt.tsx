@@ -1,6 +1,8 @@
 /**
  * The trust prompt. While the session is untrusted it says what trusting it
- * allows: each block that declares an effect, each effect in plain words.
+ * allows, each effect in plain words: a row for each set of things a tag of
+ * block may do, naming every tag that may do just those, and no block's id
+ * or title.
  * Its button asks the engine to trust the session (`Following.trust`), and
  * it goes once the session's events say the session is trusted. Its
  * heading, first line and button are the old app's banner's. Below the
@@ -23,7 +25,7 @@
  * A block that reads view data (`DocumentBlock.viewDataDoes`) waits for
  * trust, a display one too: the engine reads it only once trusted, as
  * TemplateInline's file rendered or DirPicker's folders listed. The prompt
- * lists it with what it may do, what its read does among them.
+ * lists its tag with what it may do, what its read does among them.
  *
  * It lists the blocks of the runbook the page draws, and its button trusts
  * that runbook's hash (`DocumentView.hash`). Once the engine said the
@@ -33,8 +35,13 @@
  */
 import { Effect } from "effect"
 import { AlertTriangle } from "lucide-react"
-import { useContext, useLayoutEffect, useRef, useState } from "react"
-import type { DocumentBlock, DocumentView, TrustChanges } from "@runbooks/core/protocol"
+import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react"
+import {
+  type DocumentBlock,
+  type DocumentView,
+  MachineEffect,
+  type TrustChanges,
+} from "@runbooks/core/protocol"
 import { viewDataDoesOf } from "./byClass.ts"
 import {
   FollowingContext,
@@ -43,11 +50,9 @@ import {
   useTrust,
   useTrusting,
 } from "./following.ts"
-import { ScriptText } from "./scriptText.tsx"
 import { changeOver } from "./trust.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
-type MachineEffect = Configured["effects"][number]
 
 /** What `effect` lets a block do, after "may". */
 function allows(effect: MachineEffect): string {
@@ -90,10 +95,53 @@ function waitsForTrust(block: Configured): boolean {
   }
 }
 
-/** What trusting the session lets `block` do, after "may": its effects', then its view data's read's. */
-function allowsOf(block: Configured): ReadonlyArray<string> {
-  const does = viewDataDoesOf(block)
-  return [...block.effects.map(allows), ...(does === undefined ? [] : [does])]
+/** The tags that trusting lets do one same set of things, and those things, after "may": a row of the prompt. */
+interface Allowed {
+  readonly tags: ReadonlyArray<string>
+  readonly phrases: ReadonlyArray<string>
+}
+
+/**
+ * What trusting lets the blocks of `blocks` do, a row for each set of
+ * things. A tag may do what any configured block of it may: blocks of one
+ * tag can differ, as a chooser's props pick its class (TemplateInline's
+ * `generateFile` adds "create and change files"). A tag that may do nothing
+ * has no row. Tags that may do the same set share a row, which names them
+ * in the order each first appears in the runbook, by its first block,
+ * whatever that block does, and the rows follow the first appearance of any
+ * of their tags. A row's words are its effects in the order `MachineEffect`
+ * defines them, then its reads of view data, sorted, so the order blocks
+ * list them in changes nothing.
+ */
+function allowedOf(blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<Allowed> {
+  const tags = new Map<
+    string,
+    { readonly effects: Set<MachineEffect>; readonly reads: Set<string> }
+  >()
+  for (const block of blocks) {
+    const tag = tags.get(block.tag) ?? { effects: new Set(), reads: new Set() }
+    tags.set(block.tag, tag)
+    if (block._tag !== "Configured") continue
+    for (const effect of block.effects) tag.effects.add(effect)
+    const does = viewDataDoesOf(block)
+    if (does !== undefined) tag.reads.add(does)
+  }
+  const rows = new Map<
+    string,
+    { readonly tags: Array<string>; readonly phrases: ReadonlyArray<string> }
+  >()
+  for (const [tag, { effects, reads }] of tags) {
+    if (effects.size === 0 && reads.size === 0) continue
+    const phrases = [
+      ...MachineEffect.literals.filter((effect) => effects.has(effect)).map(allows),
+      ...[...reads].sort(),
+    ]
+    const key = JSON.stringify(phrases)
+    const row = rows.get(key) ?? { tags: [], phrases }
+    row.tags.push(tag)
+    rows.set(key, row)
+  }
+  return [...rows.values()]
 }
 
 /** `phrases` as one: "a", "a and b", "a, b and c". */
@@ -176,12 +224,11 @@ export function TrustPrompt({
   const ended = useEnded()
   const following = useContext(FollowingContext)
   if (trust === undefined || trust.trusted || instructionMode || ended !== undefined) return null
-  const configured = (changed?.blocks ?? document.blocks).filter(
-    (block): block is Configured => block._tag === "Configured",
-  )
+  const blocks = changed?.blocks ?? document.blocks
+  const configured = blocks.filter((block): block is Configured => block._tag === "Configured")
   if (!configured.some(waitsForTrust)) return null
   const declaring = configured.filter((block) => block.effects.length > 0)
-  const listed = configured.filter((block) => allowsOf(block).length > 0)
+  const listed = allowedOf(blocks)
   return (
     <section className="trust runbook-block" aria-label="Trust this runbook">
       <AlertTriangle />
@@ -206,19 +253,15 @@ export function TrustPrompt({
         </p>
         {listed.length === 0 ? null : (
           <ul aria-label="What trusting it allows">
-            {listed.map((block) => (
-              <li key={block.index}>
-                <code>{`<${block.tag}>`}</code>
-                {block.id === undefined ? "" : ` ${block.idAsWritten ?? block.id}`}
-                {block.title === undefined ? null : (
-                  <>
-                    {" "}
-                    <q>
-                      <ScriptText text={block.title} oneLine />
-                    </q>
-                  </>
-                )}
-                {` may ${joined(allowsOf(block))}.`}
+            {listed.map(({ tags, phrases }) => (
+              <li key={tags.join(" ")}>
+                {tags.map((tag, place) => (
+                  <Fragment key={tag}>
+                    {place === 0 ? "" : " "}
+                    <code>{`<${tag}>`}</code>
+                  </Fragment>
+                ))}
+                {` may ${joined(phrases)}.`}
               </li>
             ))}
           </ul>

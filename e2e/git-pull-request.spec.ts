@@ -133,10 +133,8 @@ test.describe("GitPullRequest in the window", () => {
       }
 
       const prompt = page.getByRole("region", { name: "Trust this runbook" })
-      await expect(
-        prompt.getByRole("listitem").filter({ hasText: "<GitPullRequest> pr" }),
-      ).toHaveText(
-        "<GitPullRequest> pr Open a pull request may run commands and scripts on this computer, connect over the network, clone and change git repositories and push changes to remote repositories.",
+      await expect(prompt.getByRole("listitem").filter({ hasText: "<GitPullRequest>" })).toHaveText(
+        "<GitPullRequest> may run commands and scripts on this computer, clone and change git repositories, connect over the network and push changes to remote repositories.",
       )
       await trust(page)
 
@@ -354,9 +352,9 @@ test.describe("GitPullRequest in the window", () => {
     const mr = page.locator("#runbook-block-mr")
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     await expect(
-      prompt.getByRole("listitem").filter({ hasText: "<GitLabMergeRequest> mr" }),
+      prompt.getByRole("listitem").filter({ hasText: "<GitLabMergeRequest>" }),
     ).toHaveText(
-      "<GitLabMergeRequest> mr Open a merge request may run commands and scripts on this computer, connect over the network, clone and change git repositories and push changes to remote repositories.",
+      "<GitLabMergeRequest> may run commands and scripts on this computer, clone and change git repositories, connect over the network and push changes to remote repositories.",
     )
     await trust(page)
     await expect(mr.locator(".form-label")).toHaveText(["MR Title*", "MR Description", "Labels"])

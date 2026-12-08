@@ -107,7 +107,7 @@ The dropdowns mark each character in a name that a reader doesn't see, such as o
 - `rootDir` is relative to the runbook's folder, and stays inside it. Before, an absolute path also worked when it was inside the session's directory or a cloned repository.
 - A folder whose real path leaves the runbook's folder, or the repository, through a symbolic link, isn't listed: its dropdown says so. A folder you may not open says it could not be read.
 - A dropdown lists at most 1,000 folders, and there are at most 32 dropdowns. The names in all the dropdowns come to at most 262,144 characters, each counted as JSON writes it, in quotes and with a control character as six, or with each character a reader doesn't see marked, whichever is longer. Past that, a dropdown lists only its first folders, or none, and says so.
-- The dropdowns show once the user trusts the runbook, and the trust prompt lists the block. Before, they showed as the runbook opened.
+- The dropdowns show once the user trusts the runbook, and the trust prompt lists its tag. Before, they showed as the runbook opened.
 - The box is labelled **Path**, and `pathLabel` is a caption over it. The block needs a `title`. Before, it defaulted to "Select Directory".
 - A runbook test fills in the path from its `inputs`. Before, `runbooks test` couldn't run the block.
 - In [instruction mode](/intro/instruction-mode/), the block shows its dropdowns in a session the user trusted before, as it does otherwise; instruction mode doesn't ask for trust, so in any other session it says to type the path. Before, it showed an instruction to choose a folder.
