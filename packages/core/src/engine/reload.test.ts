@@ -288,6 +288,9 @@ const opened = Effect.gen(function* () {
     form: (block: string) => Effect.map(engine.getBlock(target(block)), asForm),
     set: (block: string, values: Readonly<Record<string, string>>) =>
       engine.setValues({ ...target(block), values }),
+    /** Enters `value` in place of the output `from`'s `key` the task `block`'s env reads. */
+    enter: (block: string, from: string, key: string, value: string) =>
+      engine.enterOutputs({ ...target(block), outputs: [{ block: blockId(from), key, value }] }),
     session: engine.getSession({ session }),
     document: engine.getDocument({ session }),
     /** Saves `text` at `file`, as an editor would. */
@@ -2398,8 +2401,8 @@ describe("a reload that starts every block over", () => {
    * `suffix` on each id: a form, and one whose field's default renders
    * until the next reload (`SLOW`), tasks that publish outputs and read one
    * another, a note, a preview, a folder picker, a login that reads the
-   * form, a task whose script is a file, and one an agent runs; then a
-   * fence, a snippet, and `extra` notes.
+   * form, a task whose script is a file and whose env reads an output, and
+   * one an agent runs; then a fence, a snippet, and `extra` notes.
    */
   /** What a template that renders until the next reload calls. */
   const SLOW = "slow"
@@ -2423,7 +2426,7 @@ describe("a reload that starts every block over", () => {
       // Its read of its view data fails, which the session logs once.
       `<Gauge id="gauge${suffix}" value="die" />`,
       `<CloudLogin id="cloud${suffix}" account="111" note="v${version}" region="{{ .inputs.region${version} }}" inputsId="form${suffix}" />`,
-      `<Script id="script${suffix}" path="deploy.sh" />`,
+      `<Script id="script${suffix}" path="deploy.sh" env={{ OUT: "{{ .outputs.task${suffix}.out }}" }} />`,
       `<Run id="agent${suffix}" command="agent${version}" />`,
       `<Written id="written${suffix}" />`,
       ["```", `version ${version}`, "```"].join("\n"),
@@ -2469,6 +2472,8 @@ describe("a reload that starts every block over", () => {
             yield* rb.reset(`written${suffix}`)
           }
           yield* rb.wait(`cloud${suffix}`)
+          // A value entered in place of an output its env reads, which a reload keeps with the block.
+          yield* rb.enter(`script${suffix}`, `task${suffix}`, "out", `typed ${version}`)
           // An agent's run waits for the person's approval as the runbook reloads.
           const asked = yield* Effect.provideService(rb.start(`agent${suffix}`), Caller, {
             origin: "agent",

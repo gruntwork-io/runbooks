@@ -164,7 +164,33 @@ const stall = defineTask({
   instruction: () => [],
 })
 
-const REGISTRY = { ...TOY_REGISTRY, Shell: shell, Mint: mint, Stall: stall, FileForm: fileForm }
+/** What each `Probe` run got in its environment, by its `command`: a test's look at what went in. */
+const probed = new Map<string, Readonly<Record<string, string>>>()
+
+/** A `Shell` whose run notes the environment it got (`probed`). */
+const probe = defineTask({
+  ...shell,
+  name: "Probe",
+  run: (p, input) =>
+    Stream.suspend(() => {
+      probed.set(
+        p.command ?? "",
+        Object.fromEntries(
+          Object.entries(input.env).map(([name, value]) => [name, Redacted.value(value)]),
+        ),
+      )
+      return Stream.empty
+    }),
+})
+
+const REGISTRY = {
+  ...TOY_REGISTRY,
+  Shell: shell,
+  Mint: mint,
+  Stall: stall,
+  FileForm: fileForm,
+  Probe: probe,
+}
 
 /** A toy form's block, its fields written as YAML lines. */
 const form = (open: string, fields: ReadonlyArray<string>, close = "</Form>") =>
@@ -271,6 +297,15 @@ const commandsFor = (session: SessionId) =>
         return events
       }),
       reset: (block: string) => engine.resetBlock(target(block)),
+      /** Enters each value in place of the output `from`'s `key` the task `block` reads (`EnterOutputs`); `null` takes it out. */
+      enter: (
+        block: string,
+        outputs: ReadonlyArray<readonly [from: string, key: string, value: string | null]>,
+      ) =>
+        engine.enterOutputs({
+          ...target(block),
+          outputs: outputs.map(([from, key, value]) => ({ block: blockId(from), key, value })),
+        }),
       status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
       document: engine.getDocument({ session }),
       close: engine.closeSession({ session }),
@@ -1103,6 +1138,245 @@ describe("a task's next run", () => {
           { requested: { approval: expect.any(String), block: blockId("mint"), action: "run" } },
         ])
       })
+    })
+  })
+})
+
+describe("a value a person enters in place of an output a task's env reads", () => {
+  const waitingFor = (block: string) =>
+    ({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId(block), capability: "run" }],
+    }) as const
+
+  it("is what the next run shows, hidden until the output's block gives the output as it may be a secret, and a run gets it; the task no longer waits for that block; null puts the output back", async () => {
+    probed.clear()
+    stalls.clear()
+    const runbook = [
+      '<Stall id="give" label="give" />',
+      '<Probe id="use" command="use" env={{ GOT: "at {{ .outputs.give.k }}" }} />',
+    ].join("\n\n")
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const before = yield* rb.nextRun
+        const waiting = yield* rb.status("use")
+        const entered = yield* rb.enter("use", [["give", "k", "typed"]])
+        const next = yield* rb.nextRun
+        const ready = yield* rb.status("use")
+        yield* rb.run("use")
+        const ranTyped = probed.get("use")?.["GOT"]
+        // The output's block runs and gives the output: what was entered stays until it is taken out.
+        yield* rb.run("give")
+        const afterGive = yield* rb.nextRun
+        yield* rb.run("use")
+        const ranAfterGive = probed.get("use")?.["GOT"]
+        const putBack = yield* rb.enter("use", [["give", "k", null]])
+        const back = yield* rb.nextRun
+        yield* rb.run("use")
+        return {
+          before,
+          waiting,
+          entered,
+          next,
+          ready,
+          ranTyped,
+          afterGive,
+          ranAfterGive,
+          putBack,
+          back,
+          ranBack: probed.get("use")?.["GOT"],
+        }
+      }),
+    )
+    expect(statesOf(result.before)).toEqual({ GOT: ["at ", { _tag: "Waiting" }] })
+    expect(result.waiting).toEqual(waitingFor("give"))
+    expect(result.entered).toEqual({ rejected: [] })
+    expect(statesOf(result.next)).toEqual({
+      GOT: ["at ", { _tag: "Entered", value: { _tag: "Hidden" } }],
+    })
+    expect(result.next.version).not.toBe(result.before.version)
+    expect(result.ready?._tag).toBe("Idle")
+    expect(result.ranTyped).toBe("at typed")
+    expect(statesOf(result.afterGive)).toEqual({
+      GOT: ["at ", { _tag: "Entered", value: { _tag: "Shown", value: "typed" } }],
+    })
+    expect(result.ranAfterGive).toBe("at typed")
+    expect(result.putBack).toEqual({ rejected: [] })
+    expect(statesOf(result.back)).toEqual({ GOT: ["at ", { _tag: "Shown", value: "first" }] })
+    expect(result.ranBack).toBe("at first")
+  })
+
+  it("keeps a task waiting for a block it also names in dependsOn, and for an output of that block it has no value in place of", async () => {
+    stalls.clear()
+    const runbook = [
+      '<Stall id="give" label="give" />',
+      '<Stall id="other" label="other" />',
+      '<Probe id="named" command="named" dependsOn={["give"]} env={{ GOT: "{{ .outputs.give.k }}" }} />',
+      '<Probe id="both" command="both" env={{ ONE: "{{ .outputs.give.k }}", TWO: "{{ .outputs.other.k }}" }} />',
+    ].join("\n\n")
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.enter("named", [["give", "k", "typed"]])
+        yield* rb.enter("both", [["give", "k", "typed"]])
+        return { named: yield* rb.status("named"), both: yield* rb.status("both") }
+      }),
+    )
+    expect(result.named).toEqual(waitingFor("give"))
+    expect(result.both).toEqual(waitingFor("other"))
+  })
+
+  it("rejects an output the task's env doesn't read, takes null for any, and refuses a block that is no task", async () => {
+    const runbook = [
+      '<Mint id="give" label="give" keys={["k", "other"]} />',
+      form('<Form id="cfg">', ["- name: region", "  type: string"]),
+      '<Probe id="use" command="use" note="{{ .outputs.give.other }}" env={{ GOT: "{{ .outputs.give.k }}" }} />',
+    ].join("\n\n")
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const before = yield* rb.nextRun
+        const answer = yield* rb.enter("use", [
+          ["give", "other", "read by note only"],
+          ["cfg", "region", "not an output it reads"],
+          ["give", "unknown", null],
+          ["give", "k", "typed"],
+        ])
+        const wrong = yield* Effect.flip(rb.enter("cfg", [["give", "k", "typed"]]))
+        return { before, answer, wrong, next: yield* rb.nextRun }
+      }),
+    )
+    expect(result.answer).toEqual({
+      rejected: [
+        { block: blockId("give"), key: "other", reason: "notRead" },
+        { block: blockId("cfg"), key: "region", reason: "notRead" },
+      ],
+    })
+    expect(result.wrong._tag).toBe("WrongClass")
+    expect(statesOf(result.next)).toEqual({
+      GOT: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
+    })
+  })
+
+  it("keeps a value entered for a sensitive output Hidden, out of every view, event and log, and gives it to a run", async () => {
+    probed.clear()
+    const SECRET = "typed-secret-9e1f"
+    const runbook = [
+      '<Mint id="mint" label="mint" keys={["token"]} secret={["token"]} />',
+      '<Probe id="use" command="use" env={{ TOKEN: "{{ .outputs.mint.token }}" }} />',
+    ].join("\n\n")
+    const { result, logged } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        yield* rb.enter("use", [["mint", "token", SECRET]])
+        const next = yield* rb.nextRun
+        yield* rb.run("use")
+        const session = yield* engine.getSession({ session: rb.session })
+        return { next, session, events: yield* rb.events }
+      }),
+    )
+    expect(statesOf(result.next)).toEqual({
+      TOKEN: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
+    })
+    expect(probed.get("use")?.["TOKEN"]).toBe(SECRET)
+    for (const read of [result.session, result.events, logged])
+      expect(JSON.stringify(read)).not.toContain(SECRET)
+  })
+
+  it("stays through a reset of the task and of the output's block", async () => {
+    stalls.clear()
+    const runbook = [
+      '<Stall id="give" label="give" />',
+      '<Probe id="use" command="use" env={{ GOT: "{{ .outputs.give.k }}" }} />',
+    ].join("\n\n")
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.run("give")
+        yield* rb.enter("use", [["give", "k", "typed"]])
+        yield* rb.run("use")
+        yield* rb.reset("use")
+        const afterUse = yield* rb.nextRun
+        yield* rb.reset("give")
+        return { afterUse, next: yield* rb.nextRun, status: yield* rb.status("use") }
+      }),
+    )
+    expect(statesOf(result.afterUse)).toEqual({
+      GOT: [{ _tag: "Entered", value: { _tag: "Shown", value: "typed" } }],
+    })
+    // With the output gone, what was entered in its place stays, hidden until the block gives it again.
+    expect(statesOf(result.next)).toEqual({
+      GOT: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
+    })
+    expect(result.status?._tag).toBe("Idle")
+  })
+
+  it(`rejects what would take the block's entered values past ${LIMITS.maxValuesChars} characters, entering none of it`, async () => {
+    const runbook = [
+      '<Mint id="give" label="give" keys={["k", "j"]} />',
+      '<Probe id="use" command="use" env={{ ONE: "{{ .outputs.give.k }}", TWO: "{{ .outputs.give.j }}" }} />',
+    ].join("\n\n")
+    const half = "h".repeat(LIMITS.maxValuesChars / 2)
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const first = yield* rb.enter("use", [["give", "k", half]])
+        const second = yield* rb.enter("use", [["give", "j", half]])
+        return { first, second, next: yield* rb.nextRun }
+      }),
+    )
+    expect(result.first).toEqual({ rejected: [] })
+    expect(result.second).toEqual({
+      rejected: [{ block: blockId("give"), key: "j", reason: "tooLarge" }],
+    })
+    expect(statesOf(result.next)["TWO"]).toEqual([{ _tag: "Waiting" }])
+    expect(statesOf(result.next)["ONE"]?.[0]).toMatchObject({ _tag: "Entered" })
+  })
+
+  it("withdraws an agent's approval asked against the next run it changes", async () => {
+    const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+      Effect.provideService(command, Caller, { origin: "agent" })
+    const runbook = [
+      '<Stall id="give" label="give" />',
+      '<Probe id="use" command="use" env={{ GOT: "{{ .outputs.give.k }}" }} />',
+    ].join("\n\n")
+    stalls.clear()
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.run("give")
+        const asked = yield* asAgent(rb.start("use"))
+        yield* rb.enter("use", [["give", "k", "typed"]])
+        const refused = yield* Effect.flip(asAgent(rb.enter("use", [["give", "k", "agent's"]])))
+        return { asked, events: yield* rb.events, refused, next: yield* rb.nextRun }
+      }),
+      {},
+      { agentAccess: true },
+    )
+    if (result.asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(result.asked))
+    const { approval } = result.asked
+    expect(
+      result.events.flatMap((event) =>
+        event._tag === "ApprovalResolved" && event.approval === approval ? [event.approved] : [],
+      ),
+    ).toEqual([false])
+    expect(result.refused).toMatchObject({
+      _tag: "Forbidden",
+      command: "EnterOutputs",
+      origin: "agent",
+      reason: "personOnly",
+    })
+    expect(statesOf(result.next)).toEqual({
+      GOT: [{ _tag: "Entered", value: { _tag: "Shown", value: "typed" } }],
     })
   })
 })

@@ -73,6 +73,13 @@ const statesOf = (draft: NextRunDraft) =>
 
 const input = (name: string) => `{{ .inputs.${name} }}`
 
+/** A value a person entered in place of an output (`EnterOutputs`). */
+const entered = (text: string, sensitive = false): ReferenceRead => ({
+  _tag: "Entered",
+  value: text,
+  sensitive,
+})
+
 describe("a next run's script", () => {
   it("counts its lines, an empty script as one, and keeps where it is", () => {
     const file = toPath("scripts/a.sh")
@@ -202,6 +209,34 @@ describe("a next run's env", () => {
       expect(JSON.stringify(draft.view)).not.toContain("s3cr3t")
       expect(draft.hidden.map(String).join()).not.toContain("s3cr3t")
     })
+  })
+
+  it("shows a value entered in place of an output as Entered: its value, Hidden while sensitive, Skipped past the limit", () => {
+    const draft = drafted(
+      {
+        A: "at {{ .outputs.fetch.id }}",
+        B: "{{ .outputs.fetch.token }}",
+        C: "{{ .outputs.fetch.big }}",
+      },
+      {
+        "fetch.id": entered("typed"),
+        "fetch.token": entered("s3cr3t", true),
+        "fetch.big": entered("b".repeat(LIMITS.maxNextRunChars)),
+      },
+    )
+    expect(statesOf(draft)).toEqual({
+      A: ["at ", { _tag: "Entered", value: { _tag: "Shown", value: "typed" } }],
+      B: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
+      C: [{ _tag: "Entered", value: { _tag: "Skipped" } }],
+    })
+    expect(sent(draft).env).toEqual(draft.view.env)
+    expect(JSON.stringify(draft.view)).not.toContain("s3cr3t")
+    // A sensitive value entered is told apart from the output's own of the same text.
+    const output = drafted(
+      { B: "{{ .outputs.fetch.token }}" },
+      { "fetch.token": value("s3cr3t", true) },
+    )
+    expect(draft.hidden.map(Redacted.value)).not.toEqual(output.hidden.map(Redacted.value))
   })
 
   it("marks a variable a run would refuse tooLarge, by its bytes as NAME=value with its NUL", () => {
@@ -352,6 +387,35 @@ describe("why a next run cannot be shown", () => {
       { _tag: "Missing", sensitive: true } as const,
     ])
       expect(() => sent(drafted(reads, { a: read }))).not.toThrow()
+    // An output is measured as a value a person may enter in its place, Skipped: entering one never takes it past.
+    const output = {
+      _tag: "Reference",
+      source: { _tag: "Output", block: "fetch", key: "id" },
+      state: { _tag: "Entered", value: { _tag: "Skipped" } },
+    }
+    const withOutput = JSON.stringify({
+      version: "0".repeat(32),
+      document,
+      scripts: SCRIPT,
+      env: [
+        {
+          name: "A",
+          parts: [{ _tag: "Text", text: "" }, output],
+          tooLarge: Number.MAX_SAFE_INTEGER,
+        },
+      ],
+    }).length
+    const readsOutput = {
+      A: `${"w".repeat(LIMITS.maxNextRunChars - withOutput)}{{ .outputs.fetch.id }}`,
+    }
+    expect(nextRunProblems(SCRIPT, readsOutput)).toEqual([])
+    expect(nextRunProblems(SCRIPT, { A: `w${readsOutput.A}` })).toHaveLength(1)
+    for (const read of [
+      entered("v".repeat(LIMITS.maxNextRunChars)),
+      entered("v".repeat(LIMITS.maxNextRunChars), true),
+      value("v".repeat(LIMITS.maxNextRunChars)),
+    ])
+      expect(() => sent(drafted(readsOutput, { "fetch.id": read }))).not.toThrow()
   })
 
   it("is each count once, and not the size too, when a count is past", () => {

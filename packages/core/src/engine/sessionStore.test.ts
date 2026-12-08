@@ -1329,6 +1329,7 @@ describe("resuming a saved session", () => {
     )
     expect(resume).toEqual({
       values: new Map([[blockId("form"), { values: { region: "eu" } }]]),
+      entered: new Map(),
       runs: new Map([
         [blockId("form"), SUBMITTED.payload],
         [blockId("deploy"), DONE.payload],

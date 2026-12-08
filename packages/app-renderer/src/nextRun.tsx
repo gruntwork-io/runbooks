@@ -11,8 +11,9 @@
  *   with no value yet waits for a block, a link that scrolls to it
  *   (`BlockLink`), the block an output is of, or the form whose empty
  *   field holds the run (the status's `EmptyInput`); one with nothing
- *   there is missing; one too much to show is not shown. A variable a run
- *   would refuse for its size says so;
+ *   there is missing; one too much to show is not shown; an output a person
+ *   entered a value in place of (`EnterOutputs`) says it was typed, not
+ *   given by its block. A variable a run would refuse for its size says so;
  * - each script: an inline one's language, lines and text, in today's dark
  *   code box, capped in height so a long script doesn't push Run away; a
  *   file's source view (`sourceView.tsx`), folded as today's is, its
@@ -200,20 +201,46 @@ function ReferenceView({
     case "Skipped":
       return (
         <>
-          {chip(named)}{" "}
+          {chip(named)} <span className="next-run-says">{skipped(runGetsIt)}</span>
+        </>
+      )
+    case "Entered": {
+      const { value } = state
+      return (
+        <>
+          {chip(
+            value._tag !== "Shown" ? (
+              named
+            ) : value.value === "" ? (
+              <em>(empty)</em>
+            ) : (
+              <ScriptText text={value.value} />
+            ),
+          )}{" "}
           <span className="next-run-says">
-            {runGetsIt
-              ? "not shown: too much to show before a run, but a run gets it"
-              : "not shown: too much to show before a run"}
+            {value._tag === "Hidden"
+              ? "hidden: it may be sensitive; "
+              : value._tag === "Skipped"
+                ? `${skipped(runGetsIt)}; `
+                : ""}
+            typed in place of the output of{" "}
+            {source._tag === "Output" ? <BlockLink block={source.block} onPage={onPage} /> : named}
           </span>
         </>
       )
+    }
     default: {
       const unhandled: never = state
       throw new Error(`The window has no words for the value ${JSON.stringify(unhandled)}.`)
     }
   }
 }
+
+/** Why a value is not shown: its size. A run gets it, but in a variable too large for a process. */
+const skipped = (runGetsIt: boolean): string =>
+  runGetsIt
+    ? "not shown: too much to show before a run, but a run gets it"
+    : "not shown: too much to show before a run"
 
 /**
  * What a value with none yet waits for: the block an output is of, or the

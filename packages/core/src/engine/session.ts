@@ -228,6 +228,7 @@ import {
   type NotSaved,
   type SessionView,
   type SetValuesResult,
+  type EnterOutputsResult,
   ShownView,
   type ViewDataView,
   type TrustResult,
@@ -294,6 +295,7 @@ import { readersOfOutsideState } from "./outsideState.ts"
 import { trustChangesOf } from "./rememberedTrust.ts"
 import {
   draftNextRun,
+  envOutputs,
   nextRunProblems,
   nextRunScript,
   type NextRunDraft,
@@ -322,6 +324,7 @@ import {
   savedFilesOf,
   savedLogOf,
   type SavedFiles,
+  type SavedEntered,
   type SavedKind,
   type SavedOutputs,
   type SavedReview,
@@ -616,6 +619,11 @@ interface Slot {
   readonly reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>
   /** The outputs its templates read: each block once, with the keys read. */
   readonly readsOutputs: ReadonlyArray<OutputsRead>
+  /**
+   * The outputs a task's `env` reads, by block, each of which a person may
+   * enter a value in place of (`EnterOutputs`): none for any other block.
+   */
+  readonly envOutputs: ReadonlyMap<BlockId, ReadonlySet<string>>
   /**
    * Whether it is a script task that reads state outside the session
    * (`readersOfOutsideState`): its outputs from an earlier session's run are
@@ -1018,7 +1026,16 @@ interface BlockRecord {
   readPlaces: ReadonlySet<number> | undefined
   /** What waits for the person about it, if anything. */
   request: PersonRequest | undefined
+  /**
+   * The values a person entered in place of outputs a task's `env` reads
+   * (`EnterOutputs`), by the output's block, then its key: none while it
+   * holds none. Replaced whole at each change. Saved with the session.
+   */
+  entered: EnteredOutputs | undefined
 }
+
+/** Values entered in place of outputs, by the output's block's id, then its key (`BlockRecord.entered`). */
+type EnteredOutputs = ReadonlyMap<string, ReadonlyMap<string, Held<string>>>
 
 /**
  * What a block of a reloaded document held before the reload: nothing, for
@@ -1063,6 +1080,10 @@ type Before =
  *
  * What waited for the person about a block is withdrawn: it was asked
  * about the block as it was (`withdrawnByReload`).
+ *
+ * A block keeps the values a person entered in place of outputs, whether
+ * the reload keeps it or starts it over, as its form keeps its values: one
+ * its `env` no longer reads is not read (`enteredOf`).
  */
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
@@ -1110,6 +1131,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     nextRunScripts: undefined,
     readPlaces: undefined,
     request: undefined,
+    entered: had?.entered,
   }
 }
 
@@ -2028,6 +2050,7 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
         waits,
         reads,
         readsOutputs,
+        envOutputs: node.class === "task" ? envOutputs(node.shared.env ?? {}) : new Map(),
         readsOutsideState: outside.has(node.index),
         runnable: runnableOf(node),
         formOutputs: formOutputsOf(node),
@@ -2123,10 +2146,11 @@ interface SavedBlock {
   readonly wrote: Wrote | undefined
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
+  readonly entered: EnteredOutputs | undefined
 }
 
 /** The kinds of state a block saves: what goes with a block a reload removed. */
-const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = ["values", "run", "credential"]
+const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = ["values", "run", "credential", "entered"]
 
 const NOTHING_SAVED: SavedBlock = {
   form: undefined,
@@ -2135,7 +2159,34 @@ const NOTHING_SAVED: SavedBlock = {
   wrote: undefined,
   credential: undefined,
   env: undefined,
+  entered: undefined,
 }
+
+/** The values entered in place of outputs, as the session saves them. */
+const savedEnteredOf = (entered: EnteredOutputs): SavedEntered => ({
+  outputs: Object.fromEntries(
+    Array.from(entered, ([block, keys]) => [
+      block,
+      Object.fromEntries(
+        Array.from(keys, ([key, held]) => [
+          key,
+          { value: reveal(held), sensitive: held.sensitive },
+        ]),
+      ),
+    ]),
+  ),
+})
+
+/** The values entered in place of outputs a resumed session takes back (`savedEnteredOf`). */
+const restoredEntered = (saved: SavedEntered): EnteredOutputs =>
+  new Map(
+    Object.entries(saved.outputs).map(([block, keys]) => [
+      block,
+      new Map(
+        Object.entries(keys).map(([key, { value, sensitive }]) => [key, hold(sensitive, value)]),
+      ),
+    ]),
+  )
 
 /**
  * When the blocks that read a form get what is entered in it: from its first
@@ -2768,6 +2819,18 @@ export interface Session {
     origin: Origin,
     parts?: PartValues,
   ) => Effect.Effect<SetValuesResult, UnknownSession | UnknownBlock | WrongClass>
+  /**
+   * Enters values in place of outputs the task's `env` reads, or takes
+   * them out (`EnterOutputs`). The engine lets only a person's through.
+   */
+  readonly enterOutputs: (
+    block: BlockId,
+    outputs: ReadonlyArray<{
+      readonly block: BlockId
+      readonly key: string
+      readonly value: string | null
+    }>,
+  ) => Effect.Effect<EnterOutputsResult, UnknownSession | UnknownBlock | WrongClass>
   /** An agent's counts every field the form shows as reviewed; a person's changes nothing. */
   readonly confirmValues: (
     block: BlockId,
@@ -3379,6 +3442,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const { form } = record
     const values = resume?.values.get(slot.id)
     if (values !== undefined && form !== undefined) form.now = resumeValues(form.now, values)
+    const entered = resume?.entered.get(slot.id)
+    if (entered !== undefined && slot.node.class === "task")
+      record.entered = restoredEntered(entered)
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
     // A resumed session saved the form as it was, not as it was submitted, so that is what its latest Submit took.
@@ -3593,6 +3659,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                   ? saver.put(slot.id, { kind: "run", payload: savedResetOf(wrote) }, files)
                   : saver.drop(slot.id, "run"),
               mark({ run: state, wrote }),
+            )
+          const entered = records.get(slot.index)?.entered
+          if (entered !== last.entered)
+            write(
+              entered === undefined
+                ? saver.drop(slot.id, "entered")
+                : saver.put(slot.id, { kind: "entered", payload: savedEnteredOf(entered) }, files),
+              mark({ entered }),
             )
           const credential = credentialSlotAt.get(slot.index)
           const login = credential === undefined ? undefined : credentials.stateOf(slot.index)
@@ -3902,10 +3976,25 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
   }
 
+  /**
+   * Whether `wait` is only to read outputs of its block, and a person
+   * entered a value in place of each the task reads (`enteredOf`). A block
+   * it also names in a prop, as `dependsOn`, it still waits for.
+   */
+  const enteredInPlace = (slot: Slot, { target, outputsOnly }: Wait): boolean => {
+    const read = slot.readsOutputs.find(({ index }) => index === target)
+    return (
+      outputsOnly &&
+      read !== undefined &&
+      Array.from(read.keys).every((key) => enteredOf(slot, read.id, key) !== undefined)
+    )
+  }
+
   const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
     const waiting = slot.waits
       .filter((wait) => !isSatisfied(wait, formReaderOf(slot.node.class)))
       .filter((wait) => !waitsOnlyForFields(slot, wait))
+      .filter((wait) => !enteredInPlace(slot, wait))
       .map((wait) => wait.blocker)
     // A block a role's id reads may be one the block waits for already.
     const tenants = tenantBlockersOf(slot).filter(
@@ -4601,10 +4690,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
+   * The value a person entered in place of the output `block`'s `key` for
+   * the task in `slot`, while its `env` reads that output (`EnterOutputs`).
+   */
+  const enteredOf = (slot: Slot, block: BlockId, key: string): Held<string> | undefined =>
+    slot.envOutputs.get(block)?.has(key) === true
+      ? records.get(slot.index)?.entered?.get(block)?.get(key)
+      : undefined
+
+  /**
    * What each reference in the `env` of the task in `slot` reads, as a run
    * started now reads it: an input from the last of the forms it reads with
    * the field, as for its values (`valuesFor`), an output as its block gave
-   * it (`outputRead`).
+   * it (`outputRead`), or the value a person entered in its place
+   * (`enteredOf`), sensitive when that was, or when the output is or may
+   * be one: its block hasn't given it yet, as for a form's value typed in
+   * place of an output.
    */
   const referenceReaderOf = (slot: Slot): ((reference: ReferenceSource) => ReferenceRead) => {
     let readers: ReadonlyArray<ReturnType<typeof inputReader>> | undefined
@@ -4614,7 +4715,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return form === undefined ? [] : [inputReader(form, formSourcesOf(index))]
       }))
     return (reference) => {
-      if (reference._tag === "Output") return outputRead(reference.block, reference.key)
+      if (reference._tag === "Output") {
+        const output = outputRead(reference.block, reference.key)
+        const entered = enteredOf(slot, reference.block, reference.key)
+        return entered === undefined
+          ? output
+          : {
+              _tag: "Entered",
+              value: reveal(entered),
+              sensitive: entered.sensitive || output.sensitive || output._tag === "Waiting",
+            }
+      }
       for (const reader of readersOf()) {
         const got = reader(reference.path)
         if (got !== undefined)
@@ -4866,17 +4977,26 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * What a task reads from the session: its values, each output its
-   * templates name as its block last published it, and the files it names
-   * as they were hashed when the runbook opened, as text and as bytes. An
-   * output its block has not published is left out.
+   * templates name as its block last published it, or as a person entered
+   * it in its place (`enteredOf`), and the files it names as they were
+   * hashed when the runbook opened, as text and as bytes. An output its
+   * block has not published, and no person entered, is left out.
    */
   const readsFor = (slot: Slot): TaskReads => {
     const outputs: BlockOutputs = new Map(
       slot.readsOutputs.map((read) => {
         const target = slotAt.get(read.index)
         const given = target === undefined ? undefined : outputsPublished(target)
-        const named = Array.from(given ?? []).filter(([key]) => read.keys.has(key))
-        return [read.id, new Map(named.map(([key, value]) => [key, redacted(value)]))] as const
+        const named = new Map(
+          Array.from(given ?? [])
+            .filter(([key]) => read.keys.has(key))
+            .map(([key, value]) => [key, redacted(value)]),
+        )
+        for (const key of read.keys) {
+          const entered = enteredOf(slot, read.id, key)
+          if (entered !== undefined) named.set(key, redacted(entered))
+        }
+        return [read.id, named] as const
       }),
     )
     return {
@@ -7752,6 +7872,42 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             }
           }),
         ),
+
+    enterOutputs: (block, outputs) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          yield* notClosing
+          const slot = yield* taskSlot(block)
+          return yield* update((): EnterOutputsResult => {
+            const blockRecord = recordAt(slot.index)
+            const next = new Map(
+              Array.from(blockRecord.entered ?? [], ([from, keys]) => [from, new Map(keys)]),
+            )
+            const rejected: Array<EnterOutputsResult["rejected"][number]> = []
+            for (const { block: from, key, value } of outputs) {
+              const keys = next.get(from) ?? new Map<string, Held<string>>()
+              if (value === null) keys.delete(key)
+              else if (slot.envOutputs.get(from)?.has(key) === true)
+                keys.set(key, hold(outputRead(from, key).sensitive, value))
+              else rejected.push({ block: from, key, reason: "notRead" })
+              if (keys.size === 0) next.delete(from)
+              else next.set(from, keys)
+            }
+            if (JSON.stringify(savedEnteredOf(next)).length > LIMITS.maxValuesChars)
+              return {
+                rejected: outputs.map(({ block: from, key }) => ({
+                  block: from,
+                  key,
+                  reason: "tooLarge" as const,
+                })),
+              }
+            blockRecord.entered = next.size === 0 ? undefined : next
+            // Equal values or not: its next run renews its version.
+            movePlace(slot.index)
+            return { rejected }
+          })
+        }),
+      ),
 
     confirmValues: (block, origin) =>
       lock.withPermit(

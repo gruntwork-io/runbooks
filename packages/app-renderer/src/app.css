@@ -1079,6 +1079,13 @@
   .next-run-ref[data-state="Missing"] > svg {
     @apply text-destructive;
   }
+  /* A value a person typed in place of an output, as a form's chip draws one typed in place of a part (templateValue.tsx). */
+  .next-run-ref[data-state="Entered"] {
+    @apply border-info/40 bg-info-muted;
+  }
+  .next-run-ref[data-state="Entered"] > svg {
+    @apply text-info;
+  }
   .next-run-says,
   .next-run-empty {
     @apply font-sans text-muted-foreground italic;

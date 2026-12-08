@@ -330,6 +330,53 @@ describe("a task's next run, in its frame", () => {
     ])
   })
 
+  it("says a value a person entered in place of an output was typed, not given by its block, its value hidden while sensitive", () => {
+    const entered = (value: Record<string, unknown>) => ({ _tag: "Entered", value })
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              {
+                name: "ID",
+                parts: [
+                  { _tag: "Text", text: "acct-" },
+                  reference(output("fetch", "id"), entered({ _tag: "Shown", value: "123" })),
+                ],
+              },
+              {
+                name: "TOKEN",
+                parts: [reference(output("fetch", "token"), entered({ _tag: "Hidden" }))],
+              },
+              {
+                name: "NOTES",
+                parts: [reference(output("fetch", "notes"), entered({ _tag: "Skipped" }))],
+              },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    expect(variablesIn("greet")).toEqual([
+      ["ID", "acct-123 typed in place of the output of fetch"],
+      ["TOKEN", "fetch.token hidden: it may be sensitive; typed in place of the output of fetch"],
+      [
+        "NOTES",
+        "fetch.notes not shown: too much to show before a run, but a run gets it; typed in place of the output of fetch",
+      ],
+    ])
+    const chips = frameOf("greet").querySelectorAll(".next-run-ref")
+    expect(Array.from(chips, (chip) => chip.getAttribute("data-state"))).toEqual([
+      "Entered",
+      "Entered",
+      "Entered",
+    ])
+  })
+
   it("draws an inline script as the runbook has it, a {{ }} as text, with only its code, as today's, and no env list for a block with none", () => {
     drawn(
       following([view("greet", READY)], [shownAt(0, { scripts: [inline(2)] })]),
