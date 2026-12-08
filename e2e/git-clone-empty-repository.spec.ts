@@ -4,13 +4,14 @@
  * and trusted through the trust prompt, then run with a real git and no
  * network:
  *
- * - origin is an empty bare repository in the test's folder, whose HEAD
- *   names main, which the clone reads through `url.<folder>.insteadOf`
- *   (the runbook's `origin`);
- * - the push goes to the same repository through a stand-in for ssh
- *   (`pushInsteadOf` to an ssh URL, and GIT_SSH_COMMAND a script that runs
- *   the git ssh would run there), as GitCliClient.push refuses a push to a
- *   repository on this machine, as git-pull-request.spec.ts does.
+ * - origin is an empty bare repository, `acme/infra.git` in the test's
+ *   forge folder, whose HEAD names main (the runbook's `origin` makes it);
+ * - Git URL is `git@git.example.com:acme/infra.git`, which git reaches
+ *   through a stand-in for ssh (GIT_SSH_COMMAND, a script that runs the git
+ *   ssh would run there, in the forge folder), for the clone and the push
+ *   alike: Create default branch pushes only where git reaches Git URL's
+ *   repository itself, with no insteadOf or pushInsteadOf, and
+ *   GitCliClient.push refuses a push to a repository on this machine.
  *
  * The trust prompt names Create default branch; the first Clone fails and
  * keeps the empty clone; the next asks "This repository has no commits
@@ -33,6 +34,9 @@ const EMPTY_REPOSITORY = path.join(
   "empty-repository",
 )
 
+/** The repository the clone and the push reach, through ssh's stand-in. */
+const GIT_URL = "git@git.example.com:acme/infra.git"
+
 /** git, with no config but the test's, in `cwd`: what it printed. */
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, {
@@ -46,18 +50,18 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
     launch,
   }, testInfo) => {
     const folder = testInfo.outputPath("forge")
-    fs.mkdirSync(folder, { recursive: true })
-    const origin = path.join(folder, "origin.git")
-    // ssh's stand-in: the command ssh would run on the host, run here.
+    fs.mkdirSync(path.join(folder, "acme"), { recursive: true })
+    const origin = path.join(folder, "acme", "infra.git")
+    // ssh's stand-in for git.example.com: the command ssh would run there, run in the forge folder.
     const ssh = path.join(folder, "ssh")
-    fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
-      mode: 0o755,
-    })
-    const gitconfig = path.join(folder, "gitconfig")
     fs.writeFileSync(
-      gitconfig,
-      `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = https://git.example.com/acme/infra.git\n`,
+      ssh,
+      '#!/bin/sh\nfor last; do :; done\ncd "$(dirname "$0")" || exit 1\nexec sh -c "git ${last#git-}"\n',
+      { mode: 0o755 },
     )
+    // No config of the machine's: none of it rewrites where git reaches origin.
+    const gitconfig = path.join(folder, "gitconfig")
+    fs.writeFileSync(gitconfig, "")
     const { page } = await launch({
       args: [EMPTY_REPOSITORY],
       env: {
@@ -84,6 +88,7 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
     await expect(block("origin")).toHaveAttribute("data-outcome", "success")
 
     // The first clone finds no commits: it fails with no outputs, and keeps the empty clone.
+    await clone.getByRole("textbox", { name: "Git URL" }).fill(GIT_URL)
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     await expect(clone.locator(".block-status")).toContainText(
       "Failed: The repository has no commits yet, so it has no branch to check out.",
@@ -96,7 +101,7 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
     await expect(question.locator("p")).toHaveText([
       "This repository has no commits yet",
       "session/infra",
-      "An empty repository has no branch, so there is nothing to check out, nor for a pull request to target. Create default branch pushes a single empty commit to main, the branch the repository names as its default, and finishes the clone. Delete & Clone deletes the empty clone and clones again.",
+      `An empty repository has no branch, so there is nothing to check out, nor for a pull request to target. Create default branch pushes a single empty commit to the repository at ${GIT_URL}, on main, the branch it names as its default, and finishes the clone. Delete & Clone deletes the empty clone and clones again.`,
     ])
     await expect(question.getByRole("button")).toHaveText([
       "Create default branch",
@@ -109,7 +114,7 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")
     await expect(clone.getByLabel("Log output", { exact: true })).toContainText(
-      'Created the default branch main of https://git.example.com/acme/infra.git: one empty commit, "Initial commit", pushed to origin.',
+      `Created the default branch main of ${GIT_URL}: one empty commit, "Initial commit", pushed to origin.`,
     )
     // origin has its default branch: the one empty commit.
     expect(git(origin, "log", "--format=%s", "main")).toBe("Initial commit")

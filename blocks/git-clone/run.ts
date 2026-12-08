@@ -69,7 +69,11 @@ import { SAFE_BARE_REPOSITORY_GIT_VERSION } from "@runbooks/core/domain/git/env"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
-import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
+import {
+  type GitRemoteUrl,
+  gitRemoteOwnerRepo,
+  parseGitRemoteUrl,
+} from "@runbooks/core/domain/git/remote-url"
 import { tokensFor, variablesTokens } from "@runbooks/core/domain/git/token-host"
 import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
@@ -417,13 +421,13 @@ interface CloneAuth {
 
 /**
  * The token the clone of an https `url` sends, and a default branch's push
- * (`seeded`) with it (`variablesTokens` gives the
- * rule): the git credential the block names, only when it is for the
- * URL's host, and never a variable's in its place; else the GitHub or
- * GitLab token among the run's variables that is for the URL's host. Both
- * for it fails the run: which login is meant only `gitAuthId` says. The
- * provider decides the user name, never the host. `note` says why no token
- * goes, when the block named a login or has a token.
+ * (`seeded`) with it, by the rule `variablesTokens` gives: the git
+ * credential the block names, only when it is for the URL's host, and
+ * never a variable's in its place; else the GitHub or GitLab token among
+ * the run's variables that is for the URL's host. Both for it fails the
+ * run: which login is meant only `gitAuthId` says. The provider decides
+ * the user name, never the host. `note` says why no token goes, when the
+ * block named a login or has a token.
  */
 const tokenFor = (
   url: string,
@@ -1360,6 +1364,55 @@ const sameRepository = (a: string, b: string): boolean => {
 }
 
 /**
+ * Whether git, reaching `to`, reaches the repository Git URL `url` names,
+ * as a push there may: the same repository (`sameRepository`), on the same
+ * port, over the same transport, or over https for a plain http Git URL.
+ * Plain http for an https Git URL is not: the push's token would go in
+ * cleartext. One that names no host, such as a path on disk, is not.
+ */
+const reachesRepository = (to: string, url: string): boolean => {
+  const [there, named] = [parseGitRemoteUrl(to), parseGitRemoteUrl(url)]
+  if (there === undefined || named === undefined || !sameRepository(to, url)) return false
+  const transport = (remote: GitRemoteUrl) => (remote.scpLike ? "ssh" : remote.scheme)
+  return (
+    (there.port ?? "") === (named.port ?? "") &&
+    (transport(there) === transport(named) ||
+      (transport(named) === "http" && transport(there) === "https"))
+  )
+}
+
+/**
+ * Where git reaches origin of `folder` that isn't Git URL `url`'s
+ * repository (`reachesRepository`), as the folder's config and the user's
+ * rewrite origin's URL (insteadOf, pushInsteadOf, pushurl): the first URL a
+ * push goes to (`git remote get-url --push --all`) that isn't, else the URL
+ * a fetch does when it isn't. Undefined when each is.
+ */
+const originElsewhere = (folder: string, url: string, env: GitEnvironment) =>
+  Effect.gen(function* () {
+    const read = (args: ReadonlyArray<string>) =>
+      gitQuery(["-C", folder, "remote", "get-url", ...args, "origin"], env).pipe(
+        Effect.mapError(() =>
+          failed(`Runbooks could not ask git where origin of ${namedPath(folder)} is.`),
+        ),
+        Effect.flatMap(({ exitCode, stdout }) =>
+          exitCode === 0
+            ? Effect.succeed(stdout.filter((line) => line !== ""))
+            : Effect.fail(
+                failed(
+                  `git could not say where origin of ${namedPath(folder)} is (exit ${exitCode}), so Runbooks pushed nothing.`,
+                ),
+              ),
+        ),
+      )
+    const pushed = yield* read(["--push", "--all"])
+    const away = pushed.length === 0 ? "" : pushed.find((to) => !reachesRepository(to, url))
+    if (away !== undefined) return { pushes: true, to: away } as const
+    const [fetched = ""] = yield* read([])
+    return reachesRepository(fetched, url) ? undefined : ({ pushes: false, to: fetched } as const)
+  })
+
+/**
  * The remotes the checkout's own config stores, each name and URL as
  * written there: `git remote get-url` gives a URL as an `insteadOf`
  * rewrites it, which may be a path on disk standing in for the repository
@@ -1540,9 +1593,12 @@ const FALLBACK_AUTHOR = { name: "Runbooks", email: "runbooks-noreply@gruntwork.i
  * given its default branch, as the person chose (Create default branch,
  * the block's one choice that pushes): it must pass a local checkout's
  * checks but commits (`checkoutEnv`), still have none, and have an origin
- * that names Git URL's repository. One empty commit goes on the branch
- * its HEAD names, the remote's default, and is pushed to origin with the
- * token the clone sends (`tokenFor`), the branch set as its upstream; the
+ * that names Git URL's repository, where git reaches that repository
+ * itself, as its config and the user's rewrite origin's URL
+ * (`originElsewhere`). One empty commit goes on the branch its HEAD
+ * names, the remote's default, and is pushed to origin with the token the
+ * clone sends (`tokenFor`), to Git URL's origin only (`PushAuth.url`), the
+ * branch set as its upstream; the
  * run then ends as a clone with commits does. A push that fails, or is
  * stopped, takes the commit back, so the clone is empty again, and the
  * next run asks again. Its commit and push run as GitPullRequest's do
@@ -1579,6 +1635,15 @@ const seeded = (
         return yield* failed(
           `git can't say which branch ${namedPath(folder)} waits for, so Runbooks pushed nothing. ${otherwise}`,
         )
+      const named = namedPath(branch)
+      // The push, and the token it sends, go only to Git URL's repository.
+      const elsewhere = yield* originElsewhere(folder, url, env)
+      if (elsewhere !== undefined) {
+        const to = quoted(stripUrlCredentials(elsewhere.to), undefined)
+        return yield* failed(
+          `${elsewhere.pushes ? `git would push ${named} to` : `git would fetch origin of ${namedPath(folder)} from`} ${to === "" ? "no URL" : to}, not ${shown}: the git config of ${namedPath(folder)}, or your own, says so (origin's url or pushurl, or an insteadOf or pushInsteadOf). Runbooks pushed nothing. ${otherwise}`,
+        )
+      }
       const { auth, note } = yield* tokenFor(url, input)
       const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
       /** git's failure to `what`, its last line on standard error quoted, as a step's is (`gitStep`). */
@@ -1600,7 +1665,6 @@ const seeded = (
           })
         }
       const git = yield* GitClient
-      const named = namedPath(branch)
       // Taken back as it was made, should the push not end well.
       const undo = Effect.ignore(
         gitQuery(["-C", folder, "update-ref", "-d", `refs/heads/${branch}`], env),
@@ -1610,7 +1674,10 @@ const seeded = (
         .pipe(Effect.mapError(gitFailed(`make the first commit on ${named}`)))
       yield* git
         .push(folder, "origin", branch, {
-          ...(auth === undefined ? {} : { token: auth.token, username: auth.username }),
+          // The token goes to Git URL's origin only, the one it was chosen for.
+          ...(auth === undefined
+            ? {}
+            : { auth: { token: auth.token, username: auth.username, url } }),
           setUpstream: true,
         })
         .pipe(
