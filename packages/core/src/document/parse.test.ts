@@ -3306,7 +3306,9 @@ describe("parseRunbook", () => {
       expect(warning?.suggestion).toBeUndefined()
       expect(warning?.message).toContain('<Clone id="c"> names no git credential')
       expect(warning?.message).toContain('<GitLogin id="git">')
-      expect(warning?.message).toContain('Add gitAuthId="git" to name it.')
+      expect(warning?.message).toContain(
+        'Add gitAuthId="git" to name it; the block then waits for it to sign in.',
+      )
       expect(warning?.message).toContain("token only from its variables")
     })
 
@@ -3324,7 +3326,9 @@ describe("parseRunbook", () => {
       const [warning] = unnamed(`${CLONE}\n\n<GitHubLogin id="gh_auth" />`)
       expect(warning?.location.span.start.line).toBe(1)
       expect(warning?.message).toContain('<GitHubLogin id="gh_auth">')
-      expect(warning?.message).toContain('Add gitAuthId="gh_auth" to name it.')
+      expect(warning?.message).toContain(
+        'Add gitAuthId="gh_auth" to name it; the block then waits for it to sign in.',
+      )
     })
 
     it("warns for each block that names none, and only those", () => {
@@ -3339,6 +3343,34 @@ describe("parseRunbook", () => {
         '<GitLogin id="git" />\n\n<Browse id="b" url="https://example.com/r.git" envFrom="git" />',
       )
       expect(warning?.location.block?.id).toBe("b")
+    })
+
+    it("warns in a runbook with one git sign-in and a sign-in of another kind, which gives no git credential", () => {
+      const [warning, ...others] = unnamed(
+        `<GitLogin id="git" />\n\n<CloudLogin id="aws" />\n\n${CLONE}`,
+      )
+      expect(others).toEqual([])
+      expect(warning?.message).toContain('the runbook has one, <GitLogin id="git">')
+      expect(warning?.message).toContain('Add gitAuthId="git" to name it')
+    })
+
+    it("lists the first warnings and counts the rest in one line", () => {
+      const clones = Array.from(
+        { length: MAX_WARNINGS + 2 },
+        (_, at) => `<Clone id="c${at}" url="https://example.com/r.git" />`,
+      )
+      const result = parseRunbook([`<GitLogin id="git" />`, ...clones].join("\n\n"), REGISTRY, {
+        file: "demo/runbook.mdx",
+        appVersion: "0.31.0",
+      })
+      const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.slice(0, MAX_WARNINGS).map(({ location }) => location.block?.id)).toEqual(
+        clones.slice(0, MAX_WARNINGS).map((_, at) => `c${at}`),
+      )
+      expect(warnings.at(-1)?.message).toBe(
+        "And 2 more blocks that name no git credential from here on, not listed one by one.",
+      )
     })
 
     it("warns for none in a runbook with no git sign-in or with two", () => {

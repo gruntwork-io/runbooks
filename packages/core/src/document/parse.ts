@@ -694,7 +694,9 @@ class Parse {
    * without it the block's form lists nothing from the host, if it has a
    * lookup, and its run uses a token only from its variables: a block that
    * names the sign-in in `envFrom` warns too, which no lookup reads. A
-   * block with configuration errors gets none.
+   * block with configuration errors gets none. The message says that
+   * naming it makes the block wait for it, as every reference does: in
+   * `runbooks test`, a sign-in the test skips leaves the block blocked.
    */
   private unnamedGitCredentials(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
     const [signIn, ...others] = blocks.filter(({ block }) => provides(block, "git-credential"))
@@ -712,7 +714,7 @@ class Parse {
       const loses = `${lookupOf(reader.block) === undefined ? "" : "the block's form lists nothing from the git host, and "}its run uses a token only from its variables`
       this.warn(
         "unnamedGitCredential",
-        `${blockName(reader)} names no git credential, and the runbook has one, ${blockName(signIn)}. Without \`${prop}\`, ${loses}. Add ${prop}="${id}" to name it.`,
+        `${blockName(reader)} names no git credential, and the runbook has one, ${blockName(signIn)}. Without \`${prop}\`, ${loses}. Add ${prop}="${id}" to name it; the block then waits for it to sign in.`,
         reader.span,
         {
           tag: reader.tag,

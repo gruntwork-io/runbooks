@@ -5,10 +5,11 @@
  * (`patchedTestdata`): the runbook as this app needs it, with the behaviour
  * changes since 0.35 and earlier.
  *
- * It opens clean but for the four warnings the patch leaves (its Commands
- * that still name their credentials by *AuthId, and its GitClone, which
- * names no git credential in a runbook with one sign-in), with no console
- * error (the fixture's teardown), draws the markdown's emphasis,
+ * It opens clean but for four warnings: the three the patch leaves, at its
+ * Commands that still name their credentials by *AuthId, and one the
+ * fixture has with or without the patch, at its GitClone, which names no
+ * git credential in a runbook with one git credential block. It opens with
+ * no console error (the fixture's teardown), draws the markdown's emphasis,
  * strikethrough and table, and every one of its 39 block ids at once.
  * Trusted, expr-test's and expr-check's titles follow all-types' Submit, an
  * inline Command and a script one run (where the old app said "Executable
@@ -114,9 +115,9 @@ const AUTH_ID_WARNINGS = [
   /^Line \d+: `googleAuthId` still works, and `envFrom` replaces it: envFrom=\{\["google-auth-test"\]\} passes the same variables\.$/,
 ]
 
-/** What the window warns of the GitClone that names no git credential in a runbook with one git sign-in, after the three above. */
+/** What the window warns of the GitClone that names no git credential in a runbook with one git credential block, after the three above. */
 const UNNAMED_GIT_CREDENTIAL_WARNING =
-  /^Line \d+: <GitClone id="clone-test"> names no git credential, and the runbook has one, <GitHubAuth id="gh-auth-test">\. .* Add gitAuthId="gh-auth-test" to name it\.$/
+  /^Line \d+: <GitClone id="clone-test"> names no git credential, and the runbook has one, <GitHubAuth id="gh-auth-test">\. .* Add gitAuthId="gh-auth-test" to name it; the block then waits for it to sign in\.$/
 
 /** Every warning the window lists, in the runbook's order. */
 const WARNINGS = [...AUTH_ID_WARNINGS, UNNAMED_GIT_CREDENTIAL_WARNING]

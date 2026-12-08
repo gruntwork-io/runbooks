@@ -468,7 +468,7 @@ const LABELS_URL = "/api/v3/repos/acme/infra/labels?per_page=100&page=1"
 const USER_URL = "/api/v3/user"
 const OCTO_USER = { login: "octo-e2e", name: "Octo E2E", email: "octo@example.com" }
 
-/** What the window warns of these runbooks' GitClone, which names no git credential though each has one sign-in, `git`. */
+/** What the window warns of these runbooks' GitClone, which names no git credential though each has one git credential block, `git`. */
 const UNNAMED_CLONE_WARNING =
   /^Line \d+: <GitClone id="infra"> names no git credential, and the runbook has one, <GitHubAuth id="git">\./
 
