@@ -213,18 +213,25 @@ const Org = Schema.Struct({
   description: Nullable(Schema.String),
 })
 
+/**
+ * A GitHub numeric database ID. A host that sends one that is negative,
+ * fractional or past the safe integers (`1e+300`) is not one GitHub's:
+ * the answer is unreadable, and a block that gives it as an output gives none.
+ */
+const DatabaseId = Schema.Natural
+
 const Repo = Schema.Struct({
-  id: Schema.Number,
+  id: DatabaseId,
   name: Schema.String,
   full_name: Schema.String,
   private: Schema.Boolean,
   default_branch: Schema.String,
-  owner: Schema.Struct({ id: Schema.Number, login: Schema.String }),
+  owner: Schema.Struct({ id: DatabaseId, login: Schema.String }),
 })
 
 const RepoOfOwner = Schema.Struct({
   ...Repo.fields,
-  owner: Schema.Struct({ id: Schema.Number }),
+  owner: Schema.Struct({ id: DatabaseId }),
 })
 
 const PullRequest = Schema.Struct({
