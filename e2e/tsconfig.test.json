@@ -8,5 +8,5 @@
     "tsBuildInfoFile": "../node_modules/.tmp/tsconfig.e2e.test.tsbuildinfo"
   },
   "include": ["**/*.test.ts"],
-  "exclude": []
+  "exclude": ["test-results"]
 }
