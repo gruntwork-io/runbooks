@@ -44,7 +44,10 @@
  * screen.
  *
  * `put` adds one toy, to change it; `patch` writes its patch from the tree
- * as it is and takes it out.
+ * as it is and takes it out. A patch holds its folder's files as git diffs
+ * them, and for each registry file only the lines it adds
+ * (`registrySections`): nothing of what the registry's files hold, so a
+ * block added to them leaves every patch as it is.
  */
 import {
   existsSync,
@@ -1056,11 +1059,40 @@ function putIn(name: string): number {
 }
 
 /**
+ * A patch's sections for the registry's files: each file that `lines` add
+ * to, in path order, with its lines in one hunk. They hold no `index` line,
+ * no context and no place in the file: `run` appends each line to the end
+ * of its file, so a patch that named the file's blob or the lines around
+ * its end would go stale whenever another block is added. The hunk header
+ * is the file's start, which `git apply --numstat` counts and
+ * `registryLinesOf` reads, and which no step applies (`--include` leaves
+ * these sections out).
+ */
+export function registrySections(lines: ReadonlyArray<RegistryLine>): string {
+  const files = [...new Set(lines.map(({ file }) => file))].sort()
+  return files
+    .flatMap((file) => {
+      const added = lines.filter((each) => each.file === file).map(({ line }) => `+${line}`)
+      return [
+        `diff --git a/${file} b/${file}`,
+        `--- a/${file}`,
+        `+++ b/${file}`,
+        `@@ -0,0 +1,${added.length} @@`,
+        ...added,
+      ]
+    })
+    .map((line) => `${line}\n`)
+    .join("")
+}
+
+/**
  * Writes the patch of the toy blocks/`name`/ from the tree, then takes the
  * toy out: its folder, which git does not track, and each line the
  * registry's files have that git's index lacks. Each of those lines must
  * name the folder, so the patch holds only the toy's own: one toy at a
- * time, put in by `put` or by hand.
+ * time, put in by `put` or by hand. The folder's files are written as git
+ * diffs them, the registry's lines as `registrySections` gives them, so the
+ * patch changes only when the toy does.
  */
 function writePatch(name: string): number {
   const folder = `blocks/${name}/`
@@ -1081,6 +1113,7 @@ function writePatch(name: string): number {
     "--no-ext-diff",
     "--no-renames",
     "--full-index",
+    "--unified=0",
     "--src-prefix=a/",
     "--dst-prefix=b/",
     "--",
@@ -1090,6 +1123,9 @@ function writePatch(name: string): number {
   git("reset", "-q", "--", folder)
   if (diff.exitCode !== 0) return refuse(diff.stderr.toString().trim())
   const text = diff.stdout.toString()
+  const ofFolder = text
+    .split(/^(?=diff --git )/mu)
+    .filter((section) => section.startsWith(`diff --git a/${folder}`))
   let lines: ReadonlyArray<RegistryLine>
   try {
     lines = registryLinesOf(text, folder)
@@ -1101,7 +1137,7 @@ function writePatch(name: string): number {
     return refuse(
       `these lines in the registry's files are not ${folder}'s: take them out, or commit them, first.\n${others.map(({ file, line }) => `${file}: ${line}`).join("\n")}`,
     )
-  writeFileSync(patchNamed(name), text)
+  writeFileSync(patchNamed(name), registrySections(lines) + ofFolder.join(""))
   console.log(`Wrote ${path.relative(ROOT, patchNamed(name))}.`)
   const left = takeOutToy(ROOT, toyAt(patchNamed(name)))
   if (left !== undefined) {

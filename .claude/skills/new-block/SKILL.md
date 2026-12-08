@@ -93,7 +93,7 @@ Outside code, a block also changes:
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `cosmetic` props other than `title` and `description`.
 - `docs/cspell.json`: new words its docs page uses.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
-- The coverage matrix's totals and the toy patches, which step 10 writes once the block is committed.
+- The coverage matrix's totals, which step 10 sets once the block is committed.
 
 Check:
 
@@ -197,30 +197,22 @@ Then write `e2e/<name>.spec.ts` for what a person does in the window beyond the 
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts   # every test passed
 ```
 
-## 10. Commit, then update the six files every block changes
+## 10. Commit, then set the coverage totals
 
-Six files outside the folder change with any new block, whatever its class: the totals and the five toy patches below. Commit the block first: `just gate-toy-block-patch` refuses registry lines that aren't committed.
+One file outside the folder changes with any new block, whatever its class: the totals below. The toy patches under `baseline/gate/toys/` hold each toy's own lines of the registry's files and nothing else of them, so a new block leaves them as they are. Remake one only to change its toy: `just gate-toy-block-put <name>`, then `just gate-toy-block-patch <name>`.
 
 - `baseline/gate/coverage.test.ts` holds the coverage matrix's totals, in a test's title and its `expect`. Set both to the counts `just gate-coverage` prints on its line "N covered, ... not applicable".
-- `baseline/gate/toys/*.patch` hold the registry files' blob hashes and line numbers, so each goes stale and `baseline/gate/entryPoints.test.ts` fails ("writes back a toy put in and not changed byte for byte"). Write each again:
 
-  ```bash
-  for p in baseline/gate/toys/*.patch; do t=$(basename "$p" .patch); just gate-toy-block-put "$t" && just gate-toy-block-patch "$t"; done
-  ```
-
-Before you update them, two tests in these three files fail:
-
-- `baseline/gate/coverage.test.ts`: "the block coverage matrix's cells > counts N cells covered, ...", for the old totals.
-- `baseline/gate/entryPoints.test.ts`: "bun baseline/gate/toyBlock.ts put and patch > writes back a toy put in and not changed byte for byte, so a second patch changes nothing", for a stale patch.
+Before you update it, one test fails: `baseline/gate/coverage.test.ts`, "the block coverage matrix's cells > counts N cells covered, ...", for the old totals.
 
 Check:
 
 ```bash
 bun test --isolate baseline/gate/coverage.test.ts baseline/gate/entryPoints.test.ts baseline/gate/toyBlock.test.ts   # "0 fail"
-git status --short                                                                                                    # only the five patches and the totals
+git status --short                                                                                                    # only the totals
 ```
 
-Commit them.
+Commit it.
 
 ## 11. The checks before the PR
 
@@ -235,7 +227,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/(coverage\.test\.ts|coverageLedger\.ts|toys/)|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/(coverage\.test\.ts|coverageLedger\.ts)|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 

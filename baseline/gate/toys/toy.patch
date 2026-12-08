@@ -1,12 +1,13 @@
 diff --git a/blocks/index.ts b/blocks/index.ts
-index 23ef028354c977acf63f02c689895bfd5fac81ba..cb0082cbbfb7456952117c7310e992fefd7750c0 100644
 --- a/blocks/index.ts
 +++ b/blocks/index.ts
-@@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
- export { showWhen as ShowWhen } from "./show-when/block.ts"
- export { template as Template } from "./template/block.ts"
- export { templateInline as TemplateInline } from "./template-inline/block.ts"
+@@ -0,0 +1,1 @@
 +export { toy as Toy } from "./toy/block.ts"
+diff --git a/blocks/views.ts b/blocks/views.ts
+--- a/blocks/views.ts
++++ b/blocks/views.ts
+@@ -0,0 +1,1 @@
++export { ToyView as Toy } from "./toy/View.tsx"
 diff --git a/blocks/toy/View.tsx b/blocks/toy/View.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..c4c2122897de019e2ecae9f6c013836068872609
@@ -132,12 +133,3 @@ index 0000000000000000000000000000000000000000..603ef0cb1092b618124c683666011a18
 +            block: hello
 +            output: said
 +            value: hello from the toy
-diff --git a/blocks/views.ts b/blocks/views.ts
-index 09bcf288bc9b10490d6b7557b353e2e956a3000b..0e615576532ccc3a2aac46b27a23573673f9eea3 100644
---- a/blocks/views.ts
-+++ b/blocks/views.ts
-@@ -19,3 +19,4 @@ export { IframeView as Iframe } from "./iframe/View.tsx"
- export { PrerequisitesView as Prerequisites } from "./prerequisites/View.tsx"
- export { ShowWhenView as ShowWhen } from "./show-when/View.tsx"
- export { TemplateInlineView as TemplateInline } from "./template-inline/View.tsx"
-+export { ToyView as Toy } from "./toy/View.tsx"

@@ -216,8 +216,9 @@ gate-toy-block-put name: _bun-install
 
 # Write a toy block's patch, baseline/gate/toys/<name>.patch, from its folder
 # and its lines in the registry's files as the tree has them, then take it
-# out (baseline/gate/toyBlock.ts). One toy at a time: it refuses a registry
-# line that is not the toy's.
+# out (baseline/gate/toyBlock.ts). Only a change to the toy needs it: the
+# patch holds nothing of the registry's files but those lines. One toy at a
+# time: it refuses a registry line that is not the toy's.
 gate-toy-block-patch name: _bun-install
     mise x bun -- bun baseline/gate/toyBlock.ts patch {{name}}
 
