@@ -26,7 +26,6 @@ async function run(argv: ReadonlyArray<string>, env: Record<string, string> = {}
       calls.push({ command, args })
     })
   const cli = makeCli({
-    open: record("open"),
     test: record("test"),
     validate: record("validate"),
     mcp: record("mcp"),
@@ -163,45 +162,6 @@ describe("runbooks test", () => {
     expect(refused.calls).toEqual([])
     expect((await run(["test", "./x"], { RUNBOOKS_FUZZ_SEED: "" })).calls[0]?.args).toMatchObject({
       fuzzSeed: Option.none(),
-    })
-  })
-})
-
-describe("runbooks open", () => {
-  it("opens a bare source, as the app's launcher does today", async () => {
-    const { calls } = await run(["./my-runbook"])
-    expect(calls).toEqual([
-      {
-        command: "open",
-        args: expect.objectContaining({ source: Option.some("./my-runbook"), watch: false }),
-      },
-    ])
-  })
-
-  it("takes open with --watch and --disable-live-file-reload", async () => {
-    const { calls } = await run([
-      "open",
-      "--watch",
-      "--disable-live-file-reload",
-      "path/to/runbook.mdx",
-    ])
-    expect(calls[0]).toEqual({
-      command: "open",
-      args: expect.objectContaining({
-        source: Option.some("path/to/runbook.mdx"),
-        watch: true,
-        disableLiveFileReload: true,
-      }),
-    })
-  })
-
-  it("still accepts the old Go CLI's flags", async () => {
-    const { exit, calls } = await run(["open", "--no-telemetry", "--working-dir", "/tmp", "./rb"])
-    expect(Exit.isSuccess(exit)).toBe(true)
-    expect(calls[0]?.args).toMatchObject({
-      noTelemetry: true,
-      workingDir: Option.some("/tmp"),
-      source: Option.some("./rb"),
     })
   })
 })

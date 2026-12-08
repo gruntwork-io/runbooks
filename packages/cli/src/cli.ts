@@ -84,15 +84,6 @@ export type ExitCode = (typeof EXIT)[keyof typeof EXIT]
 /** The command ran, wrote its report, and the report says it failed. */
 class CommandFailed extends Data.TaggedError("CommandFailed")<{}> {}
 
-/** A command the contract has that this build does not do yet, and what to do instead. */
-class NotBuilt extends Data.TaggedError("NotBuilt")<{
-  readonly command: string
-  readonly instead: string
-}> {}
-
-const notBuilt = (command: string, instead: string) => () =>
-  Effect.fail(new NotBuilt({ command, instead }))
-
 const failUnless = (passed: boolean) => (passed ? Effect.void : Effect.fail(new CommandFailed()))
 
 /** `runbooks mcp` closed its connection on a message over 4 MiB. */
@@ -285,10 +276,9 @@ export const runCli = <R extends Registry>(
   | Exclude<ServicesOf<R>, Scope.Scope>
 > => {
   const cli = makeCli<
-    CommandFailed | McpMessageTooLarge | NotBuilt,
+    CommandFailed | McpMessageTooLarge,
     FileSystem | BoilerplateRenderer | GitClient | Exclude<ServicesOf<R>, Scope.Scope>
   >({
-    open: notBuilt("open", "start the Runbooks app with the runbook's path on its command line"),
     mcp: (args) =>
       Effect.flatMap(
         mcp(args, { ...options, credentialProviders: options.credentialProviders.mcp }),
@@ -302,10 +292,6 @@ export const runCli = <R extends Registry>(
     Effect.catchTags({
       CommandFailed: () => Effect.succeed(EXIT.failure),
       McpMessageTooLarge: () => Effect.succeed(EXIT.messageTooLarge),
-      NotBuilt: ({ command, instead }) =>
-        Console.error(`runbooks ${command} is not built yet: ${instead}.`).pipe(
-          Effect.as(EXIT.failure),
-        ),
       // The parser has presented the help and the errors. A refused command
       // line that asked for json still gets its report.
       ShowHelp: ({ commandPath, errors }) =>

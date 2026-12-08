@@ -51,7 +51,7 @@ const firstColumn = (text: string) =>
   [...text.matchAll(/^\| `([^`]+)`/gmu)].map(([, value]) => value!)
 
 describe("the command line reference page", () => {
-  for (const command of ["test", "validate", "mcp", "open"]) {
+  for (const command of ["test", "validate", "mcp"]) {
     it(`lists each flag runbooks ${command} takes, and none it does not`, async () => {
       const flags = await helpFlags(command, "FLAGS")
       const global = await helpFlags(command, "GLOBAL FLAGS")
