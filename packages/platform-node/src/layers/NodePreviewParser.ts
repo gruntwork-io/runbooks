@@ -53,7 +53,7 @@ export const MOST_WAITING_PREVIEWS = 4
  * alone, the old one shrinks it, and `- a\r` x 16,384 then read in 3.1 s,
  * not 0.85 s.
  */
-const WORKER_HEAP = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 }
+export const WORKER_HEAP = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 }
 
 /** What a worker said, or how it failed before it could. */
 type Heard<A> = A | { readonly _tag: "Failed"; readonly message: string }
