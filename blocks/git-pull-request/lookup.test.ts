@@ -95,6 +95,8 @@ const REMOTES: Readonly<Record<string, string | undefined>> = {
   // ssh:// origins on a host no login of the page is for, one with an SSH port.
   sshevil: "ssh://git@evil.example/acme/infra.git",
   sshevil22: "ssh://git@evil.example:22/acme/infra.git",
+  // An origin written scp-like, as git takes an SSH address with no scheme.
+  scpgh: "git@github.com:acme/infra.git",
 }
 
 /** Each GitPullRequest block of the page: its tag, the Clone it names, and the account whose login it names. */
@@ -130,6 +132,8 @@ const PAGE = {
   "pr-sshelsewhere": { repository: "sshgh", account: "ghe" },
   "pr-sshevil": { repository: "sshevil", account: "gh" },
   "pr-sshevil22": { repository: "sshevil22", account: "gh" },
+  // An scp-like origin on github.com with GitHub Enterprise's login.
+  "pr-scpelsewhere": { repository: "scpgh", account: "ghe" },
 } as const satisfies Record<string, { tag?: string; repository: string; account?: Account }>
 type Page = keyof typeof PAGE
 
@@ -573,18 +577,19 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
     )
   })
 
-  it("sends the token nowhere when an ssh:// origin is on another host than the login's, though the forge would answer", async () => {
+  it("sends the token nowhere when an SSH origin, as an ssh:// URL or scp-like, is on another host than the login's, though the forge would answer", async () => {
     await withLookups(labelled(["bug"]), ({ ask, calls, signIn }) =>
       Effect.gen(function* () {
         yield* signIn("ghe", "pr-sshelsewhere")
         yield* signIn("gh", "pr-sshevil")
         yield* signIn("gh", "pr-sshevil22")
+        yield* signIn("ghe", "pr-scpelsewhere")
         expect(yield* ask("pr-sshelsewhere", LABELS)).toEqual({
           _tag: "NoLabels",
           why: "otherHost",
           said: "The GitHub token (the credential of ghe) is for git.acme.dev, but this repository's origin is on github.com. Name a block that signs in to github.com in `gitAuthId`, then run this block again.",
         })
-        for (const block of ["pr-sshevil", "pr-sshevil22"] as const)
+        for (const block of ["pr-sshevil", "pr-sshevil22", "pr-scpelsewhere"] as const)
           expect(yield* ask(block, LABELS)).toMatchObject({ _tag: "NoLabels", why: "otherHost" })
         expect(calls).toEqual([])
       }),
