@@ -149,11 +149,23 @@ No message, log line or output shows the token. A message leaves out the provide
 
 Before anything is committed, the run asks the provider who the token signs in as, for the commit's author when git has no identity of its own. A token the provider refuses there, with an HTTP 401, fails the run then, with the message and link above, and nothing is committed or pushed. Any other failure of that question, such as no answer or a 403, leaves the commit to git's own identity, and the run goes on.
 
+## After a run
+
+Once a run opened a request, or pushed to the one already open from its branch, a card takes the form's place:
+
+- "PR #42 opened successfully", or "PR #42 updated" for a request that was already open, which also says the run left its title, description and labels as they were. A merge request says "MR !7".
+- The request's link, which opens in the browser, and its branch.
+- **Git Push**, which adds the repository's new changes to the request: it enters the request's branch in **Branch Name** and runs the block again, so the run commits the changes to that branch and pushes them (see [Running it again](#running-it-again)). While it runs, the card stays and the button says "Pushing...". A run that fails gives the form back, with the branch in **Branch Name** and the failure under it.
+- **or create another PR** (**MR** on GitLab), which empties **Branch Name** and resets the block: the form comes back with its title, description and labels as they were, and its outputs are withdrawn. Its next run opens a request from a new `runbook/<seconds>` branch.
+- A folded **What will Git Push commit?** Opened, it reads the repository's changes as [What files will be committed?](#what-files-will-be-committed) does, and says "Git Push will commit and push **N** files (+A, −D) to the **branch** branch. Review your changes in the **Changed files** tab of the workspace panel.", or with no file changed, "No new file changes detected. If you make more changes to the cloned repository, use Git Push to add them to the open pull request on the **branch** branch." It isn't drawn while a run goes.
+
+A run that ends with a warning, or fails, has no card: the form stays. An [AI agent](/commands/mcp/) has no card, and does the same with the block's tools: `get_block`'s `findings` give the request's `number`, `url` and `branch`. Git Push is `set_inputs` with the branch in `branchName`, then `run_block`, and create another is `set_inputs` with an empty `branchName`, then `reset_block`.
+
 ## Running it again
 
 A run that opened a request is done. Running it again with an empty **Branch Name** opens another request from a new `runbook/<seconds>` branch, made from the branch that is checked out, so the new request has the first one's commits too. That needs new changes: with no file changed, the first request's commits are all on `origin` already, so the run fails and says a request from the new branch would only repeat them.
 
-To add changes to a request the block opened, run it again with the same **Branch Name**. The run picks up on that branch, commits the new changes and pushes them, so they are part of the open request. The provider then says a request for the branch already exists, and the run looks up the request open from that branch of the same repository into **Base Branch**. It gives that request's number and URL as `PR_ID` and `PR_URL`, and leaves its title, description and labels as they are. These are the outputs a request the run opens gives, so only the log tells the two apart: its last line starts with **Updated** for a request taken, and **Opened** for one opened.
+To add changes to a request the block opened, run it again with the same **Branch Name**, as **Git Push** does. The run picks up on that branch, commits the new changes and pushes them, so they are part of the open request. The provider then says a request for the branch already exists, and the run looks up the request open from that branch of the same repository into **Base Branch**. It gives that request's number and URL as `PR_ID` and `PR_URL`, and leaves its title, description and labels as they are. These are the outputs a request the run opens gives, so only the log tells the two apart: its last line starts with **Updated** for a request taken, and **Opened** for one opened.
 
 When the lookup finds none, the run ends with a warning, with no outputs, and the commits are still on the branch. A request open from a fork's branch of the same name, or into another base branch, isn't the block's, so it isn't taken. When the provider refuses the lookup for the token, with an HTTP 401 or 403, or rate-limits it, the run fails as a refused request does: the message links to the block that gave the token, or says how long to wait (see [The token](#the-token)). When the lookup fails for another reason, such as no answer, the warning gives the reason and says to run the block again with the same **Branch Name** to look again.
 
@@ -245,8 +257,10 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - A change that leads into a `.git` folder, or a symbolic link Runbooks can't follow, fails the run before anything is committed. Before, the block committed it.
 - A branch name git wouldn't take fails the run before any git runs, and in `prefilledBranchName` it is a configuration error. Before, git refused it when the user clicked.
 - On GitHub, an `origin` that names no GitHub owner and repository, such as `git@github.com:../../user/keys.git`, fails the run before anything is committed. Before, the block pushed the branch, then sent the request, with the token, to whatever API path the owner and repository made.
-- **Git Push** is gone: to add changes to the request, run the block again with the same **Branch Name**. Before, **Git Push** pushed commits made since the request was opened, without committing.
-- "Delete branch and retry" is **Replace Existing Branch**, and "create another" is running the block again with an empty **Branch Name**, which needs new changes: see [Running it again](#running-it-again).
+- **Git Push** commits the repository's changes to the request's branch, then pushes it, by running the block again on that branch. Before, it only pushed the branch to `origin`, so it sent commits made since the request was opened and committed nothing, though "What will Git Push commit?" said it would commit and push the changed files. See [After a run](#after-a-run).
+- A **Git Push** that fails gives the form back, with the failure under it. Before, the card stayed and said "Push failed".
+- **or create another** keeps the form's title, description and labels, and empties **Branch Name**, so the next run makes a `runbook/<seconds>` branch. Before, it set them back to the props' and filled in a new `runbook/<the time>`, or the `prefilledBranchName` when the user had edited the branch.
+- "Delete branch and retry" is **Replace Existing Branch**: see [Running it again](#running-it-again).
 - A request already open from the branch that Runbooks can't find, from that branch of the same repository into the base branch, ends the run with a warning that says why. Before, the block showed it as an error.
 - A certificate error from the provider's API says whether adding a CA certificate fixes it, and the **Branch Name** to run again with. Before, the block showed the API's error alone.
 - A push that stalls stops after 10 minutes. Before, it waited until the user stopped it.
@@ -254,4 +268,4 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - A run that fails for its token links to the block that gave it (see [The token](#the-token)). Before, the error named no block.
 - A token the provider refuses with an HTTP 403 says so, and what a 403 means, where it gave the provider's words alone. A rate limit says to wait, and blames no sign-in. See [The token](#the-token).
 - A token the provider refuses (an HTTP 401) when the run asks who it signs in as fails the run before anything is committed, with the link to the block that gave it. Before, the run went on and committed as git's own identity, which on a machine with none failed in git's words.
-- An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `push`, `delete_branch_and_retry` and `create_another` actions.
+- An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task: Git Push and create another are `set_inputs` of `branchName`, then `run_block` or `reset_block` (see [After a run](#after-a-run)). Before, the in-app agent had the block's own `push`, `delete_branch_and_retry` and `create_another` actions.

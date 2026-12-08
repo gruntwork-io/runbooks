@@ -448,7 +448,7 @@ See [GitClone](/authoring/blocks/gitclone/).
 ### GitPullRequest, GitHubPullRequest and GitLabMergeRequest
 
 - They need `title` and `repository`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions used `gitAuthId`.
-- **Git Push** is gone: run the block again with the same **Branch Name** to add changes to the request.
+- **Git Push** commits the repository's changes to the request's branch, then pushes it. Earlier versions only pushed, and committed nothing. **or create another** keeps the form's title, description and labels, and empties **Branch Name**. See [After a run](/authoring/blocks/gitpullrequest/#after-a-run).
 - Without `provider`, the request goes to the provider of the `gitAuthId` login, or of the one token the block has, or with a GitHub and a GitLab token, of the one whose token is for `origin`'s host. When both are for it, neither is, or the block has none, the run fails and says what to set. Earlier versions took the provider from `origin`'s host name, `github.com`, a GHE.com tenant or `gitlab.com`, and GitHub otherwise. See [The token](/authoring/blocks/gitpullrequest/#the-token).
 
 See [GitPullRequest](/authoring/blocks/gitpullrequest/).
