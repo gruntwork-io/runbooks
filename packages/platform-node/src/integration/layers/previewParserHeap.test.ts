@@ -10,7 +10,6 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { LIMITS } from "@runbooks/core/protocol"
-import { WORKER_HEAP } from "../../layers/NodePreviewParser.ts"
 
 const HARNESS = path.resolve(import.meta.dir, "../../fixtures/previewParserUnderNode.ts")
 const WORKER = path.resolve(import.meta.dir, "../../layers/previewParserWorker.ts")
@@ -28,18 +27,20 @@ const written = (name: string, contents: string): string => {
 }
 
 /**
- * A worker that takes about 1.5 times the old generation a worker may hold
- * before it says it has the text, so the deadline, which counts from then,
- * does not end it, then answers with a tree. Its arrays stay reachable
- * until it answers, and its heap in use, which it reads as it goes, stops
- * it where no limit holds it.
+ * A worker that takes 768 MB of heap, 1.5 times the 512 MB of old
+ * generation a worker may hold (`WORKER_HEAP`), before it says it has the
+ * text, so the deadline, which counts from then, does not end it, then
+ * answers with a tree. The size is fixed, not worked out from the limit: a
+ * worker held to 768 MB or more holds it, answers, and fails the test. Its
+ * arrays stay reachable until it answers, and its heap in use, which it
+ * reads as it goes, stops it where no limit holds it.
  */
 const GREEDY = written(
   "greedy.mjs",
   [
     'import { parentPort } from "node:worker_threads"',
     'import { getHeapStatistics } from "node:v8"',
-    `const most = ${1.5 * WORKER_HEAP.maxOldGenerationSizeMb} * 2 ** 20`,
+    "const most = 768 * 2 ** 20",
     "const held = []",
     "while (getHeapStatistics().used_heap_size < most) held.push(new Array(2 ** 16).fill(held.length))",
     'parentPort.postMessage({ _tag: "Reading" })',
