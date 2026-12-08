@@ -4073,6 +4073,37 @@ describe("the token a clone sends", () => {
     ).toBeUndefined()
   })
 
+  it("sends GITLAB_TOKEN to the host GITLAB_HOST, GITLAB_URI or GL_HOST names, in that order, and never for an instance over plain http", async () => {
+    const sent = { header: `oauth2:${TOKEN}`, helper: "" }
+    const CORP = "https://git.acme.dev/acme/infra"
+    const DOTCOM = "https://gitlab.com/acme/infra"
+    expect(
+      await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_URI: "https://git.acme.dev" }),
+    ).toEqual(sent)
+    expect(await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GL_HOST: "git.acme.dev" })).toEqual(sent)
+    expect(
+      await headerFor(CORP, {
+        GITLAB_TOKEN: TOKEN,
+        GITLAB_HOST: "git.acme.dev",
+        GITLAB_URI: "other.acme.dev",
+        GL_HOST: "other.acme.dev",
+      }),
+    ).toEqual(sent)
+    expect(
+      await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "", GITLAB_URI: "git.acme.dev" }),
+    ).toEqual(sent)
+    expect(
+      await headerFor(DOTCOM, { GITLAB_TOKEN: TOKEN, GL_HOST: "git.acme.dev" }),
+    ).toBeUndefined()
+    // The token of an instance over plain http goes to no host, over https neither.
+    expect(
+      await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "http://git.acme.dev" }),
+    ).toBeUndefined()
+    expect(
+      await headerFor(DOTCOM, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "http://git.acme.dev" }),
+    ).toBeUndefined()
+  })
+
   it("sends the git credential gitAuthId names only to its own host, by its provider, over https", async () => {
     expect(
       await headerFor(

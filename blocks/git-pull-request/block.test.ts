@@ -1174,6 +1174,38 @@ describe("GitPullRequest's run", () => {
     })
   })
 
+  it("sends GITLAB_TOKEN to the host GITLAB_HOST, GITLAB_URI or GL_HOST names, in that order, and never for an instance over plain http", async () => {
+    const corp: Repo = { ...github(), remote: "https://git.acme.dev/platform/infra.git" }
+    const gitlab = (env: Record<string, string>) =>
+      run(
+        { provider: "gitlab" },
+        { repo: corp },
+        {
+          env: { GITHUB_TOKEN: undefined, GITLAB_TOKEN: GITLAB, ...env },
+          values: { MRTitle: "Add the VPC", branchName: "b" },
+        },
+      )
+    for (const env of [
+      { GITLAB_URI: "https://git.acme.dev" },
+      { GL_HOST: "git.acme.dev" },
+      { GITLAB_HOST: "git.acme.dev", GITLAB_URI: "other.acme.dev", GL_HOST: "other.acme.dev" },
+      { GITLAB_HOST: " ", GL_HOST: "git.acme.dev" },
+    ]) {
+      const result = await gitlab(env)
+      expect(result.failure).toBeUndefined()
+      expect(result.pushes).toEqual([{ branch: "b", token: GITLAB, username: "oauth2" }])
+    }
+    const plainHttp = await gitlab({ GITLAB_HOST: "http://git.acme.dev" })
+    expect(plainHttp.failure).toContain(
+      "The GitLab token (GITLAB_TOKEN) is for no host, as GITLAB_HOST names an instance over plain http:// and the token goes only over https, but this repository's origin is on git.acme.dev.",
+    )
+    const otherHost = await gitlab({ GL_HOST: "other.acme.dev" })
+    expect(otherHost.failure).toContain(
+      "The GitLab token (GITLAB_TOKEN) is for other.acme.dev, as GL_HOST says, but this repository's origin is on git.acme.dev.",
+    )
+    expect([...plainHttp.pushes, ...otherHost.pushes, ...plainHttp.opened]).toEqual([])
+  })
+
   it("opens a merge request on the GitLab instance origin is on, with the GitLab token", async () => {
     const repo: Repo = {
       ...github(),
