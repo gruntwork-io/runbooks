@@ -37,12 +37,12 @@ The prompt, "Make sure you trust this runbook", lists what its blocks may do:
 | create and change files | `<Template>`, and `<TemplateInline>` with `generateFile` |
 | clone and change git repositories | `<GitClone>`, `<GitPullRequest>` |
 | connect over the network | The sign-in blocks, `<GitClone>`, `<GitPullRequest>` |
-| push changes to remote repositories | `<GitPullRequest>` |
+| push changes to remote repositories | `<GitPullRequest>`, and `<GitClone>` if you choose **Create default branch** |
 | open your web browser | The sign-in blocks |
 | list the folders under its root folder | `<DirPicker>` |
 | render the file its template shows | `<TemplateInline>`, with or without `generateFile` |
 
-Each line names the tags whose blocks may do the same things, in the order each first appears in the runbook, then those things, in the table's order, such as "`<Command>` `<Check>` `<Finish>` may run commands and scripts on this computer." A tag is on one line, however many blocks of it the runbook holds, and says what any of them may do: a runbook with a `<TemplateInline>` that sets `generateFile` and one that doesn't gets "`<TemplateInline>` may create and change files and render the file its template shows." The prompt names no block by its `id` or `title`: each block says "Waiting for you to trust this runbook." where it shows.
+Each line names the tags whose blocks may do the same things, in the order each first appears in the runbook, then those things, in the table's order, such as "`<Command>` `<Check>` `<Finish>` may run commands and scripts on this computer." A tag is on one line, however many blocks of it the runbook holds, and says what any of them may do: a runbook with a `<TemplateInline>` that sets `generateFile` and one that doesn't gets "`<TemplateInline>` may create and change files and render the file its template shows." A choice that does more than its block, such as `<GitClone>`'s **Create default branch**, which pushes, comes last, with its name: "`<GitClone>` may run commands and scripts on this computer, clone and change git repositories, connect over the network and push changes to remote repositories if you choose Create default branch." The prompt names no block by its `id` or `title`: each block says "Waiting for you to trust this runbook." where it shows.
 
 - **Trust covers what the reader was shown.** It is for the runbook and every file its blocks name, such as scripts and templates, as they were when the prompt showed them. If one changes before the click, nothing is trusted, and the prompt lists what the runbook holds now.
 - **Runbooks remembers it.** Opening the runbook again resumes its [session](/commands/sessions/) trusted, while the runbook and its files are unchanged. After a change, the reader is asked again, and each block whose text or files changed starts over.
