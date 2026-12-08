@@ -1,4 +1,5 @@
 import { Data, Schema } from "effect"
+import { MarkdownRefusal } from "../document/tree.ts"
 
 // File system
 export class FileNotFoundError extends Data.TaggedError("FileNotFoundError")<{
@@ -226,5 +227,29 @@ export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliI
  * to the window.
  */
 export class PickPathError extends Schema.TaggedError<PickPathError>()("PickPathError", {
+  message: Schema.String,
+}) {}
+
+// A person's preview of markdown
+/**
+ * A text the engine did not preview (`PreviewMarkdown`): `reason` for a
+ * client to branch on, and `message` for the person, which says where the
+ * text goes past what a preview takes where it can and never quotes the
+ * text, which may hold a secret. A schema, as `PreviewMarkdown` answers it
+ * to the window.
+ */
+export class MarkdownNotPreviewed extends Schema.TaggedError<MarkdownNotPreviewed>()(
+  "MarkdownNotPreviewed",
+  { reason: MarkdownRefusal, message: Schema.String },
+) {}
+
+/**
+ * Why a preview's text was not read, for a reason that is not the text's:
+ * what reads it could not start, stopped, or answered with something it
+ * does not send (`PreviewParser`). `message` says which, in words a person
+ * reads as they are, and never quotes the text. A schema, as
+ * `PreviewMarkdown` answers it to the window.
+ */
+export class PreviewFailed extends Schema.TaggedError<PreviewFailed>()("PreviewFailed", {
   message: Schema.String,
 }) {}

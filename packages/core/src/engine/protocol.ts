@@ -45,10 +45,16 @@ import {
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState, MAX_ROW_NAME } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
-import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
+import {
+  CliInstallError,
+  MarkdownNotPreviewed,
+  PickPathError,
+  PreviewFailed,
+  RemoteSourceError,
+} from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
-import { MarkdownRefusal, TreeNode } from "../document/tree.ts"
+import { TreeNode } from "../document/tree.ts"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
@@ -64,6 +70,9 @@ export { RemoteSourceError } from "../errors/index.ts"
  * its message.
  */
 export { CliInstallError } from "../errors/index.ts"
+
+/** Why a person's text is not previewed (`PreviewMarkdown`): the window says its message. */
+export { MarkdownNotPreviewed, PreviewFailed } from "../errors/index.ts"
 
 /** The window's walk reads its allowlist from the core (`MarkdownPart`). */
 export { MarkdownPart } from "../document/tree.ts"
@@ -4433,17 +4442,6 @@ export class Lookup extends Rpc.make("Lookup", {
 }) {}
 
 /**
- * A text the engine did not preview: `reason` for a client to branch on,
- * and `message` for the person, which says where the text goes past what a
- * preview takes where it can and never quotes the text, which may hold a
- * secret.
- */
-export class MarkdownNotPreviewed extends Schema.TaggedError<MarkdownNotPreviewed>()(
-  "MarkdownNotPreviewed",
-  { reason: MarkdownRefusal, message: Schema.String },
-) {}
-
-/**
  * Person only. Reads `text`, which the person is writing, such as a pull
  * request's description (`FieldView.markdown`), as the markdown the window
  * draws for a Preview: the tree the window's walk draws, which the core
@@ -4459,11 +4457,13 @@ export class MarkdownNotPreviewed extends Schema.TaggedError<MarkdownNotPreviewe
  *
  * - `MarkdownNotPreviewed` when the text is one the engine does not
  *   parse or draw: `reason` says which.
+ * - `PreviewFailed` when what reads the text failed, not for anything in
+ *   the text (`PreviewParser`): `message` says how.
  */
 export class PreviewMarkdown extends Rpc.make("PreviewMarkdown", {
   payload: { text: Schema.String.check(Schema.isMaxLength(LIMITS.maxPreviewMarkdownChars)) },
   success: TreeNode,
-  error: Schema.Union([Forbidden, MarkdownNotPreviewed]),
+  error: Schema.Union([Forbidden, MarkdownNotPreviewed, PreviewFailed]),
 }) {}
 
 /**

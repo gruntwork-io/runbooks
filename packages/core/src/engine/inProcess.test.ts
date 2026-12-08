@@ -48,7 +48,13 @@ import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { PathPicker } from "../domain/system/pathPicker.ts"
 import { FirstLaunch } from "../domain/system/firstLaunch.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
-import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
+import {
+  CliInstallError,
+  PickPathError,
+  PreviewFailed,
+  RemoteSourceError,
+} from "../errors/index.ts"
+import { PreviewParser, type PreviewParserShape } from "../services/PreviewParser.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
@@ -480,6 +486,8 @@ interface Harness {
   readonly settings?: SettingsChange
   /** What the entry point sets over the environment, and its reads of PATH: none by default. */
   readonly liveEnvironment?: LiveEnvironment
+  /** What reads a preview's text: in process, the default, unless given. */
+  readonly previewParser?: PreviewParserShape
 }
 
 /** What a test that drives the engine as an agent sets: agents may. */
@@ -492,6 +500,7 @@ const served = ({
   signedInWith = [],
   settings = {},
   liveEnvironment,
+  previewParser,
 }: Harness) =>
   EngineHandlers.pipe(
     Layer.provideMerge(
@@ -510,6 +519,10 @@ const served = ({
     Layer.provide(testCredentialProviders(cloud(signedInWith), [])),
     Layer.provide(testSessionStore()),
     Layer.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),
+    (engine) =>
+      previewParser === undefined
+        ? engine
+        : Layer.provide(engine, Layer.succeed(PreviewParser, previewParser)),
   )
 
 /** Runs `use` with a client for each origin it names, against one engine. */
@@ -2527,6 +2540,38 @@ describe("a person's preview of markdown", () => {
         expect(yield* refused(`${"> ".repeat(MAX_NESTING)}x`)).toBe("tooDeep")
       }),
     )
+  })
+
+  it("reads the text with the preview parser the entry point gives, and answers its tree, its refusal or its failure", async () => {
+    const read: Array<string> = []
+    const answers: ReadonlyArray<ReturnType<PreviewParserShape["parse"]>> = [
+      Effect.succeed({ type: "root", children: [{ type: "thematicBreak" }] }),
+      Effect.fail(new MarkdownNotPreviewed({ reason: "tooLarge", message: "Too large." })),
+      Effect.fail(new PreviewFailed({ message: "The worker stopped." })),
+    ]
+    const previewParser: PreviewParserShape = {
+      parse: (text) =>
+        Effect.suspend(() => {
+          read.push(text)
+          return answers[read.length - 1] ?? Effect.die("no fourth answer")
+        }),
+    }
+    await withClients({ runbook: RUNBOOK_TEXT, previewParser }, ({ person }) =>
+      Effect.gen(function* () {
+        // A heading, as the parser in process reads it: this parser's tree is what comes back.
+        expect(yield* person.PreviewMarkdown({ text: "# one" })).toEqual({
+          type: "root",
+          children: [{ type: "thematicBreak" }],
+        })
+        expect(yield* Effect.flip(person.PreviewMarkdown({ text: "# two" }))).toEqual(
+          new MarkdownNotPreviewed({ reason: "tooLarge", message: "Too large." }),
+        )
+        expect(yield* Effect.flip(person.PreviewMarkdown({ text: "# three" }))).toEqual(
+          new PreviewFailed({ message: "The worker stopped." }),
+        )
+      }),
+    )
+    expect(read).toEqual(["# one", "# two", "# three"])
   })
 
   it("refuses a tree larger than a preview draws, whatever the text's own limits, and draws one a little under it", async () => {

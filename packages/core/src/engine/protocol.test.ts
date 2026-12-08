@@ -85,6 +85,7 @@ import {
   OpenFromUrl,
   PickPath,
   OpenSession,
+  PreviewFailed,
   PreviewMarkdown,
   QuestionView,
   type Origin,
@@ -2914,7 +2915,7 @@ describe("engine protocol", () => {
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("Lookup")
   })
 
-  it("takes a person's text to preview up to LIMITS.maxPreviewMarkdownChars characters and gives its tree, or why it is not previewed, through JSON", () => {
+  it("takes a person's text to preview up to LIMITS.maxPreviewMarkdownChars characters and gives its tree, why it is not previewed, or how reading it failed, through JSON", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(PreviewMarkdown.payloadSchema))
     const longest = "a".repeat(LIMITS.maxPreviewMarkdownChars)
     expect(LIMITS.maxPreviewMarkdownChars).toBe(65_536)
@@ -2958,6 +2959,12 @@ describe("engine protocol", () => {
         message: "x",
       }),
     ).toThrow()
+    const failed = new PreviewFailed({ message: "The preview's worker stopped." })
+    const decodedFailure = Schema.decodeUnknownSync(errors)(
+      JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failed))),
+    )
+    expect(decodedFailure).toBeInstanceOf(PreviewFailed)
+    expect(decodedFailure).toEqual(failed)
     expect(PERSON_ONLY).toContain("PreviewMarkdown")
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("PreviewMarkdown")
   })

@@ -15,7 +15,6 @@ import {
   Random,
   Redacted,
   Ref,
-  Result,
   Schema,
   Scope,
   Semaphore,
@@ -45,11 +44,11 @@ import { bugInRunbooks } from "../errors/bug.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
-import { previewTree } from "../document/markdown.ts"
 import { withinRenderSize } from "../domain/files/renderSize.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { GitClient } from "../services/GitClient.ts"
+import { PreviewParser } from "../services/PreviewParser.ts"
 import { SystemTrust } from "../services/SystemTrust.ts"
 import { Trash } from "../services/Trash.ts"
 import {
@@ -78,7 +77,6 @@ import {
   type GetSession,
   LIMITS,
   type LoginPathState,
-  MarkdownNotPreviewed,
   NoRepository,
   type ConfirmValues,
   type ListSessions,
@@ -504,6 +502,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const store = yield* SessionStore
         const files = yield* FileSystem
         const renderer = yield* BoilerplateRenderer
+        const previews = yield* PreviewParser
         const trash = yield* Effect.serviceOption(Trash)
         /**
          * Deletes the session's folders: its working folder to the trash,
@@ -1611,10 +1610,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           // No log line, span attribute or error holds `text`: a person's draft may hold a secret filled into it.
           previewMarkdown: Effect.fn("Engine.previewMarkdown")(function* ({ text }) {
             yield* personOnly("PreviewMarkdown")
-            const previewed = previewTree(text, MAX_PREVIEW_TREE_CHARS)
-            if (Result.isFailure(previewed))
-              return yield* new MarkdownNotPreviewed(previewed.failure)
-            return previewed.success
+            return yield* previews.parse(text, MAX_PREVIEW_TREE_CHARS)
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {
