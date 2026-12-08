@@ -9,7 +9,7 @@ import { Aside } from '@astrojs/starlight/components';
 The `runbooks` command the app [installs](/intro/installation/#installing-the-runbooks-command) starts the app with the arguments you give it, so `runbooks open <source>` and `runbooks <source>` open the runbook. The app reads only [three things](#starting-the-app-without-the-runbooks-command) from them: the source, `--watch` and `--disable-live-file-reload`.
 
 <Aside type="caution">
-The `runbooks` CLI in a packaged app's `bin` folder, `runbooks-test`, which also runs from source, has no `open` yet. It prints `runbooks open is not built yet: start the Runbooks app with the runbook's path on its command line.` and exits with code 1.
+The `runbooks` CLI in a packaged app's `bin` folder, `runbooks-test`, which also runs from source, has no `open`. It answers `open` as an unknown command: it prints the commands it has on stderr and exits with code 1. Use the installed command, or start the app as below.
 </Aside>
 
 ## Starting the app without the `runbooks` command
@@ -20,7 +20,7 @@ Start the Runbooks app with the runbook's source as its argument. The app reads 
 - `--watch`: [watch mode](/commands/watch/).
 - `--disable-live-file-reload`, with `--watch`.
 
-It ignores every other flag, and reads each flag whole: `--watch=true` doesn't turn on watch mode. `--runbook`, `--no-telemetry` and the global flags such as `--log-level` are the command's, for when the CLI builds it. Write the source as a plain argument, before any word that doesn't start with `-`:
+It ignores every other flag, and reads each flag whole: `--watch=true` doesn't turn on watch mode. `--runbook`, `--no-telemetry` and the global flags such as `--log-level` are among the flags it ignores. Write the source as a plain argument, before any word that doesn't start with `-`:
 
 - With `--runbook=<source>`, the app finds no source and shows the welcome screen.
 - With `--log-level debug <source>`, the app reads `debug` as the source. `--runbook <source>` works only because the source is then the first such word.
@@ -142,12 +142,12 @@ These tokens are used only for HTTPS sources. SSH sources (`git@...` or `ssh://.
 
 | Flag | Effect |
 |------|--------|
-| `--runbook <source>` | The command's flag for the runbook to open, as the positional `<source>` is, for when the CLI builds it. The app has no such flag, but `--runbook <source>` opens the source, because it is then the first word that doesn't start with `-`; `--runbook=<source>` shows the welcome screen. Write the source as a plain argument. |
+| `--runbook <source>` | The app has no such flag and ignores it, but `--runbook <source>` opens the source, because it is then the first word that doesn't start with `-`; `--runbook=<source>` shows the welcome screen. Write the source as a plain argument. |
 | `--watch` | Turns on [watch mode](/commands/watch/), which reloads the runbook when you save it. |
 | `--disable-live-file-reload` | With `--watch`, reloads the runbook but keeps the files its blocks name as Runbooks first read them. See [Flags](/commands/watch/#flags). |
 | `--no-telemetry` | Has no effect, because Runbooks sends no usage data (see [Telemetry](/security/telemetry/)). It is still accepted so existing launch commands keep working. |
 
-`--watch` and `--disable-live-file-reload` are read only when they start the app, and the app reads them itself. `--no-telemetry` is the command's: the app ignores it. So is `--runbook`: the app ignores the flag, and `--runbook <source>` opens the source only because it is the first word that doesn't start with `-` (see [Starting the app without the `runbooks` command](#starting-the-app-without-the-runbooks-command)). The global flags `--log-level`, `--completions`, `--help` and `--version` work as for every command, and the app ignores them too: see the [CLI reference](/commands/cli-reference/).
+`--watch` and `--disable-live-file-reload` are read only when they start the app, and the app reads them itself. The app ignores every other flag. `--runbook <source>` opens the source only because it is the first word that doesn't start with `-` (see [Starting the app without the `runbooks` command](#starting-the-app-without-the-runbooks-command)). The global flags `--log-level`, `--completions`, `--help` and `--version` belong to the commands in the [CLI reference](/commands/cli-reference/), and the app ignores them.
 
 ## What it does
 

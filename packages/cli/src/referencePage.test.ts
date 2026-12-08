@@ -82,6 +82,17 @@ describe("the command line reference page", () => {
     expect(rows.sort(byValue)).toEqual(codes.sort(byValue))
   })
 
+  it("names `open` in the row of the exit code the CLI gives a command it does not have", async () => {
+    const { code } = await runCliForTest(["open", "./rb"], {
+      registry: TOY_REGISTRY,
+      cwd: import.meta.dirname,
+    })
+    const row = section("## Exit codes")
+      .split("\n")
+      .find((line) => line.startsWith(`| \`${code}\``))
+    expect(row).toContain("`open`")
+  })
+
   it("lists each report's fields and each failure", () => {
     const test = firstColumn(section("### `runbooks test --output json`"))
     for (const field of Object.keys(TestReport.fields)) expect(test).toContain(field)

@@ -17,7 +17,7 @@ The packages are TypeScript projects, not bun workspaces: none has a `package.js
 | `packages/app-main/` | app-main | Electron main: the engine behind the IPC transport, the window, agent access | blocks-core, core, platform-node, blocks |
 | `packages/app-renderer/` | app-renderer | The window (React). It reads the core's protocol only | blocks-core, core, blocks, ui |
 | `packages/ui/` | ui | The UI kit and theme the window and the views draw with | none |
-| `packages/cli/` | cli | The `runbooks` command: `open`, `test`, `validate`, `mcp` | blocks-core, core, platform-node, blocks |
+| `packages/cli/` | cli | The `runbooks` test runner: `test`, `validate`, `mcp`. It has no `open`: the `runbooks` the app installs starts the app | blocks-core, core, platform-node, blocks |
 
 The other folders:
 
