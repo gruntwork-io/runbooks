@@ -170,6 +170,13 @@ describe("a view's slot options for a field", () => {
     expect(optionsOf("labels")).toBe('["bug","docs"]')
   })
 
+  it("keeps the names as given: a name given twice stays twice, and the order is the view's", () => {
+    // Out of alphabetical order, with two of its names given twice.
+    const given = ["zeta", "bug", "zeta", "docs", "alpha", "bug"]
+    render(view(given))
+    expect(optionsOf("labels")).toBe(JSON.stringify(given))
+  })
+
   it("holds none without the frame's provider", () => {
     render(
       <>
