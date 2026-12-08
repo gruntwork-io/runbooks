@@ -24,6 +24,13 @@
  *   registers is the checkout.
  * - Either way, the run says the branch the checkout is on, if any
  *   (`CheckedOut`).
+ * - A run that holds a GitHub token for the repository's host asks GitHub
+ *   for the ids of its owner and of the repository once the repository is
+ *   there (`githubIds`): a clone from Git URL that sent the token, a folder
+ *   used as it is, and a local checkout whose remote is on that host,
+ *   whatever its scheme. An adopted checkout's clone reaches no host and
+ *   asks none. Without a token, or when GitHub doesn't answer, the run
+ *   gives no ids, and says why in its log when GitHub didn't answer.
  * - A clone from Git URL stops at the bounds a remote runbook's clone
  *   stops at: git is stopped at the first measure of the folder past
  *   CLONE_MAX_BYTES or CLONE_MAX_FILES, or holding a path too long to
@@ -87,6 +94,7 @@ import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient, type GitEnvironment } from "@runbooks/core/services/GitClient"
+import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { collectOutput, linesCut, wholeLines } from "@runbooks/core/services/ProcessSpawner"
 import type { GitCloneReferenced } from "./block.ts"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
@@ -94,9 +102,12 @@ import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
 import type { CloneFindings } from "./findings.ts"
 
 /**
- * Its outputs, always given: `clone_path` the repository's folder,
- * `repo_owner` and `repo_name` read from its URL or remote, `""` when they
- * can't be, and `org_id` and `repo_id`, `""` until a run can ask GitHub.
+ * Its outputs: `clone_path` the repository's folder, `repo_owner` and
+ * `repo_name` read from its URL or remote, `""` when they can't be, always
+ * given; and `org_id` and `repo_id`, GitHub's numeric ids, given only when
+ * a run asked GitHub for them (`githubIds`), else not at all, so a template
+ * that guards on `hasKey` tells a lookup that gave none from one that gave
+ * a value.
  */
 export const OUTPUTS = {
   clone_path: { sensitive: false },
@@ -368,12 +379,67 @@ const ownerAndName = (url: string | undefined) => {
   return { repo_owner: parsed?.owner ?? "", repo_name: parsed?.repo ?? "" }
 }
 
-const outputEvents = (outputs: Readonly<Record<OutputKey, string>>): ReadonlyArray<Event> =>
-  (Object.keys(OUTPUTS) as ReadonlyArray<OutputKey>).map((key) => ({
+/** The outputs a run always gives: the folder and the owner and name its URL or remote names. */
+const outputEvents = (
+  outputs: Readonly<Record<Exclude<OutputKey, "org_id" | "repo_id">, string>>,
+): ReadonlyArray<Event> =>
+  Object.entries(outputs).map(([key, value]) => ({
     _tag: "Output",
-    key,
-    value: outputs[key],
+    key: key as OutputKey,
+    value,
   }))
+
+/**
+ * GitHub's numeric ids of the repository `url` names, as the outputs
+ * `org_id` (its owner's) and `repo_id`, which a URL doesn't give: asked of
+ * GitHub's API with `auth`'s token, only when `auth` is a GitHub token for
+ * the host the URL names, the one it was sent to. With no such token, or
+ * when GitHub gives no answer, the ids are left out and not made up: a
+ * template that tests for them with `hasKey` skips them. The repository is
+ * already there and isn't failed for ids, so the log says why none came.
+ */
+const githubIds = (
+  url: string,
+  auth: CloneAuth | undefined,
+): Effect.Effect<ReadonlyArray<Event>, never, GitHubClient> => {
+  const named = gitRemoteOwnerRepo(url)
+  if (auth === undefined || auth.provider !== "github" || named === undefined)
+    return Effect.succeed([])
+  return Effect.gen(function* () {
+    const github = yield* GitHubClient
+    const { id, ownerId } = yield* github.getRepo(auth.token, named.owner, named.repo, auth.host)
+    return [
+      { _tag: "Output", key: "org_id", value: String(ownerId) },
+      { _tag: "Output", key: "repo_id", value: String(id) },
+    ] satisfies ReadonlyArray<Event>
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.succeed([
+        log(
+          `GitHub didn't give the ids of this repository, so org_id and repo_id are not given: ${quoted(error.message, auth.token)}`,
+        ),
+      ]),
+    ),
+  )
+}
+
+/**
+ * `githubIds` of the repository `url` names, as the block's own token for
+ * its host (`tokenFor`, over the remotes `over` says) finds it: for the
+ * runs that send no token to git, a checkout's and a folder used as it is.
+ * A block with two tokens for the host, which fails a clone, gets no ids.
+ */
+const githubIdsOf = (
+  url: string | undefined,
+  input: CloneInput,
+  over: "https" | "any",
+): Effect.Effect<ReadonlyArray<Event>, never, GitHubClient> =>
+  url === undefined
+    ? Effect.succeed([])
+    : tokenFor(url, input, over).pipe(
+        Effect.flatMap(({ auth }) => githubIds(url, auth)),
+        Effect.orElseSucceed((): ReadonlyArray<Event> => []),
+      )
 
 /** A URL a clone takes: http(s) or the scp-like `user@host:path`, naming an owner and a repository. */
 const isCloneUrl = (url: string): boolean => {
@@ -391,11 +457,12 @@ type CloneAnswer = "delete" | "use"
 /** What GitClone's run gets: its `clone` path, its question's answer and the git credential `gitAuthId` names. */
 type CloneInput = TaskInput<"clone", CloneAnswer, GitCloneReferenced>
 
-/** The token a clone sends, as whom, and the host it is for. */
+/** The token a clone sends, as whom, the host it is for, and the provider it is from. */
 interface CloneAuth {
   readonly token: string
   readonly username: string
   readonly host: string
+  readonly provider: "github" | "gitlab"
 }
 
 /**
@@ -405,14 +472,19 @@ interface CloneAuth {
  * GitLab token among the run's variables that is for the URL's host. Both
  * for it fails the run: which login is meant only `gitAuthId` says. The
  * provider decides the user name, never the host. `note` says why no token
- * goes, when the block named a login or has a token.
+ * goes, when the block named a login or has a token. `over` says which
+ * remotes a token goes with: a clone sends one only over https, `"https"`;
+ * GitHub's API, which a lookup of ids asks, is https whatever the remote's
+ * scheme, so a lookup takes the host of any remote, `"any"`.
  */
 const tokenFor = (
   url: string,
   input: CloneInput,
+  over: "https" | "any" = "https",
 ): Effect.Effect<{ readonly auth?: CloneAuth; readonly note?: string }, TaskFailed> => {
   const remote = parseGitRemoteUrl(url)
-  if (remote === undefined || remote.scpLike || remote.scheme !== "https") return Effect.succeed({})
+  if (remote === undefined || (over === "https" && (remote.scpLike || remote.scheme !== "https")))
+    return Effect.succeed({})
   const { host } = remote
   const named = input.gitCredential
   if (named !== undefined) {
@@ -429,6 +501,7 @@ const tokenFor = (
           token: Redacted.value(named.token),
           username: gitCredentialUsername(provider),
           host,
+          provider,
         },
       })
     return Effect.succeed({
@@ -450,6 +523,7 @@ const tokenFor = (
         token: Redacted.value(one.token),
         username: gitCredentialUsername(one.provider),
         host,
+        provider: one.provider,
       },
     })
   return Effect.succeed(
@@ -723,7 +797,9 @@ const removedAfter = (
     },
   )
 
-const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
+const clone = (
+  input: CloneInput,
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient | GitHubClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const url = textOf(input.values, FIELD.gitUrl)
@@ -894,6 +970,8 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
           }
           const files = yield* trackedFiles(folder, env)
           const branch = yield* branchCheckedOut(folder, env)
+          // Before the clone settles, so a stop during the lookup still removes it.
+          const ids = yield* githubIds(url, auth)
           yield* Ref.set(settled, true)
           const inWorkingFolder = labelInside(input.roots.working, folder)
           const found: CloneFindings = {
@@ -903,7 +981,8 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
           }
           return Stream.fromIterable([
             log(`Clone complete${counted(files)}.`),
-            ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
+            ...outputEvents({ clone_path: folder, ...ownerAndName(url) }),
+            ...ids,
             ...branch,
             { _tag: "Findings", findings: found } satisfies Event,
           ])
@@ -1248,8 +1327,8 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
   })
 
 const checkout = (
-  input: TaskInput<"clone">,
-): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
+  input: CloneInput,
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient | GitHubClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const folder = input.paths.clone
@@ -1275,6 +1354,7 @@ const checkout = (
         }).pipe(Effect.orElseSucceed(() => undefined)))
       const files = yield* trackedFiles(folder, env)
       const branch = yield* branchCheckedOut(folder, env)
+      const ids = yield* githubIdsOf(remote, input, "any")
       const shown = remote === undefined ? undefined : stripUrlCredentials(remote)
       const inWorkingFolder = labelInside(input.roots.working, folder)
       const found: CloneFindings = {
@@ -1287,7 +1367,8 @@ const checkout = (
         log(
           `Using the checkout at ${namedPath(folder)}${counted(files)}${shown === undefined ? ", which has no remote" : `, from ${shown}`}.`,
         ),
-        ...outputEvents({ clone_path: folder, ...ownerAndName(remote), org_id: "", repo_id: "" }),
+        ...outputEvents({ clone_path: folder, ...ownerAndName(remote) }),
+        ...ids,
         ...branch,
         { _tag: "Findings", findings: found } satisfies Event,
       ])
@@ -1351,10 +1432,10 @@ const storedRemotes = (folder: string, env: GitEnvironment) =>
  * nor Repo Path is checked out: the checkout is the person's.
  */
 const useExisting = (
-  input: TaskInput<"clone">,
+  input: CloneInput,
   folder: string,
   url: string,
-): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient | GitHubClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const shown = stripUrlCredentials(url)
@@ -1380,6 +1461,7 @@ const useExisting = (
       const files = yield* trackedFiles(folder, env)
       const branch = yield* branchOf(folder, env)
       const changes = yield* changedFiles(folder, env)
+      const ids = yield* githubIdsOf(url, input, "https")
       const on =
         branch === undefined
           ? ""
@@ -1401,7 +1483,8 @@ const useExisting = (
                   : `${changes} files changed or not tracked stay as they are.`
           }`,
         ),
-        ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
+        ...outputEvents({ clone_path: folder, ...ownerAndName(url) }),
+        ...ids,
         ...checkedOutEvents(branch),
       ])
     }),
@@ -1458,5 +1541,5 @@ export const checkResumed = (
 /** A clone, or a local checkout, as the form's source says. */
 export const runGitClone = (
   input: CloneInput,
-): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient | GitHubClient> =>
   sourceOf(input.values) === "local" ? checkout(input) : clone(input)

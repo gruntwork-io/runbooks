@@ -228,15 +228,21 @@ Once a [local checkout](#using-a-local-checkout) is in use, the block says **Usi
 
 Below the log, **View Outputs** lists the outputs, as every block's does, closed until the user opens it (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)). A clone in the session's working folder shows there as `session/infra`, with its whole path on hover.
 
-The block always gives all of these, each empty when it doesn't apply, so a script can test one with `[ -n "$REPO_ID" ]`:
+The block always gives `clone_path`, `repo_owner` and `repo_name`, each empty when it doesn't apply, so a script can test one with `[ -n "$REPO_OWNER" ]`. It gives `org_id` and `repo_id` only when it could ask GitHub for them:
 
 | Output | Value |
 |--------|-------|
 | `clone_path` | The repository's folder, an absolute path. |
 | `repo_owner` | The owner, group or namespace in the URL, such as `acme` or `group/sub`. For a local checkout, from its `origin` remote, or its first remote when it has no `origin`. Empty when there is no remote, or the URL names no owner. |
 | `repo_name` | The repository's name, such as `infra`, read the same way. |
-| `org_id` | Empty. See [What changed](#what-changed). |
-| `repo_id` | Empty. See [What changed](#what-changed). |
+| `org_id` | GitHub's numeric ID of the repository's owner, an organization or a user, such as `12345678`. It doesn't change when the owner is renamed. Absent when the block couldn't ask GitHub. |
+| `repo_id` | GitHub's numeric ID of the repository, such as `87654321`. It doesn't change when the repository is renamed or transferred. Absent when `org_id` is. |
+
+Once the repository is there, a block that holds a GitHub token for the repository's host asks GitHub's API for the two IDs, with that token, which goes only to that host. The token is the one a clone sends (see [Private repositories](#private-repositories)): the login `gitAuthId` names, or else the GitHub token among the block's variables. It asks after a clone from **Git URL** that sent a token, after **Use existing**, with the token such a clone would have sent, and for a [local checkout](#using-a-local-checkout), for the host of its remote, whether the remote is an HTTPS or an SSH URL. A clone of an [adopted checkout](#adopting-a-checkout) reaches no host, so it asks none.
+
+With no token for the repository's host, a token for another host or provider, or no answer from GitHub, the block leaves both IDs out: the keys are absent, not empty. When GitHub didn't answer, the log says why, and the run is done all the same.
+
+Because the IDs can be missing, read them in a [Template](/authoring/blocks/template/) or [TemplateInline](/authoring/blocks/templateinline/) behind a `hasKey` guard, such as `{{ if hasKey .outputs.infra "org_id" }}org_id = "{{ .outputs.infra.org_id }}"{{ end }}`. A block that reads one waits for this block to be done, not for the output, and a template that reads one outside a guard fails when it is missing, as does a `<Command>`'s `env` (see [Outputs a block emits only sometimes](/authoring/inputs-and-outputs/#outputs-a-block-emits-only-sometimes)).
 
 Later blocks read them as `{{ .outputs.<id>.clone_path }}`. A block that names this one in `repository` gets the path as `$REPO_FILES` too, and a [GitPullRequest](/authoring/blocks/gitpullrequest/) with an empty **Base Branch** merges into the branch this block checked out. A clone from **Git URL** checks out the branch **Ref** names, or the repository's default branch when **Ref** is empty. A clone of an [adopted checkout](#adopting-a-checkout) checks out **Ref**, or else the branch the checkout was on. A [local checkout](#using-a-local-checkout) gives the branch it is on, and so does **Use existing**, which doesn't check **Ref** out: a **Ref** you set isn't the base branch then. A tag or a commit gives no branch.
 
@@ -336,7 +342,7 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - Without `gitAuthId`, the GitHub or GitLab token among the block's variables goes to the host it is for, whatever its name, such as a GitHub Enterprise Server or self-managed GitLab host that `GITHUB_HOST` or `GITLAB_HOST` names, and a GitHub and a GitLab token both for the URL's host fail the run (see [Private repositories](#private-repositories)). Before, a session token went only to `github.com`, a GHE.com tenant or `gitlab.com`, and a self-managed GitLab instance needed `gitAuthId`.
 - A clone that sends no token says why in its log, when the block names a login or has a token. Before, it said nothing.
 - Git runs without the token variables gh and glab read (see [Private repositories](#private-repositories)). Before, git ran with them, so a credential helper that reads one could send it to any host.
-- `org_id` and `repo_id` are always given, and always empty: the block can't ask GitHub for them yet. Before, a GitHub clone with a token gave them.
+- `org_id` and `repo_id` are given after a GitHub clone that sent a token, and for a local checkout on GitHub, and are absent otherwise, as before: not empty, so a `hasKey` guard skips them. The token is the one the clone sends: the login `gitAuthId` names, or the GitHub token among the block's variables. Before, it was the token the session held for the host. A run that uses a folder already there asks too, and the clone of an adopted checkout, which reaches no host, doesn't.
 - The help beside **Ref** no longer ends with a tip to use the GitHub or GitLab browser above it.
 - The [repository browsers](#browsing-repositories) list the account the block's `gitAuthId` names, by its provider. Before, the GitHub browser listed whatever GitHub token the session held, from any block or from the environment, and was hidden for an account in no organization, and the GitLab browser needed the block linked to a GitLab sign-in. A block with no `gitAuthId` has no browser now. A list is at most 500 long and searches the host past that, where GitHub's was not cut. Each list is asked for again each time the browser opens; before, the organizations or groups were kept once loaded.
 - The note about an [SSH URL](#ssh) on the sign-in's host is there as before, and a clone by SSH that fails for access repeats it in its failure.

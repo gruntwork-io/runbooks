@@ -334,7 +334,7 @@ Block outputs are saved in the runbook's [session](/commands/sessions/). When th
 
 ### Outputs a block emits only sometimes
 
-A script can write an output only when it has something to report. A block that reads an output waits for its block to be done, not for the output. Once that block is done without it:
+A script can write an output only when it has something to report, and a [`<GitClone>`](/authoring/blocks/gitclone/#outputs) gives `org_id` and `repo_id` only when it could look the repository up on GitHub. A block that reads an output waits for its block to be done, not for the output. Once that block is done without it:
 
 - A Command, Check or Finish whose `env` reads it fails its run before the script starts, and the error names the variable.
 - A `<Template>` or `<TemplateInline>` that reads it outside a `hasKey` guard fails.

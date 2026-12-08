@@ -32,9 +32,12 @@
  *   goes only to the host it is for (`variablesTokens`, `run.ts`). No git
  *   it runs has a forge's token among its variables, which a credential
  *   helper would send anywhere.
- * - Its outputs are always given, each empty where it doesn't apply:
- *   `repo_owner` and `repo_name` for a URL or remote they can't be read
- *   from, and `org_id` and `repo_id`, which no run can look up yet.
+ * - Its outputs: `clone_path`, `repo_owner` and `repo_name` are always
+ *   given, the last two empty for a URL or remote they can't be read
+ *   from. `org_id` and `repo_id`, GitHub's numeric ids, are given only when
+ *   a run that holds a GitHub token for the repository's host asked GitHub
+ *   for them (`githubIds`, `run.ts`): else they are absent, not empty, so
+ *   a template that tests for them with `hasKey` skips them.
  * - Its repository is listed in the Files panel unless `showFileTree` is
  *   false (`listsRepository`); the blocks that name it work in it either way.
  * - A clone stops at the limits a remote runbook's clone stops at: the
