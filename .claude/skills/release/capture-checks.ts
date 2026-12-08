@@ -199,41 +199,72 @@ const STOPS = [
   { signal: "SIGTERM", exit: 143 },
 ] as const
 
+/** How long pkill may take before a stop gives up on it and exits anyway. */
+const PKILL_MILLIS = 2_000
+
 /**
- * Ends each process whose command line names `folder`: the app's main
- * process and its helpers, started with --user-data-dir inside it. It needs
- * no process id, so it ends an app whose launch is still under way, which
- * Playwright can't close yet.
+ * Ends each process whose command line names `folder`, a folder
+ * scratchFolder made and holds: the app's main process and its helpers,
+ * started with --user-data-dir inside it. It needs no process id, so it
+ * ends an app whose launch is still under way, which Playwright can't
+ * close yet. Any other folder, such as "/" or "", would name processes
+ * that aren't the app's, so it is refused before pkill runs. When pkill
+ * doesn't run, or takes over PKILL_MILLIS, it says so on stderr and how
+ * to end them by hand.
  */
 export function endProcessesIn(folder: string): void {
+  if (!FOLDERS.has(folder))
+    throw new Error(`${JSON.stringify(folder)} isn't a scratch folder this capture made and holds.`)
   const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   try {
-    execFileSync("pkill", ["-KILL", "-f", `${escaped}/`], { stdio: "ignore" })
-  } catch {
+    execFileSync("pkill", ["-KILL", "-f", `${escaped}/`], {
+      stdio: "ignore",
+      timeout: PKILL_MILLIS,
+    })
+  } catch (error) {
     // pkill exits 1 when no process names the folder, as before the app starts.
+    if (Reflect.get(Object(error), "status") === 1) return
+    const why = Reflect.get(Object(error), "code") ?? Reflect.get(Object(error), "status")
+    console.error(
+      `pkill didn't end the app's processes in ${folder} (${String(why)}). End them by hand: pkill -KILL -f '${escaped}/'`,
+    )
   }
 }
 
+/** The folders whose app a stop ends now (`endOnStop`). */
+const STOPPING = new Set<string>()
+/** The handlers a stop runs, installed while STOPPING holds a folder. */
+let stopHandlers: ReadonlyArray<{ signal: NodeJS.Signals; handler: () => void }> = []
+
 /**
- * Makes a SIGINT, SIGTERM or SIGHUP, at any moment from now, end the app's
- * processes (`endProcessesIn`) and exit with 128 and the signal's number,
- * which removes `folder`, as any exit does. Playwright installs handlers of
- * its own only when it launches the app, and until the launch is done it
- * can't close the app: a SIGTERM then does nothing, and a SIGINT can leave
- * the app's processes running and the script waiting. These handlers are
- * installed first and exit from within, so Playwright's never run. Gives
- * the function that takes them off again, for a capture that has ended.
+ * Makes a SIGINT, SIGTERM or SIGHUP, at any moment from now, end the
+ * processes of each app a capture holds open (`endProcessesIn`) and exit
+ * with 128 and the signal's number, which removes each scratch folder, as
+ * any exit does. `folder` is one scratchFolder made. Playwright installs
+ * handlers of its own only when it launches the app, and until the launch
+ * is done it can't close the app: a SIGTERM then does nothing, and a
+ * SIGINT can leave the app's processes running and the script waiting.
+ * One set of handlers serves every folder, installed first, and exits from
+ * within, so Playwright's never run. Gives the function that takes
+ * `folder` off again, and the handlers once no folder is left.
  */
 export function endOnStop(folder: string): () => void {
-  const handlers = STOPS.map(({ signal, exit }) => {
-    const handler = () => {
-      endProcessesIn(folder)
-      process.exit(exit)
-    }
-    process.on(signal, handler)
-    return { signal, handler }
-  })
+  if (!FOLDERS.has(folder))
+    throw new Error(`${JSON.stringify(folder)} isn't a scratch folder this capture made and holds.`)
+  STOPPING.add(folder)
+  if (stopHandlers.length === 0)
+    stopHandlers = STOPS.map(({ signal, exit }) => {
+      const handler = () => {
+        for (const stopping of STOPPING) endProcessesIn(stopping)
+        process.exit(exit)
+      }
+      process.on(signal, handler)
+      return { signal, handler }
+    })
   return () => {
-    for (const { signal, handler } of handlers) process.off(signal, handler)
+    STOPPING.delete(folder)
+    if (STOPPING.size > 0) return
+    for (const { signal, handler } of stopHandlers) process.off(signal, handler)
+    stopHandlers = []
   }
 }

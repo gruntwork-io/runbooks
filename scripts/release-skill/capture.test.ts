@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import {
@@ -257,29 +265,37 @@ describe("a capture's scratch folders", () => {
 
 describe("a capture stopped by a signal", () => {
   let parent = ""
+  /** A file beside the scratch folders, which no stop may remove. */
+  let sentinel = ""
   beforeEach(() => {
     parent = realpathSync(mkdtempSync(path.join(tmpdir(), "stop-")))
+    sentinel = path.join(parent, "sentinel")
+    writeFileSync(sentinel, "")
   })
   afterEach(() => {
     rmSync(parent, { recursive: true, force: true })
   })
 
+  const CHECKS = JSON.stringify(path.join(SKILL, "capture-checks.ts"))
+
   /**
-   * A script that, as openHidden does, makes a scratch folder and ends on a
-   * stop, then starts two stand-ins for processes of an app: one that
-   * names its folder on its command line, as Electron does with
-   * --user-data-dir, and one that names another folder. It says the folder
-   * and the two process ids, and waits.
+   * A script that, as openHidden does, makes `captures` scratch folders in
+   * `parent` and ends on a stop for each, then starts a stand-in for a
+   * process of each folder's app, which names the folder on its command
+   * line as Electron does with --user-data-dir, and one that names another
+   * folder. Each stand-in ignores SIGTERM. It says the folders and the
+   * process ids, and waits. With `pkill`, the folder that holds a pkill
+   * the script runs in place of the system's.
    */
-  const script = [
-    `import { endOnStop, scratchFolder } from ${JSON.stringify(path.join(SKILL, "capture-checks.ts"))}`,
-    `const folder = scratchFolder(${JSON.stringify(path.join(parent, "capture-"))})`,
-    `const other = ${JSON.stringify(path.join(parent, "another-capture"))}`,
-    "endOnStop(folder)",
-    'const standIn = (named) => Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)", named], { stdio: ["ignore", "ignore", "ignore"] }).pid',
-    'console.log(JSON.stringify({ folder, app: standIn(folder + "/user-data"), bystander: standIn(other) }))',
-    "setInterval(() => {}, 1000)",
-  ].join("\n")
+  const stopScript = (captures: number) =>
+    [
+      `import { endOnStop, scratchFolder } from ${CHECKS}`,
+      `const folders = Array.from({ length: ${captures} }, () => scratchFolder(${JSON.stringify(path.join(parent, "capture-"))}))`,
+      "for (const folder of folders) endOnStop(folder)",
+      `const standIn = (named) => Bun.spawn([process.execPath, "-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)", named], { stdio: ["ignore", "ignore", "ignore"] }).pid`,
+      `console.log(JSON.stringify({ folders, apps: folders.map((folder) => standIn(folder + "/user-data")), bystander: standIn(${JSON.stringify(path.join(parent, "another-capture"))}) }))`,
+      "setInterval(() => {}, 1000)",
+    ].join("\n")
 
   const alive = (pid: number): boolean => {
     try {
@@ -297,44 +313,131 @@ describe("a capture stopped by a signal", () => {
     return done()
   }
 
+  /**
+   * Runs `stopScript(captures)` with `env`, stops it with `signal`, and
+   * gives what it left, once its apps have ended or, with `appsEnd` false,
+   * at once.
+   */
+  const stopped = async (
+    signal: NodeJS.Signals,
+    captures: number,
+    env: Record<string, string | undefined> = process.env,
+    appsEnd = true,
+  ) => {
+    const run = Bun.spawn([process.execPath, "-e", stopScript(captures)], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env,
+    })
+    const said = new TextDecoder().decode((await run.stdout.getReader().read()).value)
+    const { folders, apps, bystander } = JSON.parse(said) as {
+      folders: ReadonlyArray<string>
+      apps: ReadonlyArray<number>
+      bystander: number
+    }
+    try {
+      expect(folders.every((folder) => existsSync(folder))).toBe(true)
+      expect(apps.every(alive)).toBe(true)
+      run.kill(signal)
+      const exit = await run.exited
+      if (appsEnd) await until(() => !apps.some(alive))
+      return {
+        exit,
+        stderr: await new Response(run.stderr).text(),
+        folders,
+        appsAlive: apps.filter(alive).length,
+        foldersLeft: folders.filter((folder) => existsSync(folder)).length,
+        bystanderAlive: alive(bystander),
+        sentinelLeft: existsSync(sentinel),
+      }
+    } finally {
+      for (const pid of [...apps, bystander]) if (alive(pid)) process.kill(pid, "SIGKILL")
+    }
+  }
+
   it.each([
     ["SIGINT", 130],
     ["SIGTERM", 143],
     ["SIGHUP", 129],
   ] as const)(
-    "on a %s ends the processes that name its folder and no other, removes the folder and exits %d",
+    "on a %s ends the processes that name its folder and no other, removes the folder and nothing beside it, and exits %d",
     async (signal, code) => {
-      const run = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" })
-      const reader = run.stdout.getReader()
-      const said = new TextDecoder().decode((await reader.read()).value)
-      const { folder, app, bystander } = JSON.parse(said) as {
-        folder: string
-        app: number
-        bystander: number
-      }
-      try {
-        expect(existsSync(folder)).toBe(true)
-        expect(alive(app)).toBe(true)
-        run.kill(signal)
-        expect(await run.exited).toBe(code)
-        expect(await until(() => !alive(app))).toBe(true)
-        expect(existsSync(folder)).toBe(false)
-        expect(alive(bystander)).toBe(true)
-      } finally {
-        for (const pid of [app, bystander]) if (alive(pid)) process.kill(pid, "SIGKILL")
-      }
+      expect(await stopped(signal, 1)).toMatchObject({
+        exit: code,
+        appsAlive: 0,
+        foldersLeft: 0,
+        bystanderAlive: true,
+        sentinelLeft: true,
+      })
     },
   )
 
-  it("stops ending the processes once the function it gave is called", () => {
+  it("ends the app of each capture the script holds open, not the first only", async () => {
+    expect(await stopped("SIGTERM", 2)).toMatchObject({
+      exit: 143,
+      appsAlive: 0,
+      foldersLeft: 0,
+      bystanderAlive: true,
+      sentinelLeft: true,
+    })
+  })
+
+  it("says, when pkill doesn't run, that the app's processes are left and how to end them", async () => {
+    const seen = await stopped(
+      "SIGTERM",
+      1,
+      { ...process.env, PATH: path.join(parent, "no-tools") },
+      false,
+    )
+    expect(seen).toMatchObject({ exit: 143, appsAlive: 1, foldersLeft: 0, sentinelLeft: true })
+    expect(seen.stderr).toContain(`pkill didn't end the app's processes in ${seen.folders[0]}`)
+    expect(seen.stderr).toContain("End them by hand: pkill -KILL -f")
+  })
+
+  it("gives up on a pkill that doesn't end within 2 seconds, says so, and exits", async () => {
+    const tools = path.join(parent, "tools")
+    mkdirSync(tools)
+    writeFileSync(path.join(tools, "pkill"), "#!/bin/sh\nexec /bin/sleep 60\n", { mode: 0o755 })
+    const started = Date.now()
+    const seen = await stopped("SIGTERM", 1, { ...process.env, PATH: tools }, false)
+    expect(Date.now() - started).toBeLessThan(10_000)
+    expect(seen).toMatchObject({ exit: 143, foldersLeft: 0, sentinelLeft: true })
+    expect(seen.stderr).toContain("pkill didn't end the app's processes")
+  }, 20_000)
+
+  it("refuses to end the processes of, or stop for, a folder it didn't make, before pkill runs: not /, nor the empty path, nor a folder of its own", () => {
+    // A pkill that only notes it ran: were the refusal gone, no real process is ended.
+    const tools = path.join(parent, "tools")
+    mkdirSync(tools)
+    const ran = path.join(parent, "pkill-ran")
+    writeFileSync(path.join(tools, "pkill"), `#!/bin/sh\necho "$@" >> '${ran}'\n`, { mode: 0o755 })
+    const script = [
+      `import { endOnStop, endProcessesIn } from ${CHECKS}`,
+      `for (const folder of ["/", "", ${JSON.stringify(tmpdir())}, ${JSON.stringify(parent)}])`,
+      "  for (const call of [endProcessesIn, endOnStop])",
+      "    try { call(folder); console.log('ran') } catch { console.log('refused') }",
+    ].join("\n")
+    const run = Bun.spawnSync([process.execPath, "-e", script], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, PATH: tools },
+    })
+    expect(run.stdout.toString().trim().split("\n")).toEqual(Array(8).fill("refused"))
+    expect(existsSync(ran)).toBe(false)
+  })
+
+  it("stops ending the processes once each function it gave is called", () => {
     const only = [
-      `import { endOnStop } from ${JSON.stringify(path.join(SKILL, "capture-checks.ts"))}`,
-      "const stop = endOnStop(" + JSON.stringify(path.join(parent, "nothing")) + ")",
-      "console.log(process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGHUP'))",
-      "stop()",
-      "console.log(process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGHUP'))",
+      `import { endOnStop, scratchFolder } from ${CHECKS}`,
+      `const stops = [1, 2].map(() => endOnStop(scratchFolder(${JSON.stringify(path.join(parent, "nothing-"))})))`,
+      "const count = () => [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGHUP')].join(' ')",
+      "console.log(count())",
+      "stops[0]()",
+      "console.log(count())",
+      "stops[1]()",
+      "console.log(count())",
     ].join("\n")
     const run = Bun.spawnSync([process.execPath, "-e", only], { stdout: "pipe", stderr: "pipe" })
-    expect(run.stdout.toString().trim().split("\n")).toEqual(["1 1 1", "0 0 0"])
+    expect(run.stdout.toString().trim().split("\n")).toEqual(["1 1 1", "1 1 1", "0 0 0"])
   })
 })
