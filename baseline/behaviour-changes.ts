@@ -705,10 +705,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * `unnamedGitCredentials`). Today's app warned of nothing, and its GitHub
    * repository browser used any GitHub token the session held. The rebuilt
    * browser and Labels list only through `gitAuthId`, so the warning says
-   * to name the block. No patch adds `gitAuthId` to the fixtures that warn
-   * (kitchen-sink's clone-test, feature-demos/git-clone's clone-generic and
-   * clone-helper): a warning fails no runbook test, and naming the block
-   * would make each clone wait for a sign-in its test skips.
+   * to name the block. No patch adds `gitAuthId` to the fixtures that warn:
+   * a warning fails no runbook test. In feature-demos/git-clone, naming the
+   * block would make the clones wait for a sign-in that
+   * generic-clone-public-repo and clone-with-show-file-tree-false never step.
+   * kitchen-sink's clone-test would pass either way, as its only test that
+   * steps the clone signs in first; it stays unnamed as the window's sample
+   * of the warning, which e2e/kitchen-sink.spec.ts expects.
    */
   unnamedGitCredential: {
     before:
