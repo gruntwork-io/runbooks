@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import * as registry from "@runbooks/blocks"
 import { type AnyBlock, blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
@@ -257,6 +257,11 @@ describe("the block coverage matrix's cells", () => {
 
   it("keeps the coverage each block of the baseline's 22 tags had: the cells only a toy of its class or an alias covers are those listed, no more and no fewer", () => {
     const tags = Object.keys(ONLY_BY_TOY_OR_ALIAS)
+    // Each of the 22 tags props.json freezes is listed, one with no such cell too, so an entry can't be dropped unseen.
+    const frozen = Object.keys(
+      JSON.parse(readFileSync(path.join(import.meta.dir, "../props.json"), "utf8")) as object,
+    )
+    expect([...tags].sort()).toEqual([...frozen].sort())
     expect(tags.filter((tag) => !Object.hasOwn(byTag, tag))).toEqual([])
     const problems = tags.flatMap((tag) => {
       const listed = ONLY_BY_TOY_OR_ALIAS[tag] ?? []
