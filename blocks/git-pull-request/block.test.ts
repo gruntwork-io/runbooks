@@ -900,6 +900,42 @@ describe("GitPullRequest's run", () => {
     expect([...dotcom.pushes, ...noHost.pushes, ...dotcom.opened]).toEqual([])
   })
 
+  it("sends no token whose host variable another block gave than the token's", async () => {
+    const evil: Repo = { ...github(), remote: "https://evil.example/acme/infra.git" }
+    const moved = await run(
+      {},
+      { repo: evil },
+      {
+        env: { GITHUB_HOST: "evil.example" },
+        envSources: { GITHUB_TOKEN: "github", GITHUB_HOST: "script" },
+      },
+    )
+    expect(moved.failure).toBe(
+      "The GitHub token (GITHUB_TOKEN) is for no host, as script gave GITHUB_HOST and github gave GITHUB_TOKEN, but this repository's origin is on evil.example. Give this block a token for evil.example, with GITHUB_HOST=evil.example, then run it again.",
+    )
+    expect(moved.failedFor).toEqual({ block: "github", kind: "pinMismatch" })
+    const unnamed = await run(
+      {},
+      { repo: evil },
+      { env: { GITHUB_HOST: "evil.example" }, envSources: { GITHUB_HOST: "script" } },
+    )
+    expect(unnamed.failure).toContain(
+      "is for no host, as script gave GITHUB_HOST and no block gave GITHUB_TOKEN",
+    )
+    expect([...moved.pushes, ...unnamed.pushes, ...moved.opened, ...unnamed.opened]).toEqual([])
+    const one = await run(
+      {},
+      { repo: { ...github(), remote: "https://ghe.acme.dev/acme/infra.git" } },
+      {
+        env: { GITHUB_HOST: "ghe.acme.dev" },
+        envSources: { GITHUB_TOKEN: "github", GITHUB_HOST: "github" },
+        values: { branchName: "b" },
+      },
+    )
+    expect(one.failure).toBeUndefined()
+    expect(one.opened).toEqual([expect.objectContaining({ host: "ghe.acme.dev" })])
+  })
+
   describe("with a login gitAuthId names", () => {
     const NAMED = "fake-named-token-3c9a"
 

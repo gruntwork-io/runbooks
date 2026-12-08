@@ -4104,6 +4104,39 @@ describe("the token a clone sends", () => {
     ).toBeUndefined()
   })
 
+  it("sends no token whose host variable another block gave than the token's, and says so", async () => {
+    const EVIL = "https://evil.example/acme/infra"
+    const moved = await cloneOf(
+      EVIL,
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "evil.example" },
+      { sources: { GITHUB_TOKEN: "github", GITHUB_HOST: "script" } },
+    )
+    expect(moved.failure).toBeUndefined()
+    expect(moved.sent).toBeUndefined()
+    expect(moved.logs).toContain(
+      "The clone sends no token: GITHUB_TOKEN is for no host, as script gave GITHUB_HOST and github gave GITHUB_TOKEN.",
+    )
+    // The block's own env or Runbooks' environment is no block, which differs from any.
+    const unnamed = await cloneOf(
+      EVIL,
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "evil.example" },
+      { sources: { GITHUB_HOST: "script" } },
+    )
+    expect(unnamed.sent).toBeUndefined()
+    const gitlab = await cloneOf(
+      EVIL,
+      { GITLAB_TOKEN: TOKEN, GL_HOST: "evil.example" },
+      { sources: { GITLAB_TOKEN: "gitlab", GL_HOST: "script" } },
+    )
+    expect(gitlab.sent).toBeUndefined()
+    const one = await cloneOf(
+      "https://ghe.acme.dev/acme/infra",
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" },
+      { sources: { GITHUB_TOKEN: "github", GITHUB_HOST: "github" } },
+    )
+    expect(one.sent).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+  })
+
   it("sends the git credential gitAuthId names only to its own host, by its provider, over https", async () => {
     expect(
       await headerFor(
