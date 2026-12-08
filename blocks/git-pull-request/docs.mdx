@@ -64,7 +64,7 @@ A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` start
 - HTML shows as text. `<b>bold</b>` shows its tags, and nothing in it runs.
 - An image shows its alt text and address, and is never loaded, whether its address is remote or a file.
 - A link is clickable only to an `http`, `https` or `mailto` address or a `#` anchor. Any other link shows its text and address.
-- A description of up to 65,536 characters, GitHub's limit for one, is previewed. A longer one, or one with more list items or marks than a preview reads, or nested more deeply than it takes, says why it isn't previewed. The block sends it as written either way.
+- A description of up to 65,536 characters, GitHub's limit for one, is previewed. A longer one, one with more list items or marks than a preview reads, one nested more deeply than it takes, or one that takes over 2 seconds to read, says why it isn't previewed. The block sends it as written either way.
 
 A branch name git wouldn't take for a new branch fails the run before any git runs, and the message says why: one that starts with `-`, holds a space, `..`, `~`, `^`, `:`, `?`, `*`, `[` or `\`, or ends with `.lock`, for example. In `prefilledBranchName`, such a name is a configuration error.
 

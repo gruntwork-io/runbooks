@@ -8,8 +8,9 @@
  * so (`Refused`): the engine's words for a text it does not read
  * (`MarkdownNotPreviewed`), or the window's for one over the most a
  * preview takes, which the engine's protocol refuses and which is never
- * sent. Any other failure, such as no answer, is `Failed`, in the words
- * every ask the window makes says it in (`failureLines`).
+ * sent. A failure of what reads the text (`PreviewFailed`) is `Failed`, in
+ * its words. Any other failure, such as no answer, is `Failed`, in the
+ * words every ask the window makes says it in (`failureLines`).
  */
 import { Effect } from "effect"
 import { type DocumentView, type EngineClient, LIMITS } from "@runbooks/core/protocol"
@@ -42,6 +43,7 @@ export const previewMarkdown = (engine: EngineClient, text: string): Effect.Effe
         Effect.map((tree): Previewed => ({ _tag: "Previewed", tree })),
         Effect.catchTags({
           MarkdownNotPreviewed: (error) => Effect.succeed(refused(error.message)),
+          PreviewFailed: (error) => Effect.succeed(failed(error.message)),
           Forbidden: (error) => Effect.succeed(failed(NOT_PREVIEWED.refused(error.command))),
           RpcClientError: (error) => Effect.succeed(failed(NOT_PREVIEWED.unanswered(error))),
         }),
