@@ -101,5 +101,10 @@ export const MarkdownRefusal = Schema.Literals([
   "tooDeep",
   /** What it comes to is larger than the window takes. */
   "tooLarge",
+  /**
+   * Reading it took longer than a preview waits: some shapes of text take
+   * seconds to read, which no count of their parts catches.
+   */
+  "tooSlow",
 ])
 export type MarkdownRefusal = typeof MarkdownRefusal.Type

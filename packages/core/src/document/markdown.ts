@@ -101,6 +101,15 @@ const tooDeep = (at: Position | undefined): PreviewRefused => ({
 })
 
 /**
+ * Why a text is not previewed when reading it took longer than `millis`,
+ * as a preview read in a worker thread is stopped (`PreviewParser`).
+ */
+export const tooSlowToPreview = (millis: number): PreviewRefused => ({
+  reason: "tooSlow",
+  message: `Reading the text took over ${most(millis / 1000)} seconds, longer than a preview waits, so it isn't previewed.`,
+})
+
+/**
  * A text a person is writing, such as a pull request's description, as the
  * window walks it for a preview. It is read as a runbook's markdown is, so
  * it is refused where a runbook's would be: past `MAX_LIST_ITEMS` list
