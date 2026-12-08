@@ -407,6 +407,17 @@ describe("the GitHub browser", () => {
     expect(await screen.findByText("GitHub at github.com answered 403: Forbidden.")).toBeTruthy()
   })
 
+  it("says in GitClone's own words when the lookup answers with something that is no list of GitClone's", async () => {
+    const user = userEvent.setup()
+    draw((request) =>
+      request._tag === "Source"
+        ? { _tag: "Replied", reply: SOURCE_GITHUB }
+        : { _tag: "Replied", reply: { _tag: "Labels", names: ["bug"], truncated: false } },
+    )
+    await user.click(await browserButton("Browse GitHub repositories"))
+    expect(await screen.findByText("The window can't read what GitClone listed.")).toBeTruthy()
+  })
+
   it("disables the browser while the block clones", async () => {
     draw(GITHUB, { shown: status({ _tag: "Running" }) })
     const button = await browserButton("Browse GitHub repositories")
