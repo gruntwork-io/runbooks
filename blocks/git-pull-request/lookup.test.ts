@@ -88,6 +88,9 @@ const REMOTES: Readonly<Record<string, string | undefined>> = {
   pathonly: "/srv/git/acme/infra.git",
   // An origin on plain http whose host is a megabyte long: the words that name it are the lookup's to cut.
   longhost: `http://${"a".repeat(1_000_000)}/acme/infra.git`,
+  // Origins written as ssh:// URLs, one with an SSH port: the token goes to the host alone.
+  sshgh: "ssh://git@github.com/acme/infra.git",
+  sshcorp: "ssh://git@gitlab.corp.example:2222/acme/infra.git",
 }
 
 /** Each GitPullRequest block of the page: its tag, the Clone it names, and the account whose login it names. */
@@ -116,6 +119,8 @@ const PAGE = {
   "pr-longhost": { repository: "longhost", account: "gh" },
   "pr-filehost": { repository: "filehost", account: "gh" },
   "pr-pathonly": { repository: "pathonly", account: "gh" },
+  "pr-sshgh": { repository: "sshgh", account: "gh" },
+  "pr-sshcorp": { repository: "sshcorp", account: "corp" },
 } as const satisfies Record<string, { tag?: string; repository: string; account?: Account }>
 type Page = keyof typeof PAGE
 
@@ -533,6 +538,25 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
         expect(calls.map(({ call, token, host, args }) => [call, token, host, ...args])).toEqual([
           ["listLabels", ACCOUNTS.corpurl.token, "gitlab.corp.example", "acme", "infra"],
           ["listLabels", ACCOUNTS.gheurl.token, "git.acme.dev", "acme", "infra"],
+        ])
+      }),
+    )
+  })
+
+  it("sends the token to origin's host when origin is an ssh:// URL, and never to its SSH port", async () => {
+    await withLookups(labelled(["bug"]), ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh", "pr-sshgh")
+        yield* signIn("corp", "pr-sshcorp")
+        for (const block of ["pr-sshgh", "pr-sshcorp"] as const)
+          expect(yield* ask(block, LABELS)).toEqual({
+            _tag: "Labels",
+            names: ["bug"],
+            truncated: false,
+          })
+        expect(calls.map(({ call, token, host, args }) => [call, token, host, ...args])).toEqual([
+          ["listLabels", ACCOUNTS.gh.token, "github.com", "acme", "infra"],
+          ["listLabels", ACCOUNTS.corp.token, "gitlab.corp.example", "acme", "infra"],
         ])
       }),
     )
