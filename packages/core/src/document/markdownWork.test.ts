@@ -346,6 +346,10 @@ describe("tooMuchMarkdown", () => {
       ["`- - -` indented", "   - - -"],
       ["`- - -` in a file of CRLF lines", "- - -\r"],
       ["`-` and spaces past the limit", "- ".repeat(MAX_NESTING)],
+      ["`-` and tabs", "-\t-\t-"],
+      ["`- - -` and a tab after it", "- - -\t"],
+      ["`*` with spaces and tabs between", "* \t* \t*"],
+      ["`_` and tabs, indented by a tab", "\t_\t_\t_"],
     ])("reads %s as a thematic break, with no list item", (_what, line) => {
       expect(tooMuchMarkdownOf(repeated(`${line}\n`, MAX_LIST_ITEMS + 1))).toBeUndefined()
     })
