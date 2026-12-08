@@ -627,7 +627,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * How long a text the author writes may be before the window stops
    * drawing it as markdown (`MAX_BLOCK_MARKDOWN_CHARS`, packages/core/src/
    * document/markdown.ts; blocks.md, "Long text in a block"). A markdown
-   * tree is up to 23 times the size of its text, and the core builds it
+   * tree is many times the size of its text, 66 times as measured for
+   * 1,000 characters of lists nested 49 deep, and the core builds it
    * again for each view.
    */
   longMarkdown: {
