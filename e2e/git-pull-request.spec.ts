@@ -464,6 +464,10 @@ const LABELS_URL = "/api/v3/repos/acme/infra/labels?per_page=100&page=1"
 const USER_URL = "/api/v3/user"
 const OCTO_USER = { login: "octo-e2e", name: "Octo E2E", email: "octo@example.com" }
 
+/** What the window warns of these runbooks' GitClone, which names no git credential though each has one sign-in, `git`. */
+const UNNAMED_CLONE_WARNING =
+  /^Line \d+: <GitClone id="infra"> names no git credential, and the runbook has one, <GitHubAuth id="git">\./
+
 /** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
@@ -548,7 +552,7 @@ test.describe("GitPullRequest's Labels in the window", () => {
           NODE_EXTRA_CA_CERTS: github.ca,
         },
       })
-      await expectCleanRunbook(page)
+      await expectCleanRunbook(page, { warnings: [UNNAMED_CLONE_WARNING] })
       await trust(page)
       const pr = blockOf(page, "pr")
       const typed = pr.getByPlaceholder("Type an entry and press Enter...")
@@ -646,7 +650,7 @@ test.describe("GitPullRequest's Labels in the window", () => {
           NODE_EXTRA_CA_CERTS: github.ca,
         },
       })
-      await expectCleanRunbook(page)
+      await expectCleanRunbook(page, { warnings: [UNNAMED_CLONE_WARNING] })
       await trust(page)
       const pr = blockOf(page, "pr")
       await signInTo(page, github.host)
