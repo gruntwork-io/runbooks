@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { NAME_MAX_BYTES } from "@runbooks/core/domain/files/folderInside"
 import { cloneFolder, isCloneUrl, previewOf, repositoryFolder } from "./cloneFolder.ts"
 
 describe("the folder a clone goes in", () => {
@@ -88,18 +89,69 @@ describe("the preview of where a clone goes", () => {
     expect(previewOf("infra-live", "", SESSION)?.label).toBe("session/infra-live")
   })
 
-  it("gives none for a folder the run refuses: the working folder itself, one above it, an absolute one, or one git reads as `.git`", () => {
+  it("draws a folder `..` takes back to its own name, as the run resolves it", () => {
+    expect(previewOf("a/../infra", "", SESSION)).toEqual({
+      label: "session/infra",
+      path: "/work/sessions/s1/infra",
+    })
+    expect(previewOf("a/../infra2", "", SESSION)?.label).toBe("session/infra2")
+  })
+
+  it("reads a Unix working folder's names as it does: `...`, a drive, a UNC path and a backslash are names", () => {
+    expect(previewOf("...", "", SESSION)?.label).toBe("session/...")
+    expect(previewOf("C:\\x", "", SESSION)?.label).toBe("session/C:\\x")
+    expect(previewOf("\\\\srv\\share", "", SESSION)?.label).toBe("session/\\\\srv\\share")
+    expect(previewOf("a\\b", "", SESSION)?.label).toBe("session/a\\b")
+  })
+
+  it("draws a path inside the working folder, written whole, as its folder", () => {
+    expect(previewOf(`${SESSION}/repo`, "", SESSION)).toEqual({
+      label: "session/repo",
+      path: "/work/sessions/s1/repo",
+    })
+  })
+
+  it("reads a Windows working folder's as it does: either separator, `...` goes up, and a path inside it written whole", () => {
+    const WINDOWS = "C:\\Users\\me\\sessions\\s1"
+    expect(previewOf("a\\..\\infra/live", "", WINDOWS)).toEqual({
+      label: "session/infra\\live",
+      path: "C:\\Users\\me\\sessions\\s1\\infra\\live",
+    })
+    expect(previewOf("c:/users/ME/sessions/S1/repo", "", WINDOWS)?.label).toBe("session/repo")
+    for (const refused of ["...", "..\\x", "C:\\x", "\\\\srv\\share", "/x", "C:x"])
+      expect(previewOf(refused, "", WINDOWS), refused).toBeUndefined()
+  })
+
+  it("gives none for a folder the run refuses: the working folder itself, one above it or outside it, one git reads as `.git`, or no file name", () => {
     for (const refused of [
       ".",
       "./",
       "..",
       "../infra",
-      "a/../infra",
+      "a/../..",
+      "../s1/infra",
       "/tmp/infra",
-      "C:\\infra",
+      "/work/sessions",
+      SESSION,
       ".git",
       "infra/.GIT",
+      "git~1",
+      "a\0b",
+      "x".repeat(NAME_MAX_BYTES + 1),
+      "\u20ac".repeat(86),
     ])
-      expect(previewOf(refused, "https://github.com/acme/infra.git", SESSION)).toBeUndefined()
+      expect(
+        previewOf(refused, "https://github.com/acme/infra.git", SESSION),
+        refused,
+      ).toBeUndefined()
+  })
+
+  it("gives none for a repository name that is no file name, as Local Path would", () => {
+    expect(
+      previewOf("", `https://github.com/acme/${"r".repeat(NAME_MAX_BYTES)}.git`, SESSION),
+    ).toEqual(expect.objectContaining({ label: `session/${"r".repeat(NAME_MAX_BYTES)}` }))
+    expect(
+      previewOf("", `https://github.com/acme/${"r".repeat(NAME_MAX_BYTES + 1)}.git`, SESSION),
+    ).toBeUndefined()
   })
 })

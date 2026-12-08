@@ -1660,8 +1660,9 @@ export interface TaskBlock<
   /**
    * Each path the task reads or writes, by name, inside a root. Before a run
    * the engine resolves each one and fails the run with `PathOutsideRoot` if
-   * it leaves its root or names a folder git reads as `.git`; `run` gets
-   * them as `TaskInput.paths`.
+   * it leaves its root, names a folder git reads as `.git`, or is no file
+   * name (a NUL character, a name past what a file system takes); `run`
+   * gets them as `TaskInput.paths`.
    */
   readonly paths?: (p: P, values: TaskValues) => { readonly [Name in N]: RootedPath }
   /**

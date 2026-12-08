@@ -59,7 +59,7 @@
  *   over, and the block says so, as today's does. One on another branch
  *   than the run checked out keeps the run, and the block says so.
  */
-import { Effect, Option, Schema, type Stream } from "effect"
+import { Effect, Option, Result, Schema, type Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -73,8 +73,8 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/form"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
-import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
-import { labelInside } from "@runbooks/core/relative-path"
+import { folderIn, refusalClause } from "@runbooks/core/domain/files/folderInside"
+import { isAbsoluteAnywhere, labelInside } from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS, type GitClient } from "@runbooks/core/services/GitClient"
 import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
@@ -87,36 +87,31 @@ import { checkResumed, type CloneEvent, emptyClone, OUTPUTS, runGitClone } from 
 /** The folded section a clone's optional settings are in, as today's form folds them. */
 const SETTINGS = "Additional Settings"
 
-/** The parts of a path as written, with either separator, so a check holds on Windows too. */
-const partsOf = (written: string): ReadonlyArray<string> => written.split(/[/\\]/)
-
-/** Whether a part goes up a folder: `..`, or a part Windows reads as one, such as `.. `. */
-const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)
-
-/** Whether `written` is an absolute path, on Unix or Windows. */
-const isAbsolute = (written: string): boolean =>
-  /^[/\\]/.test(written) || /^[A-Za-z]:/.test(written)
+/**
+ * The working folders a prop's path must land in, as each system writes
+ * one: a runbook opens on every system, so the path it writes does too. The
+ * folder's own name is no part of the path's text (`folderIn`).
+ */
+const WORKING_FOLDERS = ["/working", "C:\\working"] as const
 
 /**
  * What is wrong with `written` as a folder in the working folder, or
  * nothing: relative, never above the working folder, not the working
- * folder itself, since a clone may delete what is there, and naming no
- * folder git reads as `.git`, as the engine refuses for a run.
+ * folder itself, since a clone may delete what is there, and no folder the
+ * run refuses (`folderIn`: a name no file system takes, a part git reads as
+ * `.git`), on any system.
  */
 const notInWorkingFolder = (written: string): string | undefined => {
-  const gitFolder = gitFolderPart(written)
-  if (gitFolder !== undefined)
-    return `it names ${gitFolder}, which git reads as a repository's own folder (.git): name another folder, such as infra-live`
-  if (isAbsolute(written))
+  const placed = WORKING_FOLDERS.map((working) => folderIn(working, written))
+  const refusals = placed.flatMap((each) => (Result.isFailure(each) ? [each.failure] : []))
+  for (const refusal of refusals)
+    if (refusal._tag !== "Outside")
+      return `it ${refusalClause(refusal)}: name another folder, such as infra-live`
+  if (isAbsoluteAnywhere(written))
     return "it is an absolute path: name a folder in the session's working folder, relative to it, such as infra-live"
-  let depth = 0
-  for (const part of partsOf(written)) {
-    if (goesUp(part)) depth -= 1
-    else if (part.trim() !== "" && part !== ".") depth += 1
-    if (depth < 0)
-      return "it leads above the session's working folder: name a folder inside it, such as infra-live"
-  }
-  return depth === 0
+  if (refusals.length > 0)
+    return "it leads above the session's working folder: name a folder inside it, such as infra-live"
+  return placed.some((each) => Result.isSuccess(each) && each.success.length === 0)
     ? "it is the session's working folder itself: name a folder inside it, such as infra-live"
     : undefined
 }
@@ -137,7 +132,7 @@ const CheckoutFolderPath = Schema.String.check(
   Schema.makeFilter((written: string) => {
     if (written.trim() === "") return undefined
     const wrong = notInWorkingFolder(written)
-    return wrong !== undefined && isAbsolute(written) ? `${wrong}. ${ADOPT_INSTEAD}` : wrong
+    return wrong !== undefined && isAbsoluteAnywhere(written) ? `${wrong}. ${ADOPT_INSTEAD}` : wrong
   }),
 )
 

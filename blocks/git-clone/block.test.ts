@@ -43,6 +43,8 @@ import {
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { gitClone } from "./block.ts"
+import { NAME_MAX_BYTES } from "@runbooks/core/domain/files/folderInside"
+import { previewOf } from "./cloneFolder.ts"
 import { FIELD } from "./fields.ts"
 import { emptyClone, runGitClone } from "./run.ts"
 
@@ -1504,6 +1506,113 @@ describe("a clone", () => {
       )
       expect(ended, localPath).toMatchObject({ _tag: "Failed", error: { _tag: "PathOutsideRoot" } })
       expect(spawns, localPath).toBe(0)
+    }
+  })
+
+  it("goes where the form's preview draws, and fails before any git, saying why, where it draws none: one rule for both", async () => {
+    const NAME = "x".repeat(NAME_MAX_BYTES)
+    const LONG = "x".repeat(NAME_MAX_BYTES + 1)
+    /** A Local Path, `<working>` standing for the working folder, and what the run says of it, if it fails. */
+    type Case = readonly [localPath: string, refused?: string]
+    const OUTSIDE = "is outside the working folder"
+    const cases: ReadonlyArray<Case> = [
+      ["infra"],
+      ["./infra"],
+      ["nested/infra/"],
+      ["infra//live"],
+      ["a/../infra"],
+      ["a/../infra2"],
+      [".github"],
+      ["..."],
+      ["C:\\x"],
+      ["\\\\srv\\share"],
+      ["a\\b"],
+      ["<working>/repo"],
+      [NAME],
+      [".", "is the working folder itself"],
+      ["./", "is the working folder itself"],
+      ["a/..", "is the working folder itself"],
+      ["<working>", "is the working folder itself"],
+      ["..", OUTSIDE],
+      ["../x", OUTSIDE],
+      ["a/../..", OUTSIDE],
+      ["/tmp/x", OUTSIDE],
+      ["<working>/..", OUTSIDE],
+      [".git", "names .git, which git reads as a repository's own folder"],
+      ["x/.GIT", "names .GIT, which git reads as a repository's own folder"],
+      ["git~1", "names git~1, which git reads as a repository's own folder"],
+      ["a\0b", "holds a NUL character, which no file name can"],
+      [
+        LONG,
+        `has a name of ${NAME_MAX_BYTES + 1} bytes, past the ${NAME_MAX_BYTES} a file system takes`,
+      ],
+      ["\u20ac".repeat(86), "has a name of 258 bytes, past the 255 a file system takes"],
+    ]
+    for (const [localPath, refused] of cases) {
+      const { ended, spawns, outputs, preview, working } = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            const written = localPath.replace("<working>", s.working)
+            yield* s.set("c", { localPath: written })
+            const end = yield* s.run("c")
+            return {
+              ended: end,
+              spawns: s.spawns.length,
+              outputs: yield* s.outputs("c"),
+              preview: previewOf(written, REPO_URL, s.working),
+              working: s.working,
+            }
+          }),
+        REMOTE,
+      )
+      if (refused === undefined) {
+        expect(ended, localPath).toEqual({ _tag: "Done", outcome: "success" })
+        expect(preview, localPath).toBeDefined()
+        expect(outputs, localPath).toMatchObject(shown({ clone_path: preview?.path ?? "" }))
+        expect(preview?.path.startsWith(`${working}/`), localPath).toBe(true)
+      } else {
+        expect(preview, localPath).toBeUndefined()
+        expect(ended, localPath).toMatchObject({
+          _tag: "Failed",
+          error: { _tag: "PathOutsideRoot" },
+        })
+        expect(messageOf(ended), localPath).toContain(refused)
+        expect(spawns, localPath).toBe(0)
+      }
+    }
+  })
+
+  it("goes where the preview draws for a folder named for the repository, and fails, saying why, for a name no file system takes", async () => {
+    for (const [name, refused] of [
+      ["r".repeat(NAME_MAX_BYTES), undefined],
+      [
+        "r".repeat(NAME_MAX_BYTES + 1),
+        `has a name of ${NAME_MAX_BYTES + 1} bytes, past the ${NAME_MAX_BYTES} a file system takes`,
+      ],
+    ] as const) {
+      const url = `https://github.com/acme/${name}.git`
+      const { ended, outputs, preview } = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${url}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            const end = yield* s.run("c")
+            return {
+              ended: end,
+              outputs: yield* s.outputs("c"),
+              preview: previewOf("", url, s.working),
+            }
+          }),
+        { remotes: { [url]: { files: ["README.md"] } } },
+      )
+      if (refused === undefined) {
+        expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+        expect(outputs).toMatchObject(shown({ clone_path: preview?.path ?? "" }))
+      } else {
+        expect(preview).toBeUndefined()
+        expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "PathOutsideRoot" } })
+        expect(messageOf(ended)).toContain(refused)
+      }
     }
   })
 
