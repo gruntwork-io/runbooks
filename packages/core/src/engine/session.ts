@@ -82,6 +82,7 @@ import type {
   RunbookTexts,
   RunEnv,
   RenderedOutput,
+  ResumedCheck,
   ResumedRun,
   TaskError,
   TaskEvent,
@@ -419,16 +420,16 @@ export interface Runner {
   ) => Stream.Stream<TaskEvent<string, unknown>, TaskError>
   /**
    * Asks a task's block whether what a done run that a resumed session
-   * took back left is still there (`TaskBlock.checkResumed`): None for a
-   * block that doesn't check. It dies as the block's check does, or as
-   * the block throws as it is asked, which the session takes as an answer
-   * that can't tell.
+   * took back left is still there as it left it (`TaskBlock.checkResumed`):
+   * None for a block that doesn't check. It dies as the block's check
+   * does, or as the block throws as it is asked, which the session takes
+   * as an answer that can't tell.
    */
   readonly checkResumed: (
     block: TaskOf<AnyBlock>,
     props: unknown,
     resumed: ResumedRun,
-  ) => Effect.Effect<Option.Option<Notice>>
+  ) => Effect.Effect<Option.Option<ResumedCheck>>
   /** Makes the working folder and resolves each path a run names inside its root (`resolvePaths`). */
   readonly resolve: (
     at: RunRoots,
@@ -5759,12 +5760,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /**
-   * Asks `run`'s block whether what the run left is still there
-   * (`TaskBlock.checkResumed`). One that is gone starts the block over, as a
-   * reset does, and the block's view says what is gone, unless the block
-   * ran, was reset, or a reload started it over or dropped it since: the
-   * answer is not about the run it has then. A check that fails says
-   * nothing, so the run stays.
+   * Asks `run`'s block whether what the run left is still there as it left
+   * it (`TaskBlock.checkResumed`). One that is gone starts the block over,
+   * as a reset does, and one that changed keeps the run; either way the
+   * block's view says what the check found, unless the block ran, was
+   * reset, or a reload started it over or dropped it since: the answer is
+   * not about the run it has then. A check that fails says nothing, so the
+   * run stays.
    */
   const checkRun = (run: Run, runner: Runner, env: RunEnv) =>
     Effect.gen(function* () {
@@ -5782,9 +5784,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       yield* update((emit) => {
         const holder = holderOf(run)
         if (holder === undefined) return
-        emit({ _tag: "OutputsWithdrawn", block: holder.id })
-        recordAt(holder.index).run = undefined
-        postNotice(holder, found, emit)
+        switch (found._tag) {
+          case "Gone":
+            emit({ _tag: "OutputsWithdrawn", block: holder.id })
+            recordAt(holder.index).run = undefined
+            break
+          case "Changed":
+            break
+          default:
+            Function.absurd(found)
+        }
+        postNotice(holder, found.notice, emit)
       })
     })
 

@@ -1680,9 +1680,10 @@ const viewKeys = {
   /**
    * The warnings under the task's description, oldest first, at most
    * `LIMITS.maxNotices` (`Notice` in the block contract). The engine posts
-   * them: what a resumed run's check found gone, in the block's words, as
-   * it starts the block over (`TaskBlock.checkResumed`: a GitClone's
-   * repository, gone from disk); and, in the engine's words, that a run's
+   * them: what a resumed run's check found gone or changed, in the block's
+   * words (`TaskBlock.checkResumed`), gone as it starts the block over (a
+   * GitClone's repository, gone from disk), changed keeping the run (its
+   * repository, on another branch); and, in the engine's words, that a run's
    * PATH is the one from before, as the run starts (`TaskBlock.freshPath`).
    * They go when the block's next run starts, it is reset, or a reload
    * starts it over. Not saved: the session's next resume shows none.

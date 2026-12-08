@@ -81,8 +81,10 @@ export type TaskLabels = typeof TaskLabels.Type
  * the engine posts one, for any block:
  *
  * - in the block's words, when a resumed run's check finds what the run
- *   left gone (`TaskBlock.checkResumed`), which also starts the block over:
- *   a GitClone's repository, gone from disk since the session closed;
+ *   left gone or changed (`TaskBlock.checkResumed`): gone also starts the
+ *   block over, as a GitClone's repository gone from disk since the
+ *   session closed; changed keeps the run, as its repository on another
+ *   branch;
  * - in the engine's, when a `freshPath` run's PATH is the one from before
  *   (`TaskBlock.freshPath`), as the run starts.
  *
@@ -1029,6 +1031,24 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
 }
 
 /**
+ * What a task's check found of a done run that a resumed session took back
+ * (`TaskBlock.checkResumed`), each with the notice the engine posts under
+ * the block (`Notice`):
+ *
+ * - `Gone`: what the run left is gone, as a GitClone's repository deleted
+ *   from disk. The engine starts the block over, as a reset does: its
+ *   outputs and repository withdrawn, and the blocks that wait for it
+ *   waiting again.
+ * - `Changed`: what the run left is there but not as the run left it, as a
+ *   GitClone's repository now on another branch. The engine keeps the run,
+ *   its outputs and repository, and the blocks after it read them as
+ *   before: the notice tells the person what to put back.
+ */
+export type ResumedCheck =
+  | { readonly _tag: "Gone"; readonly notice: Notice }
+  | { readonly _tag: "Changed"; readonly notice: Notice }
+
+/**
  * What a task's check is given of a done run that a resumed session took
  * back (`TaskBlock.checkResumed`).
  */
@@ -1801,23 +1821,23 @@ export interface TaskBlock<
    */
   readonly staysDone?: (p: P) => boolean
   /**
-   * Whether what a done run of it left is still there, which the engine
-   * asks as a resumed session takes the run back, once the session is
-   * trusted: a GitClone's repository may have gone from disk while the
-   * session was closed. Only a run that ended Done is asked about. Some
-   * says what is gone, as a notice: the engine starts the block over, as a
-   * reset does (its outputs and repository withdrawn, and the blocks that
-   * wait for it waiting again), and posts the notice under it (`Notice`)
-   * until it runs again or is reset. None keeps the run, and so does a
-   * check that fails, or answers once the block ran or was reset since.
-   * It gets its block's services, as `run` does, so it says None when it
-   * can't tell, as when it can't start a program it needs. Absent: a
-   * resumed run is kept as it was saved.
+   * Whether what a done run of it left is still there as it left it, which
+   * the engine asks as a resumed session takes the run back, once the
+   * session is trusted: a GitClone's repository may have gone from disk, or
+   * moved to another branch, while the session was closed. Only a run that
+   * ended Done is asked about. Some says what it found (`ResumedCheck`):
+   * gone starts the block over, changed keeps the run; either way the
+   * engine posts its notice under the block (`Notice`) until it runs again
+   * or is reset. None keeps the run with no notice, and so does a check
+   * that fails, or answers once the block ran or was reset since. It gets
+   * its block's services, as `run` does, so it says None when it can't
+   * tell, as when it can't start a program it needs. Absent: a resumed run
+   * is kept as it was saved.
    */
   readonly checkResumed?: (
     p: P,
     resumed: ResumedRun,
-  ) => Effect.Effect<Option.Option<Notice>, never, R>
+  ) => Effect.Effect<Option.Option<ResumedCheck>, never, R>
   /**
    * Whether what it gives later blocks, here the repository it made and
    * its outputs, stands for something outside the session that changes

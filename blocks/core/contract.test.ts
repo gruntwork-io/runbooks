@@ -33,6 +33,7 @@ import {
   type QuestionInput,
   type References,
   type RepositoryRef,
+  type ResumedCheck,
   type RunbookPath,
   type ScriptSource,
   ShowCondition,
@@ -579,13 +580,16 @@ describe("what the compiler rejects", () => {
     expectTypeOf<Parameters<DependsOn["ids"]>[0]>().toEqualTypeOf<BlockId>()
   })
 
-  it("a run told that its PATH is the one from before, or a resumed run's check that says anything but a notice", () => {
+  it("a run told that its PATH is the one from before, or a resumed run's check that says anything but gone or changed, each with a notice", () => {
     // The engine says it, under the block and in the run's log, in its own words: the run is told nothing.
     expectTypeOf<"pathNotRead">().not.toExtend<keyof TaskInput>()
     type Check = NonNullable<TaskBlock<object, never, never>["checkResumed"]>
     expectTypeOf<ReturnType<Check>>().toEqualTypeOf<
-      Effect.Effect<Option.Option<Notice>, never, never>
+      Effect.Effect<Option.Option<ResumedCheck>, never, never>
     >()
+    expectTypeOf<ResumedCheck["_tag"]>().toEqualTypeOf<"Gone" | "Changed">()
+    // A bare notice says neither whether the run is kept nor that it is gone.
+    expectTypeOf<Notice>().not.toExtend<ResumedCheck>()
     expectTypeOf<Notice>().toEqualTypeOf<{ readonly heading: string; readonly message: string }>()
   })
 

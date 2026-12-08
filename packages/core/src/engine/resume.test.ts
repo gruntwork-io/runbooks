@@ -231,16 +231,28 @@ const checked = defineTask({
       if (p.url.endsWith("broken.git")) return yield* Effect.die(new CheckBroke())
       if (p.url.endsWith("slow.git"))
         return yield* Deferred.await(slowCheck.release).pipe(
-          Effect.as(Option.some({ heading: "Gone", message: "It went." })),
+          Effect.as(
+            Option.some({
+              _tag: "Gone",
+              notice: { heading: "Gone", message: "It went." },
+            } as const),
+          ),
           Effect.ensuring(Deferred.succeed(slowCheck.answered, undefined)),
         )
       const fs = yield* FileSystem
       const at = Option.getOrUndefined(repository)?.path
-      if (at === undefined || (yield* fs.exists(at))) return Option.none()
+      if (at === undefined) return Option.none()
+      if (yield* fs.exists(at))
+        return p.url.endsWith("moved.git")
+          ? Option.some({
+              _tag: "Changed",
+              notice: { heading: "This repository is on fix, not main", message: `At ${at}.` },
+            } as const)
+          : Option.none()
       return Option.some({
-        heading: "This block's repository is gone",
-        message: `Nothing is at ${at}.`,
-      })
+        _tag: "Gone",
+        notice: { heading: "This block's repository is gone", message: `Nothing is at ${at}.` },
+      } as const)
     })
   },
 })
@@ -4790,6 +4802,37 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       expect(view.notices).toBeUndefined()
     }
     expect(resumed.ran.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(resumed.ran.notices).toBeUndefined()
+  })
+
+  it("keeps a done run whose check finds what it left changed, its outputs and repository, and says what until the block runs again", async () => {
+    const { on } = machineWithDisk(
+      [
+        '<Checked id="moved" url="https://example.com/acme/moved.git" />',
+        '<Run id="after" command="deploy" dependsOn="moved" />',
+      ].join("\n\n"),
+    )
+    const made = await start(on, runAll(["moved"]))
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* eventAbout(rb.view.session, "NoticesChanged", "moved")
+        const before = { moved: yield* rb.task("moved"), after: yield* rb.task("after") }
+        const repositories = yield* (yield* Engine).getRepositories({ session: rb.view.session })
+        yield* rb.run("moved")
+        return { before, repositories, ran: yield* rb.task("moved") }
+      }),
+    )
+    const { moved, after } = resumed.before
+    expect(moved.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(moved.outputs.path).toMatchObject({ _tag: "Shown", value: made.moved })
+    expect(moved.notices).toEqual([
+      { heading: "This repository is on fix, not main", message: `At ${made.moved}.` },
+    ])
+    // The block that waits for it still has what it waits for, and the repository is still the session's.
+    expect(after.status).not.toMatchObject({ _tag: "Blocked" })
+    expect(resumed.repositories.map(({ block }) => block)).toEqual([blockId("moved")])
     expect(resumed.ran.notices).toBeUndefined()
   })
 
