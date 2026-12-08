@@ -5065,6 +5065,36 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       })
     })
 
+    it("names the host an agent's SignIn in a switch moves the login to, by the name the form lists it by, for the person to approve", async () => {
+      await withCloud(
+        runbookOf(FORM_BLOCK, DEPLOY_GIT),
+        { git: holding() },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* readyBlock(rb)
+            // An agent's Switch waits for the person too; the person opens the form here.
+            const switchAsked = yield* asAgent(rb.act("git", { _tag: "Switch", level: "host" }))
+            expect(switchAsked._tag).toBe("AwaitingApproval")
+            expect(asCredential(yield* rb.view("git")).approval).toMatchObject({
+              action: "Switch",
+              target: { level: "host" },
+            })
+            yield* rb.act("git", { _tag: "Switch", level: "host" })
+            yield* rb.until("git", "Switching")
+            const asked = yield* asAgent(rb.act("git", withToken("glpat-NEW", "gitlab.com")))
+            expect(asked._tag).toBe("AwaitingApproval")
+            expect(asCredential(yield* rb.view("git")).approval).toMatchObject({
+              action: "SignIn",
+              target: { level: "host", id: "gitlab.com", name: "GitLab" },
+            })
+            // The login it replaces is still the block's.
+            expect(argsOf("git", "signIn")).toEqual([])
+            expect(argsOf("git", "signOut")).toEqual([])
+          }),
+        { settings: testSettingsStore({ agentAccess: true }) },
+      )
+    })
+
     it("opens the provider of a sign-in for the switch alone, and the block has it only once the sign-in is accepted: a refused one, and one given up, close theirs", async () => {
       await withCloud(runbookOf(FORM_BLOCK, DEPLOY_GIT), { git: holding() }, (rb) =>
         Effect.gen(function* () {

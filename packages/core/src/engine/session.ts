@@ -2571,8 +2571,10 @@ const neverWaits = (
  * (`ApprovalTarget`): the role and the tenant its row has for a SignInTo
  * (for one that names the target a choice waits on: its level and id, with
  * the name the choice lists it by), the level and id for a ChooseTarget, with
- * the name the picker lists it by, and the level for a ChangeTarget or a
- * Switch. Each text is the agent's or the provider's, cut to a line.
+ * the name the picker lists it by, the level for a ChangeTarget or a
+ * Switch, and, for the SignIn of a switch, the target it signs in at, as
+ * the form lists it. Each text is the agent's or the provider's, cut to a
+ * line.
  */
 function targetOf(
   action: CredentialAction,
@@ -2623,9 +2625,24 @@ function targetOf(
     case "ChangeTarget":
     case "Switch":
       return { target: { level: targetText(action.level) } }
+    case "SignIn": {
+      // A switch's sign-in moves the login to the target it names, which the card says.
+      if (state?._tag !== "Switching") return {}
+      const [level, id] = Object.entries(action.targets ?? {})[0] ?? []
+      if (level === undefined || id === undefined) return {}
+      const named = state.choices
+        .find((choice) => choice.level.name === level)
+        ?.options.find((option) => option.id === id)?.name
+      return {
+        target: {
+          level: targetText(level),
+          id: targetText(id),
+          ...(named === undefined ? {} : { name: targetText(named) }),
+        },
+      }
+    }
     case "Confirm":
     case "Decline":
-    case "SignIn":
     case "Cancel":
     case "CheckAgain":
     case "SignOut":

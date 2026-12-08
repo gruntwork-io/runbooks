@@ -37,9 +37,15 @@ export function ApprovalRequest({
   block,
   approval,
   nextRun,
+  switching,
 }: {
   readonly block: BlockView["block"]
   readonly approval: Approval
+  /**
+   * Whether the block is switching (`Switching`): an agent's SignIn then
+   * replaces the login the block keeps, at the target the card names.
+   */
+  readonly switching: boolean
   /**
    * For a run's request that names a next run's version: that next run,
    * drawn, while the window shows it, else nothing.
@@ -70,12 +76,12 @@ export function ApprovalRequest({
   return (
     <section className="block-approval" aria-label="An agent's request">
       <p>
-        <strong>{asked(approval.action)}</strong>
+        <strong>{asked(approval.action, switching)}</strong>
       </p>
       {approval.action === "run" || approval.target === undefined ? null : (
         <Target target={approval.target} />
       )}
-      <p>{consequence(approval.action)}</p>
+      <p>{consequence(approval.action, switching)}</p>
       {/* The answer the agent's run names to its block's question, in the block's words. */}
       {run?.answer === undefined ? null : <p>{run.answer.does}</p>}
       {run?.nextRunVersion === undefined ? null : changed ? (
@@ -168,20 +174,22 @@ function Target({ target }: { readonly target: ApprovalTarget }) {
 }
 
 /** What the agent asks, in the person's words. */
-function asked(action: Approval["action"]): string {
+function asked(action: Approval["action"], switching: boolean): string {
   switch (action) {
     case "run":
       return "An AI agent asks to run this block."
     case "Confirm":
       return "An AI agent asks to use the login found here."
     case "SignIn":
-      return "An AI agent asks to sign in here."
+      return switching
+        ? "An AI agent asks to sign in at the target shown, in place of this login."
+        : "An AI agent asks to sign in here."
     case "ChooseTarget":
       return "An AI agent asks to choose what this login works on, such as an account or a role."
     case "ChangeTarget":
       return "An AI agent asks to change what this login works on, such as a tenant or a subscription."
     case "Switch":
-      return "An AI agent asks to sign in somewhere else, such as another host. This login stays until the new one works."
+      return "An AI agent asks to sign in somewhere else, such as another host. This login stays until the new sign-in is accepted, and the blocks that use it wait while the form is open."
     case "SignInTo":
       return "An AI agent asks to sign in to another tenant with this login."
     case "SignOut":
@@ -194,15 +202,19 @@ function asked(action: Approval["action"]): string {
 }
 
 /** What comes of approving `action`, as today's app's confirmation said it. */
-function consequence(action: Approval["action"]): string {
+function consequence(action: Approval["action"], switching: boolean): string {
   switch (action) {
     case "run":
       return "It runs on this machine with your credentials, and can change real things, such as a repository or a cloud account."
-    case "Confirm":
     case "SignIn":
+      if (switching)
+        return "If it works, this login is replaced: the blocks that use it then run with the new one, and can change real things, such as a repository or a cloud account. If it fails, this login stays."
+      return "The blocks that use this login then run with your credentials, and can change real things, such as a repository or a cloud account."
+    case "Switch":
+      return "Nothing is signed out. This login is replaced only if a sign-in there is accepted."
+    case "Confirm":
     case "ChooseTarget":
     case "ChangeTarget":
-    case "Switch":
     case "SignInTo":
       return "The blocks that use this login then run with your credentials, and can change real things, such as a repository or a cloud account."
     case "SignOut":
