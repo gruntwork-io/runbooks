@@ -1,8 +1,8 @@
 /**
  * The app's window, as its page and its user can find it: it shows
  * the renderer, runs no string as code, has no Node, runs in the OS sandbox,
- * stays on its page, opens no other window, denies every permission, and
- * keeps nothing in storage across a restart.
+ * stays on its page, which it may reload, opens no other window, denies
+ * every permission, and keeps nothing in storage across a restart.
  *
  * Runs against the build in app-out/: `just test-e2e` builds it first.
  * Each test launches it through the shared fixture (fixtures.ts).
@@ -14,7 +14,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication } from "@playwright/test"
 import { readFromMain } from "./main-process.ts"
-import { expect, PAGE, recordBrowserOpens, runAsPage, test } from "./fixtures.ts"
+import { expect, expectFirstDraw, PAGE, recordBrowserOpens, runAsPage, test } from "./fixtures.ts"
 
 /**
  * How the OS confines the window's renderer process. macOS and Windows say
@@ -274,6 +274,23 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
       document.querySelector("header [role=img]")?.getAttribute("aria-label"),
     ])
     expect(shown).toEqual([PAGE, "Gruntwork Runbooks"])
+  })
+
+  // Vite's client reloads the dev server's page this way (`just dev`).
+  test("loads its page again when the page reloads itself, and opens nothing outside the app", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch()
+    const opened = await recordBrowserOpens(app)
+    await page.evaluate(() => Reflect.set(window, "beforeReload", true))
+    const loaded = page.waitForEvent("load", { timeout: 15_000 })
+    // On a later turn, so this evaluate returns before its page goes.
+    await page.evaluate(() => void setTimeout(() => location.reload()))
+    await loaded
+    await expectFirstDraw(page)
+    const shown = await page.evaluate(() => [location.href, Reflect.get(window, "beforeReload")])
+    expect(shown).toEqual([PAGE, undefined])
+    expect(await opened()).toEqual([])
   })
 
   test.describe("logging the local file it may not open", () => {
