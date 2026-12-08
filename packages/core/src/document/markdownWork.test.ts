@@ -281,6 +281,29 @@ describe("tooMuchMarkdown", () => {
       },
     )
 
+    it.each([
+      ["`>`", ">", 1],
+      ["`> `", "> ", 1],
+      ["`- `", "- ", 2],
+      ["`* `, whose `*` is no mark", "* ", 2],
+    ])(
+      "tells a line of %s that nests past the limit from one that holds too many marks at it",
+      (_what, marker, levels) => {
+        const most = Math.floor(MAX_NESTING / levels)
+        const marks = "*a ".repeat(MAX_INLINE_MARKS + 1)
+        // At the limit it is the marks that are too many: the 3,001st `*` after the markers, the first of three characters.
+        expect(crowded(`${marker.repeat(most)}${marks}`)).toEqual({
+          of: "marks",
+          at: { line: FIRST, column: marker.length * most + 3 * MAX_INLINE_MARKS + 1 },
+        })
+        // One level past it, the line is refused for its nesting, whatever else it holds.
+        expect(crowded(`${marker.repeat(most + 1)}${marks}`)).toEqual({
+          of: "nesting",
+          at: { line: FIRST, column: marker.length * most + 1 },
+        })
+      },
+    )
+
     it("counts a quote and a list item each line opens, in any order", () => {
       // Each `> - ` three levels: 33 of them 99, a quote 100, its list item past the limit.
       expect(crowded(`${"> - ".repeat(33)}>a`)).toBeUndefined()
