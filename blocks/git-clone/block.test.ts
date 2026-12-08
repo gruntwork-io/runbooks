@@ -4705,6 +4705,33 @@ describe("the GitHub ids a run looks up", () => {
     expect(log.join("\n")).not.toContain(TOKEN)
   })
 
+  it("stopped while GitHub is asked for the ids, removes the clone it made, as a stop during git does: the lookup runs before the clone is kept", async () => {
+    const asked: Array<string> = []
+    // GitHub never answers: the run waits in the lookup until it is stopped.
+    const silent: Partial<GitHubClientShape> = {
+      getRepo: (_token, owner, repo) =>
+        Effect.sync(() => asked.push(`${owner}/${repo}`)).pipe(Effect.andThen(Effect.never)),
+    }
+    const [during, ended, left] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" ${withToken()} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("c")
+          while (asked.length === 0) yield* Effect.sleep(5)
+          const made = yield* isThere(s, "infra")
+          const end = yield* s.stop("c")
+          return [made, end, yield* isThere(s, "infra")] as const
+        }),
+      REMOTE,
+      { github: silent },
+    )
+    expect(asked).toEqual(["acme/infra"])
+    // The clone had landed when the lookup began, and the stop took it away.
+    expect(during).toBe(true)
+    expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    expect(left).toBe(false)
+  })
+
   it("asks for a local checkout whose remote is on the token's host, over https or ssh, and for none whose remote is elsewhere or missing", async () => {
     const asked = gitHub()
     const checkout = (remotes: Record<string, string>) =>
