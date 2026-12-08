@@ -79,6 +79,7 @@ import {
   providerOf,
   TOKEN_VARIABLES,
   tokenNames,
+  variableTokenFor,
 } from "./origin.ts"
 import {
   bodyOf,
@@ -172,31 +173,32 @@ const runProviderOf = (
 ) => {
   const named = providerOf(p, input.gitCredential)
   if (named !== undefined) return Effect.succeed<Provider | undefined>(named)
-  const [one, two] = tokens
+  const [one, two] = [...new Set(tokens.map((token) => token.provider))]
   if (one === undefined)
     return Effect.fail(
       failed(
         `This block has no ${tokenNames("github", "gitlab")}. Name the block that signs in to GitHub or GitLab in \`envFrom\`, such as envFrom={["github"]}, or set provider="github" or provider="gitlab".`,
       ),
     )
-  return Effect.succeed<Provider | undefined>(two === undefined ? one.provider : undefined)
+  return Effect.succeed<Provider | undefined>(two === undefined ? one : undefined)
 }
 
 /**
  * The token for `provider`: the git credential `gitAuthId` names
  * (`gitCredentialOf`), else the provider's among the run's variables
- * (`variablesTokens`).
+ * (`variablesTokens`) for origin's host (`variableTokenFor`).
  */
 const credentialOf = (
   provider: Provider,
   input: PullRequestInput,
   tokens: ReadonlyArray<VariablesToken>,
+  remoteUrl: string,
 ) =>
   Effect.gen(function* () {
     const named = input.gitCredential
     if (named !== undefined)
       return yield* gitCredentialOf(provider, named).pipe(Effect.mapError(refusalFailed))
-    const found = tokens.find((token) => token.provider === provider)
+    const found = variableTokenFor(provider, tokens, remoteUrl)
     if (found === undefined) return undefined
     const credential: Credential = {
       token: Redacted.value(found.token),
@@ -219,7 +221,7 @@ const credentialFor = (
   Effect.gen(function* () {
     const { name } = TOKEN_VARIABLES[provider]
     const noun = NOUN[provider].lower
-    const credential = yield* credentialOf(provider, input, tokens)
+    const credential = yield* credentialOf(provider, input, tokens, remoteUrl)
     if (credential === undefined)
       return yield* failed(
         `This block has no ${tokenNames(provider)}, which opening a ${noun} on ${name} needs. Name the block that signs in to ${name} in \`envFrom\`, such as envFrom={["${provider}"]}.`,

@@ -127,6 +127,15 @@ export function isGitHubHost(host: string, knownHosts: Iterable<string> = []): b
   return false
 }
 
+/** The github.com / ghe.com token vars, in Runbooks' (golang-parity) order. */
+export const GITHUB_TOKEN_ENV_VARS = ["GITHUB_TOKEN", "GH_TOKEN"] as const
+
+/** The GHES token vars, in gh's own precedence order. */
+export const GITHUB_ENTERPRISE_TOKEN_ENV_VARS = [
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+] as const
+
 /** A blank env var counts as unset (as in gh). */
 const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0

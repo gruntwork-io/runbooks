@@ -165,11 +165,27 @@ export const providerByOrigin = (
     refusedFor(
       "otherHost",
       two === undefined
-        ? `Neither token is for ${origin}, the host of this repository's origin: ${tokens.map((token) => `${token.variable} is ${token.isFor}`).join(", and ")}. Give this block a token for ${origin}, with ${TOKEN_VARIABLES.github.host}=${origin} or ${TOKEN_VARIABLES.gitlab.host}=${origin}, then run it again.`
+        ? `${tokens.length === 2 ? "Neither" : "No"} token is for ${origin}, the host of this repository's origin: ${tokens.map((token) => `${token.variable} is ${token.isFor}`).join(", and ")}. Give this block a token for ${origin}, with ${TOKEN_VARIABLES.github.host}=${origin} or ${TOKEN_VARIABLES.gitlab.host}=${origin}, then run it again.`
         : `${one?.variable} and ${two.variable} are both for ${origin}, so this block can't tell where to open the request. Set provider="github" or provider="gitlab".`,
       undefined,
     ),
   )
+}
+
+/**
+ * `provider`'s token among the run's variables: the one for the host of
+ * the repository's origin, of GitHub's token and a GitHub Enterprise
+ * Server's, else its first, which `boundCredential` refuses in its words.
+ */
+export const variableTokenFor = (
+  provider: Provider,
+  tokens: ReadonlyArray<VariablesToken>,
+  remoteUrl: string,
+): VariablesToken | undefined => {
+  const own = tokens.filter((token) => token.provider === provider)
+  const remoteHost = gitHostFromRemoteUrl(remoteUrl)
+  const host = remoteHost === undefined ? undefined : hostFor(provider, remoteHost)
+  return tokensFor(own, () => host)[0] ?? own[0]
 }
 
 /** Token variables, for a message: "GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN". */

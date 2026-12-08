@@ -7,8 +7,12 @@
  * - GitHub's token is `GITHUB_TOKEN`, or `GH_TOKEN` when `GITHUB_TOKEN`
  *   isn't set. It is for the host `GITHUB_HOST` names; without it, for
  *   the host `GH_HOST` names when that is github.com or a GHE.com tenant,
- *   and for github.com otherwise. A GitHub Enterprise Server's token is
- *   `GH_ENTERPRISE_TOKEN`, as in gh, which neither block reads.
+ *   and for github.com otherwise.
+ * - Without `GITHUB_HOST`, a `GH_HOST` that names a GitHub Enterprise
+ *   Server binds GitHub's enterprise token to it, as gh does:
+ *   `GH_ENTERPRISE_TOKEN`, or `GITHUB_ENTERPRISE_TOKEN` when that isn't
+ *   set. They aren't read otherwise: a `GITHUB_HOST` names the host of
+ *   `GITHUB_TOKEN`, which a GitHub sign-in gives beside them.
  * - GitLab's is `GITLAB_TOKEN`, for the host `GITLAB_HOST`, `GITLAB_URI`
  *   or `GL_HOST` names, checked in that order, or gitlab.com when none is
  *   set.
@@ -27,7 +31,13 @@
  */
 import { Redacted } from "effect"
 import type { BlockId, RunEnv } from "@runbooks/blocks-core/contract"
-import { DEFAULT_GITHUB_HOST, githubEnvBindings, tryNormalizeGitHubHost } from "./github-host.ts"
+import {
+  DEFAULT_GITHUB_HOST,
+  GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
+  GITHUB_TOKEN_ENV_VARS,
+  githubEnvBindings,
+  tryNormalizeGitHubHost,
+} from "./github-host.ts"
 import {
   DEFAULT_GITLAB_HOST,
   tryNormalizeGitLabBaseUrl,
@@ -37,9 +47,9 @@ import {
 /** A provider whose token a run's variables may hold. */
 export type TokenProvider = "github" | "gitlab"
 
-/** Each provider's token variables, the first set winning. */
+/** Each provider's token variables, the first set winning; a GitHub Enterprise Server's are read only by its `GH_HOST`. */
 export const TOKEN_NAMES = {
-  github: ["GITHUB_TOKEN", "GH_TOKEN"],
+  github: GITHUB_TOKEN_ENV_VARS,
   gitlab: ["GITLAB_TOKEN"],
 } as const
 
@@ -107,22 +117,42 @@ const gitlabBinding = (env: RunEnv): Binding => {
   return { variable: undefined, host: DEFAULT_GITLAB_HOST }
 }
 
-const BINDINGS: { readonly [P in TokenProvider]: (env: RunEnv) => Binding } = {
-  github: githubBinding,
-  gitlab: gitlabBinding,
+/**
+ * GH_HOST when GITHUB_HOST isn't set and GH_HOST names a GitHub Enterprise
+ * Server (`githubEnvBindings`'s `enterprise`); undefined otherwise, and the
+ * enterprise variables aren't read.
+ */
+const enterpriseBinding = (env: RunEnv): Binding | undefined => {
+  if (given(env, "GITHUB_HOST") !== undefined) return undefined
+  const ghHost = given(env, "GH_HOST")
+  const { enterprise } = ghHost === undefined ? {} : githubEnvBindings({ GH_HOST: ghHost })
+  return enterprise === undefined ? undefined : { variable: "GH_HOST", host: enterprise }
 }
 
-/** `provider`'s token among `env`, if it has one, and the host it is for. */
+/** A token among a run's variables: its provider, its variables, the first set winning, and its host's binding, none when it isn't read. */
+interface Kind {
+  readonly provider: TokenProvider
+  readonly names: ReadonlyArray<string>
+  readonly binding: (env: RunEnv) => Binding | undefined
+}
+
+const KINDS: ReadonlyArray<Kind> = [
+  { provider: "github", names: TOKEN_NAMES.github, binding: githubBinding },
+  { provider: "github", names: GITHUB_ENTERPRISE_TOKEN_ENV_VARS, binding: enterpriseBinding },
+  { provider: "gitlab", names: TOKEN_NAMES.gitlab, binding: gitlabBinding },
+]
+
+/** `kind`'s token among `env`, if it has one and reads it, and the host it is for. */
 const tokenOf = (
-  provider: TokenProvider,
+  { provider, names, binding: bindingOf }: Kind,
   env: RunEnv,
   envSources: ReadonlyMap<string, BlockId>,
 ): VariablesToken | undefined => {
-  const variable = TOKEN_NAMES[provider].find((name) => given(env, name) !== undefined)
+  const variable = names.find((name) => given(env, name) !== undefined)
   const token = variable === undefined ? undefined : given(env, variable)
-  if (variable === undefined || token === undefined) return undefined
+  const binding = bindingOf(env)
+  if (variable === undefined || token === undefined || binding === undefined) return undefined
   const source = envSources.get(variable)
-  const binding = BINDINGS[provider](env)
   const found = { provider, variable, token: Redacted.make(token), source }
   if ("none" in binding)
     return { ...found, host: undefined, isFor: `for no host, as ${binding.none}` }
@@ -138,13 +168,16 @@ const tokenOf = (
   return { ...found, host: binding.host, isFor: `for ${binding.host}, as ${binding.variable} says` }
 }
 
-/** The GitHub token and the GitLab token among a run's variables, those it has, GitHub's first. */
+/**
+ * The tokens among a run's variables, those it has: GitHub's, a GitHub
+ * Enterprise Server's, then GitLab's. GitHub's two are never for one host.
+ */
 export const variablesTokens = (
   env: RunEnv,
   envSources: ReadonlyMap<string, BlockId>,
 ): ReadonlyArray<VariablesToken> =>
-  (["github", "gitlab"] as const).flatMap((provider) => {
-    const found = tokenOf(provider, env, envSources)
+  KINDS.flatMap((kind) => {
+    const found = tokenOf(kind, env, envSources)
     return found === undefined ? [] : [found]
   })
 
