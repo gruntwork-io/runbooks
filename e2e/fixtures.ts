@@ -61,9 +61,19 @@ export interface Launched {
    * loads, before `app.whenReady()`. A packaged launch's throws: with no
    * start gate the fixture listens only once the app runs, so it can miss
    * any of main's output, and an assertion that output holds no secret
-   * would pass on nothing.
+   * would pass on nothing. It holds what Chromium's processes write to the
+   * same streams too, which on Linux CI can land between two lines of one
+   * message of main's: read a message of several lines with `mainOutput`.
    */
   readonly output: () => string
+  /**
+   * What main's own code has written to its standard output and error so
+   * far, in order, from where main starts (start-gate.mjs), and none of
+   * what other processes wrote to the same streams. It reads through main,
+   * so it settles later, as `expect.poll` takes it. A packaged launch has
+   * no start gate: it rejects.
+   */
+  readonly mainOutput: () => Promise<string>
   /**
    * The errors this app's page has logged so far, as the teardown's check
    * counts them (`consoleErrors`), in the order Playwright heard them.
@@ -267,6 +277,23 @@ export const test = base.extend<{
               "A packaged launch has no start gate, so its output() may miss any of main's output: read it in a spec that isn't tagged @packaged.",
             )
           return output
+        },
+        mainOutput: async () => {
+          if (packagedApp !== undefined)
+            throw new Error(
+              "A packaged launch has no start gate, so it keeps nothing of what main writes: read it in a spec that isn't tagged @packaged.",
+            )
+          return readFromMain(
+            app,
+            () => {
+              const writes: unknown = Reflect.get(globalThis, "runbooksE2eWrites")
+              if (typeof writes !== "function") throw new Error("start-gate.mjs did not load")
+              const written: unknown = writes()
+              if (typeof written !== "string") throw new Error("start-gate.mjs kept no text")
+              return written
+            },
+            undefined,
+          )
         },
         errors: () => ofTheApp(heard),
       }
