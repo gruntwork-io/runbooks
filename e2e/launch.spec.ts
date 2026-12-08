@@ -37,17 +37,57 @@ async function openRunbooks(page: Page): Promise<ReadonlyArray<string>> {
 
 /**
  * The event macOS emits when Finder opens `file` with the app, emitted as the
- * OS does. A click in Finder, and a start of the app by one, show only in a
- * packaged app on macOS.
+ * OS does, with an event that can be prevented, as Electron's is. What the
+ * app did to each is kept (`openFilesPrevented`). A click in Finder, and a
+ * start of the app by one, show only in a packaged app on macOS.
  */
 async function openFileEvent(app: ElectronApplication, file: string): Promise<void> {
   await runInMain(
     app,
     ({ app: electron }, opened) => {
-      electron.emit("open-file", { preventDefault() {} }, opened)
+      const event = new Event("open-file", { cancelable: true })
+      electron.emit("open-file", event, opened)
+      const earlier: unknown = Reflect.get(globalThis, "openFilePrevented")
+      Object.assign(globalThis, {
+        openFilePrevented: [...(Array.isArray(earlier) ? earlier : []), event.defaultPrevented],
+      })
     },
     file,
   )
+}
+
+/** Whether the app prevented each `open-file` event `openFileEvent` emitted, in order. */
+function openFilesPrevented(app: ElectronApplication): Promise<ReadonlyArray<boolean>> {
+  return readFromMain(
+    app,
+    () => Reflect.get(globalThis, "openFilePrevented") as ReadonlyArray<boolean>,
+    undefined,
+  )
+}
+
+/** Has the app's window keep each `focus` from now on, and gives how many there have been. */
+async function watchFocus(app: ElectronApplication): Promise<() => Promise<number>> {
+  await runInMain(
+    app,
+    ({ BrowserWindow }) => {
+      const [appWindow] = BrowserWindow.getAllWindows()
+      if (!appWindow) throw new Error("the app has no window")
+      const focused: string[] = []
+      Object.assign(globalThis, { focused })
+      const focus = appWindow.focus.bind(appWindow)
+      appWindow.focus = () => {
+        focused.push("focus")
+        focus()
+      }
+    },
+    undefined,
+  )
+  return () =>
+    readFromMain(
+      app,
+      () => (Reflect.get(globalThis, "focused") as ReadonlyArray<string>).length,
+      undefined,
+    )
 }
 
 /** A GitHub repository on disk, and the app's environment to clone it. */
@@ -293,12 +333,51 @@ test.describe("launching the app", () => {
     const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
     await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
     const walk = path.join(WALK, "runbook.mdx")
+    const focused = await watchFocus(app)
 
     await openFileEvent(app, walk)
 
     await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
     expect(app.windows()).toHaveLength(1)
     expect(await openRunbooks(page)).toEqual([path.join(RUNBOOK_FOLDER, "runbook.mdx"), walk])
+    // Taken from the OS, which would open it itself otherwise, and the window comes to the front.
+    expect(await openFilesPrevented(app)).toEqual([true])
+    await expect.poll(focused).toBe(1)
+  })
+
+  test("given a file by an open-file event before the app is ready, as macOS does when a double-click starts it, opens that runbook in place of the session the start would resume", async ({
+    launch,
+  }, testInfo) => {
+    const endToEnd = path.join(RUNBOOK_FOLDER, "runbook.mdx")
+    const walk = path.join(WALK, "runbook.mdx")
+    // Each start is from this folder, as a terminal's working directory is, so the session of the first is the one a start with no runbook resumes.
+    const from = testInfo.outputPath("from")
+    fs.mkdirSync(from, { recursive: true })
+    // Sessions are saved with Linux's hardcoded key where it has no secret service.
+    const options = { env: { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }, cwd: from }
+    const first = await launch({ ...options, args: [RUNBOOK_FOLDER] })
+    await expect(first.page.getByTestId("runbook-name")).toHaveText("end-to-end")
+    await first.app.close()
+
+    // A start that is given nothing resumes that session...
+    const resumed = await launch(options)
+    await expect(resumed.page.getByTestId("runbook-name")).toHaveText("end-to-end")
+    expect(await openRunbooks(resumed.page)).toEqual([endToEnd])
+    await resumed.app.close()
+
+    // ...and one that is given a file before it is ready, as macOS gives it, opens the file and resumes nothing.
+    // The window doesn't exist then, so it has none to bring forward: the test above covers that.
+    let prevented: ReadonlyArray<boolean> = []
+    const started = await launch({
+      ...options,
+      beforeStart: async (app) => {
+        await openFileEvent(app, walk)
+        prevented = await openFilesPrevented(app)
+      },
+    })
+    await expect(started.page.getByTestId("runbook-name")).toHaveText("Walk the document")
+    expect(await openRunbooks(started.page)).toEqual([walk])
+    expect(prevented).toEqual([true])
   })
 
   test("given the file of a runbook that is open already but not shown by an open-file event, shows that runbook again, in a session of its own", async ({
@@ -322,28 +401,12 @@ test.describe("launching the app", () => {
     { tag: "@packaged" },
     async ({ launch, launchAgain }) => {
       const { app, page } = await launch()
-      await runInMain(
-        app,
-        ({ BrowserWindow }) => {
-          const [appWindow] = BrowserWindow.getAllWindows()
-          if (!appWindow) throw new Error("the app has no window")
-          const focused: string[] = []
-          Object.assign(globalThis, { focused })
-          const focus = appWindow.focus.bind(appWindow)
-          appWindow.focus = () => {
-            focused.push("focus")
-            focus()
-          }
-        },
-        undefined,
-      )
+      const focused = await watchFocus(app)
 
       const second = await launchAgain([])
 
       expect(second.code, second.output).toBe(0)
-      await expect
-        .poll(() => readFromMain(app, () => Reflect.get(globalThis, "focused"), undefined))
-        .toEqual(["focus"])
+      await expect.poll(focused).toBe(1)
       expect(app.windows()).toHaveLength(1)
       expect(await openRunbooks(page)).toEqual([])
     },

@@ -79,6 +79,10 @@ export interface Launched {
  * runbook to open, and `cwd` is the folder it starts in. `settings` are
  * written to the settings file in `userDataDir` before the launch, as the
  * app saves them: the settings a person changed, the rest their defaults.
+ * `beforeStart` runs once the app's top level has run and before its start is
+ * released (start-gate.mjs), so a test can do what the OS does to an app
+ * that is not ready yet, as macOS's `open-file` for a double-click that
+ * starts it. A packaged app has no start gate, so it takes none.
  */
 export interface LaunchOptions {
   readonly defaultUserData?: { readonly env: Readonly<Record<string, string>> }
@@ -86,6 +90,7 @@ export interface LaunchOptions {
   readonly args?: ReadonlyArray<string>
   readonly cwd?: string
   readonly settings?: Readonly<Record<string, unknown>>
+  readonly beforeStart?: (app: ElectronApplication) => Promise<void>
 }
 
 /** The settings file's version (SETTINGS_VERSION in packages/core/src/engine/settings.ts). */
@@ -167,7 +172,9 @@ export const test = base.extend<{
     const open = new Set<ElectronApplication>()
     const logged: LoggedError[] = []
     await use(async (options = {}) => {
-      const { defaultUserData, env, args = [], cwd, settings } = options
+      const { defaultUserData, env, args = [], cwd, settings, beforeStart } = options
+      if (beforeStart !== undefined && packagedApp !== undefined)
+        throw new Error("A packaged launch has no start gate, so it can't run `beforeStart`.")
       if (settings !== undefined) {
         if (defaultUserData)
           throw new Error("`settings` are written to the test's own user data folder.")
@@ -221,7 +228,19 @@ export const test = base.extend<{
       }
       app.process().stdout?.on("data", keep)
       app.process().stderr?.on("data", keep)
-      if (packagedApp === undefined)
+      if (packagedApp === undefined) {
+        if (beforeStart !== undefined) {
+          // Settles once the app's top level has run, and so registered what it listens for.
+          await readFromMain(
+            app,
+            async () => {
+              await Reflect.get(globalThis, "runbooksE2eLoaded")
+              return true
+            },
+            undefined,
+          )
+          await beforeStart(app)
+        }
         await runInMain(
           app,
           () => {
@@ -231,6 +250,7 @@ export const test = base.extend<{
           },
           undefined,
         )
+      }
       if (
         packagedApp !== undefined &&
         !(await readFromMain(app, ({ app: electronApp }) => electronApp.isPackaged, undefined))
