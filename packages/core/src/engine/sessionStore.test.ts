@@ -222,6 +222,37 @@ describe("saving a session", () => {
     )
   })
 
+  it("keeps the values entered in place of a task's outputs encrypted, and reads them back", async () => {
+    const database = memorySessionDatabase()
+    const entered: Saved = {
+      kind: "entered",
+      payload: {
+        outputs: {
+          mint: {
+            token: { value: "typed-SECRET", sensitive: true },
+            region: { value: "eu-typed", sensitive: false },
+          },
+        },
+      },
+    }
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep(7)
+        yield* saver.put(blockId("deploy"), entered, {})
+        return resumable(yield* (yield* SessionStore).latest(RUNBOOK))
+      }),
+      { database },
+    )
+    expect(database.events().map(({ block, kind }) => ({ block, kind }))).toEqual([
+      { block: "deploy", kind: "entered" },
+    ])
+    for (const secret of ["SECRET", "eu-typed", "mint", "region"])
+      expect(inClear(database, secret)).toBe(false)
+    expect(Option.map(result, ({ events }) => events.map(({ content }) => content))).toEqual(
+      Option.some([{ _tag: "Read", saved: entered }]),
+    )
+  })
+
   it("saves the session's row untrusted, used now and reserving its sequences, then its trust, and when and where it closed", async () => {
     const database = memorySessionDatabase()
     const { result } = await withStore(

@@ -4704,8 +4704,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * the field, as for its values (`valuesFor`), an output as its block gave
    * it (`outputRead`), or the value a person entered in its place
    * (`enteredOf`), sensitive when that was, or when the output is or may
-   * be one: its block hasn't given it yet, as for a form's value typed in
-   * place of an output.
+   * be one: its block has given no outputs (`Waiting`), as for a form's
+   * value typed in place of an output. A block that gave outputs without
+   * it (`Missing`) doesn't hide it.
    */
   const referenceReaderOf = (slot: Slot): ((reference: ReferenceSource) => ReferenceRead) => {
     let readers: ReadonlyArray<ReturnType<typeof inputReader>> | undefined

@@ -1601,6 +1601,29 @@ describe("reloading a session's runbook", () => {
     )
   })
 
+  it("drops the values entered in place of outputs that a block the runbook no longer has saved", async () => {
+    const database = memorySessionDatabase()
+    const kept = '<Run id="kept" command="kept" outputs={["out"]} />'
+    const result = await withEngine(
+      runbookOf(
+        kept,
+        '<Script id="removed" path="deploy.sh" env={{ OUT: "{{ .outputs.kept.out }}" }} />',
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.enter("removed", "kept", "out", "typed-SECRET")
+        const saved = database.events().filter(({ block }) => block === "removed")
+        yield* rb.save(runbookOf(kept))
+        return { saved, left: database.events().filter(({ block }) => block === "removed") }
+      }),
+      { scripts: SCRIPTS, database, files: { "/rb/deploy.sh": "echo deploying\n" } },
+    )
+    // It saved nothing else: the entered row is the one a reload must drop.
+    expect(result.saved.map(({ kind }) => kind)).toEqual(["entered"])
+    expect(result.left).toEqual([])
+  })
+
   it("reloads when the database refuses to drop what it saved of a block the runbook no longer has", async () => {
     const database = memorySessionDatabase()
     const kept = '<Run id="kept" command="kept" outputs={["out"]} />'

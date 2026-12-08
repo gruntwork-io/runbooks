@@ -1213,8 +1213,10 @@ describe("a value a person enters in place of an output a task's env reads", () 
     const runbook = [
       '<Stall id="give" label="give" />',
       '<Stall id="other" label="other" />',
+      '<Mint id="pair" label="pair" keys={["k", "j"]} />',
       '<Probe id="named" command="named" dependsOn={["give"]} env={{ GOT: "{{ .outputs.give.k }}" }} />',
       '<Probe id="both" command="both" env={{ ONE: "{{ .outputs.give.k }}", TWO: "{{ .outputs.other.k }}" }} />',
+      '<Probe id="half" command="half" env={{ ONE: "{{ .outputs.pair.k }}", TWO: "{{ .outputs.pair.j }}" }} />',
     ].join("\n\n")
     const { result } = await withEngine(
       runbook,
@@ -1222,11 +1224,23 @@ describe("a value a person enters in place of an output a task's env reads", () 
         const rb = yield* opened
         yield* rb.enter("named", [["give", "k", "typed"]])
         yield* rb.enter("both", [["give", "k", "typed"]])
-        return { named: yield* rb.status("named"), both: yield* rb.status("both") }
+        // One of the two outputs of one block its env reads.
+        yield* rb.enter("half", [["pair", "k", "typed"]])
+        return {
+          named: yield* rb.status("named"),
+          both: yield* rb.status("both"),
+          half: yield* rb.status("half"),
+          run: yield* rb.start("half"),
+        }
       }),
     )
     expect(result.named).toEqual(waitingFor("give"))
     expect(result.both).toEqual(waitingFor("other"))
+    expect(result.half).toEqual(waitingFor("pair"))
+    expect(result.run).toMatchObject({
+      _tag: "Refused",
+      reason: { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: blockId("pair") }] },
+    })
   })
 
   it("rejects an output the task's env doesn't read, takes null for any, and refuses a block that is no task", async () => {
@@ -1318,6 +1332,34 @@ describe("a value a person enters in place of an output a task's env reads", () 
     expect(result.status?._tag).toBe("Idle")
   })
 
+  it(`enters values that come to ${LIMITS.maxValuesChars} characters as the session saves them, and rejects one more`, async () => {
+    const runbook = [
+      '<Mint id="give" label="give" keys={["k"]} />',
+      '<Probe id="use" command="use" env={{ GOT: "{{ .outputs.give.k }}" }} />',
+    ].join("\n\n")
+    // What the session saves of one value (`SavedEntered`), but the value.
+    const around = JSON.stringify({ outputs: { give: { k: { value: "", sensitive: false } } } })
+    const most = "m".repeat(LIMITS.maxValuesChars - around.length)
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const over = yield* rb.enter("use", [["give", "k", `${most}m`]])
+        const overNext = yield* rb.nextRun
+        const at = yield* rb.enter("use", [["give", "k", most]])
+        return { over, overNext, at, next: yield* rb.nextRun }
+      }),
+    )
+    expect(result.over).toEqual({
+      rejected: [{ block: blockId("give"), key: "k", reason: "tooLarge" }],
+    })
+    expect(statesOf(result.overNext)).toEqual({ GOT: [{ _tag: "Waiting" }] })
+    expect(result.at).toEqual({ rejected: [] })
+    expect(statesOf(result.next)).toEqual({
+      GOT: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
+    })
+  })
+
   it(`rejects what would take the block's entered values past ${LIMITS.maxValuesChars} characters, entering none of it`, async () => {
     const runbook = [
       '<Mint id="give" label="give" keys={["k", "j"]} />',
@@ -1378,5 +1420,46 @@ describe("a value a person enters in place of an output a task's env reads", () 
     expect(statesOf(result.next)).toEqual({
       GOT: [{ _tag: "Entered", value: { _tag: "Shown", value: "typed" } }],
     })
+  })
+
+  it("withdraws an agent's approval when a value too long to show is swapped for another, which the next run draws the same", async () => {
+    const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+      Effect.provideService(command, Caller, { origin: "agent" })
+    const runbook = [
+      '<Stall id="give" label="give" />',
+      '<Probe id="use" command="use" env={{ GOT: "{{ .outputs.give.k }}" }} />',
+    ].join("\n\n")
+    // Each past `LIMITS.maxNextRunChars`, so the next run shows neither.
+    const [first, second] = ["A", "B"].map((letter) => letter.repeat(100_000))
+    stalls.clear()
+    probed.clear()
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.run("give")
+        yield* rb.enter("use", [["give", "k", first!]])
+        const asked = yield* asAgent(rb.start("use"))
+        const before = yield* rb.nextRun
+        yield* rb.enter("use", [["give", "k", second!]])
+        const after = yield* rb.nextRun
+        yield* rb.run("use")
+        return { asked, before, after, events: yield* rb.events }
+      }),
+      {},
+      { agentAccess: true },
+    )
+    if (result.asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(result.asked))
+    const { approval } = result.asked
+    for (const next of [result.before, result.after])
+      expect(statesOf(next)).toEqual({ GOT: [{ _tag: "Entered", value: { _tag: "Skipped" } }] })
+    expect(result.after.version).not.toBe(result.before.version)
+    expect(
+      result.events.flatMap((event) =>
+        event._tag === "ApprovalResolved" && event.approval === approval ? [event.approved] : [],
+      ),
+    ).toEqual([false])
+    // The person's own run gets what they typed last.
+    expect(probed.get("use")?.["GOT"]).toBe(second)
   })
 })
