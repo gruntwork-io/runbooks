@@ -23,10 +23,23 @@ import { PreviewReply, type PreviewRequest } from "./previewParserMessages.ts"
 
 /**
  * How long a worker that has the text may read it, in milliseconds, before
- * it is ended and the text is refused as too slow (`tooSlow`). In the
- * app's built worker under Node 24, a README reads in 12 ms and 64 KiB of
- * the repository's docs pages in 52 ms; 64 KiB of quotes, among the
- * largest trees a preview reads, in 0.39 s.
+ * it is ended and the text is refused as too slow (`tooSlow`). Measured in
+ * the app's built worker under Node 24 on a 16-core Apple M4 Max, idle and
+ * with every core busy: a README reads in 11 to 13 ms, and 64 KiB of the
+ * repository's docs pages in 51 to 59 ms, 0.11 to 0.15 s busy.
+ *
+ * GFM's autolink literals read a run of dots, dashes and letters with no
+ * space in time that grows with the square of its length, so no deadline
+ * parts every text that reads to a tree from every one that does not.
+ * `a.b.` x 16,384 reads to a tree in 1.0 to 1.1 s, 1.5 to 1.7 s busy: 2 s
+ * is about 1.8 times it, and a machine about twice as slow refuses it.
+ * `a..` x 21,845 reads in 1.3 to 1.5 s and is refused busy, and `.` x
+ * 65,536 reads in 1.9 to 2.2 s and is refused at times even idle. A text
+ * refused so is still sent as written: only its preview is refused.
+ *
+ * It stays at 2 s: texts people write read over 13 times faster, even
+ * busy, and a longer deadline would preview more such runs at the cost of
+ * a longer wait, with a core busy, before each refusal.
  */
 export const PREVIEW_DEADLINE_MILLIS = 2_000
 
@@ -45,15 +58,21 @@ export const PREVIEW_START_MILLIS = 10_000
 export const MOST_WAITING_PREVIEWS = 4
 
 /**
- * The JS heap a worker may hold, in MB: past it, the thread ends and the
- * preview fails. The texts with the largest trees a preview reads need
- * over 128 MB and under 256 MB of old generation. A worker that reaches
- * its limit can end the whole process, as one did at 128 MB, so the old
- * generation is twice the most needed. The young one is set too: set
- * alone, the old one shrinks it, and `- a\r` x 16,384 then read in 3.1 s,
- * not 0.85 s.
+ * The JS heap a worker may hold, in MB. Past it, the thread ends with
+ * ERR_WORKER_OUT_OF_MEMORY, the preview fails, and the engine's process
+ * goes on (previewParserHeap.test.ts): under Node 24, so did 40 of 40
+ * workers held to 16 to 192 MB on `>a\n\n` x 16,384 in one process.
+ *
+ * The largest trees a preview reads, `>a\n\n` and `- a\r` each x 16,384,
+ * read with 224 MB of old generation and not with 208 MB, in 3 runs of
+ * each, and their heap in use, sampled every 5 ms, peaked at 272 to 316
+ * MB: 512 MB of old generation is about 2.3 times what they need.
+ *
+ * The young generation is held too: with the old limit alone, the app's
+ * built worker read `- a\r` x 16,384 in 3.1 to 3.2 s in 7 of 7 runs, and
+ * with this one in 0.89 to 0.97 s (0.83 to 0.85 s with no limits).
  */
-const WORKER_HEAP = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 }
+export const WORKER_HEAP = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 }
 
 /** What a worker said, or how it failed before it could. */
 type Heard<A> = A | { readonly _tag: "Failed"; readonly message: string }
