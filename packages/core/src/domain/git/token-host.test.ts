@@ -95,6 +95,36 @@ describe("variablesTokens", () => {
     ])
   })
 
+  it("reads GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, for a GitHub Enterprise Server GH_HOST only, when GITHUB_HOST isn't set", () => {
+    expect(
+      read({ GITHUB_TOKEN: "s", GH_ENTERPRISE_TOKEN: " e ", GH_HOST: "GHE.acme.dev" }),
+    ).toEqual([
+      expect.objectContaining({ variable: "GITHUB_TOKEN", host: "github.com" }),
+      expect.objectContaining({
+        provider: "github",
+        variable: "GH_ENTERPRISE_TOKEN",
+        token: "e",
+        host: "ghe.acme.dev",
+        isFor: "for ghe.acme.dev, as GH_HOST says",
+      }),
+    ])
+    expect(
+      read({ GH_ENTERPRISE_TOKEN: "", GITHUB_ENTERPRISE_TOKEN: "f", GH_HOST: "ghe.acme.dev" }),
+    ).toEqual([expect.objectContaining({ variable: "GITHUB_ENTERPRISE_TOKEN", token: "f" })])
+    expect(
+      read({ GH_ENTERPRISE_TOKEN: "e", GITHUB_ENTERPRISE_TOKEN: "f", GH_HOST: "ghe.acme.dev" }),
+    ).toEqual([expect.objectContaining({ variable: "GH_ENTERPRISE_TOKEN", token: "e" })])
+    // Not otherwise: no GH_HOST, a GHE.com tenant's or github.com, one Runbooks can't read, or GITHUB_HOST set.
+    for (const hosts of [
+      {},
+      { GH_HOST: "acme.ghe.com" },
+      { GH_HOST: "github.com" },
+      { GH_HOST: "not a host" },
+      { GH_HOST: "ghe.acme.dev", GITHUB_HOST: "ghe.acme.dev" },
+    ])
+      expect(read({ GH_ENTERPRISE_TOKEN: "e", ...hosts })).toEqual([])
+  })
+
   it("binds a token to no host when another block gave the variable that names it", () => {
     expect(
       read(
@@ -121,6 +151,17 @@ describe("variablesTokens", () => {
         }),
       ],
     )
+    expect(
+      read(
+        { GH_ENTERPRISE_TOKEN: "e", GH_HOST: "ghe.acme.dev" },
+        { GH_ENTERPRISE_TOKEN: "login", GH_HOST: "script" },
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        host: undefined,
+        isFor: "for no host, as script gave GH_HOST and login gave GH_ENTERPRISE_TOKEN",
+      }),
+    ])
     // A default host is no variable's, so it is the token's whoever gave it.
     expect(read({ GITHUB_TOKEN: "t", GH_HOST: "ghe.acme.dev" }, { GH_HOST: "script" })).toEqual([
       expect.objectContaining({ host: "github.com" }),

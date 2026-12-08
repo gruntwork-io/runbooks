@@ -900,6 +900,50 @@ describe("GitPullRequest's run", () => {
     expect([...dotcom.pushes, ...noHost.pushes, ...dotcom.opened]).toEqual([])
   })
 
+  it("sends GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, to the GitHub Enterprise Server host GH_HOST names, and GITHUB_TOKEN beside it to github.com", async () => {
+    const ENTERPRISE = "fake-enterprise-token-7d41"
+    const server: Repo = { ...github(), remote: "https://ghe.acme.dev/acme/infra.git" }
+    const enterprise = await run(
+      {},
+      { repo: server },
+      {
+        env: { GH_ENTERPRISE_TOKEN: ENTERPRISE, GH_HOST: "ghe.acme.dev" },
+        values: { branchName: "b" },
+      },
+    )
+    expect(enterprise.failure).toBeUndefined()
+    expect(enterprise.pushes).toEqual([
+      { branch: "b", token: ENTERPRISE, username: "x-access-token" },
+    ])
+    expect(enterprise.opened).toEqual([
+      expect.objectContaining({ token: ENTERPRISE, host: "ghe.acme.dev" }),
+    ])
+    const alone = await run(
+      {},
+      { repo: server },
+      {
+        env: {
+          GITHUB_TOKEN: undefined,
+          GITHUB_ENTERPRISE_TOKEN: ENTERPRISE,
+          GH_HOST: "ghe.acme.dev",
+        },
+        values: { branchName: "b" },
+      },
+    )
+    expect(alone.opened).toEqual([
+      expect.objectContaining({ token: ENTERPRISE, host: "ghe.acme.dev" }),
+    ])
+    const dotcom = await run(
+      {},
+      { repo: github() },
+      {
+        env: { GH_ENTERPRISE_TOKEN: ENTERPRISE, GH_HOST: "ghe.acme.dev" },
+        values: { branchName: "b" },
+      },
+    )
+    expect(dotcom.opened).toEqual([expect.objectContaining({ token: GITHUB, host: "github.com" })])
+  })
+
   it("sends no token whose host variable another block gave than the token's", async () => {
     const evil: Repo = { ...github(), remote: "https://evil.example/acme/infra.git" }
     const moved = await run(
