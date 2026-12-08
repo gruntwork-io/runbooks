@@ -64,7 +64,7 @@ describe("a form's Preview", () => {
   })
 
   it("gives the engine's words for a text it does not preview, and that the text is sent as written, whichever limit it passed", async () => {
-    for (const reason of ["tooMuch", "tooDeep", "tooLarge"] as const) {
+    for (const reason of ["tooMuch", "tooDeep", "tooLarge", "tooSlow"] as const) {
       const message = `The text goes past what a preview takes (${reason}), so it isn't previewed.`
       const { outcome } = await previewing(
         "text",
@@ -72,6 +72,14 @@ describe("a form's Preview", () => {
       )
       expect(outcome).toEqual({ _tag: "Refused", said: `${message} It is sent as written.` })
     }
+  })
+
+  it("says in its own words that what reads the text failed, not the engine", async () => {
+    const message = "The preview's worker ended (exit code 1) before it answered."
+    expect((await previewing("text", fails({ _tag: "PreviewFailed", message }))).outcome).toEqual({
+      _tag: "Failed",
+      said: `Couldn't preview: ${message}`,
+    })
   })
 
   it("says why no preview came when the engine did not answer it: a command it doesn't take, or a defect", async () => {
