@@ -92,8 +92,9 @@ const REMOTES: Readonly<Record<string, string | undefined>> = {
   sshgh: "ssh://git@github.com/acme/infra.git",
   sshcorp: "ssh://git@gitlab.corp.example:2222/acme/infra.git",
   sshgh22: "ssh://git@github.com:22/acme/infra.git",
-  // An ssh:// origin on a host no login of the page is for.
+  // ssh:// origins on a host no login of the page is for, one with an SSH port.
   sshevil: "ssh://git@evil.example/acme/infra.git",
+  sshevil22: "ssh://git@evil.example:22/acme/infra.git",
 }
 
 /** Each GitPullRequest block of the page: its tag, the Clone it names, and the account whose login it names. */
@@ -128,6 +129,7 @@ const PAGE = {
   // ssh:// origins on another host than the login's: GitHub Enterprise's token for github.com, and github.com's for evil.example.
   "pr-sshelsewhere": { repository: "sshgh", account: "ghe" },
   "pr-sshevil": { repository: "sshevil", account: "gh" },
+  "pr-sshevil22": { repository: "sshevil22", account: "gh" },
 } as const satisfies Record<string, { tag?: string; repository: string; account?: Account }>
 type Page = keyof typeof PAGE
 
@@ -576,15 +578,14 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
       Effect.gen(function* () {
         yield* signIn("ghe", "pr-sshelsewhere")
         yield* signIn("gh", "pr-sshevil")
+        yield* signIn("gh", "pr-sshevil22")
         expect(yield* ask("pr-sshelsewhere", LABELS)).toEqual({
           _tag: "NoLabels",
           why: "otherHost",
           said: "The GitHub token (the credential of ghe) is for git.acme.dev, but this repository's origin is on github.com. Name a block that signs in to github.com in `gitAuthId`, then run this block again.",
         })
-        expect(yield* ask("pr-sshevil", LABELS)).toMatchObject({
-          _tag: "NoLabels",
-          why: "otherHost",
-        })
+        for (const block of ["pr-sshevil", "pr-sshevil22"] as const)
+          expect(yield* ask(block, LABELS)).toMatchObject({ _tag: "NoLabels", why: "otherHost" })
         expect(calls).toEqual([])
       }),
     )
