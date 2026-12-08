@@ -20,7 +20,13 @@
  * renderer can bundle it.
  */
 import { cutText } from "../../cut-text.ts"
-import { codePointName, LONE_SURROGATE, ONE_LINE_CHARACTER } from "../../document/invisible.ts"
+import {
+  charactersIn,
+  codePointName,
+  LONE_SURROGATE,
+  ONE_LINE_CHARACTER,
+  startMarkedWithin,
+} from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
 export type BlockEnv = Readonly<Record<string, string>>
@@ -138,7 +144,7 @@ export function shellPath(path: string): string {
  */
 export const MAX_SHELL_WORD = 4096
 
-/** The joiner that makes one emoji of several, which `unsafeShellWord` refuses and words as a joiner. */
+/** The joiner that makes one emoji of several, which `unsafeShellWord` refuses, and words as a joiner, where it is in no emoji sequence. */
 const ZERO_WIDTH_JOINER = 0x200d
 
 /** A line break, which only a word that is text, such as a pull request's body, may hold. */
@@ -154,9 +160,13 @@ const LINE_BREAK = /\n/g
  * marks (`ONE_LINE_CHARACTER`), so the tab, the carriage return and half of
  * a character, a lone surrogate, which no terminal takes, are refused, and
  * U+FE0F after a character that takes it, a heart or a keycap, is not: it
- * is drawn as it is. A line break is refused too, unless `lines`: in single
- * quotes it is text in every shell, pasted or not, and a pull request's body
- * holds them. A word over `MAX_SHELL_WORD` characters is refused as one
+ * is drawn as it is, and nor are the U+200D and the tag characters in a
+ * recommended emoji sequence, a flag or a family, which is drawn as one
+ * emoji. A joiner between two pictographs that make no sequence, such as two
+ * faces, is refused. A line break is refused too, unless `lines`: in
+ * single quotes it is text in every shell, pasted or not, and a pull
+ * request's body holds them; it is read as a space, so a joiner beside one
+ * joins nothing. A word over `MAX_SHELL_WORD` characters is refused as one
  * nobody reads before pasting it; it would run. The caller leaves the
  * word's flag out of the command and says why, in the words this gives:
  * what the first character it refused is, half of a character, a joiner or
@@ -168,59 +178,62 @@ export function unsafeShellWord(
 ): string | undefined {
   if (word.length > MAX_SHELL_WORD)
     return `it is ${word.length} characters long, over the ${MAX_SHELL_WORD} a command copied by hand takes`
-  const kept = lines ? word.replace(LINE_BREAK, "") : word
-  const found = ONE_LINE_CHARACTER.exec(kept)
-  if (found === null) return undefined
-  const at = found[0].codePointAt(0) ?? 0
+  const kept = lines ? word.replace(LINE_BREAK, " ") : word
+  const found = charactersIn(kept, ONE_LINE_CHARACTER).next()
+  if (found.done) return undefined
+  const at = found.value.text.codePointAt(0) ?? 0
   const named = codePointName(at)
-  if (LONE_SURROGATE.test(found[0]))
+  if (LONE_SURROGATE.test(found.value.text))
     return `it holds ${named}, half of a character, which a terminal can't take`
   if (at === ZERO_WIDTH_JOINER)
     return `it holds ${named}, a joiner, which the window marks instead of drawing the characters it joins as one`
   return `it holds ${named}, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`
 }
 
-/** Each character a word names (`namedWord`), found one at a time. */
-const NAMED_CHARACTER = new RegExp(ONE_LINE_CHARACTER.source, "gu")
+/** The same as `ONE_LINE_CHARACTER`, and a backtick: what a word in backticks names (`namedWord`'s `inCode`). */
+const NAMED_CHARACTER_IN_CODE = new RegExp(`${ONE_LINE_CHARACTER.source}|\``, "u")
 
-/** The same, and a backtick: what a word in backticks names (`namedWord`'s `inCode`). */
-const NAMED_CHARACTER_IN_CODE = new RegExp(`${ONE_LINE_CHARACTER.source}|\``, "gu")
+/** `text` with each character of `characters` it holds, outside the emoji sequences, written as `<U+XXXX>`. */
+function withNames(text: string, characters: RegExp): string {
+  let written = ""
+  let from = 0
+  for (const found of charactersIn(text, characters)) {
+    written += `${text.slice(from, found.index)}<${codePointName(found.text.codePointAt(0) ?? 0)}>`
+    from = found.index + found.text.length
+  }
+  return written + text.slice(from)
+}
 
 /**
  * `word` as a step that leaves it out names it: each character
  * `markedOneLine` marks (`ONE_LINE_CHARACTER`: an invisible one, a lone
  * surrogate, which no UTF-8 holds, a tab or a line break) written as
  * `<U+XXXX>`, so the reader sees where it is, and `U+FE0F` kept where an
- * emoji takes it. In at most `max` characters of what it writes, a name
- * taking eight: it keeps whole characters and whole names up to there, then
- * `…`, which it also writes when the word was cut first (`cutText`, which
- * reads `max` characters, as a name is never shorter than what it names). A
- * caller that draws it as markdown puts it in inline code; a configuration
- * error's message is drawn as text, so quotes do there. A word a message
- * puts between backticks is `inCode`: a backtick in it is named too, as it
- * would end the span, and the message is plain text, where doubling it
- * escapes nothing.
+ * emoji takes it and `U+200D` and tag characters where a recommended emoji
+ * sequence holds them. In at most `max` characters of what it writes, a name
+ * taking eight: when that doesn't fit, its longest start whose names fit
+ * (`startMarkedWithin`), then `…`, which it also writes when the word was cut
+ * first (`cutText`, which reads `max` characters, as a name is never shorter
+ * than what it names). A start never ends in half a character, inside a
+ * name, between a keycap's U+FE0F and its U+20E3 or after the U+200D or tag
+ * character of an emoji sequence it cuts, which it would write as it is: a
+ * start that ends inside a sequence names them. A caller that draws it as
+ * markdown puts it in inline code; a configuration error's message is drawn
+ * as text, so quotes do there. A word a message puts between backticks is
+ * `inCode`: a backtick in it is named too, as it would end the span, and the
+ * message is plain text, where doubling it escapes nothing.
  */
 export function namedWord(
   word: string,
   max: number,
   { inCode = false }: { readonly inCode?: boolean } = {},
 ): string {
-  const kept = cutText(word, max)
-  let named = ""
-  let from = 0
-  for (const found of kept.matchAll(inCode ? NAMED_CHARACTER_IN_CODE : NAMED_CHARACTER)) {
-    const plain = kept.slice(from, found.index)
-    const name = `<${codePointName(found[0].codePointAt(0) ?? 0)}>`
-    if (named.length + plain.length + name.length > max)
-      return `${named}${cutText(plain, max - named.length)}…`
-    named += plain + name
-    from = found.index + found[0].length
-  }
-  const rest = kept.slice(from)
-  return named.length + rest.length > max || kept.length < word.length
-    ? `${named}${cutText(rest, max - named.length)}…`
-    : named + rest
+  const characters = inCode ? NAMED_CHARACTER_IN_CODE : ONE_LINE_CHARACTER
+  const name = (text: string) => withNames(text, characters)
+  const read = cutText(word, max)
+  const whole = name(read)
+  if (read.length === word.length && whole.length <= max) return whole
+  return `${name(startMarkedWithin(read, max, name))}…`
 }
 
 /** `export NAME='value'` lines that set `env` in a shell, one per variable. */

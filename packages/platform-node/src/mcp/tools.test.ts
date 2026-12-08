@@ -280,8 +280,8 @@ const HOSTILE_SYNTAX_TEXT = `<Run id="bad" a${HOSTILE_CHARACTERS}b="1" />`
 /**
  * A runbook whose author wrote characters that real text holds and no
  * reader sees: a soft hyphen in a word, the zero-width non-joiner Persian
- * writes, the joiners of a family emoji, one in a field's name, and one in
- * an option.
+ * writes, the joiners of a family emoji, which join emoji and are no mark,
+ * a joiner in a field's name, and one in an option, which join nothing.
  */
 const LEGIT = "/rb/legit.mdx"
 const LEGIT_TEXT = [
@@ -2535,12 +2535,14 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
   })
 })
 
-/** The legitimate text each field of LEGIT holds, as the person's window has it. */
+/** The legitimate text each field of LEGIT holds that no reader sees, as the person's window has it. */
 const LEGIT_VALUES = {
   city: "Caf\u00ADe",
   persian: "می\u200Cخواهم",
-  family: "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
 } as const
+
+/** The family field of LEGIT: its joiners join three emoji, which a window draws as one, so no tool marks them. */
+const FAMILY = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
 
 describe("the MCP tools, given a value an agent copied from a result, marks and all", () => {
   /** What the person's own view holds of each field of `config`: its value, and whether it was reviewed. */
@@ -2599,6 +2601,26 @@ describe("the MCP tools, given a value an agent copied from a result, marks and 
       })
     },
   )
+
+  it("gives a field's emoji sequence as it is, joiners and all, and takes it back as the person's view holds it", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, LEGIT))
+      const view = (await call(mcp, "get_block", { session, block: "config" })).structured?.result
+      const given = view.fields.find((field: { name: string }) => field.name === "family").default
+      expect(given).toBe(FAMILY)
+      const sent = await call(mcp, "set_inputs", {
+        session,
+        block: "config",
+        values: { family: `${given}${given}` },
+      })
+      expect(sent.isError).toBe(false)
+      expect(sent.structured?.result.errors).toEqual({})
+      expect((await held(person, session))["family"]).toEqual({
+        value: `${FAMILY}${FAMILY}`,
+        reviewed: true,
+      })
+    })
+  })
 
   it("refuses a field's name and an enum's option written as their marks in the same words, and takes the characters themselves", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {

@@ -28,12 +28,20 @@
  * and the marks showed them what is in it.
  */
 import type { ClipboardEvent, ReactNode } from "react"
-import { codePointName, INVISIBLE_CHARACTER, MAX_MARKS } from "@runbooks/core/protocol"
+import {
+  charactersIn,
+  codePointName,
+  INVISIBLE_CHARACTER,
+  MAX_MARKS,
+} from "@runbooks/core/protocol"
 
 const COUNT = new Intl.NumberFormat("en-US")
 
 /** The characters one line of text marks besides `INVISIBLE_CHARACTER`'s: a script keeps them. */
 const LINE_BREAK = /[\t\n\r]/u
+
+/** The characters one line of text marks: `INVISIBLE_CHARACTER`'s and `LINE_BREAK`'s. */
+const ONE_LINE = new RegExp(`${INVISIBLE_CHARACTER.source}|${LINE_BREAK.source}`, "u")
 
 /** The class of the note where a text stops past its marks (app.css). */
 const CUT_CLASS = "next-run-cut"
@@ -158,10 +166,7 @@ function marked(
   oneLine: boolean,
   classed: ReadonlyArray<ClassedRun> | undefined,
 ): { readonly drawn: ReactNode; readonly undrawn: number } {
-  const scan = new RegExp(
-    oneLine ? `${INVISIBLE_CHARACTER.source}|${LINE_BREAK.source}` : INVISIBLE_CHARACTER.source,
-    "gu",
-  )
+  const characters = oneLine ? ONE_LINE : INVISIBLE_CHARACTER
   const drawn: ReactNode[] = []
   const draw = partDrawer(text, classed)
   // Where the text not yet drawn starts, and the run of one character not yet marked.
@@ -178,9 +183,9 @@ function marked(
     from = done.end
     marks++
   }
-  for (const found of text.matchAll(scan)) {
-    const codePoint = found[0].codePointAt(0) ?? 0
-    const end = found.index + found[0].length
+  for (const found of charactersIn(text, characters)) {
+    const codePoint = found.text.codePointAt(0) ?? 0
+    const end = found.index + found.text.length
     if (run !== undefined && run.end === found.index && run.codePoint === codePoint) {
       run.end = end
       run.count++
@@ -189,7 +194,7 @@ function marked(
     if (run !== undefined) mark(run)
     if (marks === MAX_MARKS) {
       draw(drawn, from, found.index)
-      const undrawn = Array.from(text.slice(found.index).matchAll(scan)).length
+      const undrawn = Array.from(charactersIn(text.slice(found.index), characters)).length
       drawn.push(
         <span key="cut" className={CUT_CLASS}>
           {`[The rest isn't drawn: ${COUNT.format(undrawn)} more invisible ${undrawn === 1 ? "character" : "characters"}, past the first ${COUNT.format(MAX_MARKS)} marks. The text itself is whole.]`}

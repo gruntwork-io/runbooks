@@ -1,6 +1,11 @@
 import { describe, it } from "bun:test"
 import { cutText } from "./cut-text.ts"
-import { INVISIBLE_CHARACTER, markedOneLine, markedOneLineWithin } from "./document/invisible.ts"
+import {
+  holdsInvisibleCharacter,
+  INVISIBLE_CHARACTER,
+  markedOneLine,
+  markedOneLineWithin,
+} from "./document/invisible.ts"
 import { namedWord } from "./domain/exec/blockEnv.ts"
 
 // A runbook's text, cut to a limit for a message, a label or a tooltip, is
@@ -22,15 +27,21 @@ const atom = (...codePoints: ReadonlyArray<number>): string => String.fromCodePo
 
 /**
  * The pieces a text is made of: a letter, a letter with a mark, an emoji
- * (two code units), a family joined by ZWJ (eight), a keycap, a `#` with its
- * emoji selector, a bidi override, a zero-width space, a line break, a tab,
- * each half of a surrogate pair alone, and a backtick.
+ * (two code units), a family joined by ZWJ (eight), England's flag, a black
+ * flag and its tag characters (fourteen), a bare ZWJ, a keycap, a `#` with
+ * its emoji selector, a bidi override, a zero-width space, a line break, a
+ * tab, each half of a surrogate pair alone, and a backtick. The family and
+ * the flag are recommended emoji sequences, whose ZWJ and tag characters are
+ * written as they are; any other ZWJ or tag is named, so a bare ZWJ beside an
+ * emoji, or a cut of a sequence, makes one.
  */
 const ATOMS: ReadonlyArray<string> = [
   "a",
   atom(0xe9),
   atom(0x1f600),
   atom(0x1f469, 0x200d, 0x1f469, 0x200d, 0x1f467),
+  atom(0x1f3f4, 0xe0067, 0xe0062, 0xe0065, 0xe006e, 0xe0067, 0xe007f),
+  atom(0x200d),
   atom(0x31, 0xfe0f, 0x20e3),
   atom(0x202e),
   atom(0x200b),
@@ -59,9 +70,6 @@ const LINE_OR_TAB = /[\n\r\t]/
 
 /** A digit, `#` or `*` and its U+FE0F, last: a keycap cut before its U+20E3. */
 const KEYCAP_CUT_AFTER_SELECTOR = new RegExp(`[0-9#*]${atom(0xfe0f)}$`, "u")
-
-/** The same, then the `…` a cut word ends in. */
-const KEYCAP_CUT_BEFORE_ELLIPSIS = new RegExp(`[0-9#*]${atom(0xfe0f)}…$`, "u")
 
 /** What a function gave that breaks a property, and, for a property that says exactly what it should be, what it should have been. */
 interface Mismatch {
@@ -115,18 +123,23 @@ const markedWithin = (text: string, max: number): string => {
   return `${markedOneLine(start)}…`
 }
 
-/** A character `namedWord` writes as its name: an invisible one, a lone surrogate, a tab or a line break. */
+/**
+ * A recommended emoji sequence that holds a ZWJ or a tag character, which a
+ * text keeps as it is, or else a character `namedWord` writes as its name: an
+ * invisible one, a lone surrogate, a tab or a line break. The sequences are
+ * the properties alone, which `invisible.ts` reads behind a lookahead.
+ */
 const NAMED_CHARACTER = new RegExp(
-  `${INVISIBLE_CHARACTER.source}|[\\uD800-\\uDFFF]|[\\t\\n\\r]`,
-  "gu",
+  String.raw`\p{RGI_Emoji_ZWJ_Sequence}|\p{RGI_Emoji_Tag_Sequence}|(${INVISIBLE_CHARACTER.source}|[\uD800-\uDFFF]|[\t\n\r])`,
+  "gv",
 )
 
-/** `text` with each character `namedWord` names written as `<U+XXXX>`. */
+/** `text` with each character `namedWord` names written as `<U+XXXX>`, and each emoji sequence as it is. */
 const displayed = (text: string): string =>
-  text.replace(
-    NAMED_CHARACTER,
-    (character) =>
-      `<U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}>`,
+  text.replace(NAMED_CHARACTER, (matched: string, character: string | undefined) =>
+    character === undefined
+      ? matched
+      : `<U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}>`,
   )
 
 /** `text` with each `<U+XXXX>` read back as the character it names. */
@@ -177,7 +190,7 @@ const PROPERTIES: ReadonlyArray<Property> = [
     broken: (text, max) => {
       const within = markedOneLineWithin(text, max)
       return LINE_OR_TAB.test(within) ||
-        INVISIBLE_CHARACTER.test(within) ||
+        holdsInvisibleCharacter(within) ||
         LONE_SURROGATE.test(within)
         ? { result: within }
         : undefined
@@ -213,9 +226,7 @@ const PROPERTIES: ReadonlyArray<Property> = [
     fix: "make namedWord (packages/core/src/domain/exec/blockEnv.ts) name each line break, tab, invisible character and lone surrogate it keeps, and never end between a keycap's U+FE0F and its U+20E3: cut before the U+FE0F, or keep the keycap whole",
     broken: (text, max) => {
       const named = namedWord(text, max)
-      return LINE_OR_TAB.test(named) ||
-        INVISIBLE_CHARACTER.test(named) ||
-        LONE_SURROGATE.test(named)
+      return LINE_OR_TAB.test(named) || holdsInvisibleCharacter(named) || LONE_SURROGATE.test(named)
         ? { result: named }
         : undefined
     },
@@ -244,13 +255,6 @@ interface Exemption {
 }
 
 /**
- * A word cut after a keycap's U+FE0F and before its U+20E3, `1`, U+FE0F,
- * `…`: the U+FE0F is the only character in it a reader doesn't see.
- */
-const endsInHalfKeycap = (result: string): boolean =>
-  KEYCAP_CUT_BEFORE_ELLIPSIS.test(result) && !INVISIBLE_CHARACTER.test(result.slice(0, -2))
-
-/**
  * The failures on the tree today. This list only shrinks: an entry is
  * removed when its case is fixed, and none is added without the reason it is
  * safe. An entry that exempts no failing case fails the test, so the list
@@ -263,23 +267,6 @@ const CUT_EXEMPTIONS: ReadonlyArray<Exemption> = [
       property === WITHIN_AT_MOST_MAX && max === 0 && result === "…",
     reason:
       "no caller passes a max below 1; markedOneLineWithin should return an empty string for a max of 0",
-  },
-  {
-    name: "namedWord cuts a keycap after its U+FE0F, which it writes as it is",
-    exempts: ({ property, result }) =>
-      property === NAMED_WRITES_NOTHING_RAW && endsInHalfKeycap(result),
-    reason:
-      "namedWord's cut ends between a keycap's U+FE0F and its U+20E3; it should never end there: cut before the U+FE0F, or keep the keycap whole",
-  },
-  {
-    name: "namedWord cuts a keycap after its U+FE0F, so it is not the longest start",
-    exempts: ({ property, result, expected }) =>
-      property === NAMED_IS_LONGEST_START &&
-      expected !== undefined &&
-      endsInHalfKeycap(result) &&
-      `${result.slice(0, -2)}…` === expected,
-    reason:
-      "namedWord's cut ends between a keycap's U+FE0F and its U+20E3; it should never end there: cut before the U+FE0F, or keep the keycap whole",
   },
 ]
 

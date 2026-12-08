@@ -1385,6 +1385,16 @@ describe("interactionRequired", () => {
       expect(await interactionOf({ ...needs, id })).toBeUndefined()
   })
 
+  // Built with fromCodePoint, so no file holds a joiner as the character itself, which the scan of the repo's files finds.
+  it("names the target of an id with a family in it, which is one emoji, and none for an id with U+200D between two letters, which is invisible", async () => {
+    const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+    const id = `fam-${family}`
+    expect((await interactionOf({ ...needs, id }))?.id).toBe(id)
+    expect(
+      await interactionOf({ ...needs, id: `a${String.fromCodePoint(0x200d)}b` }),
+    ).toBeUndefined()
+  })
+
   it("names no target for a level past 256 characters", async () => {
     expect(await interactionOf({ ...needs, level: "l".repeat(257) })).toBeUndefined()
   })

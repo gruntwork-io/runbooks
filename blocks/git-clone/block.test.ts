@@ -803,6 +803,37 @@ describe("GitClone's instruction", () => {
     ])
   })
 
+  // v0.35.0 put such a folder's name in the command. A joiner that joins two emoji is drawn as one, so nothing hides in it.
+  it("keeps a folder named with an emoji sequence, a rainbow flag or a family, in the command to paste, and leaves out a joiner that joins none", () => {
+    const flag = String.fromCodePoint(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)
+    const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+    expect(
+      steps({
+        prefilledUrl: "https://git.example.com/acme/infra",
+        prefilledLocalPath: flag,
+      }).slice(0, 3),
+    ).toEqual([
+      { kind: "text", markdown: "Clone this repository:" },
+      {
+        kind: "code",
+        language: "bash",
+        code: `git clone -- 'https://git.example.com/acme/infra' '${flag}'`,
+      },
+    ])
+    expect(steps({ prefilledRepoDir: `~/code/in${family}fra` }).slice(1)).toEqual([
+      { kind: "code", language: "bash", code: `cd ~/'code/in${family}fra'` },
+    ])
+    const joiner = String.fromCodePoint(0x200d)
+    const why =
+      "a joiner, which the window marks instead of drawing the characters it joins as one."
+    expect(steps({ prefilledLocalPath: `in${joiner}fra` }).slice(2)).toEqual([
+      {
+        kind: "text",
+        markdown: `The command leaves out prefilledLocalPath, as it can't be pasted: it holds U+200D, ${why}`,
+      },
+    ])
+  })
+
   /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
   const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
     shell,

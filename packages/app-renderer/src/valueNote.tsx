@@ -7,7 +7,7 @@
  * of it. A value that holds none has no note.
  */
 import type { ReactNode } from "react"
-import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/protocol"
+import { holdsInvisibleCharacter, markedOneLine } from "@runbooks/core/protocol"
 
 /** What a value is as text: a list or a map as the JSON a person would write for it. */
 const textOf = (value: unknown): string =>
@@ -16,7 +16,7 @@ const textOf = (value: unknown): string =>
 /** The note for `value`, or nothing. It has `data-value-note`, so a test can find it. */
 export function ValueNote({ value }: { readonly value: unknown }): ReactNode {
   const text = textOf(value)
-  if (!INVISIBLE_CHARACTER.test(text)) return null
+  if (!holdsInvisibleCharacter(text)) return null
   return (
     <p className="form-value-note" role="note" data-value-note="">
       {`This value holds characters no one can see: ${markedOneLine(text)}`}

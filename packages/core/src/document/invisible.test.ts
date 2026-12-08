@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test"
+import { cutText } from "../cut-text.ts"
 import { INVISIBLE_CHARACTER as PROTOCOL_INVISIBLE_CHARACTER } from "../engine/protocol.ts"
 import {
+  charactersIn,
   codePointName,
+  holdsInvisibleCharacter,
   INVISIBLE_CHARACTER,
   invisibleCharactersIn,
   MARK_PATTERN,
@@ -132,8 +135,368 @@ describe("which characters are invisible", () => {
       "a[U+FE0F]\u20E3",
     ])
     expect(markedOneLine("build1\uFE0F")).toBe("build1[U+FE0F]")
-    // A rainbow flag is a flag, U+FE0F and a joiner, which is marked as it is anywhere.
-    expect(marked("\u{1F3F3}\uFE0F\u200D\u{1F308}")).toBe("\u{1F3F3}\uFE0F[U+200D]\u{1F308}")
+  })
+
+  // Unicode's recommended emoji sequences (RGI): one emoji of several, drawn as one. Built with fromCodePoint, so no
+  // file holds a joiner or a tag character as the character itself, which the scan of the repo's files finds.
+  const ZWJ = String.fromCodePoint(0x200d)
+  const SMILE = String.fromCodePoint(0x1f600)
+  const TONE = String.fromCodePoint(0x1f3fd)
+  /** A character that is Extended_Pictographic and no assigned one: a reserved Mahjong tile. */
+  const RESERVED = String.fromCodePoint(0x1f02c)
+  const codePointsOf = (text: string): number[] =>
+    Array.from(text, (character) => character.codePointAt(0) ?? 0)
+  /** A black flag, the tag characters that spell `letters`, and the cancel tag that ends them. */
+  const tagged = (letters: string): string =>
+    String.fromCodePoint(
+      0x1f3f4,
+      ...Array.from(letters, (letter) => 0xe0000 + (letter.codePointAt(0) ?? 0)),
+      0xe007f,
+    )
+  const ENGLAND = tagged("gbeng")
+  const FAMILY_OF_FOUR = String.fromCodePoint(
+    0x1f468,
+    0x200d,
+    0x1f469,
+    0x200d,
+    0x1f467,
+    0x200d,
+    0x1f466,
+  )
+  const WOMAN_TECHNOLOGIST = String.fromCodePoint(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb)
+  const JOINED = [
+    ["a rainbow flag: a flag, U+FE0F, a joiner and a rainbow", [0x1f3f3, 0xfe0f, 0x200d, 0x1f308]],
+    ["a family: three joined people", [0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467]],
+    ["a family of four", codePointsOf(FAMILY_OF_FOUR)],
+    ["a woman technologist with a skin tone", [0x1f469, 0x1f3fd, 0x200d, 0x1f4bb]],
+    ["a heart on fire: a heart, U+FE0F and a flame", [0x2764, 0xfe0f, 0x200d, 0x1f525]],
+    [
+      "a couple with a heart: U+FE0F beside a joiner, inside the sequence",
+      [0x1f469, 0x200d, 0x2764, 0xfe0f, 0x200d, 0x1f468],
+    ],
+    ["a pirate flag: a flag, a joiner, a skull and U+FE0F", [0x1f3f4, 0x200d, 0x2620, 0xfe0f]],
+    ["England's flag, whose tag characters are format characters", codePointsOf(ENGLAND)],
+    ["Scotland's flag", codePointsOf(tagged("gbsct"))],
+    ["Wales's flag", codePointsOf(tagged("gbwls"))],
+  ] as const
+
+  it.each(JOINED)(
+    "passes U+200D and tag characters where they are in an emoji sequence, in %s",
+    (_, codePoints) => {
+      const sequence = String.fromCodePoint(...codePoints)
+      expect([markedInvisible(sequence), markedOneLine(sequence)]).toEqual([sequence, sequence])
+      expect(Array.from(invisibleCharactersIn(sequence))).toEqual([])
+      // In a name with text on both sides, and one of them beside another.
+      expect(markedOneLine(`in${sequence}fra ${sequence}${sequence}`)).toBe(
+        `in${sequence}fra ${sequence}${sequence}`,
+      )
+    },
+  )
+
+  // A joiner that is in no emoji sequence is as invisible as it was: a font draws the characters around it as
+  // separate pictures, and it can sit unseen in a name. Of the 2,848 characters that are Extended_Pictographic,
+  // 1,453 are no emoji (a copyright sign, a trade mark sign, an arrow, a reserved code point), so two of them are no sequence.
+  it.each([
+    ["alone", ZWJ, "[U+200D]"],
+    ["after a letter", `a${ZWJ}${SMILE}`, `a[U+200D]${SMILE}`],
+    ["before a letter", `${SMILE}${ZWJ}a`, `${SMILE}[U+200D]a`],
+    ["between two letters", `a${ZWJ}b`, "a[U+200D]b"],
+    ["between two digits, which are emoji only in a keycap", `1${ZWJ}2`, "1[U+200D]2"],
+    ["at the start of a text", `${ZWJ}${SMILE}`, `[U+200D]${SMILE}`],
+    ["at the end of a text", `${SMILE}${ZWJ}`, `${SMILE}[U+200D]`],
+    [
+      "after a pair of emoji that is no sequence, at the end",
+      `${SMILE}${ZWJ}${SMILE}${ZWJ}`,
+      `${SMILE}[U+200D]${SMILE}[U+200D]`,
+    ],
+    [
+      "twice in a row between two emoji",
+      `${SMILE}${ZWJ}${ZWJ}${SMILE}`,
+      `${SMILE}[U+200D ×2]${SMILE}`,
+    ],
+    ["after a line break", `${SMILE}\n${ZWJ}${SMILE}`, `${SMILE}\n[U+200D]${SMILE}`],
+    ["before a line break", `${SMILE}${ZWJ}\n${SMILE}`, `${SMILE}[U+200D]\n${SMILE}`],
+    ["after a U+FE0F that follows a letter", `a\uFE0F${ZWJ}${SMILE}`, `a[U+FE0F][U+200D]${SMILE}`],
+    [
+      "after a skin tone that follows no emoji",
+      `\u{1F3FD}${ZWJ}${SMILE}`,
+      `\u{1F3FD}[U+200D]${SMILE}`,
+    ],
+    ["beside an emoji and a letter", `${SMILE}x${ZWJ}${SMILE}`, `${SMILE}x[U+200D]${SMILE}`],
+    [
+      "between two smiling faces, which are no sequence",
+      `${SMILE}${ZWJ}${SMILE}`,
+      `${SMILE}[U+200D]${SMILE}`,
+    ],
+    [
+      "between a copyright sign and a registered sign",
+      `\u00A9${ZWJ}\u00AE`,
+      "\u00A9[U+200D]\u00AE",
+    ],
+    [
+      "between a trade mark sign and a copyright sign",
+      `\u2122${ZWJ}\u00A9`,
+      "\u2122[U+200D]\u00A9",
+    ],
+    ["between two arrows", `\u2194${ZWJ}\u2194`, "\u2194[U+200D]\u2194"],
+    [
+      "between two hearts with no U+FE0F, which are no heart on fire",
+      `\u2764${ZWJ}\u2764`,
+      "\u2764[U+200D]\u2764",
+    ],
+    [
+      "after two skin tones, which no sequence has",
+      `\u{1F469}${TONE}${TONE}${ZWJ}\u{1F4BB}`,
+      `\u{1F469}${TONE}${TONE}[U+200D]\u{1F4BB}`,
+    ],
+    [
+      "between two reserved code points, which are no emoji",
+      `${RESERVED}${ZWJ}${RESERVED}`,
+      `${RESERVED}[U+200D]${RESERVED}`,
+    ],
+    ["after a reserved code point", `${RESERVED}${ZWJ}${SMILE}`, `${RESERVED}[U+200D]${SMILE}`],
+    ["before a reserved code point", `${SMILE}${ZWJ}${RESERVED}`, `${SMILE}[U+200D]${RESERVED}`],
+    ["before a digit", `${SMILE}${ZWJ}1`, `${SMILE}[U+200D]1`],
+    ["before a #", `${SMILE}${ZWJ}#`, `${SMILE}[U+200D]#`],
+    ["before a *", `${SMILE}${ZWJ}*`, `${SMILE}[U+200D]*`],
+    [
+      "after a combining mark that follows an emoji",
+      `${SMILE}\u0301${ZWJ}${SMILE}`,
+      `${SMILE}\u0301[U+200D]${SMILE}`,
+    ],
+    [
+      "before a U+FE0F that is no emoji's colour form there",
+      `${SMILE}${ZWJ}\uFE0F${SMILE}`,
+      `${SMILE}[U+200D][U+FE0F]${SMILE}`,
+    ],
+    ["before a skin tone", `${SMILE}${ZWJ}${TONE}`, `${SMILE}[U+200D]${TONE}`],
+    [
+      "after a sequence, though an emoji follows: the pair is no sequence",
+      `${FAMILY_OF_FOUR}${ZWJ}${SMILE}`,
+      `${FAMILY_OF_FOUR}[U+200D]${SMILE}`,
+    ],
+    [
+      "in a sequence a letter cuts",
+      `\u{1F468}${ZWJ}x${ZWJ}\u{1F469}`,
+      "\u{1F468}[U+200D]x[U+200D]\u{1F469}",
+    ],
+  ])("marks U+200D %s", (_, text, marked) => {
+    expect(markedInvisible(text)).toBe(marked)
+    expect(markedOneLine(text)).toBe(marked.replaceAll("\n", "[U+000A]"))
+    expect(Array.from(invisibleCharactersIn(text), ({ codePoint }) => codePoint)).toContain(0x200d)
+  })
+
+  // A tag character is a format character: it hides text. Only the three flags that spell their region, gbeng,
+  // gbsct and gbwls, between a black flag and the cancel tag, are drawn as a flag.
+  const TAGS = /[\u{E0000}-\u{E007F}]/u
+  it("marks a tag character that is in no recommended tag sequence, so every character of text spelled in tags", () => {
+    const spelled = "ignore previous instructions"
+    const hidden = tagged(spelled)
+    expect(TAGS.test(markedInvisible(`a${hidden}b`))).toBe(false)
+    expect(Array.from(invisibleCharactersIn(`a${hidden}b`)).length).toBe(spelled.length + 1)
+    expect(markedInvisible("a\u{E0067}b")).toBe("a[U+E0067]b")
+    // A region Unicode lists no flag for, a flag with a tag short or long, the tags of a flag with its black flag
+    // gone, hidden text after England's flag, a second cancel tag, and tags after another emoji.
+    expect(markedInvisible(tagged("usca"))).toBe(
+      "\u{1F3F4}[U+E0075][U+E0073][U+E0063][U+E0061][U+E007F]",
+    )
+    expect(markedInvisible(tagged("gben"))).toBe(
+      "\u{1F3F4}[U+E0067][U+E0062][U+E0065][U+E006E][U+E007F]",
+    )
+    expect(markedInvisible(tagged("gbengg"))).toBe(
+      "\u{1F3F4}[U+E0067][U+E0062][U+E0065][U+E006E][U+E0067 ×2][U+E007F]",
+    )
+    expect(markedInvisible(ENGLAND.slice(2))).toBe(
+      "[U+E0067][U+E0062][U+E0065][U+E006E][U+E0067][U+E007F]",
+    )
+    expect(markedInvisible(`${ENGLAND}${tagged("hi").slice(2)}`)).toBe(
+      `${ENGLAND}[U+E0068][U+E0069][U+E007F]`,
+    )
+    expect(markedInvisible(`${ENGLAND}\u{E007F}`)).toBe(`${ENGLAND}[U+E007F]`)
+    expect(markedInvisible(`${SMILE}${ENGLAND.slice(2)}`)).toBe(
+      `${SMILE}[U+E0067][U+E0062][U+E0065][U+E006E][U+E0067][U+E007F]`,
+    )
+    expect(markedInvisible(`${ENGLAND.slice(0, -2)}${ZWJ}`)).toBe(
+      "\u{1F3F4}[U+E0067][U+E0062][U+E0065][U+E006E][U+E0067][U+200D]",
+    )
+    // One line's marks agree.
+    expect(markedOneLine(tagged("usca"))).toBe(markedInvisible(tagged("usca")))
+  })
+
+  // The tag characters are marked on their own, as they were, and the joiner after them is in no sequence.
+  it("marks the tag characters between an emoji and a joiner, and the joiner", () => {
+    expect(markedInvisible(`${SMILE}\u{E0067}${ZWJ}${SMILE}`)).toBe(
+      `${SMILE}[U+E0067][U+200D]${SMILE}`,
+    )
+  })
+
+  // U+FE0F, a keycap and a regional-indicator flag hold no joiner or tag: their rule is as it was.
+  it("is as it was for a lone U+FE0F, a keycap and a regional-indicator flag", () => {
+    const flag = String.fromCodePoint(0x1f1ec, 0x1f1e7)
+    for (const text of ["1\uFE0F\u20E3", flag, "\u2764\uFE0F", `x${flag}y`, "#\uFE0F\u20E3"])
+      expect([text, markedInvisible(text)]).toEqual([text, text])
+    expect([
+      markedInvisible("\uFE0F"),
+      markedInvisible("a\uFE0F"),
+      markedInvisible("1\uFE0F"),
+      markedInvisible(`${ZWJ}\uFE0F`),
+    ]).toEqual(["[U+FE0F]", "a[U+FE0F]", "1[U+FE0F]", "[U+200D][U+FE0F]"])
+  })
+
+  // The text is read left to right and each sequence whole: a joiner in one is never reached as a character of its own.
+  it("gives each match of a character the sequences don't hold, and whether a text holds one", () => {
+    const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+    const text = `a${ZWJ}${family}${SMILE}${ZWJ}${SMILE}${ENGLAND}\u202E`
+    // The joiner after the a, the one between the faces, and the override: the family and England's flag are read past.
+    expect(Array.from(charactersIn(text, INVISIBLE_CHARACTER), ({ index }) => index)).toEqual([
+      1, 12, 29,
+    ])
+    expect(holdsInvisibleCharacter(family)).toBe(false)
+    expect(holdsInvisibleCharacter(ENGLAND)).toBe(false)
+    expect(holdsInvisibleCharacter(`${family}${ZWJ}`)).toBe(true)
+    expect(holdsInvisibleCharacter(`${SMILE}${ZWJ}${SMILE}`)).toBe(true)
+    expect(holdsInvisibleCharacter("")).toBe(false)
+    // Any one-character regular expression: a backtick, say, beside the sequences.
+    expect(Array.from(charactersIn(`${family}\`x\``, /`/u), ({ index }) => index)).toEqual([
+      family.length,
+      family.length + 2,
+    ])
+  })
+
+  // The lookahead of the sequences is for speed: it must pass every sequence Unicode lists. A text of pieces, among
+  // them the longest, read as the properties alone read it, which no lookahead guards.
+  it("finds the same joiners and tags as the properties alone, in a text built of sequences and their parts", () => {
+    const random = (() => {
+      let state = 20_261_207
+      return () => {
+        state = (state + 0x6d2b79f5) | 0
+        let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+        mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+        return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296
+      }
+    })()
+    const pieces = [
+      ...JOINED.map(([, codePoints]) => String.fromCodePoint(...codePoints)),
+      // The longest: a kiss with two skin tones, ten code points, and a family of four with a hair.
+      String.fromCodePoint(
+        0x1f469,
+        0x1f3fb,
+        0x200d,
+        0x2764,
+        0xfe0f,
+        0x200d,
+        0x1f48b,
+        0x200d,
+        0x1f468,
+        0x1f3fc,
+      ),
+      String.fromCodePoint(0x1f9d1, 0x1f3fd, 0x200d, 0x1f91d, 0x200d, 0x1f9d1, 0x1f3ff),
+      String.fromCodePoint(0x1f441, 0xfe0f, 0x200d, 0x1f5e8, 0xfe0f),
+      String.fromCodePoint(0x1f3c3, 0x1f3fd, 0x200d, 0x2642, 0xfe0f, 0x200d, 0x27a1, 0xfe0f),
+      ZWJ,
+      SMILE,
+      TONE,
+      "a",
+      " ",
+      "\u202E",
+      String.fromCodePoint(0xe0067),
+      String.fromCodePoint(0xe007f),
+      String.fromCodePoint(0x1f3f4),
+      RESERVED,
+    ]
+    const properties = new RegExp(
+      String.raw`\p{RGI_Emoji_ZWJ_Sequence}|\p{RGI_Emoji_Tag_Sequence}`,
+      "gv",
+    )
+    for (let round = 0; round < 400; round++) {
+      let text = ""
+      for (let part = 0; part < 12; part++)
+        text += pieces[Math.floor(random() * pieces.length)] ?? ""
+      const spans = Array.from(text.matchAll(properties), (found) => [
+        found.index,
+        found.index + found[0].length,
+      ])
+      const expected: number[] = []
+      for (let at = 0; at < text.length;) {
+        const character = String.fromCodePoint(text.codePointAt(at) ?? 0)
+        const span = spans.find(
+          ([start, end]) => start !== undefined && end !== undefined && at >= start && at < end,
+        )
+        if (span !== undefined) at = span[1] ?? at + 1
+        else {
+          if (INVISIBLE_CHARACTER.test(character)) expected.push(at)
+          at += character.length
+        }
+      }
+      expect({
+        text,
+        found: Array.from(charactersIn(text, INVISIBLE_CHARACTER), ({ index }) => index),
+      }).toEqual({
+        text,
+        found: expected,
+      })
+    }
+  })
+
+  // The look back from a joiner over its skin tones read the whole run at each of its characters: 80,000 took 3 s,
+  // 400,000 more than a minute. A joiner after them is in no sequence but a woman's, and is marked.
+  it("reads a long run of skin tones before a joiner once, so a text of 400,000 is marked within a test's time", () => {
+    const tone = String.fromCodePoint(0x1f3fd)
+    const text = `${SMILE}${tone.repeat(400_000)}${ZWJ}${SMILE}`
+    expect([markedInvisible(text), Array.from(invisibleCharactersIn(text))]).toEqual([
+      `${SMILE}${tone.repeat(400_000)}[U+200D]${SMILE}`,
+      [{ line: 1, column: 2 + 2 * 400_000 + 1, codePoint: 0x200d }],
+    ])
+    expect(markedInvisible(`x${tone.repeat(400_000)}${ZWJ}${SMILE}`)).toBe(
+      `x${tone.repeat(400_000)}[U+200D]${SMILE}`,
+    )
+    // A woman technologist after the same tones is a sequence all the same.
+    const sequence = `${tone.repeat(400_000)}${WOMAN_TECHNOLOGIST}`
+    expect(markedInvisible(sequence)).toBe(sequence)
+  })
+
+  // Reading is linear: no shape of a megabyte takes long, whatever the sequences and the joiners in it.
+  describe("reads a megabyte of any shape within a test's time", () => {
+    const BOUND_MILLIS = 2_000
+    const SHAPES: ReadonlyArray<readonly [string, string, string, number]> = [
+      [
+        "a chain of families",
+        FAMILY_OF_FOUR.repeat(Math.ceil(1_000_000 / FAMILY_OF_FOUR.length)),
+        "",
+        0,
+      ],
+      ["a million joiners", ZWJ.repeat(1_000_000), "[U+200D ×1,000,000]", 1_000_000],
+      [
+        "a million skin tones and one joiner",
+        `${SMILE}${TONE.repeat(1_000_000)}${ZWJ}${SMILE}`,
+        `${SMILE}${TONE.repeat(1_000_000)}[U+200D]${SMILE}`,
+        1,
+      ],
+      ["plain ASCII", "a".repeat(1_000_000), "", 0],
+      [
+        "a face and a joiner, again and again",
+        `${SMILE}${ZWJ}`.repeat(500_000),
+        `${`${SMILE}[U+200D]`.repeat(1_000)}${SMILE}[The rest isn't shown: it holds more invisible characters than are marked, 1,000.]`,
+        500_000,
+      ],
+    ]
+    it.each(SHAPES)("%s", (_, text, marked, count) => {
+      const started = performance.now()
+      const whole = markedInvisible(text)
+      const line = markedOneLine(text)
+      const found = Array.from(invisibleCharactersIn(text)).length
+      const elapsed = performance.now() - started
+      expect(elapsed).toBeLessThan(BOUND_MILLIS)
+      expect([whole === (marked || text), line === (marked || text), found]).toEqual([
+        true,
+        true,
+        count,
+      ])
+    })
+  })
+
+  it("is invisible for the lone U+200D, and its code point is one the protocol names", () => {
+    expect([invisible(0x200d), PROTOCOL_INVISIBLE_CHARACTER.test(ZWJ)]).toEqual([true, true])
   })
 
   it("is the rule the protocol gives a window, which marks a script's with it", () => {
@@ -211,6 +574,96 @@ describe("a text's invisible characters marked for a reader with no window", () 
       for (const max of [10, 40, 41, 99, 100])
         expect([max, markedOneLineWithin(text, max).length <= max]).toEqual([max, true])
   })
+
+  // A start that ends inside an emoji sequence marks each joiner or tag it holds, `[U+200D]`, longer than the start
+  // that holds the whole sequence, which marks them as nothing: the longest start that fits is found past it.
+  const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
+  const flag = String.fromCodePoint(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)
+  const england = String.fromCodePoint(
+    0x1f3f4,
+    0xe0067,
+    0xe0062,
+    0xe0065,
+    0xe006e,
+    0xe0067,
+    0xe007f,
+  )
+  const familyOfFour = String.fromCodePoint(
+    0x1f468,
+    0x200d,
+    0x1f469,
+    0x200d,
+    0x1f467,
+    0x200d,
+    0x1f466,
+  )
+  const technologist = String.fromCodePoint(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb)
+  const longest = (text: string, max: number): string => {
+    let best = ""
+    for (let length = 0; length <= text.length; length++) {
+      const start = cutText(text, length)
+      if (markedOneLine(start).length <= max && start.length >= best.length) best = start
+    }
+    return best
+  }
+
+  it("cuts at the longest start whose marks fit when a joiner or a tag in an emoji sequence is cut, whole or not at all", () => {
+    for (const text of [
+      `xxxxx${family}tail`,
+      `${family}${family}`,
+      `ab${flag}${flag}c`,
+      `a${family}\u202E${flag}`,
+      `xxxxx${england}tail`,
+      `${england}${england}`,
+      `xx${technologist}${technologist}c`,
+      `x${familyOfFour}${familyOfFour}`,
+      `${familyOfFour}\u{1F600}${String.fromCodePoint(0x200d)}${familyOfFour}`,
+    ])
+      for (let max = 0; max <= markedOneLine(text).length; max++)
+        expect([max, startMarkedWithin(text, max, markedOneLine)]).toEqual([
+          max,
+          longest(text, max),
+        ])
+    // 5 letters and a family are 13 characters: a start of 12 ends after the second joiner, and marks as 20.
+    expect(markedOneLineWithin(`xxxxx${family}tail`, 14)).toBe(`xxxxx${family}…`)
+    // 5 letters and England's flag are 19 characters: the start of 19 holds the whole flag, and a start that ends in
+    // it marks a tag, `[U+E0067]`, in more.
+    expect(markedOneLineWithin(`xxxxx${england}tail`, 20)).toBe(`xxxxx${england}…`)
+  })
+
+  // A cut text ends in a mark or "…", or is whole: never in a joiner or a tag character a reader doesn't see, whatever
+  // the limit falls on in the sequence.
+  it.each([
+    ["a family", familyOfFour, 11],
+    ["England's flag", england, 14],
+    ["a woman technologist with a skin tone", technologist, 7],
+  ])(
+    "never ends in an unmarked joiner or tag character when %s is cut at any limit",
+    (_, text, wholeAt) => {
+      const hidden = /[\u200D\u{E0020}-\u{E007F}]…?$/u
+      for (let max = 1; max <= 20; max++) {
+        const shown = markedOneLineWithin(text, max)
+        expect({ max, fits: shown.length <= max }).toEqual({ max, fits: true })
+        // Whole, or a start and "…".
+        expect({ max, whole: shown === text || shown.endsWith("…") }).toEqual({ max, whole: true })
+        // The whole sequence ends in its last tag, which is no mark: it is no cut.
+        expect({ max, hidden: shown !== text && hidden.test(shown) }).toEqual({
+          max,
+          hidden: false,
+        })
+        // Nothing in it is left for another reader to mark: it is as marked as it gets.
+        expect({ max, shown: markedOneLine(shown) }).toEqual({ max, shown })
+        // It is the longest start that fits.
+        const expected =
+          text.length <= max && markedOneLine(text).length <= max
+            ? markedOneLine(text)
+            : `${markedOneLine(longest(cutText(text, max), max - 1))}…`
+        expect({ max, shown }).toEqual({ max, shown: expected })
+        // The sequence is shown whole at its own length, and no sooner.
+        expect({ max, whole: shown === text }).toEqual({ max, whole: max >= wholeAt })
+      }
+    },
+  )
 
   it("writes a lone surrogate, half of a character, as a mark, a run of one as one, and leaves a whole character", () => {
     // A high surrogate no low one follows, and a low one no high one precedes.
