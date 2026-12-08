@@ -3816,6 +3816,99 @@ describe("resuming a credential", () => {
     })
   })
 
+  it("leaves the saved login as it was through a switch whose sign-in names no host, is not taken, or fails: nothing is dropped, and the session resumes Ready", async () => {
+    const on = machine('<GitLogin id="git" form />')
+    /** The form's provider, whose sign-in at the host chosen ends as its token says. */
+    const gitSwitching = (): ScriptedProvider => ({
+      ...gitForm(),
+      signIn: (_method, fields) => {
+        const token = Redacted.value(fields["token"] ?? Redacted.make(""))
+        if (token === "down")
+          return Stream.fail(
+            new CredentialError({ kind: "providerFailed", message: "The provider stopped." }),
+          )
+        return Stream.make({
+          _tag: "SignedIn",
+          // A login that expires within the five minutes the block won't use one for.
+          identity:
+            token === "expiring"
+              ? { ...GIT_WHO, expiresAt: DateTime.makeUnsafe(Date.now() + 60_000) }
+              : GIT_WHO,
+        })
+      },
+    })
+    const at = (token: string, host?: string) =>
+      ({
+        _tag: "SignIn",
+        method: "token",
+        fields: { token: Redacted.make(token) },
+        ...(host === undefined ? {} : { targets: { host } }),
+      }) as const
+    // What is saved, whenever it was.
+    const savedLogin = () =>
+      on.database
+        .events()
+        .filter(({ kind }) => kind === "credential")
+        .map(({ at: _at, ...event }) => event)
+    /** The form once it says the last sign-in did not switch, for `kind`. */
+    const refusedWith = (rb: Effect.Success<typeof open>, kind: CredentialErrorKind) =>
+      Effect.gen(function* () {
+        for (let i = 0; i < 300; i++) {
+          const { credential } = yield* rb.credential("git")
+          if (credential?._tag === "Switching" && credential.lastError?.kind === kind)
+            return credential
+          yield* Effect.sleep("10 millis")
+        }
+        return yield* Effect.die(new Error(`git did not say ${kind}`))
+      })
+    const wasReady = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("git", "SignedOut")
+        yield* rb.act("git", at("glpat-SECRET", "github.com"))
+        return yield* rb.until("git", "Ready")
+      }),
+      { providers: { git: gitSwitching } },
+    )
+    const saved = savedLogin()
+    expect(saved).toHaveLength(1)
+    const calls: ProviderCall[] = []
+    const switched = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.until("git", "Ready")
+        yield* rb.act("git", { _tag: "Switch", level: "host" })
+        yield* rb.until("git", "Switching")
+        // No host: refused, the form as it was.
+        expect(yield* rb.act("git", at("glpat-ONE"))).toMatchObject({ _tag: "NotOffered" })
+        // A login the provider takes and the block won't use, and a provider that fails.
+        yield* rb.act("git", at("expiring", "gitlab.com"))
+        const refused = yield* refusedWith(rb, "expired")
+        yield* rb.act("git", at("down", "gitlab.com"))
+        const failed = yield* refusedWith(rb, "providerFailed")
+        yield* rb.close
+        return { refused, failed }
+      }),
+      { providers: { git: gitSwitching }, calls },
+    )
+    expect(switched.refused).toMatchObject({ lastError: { kind: "expired" } })
+    expect(switched.failed).toMatchObject({ lastError: { kind: "providerFailed" } })
+    expect(calls.filter(({ block, method }) => block === "git" && method === "signOut")).toEqual([])
+    expect(savedLogin()).toEqual(saved)
+    const resumed = await start(
+      on,
+      Effect.flatMap(open, (rb) => rb.until("git", "Ready")),
+      { providers: { git: gitSwitching } },
+    )
+    expect(resumed).toMatchObject({
+      _tag: "Ready",
+      identity: wasReady._tag === "Ready" ? wasReady.identity : {},
+    })
+  })
+
   it("brings a Ready login back Ready once trusted, its provider finding it in the values it gave", async () => {
     const on = machine(PINNED)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })
