@@ -154,6 +154,7 @@ const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scop
                 path: "/app/resources/bin/boilerplate",
                 whenMissing: "Reinstall the test app.",
               },
+              previewParserWorker: "/app/main/previewParserWorker.js",
               boilerplateWasm: {
                 folder: "/app/resources/wasm",
                 whenMissing: "Reinstall the test app.",
@@ -627,6 +628,7 @@ const launchEngine = (
         path: "/app/resources/bin/boilerplate",
         whenMissing: "Reinstall the test app.",
       },
+      previewParserWorker: "/app/main/previewParserWorker.js",
       boilerplateWasm: {
         folder: "/app/resources/wasm",
         whenMissing: "Reinstall the test app.",

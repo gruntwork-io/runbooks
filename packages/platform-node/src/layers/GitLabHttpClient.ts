@@ -410,13 +410,14 @@ export const makeGitLabHttpClient = (
       Effect.gen(function* () {
         const apiBase = yield* apiBaseFor(host)
         const projectId = projectIdOf(owner, repo)
-        const labels = yield* paginateAll(
+        const { items, truncated } = yield* paginate(
           `${apiBase}/projects/${projectId}/labels?include_ancestor_groups=true`,
           token,
           Named,
           "labels",
+          { maxPages: FORGE_HTTP.maxPages, past: "truncate" },
         )
-        return labels.map((l) => l.name)
+        return { names: items.map((l) => l.name), truncated }
       }),
 
     listNamespaces: (token, host) =>

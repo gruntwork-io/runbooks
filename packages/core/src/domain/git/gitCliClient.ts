@@ -24,6 +24,7 @@ import type {
   GitClientShape,
   CloneOptions,
   PushOptions,
+  DiffCount,
   DiffEntry,
   StatusEntry,
   GitInfo,
@@ -674,6 +675,95 @@ const LITERAL_PATHSPECS = {
 } as const
 
 /**
+ * What keeps a git that reads the changes from writing the index: `git
+ * diff` refreshes the index entry of a file whose time changed, and writes
+ * the index back under index.lock, unless `diff.autoRefreshIndex` is off.
+ * A person's own git, started while that lock is held, fails with "Unable
+ * to create index.lock", and the changes are read every few seconds. (`git
+ * status` takes `--no-optional-locks` for the same, which `diff` ignores.)
+ * Off, a file whose time changed with nothing else is still no change: git
+ * compares what it holds, and counts only lines.
+ */
+const NO_INDEX_REFRESH = [["diff.autoRefreshIndex", "false"]] as const
+
+/**
+ * What `git diff` says of the worktree against HEAD, for every path or for
+ * `paths`: each changed path's counts as git wrote them (`addStr` and
+ * `delStr`, `-` for a binary file), the paths added relative to HEAD, and
+ * HEAD and the repository's environment it read them with, for a git that
+ * goes on to read each file's committed text.
+ */
+function diffStats(deps: Deps, repoPath: string, paths?: ReadonlyArray<string>) {
+  return Effect.gen(function* () {
+    // Diff the worktree against HEAD, the same base originalContent comes
+    // from, so staged changes get real counts too (plain `git diff` is
+    // worktree vs index and reports nothing for them). HEAD is resolved
+    // once so the counts and every `git show` after it read the same commit
+    // even if a commit lands mid-poll. An unborn branch has no HEAD to
+    // compare against, so fall back to worktree vs index.
+    const head = yield* resolveHead(deps, repoPath)
+
+    // One diff for every path, or for the paths asked for, a diff for each
+    // run of them (`pathRuns`), each path literal. -z keeps paths
+    // verbatim; --no-renames keeps one path per record, matching `status`. --raw adds each path's
+    // status letter, so paths added relative to HEAD skip the `git show`
+    // after it instead of spawning one that is certain to fail.
+    // --no-ext-diff and --no-textconv: no external diff, diff driver or
+    // textconv the checkout's config names runs. --raw --numstat runs
+    // none of them today; the flags keep it so if the format changes.
+    const diffArgs = [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--raw",
+      "--numstat",
+      "-z",
+      "--no-renames",
+    ]
+    if (head) diffArgs.push(head)
+    diffArgs.push("--")
+    // The repository's environment, read once (`repoEnv` runs git to read
+    // its config) for the diff and every `git show` after it.
+    const env = yield* repoEnv(deps, repoPath)
+    const diffEnv = withGitConfig(
+      paths === undefined ? env : { ...env, ...LITERAL_PATHSPECS },
+      NO_INDEX_REFRESH,
+    )
+    const outputs = yield* Effect.forEach(paths === undefined ? [[]] : pathRuns(paths), (run) =>
+      runGit(deps, [...diffArgs, ...run], repoPath, undefined, diffEnv, LISTING),
+    )
+    const fields = outputs.flatMap(nulFields)
+    const asked = paths === undefined ? undefined : new Set(paths)
+
+    const addedPaths = new Set<string>()
+    const stats: { addStr: string; delStr: string; diffPath: string }[] = []
+    for (let i = 0; i < fields.length; i++) {
+      const field = fields[i]!
+      // Raw records come first, as two fields:
+      // `:<omode> <nmode> <osha> <nsha> <X>` then `<path>`. A numstat
+      // record never starts with ':', so the two can't be confused.
+      const raw = /^:[0-7]+ [0-7]+ \S+ \S+ ([A-Z])\d*$/.exec(field)
+      if (raw) {
+        const rawPath = fields[++i]
+        if (raw[1] === "A" && rawPath !== undefined) addedPaths.add(rawPath)
+        continue
+      }
+      // Then numstat records: `<added>\t<deleted>\t<path>`; the path may
+      // itself contain tabs.
+      const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(field)
+      if (!match) continue
+      // All three capture groups are required.
+      const [, addStr, delStr, diffPath] = match
+      // A literal path names a folder's files too: only those asked for.
+      if (asked !== undefined && !asked.has(diffPath!)) continue
+      stats.push({ addStr: addStr!, delStr: delStr!, diffPath: diffPath! })
+    }
+
+    return { head, env, stats, addedPaths }
+  })
+}
+
+/**
  * Whether the checkout is a sparse checkout (`git sparse-checkout init` sets
  * core.sparseCheckout). An unset key, or a failure to read it, counts as not.
  */
@@ -1143,66 +1233,7 @@ function makeGitClient(deps: Deps): GitClientShape {
 
     diff: (repoPath: string, paths?: ReadonlyArray<string>) =>
       Effect.gen(function* () {
-        // Diff the worktree against HEAD, the same base originalContent comes
-        // from, so staged changes get real counts too (plain `git diff` is
-        // worktree vs index and reports nothing for them). HEAD is resolved
-        // once so the counts and every `git show` below read the same commit
-        // even if a commit lands mid-poll. An unborn branch has no HEAD to
-        // compare against, so fall back to worktree vs index.
-        const head = yield* resolveHead(deps, repoPath)
-
-        // One diff for every path, or for the paths asked for, a diff for each
-        // run of them (`pathRuns`), each path literal. -z keeps paths
-        // verbatim; --no-renames keeps one path per record, matching `status`. --raw adds each path's
-        // status letter, so paths added relative to HEAD skip the `git show`
-        // below instead of spawning one that is certain to fail.
-        // --no-ext-diff and --no-textconv: no external diff, diff driver or
-        // textconv the checkout's config names runs. --raw --numstat runs
-        // none of them today; the flags keep it so if the format changes.
-        const diffArgs = [
-          "diff",
-          "--no-ext-diff",
-          "--no-textconv",
-          "--raw",
-          "--numstat",
-          "-z",
-          "--no-renames",
-        ]
-        if (head) diffArgs.push(head)
-        diffArgs.push("--")
-        // The repository's environment, read once (`repoEnv` runs git to read
-        // its config) for the diff and every `git show` below.
-        const env = yield* repoEnv(deps, repoPath)
-        const diffEnv = paths === undefined ? env : { ...env, ...LITERAL_PATHSPECS }
-        const outputs = yield* Effect.forEach(paths === undefined ? [[]] : pathRuns(paths), (run) =>
-          runGit(deps, [...diffArgs, ...run], repoPath, undefined, diffEnv, LISTING),
-        )
-        const fields = outputs.flatMap(nulFields)
-        const asked = paths === undefined ? undefined : new Set(paths)
-
-        const addedPaths = new Set<string>()
-        const stats: { addStr: string; delStr: string; diffPath: string }[] = []
-        for (let i = 0; i < fields.length; i++) {
-          const field = fields[i]!
-          // Raw records come first, as two fields:
-          // `:<omode> <nmode> <osha> <nsha> <X>` then `<path>`. A numstat
-          // record never starts with ':', so the two can't be confused.
-          const raw = /^:[0-7]+ [0-7]+ \S+ \S+ ([A-Z])\d*$/.exec(field)
-          if (raw) {
-            const rawPath = fields[++i]
-            if (raw[1] === "A" && rawPath !== undefined) addedPaths.add(rawPath)
-            continue
-          }
-          // Then numstat records: `<added>\t<deleted>\t<path>`; the path may
-          // itself contain tabs.
-          const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(field)
-          if (!match) continue
-          // All three capture groups are required.
-          const [, addStr, delStr, diffPath] = match
-          // A literal path names a folder's files too: only those asked for.
-          if (asked !== undefined && !asked.has(diffPath!)) continue
-          stats.push({ addStr: addStr!, delStr: delStr!, diffPath: diffPath! })
-        }
+        const { head, env, stats, addedPaths } = yield* diffStats(deps, repoPath, paths)
 
         return yield* Effect.forEach(
           stats,
@@ -1254,13 +1285,27 @@ function makeGitClient(deps: Deps): GitClientShape {
         )
       }),
 
+    diffCounts: (repoPath: string, paths: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const { stats } = yield* diffStats(deps, repoPath, paths)
+        return stats.map(({ addStr, delStr, diffPath }): DiffCount => {
+          const isBinary = addStr === "-" && delStr === "-"
+          return {
+            path: diffPath,
+            additions: isBinary ? 0 : parseInt(addStr, 10),
+            deletions: isBinary ? 0 : parseInt(delStr, 10),
+            isBinary,
+          }
+        })
+      }),
+
     status: (repoPath: string) =>
       Effect.gen(function* () {
         // -z prints paths verbatim; without it git C-quotes any path with a
         // space or non-ASCII character (`"my file.txt"`).
         const lines = yield* runGit(
           deps,
-          ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+          ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
           repoPath,
           undefined,
           undefined,

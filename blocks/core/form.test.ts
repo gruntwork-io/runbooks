@@ -118,6 +118,66 @@ describe("Field", () => {
     expect(strict(Field, { ...COMMON, type: "string", multiline: false })).not.toBe("decoded")
   })
 
+  it("takes markdown on a string as true, or absent: false is the same as absent, so it is never written, and no other type has it", () => {
+    const decoded = Schema.decodeUnknownSync(Field)({
+      ...COMMON,
+      type: "string",
+      multiline: true,
+      markdown: true,
+    })
+    expect(decoded.type === "string" && decoded.markdown).toBe(true)
+    expect(
+      Schema.decodeUnknownSync(Field)({ ...COMMON, type: "string", multiline: true }),
+    ).not.toHaveProperty("markdown")
+    expect(strict(Field, { ...COMMON, type: "string", markdown: false })).not.toBe("decoded")
+    expect(
+      strict(Field, {
+        ...COMMON,
+        type: "enum",
+        options: { _tag: "Listed", values: ["a"] },
+        markdown: true,
+      }),
+    ).toContain('at ["markdown"]')
+  })
+
+  it("refuses markdown without multiline, which a one-line box has no preview of", () => {
+    expect(strict(Field, { ...COMMON, type: "string", markdown: true })).not.toBe("decoded")
+    expect(strict(Field, { ...COMMON, type: "string", multiline: true, markdown: true })).toBe(
+      "decoded",
+    )
+  })
+
+  it("refuses markdown on a sensitive field, whose preview would show its value in clear", () => {
+    expect(
+      strict(Field, {
+        ...COMMON,
+        type: "string",
+        sensitive: true,
+        multiline: true,
+        markdown: true,
+      }),
+    ).not.toBe("decoded")
+    // A sensitive field may still be several lines, and not markdown.
+    expect(strict(Field, { ...COMMON, type: "string", sensitive: true, multiline: true })).toBe(
+      "decoded",
+    )
+  })
+
+  it("has no markdown field of one line or a secret, in the type as in the decode", () => {
+    // @ts-expect-error: a one-line box has no preview, so markdown needs multiline.
+    const oneLine: Field = { ...COMMON, type: "string", markdown: true }
+    const secret: Field = {
+      ...COMMON,
+      type: "string",
+      sensitive: true,
+      multiline: true,
+      // @ts-expect-error: a preview draws the value in clear, so markdown is never sensitive.
+      markdown: true,
+    }
+    const markdown: Field = { ...COMMON, type: "string", multiline: true, markdown: true }
+    expect([oneLine.type, secret.type, markdown.type]).toEqual(["string", "string", "string"])
+  })
+
   it("gives an enum options, written out with at least one, or from an output", () => {
     expect(strict(Field, { ...COMMON, type: "enum" })).toContain('at ["options"]')
     expect(

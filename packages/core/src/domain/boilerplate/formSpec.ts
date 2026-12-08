@@ -248,6 +248,7 @@ function fieldOf(
   const field = ((): Field => {
     switch (type) {
       case "string":
+        return { ...common, type }
       case "int":
       case "float":
       case "bool":

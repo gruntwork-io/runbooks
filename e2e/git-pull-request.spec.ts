@@ -19,7 +19,16 @@
  * name; the pull request opened, its outputs and what origin got; then a
  * second run with the same branch, which adds the new commit to the open
  * request, which GitHub's list of open requests from the branch gives, and
- * ends with its outputs. And the GitLab alias's form and button.
+ * ends with its outputs. And the GitLab alias's form and button. Along the
+ * way, the disclosure "What files will be committed?" after Customize
+ * commit: not drawn while the block waits, then what the change comes to,
+ * the commit the first run made, and the second change on top of it.
+ *
+ * Then the Labels field, on a page the test writes with a GitHubAuth signed in
+ * to under Other instance… with a typed token (`gitAuthId`): the typed list
+ * until the block can run, then a dropdown of the repository's labels, and the
+ * request the block creates carries the one picked; why the labels could not
+ * be listed, and Try again; and a repository with none.
  *
  * Then a page of two requests, which the test writes (`twoRequests`): each
  * block shows only its own log, status, request and outputs while the other
@@ -30,12 +39,16 @@
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import type { TestInfo } from "@playwright/test"
+import type { Page, TestInfo } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 import { type Answer, forgeStandIn } from "./forge-stand-in.ts"
+import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-pull-request", "testdata", name)
+
+/** What a test waits for a summary that is asked for again every 3 seconds, with time for the answer. */
+const POLLED = 15_000
 
 /** The fake token the runbook's `github` gives. */
 const TOKEN = "fake-token-for-the-stand-in"
@@ -145,6 +158,17 @@ test.describe("GitPullRequest in the window", () => {
       await expect(pr.getByRole("textbox", { name: "PR Description" })).toHaveValue(
         "## Summary\n- Adds the VPC module",
       )
+      // Preview draws the description as markdown in place of the box, and Write gives the box back.
+      await pr.getByRole("tab", { name: "Preview" }).click()
+      await expect(pr.getByRole("heading", { name: "Summary" })).toBeVisible()
+      await expect(
+        pr.getByRole("listitem").filter({ hasText: "Adds the VPC module" }),
+      ).toBeVisible()
+      await expect(pr.getByRole("textbox", { name: "PR Description" })).toBeHidden()
+      await pr.getByRole("tab", { name: "Write" }).click()
+      await expect(pr.getByRole("textbox", { name: "PR Description" })).toHaveValue(
+        "## Summary\n- Adds the VPC module",
+      )
       await expect(pr.getByRole("button", { name: "Customize commit" })).toHaveAttribute(
         "aria-expanded",
         "false",
@@ -162,6 +186,10 @@ test.describe("GitPullRequest in the window", () => {
       await expect(pr.getByRole("textbox", { name: "Branch Name" })).toHaveValue("add-vpc")
       // pr waits for the change it carries.
       await expect(pr.getByText("Waiting for:")).toBeVisible()
+      // The summary of what it will commit is not drawn while it waits.
+      const summary = pr.locator('[data-section-slot="Customize commit"]')
+      const disclosure = summary.getByRole("button", { name: "What files will be committed?" })
+      await expect(disclosure).toHaveCount(0)
 
       await run("origin")
       await block("infra")
@@ -170,6 +198,14 @@ test.describe("GitPullRequest in the window", () => {
       await run("infra", "Clone")
       await run("change")
       await run("github")
+
+      // Ready, the summary is there, folded; opened, it says the change's one file and its line.
+      await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+      await disclosure.click()
+      await expect(summary).toContainText(
+        "This pull request will commit 1 file (+1) from the Changed files tab in the workspace panel. Review your changes there before creating the pull request.",
+      )
+      await expect(summary).not.toContainText("It will also include")
 
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
@@ -217,7 +253,18 @@ test.describe("GitPullRequest in the window", () => {
 
       // Running it again with the same branch adds the new commit to the open
       // request, which the block then gives, as today's app does.
+      // The change is committed: what is left is the commit the branch has that main hasn't, within the poll's 3 seconds.
+      await expect(summary).toContainText(
+        "There are no uncommitted file changes. This pull request will include the 1 commit already on this branch that the base branch does not have.",
+        { timeout: POLLED },
+      )
       await run("more")
+      await expect(summary).toContainText("This pull request will commit 1 file (+1)", {
+        timeout: POLLED,
+      })
+      await expect(summary).toContainText(
+        "It will also include the 1 commit already on this branch that the base branch does not have.",
+      )
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
       await expect(pr).toHaveAttribute("data-outcome", "success")
@@ -374,6 +421,244 @@ test.describe("GitPullRequest in the window", () => {
     await expect(
       mr.getByRole("button", { name: "Create Merge Request", exact: true }),
     ).toBeVisible()
+    // Its description is empty, which has nothing to preview, said in italics.
+    await mr.getByRole("tab", { name: "Preview" }).click()
+    await expect(mr.getByText("Nothing to preview")).toHaveCSS("font-style", "italic")
+    await mr.getByRole("tab", { name: "Write" }).click()
+    await expect(mr.getByRole("textbox", { name: "MR Description" })).toHaveValue("")
+  })
+})
+
+/** The token typed in the sign-in below, which nothing else holds. */
+const TYPED = "fake-typed-token-labels-5c27"
+
+/** The first page of the repository's labels, and the user the token signs in as, in GitHub's stand-in. */
+const LABELS_URL = "/api/v3/repos/acme/infra/labels?per_page=100&page=1"
+const USER_URL = "/api/v3/user"
+const OCTO_USER = { login: "octo-e2e", name: "Octo E2E", email: "octo@example.com" }
+
+/** The block with id `id`. */
+const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
+
+/** Signs `git`, a GitHubAuth that pins no host, in to the stand-in at `host` with the token typed. */
+const signInTo = async (page: Page, host: string) => {
+  const auth = blockOf(page, "git")
+  await auth.getByRole("tab", { name: "Personal Access Token" }).click()
+  await auth.getByLabel("GitHub host:").selectOption({ label: "Other instance…" })
+  await auth.getByRole("textbox", { name: "GitHub host" }).fill(host)
+  await auth.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
+  await auth.getByRole("button", { name: "Authenticate" }).click()
+  await expect(auth.getByText("Signed in.")).toBeVisible()
+}
+
+test.describe("GitPullRequest's Labels in the window", () => {
+  test("lists the repository's labels once it can run, and the request it creates carries the one picked", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("forge")
+    fs.mkdirSync(folder, { recursive: true })
+    // origin is a bare repository of the test's, with one commit.
+    const source = path.join(folder, "source")
+    fs.mkdirSync(source)
+    git(source, "init", "-q", "-b", "main")
+    fs.writeFileSync(path.join(source, "main.tf"), "root\n")
+    git(source, "add", ".")
+    git(
+      source,
+      "-c",
+      "user.name=Runbooks",
+      "-c",
+      "user.email=runbooks@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "First commit",
+    )
+    const origin = path.join(folder, "origin.git")
+    git(folder, "clone", "-q", "--bare", source, origin)
+    const github = await forgeStandIn(({ method, url, body }, web) => {
+      if (method === "GET" && url === USER_URL) return [200, OCTO_USER]
+      if (method === "GET" && url === LABELS_URL)
+        return [200, [{ name: "infra" }, { name: "Docs" }, { name: "bug" }]]
+      if (method === "POST" && url === "/api/v3/repos/acme/infra/pulls") {
+        const { head } = JSON.parse(body) as { head: string }
+        return [201, { number: 7, html_url: `${web}/acme/infra/pull/7`, head: { ref: head } }]
+      }
+      if (method === "POST" && url === "/api/v3/repos/acme/infra/issues/7/labels") return [200, []]
+      return [404, { message: "Not Found" }]
+    })
+    try {
+      // The push goes to origin through ssh's stand-in, as the first test's does.
+      const ssh = path.join(folder, "ssh")
+      fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
+        mode: 0o755,
+      })
+      const gitconfig = path.join(folder, "gitconfig")
+      fs.writeFileSync(
+        gitconfig,
+        `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = ${github.web}/acme/infra.git\n`,
+      )
+      const runbook = path.join(folder, "labels")
+      fs.mkdirSync(runbook)
+      fs.writeFileSync(
+        path.join(runbook, "runbook.mdx"),
+        [
+          '<GitHubAuth id="git" title="Sign in to your GitHub instance" detectCredentials={false} />',
+          `<GitClone id="infra" title="Clone the repository" prefilledUrl="${github.web}/acme/infra.git" env={{ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.file://${origin}.insteadOf", GIT_CONFIG_VALUE_0: "${github.web}/acme/infra.git" }} />`,
+          '<Command id="change" title="Add a file" repository="infra" command="echo vpc > vpc.tf" />',
+          '<GitPullRequest id="pr" title="Open a pull request" repository="infra" gitAuthId="git" dependsOn={["change"]} prefilledPullRequestTitle="Add the VPC module" prefilledBranchName="add-vpc" />',
+          "",
+        ].join("\n\n"),
+      )
+      const { app, page, output } = await launch({
+        args: [runbook],
+        env: {
+          GIT_CONFIG_GLOBAL: gitconfig,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_SSH_COMMAND: ssh,
+          NODE_EXTRA_CA_CERTS: github.ca,
+        },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const pr = blockOf(page, "pr")
+      const typed = pr.getByPlaceholder("Type an entry and press Enter...")
+      const picker = pr.getByRole("combobox", { name: "Labels", exact: true })
+      const listed = () => github.received.map(({ url }) => url)
+
+      // Waiting for the sign-in and the clone, Labels is the list the person types.
+      await expect(pr.locator(".form-label")).toHaveText(["PR Title*", "PR Description", "Labels"])
+      await expect(typed).toBeVisible()
+      await signInTo(page, github.host)
+      expect(listed()).toEqual([USER_URL])
+      await expect(typed).toBeVisible()
+
+      // Once the block can run, it asks GitHub's instance for the labels, once, with the token typed.
+      await blockOf(page, "infra").getByRole("button", { name: "Clone", exact: true }).click()
+      await expect(blockOf(page, "infra")).toHaveAttribute("data-outcome", "success")
+      await blockOf(page, "change").getByRole("button", { name: "Run", exact: true }).click()
+      await expect(blockOf(page, "change")).toHaveAttribute("data-outcome", "success")
+      await expect(picker).toHaveText("Select labels...")
+      await expect(typed).toHaveCount(0)
+      expect(listed()).toEqual([USER_URL, LABELS_URL])
+
+      // The dropdown lists them by name, in any case; picking one chooses it.
+      await picker.evaluate((box) => box.scrollIntoView({ block: "center" }))
+      await picker.click()
+      const options = page.getByRole("option")
+      await expect(options).toHaveText(["bug", "Docs", "infra"])
+      await options.filter({ hasText: /^bug$/ }).click()
+      await page.keyboard.press("Escape")
+      await expect(picker).toHaveText("1 selected")
+
+      // The pull request carries the one picked.
+      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
+      await expect(pr).toHaveAttribute("data-status", "Done")
+      await expect(pr).toHaveAttribute("data-outcome", "success")
+      const posted = github.received.filter(({ method }) => method === "POST")
+      expect(posted.map(({ url, body }) => [url, JSON.parse(body)])).toEqual([
+        [
+          "/api/v3/repos/acme/infra/pulls",
+          {
+            title: "Add the VPC module",
+            body: "",
+            base: "main",
+            head: "add-vpc",
+          },
+        ],
+        ["/api/v3/repos/acme/infra/issues/7/labels", { labels: ["bug"] }],
+      ])
+      // Every request carried the token typed.
+      expect(
+        github.received.every(({ authorization }) => authorization === `Bearer ${TYPED}`),
+      ).toBe(true)
+
+      // The token is in no page, main's output or file the app left.
+      expect(secretsIn(await page.content(), [TYPED])).toEqual([])
+      await app.close()
+      expect(secretsIn(output(), [TYPED])).toEqual([])
+      expect(filesHolding(userDataDir, [TYPED])).toEqual([])
+    } finally {
+      await github.close()
+    }
+  })
+
+  test("says why it could not list them and keeps the list to type, then lists them on Try again, and keeps a label prefilled where the repository has none", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    let answer: readonly [number, unknown] = [500, { message: "Labels are down" }]
+    const github = await forgeStandIn(({ method, url }) => {
+      if (method === "GET" && url === USER_URL) return [200, OCTO_USER]
+      if (method === "GET" && url === LABELS_URL) return answer
+      return [404, { message: "Not Found" }]
+    })
+    try {
+      const runbook = testInfo.outputPath("labels")
+      fs.mkdirSync(runbook, { recursive: true })
+      // As the merge request test: the runbook's git reads no config but this empty one.
+      const gitconfig = testInfo.outputPath("gitconfig")
+      fs.writeFileSync(gitconfig, "")
+      fs.writeFileSync(
+        path.join(runbook, "runbook.mdx"),
+        [
+          '<GitHubAuth id="git" title="Sign in to your GitHub instance" detectCredentials={false} />',
+          `<Command id="make" command="git init -q -b main infra && git -C infra -c user.name=Runbooks -c user.email=runbooks@example.com -c commit.gpgsign=false commit -q --allow-empty -m First && git -C infra remote add origin ${github.web}/acme/infra.git" />`,
+          '<GitClone id="infra" title="Use the checkout" prefilledRepoDir="infra" dependsOn={["make"]} />',
+          '<GitPullRequest id="pr" title="Open a pull request" repository="infra" gitAuthId="git" prefilledPullRequestTitle="Add the VPC module" prefilledPullRequestLabels={["infra"]} />',
+          "",
+        ].join("\n\n"),
+      )
+      const { app, page, output } = await launch({
+        args: [runbook],
+        env: {
+          GIT_CONFIG_GLOBAL: gitconfig,
+          GIT_CONFIG_NOSYSTEM: "1",
+          NODE_EXTRA_CA_CERTS: github.ca,
+        },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const pr = blockOf(page, "pr")
+      await signInTo(page, github.host)
+      await blockOf(page, "make").getByRole("button", { name: "Run", exact: true }).click()
+      await blockOf(page, "infra")
+        .getByRole("button", { name: "Use This Repo", exact: true })
+        .click()
+      await expect(blockOf(page, "infra")).toHaveAttribute("data-outcome", "success")
+
+      // GitHub failed: the note says why, the list to type is still there with the label prefilled.
+      await expect(pr).toContainText(
+        `Couldn't list the repository's labels: GitHub at ${github.host} answered 500`,
+      )
+      await expect(pr.getByPlaceholder("Type an entry and press Enter...")).toBeVisible()
+      await expect(pr.locator(".form-entry-list li")).toHaveText(["infra"])
+
+      // It has none: Try again keeps Labels, as the prefilled label is still sent, and says it is not one.
+      answer = [200, []]
+      await pr.getByRole("button", { name: "Try again" }).click()
+      await expect(pr).not.toContainText("Couldn't list the repository's labels")
+      await expect(pr.getByPlaceholder("Type an entry and press Enter...")).toHaveCount(0)
+      await expect(pr.locator(".form-entry-list li")).toHaveText(["infra (not an option)"])
+
+      // Removed, nothing is left to show: no Labels field at all.
+      await pr.getByRole("button", { name: "Remove infra" }).click()
+      await expect(pr.locator(".form-label")).toHaveText(["PR Title*", "PR Description"])
+      await expect(pr.getByRole("combobox", { name: "Labels", exact: true })).toHaveCount(0)
+
+      // Each ask carried the token typed, and the token is nowhere.
+      expect(
+        github.received.every(({ authorization }) => authorization === `Bearer ${TYPED}`),
+      ).toBe(true)
+      expect(secretsIn(await page.content(), [TYPED])).toEqual([])
+      await app.close()
+      expect(secretsIn(output(), [TYPED])).toEqual([])
+      expect(filesHolding(userDataDir, [TYPED])).toEqual([])
+    } finally {
+      await github.close()
+    }
   })
 })
 

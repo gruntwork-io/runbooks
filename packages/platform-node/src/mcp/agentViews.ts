@@ -11,7 +11,7 @@
  *   which keeps only the keys the schema has.
  * - A session's view, its events and the document give each block's
  *   description as text, without the tree a window draws it from
- *   (`descriptionTree`): an agent reads the text, and the tree is up to 23
+ *   (`descriptionTree`): an agent reads the text, and the tree is many
  *   times its size, which a few hundred descriptions would carry past MCP's
  *   bound on a result.
  * - Every tool gives each string of its result, and of its error, and each

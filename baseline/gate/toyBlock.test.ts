@@ -34,6 +34,7 @@ import {
   REGISTRY_FILES,
   registryLines,
   registryLinesOf,
+  registrySections,
   takeOutToy,
   type Toy,
   toyAt,
@@ -89,6 +90,22 @@ describe("each toy block", () => {
         readFileSync(path.join(ROOT, file), "utf8").split("\n").includes(line),
       )
       expect(present).toEqual([])
+    },
+  )
+
+  it.each(each)(
+    "%s holds of the registry's files only the lines it adds: no blob, no line number of theirs, no context, so a block added later leaves it as it is",
+    (_name, toy) => {
+      const outside = readFileSync(toy.patch, "utf8")
+        .split(/^(?=diff --git )/mu)
+        .filter((section) => !section.startsWith(`diff --git a/${toy.folder}`))
+        .join("")
+      const foreign = outside
+        .split("\n")
+        .filter((line) => line !== "")
+        .filter((line) => !/^(?:diff --git |--- a\/|\+\+\+ b\/|@@ -0,0 \+1,\d+ @@$|\+)/u.test(line))
+      expect(foreign).toEqual([])
+      expect(registryLinesOf(outside, toy.folder)).toEqual(toy.lines)
     },
   )
 
@@ -273,6 +290,52 @@ describe("a toy's block, read from the registry with the toys in", () => {
     expect(toyBlockIn(blocks, SHOUT, [])).toBe(
       "blocks/shout/: the registry has no block Shout. Are the toys in the tree? `bun baseline/gate/toyBlock.ts run` puts them in first.",
     )
+  })
+})
+
+describe("a toy's registry sections", () => {
+  const VIEW: RegistryLine = {
+    file: "blocks/views.ts",
+    line: 'export { XView as X } from "./x/View.tsx"',
+  }
+  const BLOCK: RegistryLine = {
+    file: "blocks/index.ts",
+    line: 'export { x as X } from "./x/block.ts"',
+  }
+  const OTHER: RegistryLine = {
+    file: "blocks/index.ts",
+    line: 'export { y as Y } from "./x/block.ts"',
+  }
+  const SECTION_LINES: ReadonlyArray<RegistryLine> = [VIEW, BLOCK, OTHER]
+
+  it("reads back as the lines it was made of, in path order, and holds no index line, place or context of a file", () => {
+    const text = registrySections(SECTION_LINES)
+    expect(registryLinesOf(text, "blocks/x/")).toEqual([BLOCK, OTHER, VIEW])
+    expect(text.split("\n").filter((line) => /^(?:index |[ -])/u.test(line))).toEqual([
+      "--- a/blocks/index.ts",
+      "--- a/blocks/views.ts",
+    ])
+  })
+
+  it("counts, by git apply --numstat, as the lines each file adds, with no tree to apply to", () => {
+    const work = mkdtempSync(path.join(tmpdir(), "toy-sections-"))
+    try {
+      writeFileSync(path.join(work, "p.patch"), registrySections(SECTION_LINES))
+      const numstat = Bun.spawnSync(["git", "apply", "--numstat", "p.patch"], {
+        cwd: work,
+        stdout: "pipe",
+      })
+      expect(linesOutside(numstat.stdout.toString(), "blocks/x/")).toEqual([
+        { file: "blocks/index.ts", added: 2 },
+        { file: "blocks/views.ts", added: 1 },
+      ])
+    } finally {
+      rmSync(work, { recursive: true, force: true })
+    }
+  })
+
+  it("is empty for no lines", () => {
+    expect(registrySections([])).toBe("")
   })
 })
 

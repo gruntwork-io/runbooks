@@ -111,6 +111,7 @@ const withApp = (
             path: "/app/resources/bin/boilerplate",
             whenMissing: "Reinstall the test app.",
           },
+          previewParserWorker: "/app/main/previewParserWorker.js",
           boilerplateWasm: {
             folder: "/app/resources/wasm",
             whenMissing: "Reinstall the test app.",

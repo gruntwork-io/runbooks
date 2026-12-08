@@ -4873,7 +4873,7 @@ describe("an agent's run awaiting approval", () => {
 })
 
 // A task's instruction is built for every view of the block, and its steps of text are the block's
-// words with the values it reads: a tree is up to 23 times the size of its text.
+// words with the values it reads: a tree is many times the size of its text.
 describe("an instruction's text", () => {
   /** A `<Show>`, whose instruction is `region=` and the default of the form it reads: `length` characters. */
   const showing = (value: string) =>

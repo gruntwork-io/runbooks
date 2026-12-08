@@ -3,7 +3,7 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Schema } from "effect"
-import { TestReport } from "./contract.ts"
+import { EXIT, TestReport } from "./contract.ts"
 import { tempFolder } from "./test-utils/runCliForTest.ts"
 
 // The `runbooks` binary as a person runs it, over the registry it ships
@@ -63,6 +63,51 @@ describe("runbooks test", () => {
     expect(ran.stdout).toContain("fails")
     expect(ran.stdout).toContain("Results: 0 passed, 1 failed, 0 skipped")
     expect(ran.status).toBe(1)
+  })
+})
+
+// This binary is the test runner, and 0.35.0's had no `open` either: the
+// `runbooks` the app installs starts the app (the launcher in
+// packages/app-main/src/system/cliInstall.ts) and never runs this entry.
+describe("the test binary has no open", () => {
+  const runbooks = (...argv: string[]) =>
+    spawnSync(process.execPath, [MAIN, ...argv], {
+      cwd: folder.path,
+      env: { PATH: process.env["PATH"], HOME: folder.path, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+      encoding: "utf8",
+      timeout: 60_000,
+    })
+
+  it("lists test, validate and mcp, and nothing else", () => {
+    const help = runbooks("--help")
+    expect(help.status).toBe(EXIT.success)
+    const listed = (help.stdout.split("\nSUBCOMMANDS\n")[1] ?? "")
+      .split("\n\n")[0]!
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/u)[0])
+      .filter((name) => name !== "")
+    expect(listed).toEqual(["test", "validate", "mcp"])
+  })
+
+  it("with no command, lists the commands it has on stderr, prints nothing on stdout, and exits 1", () => {
+    const ran = runbooks()
+    expect({ status: ran.status, stdout: ran.stdout }).toEqual({ status: EXIT.failure, stdout: "" })
+    for (const command of ["test", "validate", "mcp"]) expect(ran.stderr).toContain(command)
+  })
+
+  it("answers open, and a bare source, as it answers any command it does not have: the commands it has on stderr, nothing on stdout, exit 1", () => {
+    for (const argv of [["open"], ["open", "./rb"], ["./rb"], ["frobnicate"]]) {
+      const ran = runbooks(...argv)
+      expect({ argv, status: ran.status, stdout: ran.stdout }).toEqual({
+        argv,
+        status: EXIT.failure,
+        stdout: "",
+      })
+      expect(ran.stderr).toContain(argv[0]!)
+      expect(ran.stderr).toMatch(/unknown/iu)
+      for (const command of ["test", "validate", "mcp"]) expect(ran.stderr).toContain(command)
+      expect(ran.stderr).not.toMatch(/not built/iu)
+    }
   })
 })
 

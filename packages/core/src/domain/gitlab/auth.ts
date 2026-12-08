@@ -17,11 +17,7 @@ import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 import { buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
-import {
-  DEFAULT_GITLAB_HOST,
-  tryNormalizeGitLabBaseUrl,
-  tryNormalizeGitLabHost,
-} from "../git/gitlab-host.ts"
+import { DEFAULT_GITLAB_HOST, envTokenHost, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { errorMessage } from "../../errors/message.ts"
 
@@ -294,62 +290,6 @@ export const readGlabTokenForHost = (
 // ---------------------------------------------------------------------------
 // glab CLI config file (config.yml)
 // ---------------------------------------------------------------------------
-
-/**
- * binding: the env token is bound to exactly ONE host —
- * `normalize(GITLAB_HOST ?? GITLAB_URI ?? GL_HOST ?? "gitlab.com")` (glab's
- * own env precedence) — and the env source runs only for that host; it is
- * never transmitted anywhere else. Undefined (no binding at all) when a host
- * var is set but unparseable: falling back to gitlab.com would transmit a
- * corporate token cross-origin on a typo.
- *
- * A prefixed token (the `{env:{prefix}}` variant) is bound the same way by
- * the prefixed host vars — `<PREFIX>GITLAB_HOST ?? <PREFIX>GITLAB_URI ??
- * <PREFIX>GL_HOST ?? "gitlab.com"` — never by the unprefixed ones.
- */
-export const envTokenHost = (
-  env: Record<string, string | undefined>,
-  prefix = "",
-): string | undefined => {
-  const configured = configuredEnvHost(env, prefix)
-  if (configured === undefined) return DEFAULT_GITLAB_HOST
-  return tryNormalizeGitLabHost(configured)
-}
-
-/**
- * The host the session's GITLAB_TOKEN is bound to, or undefined when it may
- * be sent nowhere. Mirrors githubSessionCredential.
- *
- * `authHost` is the host a GitAuth block wrote the session credential for
- * (main-only bookkeeping, cleared together with the session env). With it,
- * the binding is that host, and only while the env still carries a
- * GITLAB_HOST naming it (bare or as a URL, as glab accepts). If a script
- * changed or removed GITLAB_HOST, there is no binding: the token may still be
- * the auth block's, so following the script's GITLAB_HOST could send it to
- * another host. Without `authHost`, the session env is whatever the process
- * started with, so it is bound by glab's own conventions (envTokenHost),
- * exactly like the ambient env.
- */
-export const gitlabSessionTokenHost = (
-  env: Record<string, string | undefined>,
-  authHost?: string,
-): string | undefined => {
-  if (authHost === undefined) return envTokenHost(env)
-  return tryNormalizeGitLabHost(env.GITLAB_HOST) === authHost ? authHost : undefined
-}
-
-/**
- * glab's host env-var precedence (GITLAB_HOST, then GITLAB_URI, then GL_HOST),
- * each read as `<prefix><name>`, raw and unnormalized; a blank var counts as
- * unset.
- */
-export const configuredEnvHost = (
-  env: Record<string, string | undefined>,
-  prefix = "",
-): string | undefined =>
-  [env[`${prefix}GITLAB_HOST`], env[`${prefix}GITLAB_URI`], env[`${prefix}GL_HOST`]].find(
-    isSetEnvVar,
-  )
 
 /**
  * Whether the env token (read under `prefix`, if any) may be auto-validated

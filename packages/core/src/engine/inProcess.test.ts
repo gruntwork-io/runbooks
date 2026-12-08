@@ -10,6 +10,7 @@ import {
   Exit,
   Fiber,
   Layer,
+  Logger,
   Option,
   Queue,
   Redacted,
@@ -21,6 +22,7 @@ import {
   Scope,
   Stream,
   SubscriptionRef,
+  Tracer,
 } from "effect"
 import { FetchHttpClient, HttpEffect } from "effect/http"
 import { type Rpc, RpcClient, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
@@ -40,12 +42,19 @@ import {
 import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
 import * as configErrorModule from "../document/configError.ts"
 import { MAX_ERRORS } from "../document/configError.ts"
+import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "../document/markdownWork.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { PathPicker } from "../domain/system/pathPicker.ts"
 import { FirstLaunch } from "../domain/system/firstLaunch.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
-import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
+import {
+  CliInstallError,
+  PickPathError,
+  PreviewFailed,
+  RemoteSourceError,
+} from "../errors/index.ts"
+import { PreviewParser, type PreviewParserShape } from "../services/PreviewParser.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
@@ -71,6 +80,7 @@ import {
   Forbidden,
   LIMITS,
   type LoginPathState,
+  MarkdownNotPreviewed,
   PERSON_ONLY,
   SessionId,
   type SessionView,
@@ -476,6 +486,8 @@ interface Harness {
   readonly settings?: SettingsChange
   /** What the entry point sets over the environment, and its reads of PATH: none by default. */
   readonly liveEnvironment?: LiveEnvironment
+  /** What reads a preview's text: in process, the default, unless given. */
+  readonly previewParser?: PreviewParserShape
 }
 
 /** What a test that drives the engine as an agent sets: agents may. */
@@ -488,6 +500,7 @@ const served = ({
   signedInWith = [],
   settings = {},
   liveEnvironment,
+  previewParser,
 }: Harness) =>
   EngineHandlers.pipe(
     Layer.provideMerge(
@@ -506,6 +519,10 @@ const served = ({
     Layer.provide(testCredentialProviders(cloud(signedInWith), [])),
     Layer.provide(testSessionStore()),
     Layer.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),
+    (engine) =>
+      previewParser === undefined
+        ? engine
+        : Layer.provide(engine, Layer.succeed(PreviewParser, previewParser)),
   )
 
 /** Runs `use` with a client for each origin it names, against one engine. */
@@ -2394,6 +2411,7 @@ describe("agent access", () => {
       GetRepositoryFolder: agent.GetRepositoryFolder(block("greet")),
       GetRepositoryFile: agent.GetRepositoryFile({ ...block("greet"), path: "main.tf" }),
       Lookup: agent.Lookup({ ...block("greet"), request: {} }),
+      PreviewMarkdown: agent.PreviewMarkdown({ text: "# Summary" }),
       SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
       ConfirmValues: agent.ConfirmValues(block("config")),
       RunBlock: agent.RunBlock(block("greet")),
@@ -2491,6 +2509,143 @@ describe("agent access", () => {
           expect(refusedAsPersonOnly.sort()).toEqual([...PERSON_ONLY].sort())
         }),
     )
+  })
+})
+
+describe("a person's preview of markdown", () => {
+  it("gives the tree the window walks for the text, with a tag as an html part, and none to an agent", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const tree = yield* person.PreviewMarkdown({
+          text: "# Summary\n\n- Adds the VPC module <b>now</b>",
+        })
+        expect(tree.children?.map(({ type }) => type)).toEqual(["heading", "list"])
+        expect(JSON.stringify(tree)).toContain('{"type":"html","value":"<b>"}')
+        expect(yield* Effect.flip(agent.PreviewMarkdown({ text: "# Summary" }))).toEqual(
+          new Forbidden({ command: "PreviewMarkdown", origin: "agent", reason: "personOnly" }),
+        )
+      }),
+    )
+  })
+
+  it("says why a text is not previewed, as an error a client branches on", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const refused = (text: string) =>
+          Effect.map(Effect.flip(person.PreviewMarkdown({ text })), (error) =>
+            error instanceof MarkdownNotPreviewed ? error.reason : error,
+          )
+        expect(yield* refused("*a ".repeat(MAX_INLINE_MARKS + 1))).toBe("tooMuch")
+        expect(yield* refused("- a\n".repeat(MAX_LIST_ITEMS + 1))).toBe("tooMuch")
+        expect(yield* refused(`${"> ".repeat(MAX_NESTING)}x`)).toBe("tooDeep")
+      }),
+    )
+  })
+
+  it("reads the text with the preview parser the entry point gives, and answers its tree, its refusal or its failure", async () => {
+    const read: Array<string> = []
+    const answers: ReadonlyArray<ReturnType<PreviewParserShape["parse"]>> = [
+      Effect.succeed({ type: "root", children: [{ type: "thematicBreak" }] }),
+      Effect.fail(new MarkdownNotPreviewed({ reason: "tooLarge", message: "Too large." })),
+      Effect.fail(new PreviewFailed({ message: "The worker stopped." })),
+    ]
+    const previewParser: PreviewParserShape = {
+      parse: (text) =>
+        Effect.suspend(() => {
+          read.push(text)
+          return answers[read.length - 1] ?? Effect.die("no fourth answer")
+        }),
+    }
+    await withClients({ runbook: RUNBOOK_TEXT, previewParser }, ({ person }) =>
+      Effect.gen(function* () {
+        // A heading, as the parser in process reads it: this parser's tree is what comes back.
+        expect(yield* person.PreviewMarkdown({ text: "# one" })).toEqual({
+          type: "root",
+          children: [{ type: "thematicBreak" }],
+        })
+        expect(yield* Effect.flip(person.PreviewMarkdown({ text: "# two" }))).toEqual(
+          new MarkdownNotPreviewed({ reason: "tooLarge", message: "Too large." }),
+        )
+        expect(yield* Effect.flip(person.PreviewMarkdown({ text: "# three" }))).toEqual(
+          new PreviewFailed({ message: "The worker stopped." }),
+        )
+      }),
+    )
+    expect(read).toEqual(["# one", "# two", "# three"])
+  })
+
+  it("refuses a tree larger than a preview draws, whatever the text's own limits, and draws one a little under it", async () => {
+    // A `>a` and a blank line, 4 characters of text, come to 97 of tree: a quote, a
+    // paragraph and a text. The most text a preview takes comes to 1.59 million
+    // characters, past the 1.57 million the engine draws, and no limit on the
+    // text's list items, marks or nesting is passed.
+    const quotes = (count: number) => ">a\n\n".repeat(count)
+    const atMost = LIMITS.maxPreviewMarkdownChars / 4
+    expect(quotes(atMost)).toHaveLength(LIMITS.maxPreviewMarkdownChars)
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const outcome = yield* Effect.result(person.PreviewMarkdown({ text: quotes(atMost) }))
+        expect(
+          Result.isFailure(outcome) && outcome.failure instanceof MarkdownNotPreviewed
+            ? outcome.failure.reason
+            : "drawn",
+        ).toBe("tooLarge")
+        const tree = yield* person.PreviewMarkdown({ text: quotes(atMost * 0.75) })
+        expect(tree.children).toHaveLength(atMost * 0.75)
+      }),
+    )
+  })
+
+  it("never puts the text in a span's attributes or events, or in the failure that ends one, as the text may hold a secret filled into it", async () => {
+    const SECRET = "ghp-fake-token-for-the-preview-test"
+    const spans: Array<Tracer.NativeSpan> = []
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      },
+    })
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        yield* person.PreviewMarkdown({ text: `token ${SECRET}` })
+        yield* Effect.flip(
+          person.PreviewMarkdown({ text: `${SECRET} ${"*a ".repeat(MAX_INLINE_MARKS + 1)}` }),
+        )
+      }).pipe(Effect.provideService(Tracer.Tracer, tracer)),
+    )
+    // The tracer saw the preview's span, so an empty search of the spans is not a pass.
+    expect(spans.filter(({ name }) => name === "Engine.previewMarkdown")).toHaveLength(2)
+    // A span that succeeds ends with the tree the person asked for, which holds the text: the
+    // attributes and events are what an exporter sends, and a failure ends a span with its cause.
+    const recorded = spans.map((span) => ({
+      attributes: [...span.attributes],
+      events: span.events,
+      failure:
+        span.status._tag === "Ended" && Exit.isFailure(span.status.exit)
+          ? span.status.exit.cause
+          : undefined,
+    }))
+    expect(inspect(recorded, { depth: 10 })).not.toContain(SECRET)
+  })
+
+  it("never writes the text to the log, or into a refusal, as the text may hold a secret filled into it", async () => {
+    const SECRET = "ghp-fake-token-for-the-preview-test"
+    const logged: Array<string> = []
+    const capture = Logger.make<unknown, void>(({ message, cause }) => {
+      logged.push(inspect({ message, cause }, { depth: 6 }))
+    })
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        yield* person.PreviewMarkdown({ text: `token ${SECRET}` })
+        const refusal = yield* Effect.flip(
+          person.PreviewMarkdown({ text: `${SECRET} ${"*a ".repeat(MAX_INLINE_MARKS + 1)}` }),
+        )
+        expect(refusal).toBeInstanceOf(MarkdownNotPreviewed)
+        expect(JSON.stringify(refusal)).not.toContain(SECRET)
+      }).pipe(Effect.provide(Logger.layer([capture]))),
+    )
+    expect(logged.join("\n")).not.toContain(SECRET)
   })
 })
 
@@ -2596,6 +2751,7 @@ const UNUSED = {
   GetRepositoryFolder: unused,
   GetRepositoryFile: unused,
   Lookup: unused,
+  PreviewMarkdown: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: unused,

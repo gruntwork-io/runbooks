@@ -141,6 +141,29 @@ describe("a multiline field", () => {
   })
 })
 
+describe("a markdown field", () => {
+  it("is markdown in the view the window gets when its block says so, and a multiline field without it is not", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("PRDescription", { multiline: true, markdown: true }),
+        field("Notes", { multiline: true }),
+        field("PRTitle"),
+      ]),
+    )
+    expect(
+      fieldViews(form, NONE).map((view) => [
+        view.name,
+        view.type === "string" && view.multiline,
+        view.type === "string" && view.markdown,
+      ]),
+    ).toEqual([
+      ["PRDescription", true, true],
+      ["Notes", true, undefined],
+      ["PRTitle", undefined, undefined],
+    ])
+  })
+})
+
 describe("an untouched tuple", () => {
   // As today's form and `runbooks test` start one: what each element's box shows.
   it('starts with one element per position, false for a bool and "" for any other, its default over them, and is required while it holds no more', () => {
@@ -168,7 +191,7 @@ describe("an untouched tuple", () => {
   })
 })
 
-// A field's description is the author's markdown, and its tree is 23 times its text: 100,000
+// A field's description is the author's markdown, and its tree is many times its text: 100,000
 // characters of emphasis came to a 2.2 MB view of the field.
 describe("a field's description", () => {
   /** The view of the one field the spec has, whose description is `description`. */

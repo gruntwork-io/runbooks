@@ -49,6 +49,7 @@ import type {
   ShownView,
   ViewDataDecoded,
 } from "@runbooks/core/protocol"
+import type { Lookup } from "@runbooks/ui/lookup"
 import * as registry from "./index.ts"
 import * as ownViews from "./views.ts"
 
@@ -96,15 +97,6 @@ export interface Hidden {
 }
 
 /**
- * What a view's lookup came to (`ViewProps.lookup`): the reply its block
- * gave, as the JSON its schema encoded, or the words to show for why there
- * is none, which hold no token.
- */
-export type LookedUp =
-  | { readonly _tag: "Replied"; readonly reply: Schema.Json }
-  | { readonly _tag: "Failed"; readonly said: string }
-
-/**
  * What a block's view gets. `F` is what its block's runs find
  * (`TaskBlock.findings`), and `V` what it reads for its view
  * (`ViewData`): each never for a block that has none.
@@ -137,17 +129,37 @@ export interface ViewProps<P, F = never, V = never> {
    * choice moves on: `done` is not called after it. A block with no
    * lookup, or an untrusted session, is a `Failed` that says so.
    */
-  readonly lookup: (request: Schema.Json, done: (outcome: LookedUp) => void) => () => void
+  readonly lookup: Lookup
   /**
    * What the view draws in the block's own form: `node` under the field
-   * `field`, and `placeholder` in its empty box, for as long as this is
-   * drawn. Nothing until the form has drawn the field, and for a block
-   * with no form.
+   * `field`, `placeholder` in its empty box, and for a list field the
+   * names `options` it is chosen from, for as long as this is drawn. An
+   * empty `options` says there is none to choose from, which is not the
+   * same as giving none. The view bounds them: the window keeps the list
+   * as given, with no cap on its length, no dropping of a name given
+   * twice, and no marking of one that holds a character a reader doesn't
+   * see. A view that takes the names from a host, as a lookup's reply does,
+   * caps them, drops repeats and blanks, and whatever draws a name marks it
+   * (`markedOneLine`). Nothing until the form has drawn the field, and for a
+   * block with no form.
    */
   readonly slot: (
     field: string,
-    content: { readonly node?: ReactNode; readonly placeholder?: string },
+    content: {
+      readonly node?: ReactNode
+      readonly placeholder?: string
+      readonly options?: ReadonlyArray<string>
+    },
   ) => ReactNode
+  /**
+   * What the view draws after the section `section` of the block's own
+   * form, outside the section's fold: `node` shows whether the section is
+   * open or folded, for as long as this is drawn. Apart from `slot`, which
+   * names a field: a field and a section of one name do not collide.
+   * Nothing until the form has drawn the section, for a section the form
+   * does not have, and for a block with no form.
+   */
+  readonly sectionSlot: (section: string, content: { readonly node?: ReactNode }) => ReactNode
   readonly hidden: Hidden
   /**
    * A form's fields, or a task's own form's, as the engine has them

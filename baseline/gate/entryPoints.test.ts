@@ -580,6 +580,25 @@ describe("bun baseline/gate/toyBlock.ts put and patch", () => {
   )
 
   it(
+    "writes a toy's patch the same once the registry's files hold more lines than when it was written, so adding a block remakes no patch",
+    async () => {
+      const root = committedTree()
+      // What a block added since leaves in each registry file: a line at its end.
+      for (const file of REGISTRY) {
+        const at = path.join(root, file)
+        writeFileSync(at, `${readFileSync(at, "utf8")}// A line a block added since.\n`)
+      }
+      expect(gitIn(root, "commit", "-aq", "--no-gpg-sign", "-m", "a block").exitCode).toBe(0)
+      for (const toy of ["toy-display", "toy-auth"]) {
+        expect(await run(root, GATE, "put", toy)).toMatchObject({ exit: 0 })
+        expect(await run(root, GATE, "patch", toy)).toMatchObject({ exit: 0 })
+      }
+      expect(gitIn(root, "status", "--porcelain").stdout.toString()).toBe("")
+    },
+    TEST_WITHIN,
+  )
+
+  it(
     "refuses to write a toy's patch while another toy's line is in the registry, naming it, and changes nothing",
     async () => {
       const root = committedTree()

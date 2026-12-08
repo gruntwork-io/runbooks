@@ -45,7 +45,13 @@ import {
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState, MAX_ROW_NAME } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
-import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
+import {
+  CliInstallError,
+  MarkdownNotPreviewed,
+  PickPathError,
+  PreviewFailed,
+  RemoteSourceError,
+} from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
 import { TreeNode } from "../document/tree.ts"
@@ -64,6 +70,9 @@ export { RemoteSourceError } from "../errors/index.ts"
  * its message.
  */
 export { CliInstallError } from "../errors/index.ts"
+
+/** Why a person's text is not previewed (`PreviewMarkdown`): the window says its message. */
+export { MarkdownNotPreviewed, PreviewFailed } from "../errors/index.ts"
 
 /** The window's walk reads its allowlist from the core (`MarkdownPart`). */
 export { MarkdownPart } from "../document/tree.ts"
@@ -370,6 +379,14 @@ export const LIMITS = {
    * refused (`LookupRefused`, `busy`).
    */
   maxLookupsInFlight: 4,
+  /**
+   * The characters of text a preview takes (`PreviewMarkdown`), in UTF-16
+   * code units as a string's length counts them: GitHub's limit on a pull
+   * request's body. A longer text is not sent, and its window says it is
+   * not previewed. A tree of more than 24 times as many characters as JSON
+   * is not drawn either (`MarkdownRefusal`, `tooLarge`).
+   */
+  maxPreviewMarkdownChars: 65_536,
   /**
    * How long one render of a template that a block shows may take, a file
    * it shows rendered or a field's value: one that takes longer is stopped.
@@ -852,9 +869,9 @@ const fieldViewFields = {
    * value that renders nothing. At most `LIMITS.maxValues` parts in all,
    * as a value holds no more: each is read, and may be rendered, on its
    * own. A field's renders have one render's time between them
-   * (`previewTimeLimitMillis`) until a value or an output moves; a part
-   * whose render that time ran out for is `Failed`, and the field's
-   * `error` says so.
+   * (`previewTimeLimitMillis`) until a value or an output moves, or a
+   * reload keeps its form; a part whose render that time ran out for is
+   * `Failed`, and the field's `error` says so.
    */
   parts: Schema.optionalKey(Schema.Array(ValueLine)),
 }
@@ -866,6 +883,11 @@ export const FieldView = Schema.Union([
     ...fieldViewFields,
     /** The window draws it as a box of several lines. */
     multiline: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * The window offers Write and Preview of its text, drawn only with
+     * `multiline` (`Field.markdown`, `PreviewMarkdown`).
+     */
+    markdown: Schema.optionalKey(Schema.Literal(true)),
     /** An example of what to type, shown in the empty box (`Field.placeholder`). */
     placeholder: Schema.optionalKey(Schema.String),
     /**
@@ -4394,7 +4416,9 @@ const LookupReplyJson = Schema.Json.check(
  * the window decodes with the same one; the engine reads neither. The
  * block gets the git credential its `git-credential` prop names, once
  * that block is signed in, and the window never does: a reply holds
- * what the block lists, no secret.
+ * what the block lists, no secret. It gets the repository its
+ * `repository` prop names, once the block that made it is done: the
+ * engine reads it, never the request.
  *
  * A person's click in the window asks, and an agent is `Forbidden` and
  * MCP has no tool for it: what an account can see is the person's to
@@ -4415,6 +4439,34 @@ export class Lookup extends Rpc.make("Lookup", {
   payload: { ...block, request: LookupRequestJson },
   success: LookupReplyJson,
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, LookupRefused, LookupFailed]),
+}) {}
+
+/**
+ * Person only. Reads `text`, which the person is writing, such as a pull
+ * request's description (`FieldView.markdown`), as the markdown the window
+ * draws for a Preview: the tree the window's walk draws, which the core
+ * parses so the window has no parser (`previewTree`). A tag comes back as
+ * an html part, which the walk draws as text, and an image and a link as
+ * the walk limits them. The text is not saved, kept or logged, and the
+ * engine reads no value of the session for it: what a preview shows is
+ * what the window sent.
+ *
+ * An agent is `Forbidden` and MCP has no tool for it: an agent reads the
+ * text it set, and what is drawn from it is the person's to look at.
+ * Bounded: at most `LIMITS.maxPreviewMarkdownChars` characters of text.
+ * The app's engine reads it off its own thread (`PreviewParser`), one
+ * text at a time, and stops a text that takes over 2 seconds to read.
+ *
+ * - `MarkdownNotPreviewed` when the text is one the engine does not
+ *   parse or draw, or, in the app, one that took too long to read
+ *   (`tooSlow`): `reason` says which.
+ * - `PreviewFailed` when what reads the text failed, not for anything in
+ *   the text (`PreviewParser`): `message` says how.
+ */
+export class PreviewMarkdown extends Rpc.make("PreviewMarkdown", {
+  payload: { text: Schema.String.check(Schema.isMaxLength(LIMITS.maxPreviewMarkdownChars)) },
+  success: TreeNode,
+  error: Schema.Union([Forbidden, MarkdownNotPreviewed, PreviewFailed]),
 }) {}
 
 /**
@@ -5040,6 +5092,7 @@ export const EngineProtocol = RpcGroup.make(
   GetRepositoryFile,
   GetNextFiles,
   Lookup,
+  PreviewMarkdown,
   SetValues,
   ConfirmValues,
   RunBlock,
@@ -5086,8 +5139,9 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
  * `runbooks` command, picking a path in the OS's dialog, asking a task
- * what its block lists for the person to choose from (`Lookup`), reading
- * the custom CA file's certificates, whether main reads PATH again, taking
+ * what its block lists for the person to choose from (`Lookup`), drawing a
+ * text the person is writing as markdown for a preview (`PreviewMarkdown`),
+ * reading the custom CA file's certificates, whether main reads PATH again, taking
  * why the app's own launch did not open, a task's next files, and the Files panel's: the generated files and a
  * repository's files, folders and changes, which no read redacts, the
  * repositories it lists, what each has checked out, and which generated
@@ -5113,6 +5167,7 @@ export const PERSON_ONLY = [
   "GetRepositoryFile",
   "GetNextFiles",
   "Lookup",
+  "PreviewMarkdown",
   "ResolveApproval",
   "ChangeSettings",
   "HideInRunbook",

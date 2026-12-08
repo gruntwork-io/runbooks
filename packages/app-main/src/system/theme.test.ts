@@ -157,6 +157,7 @@ describe("the app's theme", () => {
           appEngine({
             systemTrust: unchangedSystemTrust,
             boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
+            previewParserWorker: "/app/main/previewParserWorker.js",
             boilerplateWasm: {
               folder: "/app/resources/wasm",
               whenMissing: "Reinstall.",

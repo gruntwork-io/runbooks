@@ -313,6 +313,12 @@ interface Walk {
   readonly frameKeys: ReadonlyMap<number, string>
   /** Whether paragraphs are drawn unwrapped, as in a prop's markdown (`InlineMarkdown`). */
   readonly inline: boolean
+  /**
+   * Whether a task item's box can be ticked: a runbook's can, and a block's
+   * own words' (`CodeMarkdown`), such as a description's preview, can't, as
+   * today's preview's can't.
+   */
+  readonly tickable: boolean
   /** The element id of each heading that is one of the runbook's sections, by its node. */
   readonly sections: ReadonlyMap<TreeNode, string>
 }
@@ -436,6 +442,7 @@ export function drawMarkdown({
     framed,
     frameKeys: frameKeysOf(document.blocks),
     inline: false,
+    tickable: true,
     sections,
   }
   if (page === undefined) return render(document.tree, 0, walk)
@@ -476,6 +483,7 @@ export function InlineMarkdown({
     framed: new Set(),
     frameKeys: new Map(),
     inline: true,
+    tickable: true,
     sections: new Map(),
   }
   return render(tree, 0, walk)
@@ -503,6 +511,7 @@ export function CodeMarkdown({
     framed: new Set(),
     frameKeys: new Map(),
     inline,
+    tickable: false,
     sections: new Map(),
   }
   return render(tree, 0, walk)
@@ -705,8 +714,8 @@ function list(
 
 /**
  * A list item. A task item's checkbox leads its first paragraph; ticking it
- * is kept only while the page is shown. A tight list's paragraphs are
- * their text.
+ * is kept only while the page is shown, and only a runbook's can be ticked
+ * (`Walk.tickable`). A tight list's paragraphs are their text.
  */
 function listItem(
   tree: TreeNode,
@@ -717,7 +726,7 @@ function listItem(
 ): ReactNode {
   const box =
     typeof part.checked === "boolean" ? (
-      <input key="task" type="checkbox" defaultChecked={part.checked} />
+      <input key="task" type="checkbox" disabled={!walk.tickable} defaultChecked={part.checked} />
     ) : null
   const items = tree.children ?? []
   const leadsWithParagraph = items[0] !== undefined && read(items[0]).type === "paragraph"

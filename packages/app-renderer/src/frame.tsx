@@ -139,7 +139,6 @@ import {
 import {
   type Hidden,
   type JsonViews,
-  type LookedUp,
   type ViewProps,
   type ViewRequest,
   variantViewKey,
@@ -169,6 +168,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import type { LookedUp } from "@runbooks/ui/lookup"
 import { Announced } from "./announced.tsx"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
@@ -185,7 +185,7 @@ import {
   useSessionFolder,
   useShown,
 } from "./following.ts"
-import { FieldSlot, FieldSlots } from "./fieldSlots.tsx"
+import { FieldSlot, FieldSlots, SectionSlot } from "./fieldSlots.tsx"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
@@ -217,7 +217,7 @@ type ShowCondition = NonNullable<Extract<Configured, { readonly class: "task" }>
  */
 export const ViewsContext = createContext<JsonViews>(views)
 
-/** A display or credential block's `slot`: it has no form to draw in. */
+/** A display or credential block's `slot` and `sectionSlot`: it has no form to draw in. */
 const noSlot = (): ReactNode => null
 
 /** `text` as one line, its invisible characters, tabs and line breaks marked: what each view gets as `oneLine`. */
@@ -561,6 +561,7 @@ export function BlockFrame({
         sequence={withForm.sequence}
         enter={enter}
         pick={following.pickPath}
+        preview={following.previewMarkdown}
         runbook={runbook}
         session={session}
         onPage={onPage}
@@ -1472,12 +1473,16 @@ function Body({
     <Blockers by={by} onPage={onPage} cancel={cancel} />
   )
   // Drawn under a field of the block's own form, which a form's or a task's frame holds (`FieldSlots`).
-  const slotOf: ViewProps<Schema.Json>["slot"] = (field, { node, placeholder }) => (
+  const slotOf: ViewProps<Schema.Json>["slot"] = (field, { node, placeholder, options }) => (
     <FieldSlot
       field={field}
       {...(node === undefined ? {} : { node })}
       {...(placeholder === undefined ? {} : { placeholder })}
+      {...(options === undefined ? {} : { options })}
     />
+  )
+  const sectionSlotOf: ViewProps<Schema.Json>["sectionSlot"] = (section, { node }) => (
+    <SectionSlot section={section} {...(node === undefined ? {} : { node })} />
   )
   // A display or credential block's own view is its whole body.
   if (
@@ -1494,6 +1499,7 @@ function Body({
           act={act}
           lookup={lookup}
           slot={noSlot}
+          sectionSlot={noSlot}
           hidden={hidden}
           assetUrl={assetOf}
           blockers={blockersOf}
@@ -1526,6 +1532,7 @@ function Body({
         act={act}
         lookup={lookup}
         slot={slotOf}
+        sectionSlot={sectionSlotOf}
         hidden={hidden}
         assetUrl={assetOf}
         blockers={blockersOf}
@@ -2328,6 +2335,7 @@ function InstructedView({
       act={act}
       lookup={lookup}
       slot={noSlot}
+      sectionSlot={noSlot}
       hidden={hidden}
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}

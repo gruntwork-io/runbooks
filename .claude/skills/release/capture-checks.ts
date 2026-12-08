@@ -3,8 +3,8 @@
  * the release skill's tests (scripts/release-skill/) load them without
  * Playwright: the app's environment, how long a run button may stay
  * disabled, the text a picture must not show, the watch that reads the
- * page for it, the check for the tools a picture is made with, and the
- * scratch folders any exit removes.
+ * page for it, the check for the tools a picture is made with, the
+ * scratch folders any exit removes, and what a stop does.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -161,24 +161,126 @@ export function requireTool(tool: "ffmpeg" | "cwebp", picture: string): void {
 }
 
 /**
- * Each scratch folder the script holds now, which any exit removes. On a
- * SIGINT, Playwright closes the app and ends the script with
- * process.exit(130), which runs no finally block.
+ * Each scratch folder the script holds now, which any exit removes: a stop
+ * (`endOnStop`) ends the script with process.exit, which runs no finally
+ * block.
  */
 const FOLDERS = new Set<string>()
+/**
+ * Each scratch folder the script has made, removed or not: the folders
+ * whose processes a stop may end (`endProcessesIn`). Each is a new
+ * mkdtemp path, which only the app started in it names.
+ */
+const MADE = new Set<string>()
+/**
+ * Removes `folder` and what is in it. A process that was ending may still
+ * write into it, so a removal that finds it not empty is tried again.
+ */
+const remove = (folder: string): void =>
+  fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 process.on("exit", () => {
-  for (const folder of FOLDERS) fs.rmSync(folder, { recursive: true, force: true })
+  for (const folder of FOLDERS) remove(folder)
 })
 
 /** A new folder whose name starts with `prefix`, as mkdtempSync makes one, which any exit removes. */
 export function scratchFolder(prefix: string): string {
   const folder = fs.realpathSync(fs.mkdtempSync(prefix))
   FOLDERS.add(folder)
+  MADE.add(folder)
   return folder
 }
 
-/** Removes `folder`, which scratchFolder made, now. */
+/**
+ * Removes `folder`, which scratchFolder made, now. A stop still ends the
+ * processes of its app (`endOnStop`) until the function endOnStop gave
+ * is called: an app may run on after its folder is gone.
+ */
 export function removeScratch(folder: string): void {
-  fs.rmSync(folder, { recursive: true, force: true })
+  remove(folder)
   FOLDERS.delete(folder)
+}
+
+/**
+ * The signals that stop a capture, each with the exit code of a script it
+ * stops, as a shell gives one: 128 and the signal's number.
+ */
+const STOPS = [
+  { signal: "SIGHUP", exit: 129 },
+  { signal: "SIGINT", exit: 130 },
+  { signal: "SIGTERM", exit: 143 },
+] as const
+
+/** How long pkill may take before a stop gives up on it and exits anyway. */
+const PKILL_MILLIS = 2_000
+
+/**
+ * Ends each process whose command line names `folder`, a folder
+ * scratchFolder made, removed or not: the app's main process and its helpers,
+ * started with --user-data-dir inside it. It needs no process id, so it
+ * ends an app whose launch is still under way, which Playwright can't
+ * close yet. Any other folder, such as "/" or "", would name processes
+ * that aren't the app's, so it is refused before pkill runs. When pkill
+ * doesn't run, or takes over PKILL_MILLIS, it says so on stderr and how
+ * to end them by hand.
+ */
+export function endProcessesIn(folder: string): void {
+  if (!MADE.has(folder))
+    throw new Error(`${JSON.stringify(folder)} isn't a scratch folder this capture made.`)
+  const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  try {
+    execFileSync("pkill", ["-KILL", "-f", `${escaped}/`], {
+      stdio: "ignore",
+      timeout: PKILL_MILLIS,
+    })
+  } catch (error) {
+    // pkill exits 1 when no process names the folder, as before the app starts.
+    if (Reflect.get(Object(error), "status") === 1) return
+    const why = Reflect.get(Object(error), "code") ?? Reflect.get(Object(error), "status")
+    console.error(
+      `pkill didn't end the app's processes in ${folder} (${String(why)}). End them by hand: pkill -KILL -f '${escaped}/'`,
+    )
+  }
+}
+
+/** The folders whose app a stop ends now (`endOnStop`), each one MADE holds. */
+const STOPPING = new Set<string>()
+/** The handlers a stop runs, installed while STOPPING holds a folder. */
+let stopHandlers: ReadonlyArray<{ signal: NodeJS.Signals; handler: () => void }> = []
+
+/**
+ * Makes a SIGINT, SIGTERM or SIGHUP, at any moment from now, end the
+ * processes of each app a capture holds open (`endProcessesIn`) and exit
+ * with 128 and the signal's number, which removes each scratch folder, as
+ * any exit does. `folder` is one scratchFolder made. Playwright installs
+ * handlers of its own only when it launches the app, and until the launch
+ * is done it can't close the app: a SIGTERM then does nothing, and a
+ * SIGINT can leave the app's processes running and the script waiting.
+ * One set of handlers serves every folder, installed first, and exits from
+ * within, so Playwright's never run. Gives the function that takes
+ * `folder` off again, and the handlers once no folder is left; removing
+ * the folder (removeScratch) doesn't, as its app may run on.
+ */
+export function endOnStop(folder: string): () => void {
+  if (!FOLDERS.has(folder))
+    throw new Error(`${JSON.stringify(folder)} isn't a scratch folder this capture made and holds.`)
+  STOPPING.add(folder)
+  if (stopHandlers.length === 0)
+    stopHandlers = STOPS.map(({ signal, exit }) => {
+      const handler = () => {
+        // The stop exits whatever ending the processes does: the exit removes the folders.
+        try {
+          for (const stopping of STOPPING) endProcessesIn(stopping)
+        } finally {
+          process.exit(exit)
+        }
+      }
+      process.on(signal, handler)
+      return { signal, handler }
+    })
+  return () => {
+    STOPPING.delete(folder)
+    if (STOPPING.size > 0) return
+    for (const { signal, handler } of stopHandlers) process.off(signal, handler)
+    stopHandlers = []
+  }
 }

@@ -4719,7 +4719,7 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
   })
 
   // The look's markdown is the block's words with the values it reads, as a host a block pins
-  // is, so a runbook can make it long: a tree is up to 23 times the size of its text.
+  // is, so a runbook can make it long: a tree is many times the size of its text.
   it("draws the markdown of a look as markdown up to 1,000 characters, and as its text, in a root, past them", async () => {
     const lookOf = async (text: string) => {
       const view = await withCloud(

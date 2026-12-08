@@ -42,6 +42,8 @@ For a remote runbook, Runbooks watches the local copy it downloaded. It does not
 
 A reload keeps each block you left alone as it was: a script's last run, with its log and outputs, a form's values once you submitted it, and an auth block's sign-in. It also keeps a block whose `title` or `description` you changed, and one where you changed only text it shows, as the table below lists.
 
+A form a reload keeps gives each field's templates their [2 seconds of rendering](/authoring/blocks/inputs/#defaults-that-use-other-values) again, so a field whose templates ran out of time together, as they can on a busy machine, renders again. A render still running at the reload ends first, and its time counts against the 2 seconds. A single template that takes over 2 seconds on its own still fails: the reload keeps the form's values, so the template is the same.
+
 Any other change to a block starts it over, because what it ran or signed in to may no longer be what the runbook says:
 
 - A script block forgets its last run and its outputs, so the blocks that read them wait for it again. A change to the script file it runs starts it over too.

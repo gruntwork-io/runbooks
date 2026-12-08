@@ -67,7 +67,7 @@ import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure
 import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
-import { tokenHost } from "@runbooks/core/domain/git/token-host"
+import { tokensFor, variablesTokens } from "@runbooks/core/domain/git/token-host"
 import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
@@ -192,8 +192,8 @@ const FORGE_TOKENS: ReadonlySet<string> = new Set([
  * name in capitals, as Windows reads them. A credential helper of the
  * person's may answer any host that asks with a token from its
  * environment, so a run's token would reach a host it isn't for. tokenFor
- * reads the token from the run's variables, and the clone sends it to its
- * host only.
+ * chooses the token among the run's variables, and the clone sends it to
+ * its host only.
  */
 const gitVariables = (env: RunEnv): Record<string, string> =>
   Object.fromEntries(
@@ -391,42 +391,74 @@ type CloneAnswer = "delete" | "use"
 /** What GitClone's run gets: its `clone` path, its question's answer and the git credential `gitAuthId` names. */
 type CloneInput = TaskInput<"clone", CloneAnswer, GitCloneReferenced>
 
+/** The token a clone sends, as whom, and the host it is for. */
+interface CloneAuth {
+  readonly token: string
+  readonly username: string
+  readonly host: string
+}
+
 /**
- * The token the clone sends, and as whom, for an https `url`: the git
- * credential the block names, if it is for the URL's host; else a
- * `GITHUB_TOKEN` for `GITHUB_HOST` (github.com when unset or empty) or a
- * `GITLAB_TOKEN` for `GITLAB_HOST` (gitlab.com when unset or empty), from
- * the run's environment. The provider decides the user name, never the host.
+ * The token the clone of an https `url` sends (`variablesTokens` gives the
+ * rule): the git credential the block names, only when it is for the
+ * URL's host, and never a variable's in its place; else the GitHub or
+ * GitLab token among the run's variables that is for the URL's host. Both
+ * for it fails the run: which login is meant only `gitAuthId` says. The
+ * provider decides the user name, never the host. `note` says why no token
+ * goes, when the block named a login or has a token.
  */
-const tokenFor = (url: string, input: CloneInput) => {
+const tokenFor = (
+  url: string,
+  input: CloneInput,
+): Effect.Effect<{ readonly auth?: CloneAuth; readonly note?: string }, TaskFailed> => {
   const remote = parseGitRemoteUrl(url)
-  if (remote === undefined || remote.scpLike || remote.scheme !== "https") return undefined
-  const host = remote.host
+  if (remote === undefined || remote.scpLike || remote.scheme !== "https") return Effect.succeed({})
+  const { host } = remote
   const named = input.gitCredential
-  if (named !== undefined && (named.provider === "github" || named.provider === "gitlab")) {
+  if (named !== undefined) {
+    const { provider } = named
     const bound =
-      named.provider === "github"
+      provider === "github"
         ? tryNormalizeGitHubHost(named.host)
-        : tryNormalizeGitLabHost(named.host)
-    if (bound === host)
-      return { token: Redacted.value(named.token), username: gitCredentialUsername(named.provider) }
+        : provider === "gitlab"
+          ? tryNormalizeGitLabHost(named.host)
+          : undefined
+    if ((provider === "github" || provider === "gitlab") && bound === host)
+      return Effect.succeed({
+        auth: {
+          token: Redacted.value(named.token),
+          username: gitCredentialUsername(provider),
+          host,
+        },
+      })
+    return Effect.succeed({
+      note: `The clone sends no token: ${named.block}, which gitAuthId names, signs in to ${bound ?? quoted(named.host, undefined)}, not ${quoted(host, undefined)}.`,
+    })
   }
-  const env = input.env
-  const github = env.GITHUB_TOKEN === undefined ? "" : Redacted.value(env.GITHUB_TOKEN)
-  const githubHost = tokenHost(
-    "github",
-    env.GITHUB_HOST === undefined ? undefined : Redacted.value(env.GITHUB_HOST),
+  const tokens = variablesTokens(input.env, input.envSources)
+  const sent = tokensFor(tokens, () => host)
+  const [one, two] = sent
+  if (two !== undefined)
+    return Effect.fail(
+      failed(
+        `${one?.variable} and ${two.variable} are both for ${host}, so the clone can't tell which to send. Name the block that signs in to ${host} in \`gitAuthId\`, then run this block again.`,
+      ),
+    )
+  if (one !== undefined)
+    return Effect.succeed({
+      auth: {
+        token: Redacted.value(one.token),
+        username: gitCredentialUsername(one.provider),
+        host,
+      },
+    })
+  return Effect.succeed(
+    tokens.length === 0
+      ? {}
+      : {
+          note: `The clone sends no token: ${tokens.map((token) => `${token.variable} is ${token.isFor}`).join(", and ")}.`,
+        },
   )
-  if (github !== "" && githubHost === host)
-    return { token: github, username: gitCredentialUsername("github") }
-  const gitlab = env.GITLAB_TOKEN === undefined ? "" : Redacted.value(env.GITLAB_TOKEN)
-  const gitlabHost = tokenHost(
-    "gitlab",
-    env.GITLAB_HOST === undefined ? undefined : Redacted.value(env.GITLAB_HOST),
-  )
-  if (gitlab !== "" && gitlabHost === host)
-    return { token: gitlab, username: gitCredentialUsername("gitlab") }
-  return undefined
 }
 
 /** Whether ssh refused the host, whose key isn't known (hostKeyHint). Each kind is named, so a new one fails the build here. */
@@ -732,6 +764,9 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
       }
       // The checkout it adopts passes its checks before anything is deleted.
       const adopted = adopting === "" ? undefined : yield* adoptable(input, adopting, folder, url)
+      // A clone from Git URL sends the token for its host only, chosen before anything is
+      // deleted. An adopted checkout's clone reaches no host: it needs none.
+      const { auth, note } = adopted === undefined ? yield* tokenFor(url, input) : {}
       // Checked again here, at the delete, not only as the run started.
       if (there) yield* deleteCheckout(folder, input.roots.working)
       const steps = buildCloneSteps(adopted === undefined ? url : adopting, folder, {
@@ -742,16 +777,21 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
       if (steps._tag === "Failure") return yield* failed(steps.failure.stderr)
 
       const inherited = gitVariables(input.env)
-      // A clone from Git URL sends the user's ssh command, and the token for its host only. An
-      // adopted checkout's clone reaches no host: it needs neither.
-      const auth = tokenFor(url, input)
+      // A clone from Git URL sends the user's ssh command. An adopted checkout's clone reaches no
+      // host: it needs none.
       // git's words without the token sent, which a host can echo, as GitPullRequest's are:
       // with no token, still without a registered one, a known token shape or a header's.
       const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
       const env = yield* (yield* GitClient).environment(
         inherited,
         adopted === undefined
-          ? { sshCommandFrom: input.roots.working, auth: { url, ...auth } }
+          ? {
+              sshCommandFrom: input.roots.working,
+              auth: {
+                url,
+                ...(auth === undefined ? {} : { token: auth.token, username: auth.username }),
+              },
+            }
           : {},
       )
       // An adopted checkout's clone runs as a clone from Git URL does. The one git that reads the
@@ -766,9 +806,10 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
 
       const cloned = Stream.concat(
         Stream.make(
+          ...(note === undefined ? [] : [log(note)]),
           adopted === undefined
             ? log(
-                `Cloning ${shown} into ${namedPath(folder)}${auth ? `, with the token for ${parseGitRemoteUrl(url)?.host}` : ""}`,
+                `Cloning ${shown} into ${namedPath(folder)}${auth ? `, with the token for ${auth.host}` : ""}`,
               )
             : log(
                 `Adopting the checkout at ${namedPath(adopting)}, a checkout of ${shown}: cloning its commits into ${namedPath(folder)}, with no network. ${

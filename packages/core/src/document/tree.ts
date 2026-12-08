@@ -1,6 +1,7 @@
 /**
- * A runbook's markdown as the window walks it: the tree, and the parts of it
- * the walk draws.
+ * A runbook's markdown as the window walks it: the tree, the parts of it the
+ * walk draws, and why a text is not previewed as one. The window's bundle
+ * loads this, so it holds no parser.
  */
 import { Schema } from "effect"
 
@@ -88,3 +89,22 @@ export const MarkdownPart = Schema.Union([
   Schema.Struct({ type: Schema.Literal("block"), index: Schema.Int }),
 ])
 export type MarkdownPart = typeof MarkdownPart.Type
+
+/**
+ * Why a text is not previewed (`previewTree`, `PreviewMarkdown`). A closed
+ * set; a client branches on it, so each member is one more case there.
+ */
+export const MarkdownRefusal = Schema.Literals([
+  /** It holds more list items, or link, emphasis and table characters, than a runbook may: they take too long to read. */
+  "tooMuch",
+  /** It nests quotes, lists and other parts deeper than a runbook may. */
+  "tooDeep",
+  /** What it comes to is larger than the window takes. */
+  "tooLarge",
+  /**
+   * Reading it took longer than a preview waits: some shapes of text take
+   * seconds to read, which no count of their parts catches.
+   */
+  "tooSlow",
+])
+export type MarkdownRefusal = typeof MarkdownRefusal.Type

@@ -160,6 +160,7 @@ const handlers = EngineProtocol.toLayer(
       GetRepositoryFolder: engine.getRepositoryFolder,
       GetRepositoryFile: engine.getRepositoryFile,
       Lookup: engine.lookup,
+      PreviewMarkdown: engine.previewMarkdown,
       SetValues: engine.setValues,
       ConfirmValues: engine.confirmValues,
       RunBlock: engine.runBlock,

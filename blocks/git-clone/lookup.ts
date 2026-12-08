@@ -24,11 +24,7 @@ import { defineLookup, type GitCredentialRef, LookupFailed } from "@runbooks/blo
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { githubWebBase, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
-import {
-  certificateFailureText,
-  quoted,
-  rateLimitText,
-} from "@runbooks/core/domain/vcs/forge-failure"
+import { lookupFailureText } from "@runbooks/core/domain/vcs/forge-failure"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import { SystemTrust } from "@runbooks/core/services/SystemTrust"
@@ -87,23 +83,16 @@ const failureText = (
   error: GitHubApiError | GitLabApiError,
   { forge, shown, token }: Account,
 ): Effect.Effect<string> =>
-  Effect.gen(function* () {
-    const secret = Redacted.value(token)
-    const at = `${NAMES[forge]} at ${shown}`
-    const limited = rateLimitText(error, at, "try again", { secret })
-    if (limited !== undefined) return limited
-    const trust = yield* Effect.serviceOption(SystemTrust)
-    const certificate = certificateFailureText(error, at, "try again", trust, secret)
-    if (certificate !== undefined) return certificate
-    const said = quoted(error.message, secret)
-    const scope =
-      forge === "gitlab" && (error.status === 401 || error.status === 403)
-        ? " Its browser reads GitLab's API, so the token needs the read_api scope."
-        : ""
-    return error.status === 0
-      ? `${at} could not be reached: ${said}`
-      : `${at} answered ${error.status}${said === "" ? "" : `: ${said}`}${scope}`
-  })
+  Effect.map(Effect.serviceOption(SystemTrust), (trust) =>
+    lookupFailureText(error, {
+      at: `${NAMES[forge]} at ${shown}`,
+      secret: Redacted.value(token),
+      trust,
+      ...(forge === "gitlab"
+        ? { scopeHint: " Its browser reads GitLab's API, so the token needs the read_api scope." }
+        : {}),
+    }),
+  )
 
 /** `call` of a forge's client, its failure as the lookup's. */
 const asked = <A>(

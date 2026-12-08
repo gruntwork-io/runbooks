@@ -164,6 +164,8 @@ async function page(shown: DocumentView = DOCUMENT) {
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    previewMarkdown: () =>
+      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   const scope = await Effect.runPromise(Scope.make())

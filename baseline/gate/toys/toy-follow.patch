@@ -1,11 +1,7 @@
 diff --git a/blocks/index.ts b/blocks/index.ts
-index 23ef028354c977acf63f02c689895bfd5fac81ba..203d9327b02f3ac098dcd784060e5c4a49bfa173 100644
 --- a/blocks/index.ts
 +++ b/blocks/index.ts
-@@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
- export { showWhen as ShowWhen } from "./show-when/block.ts"
- export { template as Template } from "./template/block.ts"
- export { templateInline as TemplateInline } from "./template-inline/block.ts"
+@@ -0,0 +1,1 @@
 +export { toyFollow as ToyFollow } from "./toy-follow/block.ts"
 diff --git a/blocks/toy-follow/block.ts b/blocks/toy-follow/block.ts
 new file mode 100644

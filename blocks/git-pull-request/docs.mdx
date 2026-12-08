@@ -36,7 +36,7 @@ The `<GitPullRequest>` block opens a GitHub pull request or a GitLab merge reque
 
 `github` is a block that signs in to GitHub and gives `GITHUB_TOKEN`. The block shows a form with the request's title filled in. When the user clicks **Create Pull Request**, it commits the repository's changes to a new branch, pushes the branch to `origin`, and opens the pull request, saying **Creating Pull Request...** while it runs. The log says what it is doing, and ends with the request's number and URL. With `provider="gitlab"`, the button is **Create Merge Request**.
 
-Nothing runs before the user trusts the runbook and clicks the button: opening a runbook runs no git and calls no API.
+Nothing runs before the user trusts the runbook. Once it is trusted, and the repository and the sign-in `gitAuthId` names are ready, the block lists the repository's labels for its form (see [Labels](#labels)), and while **What files will be committed?** is open, it reads the repository's changes (see [What files will be committed?](#what-files-will-be-committed)). It commits, pushes and opens the request only when the user clicks the button.
 
 ## The repository
 
@@ -50,16 +50,49 @@ The block's form has these fields. The `prefilled*` props set their starting val
 
 - **PR Title** (**MR Title** on GitLab): the request's title. Required.
 - **PR Description** (**MR Description**): the request's description, in markdown, in a box of several lines.
-- **Labels**: labels to apply, one per entry. They must already exist in the repository.
+- **Labels**: the labels to apply. They must already exist in the repository. With `gitAuthId`, a dropdown of the repository's labels; without it, a list the user types, one label per entry. See [Labels](#labels).
 - In **Customize commit**, folded until the user opens it:
   - **Branch Name**: the new branch the changes are committed to and pushed. Empty: `runbook/<the time, in seconds>`, such as `runbook/1764400000`, a new one each run.
   - **Commit Message**: Empty: "Changes from runbook".
   - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out. For a GitClone that clones from **Git URL**, that is the branch its **Ref** names, or the repository's default branch with no **Ref**. For a clone of an adopted checkout, it is **Ref**, or else the branch the checkout was on. For a local checkout and for **Use existing**, it is the branch the checkout is on, whatever **Ref** says, as **Use existing** doesn't check **Ref** out. When that block checked out a tag or a commit, the run fails and asks for it, and so it does when the block's git is older than 2.22, which can't say which branch is checked out.
   - **Replace Existing Branch**: delete a local branch of the same name, if there is one, before making the branch. See [Running it again](#running-it-again).
+- After **Customize commit**, folded: **What files will be committed?** See [What files will be committed?](#what-files-will-be-committed).
 
 A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` starts a new line.
 
+**PR Description** (**MR Description**) has two tabs over its box. **Write** is the box. **Preview** shows the description as markdown in its place, as the block will send it: a value with `{{ }}` in it shows as it comes to. **Write** gives the box back with its text. Preview is as tall as the box, and scrolls. It draws the description as the rest of a runbook's markdown is drawn, with tables, task lists and strikethrough, though a task's box can't be ticked:
+
+- HTML shows as text. `<b>bold</b>` shows its tags, and nothing in it runs.
+- An image shows its alt text and address, and is never loaded, whether its address is remote or a file.
+- A link is clickable only to an `http`, `https` or `mailto` address or a `#` anchor. Any other link shows its text and address.
+- A description of up to 65,536 characters, GitHub's limit for one, is previewed. A longer one, one with more list items or marks than a preview reads, one nested more deeply than it takes, or one that takes over 2 seconds to read, says why it isn't previewed. The block sends it as written either way.
+
 A branch name git wouldn't take for a new branch fails the run before any git runs, and the message says why: one that starts with `-`, holds a space, `..`, `~`, `^`, `:`, `?`, `*`, `[` or `\`, or ends with `.lock`, for example. In `prefilledBranchName`, such a name is a configuration error.
+
+### Labels
+
+With `gitAuthId`, once the block can run (the repository is there and the login is signed in), the block asks the provider for the repository's labels, as the account the login signs in as, and **Labels** is a dropdown of them: sorted by name without regard to case, each once, the first 1,000, with a note when the repository has more. The provider is asked for at most 100 pages of 100 labels: a repository with more than 10,000 has the first 10,000 the provider returns sorted and cut the same way, with the same note. The user picks labels from it and removes one with its **X**. While the labels load, **Labels** is the list the user types, and it stays usable.
+
+- A repository with no labels has no **Labels** field. A label already chosen, such as one in `prefilledPullRequestLabels`, keeps the field: it shows **(not an option)**, so the request is never sent a label the user can't see.
+- When the labels can't be listed, a note says "Couldn't list the repository's labels" and why, in the provider's words, and **Try again** asks again. **Labels** is the list the user types.
+- Without `gitAuthId`, **Labels** is the list the user types. A token from the block's variables (`envFrom`) is never sent to list labels. It is the same when the login is for another provider than the request's, when `origin` names no owner and repository, or when the repository has no `origin`.
+- When the login is for another host than `origin`'s, when `origin` is plain `http://`, or when `origin` names no host (a `file://` URL or a path on the computer), **Labels** is the list the user types, with a note that gives the message the run would fail with. The note says Runbooks couldn't tell which host `origin` is on, so the token was not sent anywhere, for an `origin` that names none.
+
+The labels are asked for in the window only. An [AI agent](/commands/mcp/) sets **Labels** with `set_inputs`, as a list.
+
+### What files will be committed?
+
+After **Customize commit**, whether it is open or folded, the form has a folded **What files will be committed?** Opened, it says what the request would commit. It reads the repository's changes again 3 seconds after each answer while it stays open, and when **Base Branch** has stayed as typed for 300 milliseconds. After an answer that failed it waits twice as long each time, 6, 12 and 24 seconds and then 30, and goes back to 3 seconds after one that comes. It says one of three things:
+
+- With files changed: "This pull request will commit **N** files (+A, −D) from the **Changed files** tab in the workspace panel. Review your changes there before creating the pull request." A side of the lines that is zero is left out, and the parentheses when both are: "1 file", "2 files (+5)", "1 file (−3)". If the branch has commits the base branch doesn't, it adds: "It will also include the N commits already on this branch that the base branch does not have."
+- With no file changed and such commits: "There are no uncommitted file changes. This pull request will include the N commits already on this branch that the base branch does not have."
+- With neither: "No file changes detected yet. Run a command that modifies files in the cloned repository, then check the **Changed files** tab in the workspace panel."
+
+A merge request on GitLab says "merge request". The summary counts every file that changed, as the **Changed files** tab lists them. The lines are what git counts for them, as `git diff --numstat` does: for a tracked file, the lines added and deleted, and none for a binary file. For a file git doesn't track yet, the lines it would add: each line break, and the last line when the file doesn't end with one. An empty file has none, a link has one, and a file with a NUL byte among its first 8,000 bytes, which git takes for binary, has none. The lines are counted for the first 500 files, in path order, however large they are. An untracked file over 8 MiB, or untracked files that together pass 32 MiB, end the count early. Then the summary says the total and for how many files the lines were counted. A file renamed with `git mv` counts as two files, the new path added and the old one deleted, as the tab lists them, where earlier versions counted one. A folder that is a git repository of its own isn't committed: the run leaves it out and names it in the log. So the summary doesn't count it, and says "It leaves out N folders that are git repositories of their own", naming the first 20 and how many more.
+
+The commits are those `HEAD` has that the base branch doesn't, counted against `origin`'s copy of the base branch, else the local one, as the run counts them when it finds no files to commit. The base is **Base Branch**, else the branch the block `repository` names checked out. With neither, or a name git wouldn't take, no commits are counted. When the repository can't be read, the disclosure says "Runbooks couldn't read the repository's changes" with the reason, and goes on asking.
+
+It isn't drawn while the block waits (for trust, its repository or its sign-in) or runs, or in [instruction mode](/intro/instruction-mode/). It needs no `gitAuthId`. An [AI agent](/commands/mcp/) has no summary.
 
 ## Values in the title and description
 
@@ -96,18 +129,19 @@ When the provider's certificate fails as the request is opened, the branch is pu
 
 ## The token
 
-The block pushes and calls the provider's API with the token of the login `gitAuthId` names (see below), or else a token from its variables, such as an auth block's that it names in `envFrom`:
+The block pushes and calls the provider's API with the token of the login `gitAuthId` names (see below), or else a token from its variables, such as an auth block's that it names in `envFrom`.
 
-- On GitHub, `GITHUB_TOKEN`. It is for `GITHUB_HOST`, or for `github.com` when that isn't set.
-- On GitLab, `GITLAB_TOKEN`. It is for `GITLAB_HOST`, or for `gitlab.com`.
+A token from the block's variables is `GITHUB_TOKEN`, or `GH_TOKEN` when `GITHUB_TOKEN` isn't set, for GitHub, and `GITLAB_TOKEN` for GitLab. The GitHub token is for the host `GITHUB_HOST` names; without it, for the host `GH_HOST` names when that is `github.com` or a GHE.com tenant, and for `github.com` otherwise. Without `GITHUB_HOST`, a `GH_HOST` that names a GitHub Enterprise Server host is the host of `GH_ENTERPRISE_TOKEN`, or `GITHUB_ENTERPRISE_TOKEN` when that isn't set, as in gh; they aren't read otherwise. The GitLab token is for the host `GITLAB_HOST`, `GITLAB_URI` or `GL_HOST` names, checked in that order, or for `gitlab.com` when none is set. A variable set to an empty or blank value counts as unset. A token is for no host, and goes nowhere, when the variable that names its host names none Runbooks can read, names a GitLab instance over plain `http://`, or came from another block than the token, so a later `envFrom` source that sets `GITHUB_HOST` doesn't move a sign-in's token; the block's own `env` and Runbooks' environment count as no block. It goes nowhere too when another block than the token's set blank a variable that would name its host, so a later source that sets `GITLAB_HOST` blank doesn't send a sign-in's token to `gitlab.com`. The provider is the variable's, never the host's name: a GitHub Enterprise or self-managed GitLab host can be named anything.
 
-The provider is `provider` when the block sets it. Without it, the provider is the `gitAuthId` login's, or else the one whose token the block has. With both tokens, or neither, the run fails and says to set `provider`. The block never guesses the provider from the host's name: a GitHub Enterprise or self-managed GitLab host can be named anything.
+The provider is `provider` when the block sets it. Without it, the provider is the `gitAuthId` login's, or else the one whose token the block has. With a GitHub and a GitLab token, it is the one whose token is for the host of the repository's `origin`: when both are for that host, the run fails and says to set `provider`, and when neither is, it says which host each is for. With no token, the run fails and says to name, in `envFrom`, the block that signs in.
 
 The token goes only to the host it is for, and only when that is the host of the repository's `origin`. The run fails before the token is sent anywhere when `origin` is on another host, uses plain `http://`, or names no host the block can read, and the message says which host the token is for. For a GitHub Enterprise Server host, the API is `https://<host>/api/v3`. A GitLab merge request is opened on the GitLab instance `origin` is on: an SSH remote such as `git@gitlab.example.com:group/infra.git` maps to `https://gitlab.example.com`.
 
 The push sends the token as an HTTP header that lasts as long as the push: it isn't in the URL, on git's command line, or in the repository's `.git/config`. It goes to GitHub as `x-access-token` and to GitLab as `oauth2`. An SSH `origin` pushes with the user's SSH keys, and the token is only sent to the API.
 
 `gitAuthId` names a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block. The block waits for it, then sends its login's token, for the host the login is for, in place of its variables' token. A login of another provider than the request's fails the run, and the message names the block and both providers: a `<GitHubPullRequest>` whose `gitAuthId` names a GitLab login, for example. The block doesn't fall back to its variables' token then. Nor does it when the login is for another host than `origin`'s: the message says to name a login for `origin`'s host in `gitAuthId`, since `GITHUB_HOST` or `GITLAB_HOST` changes nothing while `gitAuthId` names a login.
+
+The list of **Labels** (see [Labels](#labels)) sends the same login's token, to the same host and only where the run would. It is never sent a token from the block's variables.
 
 When the run fails for the token, its message links to the block that gave it, the one `gitAuthId` names or the one in `envFrom` that set the variable, and the link scrolls to that block: a login of another provider, a token for another host than `origin`'s, a token the provider's API refuses, and a sign-in that can't give the token as the run starts, such as one that has just expired (see [GitAuth's Expiring tokens](/authoring/blocks/gitauth/#expiring-tokens)). The provider refuses a token with an HTTP 401, for one it doesn't take, such as an expired or revoked token: the message says to sign in again. With a 403, the token may not open the request in that repository, or lacks a permission or scope it needs: the message says to sign in with a token that may. Either quotes the provider's words. A token that no block gave, from the block's own `env` or Runbooks' environment, links to none, and the message says to give the block another. A rate limit, an HTTP 429 or GitHub's 403 with its rate-limit headers, is no fault of the token's: the message says to wait, and about how long when the provider's answer says (its `Retry-After`, or GitHub's `x-ratelimit-reset`), and links to none. A push git refuses fails in git's words, with no link. A refusal of the request comes after the push, so each message says to run the block again with the same **Branch Name**.
 
@@ -161,7 +195,7 @@ Every `<GitPullRequest>` needs `repository`: one without it is a configuration e
 | `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `repository` | `string` | Yes |  | No | ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the block fails before it commits anything. |
-| `provider` | `"github" \| "gitlab"` | No |  | No | Where the request is opened: `"github"`, a pull request, or `"gitlab"`, a merge request. Without it, the provider of the login `gitAuthId` names, else the one whose token the block has: with both tokens, or neither, the run fails. GitHubPullRequest and GitLabMergeRequest lock it: setting it on one is a configuration error. |
+| `provider` | `"github" \| "gitlab"` | No |  | Yes | Where the request is opened: `"github"`, a pull request, or `"gitlab"`, a merge request. Without it, the provider of the login `gitAuthId` names, else the one whose token the block has: with both tokens, or neither, the run fails. GitHubPullRequest and GitLabMergeRequest lock it: setting it on one is a configuration error. |
 | `gitAuthId` | `string` | No |  | No | ID of a git credential block, such as a GitAuth, whose login's token the push and the API call use, in place of a token from the block's variables. A login of another provider than the request's, or for another host than `origin`'s, fails the run. The block can't run until that block is done. |
 | `prefilledPullRequestTitle` | `string` | No |  | No | The form's starting PR Title (MR Title on GitLab). A `\n` in it starts a new line. |
 | `prefilledPullRequestDescription` | `string` | No |  | No | The form's starting PR Description (MR Description on GitLab), in markdown. A `\n` in it starts a new line. |
@@ -204,11 +238,8 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Before, the block used `gitAuthId`.
 - `awsAuthId`, `googleAuthId` and `azureAuthId` work as more `envFrom` sources, each with a warning that gives the `envFrom` to write. Before, the block took only `gitAuthId` and `githubAuthId`.
 - The block needs `repository`, naming the block whose repository it opens the request from. Before, it used the workspace's active repository, the first one a GitClone added until the user picked another.
-- Without `provider`, the provider is the `gitAuthId` login's, or else the one whose token the block has, and with both tokens or none the run fails. Before, it came from the `gitAuthId` block, then the host of the repository's `origin` (`github.com`, `*.ghe.com`, `gitlab.com`), then GitHub.
+- Without `provider`, the provider is the `gitAuthId` login's, or else the one whose token the block has, or with a GitHub and a GitLab token, the one whose token is for `origin`'s host; with both for it, neither, or no token, the run fails. Before, it came from the `gitAuthId` block, then the host of the repository's `origin` (`github.com`, `*.ghe.com`, `gitlab.com`), then GitHub.
 - The token is the `gitAuthId` login's, or else the provider's from the block's variables, as GitClone's is. A login of another provider fails the run. Before, the named block's token was used, and without one the session's token for the provider; and a named block for another provider than the locked one was a blocking error shown in the form.
-- **PR Description** is a plain box of several lines. Before, it had Write and Preview tabs.
-- The form has no **What files will be committed?** disclosure. Before, it showed how many files the request would commit, with the lines added and removed, before the request was opened.
-- **Labels** is a list the user types. Before, it was a dropdown of the repository's labels, fetched from the provider, and hidden when the repository had none.
 - **Branch Name** starts empty, and an empty one is `runbook/<the time, in seconds>` when the run starts. Before, the form started with `runbook/<the time>` filled in.
 - An empty **Commit Message** is "Changes from runbook". Before, it was `Changes from runbook "<the runbook's name>"`.
 - A change that leads into a `.git` folder, or a symbolic link Runbooks can't follow, fails the run before anything is committed. Before, the block committed it.

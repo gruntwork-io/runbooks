@@ -10,7 +10,14 @@ import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 import { detectCliToken, buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
-import { DEFAULT_GITHUB_HOST, githubHostKind, tryNormalizeGitHubHost } from "../git/github-host.ts"
+import {
+  DEFAULT_GITHUB_HOST,
+  GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
+  GITHUB_TOKEN_ENV_VARS,
+  githubEnvBindings,
+  githubHostKind,
+  tryNormalizeGitHubHost,
+} from "../git/github-host.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { shellWord, unsafeShellWord } from "../exec/blockEnv.ts"
 
@@ -121,65 +128,9 @@ export interface GitHubEnvCredential {
   readonly shadowedVar?: string
 }
 
-/** The github.com / ghe.com token vars, in Runbooks' (golang-parity) order. */
-export const GITHUB_TOKEN_ENV_VARS = ["GITHUB_TOKEN", "GH_TOKEN"] as const
-
-/** The GHES token vars, in gh's own precedence order. */
-export const GITHUB_ENTERPRISE_TOKEN_ENV_VARS = [
-  "GH_ENTERPRISE_TOKEN",
-  "GITHUB_ENTERPRISE_TOKEN",
-] as const
-
 /** A blank env var counts as unset (as in gh). */
 const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0
-
-/** `<prefix>GH_HOST`, raw and unnormalized; blank counts as unset. */
-export const configuredGhHost = (
-  env: Record<string, string | undefined>,
-  prefix = "",
-): string | undefined => {
-  const value = env[`${prefix}GH_HOST`]
-  return isSetEnvVar(value) ? value : undefined
-}
-
-/**
- * The host gh's env conventions bind each env token to — each token goes to
- * exactly ONE host and is never transmitted anywhere else:
- *
- *   - GITHUB_TOKEN / GH_TOKEN → GH_HOST when it names github.com or a
- *     `*.ghe.com` tenant, otherwise github.com. (gh sends these to github.com
- *     AND ghe.com hosts; Runbooks is stricter: one host, so a github.com token
- *     never reaches a ghe.com tenant or the reverse.)
- *   - GH_ENTERPRISE_TOKEN / GITHUB_ENTERPRISE_TOKEN → GH_HOST when it names a
- *     GHES host, otherwise nowhere. (gh sends these to ANY GHES host; a
- *     runbook-authored `host` could then harvest them, so the binding pins
- *     them to the host the user chose.)
- *
- * A GH_HOST that is set but unparseable binds NOTHING — falling back to
- * github.com would send a corporate token cross-origin on a typo.
- *
- * Prefixed tokens (the `{env:{prefix}}` variant) are bound the same way by
- * `<PREFIX>GH_HOST` — never by the unprefixed GH_HOST (as for GitLab's
- * prefixed host vars).
- */
-export interface GitHubEnvBindings {
-  readonly standard?: string
-  readonly enterprise?: string
-}
-
-export const githubEnvBindings = (
-  env: Record<string, string | undefined>,
-  prefix = "",
-): GitHubEnvBindings => {
-  const raw = configuredGhHost(env, prefix)
-  if (raw === undefined) return { standard: DEFAULT_GITHUB_HOST }
-  const ghHost = tryNormalizeGitHubHost(raw)
-  if (!ghHost) return {}
-  return githubHostKind(ghHost) === "ghes"
-    ? { standard: DEFAULT_GITHUB_HOST, enterprise: ghHost }
-    : { standard: ghHost }
-}
 
 /**
  * The env var names that may supply a token for `host` (prefixed for the
@@ -254,50 +205,6 @@ export const githubSessionEnv = (
   GH_HOST: host,
   ...(githubHostKind(host) === "ghes" ? { GH_ENTERPRISE_TOKEN: token } : {}),
 })
-
-/**
- * Host-bound read of the GitHub credential in the session env.
- *
- * `authHost` is the host a GitAuth block wrote the session credential for
- * (main-only bookkeeping, cleared together with the session env). With it,
- * the session's GITHUB_TOKEN (or GH_TOKEN) is released for that host and no
- * other — and only while the env still carries the matching GITHUB_HOST the
- * block wrote with it. If a script changed or removed GITHUB_HOST, nothing is
- * released: the token may still be the auth block's, so reinterpreting it
- * with gh's conventions could send it to the wrong host. Without `authHost`,
- * the session env is whatever the process started with, so it is interpreted
- * with gh's own conventions (githubEnvBindings) exactly like the ambient env.
- *
- * `host` undefined means "the session's GitHub host": the auth block's host,
- * else the host an env token is bound to (standard first, then enterprise),
- * else github.com.
- */
-export const githubSessionCredential = (
-  env: Record<string, string | undefined>,
-  host: string | undefined,
-  authHost?: string,
-): { token: string; host: string } | undefined => {
-  if (authHost !== undefined && tryNormalizeGitHubHost(env.GITHUB_HOST) !== authHost)
-    return undefined
-  const boundAuthHost = authHost
-  const bindings = githubEnvBindings(env)
-  const target =
-    host !== undefined
-      ? tryNormalizeGitHubHost(host)
-      : (boundAuthHost ??
-        [bindings.standard, bindings.enterprise].find(
-          (h) => h !== undefined && githubEnvCredentialForHost(h, env) !== undefined,
-        ) ??
-        DEFAULT_GITHUB_HOST)
-  if (!target) return undefined
-  if (boundAuthHost !== undefined) {
-    if (target !== boundAuthHost) return undefined
-    const token = [env.GITHUB_TOKEN, env.GH_TOKEN].find(isSetEnvVar)
-    return token ? { token, host: target } : undefined
-  }
-  const cred = githubEnvCredentialForHost(target, env)
-  return cred ? { token: cred.token, host: target } : undefined
-}
 
 /**
  * Detect a GitHub token for `host` (default github.com) from environment

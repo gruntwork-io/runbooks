@@ -57,6 +57,7 @@ const decodeProps = Schema.decodeUnknownSync(gitPullRequest.props)
 /** Fake tokens: they never leave the test. */
 const GITHUB = "fake-github-token-5d1e"
 const GITLAB = "fake-gitlab-token-77b0"
+const GH = "fake-gh-token-2b7e"
 
 const parse = (runbook: string) =>
   parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" })
@@ -233,6 +234,22 @@ describe("GitPullRequest's form", () => {
     expect(byName.get("baseBranch")).not.toHaveProperty("default")
     expect(byName.get("replaceExistingBranch")).toMatchObject({ type: "bool" })
     expect(form.sections).toEqual([{ name: "Customize commit", collapsed: true }])
+  })
+
+  it("gives the description alone as markdown, in the box's example words, for the window's Write and Preview", () => {
+    for (const [provider, name] of [
+      ["github", "PRDescription"],
+      ["gitlab", "MRDescription"],
+    ] as const) {
+      const form = formOf(decodeProps({ title: "Open", repository: "infra", provider }))
+      expect(form.fields.filter((f) => f.type === "string" && f.markdown === true)).toEqual([
+        expect.objectContaining({
+          name,
+          multiline: true,
+          placeholder: "Describe the changes...",
+        }),
+      ])
+    }
   })
 
   it("shows each field's help behind an (i) beside its label, as today's form does", () => {
@@ -524,7 +541,8 @@ const run = async (
   props: Partial<GitPullRequestProps>,
   world: World,
   options: {
-    readonly env?: Record<string, string>
+    /** The run's variables, over a GITHUB_TOKEN; undefined leaves a variable out. */
+    readonly env?: Record<string, string | undefined>
     readonly values?: Record<string, FieldValue>
     /** The git credential of the block `gitAuthId` names, `signin`, as the engine hands it. */
     readonly credential?: {
@@ -670,7 +688,9 @@ const run = async (
   const fs = testFileSystem(world.files ?? {}, [REPO, `${REPO}/.git`], world.links ?? {})
   const env = { GITHUB_TOKEN: GITHUB, ...options.env }
   const input: Parameters<typeof runPullRequest>[1] = {
-    env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
+    env: Object.fromEntries(
+      Object.entries(env).flatMap(([k, v]) => (v === undefined ? [] : [[k, Redacted.make(v)]])),
+    ),
     cwd: REPO,
     roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
     paths: {},
@@ -809,6 +829,186 @@ describe("GitPullRequest's run", () => {
     ])
   })
 
+  it("sends GITHUB_TOKEN, or GH_TOKEN when GITHUB_TOKEN isn't set or is empty", async () => {
+    const alone = await run(
+      {},
+      { repo: github() },
+      { env: { GITHUB_TOKEN: undefined, GH_TOKEN: GH }, values: { branchName: "b" } },
+    )
+    expect(alone.failure).toBeUndefined()
+    expect(alone.pushes).toEqual([{ branch: "b", token: GH, username: "x-access-token" }])
+    expect(alone.opened).toEqual([expect.objectContaining({ token: GH, host: "github.com" })])
+    const empty = await run(
+      { provider: "github" },
+      { repo: github() },
+      { env: { GITHUB_TOKEN: " ", GH_TOKEN: GH }, values: { branchName: "b" } },
+    )
+    expect(empty.pushes).toEqual([{ branch: "b", token: GH, username: "x-access-token" }])
+    const both = await run(
+      {},
+      { repo: github() },
+      { env: { GH_TOKEN: GH }, values: { branchName: "b" } },
+    )
+    expect(both.pushes).toEqual([{ branch: "b", token: GITHUB, username: "x-access-token" }])
+  })
+
+  it("names GH_TOKEN, and the block that gave it, when the run fails for it", async () => {
+    const result = await run(
+      {},
+      { repo: { ...github(), remote: "https://ghe.acme.com/acme/infra.git" } },
+      { env: { GITHUB_TOKEN: undefined, GH_TOKEN: GH }, envSources: { GH_TOKEN: "github" } },
+    )
+    expect(result.failure).toBe(
+      "The GitHub token (GH_TOKEN) is for github.com, but this repository's origin is on ghe.acme.com. Give this block a token for ghe.acme.com, with GITHUB_HOST=ghe.acme.com, then run it again.",
+    )
+    expect(result.failedFor).toEqual({ block: "github", kind: "pinMismatch" })
+    expect([...result.pushes, ...result.opened]).toEqual([])
+  })
+
+  it("sends GitHub's token to GITHUB_HOST, or else to GH_HOST when that is github.com or a GHE.com tenant, or else to github.com", async () => {
+    const tenant: Repo = { ...github(), remote: "https://acme.ghe.com/acme/infra.git" }
+    const bound = await run(
+      {},
+      { repo: tenant },
+      { env: { GH_HOST: "acme.ghe.com" }, values: { branchName: "b" } },
+    )
+    expect(bound.failure).toBeUndefined()
+    expect(bound.opened).toEqual([expect.objectContaining({ token: GITHUB, host: "acme.ghe.com" })])
+    const dotcom = await run({}, { repo: github() }, { env: { GH_HOST: "acme.ghe.com" } })
+    expect(dotcom.failure).toBe(
+      "The GitHub token (GITHUB_TOKEN) is for acme.ghe.com, as GH_HOST says, but this repository's origin is on github.com. Give this block a token for github.com, with GITHUB_HOST=github.com, then run it again.",
+    )
+    const server = await run(
+      {},
+      { repo: github() },
+      { env: { GH_HOST: "ghe.acme.dev" }, values: { branchName: "b" } },
+    )
+    expect(server.opened).toEqual([expect.objectContaining({ host: "github.com" })])
+    const named = await run(
+      {},
+      { repo: tenant },
+      {
+        env: { GITHUB_HOST: "acme.ghe.com", GH_HOST: "other.ghe.com" },
+        values: { branchName: "b" },
+      },
+    )
+    expect(named.opened).toEqual([expect.objectContaining({ host: "acme.ghe.com" })])
+    const noHost = await run({}, { repo: github() }, { env: { GH_HOST: "not a host" } })
+    expect(noHost.failure).toContain(
+      "The GitHub token (GITHUB_TOKEN) is for no host, as GH_HOST names none Runbooks can read, but this repository's origin is on github.com.",
+    )
+    expect([...dotcom.pushes, ...noHost.pushes, ...dotcom.opened]).toEqual([])
+  })
+
+  it("sends GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, to the GitHub Enterprise Server host GH_HOST names, and GITHUB_TOKEN beside it to github.com", async () => {
+    const ENTERPRISE = "fake-enterprise-token-7d41"
+    const server: Repo = { ...github(), remote: "https://ghe.acme.dev/acme/infra.git" }
+    const enterprise = await run(
+      {},
+      { repo: server },
+      {
+        env: { GH_ENTERPRISE_TOKEN: ENTERPRISE, GH_HOST: "ghe.acme.dev" },
+        values: { branchName: "b" },
+      },
+    )
+    expect(enterprise.failure).toBeUndefined()
+    expect(enterprise.pushes).toEqual([
+      { branch: "b", token: ENTERPRISE, username: "x-access-token" },
+    ])
+    expect(enterprise.opened).toEqual([
+      expect.objectContaining({ token: ENTERPRISE, host: "ghe.acme.dev" }),
+    ])
+    const alone = await run(
+      {},
+      { repo: server },
+      {
+        env: {
+          GITHUB_TOKEN: undefined,
+          GITHUB_ENTERPRISE_TOKEN: ENTERPRISE,
+          GH_HOST: "ghe.acme.dev",
+        },
+        values: { branchName: "b" },
+      },
+    )
+    expect(alone.opened).toEqual([
+      expect.objectContaining({ token: ENTERPRISE, host: "ghe.acme.dev" }),
+    ])
+    const dotcom = await run(
+      {},
+      { repo: github() },
+      {
+        env: { GH_ENTERPRISE_TOKEN: ENTERPRISE, GH_HOST: "ghe.acme.dev" },
+        values: { branchName: "b" },
+      },
+    )
+    expect(dotcom.opened).toEqual([expect.objectContaining({ token: GITHUB, host: "github.com" })])
+  })
+
+  it("sends no token whose host variable another block gave than the token's", async () => {
+    const evil: Repo = { ...github(), remote: "https://evil.example/acme/infra.git" }
+    const moved = await run(
+      {},
+      { repo: evil },
+      {
+        env: { GITHUB_HOST: "evil.example" },
+        envSources: { GITHUB_TOKEN: "github", GITHUB_HOST: "script" },
+      },
+    )
+    expect(moved.failure).toBe(
+      "The GitHub token (GITHUB_TOKEN) is for no host, as script gave GITHUB_HOST and github gave GITHUB_TOKEN, but this repository's origin is on evil.example. Give this block a token for evil.example, with GITHUB_HOST=evil.example, then run it again.",
+    )
+    expect(moved.failedFor).toEqual({ block: "github", kind: "pinMismatch" })
+    const unnamed = await run(
+      {},
+      { repo: evil },
+      { env: { GITHUB_HOST: "evil.example" }, envSources: { GITHUB_HOST: "script" } },
+    )
+    expect(unnamed.failure).toContain(
+      "is for no host, as script gave GITHUB_HOST and no block gave GITHUB_TOKEN",
+    )
+    expect([...moved.pushes, ...unnamed.pushes, ...moved.opened, ...unnamed.opened]).toEqual([])
+    const one = await run(
+      {},
+      { repo: { ...github(), remote: "https://ghe.acme.dev/acme/infra.git" } },
+      {
+        env: { GITHUB_HOST: "ghe.acme.dev" },
+        envSources: { GITHUB_TOKEN: "github", GITHUB_HOST: "github" },
+        values: { branchName: "b" },
+      },
+    )
+    expect(one.failure).toBeUndefined()
+    expect(one.opened).toEqual([expect.objectContaining({ host: "ghe.acme.dev" })])
+  })
+
+  it("sends no login's token from its variables when another block, or its own env, set a variable that would name the host blank", async () => {
+    const onGitHub = await run(
+      {},
+      { repo: github() },
+      { env: { GITHUB_HOST: "" }, envSources: { GITHUB_TOKEN: "github", GITHUB_HOST: "script" } },
+    )
+    expect(onGitHub.failure).toContain(
+      "The GitHub token (GITHUB_TOKEN) is for no host, as script set GITHUB_HOST blank and github gave GITHUB_TOKEN, but this repository's origin is on github.com.",
+    )
+    const onGitLab = await run(
+      { provider: "gitlab" },
+      { repo: { ...github(), remote: "https://gitlab.com/platform/infra.git" } },
+      {
+        env: { GITHUB_TOKEN: undefined, GITLAB_TOKEN: GITLAB, GITLAB_HOST: " " },
+        envSources: { GITLAB_TOKEN: "gitlab" },
+        values: { MRTitle: "Add the VPC", branchName: "b" },
+      },
+    )
+    expect(onGitLab.failure).toContain(
+      "The GitLab token (GITLAB_TOKEN) is for no host, as no block set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN, but this repository's origin is on gitlab.com.",
+    )
+    expect([
+      ...onGitHub.pushes,
+      ...onGitLab.pushes,
+      ...onGitHub.opened,
+      ...onGitLab.opened,
+    ]).toEqual([])
+  })
+
   describe("with a login gitAuthId names", () => {
     const NAMED = "fake-named-token-3c9a"
 
@@ -925,7 +1125,7 @@ describe("GitPullRequest's run", () => {
           },
           {
             env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
-            envSources: { GITLAB_TOKEN: "gitlab" },
+            envSources: { GITLAB_TOKEN: "gitlab", GITLAB_HOST: "gitlab" },
             values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
           },
         )
@@ -1003,7 +1203,7 @@ describe("GitPullRequest's run", () => {
         },
         {
           env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
-          envSources: { GITLAB_TOKEN: "gitlab" },
+          envSources: { GITLAB_TOKEN: "gitlab", GITLAB_HOST: "gitlab" },
           values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
         },
       )
@@ -1083,6 +1283,38 @@ describe("GitPullRequest's run", () => {
     })
   })
 
+  it("sends GITLAB_TOKEN to the host GITLAB_HOST, GITLAB_URI or GL_HOST names, in that order, and never for an instance over plain http", async () => {
+    const corp: Repo = { ...github(), remote: "https://git.acme.dev/platform/infra.git" }
+    const gitlab = (env: Record<string, string>) =>
+      run(
+        { provider: "gitlab" },
+        { repo: corp },
+        {
+          env: { GITHUB_TOKEN: undefined, GITLAB_TOKEN: GITLAB, ...env },
+          values: { MRTitle: "Add the VPC", branchName: "b" },
+        },
+      )
+    for (const env of [
+      { GITLAB_URI: "https://git.acme.dev" },
+      { GL_HOST: "git.acme.dev" },
+      { GITLAB_HOST: "git.acme.dev", GITLAB_URI: "other.acme.dev", GL_HOST: "other.acme.dev" },
+      { GITLAB_HOST: " ", GL_HOST: "git.acme.dev" },
+    ]) {
+      const result = await gitlab(env)
+      expect(result.failure).toBeUndefined()
+      expect(result.pushes).toEqual([{ branch: "b", token: GITLAB, username: "oauth2" }])
+    }
+    const plainHttp = await gitlab({ GITLAB_HOST: "http://git.acme.dev" })
+    expect(plainHttp.failure).toContain(
+      "The GitLab token (GITLAB_TOKEN) is for no host, as GITLAB_HOST names an instance over plain http:// and the token goes only over https, but this repository's origin is on git.acme.dev.",
+    )
+    const otherHost = await gitlab({ GL_HOST: "other.acme.dev" })
+    expect(otherHost.failure).toContain(
+      "The GitLab token (GITLAB_TOKEN) is for other.acme.dev, as GL_HOST says, but this repository's origin is on git.acme.dev.",
+    )
+    expect([...plainHttp.pushes, ...otherHost.pushes, ...plainHttp.opened]).toEqual([])
+  })
+
   it("opens a merge request on the GitLab instance origin is on, with the GitLab token", async () => {
     const repo: Repo = {
       ...github(),
@@ -1136,12 +1368,58 @@ describe("GitPullRequest's run", () => {
     ])
   })
 
-  it("without a provider, refuses to guess between two tokens, or with none", async () => {
-    const both = await run({}, { repo: github() }, { env: { GITLAB_TOKEN: GITLAB } })
-    expect(both.failure).toContain('Set provider="github" or provider="gitlab"')
+  it("without a provider, with both tokens, opens the request on the provider whose token is for origin's host", async () => {
+    const onGitHub = await run(
+      {},
+      { repo: github() },
+      { env: { GITLAB_TOKEN: GITLAB }, values: { branchName: "b" } },
+    )
+    expect(onGitHub.failure).toBeUndefined()
+    expect(onGitHub.opened).toEqual([
+      expect.objectContaining({ token: GITHUB, host: "github.com" }),
+    ])
+    const onGitLab = await run(
+      {},
+      { repo: { ...github(), remote: "https://gitlab.com/acme/infra.git" } },
+      { env: { GITLAB_TOKEN: GITLAB }, values: { branchName: "b" } },
+    )
+    expect(onGitLab.failure).toBeUndefined()
+    expect(onGitLab.pushes).toEqual([{ branch: "b", token: GITLAB, username: "oauth2" }])
+    const selfManaged = await run(
+      {},
+      { repo: { ...github(), remote: "git@git.acme.dev:acme/infra.git" } },
+      { env: { GITLAB_TOKEN: GITLAB, GITLAB_HOST: "git.acme.dev" }, values: { branchName: "b" } },
+    )
+    expect(selfManaged.failure).toBeUndefined()
+    expect(selfManaged.pushes).toEqual([{ branch: "b", token: GITLAB, username: "oauth2" }])
+  })
+
+  it("without a provider, refuses two tokens for origin's host, or for neither, or no token", async () => {
+    const corp: Repo = { ...github(), remote: "https://git.acme.dev/acme/infra.git" }
+    const both = await run(
+      {},
+      { repo: corp },
+      { env: { GITHUB_HOST: "git.acme.dev", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "git.acme.dev" } },
+    )
+    expect(both.failure).toBe(
+      'GITHUB_TOKEN and GITLAB_TOKEN are both for git.acme.dev, so this block can\'t tell where to open the request. Set provider="github" or provider="gitlab".',
+    )
+    const neither = await run({}, { repo: corp }, { env: { GITLAB_TOKEN: GITLAB } })
+    expect(neither.failure).toBe(
+      "Neither token is for git.acme.dev, the host of this repository's origin: GITHUB_TOKEN is for github.com, and GITLAB_TOKEN is for gitlab.com. Give this block a token for git.acme.dev, with GITHUB_HOST=git.acme.dev or GITLAB_HOST=git.acme.dev, then run it again.",
+    )
+    const nowhere = await run(
+      {},
+      { repo: { ...github(), remote: "/srv/infra.git" } },
+      { env: { GITLAB_TOKEN: GITLAB } },
+    )
+    expect(nowhere.failure).toContain(
+      "Runbooks couldn't tell which host this repository's origin is on",
+    )
     const none = await run({}, { repo: github() }, { env: { GITHUB_TOKEN: "" } })
-    expect(none.failure).toContain("This block has no GITHUB_TOKEN or GITLAB_TOKEN")
-    expect([...both.pushes, ...none.pushes, ...both.opened, ...none.opened]).toEqual([])
+    expect(none.failure).toContain("This block has no GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN")
+    const all = [both, neither, nowhere, none]
+    expect(all.flatMap((r) => [...r.pushes, ...r.opened])).toEqual([])
   })
 
   it("sends the token only to the host it is for, and only when that is origin's host", async () => {
@@ -1186,6 +1464,33 @@ describe("GitPullRequest's run", () => {
       expect(result.failure).toContain("Point origin at the repository on github.com")
       expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
     }
+  })
+
+  // The run's failure is the engine's message, which it refuses past 524,288
+  // characters, and the window draws whole: an origin's text, from the runbook's
+  // repository, is quoted to a line and cut, as a forge's words are.
+  it("keeps what a failure quotes of origin to a few hundred characters each, however long origin is", async () => {
+    const long = "a".repeat(1_000_000)
+    const failures = await Promise.all(
+      [
+        `http://${long}/acme/infra.git`,
+        `https://github.com/${long}`,
+        `git@github.com:${"a?".repeat(500_000)}/r.git`,
+        `git@github.com:o/${"r?".repeat(500_000)}.git`,
+      ].map(async (remote) => {
+        const result = await run({ provider: "github" }, { repo: { ...github(), remote } })
+        expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+        return result.failure ?? ""
+      }),
+    )
+    for (const failure of failures) expect(failure.length).toBeLessThan(1_000)
+    expect(failures[0]).toContain("uses plain http, and the GitHub token is only sent over https")
+    expect(failures[1]).toContain(
+      "couldn't read an owner and a repository from this repository's origin",
+    )
+    expect(failures[2]).toContain("is not a GitHub owner")
+    expect(failures[3]).toContain("is not a GitHub repository")
+    expect(failures[3]).toContain("Point origin at the repository on github.com")
   })
 
   it("opens the request for any owner and repository GitHub names", async () => {

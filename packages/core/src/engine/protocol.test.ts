@@ -18,6 +18,7 @@ import { ContentHash } from "../document/contentHash.ts"
 import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { LookupFailed } from "@runbooks/blocks-core/contract"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
+import { MarkdownRefusal } from "../document/tree.ts"
 import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
@@ -71,6 +72,7 @@ import {
   LaunchNotice,
   LIMITS,
   ListSavedSessions,
+  MarkdownNotPreviewed,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   NextRun,
   NextRunScript,
@@ -83,6 +85,8 @@ import {
   OpenFromUrl,
   PickPath,
   OpenSession,
+  PreviewFailed,
+  PreviewMarkdown,
   QuestionView,
   type Origin,
   PERSON_ONLY,
@@ -216,6 +220,7 @@ const Handlers = EngineProtocol.toLayer({
   GetRepositoryFolder: unused,
   GetRepositoryFile: unused,
   Lookup: unused,
+  PreviewMarkdown: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
@@ -1910,6 +1915,10 @@ describe("engine protocol", () => {
       Exit.isSuccess(Schema.decodeUnknownExit(json)(value, { onExcessProperty: "error" }))
     expect(strict({ ...wire, type: "enum", options: ["a"] })).toBe(false)
     const { multiline: _, ...oneLine } = wire
+    // Markdown is a text box's flag, true or absent.
+    expect(strict({ ...wire, markdown: true })).toBe(true)
+    expect(strict({ ...wire, markdown: false })).toBe(false)
+    expect(strict({ ...oneLine, type: "enum", options: ["a"], markdown: true })).toBe(false)
     expect(strict({ ...oneLine, type: "enum", options: ["a"] })).toBe(true)
     expect(strict({ ...oneLine, type: "list", options: ["a"] })).toBe(false)
     expect(strict({ ...oneLine, type: "list", items: { _tag: "Choices", options: ["a"] } })).toBe(
@@ -2904,6 +2913,60 @@ describe("engine protocol", () => {
     }
     expect(PERSON_ONLY).toContain("Lookup")
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("Lookup")
+  })
+
+  it("takes a person's text to preview up to LIMITS.maxPreviewMarkdownChars characters and gives its tree, why it is not previewed, or how reading it failed, through JSON", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(PreviewMarkdown.payloadSchema))
+    const longest = "a".repeat(LIMITS.maxPreviewMarkdownChars)
+    expect(LIMITS.maxPreviewMarkdownChars).toBe(65_536)
+    expect(payload({ text: longest })).toEqual({ text: longest })
+    expect(payload({ text: "" })).toEqual({ text: "" })
+    expect(() => payload({ text: `${longest}a` })).toThrow()
+    // The text may hold a value filled into it, a secret among them: the refusal says the limit, never the text.
+    const refusal = (() => {
+      try {
+        payload({ text: `secret${longest}` })
+        return ""
+      } catch (error) {
+        return String(error)
+      }
+    })()
+    expect(refusal).not.toBe("")
+    expect(refusal).not.toContain("secret")
+    const tree = {
+      type: "root",
+      children: [{ type: "paragraph", children: [{ type: "text", value: "Adds the VPC module" }] }],
+    }
+    const success = Schema.toCodecJson(PreviewMarkdown.successSchema)
+    expect(
+      Schema.decodeUnknownSync(success)(
+        JSON.parse(JSON.stringify(Schema.encodeSync(success)(tree))),
+      ),
+    ).toEqual(tree)
+    const errors = Schema.toCodecJson(PreviewMarkdown.errorSchema)
+    for (const reason of MarkdownRefusal.literals) {
+      const failure = new MarkdownNotPreviewed({ reason, message: "It isn't previewed." })
+      const decoded = Schema.decodeUnknownSync(errors)(
+        JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure))),
+      )
+      expect(decoded).toBeInstanceOf(MarkdownNotPreviewed)
+      expect(decoded).toEqual(failure)
+    }
+    expect(() =>
+      Schema.decodeUnknownSync(errors)({
+        _tag: "MarkdownNotPreviewed",
+        reason: "tooBad",
+        message: "x",
+      }),
+    ).toThrow()
+    const failed = new PreviewFailed({ message: "The preview's worker stopped." })
+    const decodedFailure = Schema.decodeUnknownSync(errors)(
+      JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failed))),
+    )
+    expect(decodedFailure).toBeInstanceOf(PreviewFailed)
+    expect(decodedFailure).toEqual(failed)
+    expect(PERSON_ONLY).toContain("PreviewMarkdown")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("PreviewMarkdown")
   })
 
   it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {

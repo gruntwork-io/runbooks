@@ -564,6 +564,8 @@ if (firstInstance)
                   plugins: appPlugins(RESOURCES, app.isPackaged),
                   boilerplate: BOILERPLATE.cli,
                   boilerplateWasm: BOILERPLATE.wasm,
+                  // A person's preview is read in a worker built beside main.
+                  previewParserWorker: path.join(import.meta.dirname, "previewParserWorker.js"),
                   sessionCipher: safeStorageCipher(safeStorage, {
                     platform: process.platform,
                     insecureKey,

@@ -51,7 +51,7 @@ const firstColumn = (text: string) =>
   [...text.matchAll(/^\| `([^`]+)`/gmu)].map(([, value]) => value!)
 
 describe("the command line reference page", () => {
-  for (const command of ["test", "validate", "mcp", "open"]) {
+  for (const command of ["test", "validate", "mcp"]) {
     it(`lists each flag runbooks ${command} takes, and none it does not`, async () => {
       const flags = await helpFlags(command, "FLAGS")
       const global = await helpFlags(command, "GLOBAL FLAGS")
@@ -80,6 +80,17 @@ describe("the command line reference page", () => {
     const byValue = (a: number, b: number) => a - b
     const rows = firstColumn(section("## Exit codes")).map(Number)
     expect(rows.sort(byValue)).toEqual(codes.sort(byValue))
+  })
+
+  it("names `open` in the row of the exit code the CLI gives a command it does not have", async () => {
+    const { code } = await runCliForTest(["open", "./rb"], {
+      registry: TOY_REGISTRY,
+      cwd: import.meta.dirname,
+    })
+    const row = section("## Exit codes")
+      .split("\n")
+      .find((line) => line.startsWith(`| \`${code}\``))
+    expect(row).toContain("`open`")
   })
 
   it("lists each report's fields and each failure", () => {

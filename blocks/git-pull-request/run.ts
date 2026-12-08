@@ -6,9 +6,12 @@
  * GitCliClient.push.
  *
  * Before any of that, it checks without changing anything:
- * - the provider: the block's own, else the one whose token the run holds;
- * - the token: the provider's, sent only when the host it is for is the
- *   host of the repository's origin, and never over plain http;
+ * - the provider: the block's own, else the login's, else the one whose
+ *   token the run holds, or of two, the one whose token is for origin's
+ *   host;
+ * - the token: the provider's (`variablesTokens` gives the rule), sent
+ *   only when the host it is for is the host of the repository's origin,
+ *   and never over plain http;
  * - on GitHub, that origin names a GitHub owner and repository
  *   (githubRepoProblem);
  * - the branch names, and the base branch: the form's, else the branch
@@ -30,7 +33,6 @@ import { Clock, Effect, Option, Queue, Redacted, Stream } from "effect"
 import {
   type BlockId,
   type CredentialErrorKind,
-  type RunEnv,
   type TaskError,
   type TaskEvent,
   TaskFailed,
@@ -38,9 +40,6 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
-import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
-import { githubRepoProblem } from "@runbooks/core/domain/git/github-name"
-import { gitHostFromRemoteUrl, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import {
   createMergeRequest,
   createPullRequest,
@@ -48,9 +47,7 @@ import {
   type CreatePullRequestParams,
   type OpenedPullRequest,
 } from "@runbooks/core/domain/git/operations"
-import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
-import { tokenHost } from "@runbooks/core/domain/git/token-host"
-import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
+import { type VariablesToken, variablesTokens } from "@runbooks/core/domain/git/token-host"
 import {
   certificateFailureText,
   quoted,
@@ -72,6 +69,18 @@ import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { GitPullRequestProps, GitPullRequestReferenced } from "./block.ts"
 import { branchProblem } from "./branch.ts"
+import {
+  type Credential,
+  boundCredential,
+  gitCredentialOf,
+  type OriginRefused,
+  ownerRepoOf,
+  providerByOrigin,
+  providerOf,
+  TOKEN_VARIABLES,
+  tokenNames,
+  variableTokenFor,
+} from "./origin.ts"
 import {
   bodyOf,
   fieldsFor,
@@ -122,12 +131,6 @@ type PullRequestInput = TaskInput<never, string, GitPullRequestReferenced>
 /** The commit message a run uses when the form leaves it empty. */
 export const DEFAULT_COMMIT_MESSAGE = "Changes from runbook"
 
-/** What each provider's token is called among the run's variables, and the host it is for. */
-const TOKEN_VARIABLES = {
-  github: { token: "GITHUB_TOKEN", host: "GITHUB_HOST", name: "GitHub" },
-  gitlab: { token: "GITLAB_TOKEN", host: "GITLAB_HOST", name: "GitLab" },
-} as const
-
 const failed = (message: string) => new TaskFailed({ message })
 
 /**
@@ -150,130 +153,82 @@ const credentialFailed = (
 
 const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
 
-/** A variable's value, trimmed; empty when the run has none. */
-const variable = (env: RunEnv, name: string): string => {
-  const held = env[name]
-  return held === undefined ? "" : Redacted.value(held).trim()
-}
+/** A refusal as the run fails with it, linking the login at fault, if one is. */
+const refusalFailed = (refused: OriginRefused): TaskFailed =>
+  refused.credential === undefined
+    ? failed(refused.message)
+    : credentialFailed(refused.message, refused.credential.block, refused.credential.kind)
 
-/** A host as `provider` names one, for comparing a token's host with a remote's. */
-const hostFor = (provider: Provider, written: string): string | undefined =>
-  provider === "github" ? tryNormalizeGitHubHost(written) : tryNormalizeGitLabHost(written)
-
-/** A token, the host it is for, and where it came from, for the messages. */
-interface Credential {
-  readonly token: string
-  readonly host: string | undefined
-  readonly from: string
-  /** The block `gitAuthId` names, whose login it is; none: it is from the run's variables. */
-  readonly block: string | undefined
-  /** The block that gave it: the one `gitAuthId` names, or the one that set the variable (`TaskInput.envSources`). */
-  readonly source: BlockId | undefined
+/**
+ * The provider the request goes to, as far as the run can tell before it
+ * reads origin: what names it (`providerOf`: the block's own, else the git
+ * credential's), else the one provider whose token the run's variables
+ * hold. Undefined with both tokens: origin's host decides
+ * (`providerByOrigin`).
+ */
+const runProviderOf = (
+  p: GitPullRequestProps,
+  input: PullRequestInput,
+  tokens: ReadonlyArray<VariablesToken>,
+) => {
+  const named = providerOf(p, input.gitCredential)
+  if (named !== undefined) return Effect.succeed<Provider | undefined>(named)
+  const [one, two] = [...new Set(tokens.map((token) => token.provider))]
+  if (one === undefined)
+    return Effect.fail(
+      failed(
+        `This block has no ${tokenNames("github", "gitlab")}. Name the block that signs in to GitHub or GitLab in \`envFrom\`, such as envFrom={["github"]}, or set provider="github" or provider="gitlab".`,
+      ),
+    )
+  return Effect.succeed<Provider | undefined>(two === undefined ? one : undefined)
 }
 
 /**
- * The provider the request goes to: the block's own (an alias locks it);
- * else the provider of the git credential it names; else the one provider
- * whose token the run's variables hold.
+ * The token for `provider`: the git credential `gitAuthId` names
+ * (`gitCredentialOf`), else the provider's among the run's variables
+ * (`variablesTokens`) for origin's host (`variableTokenFor`).
  */
-const providerOf = (p: GitPullRequestProps, input: PullRequestInput) => {
-  if (p.provider !== undefined) return Effect.succeed<Provider>(p.provider)
-  const named = input.gitCredential?.provider
-  if (named === "github" || named === "gitlab") return Effect.succeed<Provider>(named)
-  const github = variable(input.env, TOKEN_VARIABLES.github.token) !== ""
-  const gitlab = variable(input.env, TOKEN_VARIABLES.gitlab.token) !== ""
-  if (github && !gitlab) return Effect.succeed<Provider>("github")
-  if (gitlab && !github) return Effect.succeed<Provider>("gitlab")
-  return Effect.fail(
-    failed(
-      github
-        ? 'This block has both a GITHUB_TOKEN and a GITLAB_TOKEN, so it can\'t tell where to open the request. Set provider="github" or provider="gitlab".'
-        : 'This block has no GITHUB_TOKEN or GITLAB_TOKEN. Name the block that signs in to GitHub or GitLab in `envFrom`, such as envFrom={["github"]}, or set provider="github" or provider="gitlab".',
-    ),
-  )
-}
-
-/** A provider's name, for a message: GitHub, GitLab, or the name a credential gave. */
-const providerName = (provider: string): string =>
-  provider === "github" || provider === "gitlab" ? TOKEN_VARIABLES[provider].name : provider
-
-/**
- * The token for `provider`: the git credential `gitAuthId` names, else the
- * run's variable. A named credential of another provider is refused, not
- * passed over for the variable: the author named that login for this
- * block, and a token of another provider's would go unremarked.
- */
-const credentialOf = (provider: Provider, input: PullRequestInput) =>
+const credentialOf = (
+  provider: Provider,
+  input: PullRequestInput,
+  tokens: ReadonlyArray<VariablesToken>,
+  remoteUrl: string,
+) =>
   Effect.gen(function* () {
     const named = input.gitCredential
-    if (named !== undefined) {
-      const { name } = TOKEN_VARIABLES[provider]
-      if (named.provider !== provider)
-        return yield* credentialFailed(
-          `\`gitAuthId\` names ${named.block}, which signs in to ${providerName(named.provider)}, but this block opens a ${NOUN[provider].lower} on ${name}. Name a block that signs in to ${name} in \`gitAuthId\`.`,
-          named.block,
-          "pinMismatch",
-        )
-      const credential: Credential = {
-        token: Redacted.value(named.token),
-        host: hostFor(provider, named.host),
-        from: `the credential of ${named.block}`,
-        block: named.block,
-        source: named.block,
-      }
-      return credential
-    }
-    const { token, host } = TOKEN_VARIABLES[provider]
-    const value = variable(input.env, token)
-    if (value === "") return undefined
-    const bound = variable(input.env, host)
+    if (named !== undefined)
+      return yield* gitCredentialOf(provider, named).pipe(Effect.mapError(refusalFailed))
+    const found = variableTokenFor(provider, tokens, remoteUrl)
+    if (found === undefined) return undefined
     const credential: Credential = {
-      token: value,
-      host: tokenHost(provider, bound),
-      from: bound === "" ? token : `${token} (for ${host}=${bound})`,
+      token: Redacted.value(found.token),
+      host: found.host,
+      from: found.variable,
+      isFor: found.isFor,
       block: undefined,
-      source: input.envSources.get(token),
+      source: found.source,
     }
     return credential
   })
 
-/**
- * The token the run sends, bound to the repository's origin: refused when
- * origin is plain http, names no host, or is on another host than the one
- * the token is for. The provider decides which token, never origin's name.
- */
-const boundCredential = (provider: Provider, input: PullRequestInput, remoteUrl: string) =>
+/** The token the run sends, found, then bound to the repository's origin (`boundCredential`). */
+const credentialFor = (
+  provider: Provider,
+  input: PullRequestInput,
+  tokens: ReadonlyArray<VariablesToken>,
+  remoteUrl: string,
+) =>
   Effect.gen(function* () {
-    const { name, token, host } = TOKEN_VARIABLES[provider]
+    const { name } = TOKEN_VARIABLES[provider]
     const noun = NOUN[provider].lower
-    const credential = yield* credentialOf(provider, input)
+    const credential = yield* credentialOf(provider, input, tokens, remoteUrl)
     if (credential === undefined)
       return yield* failed(
-        `This block has no ${token}, which opening a ${noun} on ${name} needs. Name the block that signs in to ${name} in \`envFrom\`, such as envFrom={["${provider}"]}.`,
+        `This block has no ${tokenNames(provider)}, which opening a ${noun} on ${name} needs. Name the block that signs in to ${name} in \`envFrom\`, such as envFrom={["${provider}"]}.`,
       )
-    const remoteHost = gitHostFromRemoteUrl(remoteUrl)
-    if (isPlainHttpRemoteUrl(remoteUrl))
-      return yield* failed(
-        `This repository's origin on ${remoteHost ?? "an unknown host"} uses plain http, and the ${name} token is only sent over https. Point origin at an https or SSH URL, then run this block again.`,
-      )
-    const origin = remoteHost === undefined ? undefined : hostFor(provider, remoteHost)
-    if (origin === undefined)
-      return yield* failed(
-        `Runbooks couldn't tell which host this repository's origin is on, so the ${name} token was not sent anywhere. Point origin at the repository on your ${name} host, then run this block again.`,
-      )
-    if (credential.host !== origin) {
-      // A named login wins over the variables, so only another login helps.
-      const fix =
-        credential.block === undefined
-          ? `Give this block a token for ${origin}, with ${host}=${origin}, then run it again.`
-          : `Name a block that signs in to ${origin} in \`gitAuthId\`, then run this block again.`
-      return yield* credentialFailed(
-        `The ${name} token (${credential.from}) is for ${credential.host ?? "a host Runbooks can't read"}, but this repository's origin is on ${origin}. ${fix}`,
-        credential.source,
-        "pinMismatch",
-      )
-    }
-    return { token: credential.token, host: origin, source: credential.source }
+    return yield* boundCredential(provider, credential, remoteUrl).pipe(
+      Effect.mapError(refusalFailed),
+    )
   })
 
 /** A git query's failure as the run reports it. */
@@ -454,13 +409,15 @@ const pullRequest = (
   Effect.gen(function* () {
     const { repository } = input
     const repo = repository.path
-    const provider = yield* providerOf(p, input)
-    const noun = NOUN[provider]
+    const tokens = variablesTokens(input.env, input.envSources)
+    const decided = yield* runProviderOf(p, input, tokens)
+    // Until origin decides between two tokens, the words are the form's.
+    const named = decided === undefined ? formNoun(p.provider) : NOUN[decided]
     const names = fieldsFor(formNoun(p.provider).abbrev)
     const { values } = input
 
     const title = textOf(values, names.title)
-    if (title === "") return yield* failed(`The ${noun.lower} needs a title.`)
+    if (title === "") return yield* failed(`The ${named.lower} needs a title.`)
     const branch =
       textOf(values, names.branchName) ||
       `runbook/${Math.floor((yield* Clock.currentTimeMillis) / 1000)}`
@@ -474,22 +431,17 @@ const pullRequest = (
       .pipe(
         Effect.mapError(() =>
           failed(
-            `The repository at ${repo} has no origin remote, so there is no ${noun.lower} to open. Add an origin that points at the repository on your ${TOKEN_VARIABLES[provider].name} host.`,
+            `The repository at ${repo} has no origin remote, so there is no ${named.lower} to open. Add an origin that points at the repository on your ${decided === undefined ? "GitHub or GitLab" : TOKEN_VARIABLES[decided].name} host.`,
           ),
         ),
       )
-    const credential = yield* boundCredential(provider, input, remoteUrl)
-    const ownerRepo = gitRemoteOwnerRepo(remoteUrl)
-    if (ownerRepo === undefined)
-      return yield* failed(
-        `Runbooks couldn't read an owner and a repository from this repository's origin, ${remoteUrl}.`,
-      )
-    const notOnGitHub =
-      provider === "github" ? githubRepoProblem(ownerRepo.owner, ownerRepo.repo) : undefined
-    if (notOnGitHub !== undefined)
-      return yield* failed(
-        `This repository's origin, ${remoteUrl}, names no repository on GitHub. ${notOnGitHub} Point origin at the repository on ${credential.host}, then run this block again.`,
-      )
+    const provider =
+      decided ?? (yield* providerByOrigin(tokens, remoteUrl).pipe(Effect.mapError(refusalFailed)))
+    const noun = NOUN[provider]
+    const credential = yield* credentialFor(provider, input, tokens, remoteUrl)
+    const ownerRepo = yield* ownerRepoOf(provider, remoteUrl, credential.host).pipe(
+      Effect.mapError(refusalFailed),
+    )
 
     // An empty Base Branch is the branch the clone checked out, as in today's app.
     const base = textOf(values, names.baseBranch) || Option.getOrUndefined(repository.branch)

@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import type { ReactNode } from "react"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { FieldView } from "@runbooks/core/protocol"
+import type { LookedUp } from "@runbooks/ui/lookup"
 import { installDom } from "@runbooks/ui/test-dom"
 import { type BrowseReply, BrowseRequest } from "./browse.ts"
 
@@ -27,10 +28,7 @@ const { GitCloneView } = await import("./View.tsx")
 afterEach(cleanup)
 afterEach(() => jest.useRealTimers())
 
-/** What the view's lookup came to (`ViewProps.lookup`), and what it sets in the form (`ViewProps.act`). */
-type LookedUp =
-  | { readonly _tag: "Replied"; readonly reply: Schema.Json }
-  | { readonly _tag: "Failed"; readonly said: string }
+/** What the view sets in the form (`ViewProps.act`). */
 interface ViewRequest {
   readonly _tag: "SetValues"
   readonly values: Readonly<Record<string, string>>
@@ -407,6 +405,17 @@ describe("the GitHub browser", () => {
     )
     await user.click(await browserButton("Browse GitHub repositories"))
     expect(await screen.findByText("GitHub at github.com answered 403: Forbidden.")).toBeTruthy()
+  })
+
+  it("says in GitClone's own words when the lookup answers with something that is no list of GitClone's", async () => {
+    const user = userEvent.setup()
+    draw((request) =>
+      request._tag === "Source"
+        ? { _tag: "Replied", reply: SOURCE_GITHUB }
+        : { _tag: "Replied", reply: { _tag: "Labels", names: ["bug"], truncated: false } },
+    )
+    await user.click(await browserButton("Browse GitHub repositories"))
+    expect(await screen.findByText("The window can't read what GitClone listed.")).toBeTruthy()
   })
 
   it("disables the browser while the block clones", async () => {

@@ -6,12 +6,15 @@
  * remark-parse and remark-gfm, but as plain markdown, not MDX: a tag is
  * `html`, which the walk shows as text, and `{...}` is text.
  */
-import { Option, Schema } from "effect"
+import { Option, Result, Schema } from "effect"
 import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
-import { MarkdownPart, type TreeNode } from "./tree.ts"
-import { type MdxNode, refuseTooDeep, TooDeep } from "./mdx.ts"
+import { bugInRunbooksError } from "../errors/bug.ts"
+import type { Position } from "./configError.ts"
+import { MAX_INLINE_MARKS, MAX_LIST_ITEMS, tooMuchMarkdown } from "./markdownWork.ts"
+import { MarkdownPart, type MarkdownRefusal, type TreeNode } from "./tree.ts"
+import { MAX_NESTING, type MdxNode, refuseTooDeep, TooDeep } from "./mdx.ts"
 
 /**
  * Frozen here, so its plugins attach as the module loads: left to the first
@@ -51,8 +54,9 @@ export function markdownTree(source: string): TreeNode | undefined {
  * as markdown. A longer text is sent with no tree, and the window draws the
  * text. Five times the longest description in the repository's runbooks
  * (202), and so short that the parser's worst case, nested emphasis, takes
- * about 6 ms: it takes 22 ms at 2,000 characters and 330 ms at 8,000, and
- * a tree is up to 23 times the size of its text.
+ * about 6 ms: it takes 22 ms at 2,000 characters and 330 ms at 8,000. A
+ * tree is many times the size of its text: of the shapes measured, 1,000
+ * characters of lists nested 49 deep came to the most, 66,631.
  */
 export const MAX_BLOCK_MARKDOWN_CHARS = 1_000
 
@@ -75,6 +79,87 @@ export const textTree = (source: string): TreeNode => ({
  */
 export function blockMarkdownTree(source: string): TreeNode | undefined {
   return drawsAsMarkdown(source) ? markdownTree(source) : undefined
+}
+
+/**
+ * Why a text is not previewed: `reason` for a client to branch on, and
+ * `message` for the person, which says where the text goes past what a
+ * preview takes where it can.
+ */
+export interface PreviewRefused {
+  readonly reason: MarkdownRefusal
+  readonly message: string
+}
+
+const most = (limit: number) => limit.toLocaleString("en-US")
+
+const placeOf = ({ line, column }: Position) => `line ${line}, column ${column}`
+
+const tooDeep = (at: Position | undefined): PreviewRefused => ({
+  reason: "tooDeep",
+  message: `The text nests quotes, lists and other parts more than ${MAX_NESTING} levels deep${at === undefined ? "" : `, first at ${placeOf(at)}`}, so it isn't previewed.`,
+})
+
+/**
+ * Why a text is not previewed when reading it took longer than `millis`,
+ * as a preview read in a worker thread is stopped (`PreviewParser`).
+ */
+export const tooSlowToPreview = (millis: number): PreviewRefused => ({
+  reason: "tooSlow",
+  message: `Reading the text took over ${most(millis / 1000)} seconds, longer than a preview waits, so it isn't previewed.`,
+})
+
+/**
+ * A text a person is writing, such as a pull request's description, as the
+ * window walks it for a preview. It is read as a runbook's markdown is, so
+ * it is refused where a runbook's would be: past `MAX_LIST_ITEMS` list
+ * items or `MAX_INLINE_MARKS` of the characters that make links, emphasis
+ * and tables, which take too long to read, or nested past `MAX_NESTING`
+ * levels. Unlike a runbook's, its fenced code counts: plain markdown reads
+ * four spaces before three backticks as indented code, and ends a fence in
+ * a list item with the item, so a line that looks fenced can be markdown to
+ * the parser (`FencedCode`). It is plain markdown, not MDX (`markdownTree`),
+ * so a tag comes back as an `html` part, which the walk draws as text.
+ *
+ * Its tree is at most `mostTreeChars` characters as JSON, which bounds what
+ * the window is sent and walks. The limits above do not bound it: a tree is
+ * many times the size of its text. The shapes measured came to 24 times for
+ * lines of `>a`, 31 times for list items, and 66 times for lists nested 49
+ * deep, and 65,536 characters of `>a` lines make 1.59 million.
+ */
+export function previewTree(
+  text: string,
+  mostTreeChars: number,
+): Result.Result<TreeNode, PreviewRefused> {
+  const crowded = tooMuchMarkdown(text, MAX_NESTING, "counted")
+  if (crowded !== undefined) {
+    switch (crowded.of) {
+      case "nesting":
+        return Result.fail(tooDeep(crowded.at))
+      case "listItems":
+        return Result.fail({
+          reason: "tooMuch",
+          message: `The text holds more than ${most(MAX_LIST_ITEMS)} list items, the most a preview reads: the first past them is at ${placeOf(crowded.at)}, so it isn't previewed.`,
+        })
+      case "marks":
+        return Result.fail({
+          reason: "tooMuch",
+          message: `The text holds more than ${most(MAX_INLINE_MARKS)} of the characters [, *, ~, | and _ (not an _ inside a word), the most a preview reads: the first past them is at ${placeOf(crowded.at)}, so it isn't previewed.`,
+        })
+      default: {
+        const unhandled: never = crowded
+        throw bugInRunbooksError(`no preview refusal for ${JSON.stringify(unhandled)}`)
+      }
+    }
+  }
+  const tree = markdownTree(text)
+  if (tree === undefined) return Result.fail(tooDeep(undefined))
+  if (JSON.stringify(tree).length > mostTreeChars)
+    return Result.fail({
+      reason: "tooLarge",
+      message: `What the text comes to is over ${most(mostTreeChars)} characters, more than a preview draws, so it isn't previewed.`,
+    })
+  return Result.succeed(tree)
 }
 
 /**

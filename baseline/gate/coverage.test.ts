@@ -1,12 +1,14 @@
 import { describe, expect, it } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import * as registry from "@runbooks/blocks"
+import { type AnyBlock, blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import type { TestCase } from "@runbooks/cli/testFile"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { AGENT_REFUSED, NOT_DRIVEN } from "../step3.ts"
 import {
   buildMatrix,
+  type Cell,
   coverageProblems,
   emptyRowMessage,
   emptyRows,
@@ -26,6 +28,7 @@ import {
 } from "./coverage.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 
+const byTag: Registry = registry
 const { found, unread } = await readFixtures(registry)
 const repoFiles = await repoTestFiles()
 
@@ -84,12 +87,204 @@ describe("the block coverage matrix", () => {
   })
 })
 
+/** The interactions every block takes part in, whatever its class. */
+const EVERY_BLOCK: ReadonlyArray<Interaction> = ["reads", "chapters", "cli", "mcp", "window"]
+
+/**
+ * What each class takes part in, as the matrix's legend (`INTERACTION_TEXT`)
+ * says each interaction is between: `always` for every block of the class,
+ * and `declared` only for a block that says it has what the interaction
+ * needs: view data for trust, and for a task's sign-in the `process` effect
+ * or a reference that asks for `env` or `git-credential`. A class added to
+ * the contract fails the typecheck here until it says what it takes part in.
+ */
+const TAKES_PART: {
+  readonly [C in AnyBlock["class"]]: {
+    readonly always: ReadonlyArray<Interaction>
+    readonly declared: ReadonlyArray<Interaction>
+  }
+} = {
+  display: { always: EVERY_BLOCK, declared: ["trust"] },
+  form: {
+    always: [...EVERY_BLOCK, "formFeedsTask", "resetRerun", "reloadEdit"],
+    declared: ["trust"],
+  },
+  task: {
+    always: [...EVERY_BLOCK, "formFeedsTask", "waits", "resetRerun", "reloadEdit", "trust"],
+    declared: ["signInFeedsTask"],
+  },
+  credential: {
+    always: [...EVERY_BLOCK, "signInFeedsTask", "waits", "resetRerun", "reloadEdit", "trust"],
+    declared: [],
+  },
+}
+
+/**
+ * The cells of the baseline's 22 tags that no fixture and no test of the
+ * block's own covers: only a toy of its class does, or the block an alias
+ * names. A cell leaves the list once its block has a test of its own, and
+ * may not join it: a fixture or ledger entry lost shows as a cell here the
+ * list lacks. A block added since is not named, so adding one edits nothing
+ * here.
+ */
+const ONLY_BY_TOY_OR_ALIAS: Readonly<Record<string, ReadonlyArray<Interaction>>> = {
+  Admonition: [],
+  AwsAuth: ["resetRerun", "trust"],
+  AzureAuth: ["resetRerun", "reloadEdit", "trust"],
+  Chapter: [],
+  Check: ["resetRerun", "reloadEdit"],
+  Command: [],
+  DirPicker: ["reloadEdit", "chapters"],
+  Finish: [],
+  GitAuth: ["resetRerun", "reloadEdit", "trust"],
+  GitClone: ["chapters"],
+  GitHubAuth: ["waits", "resetRerun", "reloadEdit", "trust"],
+  GitHubPullRequest: [
+    "reads",
+    "formFeedsTask",
+    "signInFeedsTask",
+    "resetRerun",
+    "reloadEdit",
+    "trust",
+    "chapters",
+    "cli",
+    "mcp",
+    "window",
+  ],
+  GitLabAuth: ["reads", "waits", "resetRerun", "reloadEdit", "trust"],
+  GitLabMergeRequest: [
+    "reads",
+    "formFeedsTask",
+    "signInFeedsTask",
+    "resetRerun",
+    "reloadEdit",
+    "chapters",
+  ],
+  GitPullRequest: ["reloadEdit", "trust", "chapters"],
+  GoogleAuth: ["resetRerun", "reloadEdit", "trust"],
+  Iframe: ["chapters"],
+  Inputs: [],
+  Prerequisites: ["reloadEdit", "chapters"],
+  ShowWhen: [],
+  Template: ["chapters"],
+  TemplateInline: ["reloadEdit", "chapters"],
+}
+
 describe("the block coverage matrix's cells", () => {
   const matrix = buildMatrix(registry, found)
   const cell = (tag: string, interaction: Interaction) => matrix.get(tag)?.get(interaction)
 
-  it("counts 158 cells covered, 14 only as the block an alias names, 36 by a toy of the class only, none uncovered, and 34 not applicable", () => {
-    expect(totals(matrix)).toEqual({ covered: 158, alias: 14, class: 36, uncovered: 0, na: 34 })
+  it("counts each cell once, in the kind it is: the totals add up to a cell for each block and interaction", () => {
+    const cells = [...matrix.values()].flatMap((row) => [...row.values()])
+    const counted = (kind: Cell["kind"]) => cells.filter((each) => each.kind === kind).length
+    expect(totals(matrix)).toEqual({
+      covered: counted("covered"),
+      alias: counted("alias"),
+      class: counted("class"),
+      uncovered: counted("uncovered"),
+      na: counted("na"),
+    })
+    expect(cells).toHaveLength(Object.keys(registry).length * INTERACTIONS.length)
+  })
+
+  it("marks a cell not applicable exactly where no class of the block takes part in the interaction, and no other", () => {
+    const wrong = [...matrix].flatMap(([tag, row]) => {
+      const classes = blocksOf(byTag, tag).map((block) => block.class)
+      return INTERACTIONS.flatMap((interaction) => {
+        const applies = row.get(interaction)?.kind !== "na"
+        const must = classes.filter((cls) => TAKES_PART[cls].always.includes(interaction))
+        const may = classes.some((cls) =>
+          [...TAKES_PART[cls].always, ...TAKES_PART[cls].declared].includes(interaction),
+        )
+        if (must.length > 0 && !applies)
+          return [`${tag}, ${interaction}: not applicable, but a ${must[0]} block takes part in it`]
+        if (!may && applies)
+          return [
+            `${tag}, ${interaction}: applicable, but no ${classes.join(" or ")} block takes part in it`,
+          ]
+        return []
+      })
+    })
+    expect(wrong).toEqual([])
+  })
+
+  it("covers a cell as the block's own only where a fixture or a test the ledger names for it reaches it, as an alias only as the block it names, and by a toy only where neither does", () => {
+    const own = (tag: string, interaction: Interaction) =>
+      (found.get(tag)?.get(interaction)?.length ?? 0) > 0 ||
+      LEDGER.some(
+        (entry) =>
+          "tags" in entry && entry.tags.includes(tag) && entry.covers.includes(interaction),
+      )
+    const wrong = [...matrix].flatMap(([tag, row]) =>
+      [...row].flatMap(([interaction, covering]): ReadonlyArray<string> => {
+        const entry = byTag[tag]
+        const of = entry !== undefined && isAlias(entry) ? entry.of : undefined
+        const at = `${tag}, ${interaction}`
+        switch (covering.kind) {
+          case "na":
+            return []
+          case "uncovered":
+            return own(tag, interaction)
+              ? [`${at}: uncovered, but ${tag} has a test of its own`]
+              : []
+          case "covered":
+            return own(tag, interaction) ? [] : [`${at}: covered, but nothing names it for ${tag}`]
+          case "alias":
+            return !own(tag, interaction) &&
+              of === covering.of &&
+              matrix.get(of)?.get(interaction)?.kind === "covered"
+              ? []
+              : [
+                  `${at}: an alias cell, but ${tag} has a test of its own, is no alias of ${covering.of}, or that block's cell is not covered`,
+                ]
+          case "class":
+            return !own(tag, interaction) &&
+              covering.by.length > 0 &&
+              covering.by.every((by) => by.kind === "test" && by.level === "class")
+              ? []
+              : [
+                  `${at}: by a toy of the class, but ${tag} has a test of its own, or no toy of its class covers it`,
+                ]
+          default: {
+            const unhandled: never = covering
+            throw new Error(`no case for ${JSON.stringify(unhandled)}`)
+          }
+        }
+      }),
+    )
+    expect(wrong).toEqual([])
+  })
+
+  it("keeps the coverage each block of the baseline's 22 tags had: the cells only a toy of its class or an alias covers are those listed, no more and no fewer", () => {
+    const tags = Object.keys(ONLY_BY_TOY_OR_ALIAS)
+    // Each of the 22 tags props.json freezes is listed, one with no such cell too, so an entry can't be dropped unseen.
+    const frozen = Object.keys(
+      JSON.parse(readFileSync(path.join(import.meta.dir, "../props.json"), "utf8")) as object,
+    )
+    expect([...tags].sort()).toEqual([...frozen].sort())
+    expect(tags.filter((tag) => !Object.hasOwn(byTag, tag))).toEqual([])
+    const problems = tags.flatMap((tag) => {
+      const listed = ONLY_BY_TOY_OR_ALIAS[tag] ?? []
+      const now = INTERACTIONS.filter((interaction) => {
+        const kind = cell(tag, interaction)?.kind
+        return kind === "class" || kind === "alias"
+      })
+      return [
+        ...now
+          .filter((interaction) => !listed.includes(interaction))
+          .map(
+            (interaction) =>
+              `${tag}, ${interaction}: only a toy of its class or an alias covers it now. Restore the fixture or the ledger entry that covered it in ${LEDGER_FILE}.`,
+          ),
+        ...listed
+          .filter((interaction) => !now.includes(interaction))
+          .map(
+            (interaction) =>
+              `${tag}, ${interaction}: ${tag}'s own test covers it now, or it is not applicable. Take it off ONLY_BY_TOY_OR_ALIAS in baseline/gate/coverage.test.ts.`,
+          ),
+      ]
+    })
+    expect(problems).toEqual([])
   })
 
   it("covers an alias's cell as the block it names, whatever order the tags sort in, and by its own test where it has one", () => {

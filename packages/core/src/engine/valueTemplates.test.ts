@@ -10,6 +10,7 @@ import { Deferred, Effect, Fiber, Latch, Layer, Option, Schema, Stream } from "e
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { RenderError } from "../errors/index.ts"
+import { MAX_LIST_ITEMS } from "../document/markdownWork.ts"
 import type { RenderBounds, RenderedText } from "../services/WasmRuntime.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -384,7 +385,7 @@ describe("a form's renders", () => {
     // What the time ran out for is the field's error, not kept as typed as a part that can't render is.
     expect(seen.first).toEqual({
       resolved: undefined,
-      error: `This field's templates took over ${limit} ms to render together. They render again when a value or an output changes.`,
+      error: `This field's templates took over ${limit} ms to render together. They render again when a value or an output changes, or the runbook reloads.`,
       states: ["Ready", "Ready", "Failed", "Failed", "Failed"],
     })
     expect(seen.again).toEqual([limit, limit - 700, limit - 1_400])
@@ -919,6 +920,110 @@ describe("a field's renders", () => {
       beforeRelease: false,
       resolved: { _tag: "Shown", value: ["R(took 4 1)"] },
     })
+  })
+
+  it("of a form a reload keeps have the field's time again: a field whose time ran out renders in full once the runbook reloads, and not while a reload is refused", async () => {
+    // What each render takes, as the renderer reports it: 700 ms, until the test fixes what was slow.
+    let millis = 700
+    const parts = Array.from({ length: 5 }, (_, n) => `{{ add ${n} 1 }}`)
+    const seen = await withRenderer(
+      ({ open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          // Label's render, at open, ends first.
+          yield* configRendered(session)
+          const items = Effect.map(engine.getBlock({ session, block: CONFIG }), (view) => {
+            const field = fieldsOf(view)?.find(({ name }) => name === "Items")
+            return { error: field?.error, resolved: field?.resolvedValue }
+          })
+          yield* engine.setValues({ session, block: CONFIG, values: { Items: parts } })
+          // 700 ms, 700 ms, and the 600 ms of the field's 2,000 that are left: its time has run out.
+          const before = yield* items
+          millis = 1
+          const files = yield* FileSystem
+          // A runbook too slow to read is refused, and the session keeps what it held: the field's time too.
+          yield* files.writeFile(RUNBOOK, `${FORM}\n\n${"- a\n".repeat(MAX_LIST_ITEMS + 1)}`)
+          const refused = yield* engine.reloadRunbook(session, "read")
+          yield* configRendered(session)
+          const whileRefused = yield* items
+          // Only the note changes: the reload keeps the form.
+          yield* files.writeFile(RUNBOOK, `${FORM}\n\n<Note id="note">After</Note>`)
+          const reloaded = yield* engine.reloadRunbook(session, "read")
+          yield* configRendered(session)
+          return { before, refused, whileRefused, reloaded, after: yield* items }
+        }),
+      { answer: (call) => timed(millis)(call) },
+    )
+    expect(seen.before.resolved).toBeUndefined()
+    expect(seen.before.error).toContain("to render together")
+    expect(seen.refused).toMatchObject({ _tag: "Invalid", errors: [{ code: "tooSlow" }] })
+    expect(seen.whileRefused).toEqual(seen.before)
+    expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
+    expect(seen.after).toEqual({
+      error: undefined,
+      resolved: {
+        _tag: "Shown",
+        value: parts.map((part) => `R(${part.replaceAll(/[{}]/g, "").trim()})`),
+      },
+    })
+  })
+
+  it("of a form a reload keeps spend the time the reload gives on a render still running then, which isn't asked for again: the field's renders take one limit after it", async () => {
+    const release = Latch.makeUnsafe(false)
+    const note = (text: string) => `<Note id="note">${text}</Note>`
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          yield* configRendered(session)
+          // 1,800 ms of the field's 2,000, then a render that takes the 200 left, running at the reload, and two waiting their turn behind it.
+          const set = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({
+                session,
+                block: CONFIG,
+                values: {
+                  Agent: [
+                    "{{ took 900 0 }}",
+                    "{{ took 900 1 }}",
+                    "{{ slow 2 }}",
+                    "{{ took 900 3 }}",
+                    "{{ took 1000 4 }}",
+                  ],
+                },
+              }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ slow 2 }}"))
+          // Only the note changes: the reload keeps the form, and the renders it runs or holds.
+          yield* (yield* FileSystem).writeFile(RUNBOOK, `${SHARED}\n\n${note("After")}`)
+          const reloaded = yield* engine.reloadRunbook(session, "read")
+          const asked = calls.length
+          yield* release.open
+          yield* Fiber.join(set)
+          yield* configRendered(session)
+          const agent = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))?.find(
+            (field) => field.name === "Agent",
+          )
+          yield* engine.closeSession({ session })
+          return {
+            reloaded,
+            askedAfter: calls.slice(asked).map(({ template }) => template),
+            resolved: agent?.resolvedValue,
+            error: agent?.error,
+          }
+        }),
+      { answer: slowUntil(release), runbook: `${SHARED}\n\n${note("Before")}` },
+    )
+    // From the reload on: the 200 ms the running render took, 900, then the 900 left of 1,000.
+    expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
+    expect(seen.askedAfter).toEqual(["{{ took 900 3 }}", "{{ took 1000 4 }}"])
+    expect(seen.resolved).toBeUndefined()
+    expect(seen.error).toContain("to render together")
   })
 
   it("that run past a render's own time are the field's error, a default's as a typed value's", async () => {

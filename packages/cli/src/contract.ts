@@ -35,7 +35,7 @@ export const CLI_ALIASES = ["runbooks-test"] as const
  * for Ctrl-C, 143 for SIGTERM) and no report.
  */
 export const EXIT = {
-  /** Every test passed; every runbook is valid; the app opened; the MCP client closed stdin. */
+  /** Every test passed; every runbook is valid; the MCP client closed stdin. */
   success: 0,
   /**
    * A test failed or a runbook is invalid; a `runbook_test.yml` that could
@@ -164,38 +164,6 @@ const fuzzSeed = Flag.String("fuzz-seed").pipe(
   Flag.optional,
 )
 
-const source = Argument.String("source").pipe(
-  Argument.withDescription(
-    "A runbook file or folder, or a git URL such as github.com/org/repo//path",
-  ),
-  Argument.optional,
-)
-
-/** What `open` and the bare `runbooks <source>` take. */
-export const openConfig = {
-  source,
-  runbook: Flag.String("runbook").pipe(
-    Flag.withDescription("The runbook to open, as a flag. Same as the positional source."),
-    Flag.optional,
-  ),
-  watch: Flag.Boolean("watch").pipe(
-    Flag.withDescription("Reload the runbook each time it is saved"),
-    Flag.withDefault(false),
-  ),
-  disableLiveFileReload: Flag.Boolean("disable-live-file-reload").pipe(
-    Flag.withDescription("With --watch, reload the runbook but not the scripts it names"),
-    Flag.withDefault(false),
-  ),
-  /** Accepted so existing launch commands keep working. Runbooks sends no usage data. */
-  noTelemetry: Flag.Boolean("no-telemetry").pipe(
-    Flag.withDescription("No effect: Runbooks sends no usage data"),
-    Flag.withDefault(false),
-  ),
-  /** The old Go CLI's flags. Accepted, warned about on stderr, ignored. */
-  workingDir: Flag.String("working-dir").pipe(Flag.withHidden, Flag.optional),
-  outputPath: Flag.String("output-path").pipe(Flag.withHidden, Flag.optional),
-}
-
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
@@ -245,27 +213,26 @@ export const mcpConfig = {
 }
 
 type Args<C extends Command.Command.Config> = Command.Command.Config.Infer<C>
-export type OpenArgs = Args<typeof openConfig>
 export type TestArgs = Args<typeof testConfig>
 export type ValidateArgs = Args<typeof validateConfig>
 export type McpArgs = Args<typeof mcpConfig>
 
 /** What the CLI does for each command. The contract fixes what each one is given. */
 export interface Handlers<E, R> {
-  readonly open: (args: OpenArgs) => Effect.Effect<void, E, R>
   readonly test: (args: TestArgs) => Effect.Effect<void, E, R>
   readonly validate: (args: ValidateArgs) => Effect.Effect<void, E, R>
   readonly mcp: (args: McpArgs) => Effect.Effect<void, E, R>
 }
 
-/** The `runbooks` command. A bare `runbooks <source>` opens it, as `runbooks open <source>` does. */
+/**
+ * The `runbooks` test runner: `test`, `validate` and `mcp`. It has no `open`,
+ * as 0.35.0's had none: the `runbooks` the app installs starts the app, and
+ * here `open`, a bare source and any other word are an unknown command.
+ */
 export const makeCli = <E, R>(handlers: Handlers<E, R>) =>
-  Command.make(CLI_NAME, openConfig, handlers.open).pipe(
+  Command.make(CLI_NAME).pipe(
     Command.withDescription("Gruntwork Runbooks"),
     Command.withSubcommands([
-      Command.make("open", openConfig, handlers.open).pipe(
-        Command.withDescription("Open a runbook in the Runbooks app"),
-      ),
       Command.make("test", testConfig, handlers.test).pipe(
         Command.withDescription("Run each runbook's runbook_test.yml"),
       ),

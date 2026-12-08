@@ -46,6 +46,10 @@ describe("GitLabHttpClient bounds", () => {
     const client = yield* GitLabClient
     return yield* client.listLabels("glpat-test", "acme", "infra")
   }).pipe(Effect.provide(GitLabHttpClientLive))
+  const listRefs = Effect.gen(function* () {
+    const client = yield* GitLabClient
+    return yield* client.listRefs("glpat-test", "acme", "infra")
+  }).pipe(Effect.provide(GitLabHttpClientLive))
   const createPullRequest = Effect.gen(function* () {
     const client = yield* GitLabClient
     return yield* client.createPullRequest("glpat-test", {
@@ -106,7 +110,7 @@ describe("GitLabHttpClient bounds", () => {
     })
   })
 
-  it("fails a list GitLab counts past FORGE_HTTP.maxPages pages, reading only the first", async () => {
+  it("lists the first FORGE_HTTP.maxPages pages of labels GitLab counts past them, and says it is cut", async () => {
     let pages = 0
     mockFetch(() => {
       pages++
@@ -114,27 +118,57 @@ describe("GitLabHttpClient bounds", () => {
         headers: { "x-total-pages": String(FORGE_HTTP.maxPages + 1) },
       })
     })
-    const error = await Effect.runPromise(Effect.flip(listLabels))
-    expect(error).toMatchObject({
-      _tag: "GitLabApiError",
-      status: 0,
-      message: `GitLab listed more than ${FORGE_HTTP.maxPages} pages of labels.`,
-    })
-    expect(pages).toBe(1)
+    const listed = await Effect.runPromise(listLabels)
+    expect(listed.truncated).toBe(true)
+    expect(listed.names).toHaveLength(100 * FORGE_HTTP.maxPages)
+    expect(pages).toBe(FORGE_HTTP.maxPages)
   })
 
-  it("fails a list that goes on past FORGE_HTTP.maxPages pages, having read no more", async () => {
+  it("lists the first FORGE_HTTP.maxPages pages of labels that go on past them, and says it is cut, having read no more", async () => {
     let pages = 0
     mockFetch(() => {
       pages++
       const next = pages > FORGE_HTTP.maxPages + 1 ? {} : { "x-next-page": String(pages + 1) }
       return new Response(JSON.stringify(fullPage(pages)), { headers: next })
     })
-    const error = await Effect.runPromise(Effect.flip(listLabels))
+    const listed = await Effect.runPromise(listLabels)
+    expect(listed.truncated).toBe(true)
+    expect(listed.names).toHaveLength(100 * FORGE_HTTP.maxPages)
+    expect(listed.names.at(-1)).toBe(`label-${FORGE_HTTP.maxPages}-99`)
+    expect(pages).toBe(FORGE_HTTP.maxPages)
+  })
+
+  it("fails a list of branches GitLab counts past FORGE_HTTP.maxPages pages, reading only the first", async () => {
+    let pages = 0
+    mockFetch((url) => {
+      if (!url.includes("/branches")) return json([])
+      pages++
+      return new Response(JSON.stringify(fullPage(pages)), {
+        headers: { "x-total-pages": String(FORGE_HTTP.maxPages + 1) },
+      })
+    })
+    const error = await Effect.runPromise(Effect.flip(listRefs))
     expect(error).toMatchObject({
       _tag: "GitLabApiError",
       status: 0,
-      message: `GitLab listed more than ${FORGE_HTTP.maxPages} pages of labels.`,
+      message: `GitLab listed more than ${FORGE_HTTP.maxPages} pages of branches.`,
+    })
+    expect(pages).toBe(1)
+  })
+
+  it("fails a list of branches that goes on past FORGE_HTTP.maxPages pages, having read no more", async () => {
+    let pages = 0
+    mockFetch((url) => {
+      if (!url.includes("/branches")) return json([])
+      pages++
+      const next = pages > FORGE_HTTP.maxPages + 1 ? {} : { "x-next-page": String(pages + 1) }
+      return new Response(JSON.stringify(fullPage(pages)), { headers: next })
+    })
+    const error = await Effect.runPromise(Effect.flip(listRefs))
+    expect(error).toMatchObject({
+      _tag: "GitLabApiError",
+      status: 0,
+      message: `GitLab listed more than ${FORGE_HTTP.maxPages} pages of branches.`,
     })
     expect(pages).toBe(FORGE_HTTP.maxPages)
   })
@@ -275,8 +309,9 @@ describe("GitLabHttpClient bounds", () => {
               : json([{ name: "last" }]),
         }),
       )
-      expect(labels).toHaveLength(501)
-      expect(labels.at(-1)).toBe("last")
+      expect(labels.names).toHaveLength(501)
+      expect(labels.names.at(-1)).toBe("last")
+      expect(labels.truncated).toBe(false)
     })
   })
 })
@@ -781,7 +816,7 @@ describe("GitLabHttpClient.listLabels", () => {
 
     expect(requestedUrl!).toContain("/api/v4/projects/group%2Fsub%2Fproj/labels")
     expect(requestedUrl!).toContain("include_ancestor_groups=true")
-    expect(labels).toEqual(["bug", "enhancement"])
+    expect(labels).toEqual({ names: ["bug", "enhancement"], truncated: false })
   })
 })
 
@@ -845,7 +880,7 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
     )
 
     expect(requestedUrl!).toContain("https://gitlab.example.com/api/v4/projects/g%2Fp/labels")
-    expect(labels).toEqual(["bug"])
+    expect(labels).toEqual({ names: ["bug"], truncated: false })
   })
 
   it("defaults to gitlab.com when no base URL is given", async () => {

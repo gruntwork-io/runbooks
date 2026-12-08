@@ -1248,8 +1248,9 @@ export interface ViewData<P, V, R> {
 }
 
 /**
- * What a task's lookup reads (`Lookup`) of what the engine holds: only the
- * git credential, which the window never gets.
+ * What a task's lookup reads (`Lookup`) of what the engine holds: the git
+ * credential, which the window never gets, and the repository the task
+ * names.
  */
 export interface LookupInput {
   /**
@@ -1257,6 +1258,13 @@ export interface LookupInput {
    * block is signed in (`GitCredentialRef`). None when the task names none.
    */
   readonly gitCredential: Option.Option<GitCredentialRef>
+  /**
+   * The repository a reference of the task's names with the `repository`
+   * capability, once the block that made it is done: None before then, and
+   * for a task with no such reference. The engine sets it, never the
+   * request, which comes from the window.
+   */
+  readonly repository: Option.Option<RepositoryRef>
 }
 
 /**
@@ -1293,7 +1301,8 @@ export class LookupBadRequest extends Schema.TaggedError<LookupBadRequest>()("Lo
  * - It writes nothing, and the answer is not saved: a resumed session asks
  *   again. The answer goes to the window as the block gave it, so it holds
  *   no secret. What the block lists is the window's, never the credential:
- *   it gets `LookupInput.gitCredential` and nothing else the engine holds.
+ *   it gets `LookupInput.gitCredential` and `LookupInput.repository`, and
+ *   nothing else the engine holds.
  */
 export interface Lookup<P, R> {
   /**

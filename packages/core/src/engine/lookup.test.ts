@@ -7,6 +7,7 @@ import {
   defineTask,
   type GitCredentialRef,
   LookupFailed,
+  type RepositoryRef,
 } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -30,7 +31,10 @@ const blockId = Schema.decodeSync(BlockId)
 const TOKEN = "ghp-fake-token-for-the-lookup-test"
 
 /** What the toy's lookup was given, one entry for each answer it started. */
-const seen: Array<{ readonly credential: Option.Option<GitCredentialRef> }> = []
+const seen: Array<{
+  readonly credential: Option.Option<GitCredentialRef>
+  readonly repository: Option.Option<RepositoryRef>
+}> = []
 
 const Request = Schema.Union([
   Schema.Struct({ ask: Schema.Literal("echo") }),
@@ -53,9 +57,12 @@ const find = defineTask({
   name: "Find",
   since: "0.1.0",
   class: "task",
-  props: Schema.Struct({ gitAuthId: Schema.optionalKey(BlockId) }),
+  props: Schema.Struct({
+    gitAuthId: Schema.optionalKey(BlockId),
+    repository: Schema.optionalKey(BlockId),
+  }),
   children: { kind: "none" },
-  references: { gitAuthId: "git-credential" },
+  references: { gitAuthId: "git-credential", repository: "repository" },
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["network"],
@@ -68,7 +75,7 @@ const find = defineTask({
     request: Request,
     reply: Reply,
     answer: (_p, input, request) => {
-      seen.push({ credential: input.gitCredential })
+      seen.push({ credential: input.gitCredential, repository: input.repository })
       switch (request.ask) {
         case "echo":
           return Effect.succeed({
@@ -240,6 +247,33 @@ describe("a task's lookup, asked by a person", () => {
           expect(refused instanceof LookupRefused && refused.message).toContain("git")
           // Only the block that names none got to answer.
           expect(seen).toHaveLength(1)
+        }),
+    )
+  })
+
+  it("gives the lookup the repository the task names once its block is done, and none before, after a reset, or when the task names none", async () => {
+    await withLookups(
+      '<Clone id="clone" url="https://github.com/acme/infra.git" />\n\n<Find id="find" repository="clone" />\n\n<Find id="bare" />',
+      ({ person, session }) =>
+        Effect.gen(function* () {
+          const repositoryAsked = (block: string) =>
+            Effect.gen(function* () {
+              yield* asks(person, session, { ask: "echo" }, block)
+              return seen.at(-1)?.repository
+            })
+          expect(yield* repositoryAsked("find")).toEqual(Option.none())
+          yield* person.RunBlock({ session, block: blockId("clone") })
+          yield* person.WaitForBlock({ session, block: blockId("clone"), timeoutMillis: 5000 })
+          const given = yield* repositoryAsked("find")
+          expect(given !== undefined && Option.isSome(given)).toBe(true)
+          if (given !== undefined && Option.isSome(given)) {
+            expect(given.value.block).toBe(blockId("clone"))
+            expect(given.value.path).toMatch(/^\/work\/.+\/infra$/)
+          }
+          // A task that names none gets none, whatever else was made.
+          expect(yield* repositoryAsked("bare")).toEqual(Option.none())
+          yield* person.ResetBlock({ session, block: blockId("clone") })
+          expect(yield* repositoryAsked("find")).toEqual(Option.none())
         }),
     )
   })

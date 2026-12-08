@@ -1220,6 +1220,7 @@ function typedView<Common extends Omit<FieldView, "type">>(
         ...common,
         type: field.type,
         ...(field.multiline && { multiline: field.multiline }),
+        ...(field.markdown && { markdown: field.markdown }),
         ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
         ...(field.browse === undefined ? {} : { browse: field.browse }),
       }

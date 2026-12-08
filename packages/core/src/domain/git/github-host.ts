@@ -126,3 +126,63 @@ export function isGitHubHost(host: string, knownHosts: Iterable<string> = []): b
   }
   return false
 }
+
+/** The github.com / ghe.com token vars, in Runbooks' (golang-parity) order. */
+export const GITHUB_TOKEN_ENV_VARS = ["GITHUB_TOKEN", "GH_TOKEN"] as const
+
+/** The GHES token vars, in gh's own precedence order. */
+export const GITHUB_ENTERPRISE_TOKEN_ENV_VARS = [
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+] as const
+
+/** A blank env var counts as unset (as in gh). */
+const isSetEnvVar = (value: string | undefined): value is string =>
+  value !== undefined && value.trim().length > 0
+
+/** `<prefix>GH_HOST`, raw and unnormalized; blank counts as unset. */
+export const configuredGhHost = (
+  env: Record<string, string | undefined>,
+  prefix = "",
+): string | undefined => {
+  const value = env[`${prefix}GH_HOST`]
+  return isSetEnvVar(value) ? value : undefined
+}
+
+/**
+ * The host gh's env conventions bind each env token to — each token goes to
+ * exactly ONE host and is never transmitted anywhere else:
+ *
+ *   - GITHUB_TOKEN / GH_TOKEN → GH_HOST when it names github.com or a
+ *     `*.ghe.com` tenant, otherwise github.com. (gh sends these to github.com
+ *     AND ghe.com hosts; Runbooks is stricter: one host, so a github.com token
+ *     never reaches a ghe.com tenant or the reverse.)
+ *   - GH_ENTERPRISE_TOKEN / GITHUB_ENTERPRISE_TOKEN → GH_HOST when it names a
+ *     GHES host, otherwise nowhere. (gh sends these to ANY GHES host; a
+ *     runbook-authored `host` could then harvest them, so the binding pins
+ *     them to the host the user chose.)
+ *
+ * A GH_HOST that is set but unparseable binds NOTHING — falling back to
+ * github.com would send a corporate token cross-origin on a typo.
+ *
+ * Prefixed tokens (the `{env:{prefix}}` variant) are bound the same way by
+ * `<PREFIX>GH_HOST` — never by the unprefixed GH_HOST (as for GitLab's
+ * prefixed host vars).
+ */
+export interface GitHubEnvBindings {
+  readonly standard?: string
+  readonly enterprise?: string
+}
+
+export const githubEnvBindings = (
+  env: Record<string, string | undefined>,
+  prefix = "",
+): GitHubEnvBindings => {
+  const raw = configuredGhHost(env, prefix)
+  if (raw === undefined) return { standard: DEFAULT_GITHUB_HOST }
+  const ghHost = tryNormalizeGitHubHost(raw)
+  if (!ghHost) return {}
+  return githubHostKind(ghHost) === "ghes"
+    ? { standard: DEFAULT_GITHUB_HOST, enterprise: ghHost }
+    : { standard: ghHost }
+}

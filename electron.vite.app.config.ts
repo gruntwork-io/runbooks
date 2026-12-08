@@ -73,6 +73,12 @@ export default defineConfig({
           // The boilerplate WASM's worker thread, which main starts by this
           // file's name beside its own (BoilerplateWasm.worker).
           wasmWorker: path.join(ROOT, "packages/platform-node/src/layers/wasmWorker.ts"),
+          // The worker thread that reads a preview's markdown, which main
+          // starts by this file's name beside its own (`nodePreviewParser`).
+          previewParserWorker: path.join(
+            ROOT,
+            "packages/platform-node/src/layers/previewParserWorker.ts",
+          ),
         },
         // Bundles the templates of the installed `runbooks` launchers
         // (packages/app-main/src/system/cli-launcher/), which main imports

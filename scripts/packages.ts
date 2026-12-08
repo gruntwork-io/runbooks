@@ -49,7 +49,7 @@ export const PACKAGES: Record<PackageName, Package> = {
     dir: "packages/app-renderer",
     mayImport: ["blocks-core", "core", "blocks", "ui"],
   },
-  /** The `runbooks` command: open, test, validate, mcp. */
+  /** The `runbooks` test runner: test, validate, mcp. It has no `open`: the app's launcher starts the app. */
   cli: { dir: "packages/cli", mayImport: ["blocks-core", "core", "platform-node", "blocks"] },
 }
 

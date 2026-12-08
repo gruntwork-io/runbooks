@@ -12,7 +12,7 @@
  */
 import { Effect } from "effect"
 import type { Schema } from "effect"
-import type { LookedUp } from "@runbooks/blocks/viewMap"
+import type { LookedUp } from "@runbooks/ui/lookup"
 import type { BlockView, EngineClient, SessionId } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 

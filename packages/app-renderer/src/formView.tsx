@@ -19,18 +19,20 @@
  * folds though it starts open (`foldable`), has a heading that opens and
  * closes it, today's small muted toggle with its chevron
  * (CollapsibleToggle.tsx, as GitClone's Additional Settings); any other is
- * a heading over a rule. A field the person can change back to
- * its default has a Reset that sends the default. One that holds a template
- * (`FieldView.parts`), its linked default or, once the person leaves its
- * box, a value typed with `{{ }}` that renders, draws it as today's chips
- * (`templateValue.tsx`): a chip types over its part alone, as `SetValues`
- * takes it (`parts`), and shows what was typed until the engine has caught
- * up, as a field does; the field's Reset, which a value typed over a part
- * also shows, links the whole of it again; its Clear puts the focus in the
- * control that takes its place. A value typed over a part that reads a
- * secret shows as one (`Hidden`), as the engine's view of it does. A map
- * whose linked default is one template for the whole map draws the entries
- * it comes to, once it comes to some, as a map's rows (`linkedEntries`).
+ * a heading over a rule. After each section, outside its fold, it draws a
+ * mount a block's view may draw into (`SectionMount`). A field the person
+ * can change back to its default has a Reset that sends the default. One
+ * that holds a template (`FieldView.parts`), its linked default or, once
+ * the person leaves its box, a value typed with `{{ }}` that renders,
+ * draws it as today's chips (`templateValue.tsx`): a chip types over its
+ * part alone, as `SetValues` takes it (`parts`), and shows what was typed
+ * until the engine has caught up, as a field does; the field's Reset,
+ * which a value typed over a part also shows, links the whole of it again;
+ * its Clear puts the focus in the control that takes its place. A value
+ * typed over a part that reads a secret shows as one (`Hidden`), as the
+ * engine's view of it does. A map whose linked default is one template
+ * for the whole map draws the entries it comes to, once it comes to some,
+ * as a map's rows (`linkedEntries`).
  *
  * A field's error, a rule's as well as "is required", shows once the person
  * leaves the field, or presses the block's run (`ShownErrors`), as today's.
@@ -40,13 +42,19 @@
  * and enters what the person picks as if they had typed it, then shows the
  * field's error, as leaving it does. Why no path came shows under it.
  *
+ * A text field of several lines that holds markdown (`FieldView.markdown`),
+ * such as a pull request's description, has today's Write and Preview over
+ * its box (`writeAndPreview.tsx`): Preview shows what the engine makes of the
+ * text the run will send (`FieldView.resolvedValue`, else the value), which
+ * the window asks it for (`preview`).
+ *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
  *
  * Field types are a closed set: the switch over them names every one.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
-import { SlotMount, usePlaceholder } from "./fieldSlots.tsx"
+import { SectionMount, SlotMount, useOptions, usePlaceholder } from "./fieldSlots.tsx"
 import {
   Tooltip,
   TooltipArrow,
@@ -66,7 +74,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react"
-import { type FocusEvent, type ReactNode, useId, useState } from "react"
+import { Fragment, type FocusEvent, type ReactNode, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import {
   type BlockView,
@@ -82,8 +90,10 @@ import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateV
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
+import type { Previewed } from "./previewMarkdown.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { ValueNote } from "./valueNote.tsx"
+import { WriteAndPreview } from "./writeAndPreview.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
 export type FieldValue = NonNullable<FieldView["default"]>
@@ -128,6 +138,32 @@ const isReadOnly = (field: FieldView): boolean => field.readOnly !== undefined
 /** The engine's value of `field`, when it shows one. */
 const shownBy = (field: FieldView): FieldValue | undefined =>
   field.value?._tag === "Shown" ? field.value.value : undefined
+
+/**
+ * Whether the form draws Write and Preview over `field`'s box: a text of
+ * several lines that holds markdown (`FieldView.markdown`, drawn only with
+ * `multiline`), and not a secret, which a preview would draw where anyone
+ * can read it.
+ */
+const writesMarkdown = (field: FieldView): boolean =>
+  field.type === "string" && field.multiline === true && field.markdown === true && !field.sensitive
+
+/**
+ * What the run will send of a markdown field, which Preview shows: what
+ * its value comes to (`FieldView.resolvedValue`) while the engine's view is
+ * of the value shown, else the value as typed, which the view has not caught
+ * up with.
+ */
+function sentText(field: FieldView, value: FieldValue | undefined): string {
+  const comes = field.resolvedValue
+  if (
+    comes?._tag === "Shown" &&
+    typeof comes.value === "string" &&
+    Equal.equals(value, shownBy(field))
+  )
+    return comes.value
+  return textOf(value)
+}
 
 type Sequence = NonNullable<BlockView["sequence"]>
 
@@ -354,6 +390,7 @@ export function FormView({
   sequence,
   enter,
   pick,
+  preview,
   runbook,
   session,
   onPage,
@@ -377,6 +414,8 @@ export function FormView({
   ) => Effect.Effect<SetValuesResult["sequence"]>
   /** Shows the OS's dialog for a field's Browse…, and gives what came of it (`pickPath.ts`). */
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
+  /** Asks the engine for the preview of a markdown field's text (`previewMarkdown.ts`). */
+  readonly preview: (text: string) => Effect.Effect<Previewed>
   /** The runbook file and the session that has it open, which a description is walked with. */
   readonly runbook: string
   readonly session: string
@@ -469,6 +508,7 @@ export function FormView({
         onReset={resettable(field, value) ? () => change(field.name, field.default) : undefined}
         onLeave={() => onLeave(field.name)}
         pick={pick}
+        preview={preview}
         runbook={runbook}
         session={session}
       />
@@ -483,14 +523,16 @@ export function FormView({
         section === undefined ? (
           inRun.map(drawn)
         ) : (
-          <FormSection
-            key={`${index}-${section}`}
-            name={section}
-            shape={sections.find(({ name }) => name === section)}
-            erred={inRun.some((field) => field.error !== undefined)}
-          >
-            {inRun.map(drawn)}
-          </FormSection>
+          <Fragment key={`${index}-${section}`}>
+            <FormSection
+              name={section}
+              shape={sections.find(({ name }) => name === section)}
+              erred={inRun.some((field) => field.error !== undefined)}
+            >
+              {inRun.map(drawn)}
+            </FormSection>
+            <SectionMount section={section} />
+          </Fragment>
         ),
       )}
     </div>
@@ -564,6 +606,10 @@ interface ControlProps<Field extends FieldView = FieldView> {
   readonly onPart: (key: string, value: string | null) => void
   /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
   readonly onPage: ReadonlySet<string>
+  /** For a list: the names a view's slot gave it to be chosen from (`useOptions`). Absent: it is typed. */
+  readonly options?: ReadonlyArray<string>
+  /** For a list: what a view's slot says in its empty box, in place of its own words. */
+  readonly placeholder?: string
 }
 
 /**
@@ -600,14 +646,16 @@ function FormField({
   onReset,
   onLeave,
   pick,
+  preview,
   runbook,
   session,
-}: Omit<ControlProps, "id" | "labelId"> & {
+}: Omit<ControlProps, "id" | "labelId" | "options" | "placeholder"> & {
   /** Puts the field's default back, when it holds another value the person can change. */
   readonly onReset: (() => void) | undefined
   /** The focus left the field, from a control or a button in it. */
   readonly onLeave: () => void
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
+  readonly preview: (text: string) => Effect.Effect<Previewed>
   readonly runbook: string
   readonly session: string
 }) {
@@ -620,11 +668,16 @@ function FormField({
   )
   const field =
     written.type === "string" && placeholder !== undefined ? { ...written, placeholder } : written
+  // And of a list, the names to choose from, as the Labels of a pull request are the repository's.
+  const options = useOptions(written.name)
   // As a name or a tooltip says the label: no mark can be drawn there.
   const named = markedOneLine(fieldLabel(field.name))
   // While the dialog shows, and why the last Browse… brought no path.
   const [picking, setPicking] = useState(false)
   const [notPicked, setNotPicked] = useState<string | undefined>(undefined)
+  // A list with none to choose from and none chosen has nothing to show: its slot's node still does.
+  if (field.type === "list" && options?.length === 0 && (!isList(value) || value.length === 0))
+    return <SlotMount field={field.name} bare />
   const leave = (event: FocusEvent<HTMLDivElement>) => {
     const to = event.relatedTarget
     // Focus moving within the field, as from its box to its Reset, doesn't leave it.
@@ -656,6 +709,8 @@ function FormField({
       onChange={onChange}
       onPart={onPart}
       onPage={onPage}
+      {...(field.type === "list" && options !== undefined ? { options } : {})}
+      {...(field.type === "list" && placeholder !== undefined ? { placeholder } : {})}
     />
   )
   const browse = field.type === "string" && !field.sensitive ? field.browse : undefined
@@ -706,6 +761,14 @@ function FormField({
         </Button>
       </div>
     )
+  // Today's Write and Preview over a markdown field's box.
+  const entry = writesMarkdown(field) ? (
+    <WriteAndPreview text={sentText(field, value)} preview={preview}>
+      {control}
+    </WriteAndPreview>
+  ) : (
+    control
+  )
   const reset =
     onReset === undefined ? null : (
       <button
@@ -756,7 +819,7 @@ function FormField({
             {tip}
             {reset}
           </div>
-          {control}
+          {entry}
         </>
       )}
       {/* A secret is not said again where anyone can read it. */}
@@ -945,6 +1008,9 @@ function Control(props: ControlProps) {
     case "enum":
       return <EnumControl {...props} field={field} />
     case "list": {
+      // The names a view's slot gave are a list's choices, whatever the field's own items say.
+      if (props.options !== undefined)
+        return <ChoicesControl {...props} field={field} shown={{ options: props.options }} />
       // Options still to come, or none, leave a list for typing its items.
       const { items } = field
       if (items?._tag === "Choices" && (items.options ?? []).length > 0)
@@ -1171,6 +1237,7 @@ function ChoicesControl({
   field,
   shown,
   value,
+  placeholder,
   onChange,
 }: ControlProps<ViewOf<"list">> & { readonly shown: Shown }) {
   const options = shown.options ?? []
@@ -1199,7 +1266,11 @@ function ChoicesControl({
         >
           <PopoverTrigger asChild>
             <button type="button" id={id} role="combobox" className="form-choices-picker">
-              {chosen.length > 0 ? `${chosen.length} selected` : "Select options..."}
+              {chosen.length > 0
+                ? `${chosen.length} selected`
+                : placeholder === undefined
+                  ? "Select options..."
+                  : markedOneLine(placeholder)}
               <ChevronsUpDown aria-hidden="true" />
             </button>
           </PopoverTrigger>
@@ -1221,7 +1292,8 @@ function ChoicesControl({
                   {options.map((option) => (
                     <CommandItem
                       key={option}
-                      value={option}
+                      // The item's value is an attribute of the page: with each invisible character marked.
+                      value={markedOneLine(option)}
                       keywords={[labelOf(option)]}
                       aria-checked={chosen.includes(option)}
                       onSelect={() => toggle(option)}
@@ -1319,7 +1391,7 @@ function EntryList({
 }
 
 /** A list: a box to type an entry, added with Enter or Add, then its entries. */
-function ListControl({ id, field, value, onChange }: ControlProps) {
+function ListControl({ id, field, value, placeholder, onChange }: ControlProps) {
   const items = isList(value) ? value : []
   const [text, setText] = useState("")
   const add = () => {
@@ -1335,7 +1407,11 @@ function ListControl({ id, field, value, onChange }: ControlProps) {
           <input
             type="text"
             id={id}
-            placeholder="Type an entry and press Enter..."
+            placeholder={
+              placeholder === undefined
+                ? "Type an entry and press Enter..."
+                : markedOneLine(placeholder)
+            }
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {

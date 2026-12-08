@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react"
 import { BlockId, type BlockView, FieldView, ValueLine } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
+import type { Previewed } from "./previewMarkdown.ts"
 import { installDom } from "./testDom.ts"
 
 // The form as a person uses it: they type and click in a jsdom page, and the
@@ -93,6 +94,18 @@ function lateEngine(
   const browsed: Array<PathBrowse> = []
   // The dialog on screen, while the test holds it open.
   let dialog: Promise<void> | undefined
+  // What the engine gives each Preview, and the text each asked it to preview.
+  let previewAnswer: Previewed = { _tag: "Previewed", tree: { type: "root", children: [] } }
+  const previewed: Array<string> = []
+  // The previews the engine is slow to answer, while the test holds them.
+  let held: Promise<void> | undefined
+  const preview = (text: string) =>
+    Effect.suspend(() => {
+      previewed.push(text)
+      return held === undefined
+        ? Effect.succeed(previewAnswer)
+        : Effect.promise(() => held!).pipe(Effect.map(() => previewAnswer))
+    })
   const pick = (browse: PathBrowse) =>
     Effect.suspend(() => {
       browsed.push(browse)
@@ -123,6 +136,7 @@ function lateEngine(
         sequence={now.sequence}
         enter={enter}
         pick={pick}
+        preview={preview}
         runbook="/work/runbook.mdx"
         session="s-1"
         onPage={onPage}
@@ -140,6 +154,20 @@ function lateEngine(
     waiting: () => waiting.length,
     /** What each Browse… asked the dialog for. */
     browsed,
+    /** The text of each Preview the form asked the engine for. */
+    previewed,
+    /** Has the engine give `answer` to each Preview from now on. */
+    previews: (answer: Previewed) => {
+      previewAnswer = answer
+    },
+    /** Keeps the engine from answering a Preview from now on, until the function it gives is called. */
+    holdsPreviews: () => {
+      let release = () => {}
+      held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return release
+    },
     /** Has the OS's dialog give `answer` to each Browse… from now on. */
     picks: (answer: Picked) => {
       picked = answer
@@ -945,6 +973,324 @@ describe("FormView's read-only tabs", () => {
   })
 })
 
+describe("FormView's Write and Preview", () => {
+  const words = (value: string): TreeNode => ({ type: "text", value })
+  const paragraph = (...children: TreeNode[]): TreeNode => ({ type: "paragraph", children })
+  const root = (...children: TreeNode[]): Previewed => ({
+    _tag: "Previewed",
+    tree: { type: "root", children },
+  })
+  /** What the engine gives for "## Summary\n- Adds the VPC module". */
+  const SUMMARY = root(
+    { type: "heading", depth: 2, children: [words("Summary")] },
+    {
+      type: "list",
+      ordered: false,
+      start: null,
+      spread: false,
+      children: [
+        {
+          type: "listItem",
+          spread: false,
+          checked: null,
+          children: [paragraph(words("Adds the VPC module"))],
+        },
+      ],
+    },
+  )
+  const TEXT = "## Summary\n- Adds the VPC module"
+  /** A pull request's description, as its block gives it: several lines of markdown. */
+  const description = (rest: Rest<"string"> = {}) =>
+    field("PRDescription", "string", { multiline: true, markdown: true, ...rest })
+  const tab = (name: string) => screen.getByRole("tab", { name })
+  const chosen = () =>
+    screen
+      .getAllByRole("tab")
+      .filter((each) => each.getAttribute("aria-selected") === "true")
+      .map((each) => each.textContent)
+  const panel = () => screen.getByRole("tabpanel")
+
+  it("draws Write and Preview over the box of a multiline markdown string, Write chosen, and the box is still named by its label", () => {
+    const engine = lateEngine([description({ value: shown(TEXT) })])
+    engine.page()
+    expect(
+      inside(screen.getByRole("tablist", { name: "Write or preview" }))
+        .getAllByRole("tab")
+        .map((each) => each.textContent),
+    ).toEqual(["Write", "Preview"])
+    expect(chosen()).toEqual(["Write"])
+    expect(box("PR Description").tagName).toBe("TEXTAREA")
+    expect(box("PR Description").value).toBe(TEXT)
+    // Nothing is previewed until Preview is clicked.
+    expect(engine.previewed).toEqual([])
+  })
+
+  it("draws Write and Preview over any multiline markdown string, whatever its name", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("ReleaseNotes", "string", { multiline: true, markdown: true, value: shown(TEXT) }),
+    ])
+    engine.previews(SUMMARY)
+    engine.page()
+    expect(
+      inside(screen.getByRole("tablist", { name: "Write or preview" }))
+        .getAllByRole("tab")
+        .map((each) => each.textContent),
+    ).toEqual(["Write", "Preview"])
+    await user.click(tab("Preview"))
+    expect(await screen.findByRole("heading", { name: "Summary", level: 2 })).toBeDefined()
+    expect(engine.previewed).toEqual([TEXT])
+  })
+
+  it("draws no tabs on a string that is not both multiline and markdown, nor on a secret", () => {
+    lateEngine([
+      field("Title", "string", { markdown: true }),
+      field("Notes", "string", { multiline: true }),
+      field("Token", "string", { multiline: true, markdown: true, sensitive: true }),
+      field("Count", "int"),
+    ]).page()
+    expect(screen.queryAllByRole("tab").length).toBe(0)
+  })
+
+  it("shows what the engine gives for the box's text in place of the box, once for each click of Preview", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown(TEXT) })])
+    engine.previews(SUMMARY)
+    engine.page()
+    await user.click(tab("Preview"))
+    expect(chosen()).toEqual(["Preview"])
+    expect(await screen.findByRole("heading", { name: "Summary", level: 2 })).toBeDefined()
+    expect(inside(panel()).getByRole("listitem").textContent).toBe("Adds the VPC module")
+    expect(screen.queryByRole("textbox", { name: "PR Description" })).toBeNull()
+    expect(engine.previewed).toEqual([TEXT])
+    // A second click on the chosen tab asks nothing more.
+    await user.click(tab("Preview"))
+    expect(engine.previewed).toEqual([TEXT])
+  })
+
+  it("gives the box back with its text on Write, asks nothing, and asks again for the next Preview", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown(TEXT) })])
+    engine.previews(SUMMARY)
+    engine.page()
+    await user.click(tab("Preview"))
+    await screen.findByRole("heading", { name: "Summary" })
+    await user.click(tab("Write"))
+    expect(chosen()).toEqual(["Write"])
+    expect(box("PR Description").value).toBe(TEXT)
+    expect(screen.queryByRole("heading", { name: "Summary" })).toBeNull()
+    expect(engine.previewed).toEqual([TEXT])
+    await user.click(tab("Preview"))
+    await waitFor(() => expect(engine.previewed).toEqual([TEXT, TEXT]))
+  })
+
+  it("previews the text the person typed, which the engine has not answered yet", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown("## Summary") })])
+    engine.page()
+    await user.type(box("PR Description"), "{Enter}- Adds the VPC module")
+    await user.click(tab("Preview"))
+    await waitFor(() => expect(engine.previewed).toEqual([TEXT]))
+  })
+
+  it("previews what a value with {{ }} comes to, as the run sends it, a linked default's and a typed one's, until the person types over it", async () => {
+    const user = userEvent.setup()
+    const written = "Fixes {{ .inputs.ticket }}"
+    // A linked default, which the form draws as chips in place of its box.
+    const linked = lateEngine([
+      description({
+        default: written,
+        linkedDefault: true,
+        value: shown(written),
+        resolvedValue: shown("Fixes ACME-1"),
+      }),
+    ])
+    linked.page()
+    await user.click(tab("Preview"))
+    await waitFor(() => expect(linked.previewed).toEqual(["Fixes ACME-1"]))
+    cleanup()
+    const typed = lateEngine([
+      description({ value: shown(written), resolvedValue: shown("Fixes ACME-1") }),
+    ])
+    typed.page()
+    await user.click(tab("Preview"))
+    await waitFor(() => expect(typed.previewed).toEqual(["Fixes ACME-1"]))
+    await user.click(tab("Write"))
+    await user.type(box("PR Description"), " now")
+    await user.click(tab("Preview"))
+    await waitFor(() => expect(typed.previewed).toEqual(["Fixes ACME-1", `${written} now`]))
+  })
+
+  it("asks again for the text it shows when the text changes under it, so it never shows an older one", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown("one") })])
+    engine.page()
+    await user.click(tab("Preview"))
+    await waitFor(() => expect(engine.previewed).toEqual(["one"]))
+    engine.previews(root(paragraph(words("two"))))
+    await engine.show([description({ value: shown("two") })])
+    await waitFor(() => expect(engine.previewed).toEqual(["one", "two"]))
+    expect(await screen.findByText("two")).toBeDefined()
+  })
+
+  it("shows no preview of an older text while the engine reads the newer one", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown("one") })])
+    engine.previews(root(paragraph(words("what one comes to"))))
+    engine.page()
+    await user.click(tab("Preview"))
+    expect(await screen.findByText("what one comes to")).toBeDefined()
+    const answer = engine.holdsPreviews()
+    engine.previews(root(paragraph(words("what two comes to"))))
+    await engine.show([description({ value: shown("two") })])
+    await waitFor(() => expect(engine.previewed).toEqual(["one", "two"]))
+    expect(screen.queryByText("what one comes to")).toBeNull()
+    expect(panel().getAttribute("aria-busy")).toBe("true")
+    answer()
+    expect(await screen.findByText("what two comes to")).toBeDefined()
+    expect(panel().getAttribute("aria-busy")).toBe("false")
+  })
+
+  it("says there is nothing to preview for an empty text or one of spaces and line breaks, and asks the engine nothing", async () => {
+    const user = userEvent.setup()
+    for (const value of [undefined, shown(""), shown("  \n ")]) {
+      const engine = lateEngine([description(value === undefined ? {} : { value })])
+      engine.page()
+      await user.click(tab("Preview"))
+      expect(screen.getByText("Nothing to preview")).toBeDefined()
+      expect(engine.previewed).toEqual([])
+      cleanup()
+    }
+  })
+
+  it("says why a text is not previewed, in the engine's words, and why no preview came", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown(TEXT) })])
+    const refused =
+      "The text holds more than 1,000 list items, the most a preview reads, so it isn't previewed. It is sent as written."
+    engine.previews({ _tag: "Refused", said: refused })
+    engine.page()
+    await user.click(tab("Preview"))
+    expect(await screen.findByText(refused)).toBeDefined()
+    expect(screen.queryByRole("heading")).toBeNull()
+    await user.click(tab("Write"))
+    const failed = "Couldn't preview: The engine did not answer: the connection closed"
+    engine.previews({ _tag: "Failed", said: failed })
+    await user.click(tab("Preview"))
+    expect((await screen.findByRole("alert")).textContent).toBe(failed)
+  })
+
+  it("draws the tree as the walk draws a text with no runbook: HTML as text, and an image, remote or in assets/, as its alt text and address", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown(TEXT) })])
+    engine.previews(
+      root(
+        paragraph(
+          { type: "html", value: "<img src=x onerror=alert(1)>" },
+          { type: "image", url: "https://example.com/logo.png", alt: "Logo" },
+          { type: "image", url: "assets/diagram.png", alt: "Diagram" },
+        ),
+      ),
+    )
+    engine.page()
+    await user.click(tab("Preview"))
+    await screen.findByText(/Logo/)
+    expect(panel().querySelector("img")).toBeNull()
+    expect(panel().textContent).toContain("<img src=x onerror=alert(1)>")
+    expect(panel().textContent).toContain("Image: Logo (https://example.com/logo.png)")
+    expect(panel().textContent).toContain("Image: Diagram (assets/diagram.png)")
+  })
+
+  it("moves between Write and Preview with the arrow keys, Home and End, and holds one tab in the tab order", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown(TEXT) })])
+    engine.previews(SUMMARY)
+    engine.page()
+    const order = () => screen.getAllByRole("tab").map((each) => [each.textContent, each.tabIndex])
+    expect(order()).toEqual([
+      ["Write", 0],
+      ["Preview", -1],
+    ])
+    expect(tab("Write").getAttribute("aria-controls")).toBe(panel().id)
+    expect(tab("Preview").hasAttribute("aria-controls")).toBe(false)
+    tab("Write").focus()
+    await user.keyboard("{ArrowRight}")
+    expect(chosen()).toEqual(["Preview"])
+    expect(document.activeElement).toBe(tab("Preview"))
+    expect(order()).toEqual([
+      ["Write", -1],
+      ["Preview", 0],
+    ])
+    expect(await screen.findByRole("heading", { name: "Summary" })).toBeDefined()
+    // Past the last tab is the first, and before the first is the last.
+    await user.keyboard("{ArrowRight}")
+    expect(chosen()).toEqual(["Write"])
+    expect(document.activeElement).toBe(tab("Write"))
+    await user.keyboard("{ArrowLeft}")
+    expect(chosen()).toEqual(["Preview"])
+    await user.keyboard("{Home}")
+    expect(chosen()).toEqual(["Write"])
+    await user.keyboard("{End}")
+    expect(chosen()).toEqual(["Preview"])
+    // A tab names the panel it controls only while that panel is drawn.
+    expect(tab("Preview").getAttribute("aria-controls")).toBe(panel().id)
+    expect(tab("Write").hasAttribute("aria-controls")).toBe(false)
+  })
+
+  it("draws Preview as tall as the box it takes the place of, as today's", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown(TEXT) })])
+    engine.previews(SUMMARY)
+    engine.page()
+    // The test's page has no layout: give the box's panel a window's height.
+    Object.defineProperty(panel(), "offsetHeight", { configurable: true, value: 180 })
+    await user.click(tab("Preview"))
+    expect(panel().style.height).toBe("180px")
+  })
+
+  it("draws a task list's boxes ticked or not, and not to be ticked, as today's preview does", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown("- [x] done\n- [ ] to do") })])
+    const item = (checked: boolean, value: string): TreeNode => ({
+      type: "listItem",
+      spread: false,
+      checked,
+      children: [paragraph(words(value))],
+    })
+    engine.previews(
+      root({
+        type: "list",
+        ordered: false,
+        start: null,
+        spread: false,
+        children: [item(true, "done"), item(false, "to do")],
+      }),
+    )
+    engine.page()
+    await user.click(tab("Preview"))
+    const boxes = await inside(panel()).findAllByRole("checkbox")
+    expect(
+      boxes.map((each) => [
+        (each as HTMLInputElement).checked,
+        (each as HTMLInputElement).disabled,
+      ]),
+    ).toEqual([
+      [true, true],
+      [false, true],
+    ])
+  })
+
+  it("previews a read-only description too, whose box takes no typing", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown(TEXT), readOnly: "locked" })])
+    engine.previews(SUMMARY)
+    engine.page()
+    expect(box("PR Description (locked)").disabled).toBe(true)
+    await user.click(tab("Preview"))
+    expect(await screen.findByRole("heading", { name: "Summary" })).toBeDefined()
+  })
+})
+
 describe("FormView's lists and maps", () => {
   const within = (name: string) => screen.getByTestId(`field-${name}`)
   const entries = (name: string) =>
@@ -1088,6 +1434,23 @@ describe("FormView's lists and maps", () => {
     expect(screen.getByRole("option", { name: "eu-west-1" }).getAttribute("aria-checked")).toBe(
       "true",
     )
+  })
+
+  it("stores an option that holds invisible characters as it is written when it is picked, in a list with x-options", async () => {
+    const user = userEvent.setup()
+    const hostile = "us\u202Eeast\u200B1"
+    const engine = lateEngine([
+      field("Regions", "list", {
+        items: { _tag: "Choices", options: [hostile, "eu-west-1"] },
+        value: shown([]),
+      }),
+    ])
+    engine.page()
+    await user.click(screen.getByRole("combobox", { name: "Regions" }))
+    await user.click(screen.getAllByRole("option")[0] as HTMLElement)
+    expect(engine.sent).toEqual([{ Regions: [hostile] }])
+    await user.click(screen.getAllByRole("option")[1] as HTMLElement)
+    expect(engine.sent.at(-1)).toEqual({ Regions: [hostile, "eu-west-1"] })
   })
 
   it("shows a chosen value the options don't list as a chip, keeps it, and removes it", async () => {

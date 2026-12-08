@@ -48,6 +48,7 @@ import { withinRenderSize } from "../domain/files/renderSize.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { GitClient } from "../services/GitClient.ts"
+import { PreviewParser } from "../services/PreviewParser.ts"
 import { SystemTrust } from "../services/SystemTrust.ts"
 import { Trash } from "../services/Trash.ts"
 import {
@@ -82,6 +83,7 @@ import {
   type OpenSession,
   type Origin,
   type PersonOnly,
+  type PreviewMarkdown,
   type ReadEvents,
   type ReloadFiles,
   type RenameSession,
@@ -219,6 +221,8 @@ export interface EngineShape {
   readonly getRepositoryFile: Command<typeof GetRepositoryFile, Caller>
   /** Person only: what an account can see is the person's to choose from. */
   readonly lookup: Command<typeof Lookup, Caller>
+  /** Person only: what a preview draws is the person's to look at. The text is never logged. */
+  readonly previewMarkdown: Command<typeof PreviewMarkdown, Caller>
   /** Enters values as if typed. An agent's are reviewed; a value a person changes is not. */
   readonly setValues: Command<typeof SetValues, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
@@ -398,6 +402,16 @@ const RENDER_FOLDER_MODE = 0o700
  */
 const MAX_REMOTE_RUNBOOKS = 256
 
+/**
+ * The most characters, as JSON, of the tree a preview gives
+ * (`previewTree`), so the most the window is sent and walks: 24 times the
+ * most text a preview takes, 1.57 million. The limits on the text do not
+ * bound its tree, which is many times the text's size: the most text, of
+ * lines of `>a`, comes to 1.59 million and is refused, and three quarters
+ * of it is drawn.
+ */
+const MAX_PREVIEW_TREE_CHARS = 24 * LIMITS.maxPreviewMarkdownChars
+
 const decodeSessionId = Schema.decodeSync(SessionId)
 const isAbsolutePath = Schema.is(AbsolutePath)
 /** Not a type guard: the payload is typed as a string whether or not a transport decoded it. */
@@ -488,6 +502,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         const store = yield* SessionStore
         const files = yield* FileSystem
         const renderer = yield* BoilerplateRenderer
+        const previews = yield* PreviewParser
         const trash = yield* Effect.serviceOption(Trash)
         /**
          * Deletes the session's folders: its working folder to the trash,
@@ -1590,6 +1605,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           lookup: Effect.fn("Engine.lookup")(function* ({ session, block, request }) {
             yield* personOnly("Lookup")
             return yield* (yield* lookup(session)).lookup(block, request)
+          }),
+
+          // No log line, span attribute or error holds `text`: a person's draft may hold a secret filled into it.
+          previewMarkdown: Effect.fn("Engine.previewMarkdown")(function* ({ text }) {
+            yield* personOnly("PreviewMarkdown")
+            return yield* previews.parse(text, MAX_PREVIEW_TREE_CHARS)
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {

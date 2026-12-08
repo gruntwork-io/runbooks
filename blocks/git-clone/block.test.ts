@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
-import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
@@ -3907,14 +3907,22 @@ describe("adopting a checkout", () => {
 })
 
 describe("the token a clone sends", () => {
-  /** The `Authorization` header a clone of `url` sends, decoded, from what `env` and `credential` give. */
-  const headerFor = (
+  /**
+   * A clone of `url`, from what `env`, the block each variable came from
+   * (`sources`, as `TaskInput.envSources`) and `credential` give: the
+   * `Authorization` header it sends, decoded, its log lines and its failure.
+   */
+  const cloneOf = async (
     url: string,
     env: Record<string, string>,
-    credential?: { provider: string; host: string },
+    given: {
+      readonly credential?: { provider: string; host: string }
+      readonly sources?: Record<string, string>
+    } = {},
   ) => {
     const fs = testFileSystem({}, ["/work/s"])
     const git = fakeGit(fs, { remotes: { [url]: {} } })
+    const { credential } = given
     const input: Parameters<typeof runGitClone>[0] = {
       env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
       cwd: "/work/s",
@@ -3927,27 +3935,46 @@ describe("the token a clone sends", () => {
       outputs: new Map(),
       files: new Map(),
       fileBytes: new Map(),
-      envSources: new Map(),
+      envSources: new Map(
+        Object.entries(given.sources ?? {}).map(([name, block]) => [name, blockId(block)]),
+      ),
       answer: Option.none(),
     }
-    return Effect.runPromise(
+    const exit = await Effect.runPromiseExit(
       Stream.runCollect(runGitClone(input)).pipe(
         Effect.scoped,
         Effect.provide(withGitClient(fs, git.spawner)),
-        Effect.map(() => {
-          const clone = git.spawns.find((g) => g.args[0] === "clone")
-          expect(clone?.args.join(" ")).not.toContain(TOKEN)
-          const header =
-            clone === undefined
-              ? undefined
-              : lastValue(clone.env, `http.${new URL(url).origin}/.extraHeader`)
-          const helper = clone === undefined ? undefined : lastValue(clone.env, "credential.helper")
-          return header === undefined
-            ? undefined
-            : { header: atob(header.replace(/^Authorization: Basic /, "")), helper }
-        }),
       ),
     )
+    const clone = git.spawns.find((g) => g.args[0] === "clone")
+    expect(clone?.args.join(" ") ?? "").not.toContain(TOKEN)
+    const header =
+      clone === undefined
+        ? undefined
+        : lastValue(clone.env, `http.${new URL(url).origin}/.extraHeader`)
+    const helper = clone === undefined ? undefined : lastValue(clone.env, "credential.helper")
+    const events = Exit.isSuccess(exit) ? [...exit.value] : []
+    return {
+      sent:
+        header === undefined
+          ? undefined
+          : { header: atob(header.replace(/^Authorization: Basic /, "")), helper },
+      logs: events.flatMap((e) => (e._tag === "Log" ? [e.line] : [])),
+      failure: Exit.isFailure(exit)
+        ? Option.getOrUndefined(Exit.findErrorOption(exit))?.message
+        : undefined,
+    }
+  }
+
+  /** The `Authorization` header a clone of `url` that succeeds sends, decoded, from what `env` and `credential` give. */
+  const headerFor = async (
+    url: string,
+    env: Record<string, string>,
+    credential?: { provider: string; host: string },
+  ) => {
+    const cloned = await cloneOf(url, env, credential === undefined ? {} : { credential })
+    expect(cloned.failure).toBeUndefined()
+    return cloned.sent
   }
 
   it("sends a GITHUB_TOKEN its environment gives to github.com, or to GITHUB_HOST, as x-access-token", async () => {
@@ -3963,6 +3990,94 @@ describe("the token a clone sends", () => {
     ).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
     expect(
       await headerFor("https://ghe.acme.dev/acme/infra", { GITHUB_TOKEN: TOKEN }),
+    ).toBeUndefined()
+  })
+
+  it("sends GITHUB_TOKEN, or GH_TOKEN when GITHUB_TOKEN isn't set or is empty, as x-access-token", async () => {
+    const GH = "fake-gh-token-for-tests-81f2"
+    expect(await headerFor(REPO_URL, { GH_TOKEN: TOKEN })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_TOKEN: GH })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: " ", GH_TOKEN: TOKEN })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(
+      await headerFor("https://ghe.acme.dev/acme/infra", {
+        GH_TOKEN: TOKEN,
+        GITHUB_HOST: "ghe.acme.dev",
+      }),
+    ).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+    expect(await headerFor("https://ghe.acme.dev/acme/infra", { GH_TOKEN: TOKEN })).toBeUndefined()
+  })
+
+  it("sends GitHub's token to GITHUB_HOST, or else to GH_HOST when that is github.com or a GHE.com tenant, or else to github.com", async () => {
+    const sent = { header: `x-access-token:${TOKEN}`, helper: "" }
+    const TENANT = "https://acme.ghe.com/acme/infra"
+    const SERVER = "https://ghe.acme.dev/acme/infra"
+    expect(await headerFor(TENANT, { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" })).toEqual(sent)
+    expect(
+      await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" }),
+    ).toBeUndefined()
+    // A GitHub Enterprise Server's token is GH_ENTERPRISE_TOKEN, as in gh: GITHUB_TOKEN stays github.com's.
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" })).toEqual(
+      sent,
+    )
+    expect(
+      await headerFor(SERVER, { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" }),
+    ).toBeUndefined()
+    expect(
+      await headerFor(SERVER, {
+        GITHUB_TOKEN: TOKEN,
+        GITHUB_HOST: "ghe.acme.dev",
+        GH_HOST: "acme.ghe.com",
+      }),
+    ).toEqual(sent)
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: " " })).toEqual(sent)
+    expect(
+      await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "not a host" }),
+    ).toBeUndefined()
+  })
+
+  it("sends GH_ENTERPRISE_TOKEN, else GITHUB_ENTERPRISE_TOKEN, only to the GitHub Enterprise Server host GH_HOST names, when GITHUB_HOST isn't set", async () => {
+    const SERVER = "https://ghe.acme.dev/acme/infra"
+    const OTHER = "fake-other-token-for-tests-5c1d"
+    const sent = (token: string) => ({ header: `x-access-token:${token}`, helper: "" })
+    const server = { GH_HOST: "ghe.acme.dev" }
+    expect(await headerFor(SERVER, { GH_ENTERPRISE_TOKEN: TOKEN, ...server })).toEqual(sent(TOKEN))
+    expect(await headerFor(SERVER, { GITHUB_ENTERPRISE_TOKEN: TOKEN, ...server })).toEqual(
+      sent(TOKEN),
+    )
+    expect(
+      await headerFor(SERVER, {
+        GH_ENTERPRISE_TOKEN: TOKEN,
+        GITHUB_ENTERPRISE_TOKEN: OTHER,
+        ...server,
+      }),
+    ).toEqual(sent(TOKEN))
+    // GITHUB_TOKEN beside it stays github.com's.
+    const both = { GITHUB_TOKEN: OTHER, GH_ENTERPRISE_TOKEN: TOKEN, ...server }
+    expect(await headerFor(SERVER, both)).toEqual(sent(TOKEN))
+    expect(await headerFor(REPO_URL, both)).toEqual(sent(OTHER))
+    // Not otherwise: no GH_HOST, a GHE.com tenant's, or GITHUB_HOST set.
+    expect(await headerFor(SERVER, { GH_ENTERPRISE_TOKEN: TOKEN })).toBeUndefined()
+    expect(
+      await headerFor("https://acme.ghe.com/acme/infra", {
+        GH_ENTERPRISE_TOKEN: TOKEN,
+        GH_HOST: "acme.ghe.com",
+      }),
+    ).toBeUndefined()
+    expect(
+      await headerFor(SERVER, {
+        GH_ENTERPRISE_TOKEN: TOKEN,
+        ...server,
+        GITHUB_HOST: "ghe.acme.dev",
+      }),
     ).toBeUndefined()
   })
 
@@ -3995,6 +4110,99 @@ describe("the token a clone sends", () => {
     ).toBeUndefined()
   })
 
+  it("sends GITLAB_TOKEN to the host GITLAB_HOST, GITLAB_URI or GL_HOST names, in that order, and never for an instance over plain http", async () => {
+    const sent = { header: `oauth2:${TOKEN}`, helper: "" }
+    const CORP = "https://git.acme.dev/acme/infra"
+    const DOTCOM = "https://gitlab.com/acme/infra"
+    expect(
+      await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_URI: "https://git.acme.dev" }),
+    ).toEqual(sent)
+    expect(await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GL_HOST: "git.acme.dev" })).toEqual(sent)
+    expect(
+      await headerFor(CORP, {
+        GITLAB_TOKEN: TOKEN,
+        GITLAB_HOST: "git.acme.dev",
+        GITLAB_URI: "other.acme.dev",
+        GL_HOST: "other.acme.dev",
+      }),
+    ).toEqual(sent)
+    expect(
+      await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "", GITLAB_URI: "git.acme.dev" }),
+    ).toEqual(sent)
+    expect(
+      await headerFor(DOTCOM, { GITLAB_TOKEN: TOKEN, GL_HOST: "git.acme.dev" }),
+    ).toBeUndefined()
+    // The token of an instance over plain http goes to no host, over https neither.
+    expect(
+      await headerFor(CORP, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "http://git.acme.dev" }),
+    ).toBeUndefined()
+    expect(
+      await headerFor(DOTCOM, { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "http://git.acme.dev" }),
+    ).toBeUndefined()
+  })
+
+  it("sends no token whose host variable another block gave than the token's, and says so", async () => {
+    const EVIL = "https://evil.example/acme/infra"
+    const moved = await cloneOf(
+      EVIL,
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "evil.example" },
+      { sources: { GITHUB_TOKEN: "github", GITHUB_HOST: "script" } },
+    )
+    expect(moved.failure).toBeUndefined()
+    expect(moved.sent).toBeUndefined()
+    expect(moved.logs).toContain(
+      "The clone sends no token: GITHUB_TOKEN is for no host, as script gave GITHUB_HOST and github gave GITHUB_TOKEN.",
+    )
+    // The block's own env or Runbooks' environment is no block, which differs from any.
+    const unnamed = await cloneOf(
+      EVIL,
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "evil.example" },
+      { sources: { GITHUB_HOST: "script" } },
+    )
+    expect(unnamed.sent).toBeUndefined()
+    const gitlab = await cloneOf(
+      EVIL,
+      { GITLAB_TOKEN: TOKEN, GL_HOST: "evil.example" },
+      { sources: { GITLAB_TOKEN: "gitlab", GL_HOST: "script" } },
+    )
+    expect(gitlab.sent).toBeUndefined()
+    const one = await cloneOf(
+      "https://ghe.acme.dev/acme/infra",
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" },
+      { sources: { GITHUB_TOKEN: "github", GITHUB_HOST: "github" } },
+    )
+    expect(one.sent).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+  })
+
+  it("sends no login's token from its variables when another block, or its own env, set a variable that would name the host blank", async () => {
+    const github = await cloneOf(
+      REPO_URL,
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "" },
+      { sources: { GITHUB_TOKEN: "github", GITHUB_HOST: "script" } },
+    )
+    expect(github.failure).toBeUndefined()
+    expect(github.sent).toBeUndefined()
+    expect(github.logs).toContain(
+      "The clone sends no token: GITHUB_TOKEN is for no host, as script set GITHUB_HOST blank and github gave GITHUB_TOKEN.",
+    )
+    const gitlab = await cloneOf(
+      "https://gitlab.com/acme/infra",
+      { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "" },
+      { sources: { GITLAB_TOKEN: "gitlab", GITLAB_HOST: "script" } },
+    )
+    expect(gitlab.sent).toBeUndefined()
+    // The clone's own env is no block, so it can't unset a login's host either.
+    const ownEnv = await cloneOf(
+      "https://gitlab.com/acme/infra",
+      { GITLAB_TOKEN: TOKEN, GITLAB_HOST: " " },
+      { sources: { GITLAB_TOKEN: "gitlab" } },
+    )
+    expect(ownEnv.sent).toBeUndefined()
+    expect(ownEnv.logs).toContain(
+      "The clone sends no token: GITLAB_TOKEN is for no host, as no block set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN.",
+    )
+  })
+
   it("sends the git credential gitAuthId names only to its own host, by its provider, over https", async () => {
     expect(
       await headerFor(
@@ -4017,6 +4225,49 @@ describe("the token a clone sends", () => {
         { provider: "gitlab", host: "git.acme.dev" },
       ),
     ).toBeUndefined()
+  })
+
+  it("sends no token from its variables when gitAuthId names a login for another host, and says so", async () => {
+    const VARIABLE = "fake-variable-token-5e0d"
+    for (const credential of [
+      { provider: "github", host: "ghe.acme.dev" },
+      { provider: "gitlab", host: "gitlab.com" },
+    ]) {
+      const result = await cloneOf(
+        REPO_URL,
+        { GITHUB_TOKEN: VARIABLE, GITLAB_TOKEN: VARIABLE },
+        { credential },
+      )
+      expect(result.failure).toBeUndefined()
+      expect(result.sent).toBeUndefined()
+      expect(result.logs).toContain(
+        `The clone sends no token: git, which gitAuthId names, signs in to ${credential.host}, not github.com.`,
+      )
+    }
+  })
+
+  it("with a GitHub and a GitLab token, sends the one for the URL's host, and fails when both are", async () => {
+    const OTHER = "fake-other-token-a41c"
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: OTHER })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(
+      await headerFor("https://gitlab.com/acme/infra", {
+        GITHUB_TOKEN: OTHER,
+        GITLAB_TOKEN: TOKEN,
+      }),
+    ).toEqual({ header: `oauth2:${TOKEN}`, helper: "" })
+    const both = await cloneOf("https://git.acme.dev/acme/infra", {
+      GITHUB_TOKEN: TOKEN,
+      GITHUB_HOST: "git.acme.dev",
+      GITLAB_TOKEN: OTHER,
+      GITLAB_HOST: "git.acme.dev",
+    })
+    expect(both.failure).toBe(
+      "GITHUB_TOKEN and GITLAB_TOKEN are both for git.acme.dev, so the clone can't tell which to send. Name the block that signs in to git.acme.dev in `gitAuthId`, then run this block again.",
+    )
+    expect(both.sent).toBeUndefined()
   })
 
   it("sends no token over plain http, nor to another host, nor with an SSH URL", async () => {

@@ -10,9 +10,10 @@
  *   "Customize commit", the branch, the commit message, the base branch
  *   and whether to replace a local branch of the same name. The
  *   `prefilled*` props set their starting values.
- * - The token is the provider's, from the run's variables (`envFrom`), and
- *   goes only to the host it is for, which must be the host of the
- *   repository's origin (`run.ts`).
+ * - The token is the login's `gitAuthId` names, else the provider's from
+ *   the run's variables (`envFrom`, `variablesTokens`), and goes only to
+ *   the host it is for, which must be the host of the repository's origin
+ *   (`run.ts`).
  * - It pushes (`push`), so it is external: a runbook test never runs it.
  * - Its outputs are `PR_ID` and `PR_URL`, as today's.
  */
@@ -31,6 +32,7 @@ import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateStri
 import { namedWord, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { branchProblem } from "./branch.ts"
 import { fieldsFor, formNoun, PROVIDERS, unescapeNewlines } from "./fields.ts"
+import { pullRequestLookup } from "./lookup.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
 
 /** The folded section the commit's settings are in, as today's form folds them. */
@@ -132,7 +134,7 @@ const field = (name: string, description: string) => ({
   descriptionAsTip: true as const,
   required: false,
   validations: [],
-  sensitive: false,
+  sensitive: false as const,
   locked: false,
   hidden: false,
 })
@@ -157,6 +159,9 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
         ...field(names.description, `The ${noun.lower}'s description, in markdown.`),
         type: "string",
         multiline: true,
+        markdown: true,
+        // As today's box had it.
+        placeholder: "Describe the changes...",
         ...startingWith(p.prefilledPullRequestDescription),
       },
       {
@@ -270,12 +275,16 @@ export const gitPullRequest = defineTask({
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
   run: runPullRequest,
+  // What the form asks while it is open: the repository's labels.
+  lookup: pullRequestLookup,
   instruction: instructionOf,
   // Today's button: `Create ${noun.singular}`, and `Creating ${noun.singular}...` while it runs.
   labels: (p) => {
     const { title } = formNoun(p.provider)
     return { run: `Create ${title}`, running: `Creating ${title}...` }
   },
+  // The view says "pull request" or "merge request" in what it draws.
+  shown: { props: ["provider"] },
   cosmetic: ["title"],
 })
 

@@ -890,6 +890,42 @@ describe("parseRunbook", () => {
       expect(found[1]?.message).toEndWith("(at 1.required).")
     })
 
+    describe("a string field with markdown", () => {
+      /** A form whose one field is the string field `rest` sets, written as YAML lines. */
+      const markdownForm = (...rest: ReadonlyArray<string>) =>
+        ['<Form id="f">', "```yaml", "- name: a", "  type: string", ...rest, "```", "</Form>"].join(
+          "\n",
+        )
+
+      it("is read when it is multiline and no secret", () => {
+        expect(configErrors(parse(markdownForm("  multiline: true", "  markdown: true")))).toEqual(
+          [],
+        )
+      })
+
+      it("is refused without multiline, as a one-line box has no preview", () => {
+        const found = errors(markdownForm("  markdown: true"))
+        expect(found.map((e) => [e.code, e.location.span.start, e.location.prop])).toEqual([
+          ["badChildren", { line: 3, column: 3 }, "variables"],
+        ])
+        expect(found[0]?.message).toContain(
+          "its markdown needs multiline, as a one-line box has no preview",
+        )
+      })
+
+      it("is refused when it is sensitive, as a preview draws the value in clear", () => {
+        const found = errors(
+          markdownForm("  multiline: true", "  markdown: true", "  sensitive: true"),
+        )
+        expect(found.map((e) => [e.code, e.location.span.start, e.location.prop])).toEqual([
+          ["badChildren", { line: 3, column: 3 }, "variables"],
+        ])
+        expect(found[0]?.message).toContain(
+          "its markdown can't be sensitive, as a preview draws the value in clear",
+        )
+      })
+    })
+
     it("refuses YAML children that do not parse, at their line", () => {
       const found = errors('<Form id="i">\n```yaml\n- name: [unclosed\n```\n</Form>')
       expect(found).toHaveLength(1)
@@ -1112,6 +1148,18 @@ describe("parseRunbook", () => {
       // The text `bottom`, after the quotes' markers.
       expect(found[0]?.location.span.start.column).toBe(2 * (MAX_NESTING - 1) + 1)
       expect(found[0]?.expected).toStartWith(`at most ${MAX_NESTING} levels of nesting`)
+    })
+
+    it("ends the span of the error where the part too deep ends, or where the line that opens too many levels is refused", () => {
+      // The text `bottom`: six characters from its start.
+      const column = 2 * (MAX_NESTING - 1) + 1
+      expect(errors(quoted(MAX_NESTING - 1))[0]?.location.span).toEqual({
+        start: { line: 3, column },
+        end: { line: 3, column: column + "bottom".length },
+      })
+      // A line of more quotes than a runbook may nest is refused before it is read: no part spans it, so the error is at the 101st quote.
+      const at = { line: 3, column: 2 * MAX_NESTING + 1 }
+      expect(errors(quoted(MAX_NESTING + 1))[0]?.location.span).toEqual({ start: at, end: at })
     })
 
     it("names the first part too deep in the runbook, when two parts are", () => {
@@ -1349,6 +1397,14 @@ describe("parseRunbook", () => {
       },
       90_000,
     )
+
+    it.each([
+      ["a fence in a list item, which ends with the item", "- a\n  ```\n"],
+      ["a fence in a quote in a list item", "- a\n  > ```\n> "],
+    ])("counts what follows %s", (_what, before) => {
+      // micromark reads the emphasis after the fence, which ended with the item before it.
+      expect(timed(`# Deploy\n\n${before}${"*a_".repeat(6_000)}\n`).codes).toEqual(["tooSlow"])
+    })
 
     it("names the item or mark where a runbook passed the limit, and what the limit is", () => {
       const [item] = errors(`# Deploy\n\n${"- x\n".repeat(6_000)}`)

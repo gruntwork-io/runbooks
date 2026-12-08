@@ -38,10 +38,9 @@ const common = (name: string) => ({
 })
 
 /** A field as the reader gives one with nothing but a name and a type that needs nothing else set. */
-const plain = (name: string, type: Exclude<Field["type"], "enum"> = "string"): Field => ({
-  ...common(name),
-  type,
-})
+const plain = (name: string, type: Exclude<Field["type"], "enum"> = "string"): Field =>
+  // Apart, so the compiler takes each type's own member of `Field` for its field.
+  type === "string" ? { ...common(name), type } : { ...common(name), type }
 
 /** The regex rule for `pattern`, in Go's syntax. */
 const goRule = (pattern: string, message?: string) =>
