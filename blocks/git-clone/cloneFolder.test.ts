@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { cloneFolder, previewOf, repositoryFolder } from "./cloneFolder.ts"
+import { cloneFolder, isCloneUrl, previewOf, repositoryFolder } from "./cloneFolder.ts"
 
 describe("the folder a clone goes in", () => {
   it("is Local Path when it holds one, else the repository's name", () => {
@@ -54,6 +54,38 @@ describe("the preview of where a clone goes", () => {
   it("gives none where the form names no folder yet", () => {
     expect(previewOf("", "", SESSION)).toBeUndefined()
     expect(previewOf("  ", "  ", SESSION)).toBeUndefined()
+  })
+
+  it("gives none for a Git URL the run refuses, whether Local Path names the folder or not", () => {
+    for (const refused of [
+      "h",
+      "not a url",
+      "file:///srv/infra.git",
+      "ext::sh -c touch% /tmp/pwned",
+      "--upload-pack=touch /tmp/pwned",
+      "https://github.com",
+      "https://github.com/acme",
+      "git@github.com:acme",
+      "ftp://github.com/acme/infra.git",
+    ]) {
+      expect(isCloneUrl(refused), refused).toBe(false)
+      expect(previewOf("", refused, SESSION), refused).toBeUndefined()
+      expect(previewOf("infra-live", refused, SESSION), refused).toBeUndefined()
+    }
+  })
+
+  it("draws for each Git URL the run takes, and for a Local Path before any URL is typed", () => {
+    for (const taken of [
+      "https://github.com/acme/infra.git",
+      "http://git.example.com/acme/infra",
+      "git@github.com:acme/infra.git",
+      "  https://github.com/acme/infra  ",
+    ]) {
+      expect(isCloneUrl(taken.trim()), taken).toBe(true)
+      expect(previewOf("", taken, SESSION)?.label, taken).toBe("session/infra")
+      expect(previewOf("infra-live", taken, SESSION)?.label, taken).toBe("session/infra-live")
+    }
+    expect(previewOf("infra-live", "", SESSION)?.label).toBe("session/infra-live")
   })
 
   it("gives none for a folder the run refuses: the working folder itself, one above it, an absolute one, or one git reads as `.git`", () => {

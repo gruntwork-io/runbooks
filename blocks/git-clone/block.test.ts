@@ -1427,6 +1427,9 @@ describe("a clone", () => {
       [{ gitUrl: "ext::sh -c touch% /tmp/pwned" }, "isn't a git URL Runbooks clones"],
       [{ gitUrl: "--upload-pack=touch /tmp/pwned" }, "isn't a git URL Runbooks clones"],
       [{ gitUrl: "https://github.com" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "h" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "not a url" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "git@github.com:acme" }, "isn't a git URL Runbooks clones"],
       [
         { gitUrl: REPO_URL, ref: "--upload-pack=touch" },
         `The ref "--upload-pack=touch" can't start with "-"`,

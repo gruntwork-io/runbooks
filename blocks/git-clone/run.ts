@@ -105,6 +105,7 @@ import { GitClient, type GitEnvironment } from "@runbooks/core/services/GitClien
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { collectOutput, linesCut, wholeLines } from "@runbooks/core/services/ProcessSpawner"
 import type { GitCloneReferenced } from "./block.ts"
+import { isCloneUrl } from "./cloneFolder.ts"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
 import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
 import type { CloneFindings } from "./findings.ts"
@@ -461,16 +462,6 @@ const githubIdsOf = (
         Effect.flatMap(({ auth }) => githubIds(url, auth)),
         Effect.orElseSucceed((): ReadonlyArray<Event> => []),
       )
-
-/** A URL a clone takes: http(s) or the scp-like `user@host:path`, naming an owner and a repository. */
-const isCloneUrl = (url: string): boolean => {
-  const remote = parseGitRemoteUrl(url)
-  if (remote === undefined) return false
-  const allowed = remote.scpLike
-    ? remote.user !== undefined
-    : remote.scheme === "https" || remote.scheme === "http"
-  return allowed && gitRemoteOwnerRepo(url) !== undefined
-}
 
 /** The keys of GitClone's question's choices (`gitClone.question`). */
 type CloneAnswer = "seed" | "delete" | "use"

@@ -5,8 +5,18 @@
  * Pure, so the block's definition and its view read one rule.
  */
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
-import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
 import { hasUpPart, isAbsoluteAnywhere, pathParts } from "@runbooks/core/relative-path"
+
+/** A URL a clone takes: http(s) or the scp-like `user@host:path`, naming an owner and a repository. */
+export const isCloneUrl = (url: string): boolean => {
+  const remote = parseGitRemoteUrl(url)
+  if (remote === undefined) return false
+  const allowed = remote.scpLike
+    ? remote.user !== undefined
+    : remote.scheme === "https" || remote.scheme === "http"
+  return allowed && gitRemoteOwnerRepo(url) !== undefined
+}
 
 /**
  * The folder a clone goes in when Local Path is empty: the repository's
@@ -33,10 +43,12 @@ export interface Preview {
 /**
  * The preview of the clone the form describes, in the session's working
  * folder `session`, which a window reads as an absolute path. None where
- * the run would refuse the folder or the form can't say it yet: no Local
- * Path and no Git URL to name one from, a path that is absolute, goes up
- * or is the working folder itself, or one git reads as `.git`. Its
- * separators are the working folder's own, as the engine resolves them.
+ * the run would refuse the folder or the form can't say it yet: a Git URL
+ * the run refuses (`isCloneUrl`), which it does before it looks at any
+ * folder; no Local Path and no Git URL to name one from; a path that is
+ * absolute, goes up or is the working folder itself, or one git reads as
+ * `.git`. Its separators are the working folder's own, as the engine
+ * resolves them.
  */
 export const previewOf = (
   localPath: string,
@@ -44,6 +56,7 @@ export const previewOf = (
   session: string,
 ): Preview | undefined => {
   const [local, url] = [localPath.trim(), gitUrl.trim()]
+  if (url !== "" && !isCloneUrl(url)) return undefined
   if (local === "" && url === "") return undefined
   const written = cloneFolder(local, url)
   if (isAbsoluteAnywhere(written) || hasUpPart(written) || gitFolderPart(written) !== undefined)
