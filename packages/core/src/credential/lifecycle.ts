@@ -403,6 +403,34 @@ export const CredentialState = Schema.Union([
      * takes ChangeTarget at any such level either way.
      */
     change: Schema.optionalKey(Schema.Struct({ level: Schema.String, label: Schema.String })),
+    /**
+     * The level the view offers a button to switch: a level chosen before
+     * sign-in that the block's sign-in form asks (`SignedOut.choices`), as
+     * GitAuth's host, when it offers a choice. The login is made at one
+     * target there, so another is a new sign-in: Switch lists the targets
+     * and the sign-in methods, and the block keeps the login it has until
+     * the new one is made. Present only where the block pins every other
+     * level chosen before sign-in, so the form asks them all.
+     */
+    switch: Schema.optionalKey(Schema.Struct({ level: Schema.String, label: Schema.String })),
+  }),
+  /**
+   * A Ready block's person signs in at another target of a level the form
+   * asks (`Ready.switch`), with the sign-in methods, as SignedOut shows
+   * them. The block holds the login it had (`identity`), which it goes back
+   * to when the person cancels, and which a sign-in that fails or is given
+   * up leaves as it was; it is not Ready meanwhile, so what needs its login
+   * waits. A sign-in that ends well replaces the login.
+   */
+  Schema.TaggedStruct("Switching", {
+    identity: Identity,
+    source: Schema.String,
+    methods: Schema.Array(MethodView),
+    defaultMethod: Schema.optionalKey(Schema.String),
+    /** The levels the sign-in form asks, with the targets listed now: the one the block has is marked `default`. */
+    choices: Schema.Array(LevelChoice),
+    /** Why the last sign-in did not switch: it failed. Absent after a sign-in that was given up. */
+    lastError: Schema.optionalKey(CredentialError),
   }),
   /**
    * The person signs in to one more target the block lists a role for (the
@@ -463,6 +491,13 @@ export const CredentialAction = Schema.Union([
    * the Ready it was.
    */
   Schema.TaggedStruct("ChangeTarget", { level: Schema.String }),
+  /**
+   * Sign in to another target at `level` for a Ready block (`Ready.switch`):
+   * the block lists the level's targets and the sign-in methods and waits
+   * for a SignIn, keeping the login it has until that ends well. Cancel
+   * gives the switch up, back to the Ready it was.
+   */
+  Schema.TaggedStruct("Switch", { level: Schema.String }),
   /** Look in the detection sources again. */
   Schema.TaggedStruct("CheckAgain", {}),
   /** Sign in to the target of one role of a Ready block (`ReachRow`) that the sign-in cannot reach yet. */
@@ -493,6 +528,7 @@ export const TRANSITIONS: {
     "ChoosingTarget",
     "RequirementNotMet",
     "SignedOut",
+    "Switching",
     "Unavailable",
   ],
   ChoosingTarget: [
@@ -504,7 +540,9 @@ export const TRANSITIONS: {
     "SignedOut",
   ],
   RequirementNotMet: ["SigningIn", "Detecting", "SignedOut"],
-  Ready: ["Ready", "Expired", "ChoosingTarget", "SigningInTo", "SignedOut"],
+  Ready: ["Ready", "Expired", "ChoosingTarget", "SigningInTo", "Switching", "SignedOut"],
+  /** Cancel goes back to the Ready it was, or to what reading its login again says. */
+  Switching: ["SigningIn", "Ready", "ChoosingTarget", "SignedOut", "Unavailable"],
   /**
    * Ends where it was: Ready, its login read again; the choice that named
    * the target, asked again; or the login is gone.
@@ -553,6 +591,7 @@ export function statusOf(state: CredentialState): BlockStatus {
     case "Found":
     case "SignedOut":
     case "ChoosingTarget":
+    case "Switching":
       return { _tag: "Idle" }
     case "Ready":
       return { _tag: "Done", outcome: "success" }

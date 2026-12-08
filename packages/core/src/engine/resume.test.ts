@@ -3769,6 +3769,53 @@ describe("resuming a credential", () => {
     expect(signedOut).toMatchObject({ _tag: "SignedOut", choices: [{ options: GIT_HOSTS }] })
   })
 
+  it("keeps the saved login while the block switches hosts, so a session closed then resumes Ready as it was", async () => {
+    const on = machine('<GitLogin id="git" form />')
+    const signIn = Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      yield* rb.until("git", "SignedOut")
+      yield* rb.act("git", {
+        _tag: "SignIn",
+        method: "token",
+        fields: { token: Redacted.make("glpat-SECRET") },
+        targets: { host: "github.com" },
+      })
+      return yield* rb.until("git", "Ready")
+    })
+    const wasReady = await start(on, signIn, { providers: { git: gitForm } })
+    // What is saved, whenever it was.
+    const savedLogin = () =>
+      on.database
+        .events()
+        .filter(({ kind }) => kind === "credential")
+        .map(({ at: _at, ...event }) => event)
+    const saved = savedLogin()
+    expect(saved).toHaveLength(1)
+    // Closed with the form open: the sign-in it had is neither saved over nor dropped.
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.until("git", "Ready")
+        yield* rb.act("git", { _tag: "Switch", level: "host" })
+        yield* rb.until("git", "Switching")
+        yield* rb.close
+      }),
+      { providers: { git: gitForm } },
+    )
+    expect(savedLogin()).toEqual(saved)
+    const resumed = await start(
+      on,
+      Effect.flatMap(open, (rb) => rb.until("git", "Ready")),
+      { providers: { git: gitForm } },
+    )
+    expect(resumed).toMatchObject({
+      _tag: "Ready",
+      identity: wasReady._tag === "Ready" ? wasReady.identity : {},
+    })
+  })
+
   it("brings a Ready login back Ready once trusted, its provider finding it in the values it gave", async () => {
     const on = machine(PINNED)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })

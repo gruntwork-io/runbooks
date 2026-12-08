@@ -180,6 +180,8 @@ function asked(action: Approval["action"]): string {
       return "An AI agent asks to choose what this login works on, such as an account or a role."
     case "ChangeTarget":
       return "An AI agent asks to change what this login works on, such as a tenant or a subscription."
+    case "Switch":
+      return "An AI agent asks to sign in somewhere else, such as another host. This login stays until the new one works."
     case "SignInTo":
       return "An AI agent asks to sign in to another tenant with this login."
     case "SignOut":
@@ -200,6 +202,7 @@ function consequence(action: Approval["action"]): string {
     case "SignIn":
     case "ChooseTarget":
     case "ChangeTarget":
+    case "Switch":
     case "SignInTo":
       return "The blocks that use this login then run with your credentials, and can change real things, such as a repository or a cloud account."
     case "SignOut":

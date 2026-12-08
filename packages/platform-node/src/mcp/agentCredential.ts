@@ -138,6 +138,16 @@ export function stateForAgent(state: CredentialState): CredentialState {
               })),
             }),
       }
+    case "Switching":
+      return {
+        ...state,
+        identity: identityForAgent(state.identity),
+        methods: state.methods.map(methodForAgent),
+        choices: state.choices.map((choice) => ({
+          ...choice,
+          options: choice.options.map(targetForAgent),
+        })),
+      }
     case "ChoosingTarget":
       return {
         ...state,

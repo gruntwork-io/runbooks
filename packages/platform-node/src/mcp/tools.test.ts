@@ -411,6 +411,9 @@ const PLANNING = "/rb/planning.mdx"
 /** A runbook whose one block signs in to a git host, which a person may type. */
 const SIGNIN = "/rb/signin.mdx"
 
+/** A runbook whose one block asks its git host in its form, so a signed-in block may switch it. */
+const SWITCHING = "/rb/switching.mdx"
+
 /** `<GitLogin>`'s provider: a token sign-in, at a host it lists or one the person types. */
 const gitProvider = (): ScriptedProvider => ({
   info: {
@@ -656,6 +659,7 @@ const FILES = () =>
       [AGAIN]: AGAIN_TEXT,
       [EARLIER]: EARLIER_TEXT,
       [SIGNIN]: '<GitLogin id="git" />',
+      [SWITCHING]: '<GitLogin id="git" form />',
       [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
       [CHANGING]: '<CloudLogin id="swap" account="111" />',
       [OFFLINE]: '<CloudLogin id="offline" account="111" />',
@@ -1899,6 +1903,66 @@ describe("the MCP tools", () => {
       const cancelled = await call(mcp, "act_on_block", {
         session,
         block: "swap",
+        action: { _tag: "Cancel" },
+      })
+      expect(cancelled.structured).toEqual({ result: { _tag: "Accepted" } })
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "Ready"; i++) await Bun.sleep(10)
+      expect(await stateOf()).toEqual(ready)
+    })
+  })
+
+  it("takes Switch from an agent once the person approves it, and the block keeps its login: it waits for a sign-in that Cancel gives up", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, SWITCHING))
+      const git = blockId("git")
+      const stateOf = async () =>
+        (await call(mcp, "get_block", { session, block: "git" })).structured?.result.credential
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "SignedOut"; i++) await Bun.sleep(10)
+      // A secret is typed by a person.
+      await person((client) =>
+        client.ActOnCredential({
+          session,
+          block: git,
+          action: {
+            _tag: "SignIn",
+            method: "token",
+            fields: { token: Redacted.make("tok") },
+            targets: { host: "github.com" },
+          },
+        }),
+      )
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "Ready"; i++) await Bun.sleep(10)
+      const ready = await stateOf()
+      expect(ready).toMatchObject({ _tag: "Ready", switch: { level: "host", label: "Host" } })
+      const act = (await mcp.listTools()).tools.find((tool) => tool.name === "act_on_block")
+      expect(JSON.stringify(act?.inputSchema)).toContain('"Switch"')
+      expect(act?.description).toContain("Switch")
+      const asked = await call(mcp, "act_on_block", {
+        session,
+        block: "git",
+        action: { _tag: "Switch", level: "host" },
+      })
+      expect(asked.structured?.result._tag).toBe("AwaitingApproval")
+      // Until the person approves it, the block is as it was.
+      expect(await stateOf()).toEqual(ready)
+      await person((client) =>
+        client.ResolveApproval({
+          session,
+          approval: asked.structured?.result.approval,
+          approve: true,
+        }),
+      )
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "Switching"; i++) await Bun.sleep(10)
+      expect(await stateOf()).toMatchObject({
+        _tag: "Switching",
+        identity: { principal: "octocat", targets: { host: { id: "github.com" } } },
+        methods: [{ name: "token" }],
+        choices: [{ level: { name: "host" }, options: [{ id: "github.com", default: true }] }],
+      })
+      // Cancel waits for no approval, and goes back to the login the block had.
+      const cancelled = await call(mcp, "act_on_block", {
+        session,
+        block: "git",
         action: { _tag: "Cancel" },
       })
       expect(cancelled.structured).toEqual({ result: { _tag: "Accepted" } })

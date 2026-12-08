@@ -2893,6 +2893,139 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       { method: "pat", fields: { token: "glpat-one" }, targets: undefined, typed: undefined },
     ])
   })
+
+  // The login is made at one host, so another is a new sign-in: the block keeps the one it has until it works.
+  describe("when the block is signed in", () => {
+    const ME = {
+      principal: "alice",
+      kind: "user",
+      method: "pat",
+      targets: { host: { id: "https://gitlab.com", name: "gitlab.com" } },
+    }
+    const READY = {
+      _tag: "Ready",
+      identity: ME,
+      source: "env",
+      switch: { level: "host", label: "Host" },
+    }
+    const SWITCHING = {
+      _tag: "Switching",
+      identity: ME,
+      source: "env",
+      methods: [PAT],
+      defaultMethod: "pat",
+      choices: [{ ...GITLAB_HOST, options: [marked(GITLAB_COM), CORP] }],
+    }
+
+    it("offers Switch host beside Sign out, which sends the level", async () => {
+      const { sent } = lived(READY)
+      expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+        "Switch host",
+        "Sign out",
+      ])
+      await click("Switch host")
+      expect(sent).toEqual([{ _tag: "ActOnCredential", action: { _tag: "Switch", level: "host" } }])
+      cleanup()
+      // A block that offers none has none, and Change tenant and Switch host sit before Sign out.
+      lived({ _tag: "Ready", identity: ME, source: "env" })
+      expect(screen.queryByRole("button", { name: "Switch host" })).toBeNull()
+      cleanup()
+      lived({ ...READY, change: { level: "tenant", label: "Tenant" } })
+      expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+        "Change tenant",
+        "Switch host",
+        "Sign out",
+      ])
+    })
+
+    it("draws the form with the login it has, starting on the host the block has, with no Reload, and Cancel", async () => {
+      const { sent } = lived(SWITCHING)
+      expect(document.querySelector(".block-status")?.textContent).toBe(
+        "Sign in at another GitLab host below. The login you have stays until the new one works.",
+      )
+      expect(
+        Array.from(
+          document.querySelectorAll('dl[aria-label="Signed in as"] dd'),
+          (item) => item.textContent,
+        )[0],
+      ).toBe("alice")
+      const select = picker("GitLab host:")
+      expect((select as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("gitlab.com")
+      expect(optionsOf(select)).toEqual(["gitlab.com", "gitlab.corp.example", "Other instance…"])
+      expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+      expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull()
+      await click("Cancel")
+      expect(actions(sent)).toEqual(["Cancel"])
+    })
+
+    it("focuses the host picker when the switch opens, and Switch host again where it closes", async () => {
+      const { move } = lived(READY)
+      move(SWITCHING)
+      expect(document.activeElement).toBe(picker("GitLab host:"))
+      move(READY)
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Switch host" }))
+    })
+
+    it("signs in at the host picked, or typed in its place, as a signed-out form does", async () => {
+      const { sent } = lived(SWITCHING)
+      const user = userEvent.setup()
+      await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+      await user.type(screen.getByLabelText(/^Token/), "glpat-new")
+      await click("Authenticate")
+      await user.type(screen.getByLabelText("GitLab Instance URL"), "gitlab.example.com")
+      await user.type(screen.getByLabelText(/^Token/), "glpat-typed")
+      await click("Authenticate")
+      expect(signIns(sent)).toEqual([
+        {
+          method: "pat",
+          fields: { token: "glpat-new" },
+          targets: { host: "https://gitlab.corp.example" },
+          typed: undefined,
+        },
+        {
+          method: "pat",
+          fields: { token: "glpat-typed" },
+          targets: undefined,
+          typed: { host: "gitlab.example.com" },
+        },
+      ])
+    })
+
+    it("says why a sign-in did not switch, keeping the host picked and the form it was on", async () => {
+      const { move } = lived(SWITCHING)
+      const user = userEvent.setup()
+      await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+      await user.type(screen.getByLabelText(/^Token/), "glpat-bad")
+      await click("Authenticate")
+      move({ _tag: "SigningIn", method: "pat", waiting: false })
+      expect(screen.getByText("Signing in.")).toBeDefined()
+      move({
+        ...SWITCHING,
+        lastError: {
+          _tag: "CredentialError",
+          kind: "accessDenied",
+          message: "The host refused it.",
+        },
+      })
+      expect(screen.getByRole("alert").textContent).toBe("Not switched: The host refused it.")
+      // The pick stays, and the token goes: it is typed again for the host.
+      expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+        "gitlab.corp.example",
+      )
+      expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
+    })
+
+    it("starts a switch on the host the block has, not on one picked before it was signed in", async () => {
+      const { move } = lived(GITLAB)
+      await userEvent.setup().selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+      move(READY)
+      move(SWITCHING)
+      expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+        "gitlab.com",
+      )
+    })
+  })
 })
 
 describe("the tenant rows of a service principal", () => {
