@@ -1546,6 +1546,7 @@ describe("engine protocol", () => {
       | "finishesSession"
       | "folds"
       | "messages"
+      | "choiceEffects"
       | "viewDataDoes"
       | "scriptFiles"
       | "showWhen"
@@ -1687,6 +1688,39 @@ describe("engine protocol", () => {
       )
     for (const folds of [[], ["tabs"]])
       expect(() => Schema.decodeUnknownSync(json)({ ...clone, folds })).toThrow(/at \["folds"\]/)
+  })
+
+  it("carries what each choice of a task's question does beyond its block through JSON, at least one, on a configured task only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const clone = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Clone",
+      block: "Clone",
+      class: "task",
+      id: "repo",
+      span,
+      step: true,
+      effects: ["process"],
+      choiceEffects: [{ label: "Create default branch", effects: ["push"] }],
+    }
+    const wire = JSON.parse(
+      JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(clone))),
+    )
+    expect(wire).toEqual(clone)
+    for (const other of OTHER_THAN_TASK)
+      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...clone, ...other })).toThrow(
+        /Expected no excess property\n  at \["choiceEffects"\]/,
+      )
+    for (const choiceEffects of [
+      [],
+      [{ label: "Seed", effects: [] }],
+      [{ label: "Seed", effects: ["files"] }],
+    ])
+      expect(() => Schema.decodeUnknownSync(json)({ ...clone, choiceEffects })).toThrow(
+        /at \["choiceEffects"\]/,
+      )
   })
 
   it("carries the picture a task's block names through JSON, configured or not, on a task only", () => {
@@ -3855,6 +3889,31 @@ describe("a task's question, which it asks before its run", () => {
       { key: "keep", label: "Keep", personOnly: false },
     ])
       refused({ choices: [choice] }).toThrow(/at \["choices"\]\[0\]/)
+    // A choice the person alone gives may push, beyond its block: none other, and only push.
+    const seed = {
+      key: "seed",
+      label: "Create default branch",
+      personOnly: true,
+      effects: ["push"],
+    }
+    expect(
+      JSON.parse(
+        JSON.stringify(
+          Schema.encodeSync(json)(
+            Schema.decodeUnknownSync(json)({ ...asked, origin: "person", choices: [seed] }),
+          ),
+        ),
+      ).choices,
+    ).toEqual([seed])
+    for (const effects of [[], ["process"], "push"])
+      refused({ choices: [{ ...seed, effects }] }).toThrow(/at \["choices"\]\[0\]/)
+    expect(
+      Schema.decodeUnknownSync(json)({
+        ...asked,
+        origin: "person",
+        choices: [{ key: "seed", label: "Seed", does: "It pushes.", effects: ["push"] }],
+      }).choices,
+    ).toEqual([{ key: "seed", label: "Seed", does: "It pushes." }])
     // Only a choice the person alone gives is destructive: one an agent may give is drawn plain.
     const drop = { key: "drop", label: "Drop", does: "It drops the folder." }
     expect(
@@ -3932,6 +3991,7 @@ describe("a task's question, which it asks before its run", () => {
       { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } },
       { _tag: "Refused", reason: { _tag: "NotOffered", offered: ["delete", "use"] } },
       { _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } },
+      { _tag: "Refused", reason: { _tag: "ReplyOnly" } },
     ])
       expect(
         JSON.parse(

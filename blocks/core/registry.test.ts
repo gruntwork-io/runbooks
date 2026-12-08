@@ -376,6 +376,22 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a task whose question's choice declares an effect its block declares already", () => {
+    const seed = { key: "seed", label: "Seed", personOnly: true, effects: ["push"] } as const
+    const asks = (effects: typeof shell.effects | readonly ["process", "push"]) => ({
+      ...shell,
+      effects,
+      question: { choices: [seed] as const, ask: () => Effect.succeedNone },
+    })
+    const registry = {
+      Seeds: { ...asks(shell.effects), name: "Seeds" },
+      Pushes: { ...asks(["process", "push"]), name: "Pushes" },
+    } satisfies Registry
+    expect(registryProblems(registry)).toEqual([
+      "Pushes: its question's choice seed declares push, which the block declares already",
+    ])
+  })
+
   it("names a task whose question offers a choice longer than an answer may name, 64 characters", () => {
     const keyed = (name: string, key: string) => ({
       ...shell,

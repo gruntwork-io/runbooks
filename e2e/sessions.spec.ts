@@ -585,6 +585,81 @@ test.describe("Saved sessions", () => {
     }
   })
 
+  test("keeps a selected repository done on the next launch when it is on another branch, and says so under the block", async ({
+    launch,
+  }) => {
+    const launchApp = launcher(launch)
+    const repo = path.join(tmpDir, "origin")
+    fs.mkdirSync(repo)
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, {
+        cwd,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.com",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.com",
+        },
+      })
+    git(repo, "init", "-q", "-b", "main")
+    fs.writeFileSync(path.join(repo, "README.md"), "hello\n")
+    git(repo, "add", "README.md")
+    git(repo, "commit", "-q", "-m", "first")
+
+    const cloneDir = path.join(tmpDir, "branch-runbook")
+    fs.mkdirSync(cloneDir)
+    fs.writeFileSync(
+      path.join(cloneDir, "runbook.mdx"),
+      `# Branch runbook
+
+<Command id="checkout" command='git clone -q "${repo}" checkout && echo "pwd=$PWD"' />
+
+<GitClone id="repo" title="Clone Repository" source="local" hideSourceSelect prefilledRepoDir="checkout" />
+
+<Command id="where" env={{ CLONE_PATH: "{{ .outputs.repo.clone_path }}" }} command='echo "repo=$CLONE_PATH"' />
+`,
+    )
+
+    let checkout = ""
+    const first = await launchApp(terminalDir("project"), [cloneDir])
+    try {
+      await expectRunbook(first.page, "Branch runbook")
+      const made = await run(first.page, "checkout")
+      checkout = path.join(await pwdIn(made.getByLabel("Log output", { exact: true })), "checkout")
+      const block = blockOf(first.page, "repo")
+      const use = block.getByRole("button", { name: "Use This Repo", exact: true })
+      await expect(use).toBeEnabled({ timeout: 30_000 })
+      await use.click()
+      await expect(block.locator(".block-status")).toHaveText("Done", { timeout: 30_000 })
+    } finally {
+      await first.app.close()
+    }
+
+    git(checkout, "checkout", "-q", "-b", "feature")
+    const second = await launchApp(terminalDir("project"), [cloneDir])
+    try {
+      await expectRunbook(second.page, "Branch runbook")
+      const block = blockOf(second.page, "repo")
+      const notice = block.getByRole("region", { name: "This repository is on feature, not main" })
+      await expect(notice).toBeVisible({ timeout: 30_000 })
+      await expect(notice).toContainText(
+        "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again.",
+      )
+      // The run stays: the block is done, and its outputs are there for the next block.
+      await expect(block.locator(".block-status")).toHaveText("Done")
+      await expect(
+        block.getByRole("button", { name: "Stop using this repo", exact: true }),
+      ).toBeVisible()
+      const where = await run(second.page, "where")
+      await expect(where.getByLabel("Log output", { exact: true })).toContainText(
+        `repo=${checkout}`,
+      )
+    } finally {
+      await second.app.close()
+    }
+  })
+
   test("File > Reset Session starts over in a new directory, and is what the next launch resumes", async ({
     launch,
   }) => {

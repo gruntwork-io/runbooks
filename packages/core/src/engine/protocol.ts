@@ -22,6 +22,7 @@ import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } fro
 import {
   BlockClass,
   BlockId,
+  ChoiceEffect,
   LookupFailed,
   MachineEffect,
   MAX_CHOICE_KEY_CHARS,
@@ -1119,12 +1120,15 @@ const ChoiceKey = Schema.String.check(
   Schema.isMaxLength(LIMITS.maxChoiceKeyChars),
 )
 
+/** What a block's question's choices may do beyond the block's effects (`Choice.effects` in the block contract). */
+const ChoiceEffects = Schema.NonEmptyArray(ChoiceEffect)
+
 /**
  * One answer a block's question offers (`Choice` in the block contract), in
  * its words: a button, drawn red when `destructive`. An answer names its
  * `key` (`Answer.choice`). Either only the person gives it, and only such
- * a choice may be destructive, or it says what it does, the words an
- * agent's run that names it is approved with.
+ * a choice may be destructive or have `effects`, or it says what it does,
+ * the words an agent's run that names it is approved with.
  */
 export const ChoiceView = Schema.Union([
   Schema.Struct({
@@ -1133,6 +1137,12 @@ export const ChoiceView = Schema.Union([
     /** Only the person gives it: an agent's answer that names it is Forbidden, `personOnlyChoice`. */
     personOnly: Schema.Literal(true),
     destructive: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * What it does beyond its block's effects, as GitClone's Create default
+     * branch pushes. Taken only as a reply to the question that offers it:
+     * an answer sent ahead that names it is refused `ReplyOnly`.
+     */
+    effects: Schema.optionalKey(ChoiceEffects),
   }),
   Schema.Struct({
     key: ChoiceKey,
@@ -1167,7 +1177,11 @@ export const QuestionView = Schema.Struct({
   heading: QuestionText,
   /** Plain text. A window draws `subject` above it. */
   message: QuestionText,
-  /** In the order a window draws them, each `key` once. */
+  /**
+   * What this question offers of its block's choices, in the block's order,
+   * each `key` once: a block that asks more than one question offers each
+   * its own. A reply naming another is refused `NotOffered`.
+   */
   choices: Schema.NonEmptyArray(ChoiceView),
   /**
    * Who asked for the run that met the question. An agent's question is
@@ -1666,9 +1680,10 @@ const viewKeys = {
   /**
    * The warnings under the task's description, oldest first, at most
    * `LIMITS.maxNotices` (`Notice` in the block contract). The engine posts
-   * them: what a resumed run's check found gone, in the block's words, as
-   * it starts the block over (`TaskBlock.checkResumed`: a GitClone's
-   * repository, gone from disk); and, in the engine's words, that a run's
+   * them: what a resumed run's check found gone or changed, in the block's
+   * words (`TaskBlock.checkResumed`), gone as it starts the block over (a
+   * GitClone's repository, gone from disk), changed keeping the run (its
+   * repository, on another branch); and, in the engine's words, that a run's
    * PATH is the one from before, as the run starts (`TaskBlock.freshPath`).
    * They go when the block's next run starts, it is reset, or a reload
    * starts it over. Not saved: the session's next resume shows none.
@@ -2464,6 +2479,16 @@ const configuredKeys = {
    */
   messages: Schema.optionalKey(TaskMessages),
   /**
+   * For a task whose question's choices do more than its block's effects,
+   * for an alias its block's (`Choice.effects` in the block contract): each
+   * such choice's label and effects, in the block's order, which the trust
+   * prompt lists as what the block may do if the person chooses it. Absent:
+   * none does.
+   */
+  choiceEffects: Schema.optionalKey(
+    Schema.NonEmptyArray(Schema.Struct({ label: Schema.String, effects: ChoiceEffects })),
+  ),
+  /**
    * For a block that declares view data, for an alias its block's: what a
    * read of it may do, in the trust prompt's words after "may"
    * (`ViewData.does` in the block contract). The engine reads it only in a
@@ -2583,6 +2608,7 @@ export const DocumentBlock = everyClass(
         "finishesSession",
         "folds",
         "messages",
+        "choiceEffects",
         "viewDataDoes",
         "props",
         "markdown",
@@ -2738,11 +2764,19 @@ export const Refusal = Schema.Union([
    */
   Schema.TaggedStruct("QuestionUnchecked", {}),
   /**
-   * The run's answer names a choice the block's question doesn't offer.
-   * `offered` lists the keys it does, empty for a block that asks none.
-   * Nothing started, and the block's question, if it has one, stays.
+   * The run's answer names a choice the block's question doesn't offer:
+   * one the block offers none of, or, in a reply, one the question it asks
+   * doesn't. `offered` lists the keys it does, empty for a block that asks
+   * none. Nothing started, and the block's question, if it has one, stays.
    */
   Schema.TaggedStruct("NotOffered", { offered: Schema.Array(Schema.String) }),
+  /**
+   * The run's answer, sent ahead (`ahead: true`), names a choice that does
+   * more than its block's effects (`ChoiceView.effects`), as GitClone's
+   * Create default branch pushes: such a choice is taken only as a reply to
+   * the question that offers it, which the person saw. Nothing started.
+   */
+  Schema.TaggedStruct("ReplyOnly", {}),
   /**
    * The run sent a `nextFilesVersion` that is not the version of the
    * block's next files now (`NextFiles.version`): something it reads
@@ -4573,7 +4607,8 @@ export class RunBlock extends Rpc.make("RunBlock", {
      * is. Without `answer`, a run that meets the question starts nothing
      * (`RunResult.Asked`). A choice the block doesn't offer is refused
      * `NotOffered`; an agent's choice only a person gives is `Forbidden`
-     * (`personOnlyChoice`).
+     * (`personOnlyChoice`); a choice with `effects` sent ahead is refused
+     * `ReplyOnly`.
      */
     answer: Schema.optionalKey(
       Answer.annotate({

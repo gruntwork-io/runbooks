@@ -91,6 +91,13 @@ const GENERATE = {
   effects: ["files"],
   viewDataDoes: "render the file its template shows",
 }
+/** A task one of whose question's choices pushes, beyond its block, as GitClone's Create default branch does. */
+const SEEDED_CLONE = {
+  tag: "Clone",
+  id: "repo",
+  effects: ["repository"],
+  choiceEffects: [{ label: "Create default branch", effects: ["push"] }],
+}
 /** A form that reads view data, as DirPicker lists its folders. */
 const PICKER = {
   tag: "Picker",
@@ -721,6 +728,17 @@ describe("the trust prompt", () => {
       "<Shell> may run commands and scripts on this computer.",
       "<Generate> may create and change files and render the file its template shows.",
       "<Picker> may list the folders under its root folder.",
+    ])
+  })
+
+  it("says what a choice of a task's question does beyond its block, naming the choice, after what the block's effects allow", () => {
+    expect(listedIn(page([COMMAND, SEEDED_CLONE]))).toEqual([
+      "<Shell> may run commands and scripts on this computer.",
+      "<Clone> may clone and change git repositories and push changes to remote repositories if you choose Create default branch.",
+    ])
+    // A block whose only effect is its choice's waits for trust, and the prompt says so.
+    expect(listedIn(page([NOTE, { ...SEEDED_CLONE, effects: [] }]))).toEqual([
+      "<Clone> may push changes to remote repositories if you choose Create default branch.",
     ])
   })
 

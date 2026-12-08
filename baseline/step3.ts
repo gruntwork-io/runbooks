@@ -155,7 +155,10 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "git-clone.spec.ts",
     opens: ["adopt", "end-to-end", "existing-folder", "untrusted-folders"],
     how: "with a real git, and the trust prompt's words for a clone",
-    openedBy: { browsers: "git-clone-browsers.spec.ts" },
+    openedBy: {
+      browsers: "git-clone-browsers.spec.ts",
+      "empty-repository": "git-clone-empty-repository.spec.ts",
+    },
     unopened: {
       "credential-helper":
         "It checks what git sends a host the run's token is not for, which the window does not show: blocks/git-clone/cli.test.ts runs it with a home whose git config names a credential helper that answers with GITHUB_TOKEN, and a host on 127.0.0.1 that answers 401 and keeps each Authorization header. What it checks, that git gets no token variable, is the block's run (blocks/git-clone/run.ts), which the app runs too.",

@@ -85,7 +85,7 @@ The clone goes in a folder inside the session's working folder. With no Local Pa
 
 A Local Path that names the folder git keeps a repository in, such as `.git` or `infra/.git` in any case, fails the run too: a clone there would make the folder above it a repository whose config git runs commands from. On Windows that includes `git~1`, and `.git` with trailing dots or spaces. In `prefilledLocalPath` or `prefilledRepoDir`, such a path is a configuration error.
 
-If the folder is already there when the user clicks **Clone**, nothing runs, and the block says **Local path already exists** and asks what to do with it. The question names the folder on a line of its own, in the session's working folder, as `session/infra`, its whole path on hover:
+If the folder is already there when the user clicks **Clone**, nothing runs, and the block says **Local path already exists** and asks what to do with it, or, when the folder holds the empty clone an earlier run kept, asks about that (see [A repository with no commits](#a-repository-with-no-commits)). The question names the folder on a line of its own, in the session's working folder, as `session/infra`, its whole path on hover:
 
 - **Delete & Clone** deletes the folder, with everything in it, and clones in its place. It deletes before it clones, as before, so a clone that then fails, as for a network error, leaves no folder at all. The folder's `.git` goes first, whole, so a delete that stops part of the way, as at a file the user may not delete, never leaves a checkout: the run fails with the reason, part of the folder may be gone by then, and **Use existing** refuses what is left.
 - **Use existing** keeps the folder and uses it as the clone's result: the outputs are the ones a clone gives, from **Git URL**, and the blocks that name the block with `repository` start in it. The folder must be a checkout of the same repository: its top folder, with commits, and with a remote that names the repository **Git URL** names, on the same host, with the same owner and name, case, scheme, user, port and `.git` aside. The block reads the remote as the checkout's own config stores it. Nothing is fetched, and **Ref** and **Repo Path** aren't checked out: the checkout is used as it is. A folder that doesn't qualify fails the run, saying what the block found there, and stays as it is. Using it needs Git 2.38 or later, as a [local checkout](#using-a-local-checkout) does. The log names the branch the checkout has, and how many files in it changed or aren't tracked, as `git status` lists them: they stay as they are.
@@ -199,7 +199,17 @@ A user may have the repository checked out somewhere else on their machine, such
 
 ## A repository with no commits
 
-A repository nobody has pushed to has no branch to check out. Cloning one, or using a checkout with no commits, fails the run: "The repository has no commits yet. Push a first commit to its default branch (main), then run this block again." The block gives no outputs, and a clone leaves no folder behind.
+A repository nobody has pushed to has no branch to check out. A clone of one from **Git URL** fails the run, with no outputs, and keeps the empty clone in its folder: "The repository has no commits yet, so it has no branch to check out. Its empty clone stays at …: run the block again to create its default branch (main) with one empty commit, or push a first commit to it yourself and choose Delete & Clone."
+
+The next **Clone** asks about that folder: **This repository has no commits yet**, in place of **Local path already exists**.
+
+- **Create default branch** makes one empty commit, "Initial commit", on the branch the repository names as its default, the one its clone is on, and pushes it to the clone's origin, setting it as the branch's upstream. The push sends the token the clone sends (see [Private repositories](#private-repositories)), or uses your own git credentials, such as your SSH keys. The block then ends as a clone does, with its outputs, and the blocks after it start in the clone. The commit is by the identity your git config names, or by `Runbooks <runbooks-noreply@gruntwork.io>` on a machine whose git has none. The block first checks that the folder is still a clone of **Git URL**'s repository with no commits, and pushes nothing otherwise. A push that fails takes the commit back, so the clone is empty again, and the next **Clone** asks again.
+- **Delete & Clone** deletes the empty clone and clones again.
+- **Cancel** leaves the folder, and the block, as they were.
+
+**Create default branch** pushes to a repository, so the [trust prompt](/authoring/opening-runbooks/#trusting-a-runbook) says so: "push changes to remote repositories if you choose Create default branch". Only the user chooses it, in reply to the question: an [AI agent](/commands/mcp/#a-blocks-question) can't, and a [runbook test](#testing) can't give it as an `answer`.
+
+A local checkout with no commits, a checkout **Use existing** finds with none, and an adopted checkout with none fail the run: "The repository has no commits yet. Push a first commit to its default branch (main), then run this block again."
 
 ## Limits
 
@@ -256,6 +266,8 @@ A [resumed session](/commands/sessions/#resuming-a-session) shows the block as i
 - git finds it inside another checkout, which it names.
 
 The message stays until the block runs again or is reset. When the check can't tell, because git can't run, is older than 2.38 or can't read the folder's config, or the folder can't be read, the block keeps its repository.
+
+A repository that is still there, but on another branch than the one the block checked out, or on none, keeps the block done, with its outputs. The block says **This repository is on feature, not main**, or **This repository is no longer on main**: "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again." A branch a shell would read otherwise is quoted in that command, and one with a character a command can't hold, such as a line break, gets "Check out" and its name in place of the command. A block that checked out no branch, such as a clone of a tag, says nothing, and so does one whose branch git can't tell. The message stays until the block runs again or is reset.
 
 ## Git and a folder's own config
 
@@ -319,6 +331,8 @@ In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, wit
 
 A clone into a folder that is already there, such as one an earlier step made, fails its step unless the step says what to do with the folder: `answer: delete` to delete it and clone, or `answer: use` to use it as it is (see [Where the clone goes](#where-the-clone-goes)).
 
+A clone of a repository with no commits fails, and keeps its empty clone, so the block's next step asks **This repository has no commits yet** (see [A repository with no commits](#a-repository-with-no-commits)). A test answers it only with `answer: delete`: **Create default branch** pushes to the repository, which a test can't undo, so `answer: seed` is an error at its line in `runbook_test.yml`.
+
 A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the test's `inputs` give its full path, as `<id>.adoptCheckout`. A test file can't name a folder its run makes, so the checkout is one made before the test runs.
 
 ## What changed
@@ -336,7 +350,10 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - On the local source, the folder is checked when the user clicks **Use This Repo**, and the result shows its repository. Before, typing a folder showed what it found, with its remote, or a warning when it wasn't a repository, and **Use This Repo** stayed off until it was one.
 - A `prefilledLocalPath` that leaves the working folder, and a `prefilledRepoPath` that leaves the repository, are configuration errors. Before, they failed when the user clicked. A `prefilledRepoDir` outside the working folder is one too. Before, the block used that folder, an absolute path included.
 - A Local Path, `prefilledLocalPath` or `prefilledRepoDir` that names a `.git` folder is refused, and a repository named `.git` clones into `repo`. Before, the block cloned into such a folder.
-- A repository with no commits fails the run. Before, the block offered **Create default branch**, which pushed an empty commit to the remote.
+- A clone of a repository with no commits fails the run and keeps the empty clone, and the next **Clone** asks to **Create default branch**, which pushes one empty commit, or to **Delete & Clone**. Before, the clone ended with the empty repository and its outputs held back, and offered **Create default branch** at once, without a second **Clone**.
+- **Create default branch** creates the branch the repository names as its default. Before, it took a branch name in a field beside the button, the repository's default or `main` to start with.
+- **Create default branch** pushes with the token the clone sends, or with your own git credentials, and on a machine with no git identity makes the commit as `Runbooks <runbooks-noreply@gruntwork.io>`. Before, it needed a GitHub or GitLab token, and made the commit as that token's user.
+- A local checkout with no commits fails the run. Before, the block offered **Create default branch** for it too.
 - A run stops at 10 minutes, and a clone from **Git URL** at 2 GiB, 100,000 files and folders, or a path longer than the system opens; an adopted checkout's clone has only the time limit (see [Limits](#limits)). Before, a clone had no limit.
 - With `gitAuthId`, the clone sends the token of the login it names, and only when that login is for the clone URL's host. For another host, it sends no token, not even one among its variables, and its log says why. Before, `gitAuthId` named only the provider: the clone sent the token the session held for it, the last sign-in's, and only to the host that sign-in was for.
 - Without `gitAuthId`, the GitHub or GitLab token among the block's variables goes to the host it is for, whatever its name, such as a GitHub Enterprise Server or self-managed GitLab host that `GITHUB_HOST` or `GITLAB_HOST` names, and a GitHub and a GitLab token both for the URL's host fail the run (see [Private repositories](#private-repositories)). Before, a session token went only to `github.com`, a GHE.com tenant or `gitlab.com`, and a self-managed GitLab instance needed `gitAuthId`.
@@ -350,5 +367,5 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `clone` and `use_local_checkout` actions.
 - In a resumed session, a repository whose folder git now finds inside another checkout is gone. Before, the block kept it.
 - In a resumed session, a check that can't tell (an older Git, a config git can't read, a folder that can't be read) keeps the repository. Before, the block started over.
-- In a resumed session, the block doesn't check which branch the repository is on. Before, it said when the repository was on another branch than the one it cloned or found.
+- In a resumed session, a repository on another branch than the one the block checked out keeps the block done, and the block says so under its description (see [In a resumed session](#in-a-resumed-session)). Before, the block said the same, and showed as failed while its outputs stayed.
 - A run that fails because the block `gitAuthId` or `envFrom` names can't give it its token links to that block (see [Private repositories](#private-repositories)). Before, the error named no block.
