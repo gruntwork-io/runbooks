@@ -4161,6 +4161,25 @@ describe("the token a clone sends", () => {
     ).toBeUndefined()
   })
 
+  it("sends no token from its variables when gitAuthId names a login for another host, and says so", async () => {
+    const VARIABLE = "fake-variable-token-5e0d"
+    for (const credential of [
+      { provider: "github", host: "ghe.acme.dev" },
+      { provider: "gitlab", host: "gitlab.com" },
+    ]) {
+      const result = await cloneOf(
+        REPO_URL,
+        { GITHUB_TOKEN: VARIABLE, GITLAB_TOKEN: VARIABLE },
+        { credential },
+      )
+      expect(result.failure).toBeUndefined()
+      expect(result.sent).toBeUndefined()
+      expect(result.logs).toContain(
+        `The clone sends no token: git, which gitAuthId names, signs in to ${credential.host}, not github.com.`,
+      )
+    }
+  })
+
   it("sends no token over plain http, nor to another host, nor with an SSH URL", async () => {
     expect(await headerFor("http://github.com/acme/infra", { GITHUB_TOKEN: TOKEN })).toBeUndefined()
     expect(
