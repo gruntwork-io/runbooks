@@ -302,7 +302,7 @@ A block that gives a client offers the **Google Sign-In** tab whether or not the
 Choose **External** as the audience only if your project isn't in an organization. Then, before you create the client:
 
 1. Open **Google Auth Platform > Audience**. Under **Test users**, add your own email. While the app is in **Testing**, only test users can sign in.
-2. Open **Google Auth Platform > Data Access**, click **Add or Remove Scopes**, add the scopes the block asks for, and click **Save**. Those are its `scopes`, or without them `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`.
+2. Open **Google Auth Platform > Data Access**, click **Add or Remove Scopes**, add the scopes the block asks for, and click **Save**. Those are its `scopes`, or without them `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`. The tab's "What if my project is not in an organization?" lists them for the user, as many as fit in the text, then how many more.
 
 Google then warns that the app isn't verified, and you can continue past the warning. While the app is in **Testing**, a sign-in lasts 7 days, and then you sign in again.
 

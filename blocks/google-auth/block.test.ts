@@ -156,6 +156,50 @@ describe("GoogleAuth's request", () => {
       expect(login).toContain(part)
   })
 
+  describe("the External app's steps list the scopes the block asks for, as today's did", () => {
+    const externalOf = (written: Partial<GoogleAuthProps>) =>
+      request(props(written)).methodLooks?.["oauth"]?.help?.[1]?.answer ?? ""
+    /** The scopes listed under the Data Access step, in order. */
+    const listedIn = (answer: string) =>
+      answer
+        .split("\n")
+        .filter((line) => line.startsWith("   - "))
+        .map((line) => line.slice(5))
+
+    it("lists the scopes Google Sign-In asks for without `scopes`, and the block's own with it", () => {
+      expect(listedIn(externalOf({}))).toEqual([
+        "`https://www.googleapis.com/auth/cloud-platform`",
+        "`https://www.googleapis.com/auth/userinfo.email`",
+        "`openid`",
+      ])
+      const own = externalOf({
+        scopes: [" https://www.googleapis.com/auth/admin.directory.user.readonly ", "\u0085", ""],
+      })
+      expect(listedIn(own)).toEqual([
+        "`https://www.googleapis.com/auth/admin.directory.user.readonly`",
+      ])
+      expect(own).toContain("add these scopes and click **Save**:")
+    })
+
+    it("writes a scope that holds a backtick or a line break as one line of code, so it can't start text of its own", () => {
+      const listed = listedIn(externalOf({ scopes: ["a`b", "c\nd"] }))
+      expect(listed).toEqual(["``a`b``", "`c d`"])
+    })
+
+    it("cuts a list that would be drawn as plain text, saying how many scopes it leaves out", () => {
+      const scopes = Array.from({ length: 40 }, (_, i) => `https://example.test/auth/scope-${i}`)
+      const answer = externalOf({ scopes })
+      expect(drawsAsMarkdown(answer)).toBe(true)
+      const listed = listedIn(answer)
+      const more = listed.at(-1)
+      const shown = listed.length - 1
+      expect(shown).toBeGreaterThan(5)
+      expect(shown).toBeLessThan(40)
+      expect(listed.slice(0, shown)).toEqual(scopes.slice(0, shown).map((scope) => `\`${scope}\``))
+      expect(more).toBe(`and ${40 - shown} more, which the block's \`scopes\` lists`)
+    })
+  })
+
   // The plugin reads a value with Rust's trim: U+0085 at an end goes, and U+FEFF stays.
   it("trims each prop as Rust's trim does, as the plugin reads it: U+0085 at an end goes and U+FEFF stays", () => {
     const asked = request(
