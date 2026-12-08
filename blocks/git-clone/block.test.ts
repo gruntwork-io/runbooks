@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
-import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
@@ -3907,14 +3907,22 @@ describe("adopting a checkout", () => {
 })
 
 describe("the token a clone sends", () => {
-  /** The `Authorization` header a clone of `url` sends, decoded, from what `env` and `credential` give. */
-  const headerFor = (
+  /**
+   * A clone of `url`, from what `env`, the block each variable came from
+   * (`sources`, as `TaskInput.envSources`) and `credential` give: the
+   * `Authorization` header it sends, decoded, its log lines and its failure.
+   */
+  const cloneOf = async (
     url: string,
     env: Record<string, string>,
-    credential?: { provider: string; host: string },
+    given: {
+      readonly credential?: { provider: string; host: string }
+      readonly sources?: Record<string, string>
+    } = {},
   ) => {
     const fs = testFileSystem({}, ["/work/s"])
     const git = fakeGit(fs, { remotes: { [url]: {} } })
+    const { credential } = given
     const input: Parameters<typeof runGitClone>[0] = {
       env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
       cwd: "/work/s",
@@ -3927,27 +3935,46 @@ describe("the token a clone sends", () => {
       outputs: new Map(),
       files: new Map(),
       fileBytes: new Map(),
-      envSources: new Map(),
+      envSources: new Map(
+        Object.entries(given.sources ?? {}).map(([name, block]) => [name, blockId(block)]),
+      ),
       answer: Option.none(),
     }
-    return Effect.runPromise(
+    const exit = await Effect.runPromiseExit(
       Stream.runCollect(runGitClone(input)).pipe(
         Effect.scoped,
         Effect.provide(withGitClient(fs, git.spawner)),
-        Effect.map(() => {
-          const clone = git.spawns.find((g) => g.args[0] === "clone")
-          expect(clone?.args.join(" ")).not.toContain(TOKEN)
-          const header =
-            clone === undefined
-              ? undefined
-              : lastValue(clone.env, `http.${new URL(url).origin}/.extraHeader`)
-          const helper = clone === undefined ? undefined : lastValue(clone.env, "credential.helper")
-          return header === undefined
-            ? undefined
-            : { header: atob(header.replace(/^Authorization: Basic /, "")), helper }
-        }),
       ),
     )
+    const clone = git.spawns.find((g) => g.args[0] === "clone")
+    expect(clone?.args.join(" ") ?? "").not.toContain(TOKEN)
+    const header =
+      clone === undefined
+        ? undefined
+        : lastValue(clone.env, `http.${new URL(url).origin}/.extraHeader`)
+    const helper = clone === undefined ? undefined : lastValue(clone.env, "credential.helper")
+    const events = Exit.isSuccess(exit) ? [...exit.value] : []
+    return {
+      sent:
+        header === undefined
+          ? undefined
+          : { header: atob(header.replace(/^Authorization: Basic /, "")), helper },
+      logs: events.flatMap((e) => (e._tag === "Log" ? [e.line] : [])),
+      failure: Exit.isFailure(exit)
+        ? Option.getOrUndefined(Exit.findErrorOption(exit))?.message
+        : undefined,
+    }
+  }
+
+  /** The `Authorization` header a clone of `url` that succeeds sends, decoded, from what `env` and `credential` give. */
+  const headerFor = async (
+    url: string,
+    env: Record<string, string>,
+    credential?: { provider: string; host: string },
+  ) => {
+    const cloned = await cloneOf(url, env, credential === undefined ? {} : { credential })
+    expect(cloned.failure).toBeUndefined()
+    return cloned.sent
   }
 
   it("sends a GITHUB_TOKEN its environment gives to github.com, or to GITHUB_HOST, as x-access-token", async () => {
@@ -3964,6 +3991,29 @@ describe("the token a clone sends", () => {
     expect(
       await headerFor("https://ghe.acme.dev/acme/infra", { GITHUB_TOKEN: TOKEN }),
     ).toBeUndefined()
+  })
+
+  it("sends GITHUB_TOKEN, or GH_TOKEN when GITHUB_TOKEN isn't set or is empty, as x-access-token", async () => {
+    const GH = "fake-gh-token-for-tests-81f2"
+    expect(await headerFor(REPO_URL, { GH_TOKEN: TOKEN })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_TOKEN: GH })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: " ", GH_TOKEN: TOKEN })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(
+      await headerFor("https://ghe.acme.dev/acme/infra", {
+        GH_TOKEN: TOKEN,
+        GITHUB_HOST: "ghe.acme.dev",
+      }),
+    ).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
+    expect(await headerFor("https://ghe.acme.dev/acme/infra", { GH_TOKEN: TOKEN })).toBeUndefined()
   })
 
   it("reads an empty GITHUB_HOST or GITLAB_HOST as unset, and one that names no host as no host", async () => {

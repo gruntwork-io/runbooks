@@ -57,6 +57,7 @@ const decodeProps = Schema.decodeUnknownSync(gitPullRequest.props)
 /** Fake tokens: they never leave the test. */
 const GITHUB = "fake-github-token-5d1e"
 const GITLAB = "fake-gitlab-token-77b0"
+const GH = "fake-gh-token-2b7e"
 
 const parse = (runbook: string) =>
   parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" })
@@ -540,7 +541,8 @@ const run = async (
   props: Partial<GitPullRequestProps>,
   world: World,
   options: {
-    readonly env?: Record<string, string>
+    /** The run's variables, over a GITHUB_TOKEN; undefined leaves a variable out. */
+    readonly env?: Record<string, string | undefined>
     readonly values?: Record<string, FieldValue>
     /** The git credential of the block `gitAuthId` names, `signin`, as the engine hands it. */
     readonly credential?: {
@@ -686,7 +688,9 @@ const run = async (
   const fs = testFileSystem(world.files ?? {}, [REPO, `${REPO}/.git`], world.links ?? {})
   const env = { GITHUB_TOKEN: GITHUB, ...options.env }
   const input: Parameters<typeof runPullRequest>[1] = {
-    env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
+    env: Object.fromEntries(
+      Object.entries(env).flatMap(([k, v]) => (v === undefined ? [] : [[k, Redacted.make(v)]])),
+    ),
     cwd: REPO,
     roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
     paths: {},
@@ -823,6 +827,42 @@ describe("GitPullRequest's run", () => {
     expect(result.pushes).toEqual([
       { branch: "add-vpc", token: GITHUB, username: "x-access-token" },
     ])
+  })
+
+  it("sends GITHUB_TOKEN, or GH_TOKEN when GITHUB_TOKEN isn't set or is empty", async () => {
+    const alone = await run(
+      {},
+      { repo: github() },
+      { env: { GITHUB_TOKEN: undefined, GH_TOKEN: GH }, values: { branchName: "b" } },
+    )
+    expect(alone.failure).toBeUndefined()
+    expect(alone.pushes).toEqual([{ branch: "b", token: GH, username: "x-access-token" }])
+    expect(alone.opened).toEqual([expect.objectContaining({ token: GH, host: "github.com" })])
+    const empty = await run(
+      { provider: "github" },
+      { repo: github() },
+      { env: { GITHUB_TOKEN: " ", GH_TOKEN: GH }, values: { branchName: "b" } },
+    )
+    expect(empty.pushes).toEqual([{ branch: "b", token: GH, username: "x-access-token" }])
+    const both = await run(
+      {},
+      { repo: github() },
+      { env: { GH_TOKEN: GH }, values: { branchName: "b" } },
+    )
+    expect(both.pushes).toEqual([{ branch: "b", token: GITHUB, username: "x-access-token" }])
+  })
+
+  it("names GH_TOKEN, and the block that gave it, when the run fails for it", async () => {
+    const result = await run(
+      {},
+      { repo: { ...github(), remote: "https://ghe.acme.com/acme/infra.git" } },
+      { env: { GITHUB_TOKEN: undefined, GH_TOKEN: GH }, envSources: { GH_TOKEN: "github" } },
+    )
+    expect(result.failure).toBe(
+      "The GitHub token (GH_TOKEN) is for github.com, but this repository's origin is on ghe.acme.com. Give this block a token for ghe.acme.com, with GITHUB_HOST=ghe.acme.com, then run it again.",
+    )
+    expect(result.failedFor).toEqual({ block: "github", kind: "pinMismatch" })
+    expect([...result.pushes, ...result.opened]).toEqual([])
   })
 
   describe("with a login gitAuthId names", () => {
@@ -1156,7 +1196,7 @@ describe("GitPullRequest's run", () => {
     const both = await run({}, { repo: github() }, { env: { GITLAB_TOKEN: GITLAB } })
     expect(both.failure).toContain('Set provider="github" or provider="gitlab"')
     const none = await run({}, { repo: github() }, { env: { GITHUB_TOKEN: "" } })
-    expect(none.failure).toContain("This block has no GITHUB_TOKEN or GITLAB_TOKEN")
+    expect(none.failure).toContain("This block has no GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN")
     expect([...both.pushes, ...none.pushes, ...both.opened, ...none.opened]).toEqual([])
   })
 
