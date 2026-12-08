@@ -4997,6 +4997,74 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       },
     )
 
+    describe("a secret in the provider's words, in the form of a switch", () => {
+      const OWN = "tok-own-SECRET-0042"
+      const REGISTERED = "tok-registered-SECRET-0042"
+      const WORDS = `Refused ${OWN} and ${REGISTERED} on /usr/bin.`
+      const SHOWN = "Refused [REDACTED] and [REDACTED] on /usr/bin."
+      const withSecrets = <A>(
+        script: (() => ScriptedProvider) | undefined,
+        use: UseEnvSession<A>,
+      ): Promise<A> => {
+        registerSecret(REGISTERED)
+        return withCloud(FORM_BLOCK, { git: script ?? holding() }, use, {
+          processEnvironment: { GITHUB_TOKEN: OWN, PATH: "/usr/bin" },
+        }).finally(clearRegisteredSecrets)
+      }
+      const noSecretIn = (view: unknown) => {
+        const seen = JSON.stringify([view, log])
+        expect([OWN, REGISTERED].filter((secret) => seen.includes(secret))).toEqual([])
+      }
+
+      it("redacts it from the last error of a sign-in that did not switch, in the state the window and an agent read", async () => {
+        let view: unknown
+        await withSecrets(undefined, (rb) =>
+          Effect.gen(function* () {
+            yield* readyBlock(rb)
+            yield* rb.act("git", { _tag: "Switch", level: "host" })
+            yield* rb.until("git", "Switching")
+            yield* rb.act("git", withToken(`leak:${WORDS}`, "gitlab.com"))
+            const refused = yield* rb.until("git", "Switching")
+            expect(refused._tag === "Switching" && refused.lastError?.message).toBe(SHOWN)
+            view = yield* rb.view("git")
+          }),
+        )
+        noSecretIn(view)
+      })
+
+      it("redacts it from the reason a sign-in method of the form can't be used, and cuts the words to a page", async () => {
+        const unusable = (): ScriptedProvider => {
+          const provider = holding()()
+          return {
+            ...provider,
+            info: {
+              ...provider.info,
+              methods: provider.info.methods.map((method) => ({
+                ...method,
+                unavailable: credentialError(
+                  "toolMissing",
+                  `${WORDS} ${"x".repeat(MAX_PROVIDER_WORDS)}`,
+                ),
+              })),
+            },
+          }
+        }
+        let view: unknown
+        await withSecrets(unusable, (rb) =>
+          Effect.gen(function* () {
+            yield* readyBlock(rb)
+            yield* rb.act("git", { _tag: "Switch", level: "host" })
+            const form = yield* rb.until("git", "Switching")
+            const reason = form._tag === "Switching" ? form.methods[0]?.unavailable?.message : ""
+            expect(reason?.startsWith(SHOWN)).toBe(true)
+            expect(reason?.length).toBe(MAX_PROVIDER_WORDS)
+            view = yield* rb.view("git")
+          }),
+        )
+        noSecretIn(view)
+      })
+    })
+
     it("opens the provider of a sign-in for the switch alone, and the block has it only once the sign-in is accepted: a refused one, and one given up, close theirs", async () => {
       await withCloud(runbookOf(FORM_BLOCK, DEPLOY_GIT), { git: holding() }, (rb) =>
         Effect.gen(function* () {
