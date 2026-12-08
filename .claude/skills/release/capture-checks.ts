@@ -183,10 +183,14 @@ export function scratchFolder(prefix: string): string {
   return folder
 }
 
-/** Removes `folder`, which scratchFolder made, now. */
+/**
+ * Removes `folder`, which scratchFolder made, now, and stops ending its
+ * app's processes on a stop (`endOnStop`): no process can name it now.
+ */
 export function removeScratch(folder: string): void {
   remove(folder)
   FOLDERS.delete(folder)
+  letGo(folder)
 }
 
 /**
@@ -231,10 +235,18 @@ export function endProcessesIn(folder: string): void {
   }
 }
 
-/** The folders whose app a stop ends now (`endOnStop`). */
+/** The folders whose app a stop ends now (`endOnStop`), each one FOLDERS holds. */
 const STOPPING = new Set<string>()
 /** The handlers a stop runs, installed while STOPPING holds a folder. */
 let stopHandlers: ReadonlyArray<{ signal: NodeJS.Signals; handler: () => void }> = []
+
+/** Stops ending `folder`'s app on a stop, and takes the handlers off once no folder is left. */
+function letGo(folder: string): void {
+  STOPPING.delete(folder)
+  if (STOPPING.size > 0) return
+  for (const { signal, handler } of stopHandlers) process.off(signal, handler)
+  stopHandlers = []
+}
 
 /**
  * Makes a SIGINT, SIGTERM or SIGHUP, at any moment from now, end the
@@ -246,7 +258,8 @@ let stopHandlers: ReadonlyArray<{ signal: NodeJS.Signals; handler: () => void }>
  * SIGINT can leave the app's processes running and the script waiting.
  * One set of handlers serves every folder, installed first, and exits from
  * within, so Playwright's never run. Gives the function that takes
- * `folder` off again, and the handlers once no folder is left.
+ * `folder` off again, and the handlers once no folder is left, as
+ * removeScratch does.
  */
 export function endOnStop(folder: string): () => void {
   if (!FOLDERS.has(folder))
@@ -255,16 +268,15 @@ export function endOnStop(folder: string): () => void {
   if (stopHandlers.length === 0)
     stopHandlers = STOPS.map(({ signal, exit }) => {
       const handler = () => {
-        for (const stopping of STOPPING) endProcessesIn(stopping)
-        process.exit(exit)
+        // The stop exits whatever ending the processes does: the exit removes the folders.
+        try {
+          for (const stopping of STOPPING) endProcessesIn(stopping)
+        } finally {
+          process.exit(exit)
+        }
       }
       process.on(signal, handler)
       return { signal, handler }
     })
-  return () => {
-    STOPPING.delete(folder)
-    if (STOPPING.size > 0) return
-    for (const { signal, handler } of stopHandlers) process.off(signal, handler)
-    stopHandlers = []
-  }
+  return () => letGo(folder)
 }

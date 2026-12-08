@@ -278,22 +278,36 @@ describe("a capture stopped by a signal", () => {
 
   const CHECKS = JSON.stringify(path.join(SKILL, "capture-checks.ts"))
 
+  interface Stop {
+    /** The scratch folders the script makes, each ended on a stop (`endOnStop`). */
+    readonly captures: number
+    /** Whether the script removes its first folder with removeScratch, and lets go of no stop. */
+    readonly dropFirst?: boolean
+    /** Whether each folder it holds has an app: a stand-in process that names it. */
+    readonly apps?: boolean
+    /** The environment the script runs with. */
+    readonly env?: Record<string, string | undefined>
+    /** Whether to wait for the apps to end before reading what the stop left. */
+    readonly appsEnd?: boolean
+  }
+
   /**
-   * A script that, as openHidden does, makes `captures` scratch folders in
-   * `parent` and ends on a stop for each, then starts a stand-in for a
-   * process of each folder's app, which names the folder on its command
-   * line as Electron does with --user-data-dir, and one that names another
-   * folder. Each stand-in ignores SIGTERM. It says the folders and the
-   * process ids, and waits. With `pkill`, the folder that holds a pkill
-   * the script runs in place of the system's.
+   * A script that, as openHidden does, makes scratch folders in `parent`
+   * and ends on a stop for each, then starts a stand-in for a process of
+   * each folder's app, which names the folder on its command line as
+   * Electron does with --user-data-dir, and one that names another folder.
+   * Each stand-in ignores SIGTERM. It says the folders it holds and the
+   * process ids, and waits.
    */
-  const stopScript = (captures: number) =>
+  const stopScript = ({ captures, dropFirst = false, apps = true }: Stop) =>
     [
-      `import { endOnStop, scratchFolder } from ${CHECKS}`,
-      `const folders = Array.from({ length: ${captures} }, () => scratchFolder(${JSON.stringify(path.join(parent, "capture-"))}))`,
-      "for (const folder of folders) endOnStop(folder)",
+      `import { endOnStop, removeScratch, scratchFolder } from ${CHECKS}`,
+      `const made = Array.from({ length: ${captures} }, () => scratchFolder(${JSON.stringify(path.join(parent, "capture-"))}))`,
+      "for (const folder of made) endOnStop(folder)",
+      dropFirst ? "removeScratch(made[0])" : "",
+      `const folders = made.slice(${dropFirst ? 1 : 0})`,
       `const standIn = (named) => Bun.spawn([process.execPath, "-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)", named], { stdio: ["ignore", "ignore", "ignore"] }).pid`,
-      `console.log(JSON.stringify({ folders, apps: folders.map((folder) => standIn(folder + "/user-data")), bystander: standIn(${JSON.stringify(path.join(parent, "another-capture"))}) }))`,
+      `console.log(JSON.stringify({ made, apps: ${apps ? 'folders.map((folder) => standIn(folder + "/user-data"))' : "[]"}, bystander: standIn(${JSON.stringify(path.join(parent, "another-capture"))}) }))`,
       "setInterval(() => {}, 1000)",
     ].join("\n")
 
@@ -313,47 +327,48 @@ describe("a capture stopped by a signal", () => {
     return done()
   }
 
-  /**
-   * Runs `stopScript(captures)` with `env`, stops it with `signal`, and
-   * gives what it left, once its apps have ended or, with `appsEnd` false,
-   * at once.
-   */
-  const stopped = async (
-    signal: NodeJS.Signals,
-    captures: number,
-    env: Record<string, string | undefined> = process.env,
-    appsEnd = true,
-  ) => {
-    const run = Bun.spawn([process.execPath, "-e", stopScript(captures)], {
+  /** Runs `stopScript(stop)`, stops it with `signal`, and gives what it left. */
+  const stopped = async (signal: NodeJS.Signals, stop: Stop) => {
+    const run = Bun.spawn([process.execPath, "-e", stopScript(stop)], {
       stdout: "pipe",
       stderr: "pipe",
-      env,
+      env: stop.env ?? process.env,
     })
     const said = new TextDecoder().decode((await run.stdout.getReader().read()).value)
-    const { folders, apps, bystander } = JSON.parse(said) as {
-      folders: ReadonlyArray<string>
+    const { made, apps, bystander } = JSON.parse(said) as {
+      made: ReadonlyArray<string>
       apps: ReadonlyArray<number>
       bystander: number
     }
     try {
-      expect(folders.every((folder) => existsSync(folder))).toBe(true)
       expect(apps.every(alive)).toBe(true)
       run.kill(signal)
       const exit = await run.exited
-      if (appsEnd) await until(() => !apps.some(alive))
+      if (stop.appsEnd ?? true) await until(() => !apps.some(alive))
       return {
         exit,
         stderr: await new Response(run.stderr).text(),
-        folders,
+        made,
         appsAlive: apps.filter(alive).length,
-        foldersLeft: folders.filter((folder) => existsSync(folder)).length,
+        foldersLeft: made.filter((folder) => existsSync(folder)).length,
         bystanderAlive: alive(bystander),
         sentinelLeft: existsSync(sentinel),
       }
     } finally {
+      // A script whose stop didn't exit, and its stand-ins, which ignore SIGTERM, are ended here.
+      run.kill("SIGKILL")
       for (const pid of [...apps, bystander]) if (alive(pid)) process.kill(pid, "SIGKILL")
     }
   }
+
+  /** What a stop that did its work leaves, with `exit`. */
+  const clean = (exit: number) => ({
+    exit,
+    appsAlive: 0,
+    foldersLeft: 0,
+    bystanderAlive: true,
+    sentinelLeft: true,
+  })
 
   it.each([
     ["SIGINT", 130],
@@ -362,35 +377,33 @@ describe("a capture stopped by a signal", () => {
   ] as const)(
     "on a %s ends the processes that name its folder and no other, removes the folder and nothing beside it, and exits %d",
     async (signal, code) => {
-      expect(await stopped(signal, 1)).toMatchObject({
-        exit: code,
-        appsAlive: 0,
-        foldersLeft: 0,
-        bystanderAlive: true,
-        sentinelLeft: true,
-      })
+      expect(await stopped(signal, { captures: 1 })).toMatchObject(clean(code))
     },
   )
 
   it("ends the app of each capture the script holds open, not the first only", async () => {
-    expect(await stopped("SIGTERM", 2)).toMatchObject({
-      exit: 143,
-      appsAlive: 0,
-      foldersLeft: 0,
-      bystanderAlive: true,
-      sentinelLeft: true,
+    expect(await stopped("SIGTERM", { captures: 2 })).toMatchObject(clean(143))
+  })
+
+  it("ends the app of the captures left when the script removed another's folder itself", async () => {
+    expect(await stopped("SIGTERM", { captures: 2, dropFirst: true })).toMatchObject(clean(143))
+  })
+
+  it("says nothing on a stop before any app has started", async () => {
+    expect(await stopped("SIGTERM", { captures: 1, apps: false })).toMatchObject({
+      ...clean(143),
+      stderr: "",
     })
   })
 
   it("says, when pkill doesn't run, that the app's processes are left and how to end them", async () => {
-    const seen = await stopped(
-      "SIGTERM",
-      1,
-      { ...process.env, PATH: path.join(parent, "no-tools") },
-      false,
-    )
+    const seen = await stopped("SIGTERM", {
+      captures: 1,
+      env: { ...process.env, PATH: path.join(parent, "no-tools") },
+      appsEnd: false,
+    })
     expect(seen).toMatchObject({ exit: 143, appsAlive: 1, foldersLeft: 0, sentinelLeft: true })
-    expect(seen.stderr).toContain(`pkill didn't end the app's processes in ${seen.folders[0]}`)
+    expect(seen.stderr).toContain(`pkill didn't end the app's processes in ${seen.made[0]}`)
     expect(seen.stderr).toContain("End them by hand: pkill -KILL -f")
   })
 
@@ -399,7 +412,11 @@ describe("a capture stopped by a signal", () => {
     mkdirSync(tools)
     writeFileSync(path.join(tools, "pkill"), "#!/bin/sh\nexec /bin/sleep 60\n", { mode: 0o755 })
     const started = Date.now()
-    const seen = await stopped("SIGTERM", 1, { ...process.env, PATH: tools }, false)
+    const seen = await stopped("SIGTERM", {
+      captures: 1,
+      env: { ...process.env, PATH: tools },
+      appsEnd: false,
+    })
     expect(Date.now() - started).toBeLessThan(10_000)
     expect(seen).toMatchObject({ exit: 143, foldersLeft: 0, sentinelLeft: true })
     expect(seen.stderr).toContain("pkill didn't end the app's processes")
@@ -426,18 +443,30 @@ describe("a capture stopped by a signal", () => {
     expect(existsSync(ran)).toBe(false)
   })
 
-  it("stops ending the processes once each function it gave is called", () => {
+  it("stops ending the processes once each function it gave is called, or its folder is removed, and starts again for a capture after", () => {
     const only = [
-      `import { endOnStop, scratchFolder } from ${CHECKS}`,
-      `const stops = [1, 2].map(() => endOnStop(scratchFolder(${JSON.stringify(path.join(parent, "nothing-"))})))`,
+      `import { endOnStop, removeScratch, scratchFolder } from ${CHECKS}`,
+      `const folder = () => scratchFolder(${JSON.stringify(path.join(parent, "nothing-"))})`,
+      "const stops = [1, 2].map(() => endOnStop(folder()))",
       "const count = () => [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGHUP')].join(' ')",
       "console.log(count())",
       "stops[0]()",
       "console.log(count())",
       "stops[1]()",
       "console.log(count())",
+      "const again = folder()",
+      "endOnStop(again)",
+      "console.log(count())",
+      "removeScratch(again)",
+      "console.log(count())",
     ].join("\n")
     const run = Bun.spawnSync([process.execPath, "-e", only], { stdout: "pipe", stderr: "pipe" })
-    expect(run.stdout.toString().trim().split("\n")).toEqual(["1 1 1", "1 1 1", "0 0 0"])
+    expect(run.stdout.toString().trim().split("\n")).toEqual([
+      "1 1 1",
+      "1 1 1",
+      "0 0 0",
+      "1 1 1",
+      "0 0 0",
+    ])
   })
 })
