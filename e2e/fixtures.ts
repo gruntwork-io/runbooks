@@ -283,17 +283,7 @@ export const test = base.extend<{
             throw new Error(
               "A packaged launch has no start gate, so it keeps nothing of what main writes: read it in a spec that isn't tagged @packaged.",
             )
-          return readFromMain(
-            app,
-            () => {
-              const writes: unknown = Reflect.get(globalThis, "runbooksE2eWrites")
-              if (typeof writes !== "function") throw new Error("start-gate.mjs did not load")
-              const written: unknown = writes()
-              if (typeof written !== "string") throw new Error("start-gate.mjs kept no text")
-              return written
-            },
-            undefined,
-          )
+          return output
         },
         errors: () => ofTheApp(heard),
       }
