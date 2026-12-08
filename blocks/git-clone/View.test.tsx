@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
-import { codePointName } from "@runbooks/core/protocol"
+import { codePointName, FieldView } from "@runbooks/core/protocol"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import type { CloneFindings } from "./findings.ts"
 
@@ -213,5 +213,95 @@ describe("GitClone's copy button", () => {
     )
     await act(async () => void fireEvent.click(copyButton()))
     expect(written).toEqual([FOUND.path])
+  })
+})
+
+describe("GitClone's destination under Local Path", () => {
+  const SESSION_FOLDER = "/work/sessions/s1"
+
+  /** The form's text field `name`, as the engine sends it holding `value`: `unresolved` names what it waits for. */
+  const field = (name: string, value: string, unresolved: ReadonlyArray<string> = []) =>
+    Schema.decodeUnknownSync(FieldView)({
+      name,
+      type: "string",
+      description: { type: "root", children: [] },
+      required: false,
+      sensitive: false,
+      validations: [],
+      reviewed: false,
+      linkedDefault: false,
+      unresolved,
+      value: { _tag: "Shown", value },
+    })
+
+  /** The view in a form whose Local Path and Git URL hold these, its slots drawn in boxes named for their field. */
+  const form = (
+    localPath: string,
+    gitUrl: string,
+    more: {
+      readonly sessionFolder?: string | null
+      readonly unresolved?: ReadonlyArray<string>
+    } = {},
+  ) => {
+    const sessionFolder = more.sessionFolder === undefined ? SESSION_FOLDER : more.sessionFolder
+    render(
+      <GitCloneView
+        status={status({ _tag: "Idle" })}
+        oneLine={oneLine}
+        instructionMode={false}
+        act={() => {}}
+        lookup={() => () => {}}
+        slot={(name, { node }) => <div data-testid={`slot-${name}`}>{node}</div>}
+        fields={[field("localPath", localPath, more.unresolved), field("gitUrl", gitUrl)]}
+        {...(sessionFolder === null ? {} : { sessionFolder })}
+      />,
+    )
+    return screen.queryByTestId("slot-localPath")
+  }
+
+  it("says where the clone will go, as session/<Local Path>, the whole path on hover, and copies the whole path", async () => {
+    const written = installClipboard()
+    const under = form("infra-live", "https://github.com/acme/infra.git")
+    expect(under?.textContent).toBe("session/infra-live")
+    expect(under?.querySelector("code")?.title).toBe("/work/sessions/s1/infra-live")
+    await act(
+      async () => void fireEvent.click(screen.getByRole("button", { name: "Copy full path" })),
+    )
+    expect(written).toEqual(["/work/sessions/s1/infra-live"])
+  })
+
+  it("names the folder for the repository when Local Path is empty", () => {
+    const under = form("", "https://github.com/acme/infra.git")
+    expect(under?.textContent).toBe("session/infra")
+    expect(under?.querySelector("code")?.title).toBe("/work/sessions/s1/infra")
+  })
+
+  it("draws nothing before the window has read the session's folder, with no Local Path and no Git URL, or while a field waits for an output", () => {
+    expect(form("infra", "", { sessionFolder: null })).toBeNull()
+    cleanup()
+    expect(form("", "")).toBeNull()
+    cleanup()
+    expect(
+      form("infra", "https://github.com/acme/infra.git", { unresolved: ["an output"] }),
+    ).toBeNull()
+  })
+
+  it("draws nothing for a folder the run refuses", () => {
+    for (const refused of ["../infra", "/tmp/infra", ".", "infra/.git"]) {
+      expect(form(refused, "https://github.com/acme/infra.git")).toBeNull()
+      cleanup()
+    }
+  })
+
+  it("draws the label as the frame draws one line, marks the tooltip, and copies the real path", async () => {
+    const written = installClipboard()
+    const under = form("in\u202Efra\tlive", "")
+    expect(under?.innerHTML).not.toMatch(/[\u202E\t]/u)
+    expect(under?.textContent).toBe("session/in‹U+202E›fra‹U+0009›live")
+    expect(under?.querySelector("code")?.title).toBe("/work/sessions/s1/in[U+202E]fra[U+0009]live")
+    await act(
+      async () => void fireEvent.click(screen.getByRole("button", { name: "Copy full path" })),
+    )
+    expect(written).toEqual(["/work/sessions/s1/in\u202Efra\tlive"])
   })
 })

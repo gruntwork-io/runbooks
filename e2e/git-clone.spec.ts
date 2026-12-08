@@ -121,6 +121,20 @@ test.describe("GitClone in the window", () => {
       "Adopt Checkout",
     ])
 
+    // Under Local Path, where the clone will go, as today's: the repository's name until Local Path
+    // says another folder, the whole path on hover.
+    const destination = clone.locator('[data-field-slot="localPath"]')
+    await expect(destination).toHaveText("session/infra")
+    await expect(destination.locator("code")).toHaveAttribute("title", /^\/.+\/infra$/)
+    await expect(destination.getByRole("button", { name: "Copy full path" })).toBeVisible()
+    const localPath = clone.getByRole("textbox", { name: "Local Path" })
+    await localPath.fill("elsewhere/infra")
+    await expect(destination).toHaveText("session/elsewhere/infra")
+    await localPath.fill("../infra")
+    await expect(destination).toHaveText("")
+    await localPath.fill("")
+    await expect(destination).toHaveText("session/infra")
+
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")

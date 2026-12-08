@@ -63,11 +63,11 @@ import {
 import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/form"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
-import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { labelInside } from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS, type GitClient } from "@runbooks/core/services/GitClient"
 import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { cloneFolder } from "./cloneFolder.ts"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
 import { CloneFindings } from "./findings.ts"
 import { browseLookup, type LookupServices } from "./lookup.ts"
@@ -336,25 +336,13 @@ const formOf = (p: GitCloneProps): FormSpec => ({
   ],
 })
 
-/**
- * The folder a clone goes in when Local Path is empty: the repository's
- * name, as today, or `repo` for a name that is no folder of its own: none,
- * `.` or `..`, or one git reads as `.git`, such as `https://host/acme/.git.git`'s.
- */
-const repositoryFolder = (url: string): string => {
-  const name = gitRemoteOwnerRepo(url)?.repo ?? ""
-  return name === "" || name === "." || name === ".." || gitFolderPart(name) !== undefined
-    ? "repo"
-    : name
-}
-
 /** The folder the repository is in, relative to the working folder. */
 const folderOf = (values: TaskValues): RootedPath => ({
   root: "working",
   path:
     sourceOf(values) === "local"
       ? textOf(values, FIELD.localCheckout)
-      : textOf(values, FIELD.localPath) || repositoryFolder(textOf(values, FIELD.gitUrl)),
+      : cloneFolder(textOf(values, FIELD.localPath), textOf(values, FIELD.gitUrl)),
 })
 
 /**
