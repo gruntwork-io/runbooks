@@ -64,15 +64,17 @@ export const MOST_WAITING_PREVIEWS = 4
  * workers held to 16 to 192 MB on `>a\n\n` x 16,384 in one process.
  *
  * The largest trees a preview reads, `>a\n\n` and `- a\r` each x 16,384,
- * read with 224 MB of old generation and not with 208 MB, in 3 runs of
- * each, and their heap in use, sampled every 5 ms, peaked at 272 to 316
- * MB: 512 MB of old generation is about 2.3 times what they need.
+ * read with an old generation of 224 MB and not of 208 MB, in 3 runs of
+ * each. Their heap in use, young generation included, sampled every 5 ms,
+ * peaked at 272 to 316 MB. So 512 MB of old generation is about 2.3 times
+ * the old generation they need, and 1.6 to 1.9 times their peak heap in use.
  *
- * The young generation is held too: with the old limit alone, the app's
- * built worker read `- a\r` x 16,384 in 3.1 to 3.2 s in 7 of 7 runs, and
- * with this one in 0.89 to 0.97 s (0.83 to 0.85 s with no limits).
+ * The young generation is held too. A read of `- a\r` x 16,384 takes about
+ * 1 s, or at times over 3 s, and with the old limit alone it takes over 3 s
+ * far more often: in 12 of 34 runs, across the app's built worker and a Bun
+ * bundle, against 2 of 34 with both limits and 2 of 34 with none.
  */
-export const WORKER_HEAP = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 }
+const WORKER_HEAP = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 }
 
 /** What a worker said, or how it failed before it could. */
 type Heard<A> = A | { readonly _tag: "Failed"; readonly message: string }
