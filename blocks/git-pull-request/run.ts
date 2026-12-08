@@ -93,6 +93,17 @@ import {
   textOf,
 } from "./fields.ts"
 
+/**
+ * Why a run can't make `branch`: it is a branch already, and the repository
+ * is on `current` (`HEAD` when detached). A Git Push meets it once the
+ * repository was moved off the request's branch, which the run picks up on
+ * only when it is checked out; a first run, when an earlier one left it.
+ */
+const branchThere = (branch: string, current: string, noun: string): string =>
+  `${branch} is already a branch in the repository, which ${current === "" || current === "HEAD" ? "has no branch checked out" : `is on ${current}`}. ` +
+  `To add changes to the ${noun} open from ${branch}, as Git Push does, check out ${branch} in the repository (git switch ${branch}), then run this block again. ` +
+  `To open a new ${noun}, set Replace Existing Branch to delete ${branch} first, or choose another Branch Name.`
+
 /** Whether git refused to make a branch that is there. Each kind is named, so a new one fails the build here. */
 const isBranchExists = (failure: GitFailure): boolean => {
   switch (failure.kind) {
@@ -518,10 +529,11 @@ const pullRequest = (
               url,
               branch,
               alreadyOpen: request.alreadyOpen,
+              changed: request.changed,
             },
           },
           log(
-            `${request.alreadyOpen ? "Updated" : "Opened"} ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${url}`,
+            `${!request.alreadyOpen ? "Opened" : request.changed ? "Updated" : "No change to"} ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${url}`,
           ),
           { _tag: "Output", key: "PR_ID", value: String(request.number) },
           { _tag: "Output", key: "PR_URL", value: url },
@@ -558,14 +570,14 @@ const pullRequest = (
           })
           if (refused !== undefined) return Effect.fail(refused)
         }
-        const reason = reasonOf(error, credential.token)
-        return Effect.fail(
-          failed(
-            error._tag === "GitError" && isBranchExists(gitFailureOf(error))
-              ? `${reason} Set Replace Existing Branch to delete it first, or choose another Branch Name.`
-              : reason,
-          ),
-        )
+        if (error._tag === "GitError" && isBranchExists(gitFailureOf(error)))
+          return gitClient.getCurrentBranch(repo).pipe(
+            Effect.orElseSucceed(() => ""),
+            Effect.flatMap((current) =>
+              Effect.fail(failed(branchThere(branch, current, noun.lower))),
+            ),
+          )
+        return Effect.fail(failed(reasonOf(error, credential.token)))
       }),
     )
   })

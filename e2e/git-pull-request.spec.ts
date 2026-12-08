@@ -280,6 +280,10 @@ test.describe("GitPullRequest in the window", () => {
         "Git Push will commit and push 1 file (+1) to the add-vpc branch. Review your changes in the Changed files tab of the workspace panel.",
         { timeout: POLLED },
       )
+      // It names the file it will commit, untracked as it is, and how it changed.
+      await expect(
+        pr.getByRole("list", { name: "Files Git Push will commit" }).getByRole("listitem"),
+      ).toHaveText(["added modules/vpc/variables.tf"])
       await pr.getByRole("button", { name: "Git Push", exact: true }).click()
       await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         "A pull request from add-vpc is already open (#7), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",

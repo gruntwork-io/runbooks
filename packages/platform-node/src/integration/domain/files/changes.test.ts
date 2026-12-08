@@ -231,6 +231,12 @@ describe("summarizing a repository's changes with real git", () => {
       deletions: 2,
       nested: ["vendor/lib"],
       nestedCount: 1,
+      // What git add -A takes: the change, the new file and the deletion, in path order.
+      listed: [
+        { path: "main.tf", change: "modified" },
+        { path: "new.txt", change: "created" },
+        { path: "old.txt", change: "deleted" },
+      ],
       ahead: 2,
     })
   })

@@ -334,6 +334,7 @@ describe("GitPullRequest's view draws what the request would commit", () => {
       deletions: 0,
       nested: [],
       nestedCount: 0,
+      listed: [],
       ahead: 0,
       ...over,
     })
@@ -642,6 +643,7 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     url: "https://github.com/acme/infra/pull/42",
     branch: "runbook/1764400000",
     alreadyOpen: false,
+    changed: true,
   }
   const PUSH_NAME = "What will Git Push commit?"
   const card = () => document.querySelector("[role='status']")
@@ -655,6 +657,7 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
       deletions: 0,
       nested: [],
       nestedCount: 0,
+      listed: [],
       ahead: 0,
       ...over,
     })
@@ -702,13 +705,39 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     expect(button("or create another MR")).not.toBeNull()
   })
 
-  it("Git Push enters the request's branch in Branch Name, then runs the block, so the run commits and pushes to that branch", () => {
+  it("Git Push enters the request's branch in Branch Name and clears Replace Existing Branch, then runs the block, so the run commits and pushes to that branch and never deletes it", () => {
     const view = draw(makeLookup(), DONE, false, undefined, OPENED)
     fireEvent.click(screen.getByRole("button", { name: "Git Push" }))
     expect(view.acted).toEqual([
-      { _tag: "SetValues", values: { branchName: "runbook/1764400000" } },
+      {
+        _tag: "SetValues",
+        values: { branchName: "runbook/1764400000", replaceExistingBranch: false },
+      },
       { _tag: "RunBlock" },
     ])
+  })
+
+  it("keeps what it said of the request through a Git Push that changed nothing, and says nothing changed", () => {
+    const view = draw(makeLookup(), DONE, false, undefined, OPENED)
+    const unchanged = { ...OPENED, alreadyOpen: true, changed: false }
+    view.finds(OPENED, RUNNING)
+    view.finds(unchanged, DONE)
+    expect(card()?.textContent).toContain("PR #42 opened successfully")
+    expect(card()?.textContent).toContain(
+      "Nothing changed: there were no new changes to commit and no commits to push, so the pull request is as it was.",
+    )
+    expect(card()?.textContent).not.toContain("pushed to it")
+    // One that pushed says so, and a later one that changed nothing keeps that.
+    view.finds({ ...OPENED, alreadyOpen: true }, DONE)
+    expect(card()?.textContent).toContain("PR #42 updated")
+    view.finds(unchanged, DONE)
+    expect(card()?.textContent).toContain("PR #42 updated")
+    expect(card()?.textContent).toContain("Nothing changed")
+    // Drawn first with such a run, with nothing said before, it says the request is open.
+    cleanup()
+    draw(makeLookup(), DONE, false, undefined, unchanged)
+    expect(card()?.textContent).toContain("PR #42 is open")
+    expect(card()?.textContent).toContain("Nothing changed")
   })
 
   it("or create another empties Branch Name, then resets the block, so its next run opens a request from a new branch", () => {
@@ -750,10 +779,20 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
 
   it("asks once its disclosure is opened for the changes against the request's branch, and says what Git Push will commit and push to it", () => {
     const { asked, said } = summarized(
-      changes({ files: 3, counted: 3, additions: 12, deletions: 4 }),
+      changes({
+        files: 3,
+        counted: 3,
+        additions: 12,
+        deletions: 4,
+        listed: [
+          { path: "a.tf", change: "created" },
+          { path: "b.tf", change: "modified" },
+          { path: "c.tf", change: "deleted" },
+        ],
+      }),
     )
     expect(asked).toEqual([{ _tag: "Changes", base: "runbook/1764400000" }])
-    expect(said).toBe(
+    expect(said).toStartWith(
       "Git Push will commit and push 3 files (+12, \u22124) to the runbook/1764400000 branch. Review your changes in the Changed files tab of the workspace panel.",
     )
   })
@@ -764,10 +803,77 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     )
     cleanup()
     expect(
-      summarized(changes({ files: 1, counted: 1, nested: ["vendor"], nestedCount: 1 })).said,
+      summarized(
+        changes({
+          files: 1,
+          counted: 1,
+          nested: ["vendor"],
+          nestedCount: 1,
+          listed: [{ path: "a.tf", change: "modified" }],
+        }),
+      ).said,
     ).toBe(
-      "Git Push will commit and push 1 file to the runbook/1764400000 branch. Review your changes in the Changed files tab of the workspace panel. It leaves out 1 folder that is a git repository of its own: vendor.",
+      "Git Push will commit and push 1 file to the runbook/1764400000 branch. Review your changes in the Changed files tab of the workspace panel. It leaves out 1 folder that is a git repository of its own: vendor.modified a.tf",
     )
+  })
+
+  it("lists the files Git Push will commit, each with how it changed, the first 50 and how many more, the names drawn as one line", () => {
+    const listed = [
+      { path: ".env", change: "created" },
+      { path: "main.tf", change: "modified" },
+      { path: "old.tf", change: "deleted" },
+      { path: `link${RLO}`, change: "created" },
+    ] as const
+    const { said } = summarized(changes({ files: 4, counted: 4, additions: 3, listed }))
+    expect(said).toStartWith(
+      "Git Push will commit and push 4 files (+3) to the runbook/1764400000 branch. Review your changes in the Changed files tab of the workspace panel.",
+    )
+    // Every name is listed: no "more".
+    expect(said).not.toContain("more")
+    const items = screen.getByRole("list", { name: "Files Git Push will commit" })
+    expect([...items.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+      "added .env",
+      "modified main.tf",
+      "deleted old.tf",
+      "added link\u2039U+202E\u203a",
+    ])
+    cleanup()
+    const fifty = Array.from({ length: 50 }, (_, at) => ({
+      path: `f${String(at).padStart(2, "0")}.tf`,
+      change: "created" as const,
+    }))
+    summarized(changes({ files: 120, counted: 120, additions: 120, listed: fifty }))
+    const many = screen.getByRole("list", { name: "Files Git Push will commit" })
+    const lines = [...many.querySelectorAll("li")].map((item) => item.textContent)
+    expect(lines).toHaveLength(51)
+    expect(lines.at(-1)).toBe("and 70 more")
+  })
+
+  it("draws no list when nothing changed", () => {
+    summarized(changes())
+    expect(screen.queryByRole("list")).toBeNull()
+  })
+
+  it("links only an http or https URL, whatever the scheme's case, opening it apart from the window", () => {
+    for (const [url, links] of [
+      ["https://github.com/acme/infra/pull/42", true],
+      ["HTTPS://GITHUB.COM/acme/infra/pull/42", true],
+      ["http://ghe.acme.com/acme/infra/pull/42", true],
+      ["javascript:alert(document.cookie)", false],
+      ["JAVASCRIPT:alert(1)", false],
+      ["data:text/html,<script>alert(1)</script>", false],
+      ["file:///etc/passwd", false],
+      ["https://github.com/acme/infra/pull/42 https://evil.example", false],
+    ] as const) {
+      cleanup()
+      draw(makeLookup(), DONE, false, undefined, { ...OPENED, url })
+      const link = screen.queryByRole("link")
+      expect([url, link?.getAttribute("href") ?? null]).toEqual([url, links ? url : null])
+      if (link !== null) {
+        expect(link.getAttribute("target")).toBe("_blank")
+        expect(link.getAttribute("rel")).toBe("noopener noreferrer")
+      } else expect(card()?.textContent).toContain(url)
+    }
   })
 
   it("draws a URL that is not a plain http link, and the branch, as one line, the characters a reader doesn't see marked, and links nothing", () => {

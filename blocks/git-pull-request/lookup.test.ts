@@ -1059,6 +1059,10 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
             deletions: 1,
             nested: [],
             nestedCount: 0,
+            listed: [
+              { path: "added.txt", change: "created" },
+              { path: "main.tf", change: "modified" },
+            ],
             ahead: 3,
           })
           expect(changed).toHaveLength(1)
@@ -1160,6 +1164,8 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
             deletions: 0,
             nested: ["vendor", "z-lib"],
             nestedCount: 2,
+            // The first 50 files, which the reply names with how each changed.
+            listed: paths.slice(0, 50).map((path) => ({ path, change: "created" })),
             ahead: 0,
           })
         }),
