@@ -1,5 +1,5 @@
 /**
- * The fifty behaviour changes the rebuild makes on purpose
+ * The fifty-three behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -70,6 +70,9 @@ export type BehaviourChange =
   | "slowRunbooks"
   | "longMarkdown"
   | "earlierSessionsRemoved"
+  | "forgeTokensOutOfGit"
+  | "cloneTokenByHost"
+  | "pullRequestProviderByToken"
 
 interface Change {
   readonly before: string
@@ -651,6 +654,49 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "The first start of the packaged app removes v0, with each session's folder (which holds the repositories its blocks cloned, so a commit not pushed from one is deleted with it) and sign-in files, and the saved sessions don't carry over. An app that isn't packaged never removes it",
     unpinned:
       "No baseline fixture or old e2e spec keeps sessions across versions. packages/app-main/src/system/todaysSessions.test.ts tests what is removed and what never is, and e2e/saved-sessions.spec.ts launches the app, packaged and not, on a user data folder that holds a v0.",
+  },
+  /**
+   * The token variables gh and glab read stay out of every git GitClone
+   * runs (`FORGE_TOKENS` in blocks/git-clone/run.ts). Today's git ran with
+   * the app's environment (electron/main/ipc/git.ts, gitSpawnEnv), where a
+   * credential helper of the person's could answer any host with one.
+   */
+  forgeTokensOutOfGit: {
+    before:
+      "A clone's git runs with the app's environment, so a credential helper such as gh auth git-credential can answer any host with a GH_TOKEN or GITHUB_TOKEN there",
+    after:
+      "A clone's git runs without GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN, GITLAB_TOKEN, GITLAB_ACCESS_TOKEN, OAUTH_TOKEN and CI_JOB_TOKEN; the token for the URL's host goes as the clone's own header, and a GH_TOKEN envFrom gives reaches no helper",
+    unpinned:
+      "No baseline fixture or old e2e spec clones through a credential helper that reads a token from git's environment: the fixtures that clone blank GITHUB_TOKEN and GH_TOKEN (feature-demos/git-clone, kitchen-sink, next-app). blocks/git-clone/block.test.ts (\"a forge's token among the run's variables\") and cli.test.ts, with blocks/git-clone/testdata/credential-helper, test the new behaviour.",
+  },
+  /**
+   * Which token a clone sends without `gitAuthId`. Today's GitClone knew the
+   * provider of a URL only by its host's name (electron/main/ipc/git.ts:
+   * gitlab.com, or `isGitHubHost` with no known hosts), so a GitHub
+   * Enterprise Server or self-managed GitLab clone got no token without a
+   * login. The rule the token is read by is packages/core/src/domain/git/token-host.ts.
+   */
+  cloneTokenByHost: {
+    before:
+      "Without gitAuthId, a clone sends a session token only to github.com, a GHE.com tenant or gitlab.com, and a self-managed GitLab instance needs gitAuthId",
+    after:
+      "Without gitAuthId, the GitHub or GitLab token among the block's variables goes to the host it is for, whatever its name, and a clone with both for the URL's host fails, saying to name the login in gitAuthId",
+    unpinned:
+      'No baseline fixture or old e2e spec clones a GitHub Enterprise Server or self-managed GitLab host, or has both tokens for one host: none sets GITHUB_HOST, GH_HOST or GITLAB_HOST for a clone. blocks/git-clone/block.test.ts ("the token a clone sends") and packages/core/src/domain/git/token-host.test.ts test the new behaviour.',
+  },
+  /**
+   * The provider of a pull request block without `provider`. Today's took
+   * origin's host name, then GitHub (GitPullRequest.mdx, "Provider
+   * detection"); the rebuilt one reads the tokens the run has, so a
+   * self-managed GitLab named by GITLAB_HOST needs no `provider`.
+   */
+  pullRequestProviderByToken: {
+    before:
+      "Without provider or a login, the provider is GitHub for an origin on github.com or a GHE.com tenant, GitLab for one on gitlab.com, and GitHub otherwise",
+    after:
+      "Without provider or a login, the provider is the one whose token the run has, or of two, the one whose token is for origin's host; two for it, neither, or none fail the run, saying what to set",
+    unpinned:
+      "A pull request block pushes, so no runbook test runs one, and the old e2e specs that open a runbook with one (electron/e2e/kitchen-sink.spec.ts, web/e2e/test-sample-runbooks.spec.ts) check only that it renders. blocks/git-pull-request/block.test.ts tests the new behaviour.",
   },
 }
 
