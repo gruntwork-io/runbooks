@@ -26,6 +26,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 - [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing).
 - [Exit code 2 is a warning](#exit-code-2-is-a-warning): the blocks after a script that exits 2 can run.
 - [A sign-in block's `expect: skip` looks for a login](#a-sign-in-blocks-expect-skip-looks-for-a-login): a runbook test's step that skipped a sign-in block fails when the block finds a login.
+- [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet): a runbook test case that uses `cleanup`, a `script` assertion, `working_dir`, `use_temp_working_dir: false` or another `output_path` fails.
 - [A bare `if` decides as a template does](#a-bare-if-decides-as-a-template-does): in a block's text, `{{ if .inputs.X }}` on an unchecked box, `0`, or an empty list or map takes its `{{ else }}` branch.
 
 | Change | What `runbooks validate` says |
@@ -37,6 +38,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | An error on the block |
 | [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | Nothing: the app reports it when it opens the runbook, and `runbooks test` fails each test case with no `config_error` step for the block |
 | [A runbook test fails on a configuration error](#a-runbook-test-fails-on-a-configuration-error) | The error itself |
+| [Some test file settings aren't built yet](#some-test-file-settings-arent-built-yet) | Nothing: `runbooks test` fails each test case that uses one |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
 | [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | Nothing |
@@ -179,7 +181,7 @@ See [Configuration errors](/authoring/testing/#configuration-errors).
 
 ## Some test file settings aren't built yet
 
-Earlier versions ran a test file's `working_dir`, an `output_path` other than `generated`, `use_temp_working_dir: false`, `cleanup` steps and `script` assertions. This version doesn't yet: a test case that uses one fails and says so. See [Testing](/authoring/testing/).
+Earlier versions ran a test file's `cleanup` steps and `script` assertions, wrote to an `output_path` other than `generated`, and with `use_temp_working_dir: false` ran in the current folder, or in `working_dir` when it was set; they ignored `working_dir` alone. This version doesn't build these yet: a test case that uses one, `working_dir` alone included, fails and says so. See [Testing](/authoring/testing/).
 
 ## `envFrom` replaces the `*AuthId` props
 
@@ -207,7 +209,7 @@ On `<GitClone>` and the pull request blocks, `gitAuthId` is the block's own prop
 
 ## A script runs as written
 
-Earlier versions filled in a `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a Command's or Check's script before it ran, and showed a warning above it until those values were filled in. Now a script runs as written: Runbooks fills in no `{{ }}` in it, and a script makes a block wait for nothing. A value reaches a script only through the block's `env` prop.
+Earlier versions filled in a `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a Command's or Check's script before it ran, and showed a warning above a script that did. Now a script runs as written: Runbooks fills in no `{{ }}` in it, and a script makes a block wait for nothing. A value reaches a script only through the block's `env` prop.
 
 `runbooks validate` and the app warn at each `{{ .inputs.X }}` and `{{ .outputs.B.K }}` in a script, and at a `.inputs` or `.outputs` it reads whole, as in `{{ index .inputs "X" }}`, `{{ toJson .inputs }}` or `{{ range $k, $v := .inputs }}`, with the `env` entry to write in its place. The block still runs. A script that writes one for a template to fill later, such as a `boilerplate.yml`, gets the warning too: to write one on purpose, split its braces with the shell's quotes, as in `echo '{''{ .inputs.name }}'`. The [Command docs](/authoring/blocks/command/#values-in-the-script) show how in a heredoc.
 
