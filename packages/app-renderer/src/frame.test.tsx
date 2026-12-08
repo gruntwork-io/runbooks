@@ -3723,12 +3723,75 @@ describe("a task's default view", () => {
     expect(form(["form", "outputs"], PASS, { findings: FOUND })).toBe(false)
     // Nothing found to draw in its place, as a local checkout's run: the form stays.
     expect(form(["form"], PASS)).toBe(true)
-    // Not a pass, not done, or a block that folds no form: the form stays.
+    // Not a pass, a run that started from no folded form, or a block that folds no form: the form stays.
     expect(form(["form"], { _tag: "Done", outcome: "warning" }, { findings: FOUND })).toBe(true)
-    expect(form(["form"], { _tag: "Running" }, { findings: FOUND })).toBe(true)
+    expect(form(["form"], { _tag: "Running" })).toBe(true)
     expect(form(["form"], { _tag: "Idle" })).toBe(true)
     expect(form(["outputs"], PASS, { findings: FOUND })).toBe(true)
     expect(form(undefined, PASS, { findings: FOUND })).toBe(true)
+  })
+
+  it("keeps the form folded and the run button away through a run started from there, its view given the findings it folded for, and gives the form and the run back when a run ends without them", () => {
+    const FOUND = { path: "/work/s1/infra" }
+    const live = makeLiveStore()
+    const show = (status: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+      inReact(() =>
+        live.set({
+          blocks: new Map([
+            [
+              "repo",
+              view("repo", status, {
+                actions: status._tag === "Running" ? ["cancel"] : ["run", "setValues"],
+                fields: [REGION],
+                labels: { run: "Clone", running: "Cloning" },
+                ...more,
+              }),
+            ],
+          ]),
+        }),
+      )
+    const given: Array<unknown> = []
+    const Own: View<Schema.Json, Schema.Json, Schema.Json> = ({ findings }) => {
+      given.push(findings)
+      return null
+    }
+    show({ _tag: "Done", outcome: "success" }, { findings: FOUND })
+    render(
+      <ViewsContext value={{ Example: Own }}>
+        <FollowingContext value={{ ...followingViews(), live }}>
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "repo", folds: ["form"] })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    const drawn = () => ({
+      form: globalThis.document.querySelector('[data-testid="field-region"]') !== null,
+      run: screen.queryByRole("button", { name: "Clone" }) !== null,
+      cancel: screen.queryByRole("button", { name: "Cancel" }) !== null,
+      given: given.at(-1),
+    })
+    // Done with a pass and findings: the view draws in the form's place, and nothing runs the hidden form.
+    expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: FOUND })
+    // A run started from there, which the engine sends no findings for while it goes.
+    show({ _tag: "Running" })
+    expect(drawn()).toEqual({ form: false, run: false, cancel: true, given: FOUND })
+    // It ends with them again: still folded, the view given the new run's.
+    const AGAIN = { path: "/work/s1/infra-2" }
+    show({ _tag: "Done", outcome: "success" }, { findings: AGAIN })
+    expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: AGAIN })
+    // One that fails gives the form and its run back, and the view no findings.
+    show({ _tag: "Running" })
+    show({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })
+    expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: undefined })
+    // A run started from the form keeps it: nothing was folded for it.
+    show({ _tag: "Running" })
+    expect(drawn()).toEqual({ form: true, run: true, cancel: true, given: undefined })
   })
 
   it("starts its outputs folded when its block folds them, as today's GitClone's, and opens them from the bar", async () => {

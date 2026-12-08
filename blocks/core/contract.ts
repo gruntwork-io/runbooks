@@ -54,7 +54,9 @@ export type MachineEffect = typeof MachineEffect.Type
  * its stop, once a run has ended, done or failed, as Command's "Reset". One
  * with a form of its own draws it as an outline button in place of its run
  * once it is done, as GitClone's "Clone again". A block without it draws no
- * such button, and the engine's reset stays what an agent or the CLI can do.
+ * such button, and the engine's reset stays what an agent, the CLI or its
+ * view (`ViewProps.act`) can do. While its form is folded (`TaskFold`),
+ * the run button is not drawn either way.
  */
 export const TaskLabels = Schema.Struct({
   run: Schema.String,
@@ -132,9 +134,14 @@ export type TaskMessages = typeof TaskMessages.Type
 
 /**
  * A part of a task's frame that its block folds (`TaskBlock.folds`), as
- * today's GitClone folds them: `form`, its form, once a run is done with a
- * pass and findings, which its view draws in the form's place, until a
- * reset; `outputs`, its outputs, from the start, for the person to open;
+ * today's GitClone folds them: `form`, its form and its run button, once a
+ * run is done with a pass and findings, which its view draws in the form's
+ * place, with what the person may do next, until a reset or a run that ends
+ * without them: a run started from there, as one the view starts, keeps the
+ * form folded and the view its findings while it runs (`ViewProps.findings`),
+ * and the frame draws only the block's reset words (`TaskLabels.reset`)
+ * and its Cancel in place of the run; `outputs`, its outputs, from the
+ * start, for the person to open;
  * `log`, its log, which a run doesn't open, since its own view shows what
  * the run found, and its outputs' bar, whose room is held while it has
  * none, so the block keeps its size through a run.

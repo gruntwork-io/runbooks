@@ -29,7 +29,7 @@
  */
 import { Check, CheckCircle, Copy, FolderOpen, Info } from "lucide-react"
 import type { ReactNode } from "react"
-import { type BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
+import { type BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 import { parseGitRemoteUrl, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
@@ -76,7 +76,7 @@ export function GitCloneView({
   readonly children?: ReactNode
 }) {
   // The frame folds the form on the same question (`TaskBlock.folds`).
-  const found = findingsOfPass(status, findings)
+  const found = foldedFindings(status, findings)
   // Which forge its credential is for, once the block can ask: its lookup is refused while it waits for the credential.
   const source = useListing(
     lookup,
