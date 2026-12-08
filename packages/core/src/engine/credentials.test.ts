@@ -4770,6 +4770,15 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
               choices: [{ value: "a", label: "Zone A" }],
             },
             { name: "keyFile", label: "Key file", required: false, secret: false },
+            // Each has Browse… in the look and nothing else that would take it away: only what it is does.
+            { name: "token", label: "Token", required: false, secret: true },
+            {
+              name: "lane",
+              label: "Lane",
+              required: false,
+              secret: false,
+              choices: [{ value: "a", label: "Lane A" }],
+            },
           ],
         },
       ],
@@ -4788,6 +4797,10 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
       placeholder: "/path/to/key.json",
       browse: { kind: "file" },
     })
+    // A secret field's path is never offered to a dialog, and neither is a field with only choices, or only a picker.
+    expect(fields?.["token"]).toEqual({})
+    expect(fields?.["lane"]).toEqual({})
+    expect(fields?.["region"]).toEqual({ placeholder: "Select region...", picker: TOY_PICKER })
   })
 
   it("is Unavailable, naming its block, method and field, when its look lists more than 1,000 choices for a field, and draws one that lists 1,000 whole", async () => {
