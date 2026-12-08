@@ -12,6 +12,7 @@ import type { CloneFindings } from "./findings.ts"
 // in the same page.
 const uninstall = installDom()
 afterAll(uninstall)
+const { MAX_PATH_SHOWN } = await import("./Destination.tsx")
 const { GitCloneView } = await import("./View.tsx")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 afterEach(cleanup)
@@ -298,6 +299,29 @@ describe("GitClone's destination under Local Path", () => {
       expect(form(refused, "https://github.com/acme/infra.git")).toBeNull()
       cleanup()
     }
+  })
+
+  it("cuts the label and both tooltips at MAX_PATH_SHOWN, however long Local Path is, and copies the whole path", async () => {
+    const written = installClipboard()
+    // A megabyte of one-character names: each is a name the run takes.
+    const names = "a/".repeat(500_000)
+    const under = form(names, "")
+    const code = under?.querySelector("code")
+    const button = screen.getByRole("button", { name: "Copy full path" })
+    expect(code?.title.length).toBe(MAX_PATH_SHOWN)
+    expect(code?.title.endsWith("…")).toBe(true)
+    expect(button.title.length).toBe("Copy full path: ".length + MAX_PATH_SHOWN)
+    expect(under?.textContent?.length).toBe(MAX_PATH_SHOWN)
+    expect(under?.textContent?.endsWith("…")).toBe(true)
+    await act(async () => void fireEvent.click(button))
+    expect(written).toEqual([`${SESSION_FOLDER}/${names.slice(0, -1)}`])
+  })
+
+  it("draws a path that fits whole, with no cut", () => {
+    const fits = `${"a/".repeat(1_000)}infra`
+    const under = form(fits, "")
+    expect(under?.textContent).toBe(`session/${fits}`)
+    expect(under?.querySelector("code")?.title).toBe(`${SESSION_FOLDER}/${fits}`)
   })
 
   it("draws the label as the frame draws one line, marks the tooltip, and copies the real path", async () => {

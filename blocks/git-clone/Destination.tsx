@@ -4,13 +4,23 @@
  * hover, and a button that copies the whole path. The label is drawn as the
  * frame draws one line (`ViewProps.oneLine`), and the tooltip says the path
  * with its invisible characters, tabs and line breaks marked
- * (`markedOneLine`); the button copies the real path.
+ * (`markedOneLineWithin`); the button copies the real path. The label and
+ * the tooltips are cut at `MAX_PATH_SHOWN`.
  */
 import { Check, Copy, Folder } from "lucide-react"
 import type { ReactNode } from "react"
-import { markedOneLine } from "@runbooks/core/protocol"
+import { cutText } from "@runbooks/core/cut-text"
+import { markedOneLineWithin } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { Preview } from "./cloneFolder.ts"
+
+/**
+ * The most characters of the path the form draws, or says on hover: Linux's
+ * PATH_MAX, so every path a system opens is there whole. Local Path may hold
+ * a megabyte of names, and a cut is marked with `…`. The button copies the
+ * whole path.
+ */
+export const MAX_PATH_SHOWN = 4_096
 
 export function Destination({
   preview,
@@ -20,7 +30,11 @@ export function Destination({
   /** The frame's drawing of one line of text (`ViewProps.oneLine`). */
   readonly oneLine: (text: string) => ReactNode
 }) {
-  const marked = markedOneLine(preview.path)
+  const marked = markedOneLineWithin(preview.path, MAX_PATH_SHOWN)
+  const label =
+    preview.label.length <= MAX_PATH_SHOWN
+      ? preview.label
+      : `${cutText(preview.label, MAX_PATH_SHOWN - 1)}…`
   const { result, copy } = useCopyToClipboard()
   const copied = result?._tag === "Copied"
   const CopyIcon = copied ? Check : Copy
@@ -29,7 +43,7 @@ export function Destination({
       <p className="m-0 flex items-center gap-1">
         <Folder aria-hidden="true" className="size-3.5 shrink-0" />
         <code title={marked} className="font-mono [overflow-wrap:anywhere]">
-          {oneLine(preview.label)}
+          {oneLine(label)}
         </code>
         <button
           type="button"
