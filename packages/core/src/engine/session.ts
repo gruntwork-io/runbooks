@@ -1043,9 +1043,12 @@ type Before =
  * A block the reload keeps keeps what it did: its run, its form and its
  * Submit, its notices, and the renders its fields run or hold, which keep
  * their turns. Their time is not kept: each field has its again
- * (`giveTimeAgain`), because the author may have fixed what was slow, and
- * a field whose time ran out before the edit says nothing about the
- * runbook after it. One that starts over has done nothing, and its form
+ * (`giveTimeAgain`), so templates that ran out of time together, as they
+ * can on a busy machine, render again at a save. A render running at the
+ * reload is not dropped, and its time counts against the field's when it
+ * ends. A template that alone took over the limit fails again: the form
+ * keeps its values, so the template is the same text, and its error is
+ * kept for that text. One that starts over has done nothing, and its form
  * keeps the values of the fields it still has, unreviewed, as a resumed
  * session's form does.
  *
@@ -3120,7 +3123,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** A render the field's time ran out for: the field's error until a value or an output moves. */
   const BUDGET_SPENT: ValueRender = {
     _tag: "OutOfTime",
-    error: `This field's templates took over ${LIMITS.previewTimeLimitMillis} ms to render together. They render again when a value or an output changes.`,
+    error: `This field's templates took over ${LIMITS.previewTimeLimitMillis} ms to render together. They render again when a value or an output changes, or the runbook reloads.`,
   }
   /**
    * What the renderer made of `template` with `variables` for `field` of

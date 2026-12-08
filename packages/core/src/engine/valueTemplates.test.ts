@@ -385,7 +385,7 @@ describe("a form's renders", () => {
     // What the time ran out for is the field's error, not kept as typed as a part that can't render is.
     expect(seen.first).toEqual({
       resolved: undefined,
-      error: `This field's templates took over ${limit} ms to render together. They render again when a value or an output changes.`,
+      error: `This field's templates took over ${limit} ms to render together. They render again when a value or an output changes, or the runbook reloads.`,
       states: ["Ready", "Ready", "Failed", "Failed", "Failed"],
     })
     expect(seen.again).toEqual([limit, limit - 700, limit - 1_400])
