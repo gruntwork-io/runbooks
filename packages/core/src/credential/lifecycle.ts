@@ -16,7 +16,7 @@ import {
   LeftOut,
   Requirement,
 } from "@runbooks/blocks-core/contract"
-import { IconName } from "@runbooks/blocks-core/form"
+import { IconName, PathKind } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { cutText } from "../cut-text.ts"
 import { markedInvisible, markedOneLine, startMarkedWithin } from "../document/invisible.ts"
@@ -119,8 +119,9 @@ export const MethodLookView = Schema.Struct({
   help: Schema.Array(Schema.Struct({ question: Schema.String, answer: TreeNode })),
   /**
    * By field name: an example of what to type, shown in the empty box, a
-   * line under the field, and the list to pick its value from (the
-   * contract's `FieldPicker`), never a secret field's.
+   * line under the field, the list to pick its value from (the contract's
+   * `FieldPicker`), and the path it takes, which the window offers to pick
+   * in the OS's dialog, never a secret field's.
    */
   fields: Schema.Record(
     Schema.String,
@@ -135,6 +136,7 @@ export const MethodLookView = Schema.Struct({
           none: Schema.optionalKey(Schema.String),
         }),
       ),
+      browse: Schema.optionalKey(Schema.Struct({ kind: PathKind })),
     }),
   ),
 })

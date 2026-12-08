@@ -8,7 +8,7 @@
  */
 import type { Array as Arr, Option, Redacted, SchemaAST } from "effect"
 import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
-import type { FieldValue, FormSpec, IconName } from "./form.ts"
+import type { FieldValue, FormSpec, IconName, PathKind } from "./form.ts"
 
 // ---------------------------------------------------------------------------
 // Closed sets
@@ -1946,13 +1946,22 @@ export interface MethodLook {
   readonly help?: ReadonlyArray<{ readonly question: string; readonly answer: string }>
   /**
    * By the provider's field name: an example of what to type, markdown
-   * under the field, and a list to pick its value from.
+   * under the field, a list to pick its value from, and the path it takes.
    */
   readonly fields?: {
     readonly [field: string]: {
       readonly placeholder?: string
       readonly help?: string
       readonly picker?: FieldPicker
+      /**
+       * The field takes a path on this machine, which the window offers to
+       * pick in the OS's dialog with Browse…, a `file` or a `folder`, as a
+       * form field's `browse` does. The path is entered whole, as if the
+       * person had typed it, and the provider checks it as it checks a
+       * typed one. A secret field takes none, and neither does one that has
+       * `choices` or a `picker`. Absent: no Browse….
+       */
+      readonly browse?: { readonly kind: PathKind }
     }
   }
 }
