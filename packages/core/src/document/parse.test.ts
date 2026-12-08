@@ -1150,6 +1150,18 @@ describe("parseRunbook", () => {
       expect(found[0]?.expected).toStartWith(`at most ${MAX_NESTING} levels of nesting`)
     })
 
+    it("ends the span of the error where the part too deep ends, or where the line that opens too many levels is refused", () => {
+      // The text `bottom`: six characters from its start.
+      const column = 2 * (MAX_NESTING - 1) + 1
+      expect(errors(quoted(MAX_NESTING - 1))[0]?.location.span).toEqual({
+        start: { line: 3, column },
+        end: { line: 3, column: column + "bottom".length },
+      })
+      // A line of more quotes than a runbook may nest is refused before it is read: no part spans it, so the error is at the 101st quote.
+      const at = { line: 3, column: 2 * MAX_NESTING + 1 }
+      expect(errors(quoted(MAX_NESTING + 1))[0]?.location.span).toEqual({ start: at, end: at })
+    })
+
     it("names the first part too deep in the runbook, when two parts are", () => {
       const twice = `${quoted(MAX_NESTING - 1)}\n${"<div>".repeat(MAX_NESTING)}later${"</div>".repeat(MAX_NESTING)}\n`
       expect(brief(errors(twice))).toEqual([["tooDeep", 3, TOO_DEEP]])
