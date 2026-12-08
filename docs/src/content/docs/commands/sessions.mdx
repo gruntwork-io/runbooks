@@ -91,7 +91,7 @@ Azure, a git host and the repository can change between sessions, so a resumed \
 
 A resumed block's [plan](/authoring/blocks/command/#showing-a-plan) is badged the same way in View Plan's header, whatever the block read, since a plan describes the infrastructure as it was when it was made. The badge goes when the block runs again.
 
-\<GoogleAuth\> can sign in again from a gcloud configuration, from credentials it detected in the environment or in gcloud's application default credentials, from a key file you chose, or from another block's outputs. It can't from a key you pasted or from **Sign in with Google**: Runbooks deletes the credential files it writes for those when it quits. A block signed in that way says so and asks you to sign in again.
+\<GoogleAuth\> can sign in again from a gcloud configuration, from credentials it detected in the environment or in gcloud's application default credentials, from a key file you chose, or from another block's outputs. It can't from a key you pasted or from **Sign in with Google**: nothing reads those credentials back after the app restarts. A block signed in that way says so and asks you to sign in again. The credential file the sign-in wrote stays in the block's folder until the block signs out.
 
 A \<GoogleAuth\> credential that now signs in as another account is not used: the block asks you to sign in again, and later resumes start over. When signing in again fails for any other reason than the network, such as a key file that was moved, the block asks you to sign in, and the next resume tries again.
 
