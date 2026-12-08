@@ -1328,7 +1328,7 @@ describe("a runbook a later launch names", () => {
   })
 })
 
-describe("a launch that names no runbook", () => {
+describe("the session a launch shows", () => {
   /**
    * One start of the app over the test's user data folder: serves `first`,
    * puts each of `later` in line, waits until main has shown `shows` of
@@ -1418,6 +1418,40 @@ describe("a launch that names no runbook", () => {
     )
     expect(sessions).toEqual([app, infra])
     expect(shown).toEqual(["shown"])
+    expect(logged).toEqual([])
+  })
+
+  it("shows the runbook a later launch names when it is open already but not shown, in a session of its own, and leaves the first open", async () => {
+    const other = one()
+    const { sessions, shown } = await startApp(
+      { argument: FIXTURE, startedIn: folder },
+      [
+        // The window shows this one, so the first runbook is open and not shown...
+        { argument: other, startedIn: folder },
+        // ...until a launch names it.
+        { argument: FIXTURE, startedIn: folder },
+      ],
+      2,
+    )
+    expect(sessions.map(({ file }) => file)).toEqual([fixture, other, fixture])
+    expect(new Set(sessions.map(({ session }) => session)).size).toBe(3)
+    expect(shown).toEqual(["shown", "shown"])
+    expect(logged).toEqual([])
+  })
+
+  it("shows the runbook a launch that replaces the shown one names when it is open already, and closes only the one replaced", async () => {
+    const other = one()
+    const { sessions, shown } = await startApp(
+      { argument: FIXTURE, startedIn: folder },
+      [
+        { argument: other, startedIn: folder },
+        { argument: FIXTURE, startedIn: folder, inPlace: true },
+      ],
+      2,
+    )
+    expect(sessions.map(({ file }) => file)).toEqual([fixture, fixture])
+    expect(sessions[0]?.session).not.toBe(sessions[1]?.session)
+    expect(shown).toEqual(["shown", "shown"])
     expect(logged).toEqual([])
   })
 

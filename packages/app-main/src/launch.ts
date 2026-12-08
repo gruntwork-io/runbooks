@@ -40,10 +40,13 @@
  *   shows the session the engine opened last. One that doesn't open leaves
  *   the page as it is: its line goes to this app's standard error, and main
  *   tells the window why (`Launches.tell`). File > Open Runbook…, Open from
- *   URL… and a drop open later launches too. A later launch that names no
- *   runbook resumes one only from a folder, and one already open is not
- *   shown again, as today's app does (electron/main/launch-session.ts
- *   `planSecondLaunch`).
+ *   URL… and a drop open later launches too.
+ * - A launch that names a runbook opens a session of it, and shows it, even
+ *   when the runbook is open already: the engine opens another session,
+ *   which `ListSessions` lists last, and the first stays open. A later
+ *   launch that names none resumes one only from a folder, and shows it only
+ *   if it was not open: one open already is as the window has it, as
+ *   today's app does (electron/main/launch-session.ts `planSecondLaunch`).
  * - A file the OS asks the app to open (macOS's `open-file`: a double-click in
  *   Finder, Open With, a drop on the Dock icon) is a launch too
  *   (`makeFileLaunches`), from no folder. Windows and Linux put the path on
@@ -729,7 +732,7 @@ const openLaunch = (
       return {
         _tag: "Opened",
         runbook: result.session.path,
-        // One open already is the page's to show as it is.
+        // Only a launch that names no runbook finds a session open already, which the page shows as it is.
         fresh: !listed.some(({ session }) => session === result.session.session),
       } satisfies Outcome
     }

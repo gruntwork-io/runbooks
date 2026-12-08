@@ -8,7 +8,7 @@
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import type { Page, TestInfo } from "@playwright/test"
+import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
 import { call } from "./bridge.ts"
 import { expect, expectCleanRunbook, test } from "./fixtures.ts"
@@ -33,6 +33,21 @@ async function openRunbooks(page: Page): Promise<ReadonlyArray<string>> {
     readonly value: ReadonlyArray<{ readonly path: string }>
   }
   return exit.value.map((session) => session.path)
+}
+
+/**
+ * The event macOS emits when Finder opens `file` with the app, emitted as the
+ * OS does. A click in Finder, and a start of the app by one, show only in a
+ * packaged app on macOS.
+ */
+async function openFileEvent(app: ElectronApplication, file: string): Promise<void> {
+  await runInMain(
+    app,
+    ({ app: electron }, opened) => {
+      electron.emit("open-file", { preventDefault() {} }, opened)
+    },
+    file,
+  )
 }
 
 /** A GitHub repository on disk, and the app's environment to clone it. */
@@ -272,9 +287,6 @@ test.describe("launching the app", () => {
     },
   )
 
-  // macOS gives a double-click in Finder as an `open-file` event, which the
-  // test emits as the OS does: a click in Finder, and a start of the app by
-  // one, show only in a packaged app on macOS.
   test("given a file by an open-file event, shows that runbook in the window and keeps the one it showed open", async ({
     launch,
   }) => {
@@ -282,17 +294,27 @@ test.describe("launching the app", () => {
     await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
     const walk = path.join(WALK, "runbook.mdx")
 
-    await runInMain(
-      app,
-      ({ app: electron }, file) => {
-        electron.emit("open-file", { preventDefault() {} }, file)
-      },
-      walk,
-    )
+    await openFileEvent(app, walk)
 
     await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
     expect(app.windows()).toHaveLength(1)
     expect(await openRunbooks(page)).toEqual([path.join(RUNBOOK_FOLDER, "runbook.mdx"), walk])
+  })
+
+  test("given the file of a runbook that is open already but not shown by an open-file event, shows that runbook again, in a session of its own", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
+    const endToEnd = path.join(RUNBOOK_FOLDER, "runbook.mdx")
+    const walk = path.join(WALK, "runbook.mdx")
+    await openFileEvent(app, walk)
+    await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
+
+    // The first runbook is open and the window shows the second.
+    await openFileEvent(app, endToEnd)
+
+    await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
+    expect(await openRunbooks(page)).toEqual([endToEnd, walk, endToEnd])
   })
 
   test(
