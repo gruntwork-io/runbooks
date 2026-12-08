@@ -921,6 +921,46 @@ describe("a field's renders", () => {
     })
   })
 
+  it("of a form a reload keeps have the field's time again: a field whose time ran out renders in full once the runbook reloads", async () => {
+    // What each render takes, as the renderer reports it: 700 ms, until the test fixes what was slow.
+    let millis = 700
+    const parts = Array.from({ length: 5 }, (_, n) => `{{ add ${n} 1 }}`)
+    const seen = await withRenderer(
+      ({ open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          // Label's render, at open, ends first.
+          yield* configRendered(session)
+          const items = Effect.map(engine.getBlock({ session, block: CONFIG }), (view) => {
+            const field = fieldsOf(view)?.find(({ name }) => name === "Items")
+            return { error: field?.error, resolved: field?.resolvedValue }
+          })
+          yield* engine.setValues({ session, block: CONFIG, values: { Items: parts } })
+          // 700 ms, 700 ms, and the 600 ms of the field's 2,000 that are left: its time has run out.
+          const before = yield* items
+          millis = 1
+          // Only the note changes: the reload keeps the form.
+          yield* (yield* FileSystem).writeFile(RUNBOOK, `${FORM}\n\n<Note id="note">After</Note>`)
+          const reloaded = yield* engine.reloadRunbook(session, "read")
+          yield* configRendered(session)
+          return { before, reloaded, after: yield* items }
+        }),
+      { answer: (call) => timed(millis)(call) },
+    )
+    expect(seen.before.resolved).toBeUndefined()
+    expect(seen.before.error).toContain("to render together")
+    expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
+    expect(seen.after).toEqual({
+      error: undefined,
+      resolved: {
+        _tag: "Shown",
+        value: parts.map((part) => `R(${part.replaceAll(/[{}]/g, "").trim()})`),
+      },
+    })
+  })
+
   it("that run past a render's own time are the field's error, a default's as a typed value's", async () => {
     const runbook = [
       '<Form id="config">',
