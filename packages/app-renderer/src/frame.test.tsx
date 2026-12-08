@@ -3731,7 +3731,7 @@ describe("a task's default view", () => {
     expect(form(undefined, PASS, { findings: FOUND })).toBe(true)
   })
 
-  it("keeps the form folded and the run button away through a run started from there, its view given the findings it folded for, and gives the form and the run back when a run ends without them", () => {
+  it("keeps the form folded and the run button away through a run started from there, its view given the findings it folded for, and gives the form and the run back when a run ends with a warning or fails", () => {
     const FOUND = { path: "/work/s1/infra" }
     const live = makeLiveStore()
     const show = (status: Record<string, unknown>, more: Record<string, unknown> = {}) =>
@@ -3785,7 +3785,15 @@ describe("a task's default view", () => {
     const AGAIN = { path: "/work/s1/infra-2" }
     show({ _tag: "Done", outcome: "success" }, { findings: AGAIN })
     expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: AGAIN })
-    // One that fails gives the form and its run back, and the view no findings.
+    // One that ends with a warning gives the form and its run back, whatever it found, which the
+    // view is given as any run's.
+    const WARNED = { path: "/work/s1/infra-3" }
+    show({ _tag: "Running" })
+    show({ _tag: "Done", outcome: "warning" }, { findings: WARNED })
+    expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: WARNED })
+    // Folded again by a pass, one that fails does the same.
+    show({ _tag: "Done", outcome: "success" }, { findings: AGAIN })
+    expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: AGAIN })
     show({ _tag: "Running" })
     show({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })
     expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: undefined })
