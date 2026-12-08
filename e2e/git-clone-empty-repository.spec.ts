@@ -113,13 +113,12 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
     )
     // origin has its default branch: the one empty commit.
     expect(git(origin, "log", "--format=%s", "main")).toBe("Initial commit")
-    await clone.getByRole("button", { name: "View Outputs (5)" }).click()
+    // The push went over SSH with no token, so GitHub wasn't asked for org_id and repo_id.
+    await clone.getByRole("button", { name: "View Outputs (3)" }).click()
     await expect(clone.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "session/infra",
       "acme",
       "infra",
-      "",
-      "",
     ])
 
     await after.getByRole("button", { name: "Run", exact: true }).click()
