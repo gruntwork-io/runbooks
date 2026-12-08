@@ -31,7 +31,7 @@
  *   is refused over http:// as any typed host is.
  *   A signed-in block that pins no host has Switch host, which opens that
  *   form again, at the provider it signed in at, and keeps the login until
- *   the sign-in there ends well (`Ready.switch`).
+ *   the sign-in there is accepted (`Ready.switch`).
  * - Its sign-in methods: "Sign in with GitHub" (GitHub's device flow, with
  *   the OAuth app `oauthClientId` names for an enterprise host, asking for
  *   `oauthScopes`, `repo` by default) and Personal Access Token. GitLab has

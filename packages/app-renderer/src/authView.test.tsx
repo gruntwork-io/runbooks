@@ -2941,7 +2941,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     it("draws the form with the login it has, starting on the host the block has, with no Reload, and Cancel", async () => {
       const { sent } = lived(SWITCHING)
       expect(document.querySelector(".block-status")?.textContent).toBe(
-        "Sign in at another GitLab host below. The login you have stays until the new one works.",
+        "Sign in at another GitLab host below. The login you have stays until the new sign-in is accepted.",
       )
       expect(
         Array.from(

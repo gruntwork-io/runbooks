@@ -346,7 +346,7 @@ export function AuthView({
         <>
           <p className="block-status">
             {where === undefined ? "Sign in again below." : `Sign in at another ${where} below.`}{" "}
-            The login you have stays until the new one works.
+            The login you have stays until the new sign-in is accepted.
           </p>
           <IdentityCard identity={state.identity} />
           {rows}

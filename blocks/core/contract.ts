@@ -1899,8 +1899,11 @@ export interface CredentialRequest {
    * GitAuth asks its host above its tabs. The form asks such a level when
    * the block doesn't pin it and pins every level before it, under which
    * its targets are listed; the engine asks every other level once the
-   * person signs in. Never sent to the provider. Absent: the form asks
-   * none.
+   * person signs in. A Ready block's Switch (`Ready.switch`) uses the look
+   * too: its form asks the first such level, under the levels the login the
+   * block has fixes before it, so a block that pins no level before it may
+   * give a look for the level and ask it only when it switches. Never sent
+   * to the provider. Absent: the form asks none, and the block has no Switch.
    */
   readonly levelLooks?: { readonly [level: string]: LevelLook }
   /**
@@ -1913,7 +1916,7 @@ export interface CredentialRequest {
   readonly nothingFoundHint?: string
 }
 
-/** How the sign-in form asks a level the provider chooses before sign-in (`CredentialRequest.levelLooks`). */
+/** How the sign-in form, and a Ready block's Switch form, ask a level the provider chooses before sign-in (`CredentialRequest.levelLooks`). */
 export interface LevelLook {
   /** The picker's label: "GitLab host". */
   readonly label: string
