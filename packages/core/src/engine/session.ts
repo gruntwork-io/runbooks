@@ -874,15 +874,28 @@ interface BlockForm {
 
 /**
  * One field's renders (`BlockRecord.fieldRenders`): the time the renders it
- * started since a step last moved a value or an output (`movePlace`) have
- * had the renderer, at most `LIMITS.previewTimeLimitMillis` between them,
- * as one preview's render; how many it runs or holds; and their turns, one
- * at a time (`lock`), so each starts with what the ones before it left.
+ * started since a step last moved a value or an output (`movePlace`), or a
+ * reload kept its block (`reloadedRecord`), have had the renderer, at most
+ * `LIMITS.previewTimeLimitMillis` between them, as one preview's render;
+ * how many it runs or holds; and their turns, one at a time (`lock`), so
+ * each starts with what the ones before it left.
  */
 interface FieldRenders {
   spentMillis: number
   held: number
   readonly lock: Semaphore.Semaphore
+}
+
+/**
+ * Gives each field in `fieldRenders` its time again. A field that runs or
+ * holds a render keeps its turns, which the render's end counts down; one
+ * that none runs or holds is forgotten, so the session holds the time of
+ * no field read no more.
+ */
+const giveTimeAgain = (fieldRenders: Map<string, FieldRenders>): void => {
+  for (const [field, queue] of fieldRenders)
+    if (queue.held === 0) fieldRenders.delete(field)
+    else queue.spentMillis = 0
 }
 
 /**
@@ -961,7 +974,9 @@ interface BlockRecord {
    * last move is not started. So between two moves the session's renders
    * take the renderer for at most that time for each field that holds a
    * template, besides one already running for each: the runbook's author
-   * writes the fields, and neither a person nor an agent adds one.
+   * writes the fields, and neither a person nor an agent adds one. A
+   * reload that keeps the block gives each field its time again
+   * (`giveTimeAgain`).
    */
   readonly fieldRenders: Map<string, FieldRenders>
   /** The outputs of a done form or credential block, as last published. */
@@ -1026,9 +1041,13 @@ type Before =
  * block of a document just opened, from nothing.
  *
  * A block the reload keeps keeps what it did: its run, its form and its
- * Submit, its notices, and its fields' renders. One that starts
- * over has done nothing, and its form keeps the values of the fields it
- * still has, unreviewed, as a resumed session's form does.
+ * Submit, its notices, and the renders its fields run or hold, which keep
+ * their turns. Their time is not kept: each field has its again
+ * (`giveTimeAgain`), because the author may have fixed what was slow, and
+ * a field whose time ran out before the edit says nothing about the
+ * runbook after it. One that starts over has done nothing, and its form
+ * keeps the values of the fields it still has, unreviewed, as a resumed
+ * session's form does.
  *
  * What the session last logged of a block, and its view data, follow its
  * id, kept or not, so the changes the next step derives compare against
@@ -1046,6 +1065,8 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
   const kept = before._tag === "Kept" ? before.record : undefined
   const had = before._tag === "New" ? undefined : before.record
   const values = had?.form?.now
+  const fieldRenders = kept?.fieldRenders ?? new Map<string, FieldRenders>()
+  giveTimeAgain(fieldRenders)
   return {
     run: kept?.run,
     wrote: kept?.wrote,
@@ -1060,7 +1081,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
             submit: kept?.form?.submit ?? NEVER_SUBMITTED,
           },
     notices: kept?.notices,
-    fieldRenders: kept?.fieldRenders ?? new Map(),
+    fieldRenders,
     published: had?.published,
     status: had?.status,
     actionsLogged: had?.actionsLogged,
@@ -4482,16 +4503,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const movedPlaces = new Set<number>()
   /**
    * Notes that the step moved the place `at`: each field's renders have
-   * their time again (`BlockRecord.fieldRenders`). A field none runs or holds is
-   * forgotten, so the session holds the time of no field read no more.
+   * their time again (`giveTimeAgain`).
    */
   const movePlace = (at: number) => {
     movedPlaces.add(at)
     moves += 1
-    for (const { fieldRenders } of records.values())
-      for (const [field, queue] of fieldRenders)
-        if (queue.held === 0) fieldRenders.delete(field)
-        else queue.spentMillis = 0
+    for (const { fieldRenders } of records.values()) giveTimeAgain(fieldRenders)
   }
 
   /** Notes the place of the block whose outputs `event` publishes or withdraws, if it does. */

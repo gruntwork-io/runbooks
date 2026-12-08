@@ -869,9 +869,9 @@ const fieldViewFields = {
    * value that renders nothing. At most `LIMITS.maxValues` parts in all,
    * as a value holds no more: each is read, and may be rendered, on its
    * own. A field's renders have one render's time between them
-   * (`previewTimeLimitMillis`) until a value or an output moves; a part
-   * whose render that time ran out for is `Failed`, and the field's
-   * `error` says so.
+   * (`previewTimeLimitMillis`) until a value or an output moves, or a
+   * reload keeps its form; a part whose render that time ran out for is
+   * `Failed`, and the field's `error` says so.
    */
   parts: Schema.optionalKey(Schema.Array(ValueLine)),
 }
