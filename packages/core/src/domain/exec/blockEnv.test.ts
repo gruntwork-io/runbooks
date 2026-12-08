@@ -426,6 +426,15 @@ describe("a word of a command a person pastes", () => {
     expect(unsafeShellWord(`${FAMILY}\n`, { lines: true })).toBeUndefined()
   })
 
+  // Two faces joined are marked with a space between them or with nothing; only a family, which the break splits, tells the two apart.
+  it("reads a line break as a space, not as nothing, so one inside a family splits it and its joiner is refused", () => {
+    const MAN = String.fromCodePoint(0x1f468)
+    const WOMAN = String.fromCodePoint(0x1f469)
+    const GIRL = String.fromCodePoint(0x1f467)
+    expect(unsafeShellWord(`${MAN}${ZWJ}\n${WOMAN}${ZWJ}${GIRL}`, { lines: true })).toBe(JOINER)
+    expect(unsafeShellWord(`${MAN}${ZWJ}${WOMAN}${ZWJ}${GIRL}`, { lines: true })).toBeUndefined()
+  })
+
   it("refuses a word over MAX_SHELL_WORD characters, 4096 as the docs say, and takes one that long", () => {
     expect(MAX_SHELL_WORD).toBe(4096)
     expect(unsafeShellWord("a".repeat(4096))).toBeUndefined()
