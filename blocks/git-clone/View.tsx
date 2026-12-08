@@ -148,14 +148,19 @@ export function GitCloneView({
 
 /**
  * What the text field `name` holds as its readers get it, once the form has
- * it: its typed value, or what a template in it comes to. None until the
- * form is read, and while the field waits for an output.
+ * it: its typed value, or what a template in it comes to, and `""` for a
+ * field that holds nothing yet. None until the form is read, and while the
+ * field waits for an output.
  */
-const enteredText = (fields: ReadonlyArray<FieldView> | undefined, name: string) => {
+const enteredText = (
+  fields: ReadonlyArray<FieldView> | undefined,
+  name: string,
+): string | undefined => {
   const field = fields?.find((each) => each.name === name)
   if (field?.type !== "string" || field.unresolved.length > 0) return undefined
   const held = field.resolvedValue ?? field.value
-  return held?._tag === "Shown" && typeof held.value === "string" ? held.value : undefined
+  if (held === undefined) return ""
+  return held._tag === "Shown" && typeof held.value === "string" ? held.value : undefined
 }
 
 /** What the Git URL's empty box suggests, on the forge's instance, as today's. */

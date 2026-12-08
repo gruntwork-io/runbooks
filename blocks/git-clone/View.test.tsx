@@ -219,8 +219,12 @@ describe("GitClone's copy button", () => {
 describe("GitClone's destination under Local Path", () => {
   const SESSION_FOLDER = "/work/sessions/s1"
 
-  /** The form's text field `name`, as the engine sends it holding `value`: `unresolved` names what it waits for. */
-  const field = (name: string, value: string, unresolved: ReadonlyArray<string> = []) =>
+  /**
+   * The form's text field `name`, as the engine sends it holding `value`, or
+   * holding nothing, as a field with no default is until it is typed in:
+   * `unresolved` names what it waits for.
+   */
+  const field = (name: string, value: string | undefined, unresolved: ReadonlyArray<string> = []) =>
     Schema.decodeUnknownSync(FieldView)({
       name,
       type: "string",
@@ -231,12 +235,12 @@ describe("GitClone's destination under Local Path", () => {
       reviewed: false,
       linkedDefault: false,
       unresolved,
-      value: { _tag: "Shown", value },
+      ...(value === undefined ? {} : { value: { _tag: "Shown", value } }),
     })
 
   /** The view in a form whose Local Path and Git URL hold these, its slots drawn in boxes named for their field. */
   const form = (
-    localPath: string,
+    localPath: string | undefined,
     gitUrl: string,
     more: {
       readonly sessionFolder?: string | null
@@ -270,10 +274,13 @@ describe("GitClone's destination under Local Path", () => {
     expect(written).toEqual(["/work/sessions/s1/infra-live"])
   })
 
-  it("names the folder for the repository when Local Path is empty", () => {
-    const under = form("", "https://github.com/acme/infra.git")
-    expect(under?.textContent).toBe("session/infra")
-    expect(under?.querySelector("code")?.title).toBe("/work/sessions/s1/infra")
+  it("names the folder for the repository when Local Path is empty, or holds nothing yet, as a field with no default does before it is typed in", () => {
+    for (const localPath of ["", undefined]) {
+      const under = form(localPath, "https://github.com/acme/infra.git")
+      expect(under?.textContent).toBe("session/infra")
+      expect(under?.querySelector("code")?.title).toBe("/work/sessions/s1/infra")
+      cleanup()
+    }
   })
 
   it("draws nothing before the window has read the session's folder, with no Local Path and no Git URL, or while a field waits for an output", () => {
