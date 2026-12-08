@@ -281,7 +281,7 @@ describe("a capture stopped by a signal", () => {
   interface Stop {
     /** The scratch folders the script makes, each ended on a stop (`endOnStop`). */
     readonly captures: number
-    /** Whether the script removes its first folder with removeScratch, and lets go of no stop. */
+    /** Whether the script removes its first folder with removeScratch, and keeps its stop. */
     readonly dropFirst?: boolean
     /** Whether each folder it holds has an app: a stand-in process that names it. */
     readonly apps?: boolean
@@ -305,9 +305,8 @@ describe("a capture stopped by a signal", () => {
       `const made = Array.from({ length: ${captures} }, () => scratchFolder(${JSON.stringify(path.join(parent, "capture-"))}))`,
       "for (const folder of made) endOnStop(folder)",
       dropFirst ? "removeScratch(made[0])" : "",
-      `const folders = made.slice(${dropFirst ? 1 : 0})`,
       `const standIn = (named) => Bun.spawn([process.execPath, "-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)", named], { stdio: ["ignore", "ignore", "ignore"] }).pid`,
-      `console.log(JSON.stringify({ made, apps: ${apps ? 'folders.map((folder) => standIn(folder + "/user-data"))' : "[]"}, bystander: standIn(${JSON.stringify(path.join(parent, "another-capture"))}) }))`,
+      `console.log(JSON.stringify({ made, apps: ${apps ? 'made.map((folder) => standIn(folder + "/user-data"))' : "[]"}, bystander: standIn(${JSON.stringify(path.join(parent, "another-capture"))}) }))`,
       "setInterval(() => {}, 1000)",
     ].join("\n")
 
@@ -385,7 +384,7 @@ describe("a capture stopped by a signal", () => {
     expect(await stopped("SIGTERM", { captures: 2 })).toMatchObject(clean(143))
   })
 
-  it("ends the app of the captures left when the script removed another's folder itself", async () => {
+  it("ends the app of each capture still open, one whose folder the script removed itself too", async () => {
     expect(await stopped("SIGTERM", { captures: 2, dropFirst: true })).toMatchObject(clean(143))
   })
 
@@ -443,7 +442,7 @@ describe("a capture stopped by a signal", () => {
     expect(existsSync(ran)).toBe(false)
   })
 
-  it("stops ending the processes once each function it gave is called, or its folder is removed, and starts again for a capture after", () => {
+  it("stops ending the processes once each function it gave is called, not when a folder is removed, and starts again for a capture after", () => {
     const only = [
       `import { endOnStop, removeScratch, scratchFolder } from ${CHECKS}`,
       `const folder = () => scratchFolder(${JSON.stringify(path.join(parent, "nothing-"))})`,
@@ -455,9 +454,11 @@ describe("a capture stopped by a signal", () => {
       "stops[1]()",
       "console.log(count())",
       "const again = folder()",
-      "endOnStop(again)",
+      "const stopAgain = endOnStop(again)",
       "console.log(count())",
       "removeScratch(again)",
+      "console.log(count())",
+      "stopAgain()",
       "console.log(count())",
     ].join("\n")
     const run = Bun.spawnSync([process.execPath, "-e", only], { stdout: "pipe", stderr: "pipe" })
@@ -465,6 +466,7 @@ describe("a capture stopped by a signal", () => {
       "1 1 1",
       "1 1 1",
       "0 0 0",
+      "1 1 1",
       "1 1 1",
       "0 0 0",
     ])

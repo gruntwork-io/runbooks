@@ -167,6 +167,12 @@ export function requireTool(tool: "ffmpeg" | "cwebp", picture: string): void {
  */
 const FOLDERS = new Set<string>()
 /**
+ * Each scratch folder the script has made, removed or not: the folders
+ * whose processes a stop may end (`endProcessesIn`). Each is a new
+ * mkdtemp path, which only the app started in it names.
+ */
+const MADE = new Set<string>()
+/**
  * Removes `folder` and what is in it. A process that was ending may still
  * write into it, so a removal that finds it not empty is tried again.
  */
@@ -180,17 +186,18 @@ process.on("exit", () => {
 export function scratchFolder(prefix: string): string {
   const folder = fs.realpathSync(fs.mkdtempSync(prefix))
   FOLDERS.add(folder)
+  MADE.add(folder)
   return folder
 }
 
 /**
- * Removes `folder`, which scratchFolder made, now, and stops ending its
- * app's processes on a stop (`endOnStop`): no process can name it now.
+ * Removes `folder`, which scratchFolder made, now. A stop still ends the
+ * processes of its app (`endOnStop`) until the function endOnStop gave
+ * is called: an app may run on after its folder is gone.
  */
 export function removeScratch(folder: string): void {
   remove(folder)
   FOLDERS.delete(folder)
-  letGo(folder)
 }
 
 /**
@@ -208,7 +215,7 @@ const PKILL_MILLIS = 2_000
 
 /**
  * Ends each process whose command line names `folder`, a folder
- * scratchFolder made and holds: the app's main process and its helpers,
+ * scratchFolder made, removed or not: the app's main process and its helpers,
  * started with --user-data-dir inside it. It needs no process id, so it
  * ends an app whose launch is still under way, which Playwright can't
  * close yet. Any other folder, such as "/" or "", would name processes
@@ -217,8 +224,8 @@ const PKILL_MILLIS = 2_000
  * to end them by hand.
  */
 export function endProcessesIn(folder: string): void {
-  if (!FOLDERS.has(folder))
-    throw new Error(`${JSON.stringify(folder)} isn't a scratch folder this capture made and holds.`)
+  if (!MADE.has(folder))
+    throw new Error(`${JSON.stringify(folder)} isn't a scratch folder this capture made.`)
   const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   try {
     execFileSync("pkill", ["-KILL", "-f", `${escaped}/`], {
@@ -235,18 +242,10 @@ export function endProcessesIn(folder: string): void {
   }
 }
 
-/** The folders whose app a stop ends now (`endOnStop`), each one FOLDERS holds. */
+/** The folders whose app a stop ends now (`endOnStop`), each one MADE holds. */
 const STOPPING = new Set<string>()
 /** The handlers a stop runs, installed while STOPPING holds a folder. */
 let stopHandlers: ReadonlyArray<{ signal: NodeJS.Signals; handler: () => void }> = []
-
-/** Stops ending `folder`'s app on a stop, and takes the handlers off once no folder is left. */
-function letGo(folder: string): void {
-  STOPPING.delete(folder)
-  if (STOPPING.size > 0) return
-  for (const { signal, handler } of stopHandlers) process.off(signal, handler)
-  stopHandlers = []
-}
 
 /**
  * Makes a SIGINT, SIGTERM or SIGHUP, at any moment from now, end the
@@ -258,8 +257,8 @@ function letGo(folder: string): void {
  * SIGINT can leave the app's processes running and the script waiting.
  * One set of handlers serves every folder, installed first, and exits from
  * within, so Playwright's never run. Gives the function that takes
- * `folder` off again, and the handlers once no folder is left, as
- * removeScratch does.
+ * `folder` off again, and the handlers once no folder is left; removing
+ * the folder (removeScratch) doesn't, as its app may run on.
  */
 export function endOnStop(folder: string): () => void {
   if (!FOLDERS.has(folder))
@@ -278,5 +277,10 @@ export function endOnStop(folder: string): () => void {
       process.on(signal, handler)
       return { signal, handler }
     })
-  return () => letGo(folder)
+  return () => {
+    STOPPING.delete(folder)
+    if (STOPPING.size > 0) return
+    for (const { signal, handler } of stopHandlers) process.off(signal, handler)
+    stopHandlers = []
+  }
 }
