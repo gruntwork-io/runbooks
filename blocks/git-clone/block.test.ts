@@ -610,6 +610,35 @@ const withSession = <A>(
 const REPO_URL = "https://github.com/acme/infra.git"
 const REMOTE: World = { remotes: { [REPO_URL]: { files: ["README.md", "main.tf"] } } }
 
+/** What GitHub's client is asked: the token it got, the repository and the host. */
+interface Asked {
+  readonly token: string
+  readonly owner: string
+  readonly repo: string
+  readonly host: string | undefined
+}
+
+/** GitHub's client answering a repository's ids, or failing with `failure`, noting each call. */
+const gitHub = (failure?: GitHubApiError) => {
+  const calls: Array<Asked> = []
+  const client: Partial<GitHubClientShape> = {
+    getRepo: (token, owner, repo, host) => {
+      calls.push({ token, owner, repo, host })
+      return failure === undefined
+        ? Effect.succeed({
+            id: 9876543,
+            ownerId: 1234567,
+            name: repo,
+            fullName: `${owner}/${repo}`,
+            private: true,
+            defaultBranch: "main",
+          })
+        : Effect.fail(failure)
+    },
+  }
+  return { calls, client }
+}
+
 /** Whether anything of `folder` is there: the folder, or the `.git/HEAD` a clone writes in it. */
 const isThere = (s: Session, folder: string) =>
   Effect.map(
@@ -2178,6 +2207,7 @@ describe("a clone", () => {
   })
 
   it("creates the default branch when the person chooses Create default branch: one empty commit on the branch HEAD names, pushed to origin with the clone's token, then the clone's outputs", async () => {
+    const asked = gitHub()
     const [ended, outputs, log, spawns, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}} />`,
       (s) =>
@@ -2198,23 +2228,15 @@ describe("a clone", () => {
           ] as const
         }),
       { remotes: { [REPO_URL]: { commits: false } } },
-      {
-        github: {
-          getRepo: (_token, owner, repo) =>
-            Effect.succeed({
-              id: 9876543,
-              ownerId: 1234567,
-              name: repo,
-              fullName: `${owner}/${repo}`,
-              private: true,
-              defaultBranch: "main",
-            }),
-        },
-      },
+      { github: asked.client },
     )
     const folder = `${working}/infra`
     expect(ended).toEqual({ _tag: "Done", outcome: "success" })
-    // A seeded clone sent its token to GitHub, so it gives the ids as a clone does.
+    // A seeded clone sent its token to GitHub, so it gives the ids as a clone does: asked once,
+    // with that token, for that repository on that host.
+    expect(asked.calls).toEqual([
+      { token: TOKEN, owner: "acme", repo: "infra", host: "github.com" },
+    ])
     expect(outputs).toEqual(
       shown({
         clone_path: folder,
@@ -2251,6 +2273,53 @@ describe("a clone", () => {
     expect(log).toContain(
       `Created the default branch main of ${REPO_URL}: one empty commit, "Initial commit", pushed to origin with the token for github.com.`,
     )
+  })
+
+  /** The end, outputs and log of Create default branch on the empty clone of REPO_URL a run kept, with `props` and GitHub's `client`. */
+  const seededWith = (props: string, client: Partial<GitHubClientShape>) =>
+    withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" ${props} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          expect((yield* s.ask("c", "seed", `${s.working}/infra`))._tag).toBe("Started")
+          return {
+            end: yield* s.wait("c"),
+            outputs: yield* s.outputs("c"),
+            log: (yield* s.view("c")).log?.lines.map((l) => l.text) ?? [],
+          }
+        }),
+      { remotes: { [REPO_URL]: { commits: false } } },
+      { github: client },
+    )
+
+  it("gives a seeded clone no ids, and says why in the log with no token in it, when GitHub doesn't answer: the default branch is created all the same", async () => {
+    const asked = gitHub(new GitHubApiError({ status: 401, message: `Bad credentials ${TOKEN}` }))
+    const { end, outputs, log } = await seededWith(
+      `env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}}`,
+      asked.client,
+    )
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(asked.calls).toEqual([
+      { token: TOKEN, owner: "acme", repo: "infra", host: "github.com" },
+    ])
+    expect(Object.keys(outputs as object)).toEqual(["clone_path", "repo_owner", "repo_name"])
+    expect(log.find((line) => line.startsWith("GitHub didn't give the ids"))).toContain(
+      "so org_id and repo_id are not given",
+    )
+    expect(log.join("\n")).not.toContain(TOKEN)
+    expect(log).toContain(
+      `Created the default branch main of ${REPO_URL}: one empty commit, "Initial commit", pushed to origin with the token for github.com.`,
+    )
+  })
+
+  it("gives a seeded clone sent no token no ids, and asks GitHub nothing", async () => {
+    const asked = gitHub()
+    const { end, outputs } = await seededWith("", asked.client)
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(asked.calls).toEqual([])
+    expect(Object.keys(outputs as object)).toEqual(["clone_path", "repo_owner", "repo_name"])
   })
 
   it("takes the first commit back when its push fails, saying why, so the next run asks again", async () => {
@@ -4558,35 +4627,6 @@ describe("the token a clone sends", () => {
 })
 
 describe("the GitHub ids a run looks up", () => {
-  /** What GitHub's client is asked: the token it got, the repository and the host. */
-  interface Asked {
-    readonly token: string
-    readonly owner: string
-    readonly repo: string
-    readonly host: string | undefined
-  }
-
-  /** GitHub's client answering a repository's ids, or failing with `failure`, noting each call. */
-  const gitHub = (failure?: GitHubApiError) => {
-    const calls: Array<Asked> = []
-    const client: Partial<GitHubClientShape> = {
-      getRepo: (token, owner, repo, host) => {
-        calls.push({ token, owner, repo, host })
-        return failure === undefined
-          ? Effect.succeed({
-              id: 9876543,
-              ownerId: 1234567,
-              name: repo,
-              fullName: `${owner}/${repo}`,
-              private: true,
-              defaultBranch: "main",
-            })
-          : Effect.fail(failure)
-      },
-    }
-    return { calls, client }
-  }
-
   const withToken = (variables: Record<string, string> = { GITHUB_TOKEN: TOKEN }) =>
     `env={${JSON.stringify(variables)}}`
   const IDS = { org_id: "1234567", repo_id: "9876543" }
