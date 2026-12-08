@@ -18,6 +18,7 @@ import type {
   DisplayBlock,
   FormBlock,
   Lookup,
+  MachineEffect,
   TaskBlock,
   ViewData,
 } from "./contract.ts"
@@ -296,6 +297,13 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
       problems.push(
         `${tag}: its question's choice ${long.slice(0, 20)}… is longer than ${MAX_CHOICE_KEY_CHARS} characters, the most an answer names`,
       )
+    const declared: ReadonlyArray<MachineEffect> = block.effects
+    for (const choice of block.question?.choices ?? [])
+      for (const effect of choice.effects ?? [])
+        if (declared.includes(effect))
+          problems.push(
+            `${tag}: its question's choice ${choice.key} declares ${effect}, which the block declares already`,
+          )
   }
   switch (block.class) {
     case "form":

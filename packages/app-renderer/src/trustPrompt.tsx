@@ -25,7 +25,10 @@
  * A block that reads view data (`DocumentBlock.viewDataDoes`) waits for
  * trust, a display one too: the engine reads it only once trusted, as
  * TemplateInline's file rendered or DirPicker's folders listed. The prompt
- * lists its tag with what it may do, what its read does among them.
+ * lists its tag with what it may do, what its read does among them. What a
+ * choice of a task's question does beyond its block
+ * (`DocumentBlock.choiceEffects`) is listed with the choice's label: "push
+ * changes to remote repositories if you choose Create default branch".
  *
  * It lists the blocks of the runbook the page draws, and its button trusts
  * that runbook's hash (`DocumentView.hash`). Once the engine said the
@@ -76,6 +79,24 @@ function allows(effect: MachineEffect): string {
   }
 }
 
+/** What `block`'s question's choices let it do beyond its effects, each after "may" (`allows`). */
+function choicesAllow(block: Configured): ReadonlyArray<string> {
+  switch (block.class) {
+    case "task":
+      return (block.choiceEffects ?? []).flatMap(({ label, effects }) =>
+        effects.map((effect) => `${allows(effect)} if you choose ${label}`),
+      )
+    case "display":
+    case "form":
+    case "credential":
+      return []
+    default: {
+      const unhandled: never = block
+      throw new Error(`The trust prompt has no reading of ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
 /**
  * Whether `block` waits for trust: every class with a lifecycle does, and a
  * block that reads view data, which the engine reads only then.
@@ -110,31 +131,33 @@ interface Allowed {
  * in the order each first appears in the runbook, by its first block,
  * whatever that block does, and the rows follow the first appearance of any
  * of their tags. A row's words are its effects in the order `MachineEffect`
- * defines them, then its reads of view data, sorted, so the order blocks
- * list them in changes nothing.
+ * defines them, then its reads of view data and what its choices do
+ * (`choicesAllow`), sorted, so the order blocks list them in changes
+ * nothing.
  */
 function allowedOf(blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<Allowed> {
   const tags = new Map<
     string,
-    { readonly effects: Set<MachineEffect>; readonly reads: Set<string> }
+    { readonly effects: Set<MachineEffect>; readonly phrased: Set<string> }
   >()
   for (const block of blocks) {
-    const tag = tags.get(block.tag) ?? { effects: new Set(), reads: new Set() }
+    const tag = tags.get(block.tag) ?? { effects: new Set(), phrased: new Set() }
     tags.set(block.tag, tag)
     if (block._tag !== "Configured") continue
     for (const effect of block.effects) tag.effects.add(effect)
     const does = viewDataDoesOf(block)
-    if (does !== undefined) tag.reads.add(does)
+    if (does !== undefined) tag.phrased.add(does)
+    for (const chosen of choicesAllow(block)) tag.phrased.add(chosen)
   }
   const rows = new Map<
     string,
     { readonly tags: Array<string>; readonly phrases: ReadonlyArray<string> }
   >()
-  for (const [tag, { effects, reads }] of tags) {
-    if (effects.size === 0 && reads.size === 0) continue
+  for (const [tag, { effects, phrased }] of tags) {
+    if (effects.size === 0 && phrased.size === 0) continue
     const phrases = [
       ...MachineEffect.literals.filter((effect) => effects.has(effect)).map(allows),
-      ...[...reads].sort(),
+      ...[...phrased].sort(),
     ]
     const key = JSON.stringify(phrases)
     const row = rows.get(key) ?? { tags: [], phrases }
@@ -227,7 +250,9 @@ export function TrustPrompt({
   const blocks = changed?.blocks ?? document.blocks
   const configured = blocks.filter((block): block is Configured => block._tag === "Configured")
   if (!configured.some(waitsForTrust)) return null
-  const declaring = configured.filter((block) => block.effects.length > 0)
+  const declaring = configured.filter(
+    (block) => block.effects.length > 0 || choicesAllow(block).length > 0,
+  )
   const listed = allowedOf(blocks)
   return (
     <section className="trust runbook-block" aria-label="Trust this runbook">

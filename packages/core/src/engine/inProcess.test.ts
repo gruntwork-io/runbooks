@@ -288,6 +288,20 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   Folder: { name: "Folder", since: "0.1.0", of: "Folds", locked: { shell: "sh" } },
   /** A task that names no part to fold. */
   FoldsNone: defineTask({ ...TOY_REGISTRY.Run, name: "FoldsNone", folds: [] }),
+  /** A task whose question offers a choice that pushes, beyond its block, and one that does no more. */
+  Seeds: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Seeds",
+    question: {
+      choices: [
+        { key: "keep", label: "Keep", does: "It keeps the folder." },
+        { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
+      ],
+      ask: () => Effect.succeed(Option.none()),
+    },
+  }),
+  /** An alias of Seeds, whose question's choices are its. */
+  Seeder: { name: "Seeder", since: "0.1.0", of: "Seeds", locked: { shell: "sh" } },
   /** A task whose instruction prints each value it reads, as a careless block's might. */
   Says: defineTask({
     name: "Says",
@@ -1987,6 +2001,35 @@ describe("the session's document", () => {
           ["FoldsNone", "Configured", undefined],
           ["Probe", "Configured", undefined],
           ["Folds", "Misconfigured", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("says what each choice of a task's question does beyond its block, by its label, an alias's by its block, and no other block's", async () => {
+    const runbook = [
+      FORM,
+      '<Seeds id="repo" />',
+      '<Seeder id="also-repo" />',
+      '<Probe id="tools" command="x" />',
+      '<Seeds id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        const seeds = [{ label: "Create default branch", effects: ["push"] }] as const
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            "choiceEffects" in block ? block.choiceEffects : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Seeds", "Configured", seeds],
+          ["Seeder", "Configured", seeds],
+          ["Probe", "Configured", undefined],
+          ["Seeds", "Misconfigured", undefined],
         ])
       }),
     )

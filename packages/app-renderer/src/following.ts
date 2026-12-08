@@ -649,6 +649,9 @@ function refused(reason: Refusal): string {
     // The window sends only a choice the question it shows offers: the block changed since.
     case "NotOffered":
       return "It didn't run: its question doesn't offer that answer any more. Run it again."
+    // The window sends only replies, never an answer ahead: the engine took it for one.
+    case "ReplyOnly":
+      return "It didn't run: that answer is taken only as a reply to the question that offers it. Run it again."
     case "NextFilesChanged":
       return "It didn't write anything: a value it reads or a file it writes changed since the changes were shown. Check them as they are now, then update again."
     // Only an agent's Update is refused so, and the window is a person.

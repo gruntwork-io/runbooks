@@ -38,6 +38,15 @@ export const MachineEffect = Schema.Literals([
 export type MachineEffect = typeof MachineEffect.Type
 
 /**
+ * What one choice of a task's question may do beyond its block's effects
+ * (`Choice.effects`): `push`, which makes only that choice external. The
+ * engine reads the block's own effects to set up each run (its
+ * environment, `exclusive`), so the others stay the block's.
+ */
+export const ChoiceEffect = MachineEffect.pick(["push"])
+export type ChoiceEffect = typeof ChoiceEffect.Type
+
+/**
  * A task's own words for its run, where "Run" doesn't say what it does:
  * Check's "Check". The frame draws `run` on its run button and `running` as
  * its status while a run goes, in place of its own "Run" and "Running".
@@ -758,12 +767,19 @@ export const MAX_CHOICE_KEY_CHARS = 64
  *
  * - `personOnly`: only a person gives it. An agent's answer that names it
  *   is Forbidden (`personOnlyChoice`), a reply or sent ahead. Only this
- *   kind may be `destructive`.
+ *   kind may be `destructive`, and only this kind may declare `effects`
+ *   its block doesn't (`ChoiceEffect`), as GitClone's Create default
+ *   branch pushes. Such a choice is taken only as the person's reply to a
+ *   question that offers it: an answer sent ahead that names it is refused
+ *   (the protocol's `ReplyOnly`), and a test step's `answer:` that names it
+ *   is an error in the test file, as a test never runs what pushes. The
+ *   trust prompt names its effects with its label.
  * - Any other says what it does (`does`), in words that hold before any
  *   question is asked: the person approves an agent's run that names it,
  *   sent ahead or in reply, with these words (the protocol's
  *   `Approval.answer`). It is never `destructive`: a choice that destroys
- *   something is the person's alone.
+ *   something is the person's alone. It declares no effects: an approval
+ *   is skipped while the person lets agents run without one.
  */
 export type Choice<C extends string> =
   | {
@@ -772,6 +788,7 @@ export type Choice<C extends string> =
       readonly personOnly: true
       readonly does?: never
       readonly destructive?: true
+      readonly effects?: readonly [ChoiceEffect, ...Array<ChoiceEffect>]
     }
   | {
       readonly key: C
@@ -779,13 +796,14 @@ export type Choice<C extends string> =
       readonly personOnly?: never
       readonly does: string
       readonly destructive?: never
+      readonly effects?: never
     }
 
 /**
  * What a task asks before its run starts, in its words (`TaskQuestion.ask`):
- * GitClone's "The folder is already there".
+ * GitClone's "The folder is already there". `C` is its block's choices.
  */
-export interface Question {
+export interface Question<C extends string = string> {
   /**
    * What it is about, such as a folder's absolute path. A reply names it
    * (the protocol's `Answer.subject`), and holds only while the block asks
@@ -813,6 +831,15 @@ export interface Question {
    * and marked as it is, but its tabs and line breaks kept.
    */
   readonly message: string
+  /**
+   * The keys of the block's choices this question offers, as a block that
+   * asks more than one question offers each its own: GitClone's folder
+   * already there takes Delete & Clone or Use existing, its repository
+   * with no commits Create default branch or Delete & Clone. The window
+   * draws them in the block's order. A reply that names another is refused
+   * (the protocol's `NotOffered`, listing these). Absent: every choice.
+   */
+  readonly choices?: readonly [C, ...Array<C>]
 }
 
 /**
@@ -857,7 +884,8 @@ export interface RenderedOutput {
  *   run an answer starts is told it (`TaskInput.answer`).
  * - A run may send its answer ahead, for whatever it meets, with no
  *   question asked: the test CLI's `answer:`. The run is told it, and does
- *   what it says only if it meets what the question is about.
+ *   what it says only if it meets what the question is about. A choice
+ *   that declares `effects` is never sent ahead (`Choice`).
  */
 export interface TaskQuestion<P, N extends string, C extends string, R> {
   /** Its answers, in the order the window draws them, each `key` once and none empty (`registryProblems`). */
@@ -870,7 +898,10 @@ export interface TaskQuestion<P, N extends string, C extends string, R> {
    * answer then starts, so the run must look again itself; a reply is
    * refused (the protocol's `QuestionUnchecked`), and the question stays.
    */
-  readonly ask: (p: P, input: QuestionInput<N>) => Effect.Effect<Option.Option<Question>, never, R>
+  readonly ask: (
+    p: P,
+    input: QuestionInput<N>,
+  ) => Effect.Effect<Option.Option<Question<C>>, never, R>
 }
 
 /**

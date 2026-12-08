@@ -4387,6 +4387,12 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock", answer: { choice: "delete", subject: "/work/s/infra" } },
       "It didn't run: its question doesn't offer that answer any more. Run it again.",
     ],
+    // The window replies to the question it shows: the engine took the answer for one sent ahead.
+    [
+      { _tag: "Refused", reason: { _tag: "ReplyOnly" } },
+      { _tag: "RunBlock", answer: { choice: "seed", subject: "/work/s/infra" } },
+      "It didn't run: that answer is taken only as a reply to the question that offers it. Run it again.",
+    ],
     [
       { _tag: "AwaitingApproval", approval: "a-1" },
       { _tag: "RunBlock" },
