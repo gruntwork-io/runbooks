@@ -4018,8 +4018,10 @@ export type Repository = typeof Repository.Type
 /**
  * Person only, as the Files panel's other reads. The repositories the
  * session's blocks registered, in the runbook's order: each block's whose
- * latest run is done and registered one. A block that is reset, or runs
- * again, has none until its run is done.
+ * latest run is done and registered one, but those it keeps out of the
+ * panel (`TaskBlock.listsRepository`), which stay registered for the blocks
+ * that name them. A block that is reset, or runs again, has none until its
+ * run is done.
  */
 export class GetRepositories extends Rpc.make("GetRepositories", {
   payload: session,

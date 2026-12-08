@@ -670,6 +670,12 @@ export interface RepositoryRef {
    * a detached HEAD: a clone of a tag or a commit.
    */
   readonly branch: Option.Option<string>
+  /**
+   * Set when the block that made it keeps it out of the Files panel's list
+   * (`TaskBlock.listsRepository`). It is registered all the same: a task
+   * that names it gets it, and starts in it. Absent: the panel lists it.
+   */
+  readonly unlisted?: true
 }
 
 /**
@@ -1615,6 +1621,13 @@ export interface TaskBlock<
    */
   readonly repository?: N
   /**
+   * Whether the Files panel lists the repository it makes (`repository`).
+   * False keeps it out of the list the panel reads, and leaves the rest as
+   * it is: the repository is registered, and the tasks that name it get it
+   * (`RepositoryRef.unlisted`). Absent, or true for these props: listed.
+   */
+  readonly listsRepository?: (p: P) => boolean
+  /**
    * What its run may need answered before it starts (`TaskQuestion`), as
    * GitClone asks what to do with a folder its clone would make that is
    * already there. Absent: it asks nothing, and the engine refuses an
@@ -2442,6 +2455,7 @@ export const BEFORE_TRUST = {
   timeLimit: true,
   exclusive: true,
   staysDone: true,
+  listsRepository: true,
   checkResumed: false,
   ask: false,
   templates: true,

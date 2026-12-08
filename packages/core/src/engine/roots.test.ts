@@ -444,6 +444,38 @@ describe("a clone's target", () => {
     )
   })
 
+  it("leaves a repository its block keeps out of the Files panel out of the list, though a task that names it starts there and it stays registered", async () => {
+    const runbook = [
+      '<Clone id="shown" label="shown" localPath="infra" />',
+      '<Clone id="helper" label="helper" localPath="helper" listed={false} />',
+      '<Touch id="read" label="read" root="repository" path="README.md" repository="helper" />',
+    ].join("\n\n")
+    await withSession(runbook, (rb) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const [opened] = yield* engine.listSessions
+        if (opened === undefined) return yield* Effect.die("The session is not open.")
+        const { session } = opened
+        expect(yield* rb.run("helper")).toEqual(done)
+        expect(yield* engine.getRepositories({ session })).toEqual([])
+        expect(yield* rb.run("shown")).toEqual(done)
+        expect(yield* engine.getRepositories({ session })).toEqual([
+          { block: blockId("shown"), folder: `${rb.working}/infra` },
+        ])
+        // The block that names the kept-out repository still starts in it.
+        expect(yield* rb.run("read")).toEqual(done)
+        expect(rb.seen.get("read")?.cwd).toBe(`${rb.working}/helper`)
+        expect(rb.seen.get("read")?.repository).toEqual({
+          block: blockId("helper"),
+          path: `${rb.working}/helper`,
+          remoteUrl: Option.none(),
+          branch: Option.none(),
+          unlisted: true,
+        })
+      }),
+    )
+  })
+
   it("is no repository of the session's while its run is running, though its folder is resolved", async () => {
     const started = Deferred.makeUnsafe<void>()
     const release = Deferred.makeUnsafe<void>()

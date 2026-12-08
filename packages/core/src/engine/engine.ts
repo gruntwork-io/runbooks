@@ -1558,6 +1558,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             yield* personOnly("GetRepositories")
             return (yield* lookup(session))
               .repositories()
+              .filter(({ unlisted }) => unlisted !== true)
               .map(({ block, path: folder }) => ({ block, folder }))
           }),
 
