@@ -865,6 +865,41 @@ describe("GitPullRequest's run", () => {
     expect([...result.pushes, ...result.opened]).toEqual([])
   })
 
+  it("sends GitHub's token to GITHUB_HOST, or else to GH_HOST when that is github.com or a GHE.com tenant, or else to github.com", async () => {
+    const tenant: Repo = { ...github(), remote: "https://acme.ghe.com/acme/infra.git" }
+    const bound = await run(
+      {},
+      { repo: tenant },
+      { env: { GH_HOST: "acme.ghe.com" }, values: { branchName: "b" } },
+    )
+    expect(bound.failure).toBeUndefined()
+    expect(bound.opened).toEqual([expect.objectContaining({ token: GITHUB, host: "acme.ghe.com" })])
+    const dotcom = await run({}, { repo: github() }, { env: { GH_HOST: "acme.ghe.com" } })
+    expect(dotcom.failure).toBe(
+      "The GitHub token (GITHUB_TOKEN) is for acme.ghe.com, as GH_HOST says, but this repository's origin is on github.com. Give this block a token for github.com, with GITHUB_HOST=github.com, then run it again.",
+    )
+    const server = await run(
+      {},
+      { repo: github() },
+      { env: { GH_HOST: "ghe.acme.dev" }, values: { branchName: "b" } },
+    )
+    expect(server.opened).toEqual([expect.objectContaining({ host: "github.com" })])
+    const named = await run(
+      {},
+      { repo: tenant },
+      {
+        env: { GITHUB_HOST: "acme.ghe.com", GH_HOST: "other.ghe.com" },
+        values: { branchName: "b" },
+      },
+    )
+    expect(named.opened).toEqual([expect.objectContaining({ host: "acme.ghe.com" })])
+    const noHost = await run({}, { repo: github() }, { env: { GH_HOST: "not a host" } })
+    expect(noHost.failure).toContain(
+      "The GitHub token (GITHUB_TOKEN) is for no host, as GH_HOST names none Runbooks can read, but this repository's origin is on github.com.",
+    )
+    expect([...dotcom.pushes, ...noHost.pushes, ...dotcom.opened]).toEqual([])
+  })
+
   describe("with a login gitAuthId names", () => {
     const NAMED = "fake-named-token-3c9a"
 

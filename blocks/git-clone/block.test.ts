@@ -4016,6 +4016,34 @@ describe("the token a clone sends", () => {
     expect(await headerFor("https://ghe.acme.dev/acme/infra", { GH_TOKEN: TOKEN })).toBeUndefined()
   })
 
+  it("sends GitHub's token to GITHUB_HOST, or else to GH_HOST when that is github.com or a GHE.com tenant, or else to github.com", async () => {
+    const sent = { header: `x-access-token:${TOKEN}`, helper: "" }
+    const TENANT = "https://acme.ghe.com/acme/infra"
+    const SERVER = "https://ghe.acme.dev/acme/infra"
+    expect(await headerFor(TENANT, { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" })).toEqual(sent)
+    expect(
+      await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "acme.ghe.com" }),
+    ).toBeUndefined()
+    // A GitHub Enterprise Server's token is GH_ENTERPRISE_TOKEN, as in gh: GITHUB_TOKEN stays github.com's.
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" })).toEqual(
+      sent,
+    )
+    expect(
+      await headerFor(SERVER, { GITHUB_TOKEN: TOKEN, GH_HOST: "ghe.acme.dev" }),
+    ).toBeUndefined()
+    expect(
+      await headerFor(SERVER, {
+        GITHUB_TOKEN: TOKEN,
+        GITHUB_HOST: "ghe.acme.dev",
+        GH_HOST: "acme.ghe.com",
+      }),
+    ).toEqual(sent)
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: " " })).toEqual(sent)
+    expect(
+      await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GH_HOST: "not a host" }),
+    ).toBeUndefined()
+  })
+
   it("reads an empty GITHUB_HOST or GITLAB_HOST as unset, and one that names no host as no host", async () => {
     expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "" })).toEqual({
       header: `x-access-token:${TOKEN}`,
