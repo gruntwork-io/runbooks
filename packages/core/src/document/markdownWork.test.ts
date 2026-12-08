@@ -148,6 +148,18 @@ describe("tooMuchMarkdown", () => {
       })
     })
 
+    it("holds the lines of a fence in a quote in a quote, and ends where the inner quote does", () => {
+      // Each line carries both markers, so the list-like lines are code.
+      const held = `> > \`\`\`sh\n${"> > - a\n".repeat(MAX_LIST_ITEMS + 1)}> > \`\`\`\n`
+      expect(tooMuchMarkdownOf(repeated(held, 1))).toBeUndefined()
+      // A line with one marker is in the outer quote only, however far it is indented: the fence ended before it.
+      const ended = `> > \`\`\`sh\n>     b\n${"> > - a\n".repeat(MAX_LIST_ITEMS + 1)}`
+      expect(tooMuchMarkdownOf(repeated(ended, 1))).toEqual({
+        of: "listItems",
+        at: { line: FIRST + 2 + MAX_LIST_ITEMS, column: 5 },
+      })
+    })
+
     it("ends only at a closing fence at its own depth: a deeper one is its code", () => {
       // The quote's `> ```` is code in the fence, and `> * a | [b]` stays in it.
       const deeper = `> \`\`\`sh\n> > \`\`\`\n${"> * a | [b]\n".repeat(4_000)}> \`\`\`\n`
