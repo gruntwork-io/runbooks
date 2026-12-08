@@ -65,7 +65,7 @@
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
-import { DateTime, Effect, Redacted } from "effect"
+import { DateTime, Effect, Function, Redacted } from "effect"
 import {
   AlertTriangle,
   CheckCircle2,
@@ -74,6 +74,7 @@ import {
   CircleDashed,
   Eye,
   EyeOff,
+  FolderOpen,
   KeyRound,
   Loader2,
   MinusCircle,
@@ -114,6 +115,7 @@ import {
 import { BlockLink } from "./blockLink.tsx"
 import { ICONS } from "./icons.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
+import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { ValueNote } from "./valueNote.tsx"
 
@@ -130,6 +132,7 @@ export function AuthView({
   state,
   act,
   ask,
+  pickPath,
   block,
   onPage,
 }: {
@@ -137,6 +140,8 @@ export function AuthView({
   readonly act: (request: ViewRequest) => void
   /** As `act`, and gives what to tell the person of the engine's answer, which this view shows itself. */
   readonly ask: (request: ViewRequest) => Effect.Effect<string | undefined>
+  /** Shows the OS's dialog for a path field's Browse…, and gives what came of it (`pickPath.ts`). */
+  readonly pickPath: (browse: PathBrowse) => Effect.Effect<PathPicked>
   /** The block's own id. */
   readonly block: string | undefined
   /** The ids of the blocks on the page, which a link to one scrolls to. */
@@ -252,6 +257,7 @@ export function AuthView({
             typed={typed}
             keep={keep}
             send={signIn}
+            pickPath={pickPath}
             levels={{
               fields: (
                 <ChoiceFields
@@ -734,6 +740,7 @@ function SignIn({
   typed,
   keep,
   send,
+  pickPath,
   levels,
 }: {
   readonly methods: ReadonlyArray<Method>
@@ -743,6 +750,7 @@ function SignIn({
   readonly typed: Typed
   readonly keep: (method: string, field: string, text: string) => void
   readonly send: (action: Action) => void
+  readonly pickPath: (browse: PathBrowse) => Effect.Effect<PathPicked>
   readonly levels: FormLevels
 }) {
   const id = useId()
@@ -778,6 +786,7 @@ function SignIn({
         typed={typed.get(method.name)}
         keep={(field, text) => keep(method.name, field, text)}
         send={send}
+        pickPath={pickPath}
         levels={levels}
       />
     </>
@@ -796,6 +805,7 @@ function MethodForm({
   typed,
   keep,
   send,
+  pickPath,
   levels,
 }: {
   readonly id: string
@@ -804,6 +814,7 @@ function MethodForm({
   readonly typed: ReadonlyMap<string, string> | undefined
   readonly keep: (field: string, text: string) => void
   readonly send: (action: Action) => void
+  readonly pickPath: (browse: PathBrowse) => Effect.Effect<PathPicked>
   /** The levels the form asks, above its fields: their targets go with the sign-in. */
   readonly levels: FormLevels
 }) {
@@ -934,6 +945,7 @@ function MethodForm({
             value={shown(field)}
             fallback={fallback}
             look={look}
+            pickPath={pickPath}
             keep={(text) =>
               field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
             }
@@ -1008,6 +1020,7 @@ function Field({
   value,
   fallback,
   look,
+  pickPath,
   keep,
 }: {
   readonly id: string
@@ -1019,9 +1032,14 @@ function Field({
   readonly fallback: string | undefined
   /** Its placeholder and the line of help under it, as its block gives them. */
   readonly look: NonNullable<Method["look"]>["fields"][string] | undefined
+  readonly pickPath: (browse: PathBrowse) => Effect.Effect<PathPicked>
   /** Keeps what the person typed or picked; of a secret field, the caller keeps only whether it holds a value. */
   readonly keep: (text: string) => void
 }) {
+  const box = useRef<HTMLInputElement>(null)
+  // While the dialog shows, and why the last Browse… brought no path.
+  const [picking, setPicking] = useState(false)
+  const [notPicked, setNotPicked] = useState<string>()
   const label = (
     <label htmlFor={id} className="form-label">
       {field.label}
@@ -1035,6 +1053,34 @@ function Field({
     </label>
   )
   const rows = selectRows(field, fallback)
+  const browse = look?.browse
+  // A pick is entered as if typed: the box holds it, and the sign-in sends it.
+  const browseFor = (asked: PathBrowse) => {
+    setNotPicked(undefined)
+    setPicking(true)
+    Effect.runFork(
+      pickPath(asked).pipe(
+        Effect.flatMap((picked) =>
+          Effect.sync(() => {
+            switch (picked._tag) {
+              case "Picked":
+                if (box.current !== null) box.current.value = picked.text
+                keep(picked.text)
+                return
+              case "Cancelled":
+                return
+              case "Failed":
+                setNotPicked(picked.said)
+                return
+              default:
+                Function.absurd<void>(picked)
+            }
+          }),
+        ),
+        Effect.ensuring(Effect.sync(() => setPicking(false))),
+      ),
+    )
+  }
   const helpId = look?.help === undefined ? undefined : `${id}-help`
   const help =
     look?.help === undefined ? null : (
@@ -1082,16 +1128,37 @@ function Field({
           keep={keep}
         />
       ) : (
-        <input
-          id={id}
-          name={field.name}
-          type="text"
-          defaultValue={value}
-          spellCheck={false}
-          placeholder={look?.placeholder}
-          aria-describedby={helpId}
-          onChange={(event) => keep(event.currentTarget.value)}
-        />
+        <div className={browse === undefined ? undefined : "form-browse"}>
+          <input
+            ref={box}
+            id={id}
+            name={field.name}
+            type="text"
+            defaultValue={value}
+            spellCheck={false}
+            placeholder={look?.placeholder}
+            aria-describedby={helpId}
+            onChange={(event) => keep(event.currentTarget.value)}
+          />
+          {browse === undefined ? null : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-label={`Browse for ${markedOneLine(field.label)}`}
+              disabled={picking}
+              onClick={() => browseFor(browse)}
+            >
+              <FolderOpen aria-hidden="true" className="mr-1 size-4" />
+              Browse…
+            </Button>
+          )}
+        </div>
+      )}
+      {notPicked === undefined ? null : (
+        <p className="form-error" role="alert">
+          <ScriptText text={notPicked} />
+        </p>
       )}
       {/* What the block was given to start the box with: a sign-in's own words, not typed here. */}
       {field.choices === undefined ? <ValueNote value={value} /> : null}

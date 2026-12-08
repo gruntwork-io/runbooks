@@ -97,15 +97,15 @@ describe("GoogleAuth's request", () => {
     const looks = request(props({})).methodLooks
     expect(fieldsOf(looks)).toEqual({
       service_account: {
-        key: { placeholder: "Paste the key JSON, or enter its file below" },
-        keyFile: { placeholder: "/path/to/key.json" },
+        key: { placeholder: "Paste the key JSON, or choose its file below" },
+        keyFile: { placeholder: "/path/to/key.json", browse: { kind: "file" } },
         project: {
           placeholder: "my-project-123456",
           help: "Leave blank to use the key's own `project_id`.",
         },
         defaultRegion: expect.any(Object),
       },
-      oauth: { defaultRegion: expect.any(Object) },
+      oauth: { clientFile: { browse: { kind: "file" } }, defaultRegion: expect.any(Object) },
       gcloud: { defaultRegion: expect.any(Object) },
     })
     const [guide, ...more] = looks?.["service_account"]?.help ?? []

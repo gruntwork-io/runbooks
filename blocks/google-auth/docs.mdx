@@ -29,7 +29,7 @@ The block shows one tab per sign-in method the Google provider offers:
 
 | Tab | What the user gives |
 |-----|---------------------|
-| **Service Account Key** | A service account's JSON key, pasted, or the path to its key file, and the project, which the key's own `project_id` fills when the user leaves it blank |
+| **Service Account Key** | A service account's JSON key, pasted, or its key file, chosen with **Browse…** or typed as a path, and the project, which the key's own `project_id` fills when the user leaves it blank |
 | **Google Sign-In** | Nothing, given an OAuth client (see [Your own OAuth client](#your-own-oauth-client)). The block shows a link to Google's consent page and waits; then the user chooses a project |
 | **gcloud Config** | A gcloud configuration on the machine, picked from a list, or **No configuration**. It signs in with the Application Default Credentials, and takes the project, region and zone from the configuration |
 
@@ -52,6 +52,8 @@ Each tab also has an optional **Default Region**, which `defaultRegion` fills in
 A box the user clears signs in with the block's value for it, as one left alone does: a blank box is left out of the sign-in, and the block fills in what is left out, such as `project` on **Service Account Key** (the key's own `project_id` fills it only where the block gives none) or `gcloudConfiguration` on **gcloud Config**. **No default region** is not a blank box: it signs in with the region present and empty, which the `defaultRegion` doesn't fill in again.
 
 Each tab has an icon, and opens with a line saying what its method does. **Service Account Key**'s fields show an example of what each takes, and "How do I get a key?" under its button gives the steps to create one.
+
+**Browse…** beside **Key file**, and beside **OAuth client file** on **Google Sign-In**, opens the operating system's file dialog and enters the path picked, as if the user had typed it, so the plugin checks it as it checks a typed one. The box takes a path typed or pasted too, and `~` stands for the home folder. The key's text never reaches the window: the plugin reads the file when the user signs in.
 
 The block opens on **Service Account Key**. `defaultTab` picks another.
 
@@ -91,7 +93,7 @@ Each method needs something set up first. The block's tabs don't show these step
 2. Click the email address of the service account to use.
 3. On the **Keys** tab, click **Add key**, then **Create new key**.
 4. Select **JSON** and click **Create**. Keep the downloaded file safe: you can't download it again.
-5. On the block's **Service Account Key** tab, type the file's path into **Key file**, or paste its contents into **Service account key (JSON)**.
+5. On the block's **Service Account Key** tab, choose the file with **Browse…** beside **Key file**, or type its path there, or paste its contents into **Service account key (JSON)**.
 
 Organizations created on or after 3 May 2024 block new keys by default. If you can't create one, use another method.
 
@@ -295,7 +297,7 @@ A block that gives a client offers the **Google Sign-In** tab whether or not the
    Accept the policy and click **Create**.
 4. Open **Google Auth Platform > Clients**, click **Create client**, choose **Desktop app**, enter a name such as `Runbooks desktop`, and click **Create**.
 5. Download the JSON file from the dialog that opens. Keep it safe: you can't download it again.
-6. Give the block the file: set `oauthClientFile` to its path, type the path into the **Google Sign-In** tab's **OAuth client file**, or set `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to it before you start Runbooks.
+6. Give the block the file: set `oauthClientFile` to its path, choose it with **Browse…** beside the **Google Sign-In** tab's **OAuth client file**, or set `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to it before you start Runbooks.
 
 Choose **External** as the audience only if your project isn't in an organization. Then, before you create the client:
 
@@ -433,7 +435,8 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - A `defaultTab` that names no tab, such as `"keys"`, is a configuration error. The block opened **Service Account Key**. One that reads a value is checked once filled.
 - `title` is required. It was "Google Cloud Authentication" by default.
 - The credentials reach only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the credentials](#giving-blocks-the-credentials).
-- **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** lists the machine's configurations in a menu, with no search, and with no project or region beside each. It greys none out: one set up for another account says so in its name, and the sign-in refuses it, naming both accounts.
+- **Browse…** beside **Key file** enters the path, where earlier versions' **Choose key file…** showed the file's name on a card and kept the pasted key out of the way: here the path sits in the box, a key pasted beside it is sent too, and the sign-in refuses the two, saying to give one. The dialog lists every file, where earlier versions' offered `.json` files first. **Google Sign-In** has the same button beside **OAuth client file**, where earlier versions' **Choose Desktop OAuth client JSON** chose it.
+- **gcloud Config** lists the machine's configurations in a menu, with no search, and with no project or region beside each. It greys none out: one set up for another account says so in its name, and the sign-in refuses it, naming both accounts.
 - **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
 - With one method in `methods`, the block shows its one tab. It showed the method with no tabs.
 - Only **Service Account Key** shows its setup steps, under "How do I get a key?". The others' are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).

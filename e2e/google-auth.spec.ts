@@ -13,6 +13,10 @@
  * in the page, in what main writes to its output, or in a file the app
  * leaves in its user data folder.
  *
+ * Browse… beside the Service Account Key tab's Key file, and the Google
+ * Sign-In tab's OAuth client file, opens the OS's file dialog, which the
+ * test makes main answer, and enters the path picked.
+ *
  * The old app's GoogleAuth checks: electron/e2e/kitchen-sink.spec.ts's
  * GoogleAuth renders with no errors, on the `sign-in` runbook here. The
  * kitchen sink's list of block ids is the kitchen sink's, which this row
@@ -24,6 +28,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
@@ -149,6 +154,60 @@ test.describe("GoogleAuth in the window", () => {
     await app.close()
     expect(secretsIn(output(), secrets)).toEqual([])
     expect(filesHolding(userDataDir, secrets)).toEqual([])
+  })
+
+  test("browse: Browse… beside Key file and OAuth client file asks for a file and enters the path picked, and the key file signs the block in", async ({
+    launch,
+  }, testInfo) => {
+    const keyFile = testInfo.outputPath("key.json")
+    fs.writeFileSync(keyFile, KEY)
+    const { app, page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const key = blockOf(page, "key")
+
+    // The OS's file dialog can't be driven: make it pick the key file, and keep what main showed it with.
+    await runInMain(
+      app,
+      ({ dialog }, file) => {
+        const shown: Array<unknown> = []
+        Object.assign(globalThis, { dialogShown: shown })
+        dialog.showOpenDialog = (async (_window: unknown, options: unknown) => {
+          shown.push(options)
+          return { canceled: false, filePaths: [file] }
+        }) as never
+      },
+      keyFile,
+    )
+    const keyBox = key.getByLabel("Key file", { exact: true })
+    await expect(key.getByRole("button", { name: "Authenticate" })).toBeDisabled()
+    await key.getByRole("button", { name: "Browse for Key file" }).click()
+    await expect(keyBox).toHaveValue(keyFile)
+    // The path is the field's value as if typed: the tab's one-of rule is met, and the project stays.
+    await expect(key.getByRole("button", { name: "Authenticate" })).toBeEnabled()
+    await expect(key.getByLabel(/^Project ID/)).toHaveValue("fake-project-prod")
+    expect(
+      await readFromMain(app, () => Reflect.get(globalThis, "dialogShown") as unknown, undefined),
+    ).toEqual([{ title: "Choose a File", properties: ["openFile"] }])
+
+    // The pasted key is secret and has no Browse…; neither has the project.
+    await expect(key.getByRole("button", { name: /^Browse/ })).toHaveCount(1)
+
+    await key.getByRole("button", { name: "Authenticate" }).click()
+    await expect(key.getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "key")).toHaveText([
+      "signed in as",
+      "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
+      "project",
+      "Fake Production (fake-project-prod)",
+    ])
+
+    // Google Sign-In's client file has one too, and the path picked replaces the one the block filled in.
+    const browser = blockOf(page, "browser")
+    const clientFile = browser.getByLabel(/^OAuth client file/)
+    await expect(clientFile).toHaveValue("~/fake-client-secret.json")
+    await browser.getByRole("button", { name: "Browse for OAuth client file" }).click()
+    await expect(clientFile).toHaveValue(keyFile)
   })
 
   test("sign-in: Google Sign-In asks for the project after it, and gcloud Config signs in with the configuration's", async ({

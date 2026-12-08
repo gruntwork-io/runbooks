@@ -1467,6 +1467,7 @@ function Body({
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
+  const following = useContext(FollowingContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
@@ -1609,6 +1610,7 @@ function Body({
             state={credential?.credential}
             act={act}
             ask={answer}
+            pickPath={following.pickPath}
             block={block.id}
             onPage={onPage}
           />

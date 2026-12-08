@@ -127,12 +127,12 @@ const LABELS = {
   gcloud: "gcloud Config",
 } satisfies Record<(typeof METHODS)[number], string>
 
-/** Today's "How do I get a key?", the key given in either field: the block has no file picker. */
+/** Today's "How do I get a key?", the key given in either field: pasted, or as a file chosen with Browse…. */
 const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) and select a project.
 2. Click the email address of the service account you want to use.
 3. On the **Keys** tab, click **Add key**, then **Create new key**.
 4. Select **JSON** and click **Create**. Keep the downloaded key file safe. You cannot download it again.
-5. Paste the key above, or enter the downloaded file's path in **Key file**.
+5. Paste the key above, or choose the downloaded file with **Browse…** beside **Key file**.
 
 Organizations created on or after 3 May 2024 block new keys by default.`
 
@@ -163,8 +163,8 @@ const LOOKS = {
     description: "Sign in as a service account, using its key file.",
     help: [{ question: "How do I get a key?", answer: KEY_STEPS }],
     fields: {
-      key: { placeholder: "Paste the key JSON, or enter its file below" },
-      keyFile: { placeholder: "/path/to/key.json" },
+      key: { placeholder: "Paste the key JSON, or choose its file below" },
+      keyFile: { placeholder: "/path/to/key.json", browse: { kind: "file" } },
       project: {
         placeholder: "my-project-123456",
         help: "Leave blank to use the key's own `project_id`.",
@@ -176,7 +176,7 @@ const LOOKS = {
     icon: "external-link",
     description: "Sign in as yourself in your browser.",
     submit: "Sign in with Google",
-    fields: REGION_LOOK,
+    fields: { clientFile: { browse: { kind: "file" } }, ...REGION_LOOK },
   },
   gcloud: {
     icon: "terminal",
