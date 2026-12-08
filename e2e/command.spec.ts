@@ -49,9 +49,10 @@ test.describe("Command in the window", () => {
     await trust(page)
 
     await expect(setup).toHaveAttribute("data-status", "Idle")
-    // consume reads setup's output and variables.
+    // consume reads setup's output and variables. Its env's chip for that output is a button too, and
+    // its name ("Waiting for setup to run.") holds "run".
     await expect(consume.getByText("Waiting for:")).toBeVisible()
-    await expect(consume.getByRole("button", { name: "Run" })).toBeDisabled()
+    await expect(consume.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
     await setup.getByRole("button", { name: "Run" }).click()
     await expect(setup).toHaveAttribute("data-status", "Done")
@@ -75,7 +76,7 @@ test.describe("Command in the window", () => {
     expect(fs.readFileSync(path.join(userDataDir, made[0]!), "utf8")).toBe("made\n")
 
     await expect(consume).toHaveAttribute("data-status", "Idle")
-    await consume.getByRole("button", { name: "Run" }).click()
+    await consume.getByRole("button", { name: "Run", exact: true }).click()
     await expect(consume).toHaveAttribute("data-status", "Done")
     await expect(consume).toHaveAttribute("data-outcome", "success")
     await expect(consume.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(["seen"])
