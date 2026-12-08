@@ -4454,9 +4454,12 @@ export class Lookup extends Rpc.make("Lookup", {
  * An agent is `Forbidden` and MCP has no tool for it: an agent reads the
  * text it set, and what is drawn from it is the person's to look at.
  * Bounded: at most `LIMITS.maxPreviewMarkdownChars` characters of text.
+ * The app's engine reads it off its own thread (`PreviewParser`), one
+ * text at a time, and stops a text that takes over 2 seconds to read.
  *
  * - `MarkdownNotPreviewed` when the text is one the engine does not
- *   parse or draw: `reason` says which.
+ *   parse or draw, or, in the app, one that took too long to read
+ *   (`tooSlow`): `reason` says which.
  * - `PreviewFailed` when what reads the text failed, not for anything in
  *   the text (`PreviewParser`): `message` says how.
  */

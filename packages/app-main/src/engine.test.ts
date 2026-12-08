@@ -22,7 +22,7 @@ import type { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { CliInstallError, PickPathError, RemoteSourceError } from "@runbooks/core/errors"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { EngineClient, SessionId } from "@runbooks/core/protocol"
+import { type EngineClient, LIMITS, type SessionId } from "@runbooks/core/protocol"
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { Platform } from "@runbooks/core/plugin/transport"
@@ -127,6 +127,10 @@ const withClient = <A>(
       appEngine({
         systemTrust: unchangedSystemTrust,
         boilerplate: { path: missingBoilerplate(), whenMissing: "Reinstall the test app." },
+        previewParserWorker: path.resolve(
+          import.meta.dirname,
+          "../../platform-node/src/layers/previewParserWorker.ts",
+        ),
         boilerplateWasm: {
           folder: vendoredWasm ? VENDORED_WASM : missingWasm(),
           whenMissing: "Reinstall the test app.",
@@ -655,6 +659,35 @@ describe("the app's engine", () => {
       error: { _tag: "TaskFailed", message: expect.stringContaining(`"${missingBoilerplate()}"`) },
     })
   })
+
+  // `]` x 65,536, under the most a preview takes, took 15 s to read on the
+  // engine's own thread under Node 24, and 19 s under Bun, and the engine
+  // answered nothing else meanwhile.
+  it("reads a person's preview off its own thread: it answers another command meanwhile, and refuses a text that takes seconds to read within a few", async () => {
+    const text = "]".repeat(LIMITS.maxPreviewMarkdownChars)
+    const { outcome, answeredAfter, previewedAfter } = await withClient((client) =>
+      Effect.gen(function* () {
+        const started = performance.now()
+        const preview = yield* Effect.forkChild(
+          client.PreviewMarkdown({ text }).pipe(
+            Effect.as("drawn"),
+            Effect.catchTag("MarkdownNotPreviewed", ({ reason }) => Effect.succeed(reason)),
+          ),
+        )
+        yield* Effect.sleep("300 millis")
+        yield* client.GetSettings()
+        const answered = performance.now() - started
+        return {
+          outcome: yield* Fiber.join(preview),
+          answeredAfter: answered,
+          previewedAfter: performance.now() - started,
+        }
+      }),
+    )
+    expect(outcome).toBe("tooSlow")
+    expect(answeredAfter).toBeLessThan(1_000)
+    expect(previewedAfter).toBeLessThan(5_000)
+  }, 60_000)
 
   it("keeps its settings in settings.json, in the user data folder", async () => {
     const file = path.join(userData(), "settings.json")

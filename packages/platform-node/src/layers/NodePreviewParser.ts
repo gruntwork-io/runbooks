@@ -7,18 +7,19 @@
  * the thread stops one, and the engine's thread waits on none.
  *
  * One text is read at a time, and a fresh worker reads each: the app's
- * built worker starts in under 0.2 s under Node, and none keeps a large
+ * built worker starts in about 120 ms under Node, and none keeps a large
  * text's heap after it.
  */
 import { Worker } from "node:worker_threads"
 import { Effect, Layer, Option, Result, Schema, Semaphore } from "effect"
 import { tooSlowToPreview } from "@runbooks/core/document/markdown"
-import { MarkdownRefusal, TreeNode } from "@runbooks/core/document/tree"
+import { TreeNode } from "@runbooks/core/document/tree"
 import { MarkdownNotPreviewed, PreviewFailed } from "@runbooks/core/errors"
 import { bugInRunbooks, neverRejects } from "@runbooks/core/errors/bug"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
 import { PreviewParser, type PreviewParserShape } from "@runbooks/core/services/PreviewParser"
+import { PreviewReply, type PreviewRequest } from "./previewParserMessages.ts"
 
 /**
  * How long a worker that has the text may read it, in milliseconds, before
@@ -53,19 +54,6 @@ export const MOST_WAITING_PREVIEWS = 4
  * not 0.85 s.
  */
 const WORKER_HEAP = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 }
-
-/** What a worker is given, as its `workerData`: the text, and the most characters of tree, as JSON, it gives back. */
-export const PreviewRequest = Schema.Struct({ text: Schema.String, mostTreeChars: Schema.Number })
-export type PreviewRequest = typeof PreviewRequest.Type
-
-/** What a worker says: that it has the text, then its tree, as JSON, or why there is none. */
-export const PreviewReply = Schema.Union([
-  Schema.TaggedStruct("Reading", {}),
-  /** At most the request's `mostTreeChars` characters. */
-  Schema.TaggedStruct("Previewed", { tree: Schema.String }),
-  Schema.TaggedStruct("Refused", { reason: MarkdownRefusal, message: Schema.String }),
-])
-export type PreviewReply = typeof PreviewReply.Type
 
 /** What a worker said, or how it failed before it could. */
 type Heard<A> = A | { readonly _tag: "Failed"; readonly message: string }

@@ -11,7 +11,7 @@ import { parentPort, workerData } from "node:worker_threads"
 import { Option, Result, Schema } from "effect"
 import { previewTree } from "@runbooks/core/document/markdown"
 import { bugInRunbooksError } from "@runbooks/core/errors/bug"
-import { type PreviewReply, PreviewRequest } from "./NodePreviewParser.ts"
+import { type PreviewReply, PreviewRequest } from "./previewParserMessages.ts"
 
 const port = parentPort
 if (port === null) throw bugInRunbooksError("previewParserWorker ran outside a worker thread")

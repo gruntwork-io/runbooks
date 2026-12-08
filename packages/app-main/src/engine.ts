@@ -74,6 +74,7 @@ import {
   type VendoredPlugins,
 } from "@runbooks/platform-node/layers/NodeCredentialProviders"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
+import { nodePreviewParser } from "@runbooks/platform-node/layers/NodePreviewParser"
 import { nodeSessionDatabase } from "@runbooks/platform-node/layers/NodeSessionDatabase"
 import { nodeSettingsFile } from "@runbooks/platform-node/layers/NodeSettingsFile"
 import {
@@ -137,6 +138,12 @@ export interface AppEngineOptions {
   readonly boilerplate: BoilerplateCli
   /** The vendored boilerplate WASM, from the CLI's release, which renders a single template in process. */
   readonly boilerplateWasm: BoilerplateWasm
+  /**
+   * The worker script that reads a person's preview (`PreviewMarkdown`)
+   * off the engine's thread, which stops it at a deadline: in the app,
+   * previewParserWorker.js, built beside main (`nodePreviewParser`).
+   */
+  readonly previewParserWorker: string
   /** Where a session's working folder goes when it is deleted: in the app, `appTrash`. None deletes it. */
   readonly trash?: Layer.Layer<Trash>
   /**
@@ -252,6 +259,7 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
         Layer.provide(nodeWasmRuntime(options.boilerplateWasm)),
       ),
     ),
+    Layer.provide(nodePreviewParser(options.previewParserWorker)),
     Layer.provide(
       Layer.mergeAll(
         GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),

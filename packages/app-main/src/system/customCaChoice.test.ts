@@ -156,6 +156,7 @@ describe("Choose File…", () => {
         Effect.provide(
           appEngine({
             boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
+            previewParserWorker: "/app/main/previewParserWorker.js",
             boilerplateWasm: {
               folder: "/app/resources/wasm",
               whenMissing: "Reinstall.",
