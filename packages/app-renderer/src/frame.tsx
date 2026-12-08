@@ -1468,6 +1468,7 @@ function Body({
 }) {
   const drawn = useContext(ViewsContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
+  const sessionFolder = useSessionFolder()
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
     <Blockers by={by} onPage={onPage} cancel={cancel} />
@@ -1505,6 +1506,7 @@ function Body({
           blockers={blockersOf}
           oneLine={oneLine}
           instructionMode={instructionMode}
+          {...(sessionFolder === undefined ? {} : { sessionFolder })}
           {...(values === undefined ? {} : { values })}
           {...(viewData === undefined ? {} : { viewData })}
         >
@@ -1538,6 +1540,7 @@ function Body({
         blockers={blockersOf}
         oneLine={oneLine}
         instructionMode={instructionMode}
+        {...(sessionFolder === undefined ? {} : { sessionFolder })}
         {...(values === undefined ? {} : { values })}
         {...(viewData === undefined ? {} : { viewData })}
         {...(ownFields === undefined ? {} : { fields: ownFields })}
@@ -2325,6 +2328,7 @@ function InstructedView({
 }) {
   const drawn = useContext(ViewsContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
+  const sessionFolder = useSessionFolder()
   if (Own === undefined) return null
   const blockersOf = (by: ReadonlyArray<Blocker>) => <Blockers by={by} onPage={onPage} />
   return (
@@ -2343,6 +2347,7 @@ function InstructedView({
       // Drawn only in instruction mode, above the task's instruction.
       instructionMode
       viewData={viewData}
+      {...(sessionFolder === undefined ? {} : { sessionFolder })}
       {...(values === undefined ? {} : { values })}
     />
   )

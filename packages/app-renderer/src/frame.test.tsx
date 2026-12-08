@@ -5446,6 +5446,34 @@ describe("instruction mode", () => {
     expect(task).toContain('<p class="toy">not instruction mode</p>')
   })
 
+  it("tells a block's own view the session's folder once the window has read it, and nothing before", () => {
+    const Says: View<Schema.Json, Schema.Json, Schema.Json> = ({ sessionFolder }) => (
+      <p className="toy">{sessionFolder ?? "no folder yet"}</p>
+    )
+    const drawn = (folder: string | undefined) =>
+      renderToStaticMarkup(
+        <ViewsContext value={{ Run: Says }}>
+          <FollowingContext
+            value={{
+              ...followingViews(view("gen", { _tag: "Idle" })),
+              sessionFolder: { get: () => folder, subscribe: () => () => undefined },
+            }}
+          >
+            <Markdown
+              document={{
+                tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+                blocks: [placed({ id: "gen", block: "Run", class: "task", props: {} })],
+              }}
+              runbook={RUNBOOK}
+              session={SESSION}
+            />
+          </FollowingContext>
+        </ViewsContext>,
+      )
+    expect(drawn(undefined)).toContain('<p class="toy">no folder yet</p>')
+    expect(drawn("/work/sessions/s1")).toContain('<p class="toy">/work/sessions/s1</p>')
+  })
+
   it("sends no Cancel and no credential action a view asks for", () => {
     const asked: string[] = []
     const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
