@@ -980,6 +980,35 @@ describe("GitPullRequest's run", () => {
     expect(one.opened).toEqual([expect.objectContaining({ host: "ghe.acme.dev" })])
   })
 
+  it("sends no login's token from its variables when another block, or its own env, set a variable that would name the host blank", async () => {
+    const onGitHub = await run(
+      {},
+      { repo: github() },
+      { env: { GITHUB_HOST: "" }, envSources: { GITHUB_TOKEN: "github", GITHUB_HOST: "script" } },
+    )
+    expect(onGitHub.failure).toContain(
+      "The GitHub token (GITHUB_TOKEN) is for no host, as script set GITHUB_HOST blank and github gave GITHUB_TOKEN, but this repository's origin is on github.com.",
+    )
+    const onGitLab = await run(
+      { provider: "gitlab" },
+      { repo: { ...github(), remote: "https://gitlab.com/platform/infra.git" } },
+      {
+        env: { GITHUB_TOKEN: undefined, GITLAB_TOKEN: GITLAB, GITLAB_HOST: " " },
+        envSources: { GITLAB_TOKEN: "gitlab" },
+        values: { MRTitle: "Add the VPC", branchName: "b" },
+      },
+    )
+    expect(onGitLab.failure).toContain(
+      "The GitLab token (GITLAB_TOKEN) is for no host, as no block set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN, but this repository's origin is on gitlab.com.",
+    )
+    expect([
+      ...onGitHub.pushes,
+      ...onGitLab.pushes,
+      ...onGitHub.opened,
+      ...onGitLab.opened,
+    ]).toEqual([])
+  })
+
   describe("with a login gitAuthId names", () => {
     const NAMED = "fake-named-token-3c9a"
 

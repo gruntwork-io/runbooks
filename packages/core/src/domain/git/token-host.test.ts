@@ -167,6 +167,50 @@ describe("variablesTokens", () => {
       expect.objectContaining({ host: "github.com" }),
     ])
   })
+  it("binds a token to no host when another block, or the block's own env, set a variable that would name its host blank", () => {
+    const blank = (
+      env: Record<string, string>,
+      sources: Record<string, string>,
+    ): ReadonlyArray<string | undefined> =>
+      read(env, sources).map(({ host, isFor }) => host ?? isFor)
+    // A login's token, and a host variable a later block or the clone's own env set blank.
+    expect(
+      blank(
+        { GITHUB_TOKEN: "t", GITHUB_HOST: "" },
+        { GITHUB_TOKEN: "login", GITHUB_HOST: "script" },
+      ),
+    ).toEqual(["for no host, as script set GITHUB_HOST blank and login gave GITHUB_TOKEN"])
+    expect(blank({ GITHUB_TOKEN: "t", GITHUB_HOST: " " }, { GITHUB_TOKEN: "login" })).toEqual([
+      "for no host, as no block set GITHUB_HOST blank and login gave GITHUB_TOKEN",
+    ])
+    expect(
+      blank({ GITHUB_TOKEN: "t", GH_HOST: "" }, { GITHUB_TOKEN: "login", GH_HOST: "script" }),
+    ).toEqual(["for no host, as script set GH_HOST blank and login gave GITHUB_TOKEN"])
+    expect(
+      blank(
+        { GITLAB_TOKEN: "t", GITLAB_HOST: "" },
+        { GITLAB_TOKEN: "login", GITLAB_HOST: "script" },
+      ),
+    ).toEqual(["for no host, as script set GITLAB_HOST blank and login gave GITLAB_TOKEN"])
+    expect(blank({ GITLAB_TOKEN: "t", GITLAB_URI: "" }, { GITLAB_TOKEN: "login" })).toEqual([
+      "for no host, as no block set GITLAB_URI blank and login gave GITLAB_TOKEN",
+    ])
+    // Set blank by the token's own block, or with the token from no block either, it is unset.
+    expect(
+      blank(
+        { GITLAB_TOKEN: "t", GITLAB_HOST: "" },
+        { GITLAB_TOKEN: "login", GITLAB_HOST: "login" },
+      ),
+    ).toEqual(["gitlab.com"])
+    expect(blank({ GITHUB_TOKEN: "t", GITHUB_HOST: "" }, {})).toEqual(["github.com"])
+    // One after the variable that names the host moves nothing.
+    expect(
+      blank(
+        { GITLAB_TOKEN: "t", GITLAB_HOST: "git.acme.dev", GL_HOST: "" },
+        { GITLAB_TOKEN: "login", GITLAB_HOST: "login", GL_HOST: "script" },
+      ),
+    ).toEqual(["git.acme.dev"])
+  })
 })
 
 describe("tokensFor", () => {

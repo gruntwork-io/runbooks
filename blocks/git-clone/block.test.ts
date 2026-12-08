@@ -4174,6 +4174,35 @@ describe("the token a clone sends", () => {
     expect(one.sent).toEqual({ header: `x-access-token:${TOKEN}`, helper: "" })
   })
 
+  it("sends no login's token from its variables when another block, or its own env, set a variable that would name the host blank", async () => {
+    const github = await cloneOf(
+      REPO_URL,
+      { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "" },
+      { sources: { GITHUB_TOKEN: "github", GITHUB_HOST: "script" } },
+    )
+    expect(github.failure).toBeUndefined()
+    expect(github.sent).toBeUndefined()
+    expect(github.logs).toContain(
+      "The clone sends no token: GITHUB_TOKEN is for no host, as script set GITHUB_HOST blank and github gave GITHUB_TOKEN.",
+    )
+    const gitlab = await cloneOf(
+      "https://gitlab.com/acme/infra",
+      { GITLAB_TOKEN: TOKEN, GITLAB_HOST: "" },
+      { sources: { GITLAB_TOKEN: "gitlab", GITLAB_HOST: "script" } },
+    )
+    expect(gitlab.sent).toBeUndefined()
+    // The clone's own env is no block, so it can't unset a login's host either.
+    const ownEnv = await cloneOf(
+      "https://gitlab.com/acme/infra",
+      { GITLAB_TOKEN: TOKEN, GITLAB_HOST: " " },
+      { sources: { GITLAB_TOKEN: "gitlab" } },
+    )
+    expect(ownEnv.sent).toBeUndefined()
+    expect(ownEnv.logs).toContain(
+      "The clone sends no token: GITLAB_TOKEN is for no host, as no block set GITLAB_HOST blank and gitlab gave GITLAB_TOKEN.",
+    )
+  })
+
   it("sends the git credential gitAuthId names only to its own host, by its provider, over https", async () => {
     expect(
       await headerFor(
