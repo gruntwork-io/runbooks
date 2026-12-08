@@ -10,9 +10,10 @@
  *   "Customize commit", the branch, the commit message, the base branch
  *   and whether to replace a local branch of the same name. The
  *   `prefilled*` props set their starting values.
- * - The token is the provider's, from the run's variables (`envFrom`), and
- *   goes only to the host it is for, which must be the host of the
- *   repository's origin (`run.ts`).
+ * - The token is the login's `gitAuthId` names, else the provider's from
+ *   the run's variables (`envFrom`, `variablesTokens`), and goes only to
+ *   the host it is for, which must be the host of the repository's origin
+ *   (`run.ts`).
  * - It pushes (`push`), so it is external: a runbook test never runs it.
  * - Its outputs are `PR_ID` and `PR_URL`, as today's.
  */

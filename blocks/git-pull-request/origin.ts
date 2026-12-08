@@ -5,7 +5,8 @@
  *
  * - The provider: the block's own (an alias locks it), else the provider
  *   of the git credential `gitAuthId` names (`providerOf`). The run adds
- *   the one provider whose token its variables hold, which a lookup,
+ *   the one provider whose token its variables hold, or of two, the one
+ *   whose token is for origin's host (`providerByOrigin`), which a lookup,
  *   given no variables, never has.
  * - The token: the git credential's. A credential of another provider
  *   than the block's is refused, not passed over for another token
@@ -32,6 +33,7 @@ import { githubRepoProblem } from "@runbooks/core/domain/git/github-name"
 import { gitHostFromRemoteUrl, tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { type GitRemoteOwnerRepo, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
+import { TOKEN_NAMES, tokensFor, type VariablesToken } from "@runbooks/core/domain/git/token-host"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { GitPullRequestProps } from "./block.ts"
 import { NOUN, type Provider } from "./fields.ts"
@@ -77,6 +79,8 @@ export interface Credential {
   readonly token: string
   readonly host: string | undefined
   readonly from: string
+  /** Where it goes, in words (`VariablesToken.isFor`); none: "for" its host. */
+  readonly isFor?: string
   /** The block `gitAuthId` names, whose login it is; none: it is from the run's variables. */
   readonly block: string | undefined
   /** The block that gave it: the one `gitAuthId` names, or the one that set the variable (`TaskInput.envSources`). */
@@ -134,6 +138,47 @@ export const gitCredentialOf = (
   })
 }
 
+/**
+ * The provider of a request with no provider named and both a GitHub and a
+ * GitLab token among the run's variables: the one whose token is for the
+ * host of the repository's origin (`tokensFor`), as each provider reads
+ * the host. Two tokens for it, or none, are refused: which is meant, only
+ * `provider` says.
+ */
+export const providerByOrigin = (
+  tokens: ReadonlyArray<VariablesToken>,
+  remoteUrl: string,
+): Effect.Effect<Provider, OriginRefused> => {
+  const remoteHost = gitHostFromRemoteUrl(remoteUrl)
+  if (remoteHost === undefined)
+    return Effect.fail(
+      refusedFor(
+        "otherHost",
+        `Runbooks couldn't tell which host this repository's origin is on, so it can't tell which token is for it, and sent neither. Point origin at the repository on your GitHub or GitLab host, or set provider="github" or provider="gitlab", then run this block again.`,
+        undefined,
+      ),
+    )
+  const [one, two] = tokensFor(tokens, (provider) => hostFor(provider, remoteHost))
+  const origin = quoted(remoteHost, undefined)
+  if (one !== undefined && two === undefined) return Effect.succeed(one.provider)
+  return Effect.fail(
+    refusedFor(
+      "otherHost",
+      two === undefined
+        ? `Neither token is for ${origin}, the host of this repository's origin: ${tokens.map((token) => `${token.variable} is ${token.isFor}`).join(", and ")}. Give this block a token for ${origin}, with ${TOKEN_VARIABLES.github.host}=${origin} or ${TOKEN_VARIABLES.gitlab.host}=${origin}, then run it again.`
+        : `${one?.variable} and ${two.variable} are both for ${origin}, so this block can't tell where to open the request. Set provider="github" or provider="gitlab".`,
+      undefined,
+    ),
+  )
+}
+
+/** Token variables, for a message: "GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN". */
+export const tokenNames = (...providers: ReadonlyArray<Provider>): string => {
+  const names = providers.flatMap((provider) => TOKEN_NAMES[provider])
+  const last = names.at(-1) ?? ""
+  return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} or ${last}`
+}
+
 /** What a credential is bound to: the token, the host it goes to, and the block that gave it. */
 export interface Bound {
   readonly token: string
@@ -179,7 +224,7 @@ export const boundCredential = (
     return Effect.fail(
       refusedFor(
         "otherHost",
-        `The ${name} token (${credential.from}) is for ${credential.host ?? "a host Runbooks can't read"}, but this repository's origin is on ${origin}. ${fix}`,
+        `The ${name} token (${credential.from}) is ${credential.isFor ?? `for ${credential.host ?? "a host Runbooks can't read"}`}, but this repository's origin is on ${origin}. ${fix}`,
         credential.source,
       ),
     )

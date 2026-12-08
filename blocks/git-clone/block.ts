@@ -27,10 +27,11 @@
  *   where the checkout's points. Only the person sets that path, in the
  *   window (`setBy: "person"`): no prop, and no agent.
  * - It names a git credential with `gitAuthId`; the token goes only to
- *   that credential's host, over https. With none, a `GITHUB_TOKEN` or
- *   `GITLAB_TOKEN` its `envFrom` sources give goes only to its own host
- *   (`run.ts`). No git it runs has a forge's token among its variables,
- *   which a credential helper would send anywhere.
+ *   that credential's host, over https, and a clone of another host sends
+ *   none. With none named, the GitHub or GitLab token among its variables
+ *   goes only to the host it is for (`variablesTokens`, `run.ts`). No git
+ *   it runs has a forge's token among its variables, which a credential
+ *   helper would send anywhere.
  * - Its outputs are always given, each empty where it doesn't apply:
  *   `repo_owner` and `repo_name` for a URL or remote they can't be read
  *   from, and `org_id` and `repo_id`, which no run can look up yet.

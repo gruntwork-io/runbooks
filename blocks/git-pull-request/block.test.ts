@@ -1052,7 +1052,7 @@ describe("GitPullRequest's run", () => {
           },
           {
             env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
-            envSources: { GITLAB_TOKEN: "gitlab" },
+            envSources: { GITLAB_TOKEN: "gitlab", GITLAB_HOST: "gitlab" },
             values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
           },
         )
@@ -1130,7 +1130,7 @@ describe("GitPullRequest's run", () => {
         },
         {
           env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
-          envSources: { GITLAB_TOKEN: "gitlab" },
+          envSources: { GITLAB_TOKEN: "gitlab", GITLAB_HOST: "gitlab" },
           values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
         },
       )
