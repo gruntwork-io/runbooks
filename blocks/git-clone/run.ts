@@ -76,7 +76,11 @@ import { SAFE_BARE_REPOSITORY_GIT_VERSION } from "@runbooks/core/domain/git/env"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
-import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
+import {
+  gitRemoteOwnerRepo,
+  gitRemoteWebHost,
+  parseGitRemoteUrl,
+} from "@runbooks/core/domain/git/remote-url"
 import { tokensFor, variablesTokens } from "@runbooks/core/domain/git/token-host"
 import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
@@ -493,7 +497,9 @@ interface CloneAuth {
  * goes, when the block named a login or has a token. `over` says which
  * remotes a token goes with: a clone sends one only over https, `"https"`;
  * GitHub's API, which a lookup of ids asks, is https whatever the remote's
- * scheme, so a lookup takes the host of any remote, `"any"`.
+ * scheme, so a lookup takes the host of any remote, `"any"`. The host is the
+ * web host (`gitRemoteWebHost`): an https URL's own, port and all, and an ssh
+ * URL's without the port, which is ssh's, not the web server's.
  */
 const tokenFor = (
   url: string,
@@ -503,7 +509,8 @@ const tokenFor = (
   const remote = parseGitRemoteUrl(url)
   if (remote === undefined || (over === "https" && (remote.scpLike || remote.scheme !== "https")))
     return Effect.succeed({})
-  const { host } = remote
+  const host = gitRemoteWebHost(url)
+  if (host === undefined) return Effect.succeed({})
   const named = input.gitCredential
   if (named !== undefined) {
     const { provider } = named

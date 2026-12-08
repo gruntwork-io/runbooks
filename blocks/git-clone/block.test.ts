@@ -4805,6 +4805,44 @@ describe("the GitHub ids a run looks up", () => {
     expect(asked.calls).toEqual([])
   })
 
+  it("asks for a local checkout whose remote is an SSH URL on the token's host, whatever port ssh uses, and keeps an HTTPS URL's port", async () => {
+    const ask = async (origin: string, variables: Record<string, string>) => {
+      const asked = gitHub()
+      const outputs = await withSession(
+        `<GitClone id="c" title="Use it" prefilledRepoDir="infra" ${withToken(variables)} />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+            expect(yield* s.run("c")).toEqual({ _tag: "Done", outcome: "success" })
+            return yield* s.outputs("c")
+          }),
+        { checkouts: { infra: { remotes: { origin } } } },
+        { github: asked.client },
+      )
+      return { hosts: asked.calls.map((call) => call.host), outputs }
+    }
+    const enterprise = { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" }
+    // ssh's port is not the web host's: the token is for ghe.acme.dev, which GitHub's API is on.
+    for (const origin of [
+      "ssh://git@ghe.acme.dev:2222/acme/infra.git",
+      "ssh://ghe.acme.dev/acme/infra.git",
+      "git@ghe.acme.dev:acme/infra.git",
+      "git@[ghe.acme.dev:2222]:acme/infra.git",
+    ]) {
+      const { hosts, outputs } = await ask(origin, enterprise)
+      expect(hosts, origin).toEqual(["ghe.acme.dev"])
+      expect(outputs, origin).toMatchObject(shown(IDS))
+    }
+    // An HTTPS URL's port is the web host's own: a token for the host without it is for another.
+    const web = "https://ghe.acme.dev:8443/acme/infra.git"
+    const same = await ask(web, { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev:8443" })
+    expect(same.hosts).toEqual(["ghe.acme.dev:8443"])
+    expect(same.outputs).toMatchObject(shown(IDS))
+    const other = await ask(web, enterprise)
+    expect(other.hosts).toEqual([])
+    expect(Object.keys(other.outputs as object)).not.toContain("org_id")
+  })
+
   it("asks for a folder used as it is, as for a clone from Git URL", async () => {
     const asked = gitHub()
     const outputs = await withSession(
