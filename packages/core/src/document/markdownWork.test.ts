@@ -100,6 +100,13 @@ describe("tooMuchMarkdown", () => {
       expect(tooMuchMarkdownOf(repeated(later, 1))).toMatchObject({ of: "marks" })
     })
 
+    it("counts the fenced code after the line that ended it, as a fence there is no longer skipped", () => {
+      // The `x` is indented less than the fence under the item, so from there on fenced code counts too.
+      // The marks sit in a second fence, which would hide them if fences were still skipped.
+      const text = `- a\n  \`\`\`\nx\n\`\`\`\n${emphasis(MAX_INLINE_MARKS)}\n\`\`\`\n`
+      expect(tooMuchMarkdownOf(repeated(text, 1))).toMatchObject({ of: "marks" })
+    })
+
     it("holds as code a line indented more than the fence, and a blank one", () => {
       const code = `- a\n  \`\`\`\n\n   \n      ${emphasis(MAX_INLINE_MARKS)}\n  \`\`\`\n`
       expect(tooMuchMarkdownOf(repeated(code, 1))).toBeUndefined()
