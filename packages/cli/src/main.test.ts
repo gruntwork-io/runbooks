@@ -78,15 +78,21 @@ describe("the test binary has no open", () => {
       timeout: 60_000,
     })
 
-  it("lists test, validate and mcp, and no open", () => {
+  it("lists test, validate and mcp, and nothing else", () => {
     const help = runbooks("--help")
     expect(help.status).toBe(EXIT.success)
     const listed = (help.stdout.split("\nSUBCOMMANDS\n")[1] ?? "")
       .split("\n\n")[0]!
       .split("\n")
       .map((line) => line.trim().split(/\s+/u)[0])
-    expect(listed).toEqual(expect.arrayContaining(["test", "validate", "mcp"]))
-    expect(listed).not.toContain("open")
+      .filter((name) => name !== "")
+    expect(listed).toEqual(["test", "validate", "mcp"])
+  })
+
+  it("with no command, lists the commands it has on stderr, prints nothing on stdout, and exits 1", () => {
+    const ran = runbooks()
+    expect({ status: ran.status, stdout: ran.stdout }).toEqual({ status: EXIT.failure, stdout: "" })
+    for (const command of ["test", "validate", "mcp"]) expect(ran.stderr).toContain(command)
   })
 
   it("answers open, and a bare source, as it answers any command it does not have: the commands it has on stderr, nothing on stdout, exit 1", () => {
