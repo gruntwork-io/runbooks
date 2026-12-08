@@ -1635,7 +1635,7 @@ const seeded = (
   input: CloneInput,
   folder: string,
   url: string,
-): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient | GitHubClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const shown = stripUrlCredentials(url)
@@ -1707,6 +1707,7 @@ const seeded = (
           Effect.onError(() => undo),
         )
       const files = yield* trackedFiles(folder, env)
+      const ids = yield* githubIds(url, auth)
       const inWorkingFolder = labelInside(input.roots.working, folder)
       const found: CloneFindings = {
         ...(files === undefined ? {} : { files }),
@@ -1719,7 +1720,8 @@ const seeded = (
           `Created the default branch ${named} of ${shown}: one empty commit, "${INITIAL_COMMIT_MESSAGE}", pushed to origin${auth ? ` with the token for ${auth.host}` : ""}.`,
         ),
         log(`Clone complete${counted(files)}.`),
-        ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
+        ...outputEvents({ clone_path: folder, ...ownerAndName(url) }),
+        ...ids,
         ...checkedOutEvents(branch),
         { _tag: "Findings", findings: found } satisfies Event,
       ])

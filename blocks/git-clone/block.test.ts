@@ -2198,16 +2198,30 @@ describe("a clone", () => {
           ] as const
         }),
       { remotes: { [REPO_URL]: { commits: false } } },
+      {
+        github: {
+          getRepo: (_token, owner, repo) =>
+            Effect.succeed({
+              id: 9876543,
+              ownerId: 1234567,
+              name: repo,
+              fullName: `${owner}/${repo}`,
+              private: true,
+              defaultBranch: "main",
+            }),
+        },
+      },
     )
     const folder = `${working}/infra`
     expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    // A seeded clone sent its token to GitHub, so it gives the ids as a clone does.
     expect(outputs).toEqual(
       shown({
         clone_path: folder,
         repo_owner: "acme",
         repo_name: "infra",
-        org_id: "",
-        repo_id: "",
+        org_id: "1234567",
+        repo_id: "9876543",
       }),
     )
     const commit = spawns.find((g) => g.args[0] === "commit")
