@@ -42,9 +42,14 @@
  * create another", which empties Branch Name and resets the block, so its
  * form's next run opens a request from a new branch; and a disclosure
  * "What will Git Push commit?", folded to start with, which asks for the
- * repository's changes as the form's does. Through a run Git Push started
- * the card stays, Git Push saying "Pushing...", and asks nothing. A run
- * that fails gives the form back, with that branch in Branch Name.
+ * repository's changes as the form's does and names the first files, each
+ * with how it changed, since Git Push commits every one. Git Push also
+ * clears Replace Existing Branch, so it never deletes the request's branch.
+ * Through a run Git Push started the card stays, Git Push saying
+ * "Pushing...", and asks nothing. A run that fails gives the form back,
+ * with that branch in Branch Name. A run that changed nothing keeps what
+ * the card said of the request, opened or updated, and says nothing
+ * changed.
  *
  * The names, the provider's words and the run's, and git's, are the
  * repository's and the host's, so each is drawn as the frame draws one line
@@ -84,8 +89,9 @@ const LABELS: PullRequestAsk = { _tag: "Labels" }
 const DISCLOSURE = "What files will be committed?"
 const PUSH_DISCLOSURE = "What will Git Push commit?"
 
-/** The form's Branch Name, which Git Push enters the request's branch in. */
+/** The form's Branch Name, which Git Push enters the request's branch in, and Replace Existing Branch, which it clears. */
 const BRANCH_NAME = fieldsFor("PR").branchName
+const REPLACE_BRANCH = fieldsFor("PR").replaceExistingBranch
 
 /** How long the Base Branch stays as typed before the summary asks for it. */
 const BASE_SETTLE_MILLIS = 300
@@ -121,7 +127,7 @@ function Note({ children, action }: { readonly children: ReactNode; readonly act
 
 /** What the card asks the engine for: Branch Name entered, then a run or a reset (`ViewProps.act`). */
 type Request =
-  | { readonly _tag: "SetValues"; readonly values: Readonly<Record<string, string>> }
+  | { readonly _tag: "SetValues"; readonly values: Readonly<Record<string, string | boolean>> }
   | { readonly _tag: "RunBlock" }
   | { readonly _tag: "ResetBlock" }
 
@@ -162,6 +168,17 @@ export function GitPullRequestView({
   const [pushOpen, setPushOpen] = useState(false)
   // The request drawn in the form's place, for as long as the frame folds the form for it.
   const opened = instructionMode ? undefined : foldedFindings(status, findings)
+  // What the card last said of the request, which a run that changed nothing keeps.
+  const [said, setSaid] = useState<{ readonly url: string; readonly headline: Headline }>()
+  const fresh = opened === undefined ? undefined : headlineOf(opened)
+  if (
+    opened !== undefined &&
+    fresh !== undefined &&
+    (said?.url !== opened.url || said.headline !== fresh)
+  )
+    setSaid({ url: opened.url, headline: fresh })
+  const headline =
+    fresh ?? (said !== undefined && said.url === opened?.url ? said.headline : undefined)
   // Its lookup is refused while the block waits (for trust, a sign-in or its repository), and a misconfigured block never runs.
   const asks =
     status !== undefined &&
@@ -183,10 +200,14 @@ export function GitPullRequestView({
     return (
       <Opened
         opened={opened}
+        headline={headline}
         running={status?._tag === "Running"}
         oneLine={oneLine}
         push={() => {
-          act({ _tag: "SetValues", values: { [BRANCH_NAME]: opened.branch } })
+          act({
+            _tag: "SetValues",
+            values: { [BRANCH_NAME]: opened.branch, [REPLACE_BRANCH]: false },
+          })
           act({ _tag: "RunBlock" })
         }}
         another={() => {
@@ -328,9 +349,9 @@ function Disclosure({
         <span className="font-medium">{label}</span>
       </button>
       {open ? (
-        <p className="m-0 mt-1.5 ml-5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+        <div className="mt-1.5 ml-5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
           {children}
-        </p>
+        </div>
       ) : null}
     </div>
   )
@@ -463,6 +484,13 @@ function Nothing() {
   )
 }
 
+/** What the card's headline says of the request: a run opened it, or pushed to it. */
+type Headline = "opened successfully" | "updated"
+
+/** What a run's findings say of the request: none when it was open and the run changed nothing. */
+const headlineOf = (found: PullRequestFindings): Headline | undefined =>
+  !found.alreadyOpen ? "opened successfully" : found.changed ? "updated" : undefined
+
 /** A URL the card links to: http or https, one word, with no character a reader doesn't see. */
 const linksTo = (url: string): boolean =>
   /^https?:\/\/\S+$/i.test(url) && markedOneLine(url) === url
@@ -471,11 +499,14 @@ const linksTo = (url: string): boolean =>
  * The card in the form's place once a run opened a request or pushed to the
  * open one, as earlier versions drew it: the request, its link and branch,
  * Git Push and "or create another", then what Git Push would commit.
- * `running`: a run Git Push started goes, so neither is pressed again, and
- * the disclosure, which a run is not the time to ask for, is not drawn.
+ * `headline`: what it says of the request, none when nothing said it was
+ * opened or updated (a run that changed nothing, drawn first). `running`: a
+ * run Git Push started goes, so neither is pressed again, and the
+ * disclosure, which a run is not the time to ask for, is not drawn.
  */
 function Opened({
   opened,
+  headline,
   running,
   oneLine,
   push,
@@ -485,6 +516,7 @@ function Opened({
   changes,
 }: {
   readonly opened: PullRequestFindings
+  readonly headline: Headline | undefined
   readonly running: boolean
   readonly oneLine: (text: string) => ReactNode
   readonly push: () => void
@@ -511,14 +543,19 @@ function Opened({
       >
         <p className="m-0 flex items-center gap-2 font-medium text-success-muted-foreground">
           <CheckCircle aria-hidden="true" className="size-5" />
-          {noun.abbrev} {number} {opened.alreadyOpen ? "updated" : "opened successfully"}
+          {noun.abbrev} {number} {headline ?? "is open"}
         </p>
-        {opened.alreadyOpen ? (
+        {!opened.alreadyOpen ? null : opened.changed ? (
           <p className="m-0 text-sm text-success-muted-foreground">
             A {noun.lower} from this branch was already open, so the commits were pushed to it
             instead of opening a new one. Its title, description and labels were left as they are.
           </p>
-        ) : null}
+        ) : (
+          <p className="m-0 text-sm text-success-muted-foreground">
+            Nothing changed: there were no new changes to commit and no commits to push, so the{" "}
+            {noun.lower} is as it was.
+          </p>
+        )}
         {linksTo(opened.url) ? (
           <a
             href={opened.url}
@@ -591,7 +628,7 @@ function PushSummary({
     </>
   )
   if (reply._tag === "NoRepository") return none
-  const { files, counted: linesOf, additions, deletions, nested, nestedCount } = reply
+  const { files, counted: linesOf, additions, deletions, nested, nestedCount, listed } = reply
   return (
     <>
       {files > 0 ? (
@@ -604,6 +641,33 @@ function PushSummary({
         none
       )}
       <LeftOut nested={nested} nestedCount={nestedCount} oneLine={oneLine} />
+      {files > 0 ? <Listed listed={listed} files={files} oneLine={oneLine} /> : null}
     </>
+  )
+}
+
+/** How each change is said, as git says it of a commit's files. */
+const CHANGE_WORD = { created: "added", modified: "modified", deleted: "deleted" } as const
+
+/** The files a commit takes, each with how it changed, then how many more there are. */
+function Listed({
+  listed,
+  files,
+  oneLine,
+}: {
+  readonly listed: Extract<ChangesReply, { readonly _tag: "Changes" }>["listed"]
+  readonly files: number
+  readonly oneLine: (text: string) => ReactNode
+}) {
+  return (
+    <ul aria-label="Files Git Push will commit" className="m-0 mt-1.5 flex list-none flex-col p-0">
+      {listed.map(({ path, change }, at) => (
+        <li key={at} className="flex gap-2">
+          <span className="w-14 shrink-0">{CHANGE_WORD[change]}</span>{" "}
+          <code className="font-mono [overflow-wrap:anywhere]">{oneLine(path)}</code>
+        </li>
+      ))}
+      {files > listed.length ? <li>and {files - listed.length} more</li> : null}
+    </ul>
   )
 }

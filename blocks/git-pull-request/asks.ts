@@ -5,7 +5,11 @@
  * hold names and counts and the block's own words, never a token.
  */
 import { Schema } from "effect"
-import { MAX_NESTED_LISTED, MAX_NESTED_PATH_CHARS } from "@runbooks/core/domain/files/changes"
+import {
+  MAX_FILES_LISTED,
+  MAX_NESTED_LISTED,
+  MAX_NESTED_PATH_CHARS,
+} from "@runbooks/core/domain/files/changes"
 
 /** The most label names a reply lists. A repository with more is `truncated`. */
 export const MAX_LABELS = 1_000
@@ -82,7 +86,8 @@ export const ChangesReply = Schema.Union([
    * What the repository's changes come to (`RepositoryChangeSummary`):
    * `files` changed files, `counted` of them with their lines counted
    * (`additions`, `deletions`), the nested repositories the run leaves out
-   * (`nested` names the first, `nestedCount` counts them all), and the
+   * (`nested` names the first, `nestedCount` counts them all), the first
+   * files the commit would carry with how each changed (`listed`), and the
    * commits `ahead` of the base.
    */
   Schema.TaggedStruct("Changes", {
@@ -94,6 +99,12 @@ export const ChangesReply = Schema.Union([
       Schema.isMaxLength(MAX_NESTED_LISTED),
     ),
     nestedCount: Count,
+    listed: Schema.Array(
+      Schema.Struct({
+        path: Schema.String.check(Schema.isMaxLength(MAX_NESTED_PATH_CHARS)),
+        change: Schema.Literals(["created", "modified", "deleted"]),
+      }),
+    ).check(Schema.isMaxLength(MAX_FILES_LISTED)),
     ahead: Count,
   }),
   /** The block that makes the repository has made none yet. */
