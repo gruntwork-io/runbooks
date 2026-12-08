@@ -34,7 +34,9 @@ import {
   type ProviderConfig,
   type ProviderInfo,
 } from "../credential/provider.ts"
+import type { ConfigError } from "../document/configError.ts"
 import type { ContentHash } from "../document/contentHash.ts"
+import { MAX_LIST_ITEMS } from "../document/markdownWork.ts"
 import { writeRendered } from "../domain/files/writeRendered.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import {
@@ -68,6 +70,8 @@ import {
 } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
+/** A second runbook in the folder, for a test to open the text a reload refuses. */
+const SLOW_RUNBOOK = "/rb/slow.mdx"
 const blockId = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
 
@@ -1406,6 +1410,45 @@ describe("reloading a session's runbook", () => {
         expect((yield* rb.session).reloadHeld).toEqual(refused)
         expect((yield* rb.document).hash).toBe(rb.view.trust.hash)
         expect(statusOf((yield* rb.run("kept")).block)).toEqual(DONE)
+        expect(yield* rb.save(BEFORE)).toEqual({ _tag: "Unchanged" })
+        expect((yield* rb.session).reloadHeld).toBeUndefined()
+      }),
+      { scripts: SCRIPTS },
+    ))
+
+  it("holds a runbook that has become too slow to read, as opening it is refused, and keeps running the one it holds", () =>
+    withEngine(
+      BEFORE,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        yield* rb.trust
+        const slow = `${BEFORE}\n\n${"- a\n".repeat(MAX_LIST_ITEMS + 1)}`
+        const refused = yield* rb.save(slow)
+        expect(refused).toMatchObject({
+          _tag: "Invalid",
+          errors: [{ code: "tooSlow", location: { file: RUNBOOK } }],
+        })
+        if (refused._tag !== "Invalid") throw new Error("the runbook was not refused")
+        expect(refused.errors[0].message).toContain(
+          `${MAX_LIST_ITEMS.toLocaleString("en-US")} list items`,
+        )
+        // The runbook that held the same text from the start gets the same error, in its own file.
+        yield* rb.write(SLOW_RUNBOOK, slow)
+        const opening = yield* engine.openSession({ path: SLOW_RUNBOOK })
+        if (opening._tag !== "Invalid") throw new Error("the runbook was not refused at open")
+        const without = ({ location: { span }, code, message, expected }: ConfigError) => ({
+          code,
+          message,
+          expected,
+          span,
+        })
+        expect(refused.errors.map(without)).toEqual(opening.errors.map(without))
+        expect((yield* rb.session).reloadHeld).toEqual(refused)
+        expect((yield* rb.document).hash).toBe(rb.view.trust.hash)
+        expect(statusOf((yield* rb.run("kept")).block)).toEqual(DONE)
+        // A reload that keeps the files the session holds refuses the same text.
+        expect(yield* rb.saveHeld(slow)).toEqual(refused)
         expect(yield* rb.save(BEFORE)).toEqual({ _tag: "Unchanged" })
         expect((yield* rb.session).reloadHeld).toBeUndefined()
       }),
