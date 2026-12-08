@@ -51,7 +51,7 @@ Each tab also has an optional **Default Region**, which `defaultRegion` fills in
 
 A box the user clears signs in with the block's value for it, as one left alone does: a blank box is left out of the sign-in, and the block fills in what is left out, such as `project` on **Service Account Key** (the key's own `project_id` fills it only where the block gives none) or `gcloudConfiguration` on **gcloud Config**. **No default region** is not a blank box: it signs in with the region present and empty, which the `defaultRegion` doesn't fill in again.
 
-Each tab has an icon, and opens with a line saying what its method does. **Service Account Key**'s fields show an example of what each takes, and "How do I get a key?" under its button gives the steps to create one.
+Each tab has an icon, and opens with a line saying what its method does. **Service Account Key**'s fields show an example of what each takes. Each tab has its setup steps in a question under its button, closed until the user opens it: "How do I get a key?" on **Service Account Key**, "How do I create an OAuth client?" and "What if my project is not in an organization?" on **Google Sign-In**, and "How do I sign in to gcloud?" on **gcloud Config**.
 
 **Browse…** beside **Key file**, and beside **OAuth client file** on **Google Sign-In**, opens the operating system's file dialog and enters the path picked, as if the user had typed it, so the plugin checks it as it checks a typed one. The box takes a path typed or pasted too, and `~` stands for the home folder. The key's text never reaches the window: the plugin reads the file when the user signs in.
 
@@ -85,7 +85,7 @@ Credentials in the environment or a block's outputs aren't tied to a tab, so the
 
 ### Setting up each method
 
-Each method needs something set up first. The block's tabs don't show these steps, so link the reader here.
+Each method needs something set up first. The block's tabs show these steps under their buttons, as the questions above say. Link the reader here too.
 
 **Service Account Key**: a key from the Google Cloud console.
 
@@ -439,6 +439,6 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - **gcloud Config** lists the machine's configurations in a menu, with no search, and with no project or region beside each. It greys none out: one set up for another account says so in its name, and the sign-in refuses it, naming both accounts.
 - **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
 - With one method in `methods`, the block shows its one tab. It showed the method with no tabs.
-- Only **Service Account Key** shows its setup steps, under "How do I get a key?". The others' are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).
+- **gcloud Config**'s login steps are closed under its button, in "How do I sign in to gcloud?". Earlier versions showed them open in a card where they found no gcloud login, and under "Not the right account?" where they found one. **Google Sign-In**'s OAuth client steps are "How do I create an OAuth client?", and "What if my project is not in an organization?" holds what earlier versions' "If using an External OAuth app" held inside it.
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, and `oauthClientId` without `oauthClientSecret`, are configuration errors when the runbook opens, not errors the block shows when it starts.
 - An `external_account` file is taken only from the machine's environment, never from a tab.

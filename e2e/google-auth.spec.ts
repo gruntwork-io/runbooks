@@ -13,7 +13,7 @@
  * in the page, in what main writes to its output, or in a file the app
  * leaves in its user data folder.
  *
- * Browse… beside the Service Account Key tab's Key file, and the Google
+ * Each tab's setup steps, in a question under its button. Browse… beside the Service Account Key tab's Key file, and the Google
  * Sign-In tab's OAuth client file, opens the OS's file dialog, which the
  * test makes main answer, and enters the path picked.
  *
@@ -208,6 +208,45 @@ test.describe("GoogleAuth in the window", () => {
     await expect(clientFile).toHaveValue("~/fake-client-secret.json")
     await browser.getByRole("button", { name: "Browse for OAuth client file" }).click()
     await expect(clientFile).toHaveValue(keyFile)
+  })
+
+  test("help: each tab has its setup steps in questions under its button, closed until opened, with links to Google's pages", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const key = blockOf(page, "key")
+    const questions = key.locator(".auth-help > summary")
+
+    for (const [tab, asked] of [
+      ["Service Account Key", ["How do I get a key?"]],
+      [
+        "Google Sign-In",
+        ["How do I create an OAuth client?", "What if my project is not in an organization?"],
+      ],
+      ["gcloud Config", ["How do I sign in to gcloud?"]],
+    ] as const) {
+      await key.getByRole("tab", { name: tab }).click()
+      await expect(questions).toHaveText(asked)
+      await expect(key.locator("details.auth-help[open]")).toHaveCount(0)
+    }
+
+    // Opened, a question gives its steps, and a link to where each is done.
+    await questions.filter({ hasText: "How do I sign in to gcloud?" }).click()
+    await expect(key.getByText("gcloud auth application-default login").first()).toBeVisible()
+    await expect(key.getByRole("link", { name: "install the Google Cloud CLI" })).toHaveAttribute(
+      "href",
+      "https://docs.cloud.google.com/sdk/docs/install",
+    )
+
+    await key.getByRole("tab", { name: "Google Sign-In" }).click()
+    await questions.filter({ hasText: "How do I create an OAuth client?" }).click()
+    await expect(key.getByRole("link", { name: "Cloud Resource Manager API" })).toHaveAttribute(
+      "href",
+      "https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview",
+    )
+    await expect(key.getByText("choose Desktop app")).toBeVisible()
   })
 
   test("sign-in: Google Sign-In asks for the project after it, and gcloud Config signs in with the configuration's", async ({

@@ -20,6 +20,7 @@ import {
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
 import { type CredentialProvider, CredentialProviders } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
+import { drawsAsMarkdown } from "@runbooks/core/document/markdown"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -116,6 +117,43 @@ describe("GoogleAuth's request", () => {
     expect(guide?.answer).toEndWith(
       "Organizations created on or after 3 May 2024 block new keys by default.",
     )
+  })
+
+  it('asks "How do I create an OAuth client?" on Google Sign-In and "How do I sign in to gcloud?" on gcloud Config, each answer short enough to draw as markdown', () => {
+    const looks = request(props({})).methodLooks
+    const helps = (method: string) => looks?.[method]?.help ?? []
+    expect(helps("oauth").map(({ question }) => question)).toEqual([
+      "How do I create an OAuth client?",
+      "What if my project is not in an organization?",
+    ])
+    expect(helps("gcloud").map(({ question }) => question)).toEqual(["How do I sign in to gcloud?"])
+    // The window draws a longer answer as its text, with the steps' marks and links showing.
+    for (const { answer } of [...helps("service_account"), ...helps("oauth"), ...helps("gcloud")])
+      expect(drawsAsMarkdown(answer)).toBe(true)
+    const [create, external] = helps("oauth").map(({ answer }) => answer)
+    // The OAuth client's steps, from Google Cloud's console, ending where the file goes in the tab.
+    for (const part of [
+      "(https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview)",
+      "(https://console.developers.google.com/auth/branding)",
+      "(https://console.developers.google.com/auth/clients)",
+      "choose **Desktop app**",
+      "**OAuth client file**",
+      "**Browse…**",
+    ])
+      expect(create).toContain(part)
+    for (const part of [
+      "(https://console.developers.google.com/auth/audience)",
+      "(https://console.developers.google.com/auth/scopes)",
+      "**Test users**",
+    ])
+      expect(external).toContain(part)
+    const [login] = helps("gcloud").map(({ answer }) => answer)
+    for (const part of [
+      "`gcloud auth application-default login`",
+      "**Select all**",
+      "(https://docs.cloud.google.com/sdk/docs/install)",
+    ])
+      expect(login).toContain(part)
   })
 
   // The plugin reads a value with Rust's trim: U+0085 at an end goes, and U+FEFF stays.
