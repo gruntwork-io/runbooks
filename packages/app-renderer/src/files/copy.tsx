@@ -1,4 +1,7 @@
-/** A Files panel button that copies a path, and says whether it did, and a folder shown with one. */
+/**
+ * A button that copies text, and says whether it did: the Files panel's, and
+ * the AI Agent Access dialog's. And a folder shown with one.
+ */
 import { CheckIcon, Copy, Folder } from "lucide-react"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
