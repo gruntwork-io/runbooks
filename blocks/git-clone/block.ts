@@ -46,7 +46,8 @@
  *   and nothing left in the working folder.
  * - A resumed session checks that a done block's repository is still a
  *   checkout there (`checkResumed`): one that is gone starts the block
- *   over, and the block says so, as today's does.
+ *   over, and the block says so, as today's does. One on another branch
+ *   than the run checked out keeps the run, and the block says so.
  */
 import { Effect, Option, Schema, type Stream } from "effect"
 import {

@@ -40,8 +40,8 @@
  *   that can't be removed is named in the failure (`removedAfter`), and a
  *   stop during that removal waits for it.
  * - A resumed session checks that the repository a done run made or took
- *   is still a checkout there (`checkResumed`), with the git a local
- *   checkout's run starts.
+ *   is still a checkout there, and still on the branch the run checked
+ *   out (`checkResumed`), with the git a local checkout's run starts.
  */
 import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
@@ -1416,10 +1416,14 @@ const GONE_HEADING = "This block's repository is gone"
  * a restored one (useGitClone.ts). It is gone when there is no folder
  * there, a file is, git finds no repository in it, or git finds it inside
  * another checkout: it is no longer the checkout the run registered. Each
- * says why, in today's words. The check can't tell, and so keeps the run,
- * when git can't be run, is older than a local checkout needs, or can't
- * read the folder's config, or the folder can't be read. Its git runs as a
- * local checkout's run does (`checkout`).
+ * says why, in today's words. One still there that is no longer on the
+ * branch the run checked out (`RepositoryRef.branch`), on another or on
+ * none, changed: the run stays, as the blocks after it expect that branch,
+ * and the block says so, in today's words. The check can't tell, and so
+ * keeps the run, when git can't be run, is older than a local checkout
+ * needs, or can't read the folder's config, or the folder can't be read,
+ * nor which branch it is on. Its git runs as a local checkout's run does
+ * (`checkout`).
  */
 export const checkResumed = (
   resumed: ResumedRun,
@@ -1453,9 +1457,22 @@ export const checkResumed = (
     const top = exitCode === 0 ? stdout.find((l) => l !== "") : undefined
     if (top === undefined) return gone("git finds no repository there")
     const [real, realTop] = yield* Effect.all([fs.realpath(folder), fs.realpath(top)])
-    return realTop === real
-      ? Option.none()
-      : gone(`git finds it inside the checkout at ${namedPath(top)}`)
+    if (realTop !== real) return gone(`git finds it inside the checkout at ${namedPath(top)}`)
+    const saved = Option.getOrUndefined(resumed.repository.value.branch)
+    if (saved === undefined) return Option.none()
+    const current = yield* branchOf(folder, env)
+    if (current === undefined || current === saved) return Option.none()
+    const was = namedPath(saved)
+    return Option.some<ResumedCheck>({
+      _tag: "Changed",
+      notice: {
+        heading:
+          current === ""
+            ? `This repository is no longer on ${was}`
+            : `This repository is on ${namedPath(current)}, not ${was}`,
+        message: `This session was working on ${was}, and the blocks that follow expect it. ${unsafeShellWord(saved) === undefined ? `Run git checkout ${shellWord(saved)}` : `Check out ${was}`} in the repository, or clone again.`,
+      },
+    })
   }).pipe(Effect.orElseSucceed(() => Option.none()))
 
 /** A clone, or a local checkout, as the form's source says. */

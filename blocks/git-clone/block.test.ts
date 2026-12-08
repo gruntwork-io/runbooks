@@ -4460,6 +4460,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
     },
     world: World = {},
     env: Record<string, string> = ENV,
+    branch?: string,
   ) => {
     const fs = testFileSystem(disk.files ?? {}, disk.folders ?? [], disk.links ?? {})
     const served: FileSystemShape = {
@@ -4486,7 +4487,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
                   block: blockId("repo"),
                   path: folder,
                   remoteUrl: Option.none(),
-                  branch: Option.none(),
+                  branch: Option.fromNullishOr(branch),
                 }),
         },
       ).pipe(Effect.provide(withGitClient(served, git.spawner))),
@@ -4575,6 +4576,52 @@ describe("a resumed GitClone's check (checkResumed)", () => {
   ])("can't tell, and so keeps the run, when $what", async ({ disk, world }) => {
     const { found } = await checkOf(FOLDER, disk, world)
     expect(found).toBeUndefined()
+  })
+
+  it("keeps the run, and says so in today's words, when the repository is on another branch than the run checked out, or on none", async () => {
+    const on = async (branch: string, saved = "main") =>
+      (
+        await checkOf(
+          FOLDER,
+          { folders: [FOLDER] },
+          { checkouts: { infra: { branch } } },
+          ENV,
+          saved,
+        )
+      ).found
+    expect(await on("feature")).toEqual({
+      _tag: "Changed",
+      notice: {
+        heading: "This repository is on feature, not main",
+        message:
+          "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again.",
+      },
+    })
+    expect(await on("")).toEqual({
+      _tag: "Changed",
+      notice: {
+        heading: "This repository is no longer on main",
+        message:
+          "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again.",
+      },
+    })
+    // A branch a shell would read otherwise is quoted, and one with a character it can't hold isn't given as a command.
+    expect((await on("main", "release 1"))?.notice.message).toBe(
+      "This session was working on release 1, and the blocks that follow expect it. Run git checkout 'release 1' in the repository, or clone again.",
+    )
+    expect(await on("main", "main")).toBeUndefined()
+  })
+
+  it("finds nothing changed of a run that checked out no branch, as a clone of a tag does", async () => {
+    expect(
+      (
+        await checkOf(
+          FOLDER,
+          { folders: [FOLDER] },
+          { checkouts: { infra: { branch: "feature" } } },
+        )
+      ).found,
+    ).toBeUndefined()
   })
 
   it("keeps a run that made no repository, and starts no git for it", async () => {

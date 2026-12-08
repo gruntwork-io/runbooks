@@ -249,6 +249,8 @@ A [resumed session](/commands/sessions/#resuming-a-session) shows the block as i
 
 The message stays until the block runs again or is reset. When the check can't tell, because git can't run, is older than 2.38 or can't read the folder's config, or the folder can't be read, the block keeps its repository.
 
+A repository that is still there, but on another branch than the one the block checked out, or on none, keeps the block done, with its outputs. The block says **This repository is on feature, not main**, or **This repository is no longer on main**: "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again." A branch a shell would read otherwise is quoted in that command, and one with a character a command can't hold, such as a line break, gets "Check out" and its name in place of the command. A block that checked out no branch, such as a clone of a tag, says nothing, and so does one whose branch git can't tell. The message stays until the block runs again or is reset.
+
 ## Git and a folder's own config
 
 A repository's own config can name commands that git runs: `core.fsmonitor` is run by commands that look at the files, such as `git ls-files`. A checkout the user didn't make with this block, or a folder of repository files committed in another repository, can carry such config. So every git the block runs, for a clone and for a local checkout, runs with:
@@ -342,5 +344,5 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `clone` and `use_local_checkout` actions.
 - In a resumed session, a repository whose folder git now finds inside another checkout is gone. Before, the block kept it.
 - In a resumed session, a check that can't tell (an older Git, a config git can't read, a folder that can't be read) keeps the repository. Before, the block started over.
-- In a resumed session, the block doesn't check which branch the repository is on. Before, it said when the repository was on another branch than the one it cloned or found.
+- In a resumed session, a repository on another branch than the one the block checked out keeps the block done, and the block says so under its description (see [In a resumed session](#in-a-resumed-session)). Before, the block said the same, and showed as failed while its outputs stayed.
 - A run that fails because the block `gitAuthId` or `envFrom` names can't give it its token links to that block (see [Private repositories](#private-repositories)). Before, the error named no block.
