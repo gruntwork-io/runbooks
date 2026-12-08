@@ -310,6 +310,10 @@ export const LIMITS = {
    * entered values and parts come to together, as JSON, as a saved session
    * keeps them: a `SetValues` past it enters none of what it sent, and
    * each field it named is rejected: with the limit, or its own reason.
+   * It bounds the outputs one `EnterOutputs` sends too, and all the values
+   * a task holds entered in place of outputs, as JSON, as a saved session
+   * keeps them (`SavedEntered`): an `EnterOutputs` past it enters none of
+   * what it sent, each rejected `tooLarge`.
    */
   maxValues: 256,
   maxValuesChars: 1_048_576,
@@ -1861,7 +1865,7 @@ export type EnteredValue = typeof EnteredValue.Type
  * empty, waiting, missing, skipped, or in a variable too large. Only the
  * other states tell those apart. An output a person entered a value in
  * place of is `Entered` whatever its block gives, its value `Hidden` while
- * it is sensitive.
+ * it is or may be sensitive (`Entered`).
  */
 export const ReferenceState = Schema.Union([
   /**
@@ -1898,10 +1902,12 @@ export const ReferenceState = Schema.Union([
    * An output a person entered a value in place of, for this block alone
    * (`EnterOutputs`): a run started now gets `value`, whatever the
    * output's block gives, and the block does not wait for that block to
-   * give it. `value` is `Hidden` while the output is sensitive or its
-   * block hasn't given it, as it may be a secret, and from when a value
-   * is entered while the output is sensitive: one entered for a secret
-   * stays one.
+   * give it. `value` is `Hidden` while the output is sensitive, or is
+   * `Waiting` (its block has given no outputs), as it may be a secret,
+   * and from when a value is entered while the output is sensitive: one
+   * entered for a secret stays one. Otherwise, once its block has given
+   * outputs, one without it (`Missing`) or with it not sensitive, `value`
+   * shows.
    */
   Schema.TaggedStruct("Entered", { value: EnteredValue }),
 ])
@@ -4607,7 +4613,8 @@ const OutputValues = Schema.Array(
  * run gets the value, and the block does not wait for an output's block
  * once each output it reads of that block has one. A block it names in
  * `dependsOn` or `envFrom` it still waits for. A value is `Hidden` while
- * its output's block hasn't given the output, as it may be a secret, and
+ * its output's block has given no outputs (`Waiting`), as it may be a
+ * secret, but not once the block gave outputs without it (`Missing`), and
  * one entered for an output that is sensitive then is sensitive for good.
  *
  * Each value stays until `null` takes it out: the output's block running
