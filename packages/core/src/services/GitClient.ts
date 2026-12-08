@@ -151,10 +151,24 @@ export interface GitEnvironmentOptions {
   readonly auth?: { readonly url: string } & RemoteAuth
 }
 
-export interface PushOptions {
-  readonly token?: string
+/** The token a push sends (`PushOptions.auth`), and the URL its caller chose it for. */
+export interface PushAuth {
+  readonly token: string
   /** Basic-auth username sent with `token` (see gitCredentialUsername); defaults to `x-access-token`. */
   readonly username?: string
+  /**
+   * The http(s) URL whose host the caller chose `token` for, as the caller
+   * read it: GitPullRequest's origin, GitClone's Git URL. git sends the
+   * token to that URL's origin (scheme, host and port) only, and only when
+   * every URL the push goes to, as the repository's config and the user's
+   * rewrite it (insteadOf, pushInsteadOf, pushurl), is on that origin. Else
+   * the push sends no token, and authenticates as git would on its own.
+   */
+  readonly url: string
+}
+
+export interface PushOptions {
+  readonly auth?: PushAuth
   readonly setUpstream?: boolean
 }
 
@@ -279,6 +293,10 @@ export interface GitClientShape {
     url: string,
     auth?: RemoteAuth,
   ) => Effect.Effect<ReadonlyArray<string>, GitError | SpawnError>
+  /**
+   * Pushes `branch` to `remote`, with `options.auth`'s token sent to the
+   * origin it was chosen for only (`PushAuth.url`).
+   */
   readonly push: (
     repoPath: string,
     remote: string,

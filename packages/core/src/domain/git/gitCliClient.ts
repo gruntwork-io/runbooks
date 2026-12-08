@@ -1131,20 +1131,21 @@ function makeGitClient(deps: Deps): GitClientShape {
 
         // Authenticate this one push through the environment rather than by
         // rewriting the remote URL, so the token never lands in .git/config and
-        // an SSH remote keeps its own user and port. `--push` reads the URL the
-        // push will actually use (pushurl / pushInsteadOf applied). Callers
-        // bind the token to the fetch URL's host (e.g. resolveGitHubTokenForRepo
-        // reads getRemoteUrl), so a push URL on another origin gets no token:
-        // that push authenticates the way git would on its own.
-        if (options?.token) {
-          const [pushUrl = ""] = yield* runGit(
+        // an SSH remote keeps its own user and port. The token goes to the
+        // origin its caller chose it for (`PushAuth.url`), never to one the
+        // config rewrote its URL to: `--push --all` lists every URL the push
+        // goes to, insteadOf, pushInsteadOf and pushurl applied, and each must
+        // be on that origin. Else the push sends no token, and authenticates
+        // the way git would on its own.
+        const auth = options?.auth
+        if (auth !== undefined && auth.token !== "") {
+          const pushUrls = (yield* runGit(
             deps,
-            ["remote", "get-url", "--push", remote],
+            ["remote", "get-url", "--push", "--all", remote],
             repoPath,
-          )
-          const [fetchUrl = ""] = yield* runGit(deps, ["remote", "get-url", remote], repoPath)
-          if (sameHttpOrigin(pushUrl, fetchUrl)) {
-            const authEnv = withGitHttpAuth(env, pushUrl, options.token, options.username)
+          )).filter((url) => url !== "")
+          if (pushUrls.length > 0 && pushUrls.every((url) => sameHttpOrigin(url, auth.url))) {
+            const authEnv = withGitHttpAuth(env, auth.url, auth.token, auth.username)
             yield* runGit(deps, args, repoPath, undefined, authEnv, REMOTE)
             return
           }

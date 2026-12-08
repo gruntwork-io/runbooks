@@ -116,7 +116,12 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
             if (p.fresh !== true || !(yield* (yield* FileSystem).exists(paths.target)))
               return Option.none()
             const { heading, message } = CLONE_QUESTION
-            return Option.some({ subject: paths.target, heading, message })
+            return Option.some({
+              subject: paths.target,
+              heading,
+              message,
+              choices: ["delete", "use"] as const,
+            })
           }),
       },
       run: (p, input) =>
@@ -168,6 +173,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
               ...(p.subjectLabel === undefined ? {} : { subjectLabel: p.subjectLabel }),
               heading: p.heading ?? "Asks",
               message: p.message ?? "Go?",
+              choices: ["go"] as const,
             }),
           ),
       },

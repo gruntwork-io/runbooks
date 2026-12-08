@@ -155,7 +155,7 @@ import {
   type FilledMarkdown,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
+import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
@@ -1229,7 +1229,7 @@ const pathNotReadNotice = ({ message }: PathNotRead): Notice => ({
  * (`Question.choices`).
  */
 interface Met {
-  readonly question: Question
+  readonly question: QuestionWords
   readonly choices: Arr.NonEmptyReadonlyArray<Choice<string>>
 }
 
@@ -1250,18 +1250,25 @@ const choiceView = (choice: Choice<string>): ChoiceView => {
 }
 
 /**
- * The choices of `offered`, its block's, that `question` offers, in the
- * block's order: those it names (`Question.choices`), or every one. None
- * when it names none of its block's, which the engine takes as no question.
+ * The choices of `offered`, its block's, that `question` names
+ * (`Question.choices`), in the block's order. A key none of them has, or
+ * no key, is ruled out by the block's types: a bug in Runbooks, which
+ * never starts a run its question can't say the answers of.
  */
 const choicesOf = (
   question: Question,
   offered: Arr.NonEmptyReadonlyArray<Choice<string>>,
-): Option.Option<Arr.NonEmptyReadonlyArray<Choice<string>>> => {
-  const named = question.choices
-  if (named === undefined) return Option.some(offered)
+): Effect.Effect<Arr.NonEmptyReadonlyArray<Choice<string>>> => {
+  const named: ReadonlyArray<string> = question.choices
+  const unknown = named.filter((key) => !offered.some((choice) => choice.key === key))
+  if (unknown.length > 0)
+    return bugInRunbooks(
+      `a question offers ${unknown.map((key) => JSON.stringify(key)).join(", ")}, which its block has no choice for`,
+    )
   const kept = offered.filter((choice) => named.includes(choice.key))
-  return Arr.isReadonlyArrayNonEmpty(kept) ? Option.some(kept) : Option.none()
+  return Arr.isReadonlyArrayNonEmpty(kept)
+    ? Effect.succeed(kept)
+    : bugInRunbooks("a question offers none of its block's choices")
 }
 
 /** Whether `choice` is one of the block's that does more than it (`Choice.effects`): taken only in reply. */
@@ -5983,13 +5990,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         runner.ask(block, props, { values, paths: resolved.value, roots }),
       )
       if (Exit.isFailure(asked)) return "unchecked" as const
+      if (Option.isNone(asked.value)) return Option.none<Met>()
+      const offered = yield* choicesOf(asked.value.value, choices)
       // As every client gets it, so a reply names the subject a view shows.
-      return Option.flatMap(asked.value, (question) =>
-        Option.map(choicesOf(question, choices), (offered): Met => ({
-          question: shownQuestion(question),
-          choices: offered,
-        })),
-      )
+      return Option.some<Met>({ question: shownQuestion(asked.value.value), choices: offered })
     }).pipe(
       Effect.timeoutOption(QUESTION_TIMEOUT),
       Effect.map(Option.getOrElse(() => "unchecked" as const)),
@@ -7744,27 +7748,26 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 if (asks) return yield* ask(slot, "run", { ...asked, answer: undefined, fails })
                 return yield* start(slot, runnable, undefined, fails)
               }
-              // A reply names a choice of the question it answers (`Question.choices`). One the
-              // question shown offered and the question met now doesn't answers a question that
-              // changed: the block asks the one it meets. Any other is not offered.
+              // A reply names a choice of the question the person was shown (`Question.choices`),
+              // and of the one met now. One the question shown offered and the question met now
+              // doesn't answers a question that changed: the block asks the one it meets. Any other
+              // is not offered, a choice only the question met now offers among them: the person
+              // never saw it.
               if (
                 answer !== undefined &&
                 !("ahead" in answer) &&
                 Option.isSome(met) &&
-                answers(slot, answer, met) &&
-                !met.value.choices.some(({ key }) => key === answer.choice)
-              )
-                return askingOf(slot.id)?.question.choices.some(
-                  ({ key }) => key === answer.choice,
-                ) === true
-                  ? yield* askQuestion(slot, met.value, origin, asked)
-                  : ({
-                      _tag: "Refused",
-                      reason: {
-                        _tag: "NotOffered",
-                        offered: met.value.choices.map(({ key }) => key),
-                      },
-                    } as const)
+                answers(slot, answer, met)
+              ) {
+                const shown = askingOf(slot.id)?.question.choices.map(({ key }) => key) ?? []
+                if (!shown.includes(answer.choice))
+                  return {
+                    _tag: "Refused",
+                    reason: { _tag: "NotOffered", offered: shown },
+                  } as const
+                if (!met.value.choices.some(({ key }) => key === answer.choice))
+                  return yield* askQuestion(slot, met.value, origin, asked)
+              }
               if (answer === undefined || !answers(slot, answer, met)) {
                 if (Option.isSome(met)) return yield* askQuestion(slot, met.value, origin, asked)
                 // A reply the block couldn't check: its question may hold still.

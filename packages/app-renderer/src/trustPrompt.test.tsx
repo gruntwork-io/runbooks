@@ -737,9 +737,13 @@ describe("the trust prompt", () => {
       "<Clone> may clone and change git repositories and push changes to remote repositories if you choose Create default branch.",
     ])
     // A block whose only effect is its choice's waits for trust, and the prompt says so.
-    expect(listedIn(page([NOTE, { ...SEEDED_CLONE, effects: [] }]))).toEqual([
+    const onlyChoice = page([NOTE, { ...SEEDED_CLONE, effects: [] }])
+    expect(listedIn(onlyChoice)).toEqual([
       "<Clone> may push changes to remote repositories if you choose Create default branch.",
     ])
+    // It declares what its choice does, so the prompt never says no block declares anything.
+    expect(onlyChoice).toContain("Until you trust this one, nothing in it runs. Once you do:")
+    expect(onlyChoice).not.toContain("No block in it declares")
   })
 
   it("sits above the runbook's box, so nothing the author styles covers it", () => {

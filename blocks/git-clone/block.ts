@@ -74,6 +74,7 @@ import {
 import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/form"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { folderIn, refusalClause } from "@runbooks/core/domain/files/folderInside"
+import { stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { isAbsoluteAnywhere, labelInside } from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS, type GitClient } from "@runbooks/core/services/GitClient"
@@ -419,7 +420,10 @@ const instructionOf = (p: GitCloneProps): Instruction => {
  * Clone and Use existing. When the folder holds the empty clone of Git
  * URL's repository an earlier run kept (`emptyClone`), it asks instead
  * about that, in today's words: "This repository has no commits yet",
- * offering Create default branch and Delete & Clone. The window shows the
+ * offering Create default branch and Delete & Clone. Its message says
+ * Create default branch pushes to the repository, and names it: the
+ * window marks only a destructive choice, and a runbook trusted until it
+ * changes shows no trust prompt that names the push. The window shows the
  * folder above the message, as `session/<folder>` in the working folder
  * (`labelInside`), the whole path on hover, or the whole path where its
  * text gives no label.
@@ -437,7 +441,7 @@ const folderThere = (folder: string, url: string, working: string) =>
       return Option.some({
         ...subject,
         heading: "This repository has no commits yet",
-        message: `An empty repository has no branch, so there is nothing to check out, nor for a pull request to target. Create default branch pushes a single empty commit to ${empty.value}, the branch the repository names as its default, and finishes the clone. Delete & Clone deletes the empty clone and clones again.`,
+        message: `An empty repository has no branch, so there is nothing to check out, nor for a pull request to target. Create default branch pushes a single empty commit to the repository at ${stripUrlCredentials(url)}, on ${empty.value}, the branch it names as its default, and finishes the clone. Delete & Clone deletes the empty clone and clones again.`,
         choices: ["seed", "delete"] as const,
       })
     return Option.some({

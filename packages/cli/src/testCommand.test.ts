@@ -211,6 +211,7 @@ const fresh = defineTask({
           subject: paths.target,
           heading: "The folder is already there",
           message: "Delete it and clone in its place, or use it as it is.",
+          choices: ["delete", "use"] as const,
         })
       }),
   },

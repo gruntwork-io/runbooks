@@ -180,6 +180,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
               subjectLabel: "infra",
               heading: "The folder is already there",
               message: "Use it?",
+              choices: ["go"] as const,
             }),
           ),
       },

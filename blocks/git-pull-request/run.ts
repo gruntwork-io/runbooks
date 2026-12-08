@@ -485,6 +485,7 @@ const pullRequest = (
       commitMessage: textOf(values, names.commitMessage) || DEFAULT_COMMIT_MESSAGE,
       labels: [...listOf(values, names.labels)],
       repoPath: repo,
+      remoteUrl,
       host: credential.host,
     }
     say(

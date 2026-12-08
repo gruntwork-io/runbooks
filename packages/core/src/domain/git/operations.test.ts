@@ -8,6 +8,7 @@ import {
   GitLabApiError,
   PullRequestAlreadyOpen,
 } from "../../errors/index.ts"
+import type { PushAuth, PushOptions } from "../../services/GitClient.ts"
 
 // ---------------------------------------------------------------------------
 // isValidGitURL
@@ -139,6 +140,7 @@ describe("createMergeRequest", () => {
     commitMessage: "Changes",
     labels: ["enhancement"],
     repoPath: "/repo",
+    remoteUrl: "https://gitlab.com/group/subgroup/project.git",
   }
 
   it("runs the git steps then opens the MR with labels inline (no separate add-labels call)", async () => {
@@ -402,6 +404,7 @@ describe("a new branch with nothing new", () => {
       headBranch: "runbook/2",
       commitMessage: "Change",
       repoPath: "/repo",
+      remoteUrl: "https://github.com/acme/infra.git",
     }
 
     const result = await Effect.runPromise(
@@ -475,6 +478,7 @@ describe("the commit's fallback author", () => {
     headBranch: "runbook/1",
     commitMessage: "Change",
     repoPath: "/repo",
+    remoteUrl: "https://github.com/acme/infra.git",
     host: "ghes.acme.com",
   }
 
@@ -541,6 +545,7 @@ describe("the commit's fallback author, when the token's check fails", () => {
       headBranch: "runbook/1",
       commitMessage: "Change",
       repoPath: "/repo",
+      remoteUrl: "https://github.com/acme/infra.git",
       host: "ghes.acme.com",
     }
     const effect: Effect.Effect<unknown, unknown, Layer.Success<typeof layer>> = flow ===
@@ -587,10 +592,11 @@ describe("the commit's fallback author, when the token's check fails", () => {
 // Push credential username
 // ---------------------------------------------------------------------------
 
-describe("push credential username", () => {
+describe("push credential username, and the URL its token is for", () => {
   // Every PR/MR/seed push authenticates with its provider's username, the same
   // one git:clone uses: GitLab 16.x and older reject an OAuth token sent with
-  // any username but `oauth2`.
+  // any username but `oauth2`. Its token is for origin's URL as the caller
+  // read it, which GitClient sends it to only (`PushAuth.url`).
   const prParams = {
     owner: "acme",
     repo: "infra",
@@ -599,23 +605,24 @@ describe("push credential username", () => {
     headBranch: "runbook/1",
     commitMessage: "Change",
     repoPath: "/repo",
+    remoteUrl: "https://github.com/acme/infra.git",
   }
 
-  const recordPush = (onPush: (username: string | undefined) => void) => ({
+  const recordPush = (onPush: (options: PushOptions | undefined) => void) => ({
     getRemoteUrl: () => Effect.succeed("git@gitlab.com:acme/infra.git"),
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
     hasCommits: () => Effect.succeed(false),
     createBranch: () => Effect.void,
     stageAll: () => Effect.void,
     commit: () => Effect.void,
-    push: (_repo: string, _remote: string, _branch: string, options?: { username?: string }) =>
-      Effect.sync(() => onPush(options?.username)),
+    push: (_repo: string, _remote: string, _branch: string, options?: PushOptions) =>
+      Effect.sync(() => onPush(options)),
   })
 
-  it("createPullRequest pushes as `x-access-token`", async () => {
-    let username: string | undefined
+  it("createPullRequest pushes as `x-access-token`, its token for origin's URL", async () => {
+    let auth: PushAuth | undefined
     const layer = makeTestLayer({
-      git: recordPush((u) => (username = u)),
+      git: recordPush((options) => (auth = options?.auth)),
       github: {
         createPullRequest: (_token, p) =>
           Effect.succeed({
@@ -628,13 +635,17 @@ describe("push credential username", () => {
 
     await Effect.runPromise(createPullRequest("tok", prParams).pipe(Effect.provide(layer)))
 
-    expect(username).toBe("x-access-token")
+    expect(auth).toEqual({
+      token: "tok",
+      username: "x-access-token",
+      url: "https://github.com/acme/infra.git",
+    })
   })
 
-  it("createMergeRequest pushes as `oauth2`", async () => {
-    let username: string | undefined
+  it("createMergeRequest pushes as `oauth2`, its token for origin's URL", async () => {
+    let auth: PushAuth | undefined
     const layer = makeTestLayer({
-      git: recordPush((u) => (username = u)),
+      git: recordPush((options) => (auth = options?.auth)),
       gitlab: {
         createPullRequest: (_token, p) =>
           Effect.succeed({
@@ -645,8 +656,17 @@ describe("push credential username", () => {
       },
     })
 
-    await Effect.runPromise(createMergeRequest("tok", prParams).pipe(Effect.provide(layer)))
+    await Effect.runPromise(
+      createMergeRequest("tok", {
+        ...prParams,
+        remoteUrl: "https://gitlab.com/acme/infra.git",
+      }).pipe(Effect.provide(layer)),
+    )
 
-    expect(username).toBe("oauth2")
+    expect(auth).toEqual({
+      token: "tok",
+      username: "oauth2",
+      url: "https://gitlab.com/acme/infra.git",
+    })
   })
 })

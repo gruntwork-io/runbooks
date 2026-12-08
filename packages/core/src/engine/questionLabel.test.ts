@@ -42,6 +42,7 @@ const Labelled = defineTask({
           subjectLabel: text.trim(),
           heading: "H",
           message: "M",
+          choices: ["go"] as const,
         })
       }),
   },

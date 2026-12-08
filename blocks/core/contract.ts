@@ -844,10 +844,12 @@ export interface Question<C extends string = string> {
    * asks more than one question offers each its own: GitClone's folder
    * already there takes Delete & Clone or Use existing, its repository
    * with no commits Create default branch or Delete & Clone. The window
-   * draws them in the block's order. A reply that names another is refused
-   * (the protocol's `NotOffered`, listing these). Absent: every choice.
+   * draws them in the block's order. A reply that names another, or one
+   * the question the person was shown didn't offer, is refused (the
+   * protocol's `NotOffered`, listing the shown question's). A key that is
+   * none of the block's choices is a bug in Runbooks: the run dies.
    */
-  readonly choices?: readonly [C, ...Array<C>]
+  readonly choices: readonly [C, ...Array<C>]
 }
 
 /**

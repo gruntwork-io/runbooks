@@ -59,6 +59,9 @@ const shownWithin = (max: number, mark: Mark, text: string): string => {
   return `${mark(startMarkedWithin(redacted, max - 1, mark))}…`
 }
 
+/** A question's words: all of it but the choices it offers, which the engine shows as the block's. */
+export type QuestionWords = Omit<Question, "choices">
+
 /**
  * A block's question as every client gets it, and as a reply names its
  * subject: `subject`, its label and `heading` each one line, `message`
@@ -67,7 +70,12 @@ const shownWithin = (max: number, mark: Mark, text: string): string => {
  * one longer than the limit as written is left as it is, unread, for the
  * engine refuses it by its length and shows none of it.
  */
-export const shownQuestion = ({ subject, subjectLabel, heading, message }: Question): Question => ({
+export const shownQuestion = ({
+  subject,
+  subjectLabel,
+  heading,
+  message,
+}: QuestionWords): QuestionWords => ({
   subject:
     subject.length > LIMITS.maxQuestionChars ? subject : markedOneLine(redactSecrets(subject)),
   ...(subjectLabel === undefined
