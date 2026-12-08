@@ -76,6 +76,9 @@ export const OWED = {
   prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
 
+/** e2e/script-env.spec.ts's test of an output entered by hand in place of the chip. */
+const ENTERED_BY_HAND = "runs with an output entered by hand, then goes back to the output"
+
 /**
  * The check of the errors the app's page logs, which fixtures.ts's
  * teardown makes after every test in e2e/, against the errors the test
@@ -1276,13 +1279,52 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "waits for the output it reads, then gets it as data, and only that block does",
         asserts: 'await expect(env.locator("dd")).toHaveText([TITLE])',
       },
+      // Typing a value in place of the chip, data-state entered (:26-34), the run printing it
+      // (:36-38), Reset back to waiting (:40-42), and the field for a long title inside the block (:52-57).
+      {
+        file: "e2e/script-env.spec.ts",
+        test: ENTERED_BY_HAND,
+        asserts: 'await expect(field).toHaveAttribute("data-state", "entered")',
+      },
+      {
+        file: "e2e/script-env.spec.ts",
+        test: ENTERED_BY_HAND,
+        asserts: [
+          'await expect(print.getByLabel("Log output", { exact: true })).toContainText(',
+          '"Title: Typed by hand",',
+          ")",
+        ].join("\n"),
+      },
+      {
+        file: "e2e/script-env.spec.ts",
+        test: ENTERED_BY_HAND,
+        asserts:
+          'await expect(env.locator("dd")).toHaveText(["fetch_title.title waits for fetch_title"])',
+      },
+      {
+        file: "e2e/script-env.spec.ts",
+        test: ENTERED_BY_HAND,
+        asserts:
+          "expect(fieldBox.x + fieldBox.width).toBeLessThanOrEqual(printBox.x + printBox.width)",
+      },
       CHECKS_CONSOLE,
     ],
     uncovered: [
       {
-        what: "typing a value in place of the chip, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58)",
-        // The chip itself is drawn now (the credits above); the value typed in its place isn't.
-        owed: "the engine keeps no value a person types in place of that output",
+        what: 'the value typed in that box shows in it, a text box (:33, toHaveValue("Typed by hand")): the rebuilt box is a password box the window gets back empty until fetch_title has run',
+        change: "waitingChipMask",
+        cites: [
+          {
+            file: "e2e/script-env.spec.ts",
+            test: ENTERED_BY_HAND,
+            asserts: 'await expect(field).toHaveAttribute("type", "password")',
+          },
+          {
+            file: "e2e/script-env.spec.ts",
+            test: ENTERED_BY_HAND,
+            asserts: 'await expect(field).toHaveValue("")',
+          },
+        ],
       },
     ],
   },

@@ -767,6 +767,7 @@ const followingViews = (...views: BlockView[]): Following => {
     nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
+    enterOutput: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
@@ -3681,6 +3682,7 @@ describe("a task's default view", () => {
               return { _tag: "Picked", text: "infra-live" }
             }),
           // The engine takes the values and has not answered yet, so the box shows them as entered.
+          enterOutput: () => Effect.succeed(undefined),
           enter: (_, values) =>
             Effect.sync(() => {
               entered.push(values)
@@ -4937,6 +4939,7 @@ describe("a block's frame, following the engine", () => {
           nextFiles: NO_NEXT_FILES,
           sessionFolder: NO_SESSION_FOLDER,
           act: () => Effect.never,
+          enterOutput: () => Effect.succeed(undefined),
           enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
           resolve: () => Effect.succeed(undefined),
           trust: () => Effect.void,

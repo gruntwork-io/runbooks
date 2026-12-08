@@ -27,6 +27,7 @@ import type {
   CancelResult,
   DocumentView,
   EngineClient,
+  EnterOutputsResult,
   NextFilesState,
   NotSaved,
   Refusal,
@@ -39,7 +40,7 @@ import type {
   TrustState,
   Unwatched,
 } from "@runbooks/core/protocol"
-import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
+import { fieldLabel, LIMITS, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn, makeNotKeptStore, type NotKeptStore } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
@@ -129,6 +130,17 @@ export interface Following {
     parts?: Extract<ViewRequest, { readonly _tag: "SetValues" }>["parts"],
   ) => Effect.Effect<Entered>
   /**
+   * Asks the engine to enter `value` in place of the output `output` that
+   * `block`'s env reads, or to read the output again (`null`), in turn
+   * with `act`'s requests (`EnterOutputs`): what to tell the person when
+   * it did not.
+   */
+  readonly enterOutput: (
+    block: BlockView["block"],
+    output: { readonly block: BlockView["block"]; readonly key: string },
+    value: string | null,
+  ) => Effect.Effect<string | undefined>
+  /**
    * Answers, as the person, `approval`: what an agent asked of `block`,
    * which waits for them (`BlockView.approval`). Approving starts what the
    * agent asked; denying starts nothing. It goes in turn with `act`'s
@@ -203,6 +215,7 @@ export const FollowingContext = createContext<Following>({
   sessionFolder: NO_SESSION_FOLDER,
   act: () => Effect.succeed(undefined),
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+  enterOutput: () => Effect.succeed(undefined),
   resolve: () => Effect.succeed(undefined),
   trust: () => Effect.void,
   forgetTrust: () => Effect.void,
@@ -402,6 +415,17 @@ export function followingOf(
     act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
     enter: (block, values, parts) =>
       inTurn.withPermit(enterValues(engine, session, block, values, parts)),
+    enterOutput: (block, output, value) =>
+      inTurn.withPermit(
+        answered(
+          Effect.map(
+            engine.EnterOutputs({ session, block, outputs: [{ ...output, value }] }),
+            enteredOutputs,
+          ),
+          block,
+          (said) => said,
+        ),
+      ),
     resolve: (block, approval, approve) =>
       inTurn.withPermit(
         answered(
@@ -562,7 +586,9 @@ const enterValues = (
  * What asking the engine for a view's request, or to answer an agent's,
  * fails with: what it refuses, and a call it never answered.
  */
-type AskFailure = Effect.Error<ReturnType<EngineClient[ViewRequest["_tag"] | "ResolveApproval"]>>
+type AskFailure = Effect.Error<
+  ReturnType<EngineClient[ViewRequest["_tag"] | "ResolveApproval" | "EnterOutputs"]>
+>
 
 /** A failed ask's lines here say only the failure: the view the person asked from shows what came of it. */
 const SAID = failureLines("")
@@ -684,6 +710,23 @@ function entered(result: SetValuesResult): string | undefined {
   return rejected.length === 0
     ? undefined
     : rejected.map(([field, why]) => `${markedOneLine(field)}: ${why}`).join(" ")
+}
+
+/** What entering a value in place of an output says, when it was not entered. */
+function enteredOutputs(result: EnterOutputsResult): string | undefined {
+  const [first] = result.rejected
+  if (first === undefined) return undefined
+  switch (first.reason) {
+    // The runbook changed since the window drew the env: it draws the env as it reads now.
+    case "notRead":
+      return `It wasn't entered: the block's env no longer reads ${markedOneLine(`${first.block}.${first.key}`)}.`
+    case "tooLarge":
+      return `It wasn't entered: the values entered in place of this block's outputs would come to more than ${LIMITS.maxValuesChars.toLocaleString("en-US")} characters.`
+    default: {
+      const unhandled: never = first.reason
+      throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
+    }
+  }
 }
 
 /** What a credential action's answer says, when it was not taken. */

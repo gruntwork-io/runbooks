@@ -14,6 +14,16 @@
  *   there is missing; one too much to show is not shown; an output a person
  *   entered a value in place of (`EnterOutputs`) says it was typed, not
  *   given by its block. A variable a run would refuse for its size says so;
+ * - each output it reads as the form's chip (`ValueChip`, templateValue.tsx),
+ *   as today's EnvVars.tsx drew it with today's ValueChip: clicked, a box in
+ *   its place takes a value to run with instead, which the engine keeps and
+ *   the block no longer waits for; a password box that starts empty for a
+ *   sensitive one, and for one its block hasn't given, which may be a
+ *   secret, as the form's is. A chip with a value entered stays that box,
+ *   with a reset that reads the output again. A waiting chip opens the box
+ *   too, as today's did, where the form's links to the block: the words
+ *   after it link to the block. None takes a value while the block runs,
+ *   nor in an agent's request to run it;
  * - each script: an inline one's language, lines and text, in today's dark
  *   code box, capped in height so a long script doesn't push Run away; a
  *   file's source view (`sourceView.tsx`), folded as today's is, its
@@ -47,18 +57,24 @@ import { BlockLink } from "./blockLink.tsx"
 import type { BlockStatus } from "@runbooks/core/protocol"
 import { ScriptCode, ScriptText, undrawnCharacters } from "./scriptText.tsx"
 import { ScriptFacts } from "./sourceView.tsx"
+import { type Chip, ValueChip } from "./templateValue.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type Script = NextRun["scripts"][number]
 type Variable = NextRun["env"][number]
 type Part = Variable["parts"][number]
 type Reference = Extract<Part, { readonly _tag: "Reference" }>
+type Output = Extract<Reference["source"], { readonly _tag: "Output" }>
+
+/** Enters `value` in place of `output`, or reads the output again (`null`). */
+type OnOutput = (output: Pick<Output, "block" | "key">, value: string | null) => void
 
 export function NextRunView({
   block,
   nextRun,
   status,
   onPage,
+  onOutput,
 }: {
   /** The block as the document has it, whose props hold an inline script as written. */
   readonly block: Configured
@@ -67,11 +83,13 @@ export function NextRunView({
   readonly status: BlockStatus | undefined
   /** The ids of the blocks the page draws a frame for, which a waiting value's link may scroll to. */
   readonly onPage: ReadonlySet<string>
+  /** Takes a value typed in place of an output; absent where none may be typed. */
+  readonly onOutput: OnOutput | undefined
 }) {
   return (
     <div className="next-run" data-next-run={nextRun.version}>
       {nextRun.env.length === 0 ? null : (
-        <Environment env={nextRun.env} status={status} onPage={onPage} />
+        <Environment env={nextRun.env} status={status} onPage={onPage} onOutput={onOutput} />
       )}
       {nextRun.scripts.map((script) => (
         <ScriptView
@@ -97,10 +115,12 @@ function Environment({
   env,
   status,
   onPage,
+  onOutput,
 }: {
   readonly env: NextRun["env"]
   readonly status: BlockStatus | undefined
   readonly onPage: ReadonlySet<string>
+  readonly onOutput: OnOutput | undefined
 }) {
   const headingId = useId()
   return (
@@ -124,6 +144,7 @@ function Environment({
                     reference={part}
                     status={status}
                     onPage={onPage}
+                    onOutput={onOutput}
                     runGetsIt={variable.tooLarge === undefined}
                   />
                 ),
@@ -149,31 +170,91 @@ const labelOf = (source: Reference["source"]): string =>
   source._tag === "Input" ? source.path.join(".") : `${source.block}.${source.key}`
 
 /**
+ * An output a next run reads as a chip (`ValueChip`): its look and what
+ * it says on hover, from what it reads now.
+ */
+function outputChip(source: Output, state: Reference["state"]): Chip {
+  const block = markedOneLine(source.block)
+  const linked: Chip = {
+    look: "linked",
+    label: labelOf(source),
+    value: undefined,
+    secret: false,
+    description: `The output of ${block}.`,
+    waitsFor: undefined,
+    reset: `Use the output of ${block} again`,
+    busy: false,
+  }
+  switch (state._tag) {
+    case "Shown":
+      return { ...linked, value: state.value }
+    case "Hidden":
+      return { ...linked, secret: true, description: `The output of ${block}. It is sensitive.` }
+    // What is typed in its place goes in a password box, as the output may be a secret.
+    case "Waiting":
+      return {
+        ...linked,
+        look: "waiting",
+        secret: true,
+        description: `Waiting for ${block} to run.`,
+      }
+    case "Missing":
+      return { ...linked, look: "failed", description: `${block} gave no such output.` }
+    case "Skipped":
+      return { ...linked, description: `The output of ${block}, too much to show before a run.` }
+    case "Entered":
+      return {
+        ...linked,
+        look: "entered",
+        value: state.value._tag === "Shown" ? state.value.value : undefined,
+        secret: state.value._tag === "Hidden",
+        description: `Entered by hand in place of the output of ${block}.`,
+      }
+    default: {
+      const unhandled: never = state
+      throw new Error(`The window has no words for the value ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/**
  * A value the variable reads, as a chip, and what it reads now in words,
  * after a space a screen reader reads, when that is no value. A value not
  * shown for its size says a run gets it, but in a variable too large for
- * a process, which says no run does.
+ * a process, which says no run does. An output's chip takes a value in
+ * its place (`outputChip`); a field's is typed in its form.
  */
 function ReferenceView({
   reference: { source, state },
   status,
   onPage,
+  onOutput,
   runGetsIt,
 }: {
   readonly reference: Reference
   readonly status: BlockStatus | undefined
   readonly onPage: ReadonlySet<string>
+  readonly onOutput: OnOutput | undefined
   /** Whether a run gets the variable: none does one too large for a process (`tooLarge`). */
   readonly runGetsIt: boolean
 }) {
   const label = labelOf(source)
   const named = <ScriptText text={label} oneLine />
-  const chip = (text: ReactNode) => (
-    <span className="next-run-ref" data-state={state._tag} title={markedOneLine(label)}>
-      <Link2 aria-hidden="true" />
-      <span>{text}</span>
-    </span>
-  )
+  const chip = (text: ReactNode) =>
+    source._tag === "Output" ? (
+      <ValueChip
+        chip={outputChip(source, state)}
+        disabled={onOutput === undefined}
+        onPage={onPage}
+        onEnter={(value) => onOutput?.(source, value)}
+        onReset={() => onOutput?.(source, null)}
+      />
+    ) : (
+      <span className="next-run-ref" data-state={state._tag} title={markedOneLine(label)}>
+        <Link2 aria-hidden="true" />
+        <span>{text}</span>
+      </span>
+    )
   switch (state._tag) {
     case "Shown":
       return chip(state.value === "" ? <em>(empty)</em> : <ScriptText text={state.value} />)

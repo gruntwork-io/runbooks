@@ -177,6 +177,7 @@ import { BlockLink, frameId } from "./blockLink.tsx"
 import { approvalOf, instructionOf, runNeedsInputOf, statusOf, viewDataDoesOf } from "./byClass.ts"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import {
+  type Following,
   FollowingContext,
   useBlockView,
   useHidden,
@@ -567,10 +568,29 @@ export function BlockFrame({
         onPage={onPage}
       />
     )
-  // A task's next run, drawn from the document's props: `filled` keeps only the props a view shows.
-  const nextRunView = (nextRun: NextRun) =>
+  // A value typed in place of an output its env reads, as the person's own: none while it runs.
+  const id = block.id
+  const onOutput =
+    id === undefined || status?._tag === "Running"
+      ? undefined
+      : (output: Parameters<Following["enterOutput"]>[1], value: string | null) => {
+          Effect.runFork(
+            Effect.flatMap(following.enterOutput(id, output, value), (line) =>
+              Effect.sync(() => setSaid(line)),
+            ),
+          )
+        }
+  // A task's next run, drawn from the document's props: `filled` keeps only the props a view
+  // shows. An agent's request to run it draws it with no value to type: the person approves it as drawn.
+  const nextRunView = (nextRun: NextRun, typed: typeof onOutput) =>
     written._tag === "Configured" ? (
-      <NextRunView block={written} nextRun={nextRun} status={status} onPage={onPage} />
+      <NextRunView
+        block={written}
+        nextRun={nextRun}
+        status={status}
+        onPage={onPage}
+        onOutput={typed}
+      />
     ) : null
   // An agent's run of the next run the engine shows: its request draws it, by Approve, in place of the body.
   const approval = approvalOf(view)
@@ -578,7 +598,7 @@ export function BlockFrame({
     approval?.action === "run" &&
     approval.nextRunVersion !== undefined &&
     approval.nextRunVersion === shown?.nextRun?.version
-  const nextRun = drawn === undefined || approving ? null : nextRunView(drawn)
+  const nextRun = drawn === undefined || approving ? null : nextRunView(drawn, onOutput)
   // A task's own form, written in its markdown.
   const nested = block._tag === "Configured" && block.class === "form" && "nestedIn" in block
   // The auth view says a credential block's state in its own words.
@@ -667,7 +687,9 @@ export function BlockFrame({
           key={approval.approval}
           block={view.block}
           approval={approval}
-          nextRun={approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun) : null}
+          nextRun={
+            approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun, undefined) : null
+          }
         />
       )}
       {folded ? null : (
