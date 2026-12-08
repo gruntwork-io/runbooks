@@ -23,6 +23,10 @@
  *   block than the token did (`TaskInput.envSources`; the block's own
  *   `env` and Runbooks' environment are no block): a later block that
  *   points `GITHUB_HOST` elsewhere doesn't move a sign-in's token.
+ * - A token is for no host either when another block than the token's set
+ *   blank a variable read before the one that names its host, or any of
+ *   them when none does: a later block that sets `GITLAB_HOST` blank
+ *   doesn't send a sign-in's token to gitlab.com.
  *
  * The provider is the variable's, never the host's name: a GitHub
  * Enterprise or self-managed GitLab host can be named anything. The words
@@ -100,9 +104,12 @@ const githubBinding = (env: RunEnv): Binding => {
     : { variable: undefined, host: standard }
 }
 
+/** The variables that name GitLab's host, in the order they are read. */
+const GITLAB_HOSTS = ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"] as const
+
 /** GITLAB_HOST, GITLAB_URI or GL_HOST, the first set, else gitlab.com. */
 const gitlabBinding = (env: RunEnv): Binding => {
-  for (const variable of ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"]) {
+  for (const variable of GITLAB_HOSTS) {
     const named = given(env, variable)
     if (named === undefined) continue
     const host = tryNormalizeGitLabHost(named)
@@ -129,22 +136,37 @@ const enterpriseBinding = (env: RunEnv): Binding | undefined => {
   return enterprise === undefined ? undefined : { variable: "GH_HOST", host: enterprise }
 }
 
-/** A token among a run's variables: its provider, its variables, the first set winning, and its host's binding, none when it isn't read. */
+/**
+ * A token among a run's variables: its provider, its variables, the first
+ * set winning, the variables that may name its host, in the order they
+ * are read, and its host's binding, none when it isn't read.
+ */
 interface Kind {
   readonly provider: TokenProvider
   readonly names: ReadonlyArray<string>
+  readonly hosts: ReadonlyArray<string>
   readonly binding: (env: RunEnv) => Binding | undefined
 }
 
 const KINDS: ReadonlyArray<Kind> = [
-  { provider: "github", names: TOKEN_NAMES.github, binding: githubBinding },
-  { provider: "github", names: GITHUB_ENTERPRISE_TOKEN_ENV_VARS, binding: enterpriseBinding },
-  { provider: "gitlab", names: TOKEN_NAMES.gitlab, binding: gitlabBinding },
+  {
+    provider: "github",
+    names: TOKEN_NAMES.github,
+    hosts: ["GITHUB_HOST", "GH_HOST"],
+    binding: githubBinding,
+  },
+  {
+    provider: "github",
+    names: GITHUB_ENTERPRISE_TOKEN_ENV_VARS,
+    hosts: ["GH_HOST"],
+    binding: enterpriseBinding,
+  },
+  { provider: "gitlab", names: TOKEN_NAMES.gitlab, hosts: GITLAB_HOSTS, binding: gitlabBinding },
 ]
 
 /** `kind`'s token among `env`, if it has one and reads it, and the host it is for. */
 const tokenOf = (
-  { provider, names, binding: bindingOf }: Kind,
+  { provider, names, hosts, binding: bindingOf }: Kind,
   env: RunEnv,
   envSources: ReadonlyMap<string, BlockId>,
 ): VariablesToken | undefined => {
@@ -156,6 +178,19 @@ const tokenOf = (
   const found = { provider, variable, token: Redacted.make(token), source }
   if ("none" in binding)
     return { ...found, host: undefined, isFor: `for no host, as ${binding.none}` }
+  // A variable read before the one that names the host, set blank by another block than the token's, would have moved it.
+  const before =
+    binding.variable === undefined ? hosts : hosts.slice(0, hosts.indexOf(binding.variable))
+  const blanked = before.find(
+    (name) =>
+      env[name] !== undefined && given(env, name) === undefined && envSources.get(name) !== source,
+  )
+  if (blanked !== undefined)
+    return {
+      ...found,
+      host: undefined,
+      isFor: `for no host, as ${envSources.get(blanked) ?? "no block"} set ${blanked} blank and ${source ?? "no block"} gave ${variable}`,
+    }
   if (binding.variable === undefined)
     return { ...found, host: binding.host, isFor: `for ${binding.host}` }
   const hostSource = envSources.get(binding.variable)
