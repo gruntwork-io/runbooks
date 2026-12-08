@@ -126,7 +126,7 @@ echo "new file" > "$REPO_FILES/added.txt"
 rm "$REPO_FILES/old.txt"
 `
 
-function runbookMdx(): string {
+function runbookMdx({ keptOut = false } = {}): string {
   return `# Files panel
 
 <Template id="app" path="templates/app" />
@@ -152,10 +152,22 @@ variables:
 
 <Command id="checkout" title="Check out the repository" path="checkout.sh" successMessage="Checked out" />
 
-<GitClone id="repo" title="Use the checkout" source="local" prefilledRepoDir="checkout" />
+${
+  keptOut
+    ? `<GitClone id="kept" title="Use the checkout, kept out of the panel" source="local" prefilledRepoDir="checkout" showFileTree={false} />
+
+`
+    : ""
+}<GitClone id="repo" title="Use the checkout" source="local" prefilledRepoDir="checkout" />
 
 <Command id="edit-repo" title="Edit the checkout" repository="repo" path="edit-repo.sh" successMessage="Edited" />
+${
+  keptOut
+    ? `
+<Command id="edit-kept" title="Edit the kept-out checkout" repository="kept" path="edit-repo.sh" successMessage="Edited" />
 `
+    : ""
+}`
 }
 
 let tmpDir: string
@@ -326,15 +338,20 @@ async function run(page: Page, id: string, successMessage: string): Promise<void
   await expect(ran.getByText(successMessage, { exact: true })).toBeVisible()
 }
 
-/** Check out the repository in the working folder, and register it through the GitClone block's local source. */
-async function useCheckout(page: Page): Promise<void> {
-  await run(page, "checkout", "Checked out")
-  const repo = block(page, "repo")
+/** Register the checkout in the working folder through the local source of the GitClone block `id`. */
+async function useRepo(page: Page, id: string): Promise<void> {
+  const repo = block(page, id)
   await repo.getByRole("button", { name: "Use This Repo", exact: true }).click()
   // The run's state, as `run` waits on it: the status line says a block's
   // own words when it has a success message.
   await expect(repo).toHaveAttribute("data-status", "Done", { timeout: 20_000 })
   await expect(repo).toHaveAttribute("data-outcome", "success")
+}
+
+/** Check out the repository in the working folder, and register it through the GitClone block's local source. */
+async function useCheckout(page: Page): Promise<void> {
+  await run(page, "checkout", "Checked out")
+  await useRepo(page, "repo")
 }
 
 test("generated files appear in the tree as blocks write them, and match the folder on disk", async ({
@@ -557,6 +574,23 @@ test("a registered repository shows in the panel, and the panel switches between
   await repository.click()
   await expect(treeItem(page, "main.tf")).toBeVisible()
   await expect(treeItem(page, "config")).toHaveCount(0)
+})
+
+test("a repository whose GitClone sets showFileTree={false} stays out of the panel's list, and a block that names it still starts in it", async ({
+  launch,
+}) => {
+  fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), runbookMdx({ keptOut: true }))
+  const { page } = await open(launch)
+  await run(page, "checkout", "Checked out")
+  // The kept-out one is registered first, so the list the panel reads once `repo` is registered holds it if it ever would.
+  await useRepo(page, "kept")
+  await useRepo(page, "repo")
+  await expect(treeItem(page, "main.tf")).toBeVisible({ timeout: 20_000 })
+  // With two repositories listed, the panel would offer which to show.
+  await expect(page.getByLabel("Repository shown")).toHaveCount(0)
+
+  // A block that names the kept-out one is still given it, and starts in it.
+  await run(page, "edit-kept", "Edited")
 })
 
 const ADDED = "Added since you last reviewed it"

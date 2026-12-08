@@ -4302,6 +4302,68 @@ describe("the token a clone sends", () => {
   })
 })
 
+describe("GitClone's repository in the Files panel", () => {
+  const INFRA = "https://github.com/acme/infra.git"
+  const HELPER = "https://github.com/acme/helper.git"
+  const WORLD: World = {
+    remotes: { [INFRA]: { files: ["README.md"] }, [HELPER]: { files: ["README.md"] } },
+  }
+  const runbook = (helperProps: string) =>
+    [
+      `<GitClone id="infra" title="Clone infra" prefilledUrl="${INFRA}" />`,
+      `<GitClone id="helper" title="Clone the helper" prefilledUrl="${HELPER}" ${helperProps} />`,
+      '<Reads id="read" repository="helper" />',
+    ].join("\n\n")
+
+  /** The folders the Files panel lists once `infra` and `helper` are done, and whether a block that names `helper` ran in it. */
+  const panel = (helperProps: string) => {
+    branchesRead.length = 0
+    return withSession(
+      runbook(helperProps),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("infra")
+          yield* s.run("helper")
+          const read = yield* s.run("read")
+          const listed = yield* s.client.GetRepositories({ session: s.session })
+          return { read, listed, working: s.working }
+        }),
+      WORLD,
+    )
+  }
+
+  it("lists a clone's repository, and leaves out one whose showFileTree is false, which a block that names it still gets", async () => {
+    const { read, listed, working } = await panel("showFileTree={false}")
+    expect(listed).toEqual([{ block: blockId("infra"), folder: `${working}/infra` }])
+    expect(read).toEqual({ _tag: "Done", outcome: "success" })
+    expect(branchesRead).toEqual([Option.some("main")])
+  })
+
+  it("lists the repository of a block whose showFileTree is true or isn't given", async () => {
+    for (const props of ["showFileTree={true}", ""]) {
+      const { listed, working } = await panel(props)
+      expect(listed, props).toEqual([
+        { block: blockId("infra"), folder: `${working}/infra` },
+        { block: blockId("helper"), folder: `${working}/helper` },
+      ])
+    }
+  })
+
+  it("leaves out a local checkout's repository the same way", async () => {
+    const listed = await withSession(
+      '<GitClone id="local" title="Use the checkout" prefilledRepoDir="infra" showFileTree={false} />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+          expect(yield* s.run("local")).toEqual({ _tag: "Done", outcome: "success" })
+          return yield* s.client.GetRepositories({ session: s.session })
+        }),
+      { checkouts: { infra: { remotes: { origin: INFRA } } } },
+    )
+    expect(listed).toEqual([])
+  })
+})
+
 describe("an SSH URL on the host of the git credential the block names", () => {
   // What ssh prints when no key it has is accepted, then git's own line.
   const REFUSED = [

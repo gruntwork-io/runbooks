@@ -35,6 +35,8 @@
  * - Its outputs are always given, each empty where it doesn't apply:
  *   `repo_owner` and `repo_name` for a URL or remote they can't be read
  *   from, and `org_id` and `repo_id`, which no run can look up yet.
+ * - Its repository is listed in the Files panel unless `showFileTree` is
+ *   false (`listsRepository`); the blocks that name it work in it either way.
  * - A clone stops at the limits a remote runbook's clone stops at: the
  *   run at CLONE_DEADLINE_MS (`timeLimit`), and a clone from Git URL at
  *   the first measure of its folder past CLONE_MAX_BYTES or
@@ -209,12 +211,14 @@ const GitCloneProps = Schema.Struct({
     }),
   ),
   /**
-   * Whether the files panel shows the repository. The engine registers the
-   * repository either way, for the blocks that name it.
+   * Whether the Files panel lists the repository (`listsRepository`). The
+   * engine registers the repository either way, for the blocks that name it.
    */
   showFileTree: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description: "Accepted, and has no effect yet: the window has no file workspace.",
+      description:
+        "Whether the Files panel lists the repository the block makes. `false` keeps it out, as for a helper repository the user has no need to browse; a block that names this one in `repository` still starts in it.",
+      default: true,
     }),
   ),
 })
@@ -443,6 +447,7 @@ export const gitClone = defineTask({
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),
   repository: "clone",
+  listsRepository: (p) => p.showFileTree !== false,
   // The repository's files and branch change on disk between sessions.
   outsideState: true,
   question: {

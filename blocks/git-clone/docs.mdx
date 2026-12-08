@@ -97,6 +97,8 @@ The block asks only about a folder inside the session's working folder: a Local 
 
 A clone that fails, or that the user stops, leaves nothing behind: the block removes the folder it was cloning into, which it made itself just before, checked inside the working folder again first. When a failed clone's folder can't be removed, as for a file the user may not delete, the run's message goes on to say that the folder is still there, in whole or in part, where, and why, for the user to delete it. If a folder is there by then, though the block found none or deleted it, something else made it: the run fails, and the block clones nothing and deletes nothing.
 
+Once the block is done, the [Files panel](/intro/files_workspace/#repository-files) lists its repository. Set `showFileTree={false}` to keep it out of the panel, as for a helper repository the user has no need to browse. The repository is registered all the same: a block that names this one in `repository` starts in it, as it does for a listed one.
+
 ## Cloning one folder
 
 With `prefilledRepoPath` (or **Repo Path**), the block makes a sparse clone: git fetches the repository's history without the files, then checks out only that folder. The sparse checkout is in cone mode, so the files at the top of the repository are checked out too.
@@ -278,7 +280,7 @@ For an [adopted checkout](#adopting-a-checkout), the block does the same for eac
 | `prefilledRepoDir` | `string` | No |  | No | The form's starting Local Checkout: the top folder of a checkout already in the session's working folder, relative to it, refused as `prefilledLocalPath` is. One that holds a folder starts the block on the local source. A checkout anywhere else is adopted: the person sets Adopt Checkout to its full path. |
 | `source` | `"clone" \| "local"` | No |  | No | The source the block starts on: `"clone"`, to clone from the remote, or `"local"`, to use a checkout already in the working folder. Without it, `"local"` when `prefilledRepoDir` holds a folder, else `"clone"`. |
 | `hideSourceSelect` | `boolean` | No | `false` | No | Whether the form hides its Source field, so the block stays on the source it starts on. |
-| `showFileTree` | `boolean` | No |  | No | Accepted, and has no effect yet: the window has no file workspace. |
+| `showFileTree` | `boolean` | No | `true` | No | Whether the Files panel lists the repository the block makes. `false` keeps it out, as for a helper repository the user has no need to browse; a block that names this one in `repository` still starts in it. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
@@ -338,7 +340,7 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - The help beside **Ref** no longer ends with a tip to use the GitHub or GitLab browser above it.
 - The [repository browsers](#browsing-repositories) list the account the block's `gitAuthId` names, by its provider. Before, the GitHub browser listed whatever GitHub token the session held, from any block or from the environment, and was hidden for an account in no organization, and the GitLab browser needed the block linked to a GitLab sign-in. A block with no `gitAuthId` has no browser now. A list is at most 500 long and searches the host past that, where GitHub's was not cut. Each list is asked for again each time the browser opens; before, the organizations or groups were kept once loaded.
 - The note about an [SSH URL](#ssh) on the sign-in's host is there as before, and a clone by SSH that fails for access repeats it in its failure.
-- `showFileTree` has no effect: the window has no file workspace yet.
+- A repository kept out of the Files panel with `showFileTree={false}` is still registered, so a block that names this one in `repository` starts in it, a [GitPullRequest](/authoring/blocks/gitpullrequest/) included. Before, a repository kept out of the workspace couldn't be the target of a pull request block.
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `clone` and `use_local_checkout` actions.
 - In a resumed session, a repository whose folder git now finds inside another checkout is gone. Before, the block kept it.
 - In a resumed session, a check that can't tell (an older Git, a config git can't read, a folder that can't be read) keeps the repository. Before, the block started over.
