@@ -24,7 +24,7 @@
  * ends with that request's number and URL as its outputs, as when it
  * opens one (the domain's adoptOpenRequest). That is how a person adds
  * changes to a request the block opened: run it again with the same
- * branch. When that request can't be found, from the same branch of the
+ * branch, as its view's Git Push does. When that request can't be found, from the same branch of the
  * same repository into the base, the run ends as a warning that says why,
  * with no outputs. A lookup the provider refuses the token for, or
  * rate-limits, fails the run as the create's would (`apiFailure`).
@@ -68,6 +68,7 @@ import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { GitPullRequestProps, GitPullRequestReferenced } from "./block.ts"
+import type { PullRequestFindings } from "./findings.ts"
 import { branchProblem } from "./branch.ts"
 import {
   type Credential,
@@ -118,7 +119,7 @@ export const OUTPUTS = {
 } as const
 
 type OutputKey = keyof typeof OUTPUTS
-type Event = TaskEvent<OutputKey>
+type Event = TaskEvent<OutputKey, PullRequestFindings>
 /**
  * What a run uses: git, the two providers' APIs and the file system. Every
  * git goes through GitClient, which runs it with the app's environment, so
@@ -509,6 +510,16 @@ const pullRequest = (
       Effect.map((request): ReadonlyArray<Event> => {
         const url = unsecret(request.url)
         return [
+          {
+            _tag: "Findings",
+            findings: {
+              provider,
+              number: request.number,
+              url,
+              branch,
+              alreadyOpen: request.alreadyOpen,
+            },
+          },
           log(
             `${request.alreadyOpen ? "Updated" : "Opened"} ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${url}`,
           ),

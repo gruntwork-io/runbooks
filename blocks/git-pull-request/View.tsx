@@ -33,20 +33,42 @@
  * neither waiting nor running (nor misconfigured), and not in instruction
  * mode; an agent is not given it.
  *
+ * Once a run opened a request, or pushed to the one open from its branch,
+ * a card takes the form's place, as the frame folds the form for it
+ * (`TaskFold`, `foldedFindings`): the request's number, opened or updated,
+ * its link and its branch; **Git Push**, which enters that branch in Branch
+ * Name and runs the block again, so the run commits the repository's
+ * changes to it, pushes them, and takes the open request (`run.ts`); "or
+ * create another", which empties Branch Name and resets the block, so its
+ * form's next run opens a request from a new branch; and a disclosure
+ * "What will Git Push commit?", folded to start with, which asks for the
+ * repository's changes as the form's does. Through a run Git Push started
+ * the card stays, Git Push saying "Pushing...", and asks nothing. A run
+ * that fails gives the form back, with that branch in Branch Name.
+ *
  * The names, the provider's words and the run's, and git's, are the
  * repository's and the host's, so each is drawn as the frame draws one line
  * (`ViewProps.oneLine`), its invisible characters marked.
  */
-import { ChevronDown, ChevronRight, CircleHelp, Info } from "lucide-react"
+import {
+  CheckCircle,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  ExternalLink,
+  Info,
+  Loader2,
+} from "lucide-react"
 import { Fragment, type ReactNode, useState } from "react"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
-import { type BlockStatus } from "@runbooks/blocks-core/status"
-import type { FieldView } from "@runbooks/core/protocol"
+import { type BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
+import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { type Listing, type Lookup, useReply } from "@runbooks/ui/lookup"
 import { ChangesReply, LabelsReply, MAX_LABELS, type PullRequestAsk } from "./asks.ts"
 import { COMMIT_SECTION, type gitPullRequest } from "./block.ts"
-import { fieldsFor, formNoun } from "./fields.ts"
+import { fieldsFor, formNoun, NOUN } from "./fields.ts"
+import type { PullRequestFindings } from "./findings.ts"
 import { usePolled, useSettled } from "./useLookup.ts"
 
 type Props = ViewPropsOf<typeof gitPullRequest>
@@ -58,8 +80,12 @@ const SELECT = "Select labels..."
 /** What it asks for: the repository's labels. */
 const LABELS: PullRequestAsk = { _tag: "Labels" }
 
-/** The disclosure's name, which says what it tells. */
+/** The disclosures' names, which say what each tells. */
 const DISCLOSURE = "What files will be committed?"
+const PUSH_DISCLOSURE = "What will Git Push commit?"
+
+/** The form's Branch Name, which Git Push enters the request's branch in. */
+const BRANCH_NAME = fieldsFor("PR").branchName
 
 /** How long the Base Branch stays as typed before the summary asks for it. */
 const BASE_SETTLE_MILLIS = 300
@@ -93,11 +119,19 @@ function Note({ children, action }: { readonly children: ReactNode; readonly act
   )
 }
 
+/** What the card asks the engine for: Branch Name entered, then a run or a reset (`ViewProps.act`). */
+type Request =
+  | { readonly _tag: "SetValues"; readonly values: Readonly<Record<string, string>> }
+  | { readonly _tag: "RunBlock" }
+  | { readonly _tag: "ResetBlock" }
+
 export function GitPullRequestView({
   props,
   status,
+  findings,
   instructionMode,
   oneLine,
+  act,
   lookup,
   fields,
   slot,
@@ -106,6 +140,10 @@ export function GitPullRequestView({
   /** Its provider, which names what it opens (`ViewProps.props`). */
   readonly props: Props
   readonly status: BlockStatus | undefined
+  /** The request its latest run opened or pushed to (`ViewProps.findings`). */
+  readonly findings?: PullRequestFindings
+  /** Runs it again on the request's branch, or resets it (`ViewProps.act`). */
+  readonly act: (request: Request) => void
   /** Whether the window is in instruction mode: `ViewProps.instructionMode`. */
   readonly instructionMode: boolean
   /** The frame's drawing of one line of text (`ViewProps.oneLine`). */
@@ -121,30 +159,58 @@ export function GitPullRequestView({
 }) {
   const [attempt, setAttempt] = useState(0)
   const [open, setOpen] = useState(false)
+  const [pushOpen, setPushOpen] = useState(false)
+  // The request drawn in the form's place, for as long as the frame folds the form for it.
+  const opened = instructionMode ? undefined : foldedFindings(status, findings)
   // Its lookup is refused while the block waits (for trust, a sign-in or its repository), and a misconfigured block never runs.
   const asks =
     status !== undefined &&
     status._tag !== "Blocked" &&
     status._tag !== "Misconfigured" &&
     !instructionMode
-  const labels = useReply(lookup, asks ? LABELS : undefined, LabelsReply, { attempt })
-  // The summary is asked for while it shows, and a run is not the time to read the repository's changes.
+  const labels = useReply(lookup, asks && opened === undefined ? LABELS : undefined, LabelsReply, {
+    attempt,
+  })
+  // A summary is asked for while it shows, and a run is not the time to read the repository's changes.
   const summarized = asks && status._tag !== "Running"
   const base = useSettled(baseOf(fields), BASE_SETTLE_MILLIS)
-  const changes = usePolled(lookup, summarized && open ? changesAsk(base) : undefined, ChangesReply)
+  const asked =
+    !summarized || !(opened === undefined ? open : pushOpen)
+      ? undefined
+      : changesAsk(opened === undefined ? base : opened.branch)
+  const changes = usePolled(lookup, asked, ChangesReply)
+  if (opened !== undefined)
+    return (
+      <Opened
+        opened={opened}
+        running={status?._tag === "Running"}
+        oneLine={oneLine}
+        push={() => {
+          act({ _tag: "SetValues", values: { [BRANCH_NAME]: opened.branch } })
+          act({ _tag: "RunBlock" })
+        }}
+        another={() => {
+          act({ _tag: "SetValues", values: { [BRANCH_NAME]: "" } })
+          act({ _tag: "ResetBlock" })
+        }}
+        open={pushOpen}
+        onToggle={() => setPushOpen(!pushOpen)}
+        changes={changes}
+      />
+    )
   return (
     <>
       {labelsSlot(labels, { slot, oneLine, tryAgain: () => setAttempt(attempt + 1) })}
       {summarized
         ? sectionSlot(COMMIT_SECTION, {
             node: (
-              <Disclosure
-                open={open}
-                onToggle={() => setOpen(!open)}
-                noun={formNoun(props.provider).lower}
-                changes={changes}
-                oneLine={oneLine}
-              />
+              <Disclosure label={DISCLOSURE} open={open} onToggle={() => setOpen(!open)}>
+                <Summary
+                  changes={changes}
+                  noun={formNoun(props.provider).lower}
+                  oneLine={oneLine}
+                />
+              </Disclosure>
             ),
           })
         : null}
@@ -233,20 +299,17 @@ function labelsSlot(
   }
 }
 
-/** The disclosure: a toggle with a chevron and a help icon, and, opened, what the request would commit. */
+/** A disclosure: a toggle with a chevron, a help icon and `label`, and, opened, what it tells. */
 function Disclosure({
+  label,
   open,
   onToggle,
-  noun,
-  changes,
-  oneLine,
+  children,
 }: {
+  readonly label: string
   readonly open: boolean
   readonly onToggle: () => void
-  /** What the block opens: "pull request" or "merge request". */
-  readonly noun: string
-  readonly changes: Listing<ChangesReply>
-  readonly oneLine: (text: string) => ReactNode
+  readonly children: ReactNode
 }) {
   return (
     <div>
@@ -262,11 +325,11 @@ function Disclosure({
           <ChevronRight aria-hidden="true" className="size-3.5" />
         )}
         <CircleHelp aria-hidden="true" className="size-3.5" />
-        <span className="font-medium">{DISCLOSURE}</span>
+        <span className="font-medium">{label}</span>
       </button>
       {open ? (
         <p className="m-0 mt-1.5 ml-5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-          <Summary changes={changes} noun={noun} oneLine={oneLine} />
+          {children}
         </p>
       ) : null}
     </div>
@@ -356,23 +419,36 @@ function Summary({
       ) : (
         <Nothing />
       )}
-      {nestedCount === 0 ? null : (
-        <>
-          {" "}
-          It leaves out {figure(nestedCount)}{" "}
-          {nestedCount === 1
-            ? "folder that is a git repository of its own"
-            : "folders that are git repositories of their own"}
-          :{" "}
-          {nested.map((name, at) => (
-            <Fragment key={name}>
-              {at === 0 ? "" : ", "}
-              {oneLine(name)}
-            </Fragment>
-          ))}
-          {nestedCount > nested.length ? `, and ${nestedCount - nested.length} more` : ""}.
-        </>
-      )}
+      <LeftOut nested={nested} nestedCount={nestedCount} oneLine={oneLine} />
+    </>
+  )
+}
+
+/** The folders that are repositories of their own, which a commit leaves out, and how many more. */
+function LeftOut({
+  nested,
+  nestedCount,
+  oneLine,
+}: {
+  readonly nested: ReadonlyArray<string>
+  readonly nestedCount: number
+  readonly oneLine: (text: string) => ReactNode
+}) {
+  return nestedCount === 0 ? null : (
+    <>
+      {" "}
+      It leaves out {figure(nestedCount)}{" "}
+      {nestedCount === 1
+        ? "folder that is a git repository of its own"
+        : "folders that are git repositories of their own"}
+      :{" "}
+      {nested.map((name, at) => (
+        <Fragment key={name}>
+          {at === 0 ? "" : ", "}
+          {oneLine(name)}
+        </Fragment>
+      ))}
+      {nestedCount > nested.length ? `, and ${nestedCount - nested.length} more` : ""}.
     </>
   )
 }
@@ -383,6 +459,151 @@ function Nothing() {
     <>
       No file changes detected yet. Run a command that modifies files in the cloned repository, then
       check the {CHANGED_FILES} tab in the workspace panel.
+    </>
+  )
+}
+
+/** A URL the card links to: http or https, one word, with no character a reader doesn't see. */
+const linksTo = (url: string): boolean =>
+  /^https?:\/\/\S+$/i.test(url) && markedOneLine(url) === url
+
+/**
+ * The card in the form's place once a run opened a request or pushed to the
+ * open one, as earlier versions drew it: the request, its link and branch,
+ * Git Push and "or create another", then what Git Push would commit.
+ * `running`: a run Git Push started goes, so neither is pressed again, and
+ * the disclosure, which a run is not the time to ask for, is not drawn.
+ */
+function Opened({
+  opened,
+  running,
+  oneLine,
+  push,
+  another,
+  open,
+  onToggle,
+  changes,
+}: {
+  readonly opened: PullRequestFindings
+  readonly running: boolean
+  readonly oneLine: (text: string) => ReactNode
+  readonly push: () => void
+  readonly another: () => void
+  readonly open: boolean
+  readonly onToggle: () => void
+  readonly changes: Listing<ChangesReply>
+}) {
+  const noun = NOUN[opened.provider]
+  const number = `${opened.provider === "gitlab" ? "!" : "#"}${opened.number}`
+  const branch = (
+    <code
+      title={markedOneLine(opened.branch)}
+      className="rounded bg-muted px-1 py-0.5 font-mono [overflow-wrap:anywhere]"
+    >
+      {oneLine(opened.branch)}
+    </code>
+  )
+  return (
+    <div className="mb-3 flex flex-col gap-3">
+      <div
+        role="status"
+        className="flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4"
+      >
+        <p className="m-0 flex items-center gap-2 font-medium text-success-muted-foreground">
+          <CheckCircle aria-hidden="true" className="size-5" />
+          {noun.abbrev} {number} {opened.alreadyOpen ? "updated" : "opened successfully"}
+        </p>
+        {opened.alreadyOpen ? (
+          <p className="m-0 text-sm text-success-muted-foreground">
+            A {noun.lower} from this branch was already open, so the commits were pushed to it
+            instead of opening a new one. Its title, description and labels were left as they are.
+          </p>
+        ) : null}
+        {linksTo(opened.url) ? (
+          <a
+            href={opened.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
+          >
+            <span className="[overflow-wrap:anywhere]">{opened.url}</span>
+            <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
+          </a>
+        ) : (
+          <p className="m-0 text-sm [overflow-wrap:anywhere] text-success-muted-foreground">
+            {oneLine(opened.url)}
+          </p>
+        )}
+        <p className="m-0 text-xs text-success-muted-foreground">Branch: {branch}</p>
+      </div>
+      <div className="flex items-center gap-3">
+        <Button type="button" variant="outline" size="sm" disabled={running} onClick={push}>
+          {running ? (
+            <>
+              <Loader2 aria-hidden="true" className="animate-spin" />
+              Pushing...
+            </>
+          ) : (
+            "Git Push"
+          )}
+        </Button>
+        <button
+          type="button"
+          disabled={running}
+          onClick={another}
+          className="cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          or create another {noun.abbrev}
+        </button>
+      </div>
+      {running ? null : (
+        <Disclosure label={PUSH_DISCLOSURE} open={open} onToggle={onToggle}>
+          <PushSummary changes={changes} noun={noun.lower} branch={branch} oneLine={oneLine} />
+        </Disclosure>
+      )}
+    </div>
+  )
+}
+
+/** What Git Push would commit, from the lookup's answer, in earlier versions' words. */
+function PushSummary({
+  changes,
+  noun,
+  branch,
+  oneLine,
+}: {
+  readonly changes: Listing<ChangesReply>
+  /** What the block opened: "pull request" or "merge request". */
+  readonly noun: string
+  /** The request's branch, drawn. */
+  readonly branch: ReactNode
+  readonly oneLine: (text: string) => ReactNode
+}) {
+  if (changes._tag === "Idle" || changes._tag === "Loading")
+    return <>Reading the repository's changes...</>
+  if (changes._tag === "Failed")
+    return <>Runbooks couldn't read the repository's changes: {oneLine(changes.said)}</>
+  const reply = changes.value
+  const none = (
+    <>
+      No new file changes detected. If you make more changes to the cloned repository, use Git Push
+      to add them to the open {noun} on the {branch} branch.
+    </>
+  )
+  if (reply._tag === "NoRepository") return none
+  const { files, counted: linesOf, additions, deletions, nested, nestedCount } = reply
+  return (
+    <>
+      {files > 0 ? (
+        <>
+          Git Push will commit and push {counted(files, "file", "files")}
+          {lineCounts(additions, deletions, linesOf < files ? linesOf : undefined)} to the {branch}{" "}
+          branch. Review your changes in the {CHANGED_FILES} tab of the workspace panel.
+        </>
+      ) : (
+        none
+      )}
+      <LeftOut nested={nested} nestedCount={nestedCount} oneLine={oneLine} />
     </>
   )
 }

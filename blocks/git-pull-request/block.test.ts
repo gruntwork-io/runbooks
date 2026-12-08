@@ -760,6 +760,8 @@ const run = async (
     ),
     logs: events.flatMap((e) => (e._tag === "Log" ? [e.line] : [])),
     warnings: events.flatMap((e) => (e._tag === "Warning" ? [e.message] : [])),
+    /** What the run found for its view's card: the request, its link and the branch pushed. */
+    findings: events.flatMap((e) => (e._tag === "Findings" ? [e.findings] : [])),
     spawns: spawner.calls,
   }
 }
@@ -810,6 +812,15 @@ describe("GitPullRequest's run", () => {
       PR_ID: "7",
       PR_URL: "https://github.com/acme/infra/pull/7",
     })
+    expect(result.findings).toEqual([
+      {
+        provider: "github",
+        number: 7,
+        url: "https://github.com/acme/infra/pull/7",
+        branch: "add-vpc",
+        alreadyOpen: false,
+      },
+    ])
     expect(result.logs).toContain(
       "Opening a pull request on github.com for acme/infra, from add-vpc into main",
     )
@@ -1649,6 +1660,15 @@ describe("GitPullRequest's run", () => {
       },
     ])
     expect(result.outputs).toEqual({ PR_ID: "20", PR_URL: "https://github.com/acme/infra/pull/20" })
+    expect(result.findings).toEqual([
+      {
+        provider: "github",
+        number: 20,
+        url: "https://github.com/acme/infra/pull/20",
+        branch: "add-vpc",
+        alreadyOpen: true,
+      },
+    ])
     expect(result.logs.slice(-2)).toEqual([
       "A pull request from add-vpc is already open (#20), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
       "Updated pull request #20: https://github.com/acme/infra/pull/20",
@@ -1696,6 +1716,15 @@ describe("GitPullRequest's run", () => {
       PR_ID: "7",
       PR_URL: "https://gitlab.example.com/acme/infra/-/merge_requests/7",
     })
+    expect(result.findings).toEqual([
+      {
+        provider: "gitlab",
+        number: 7,
+        url: "https://gitlab.example.com/acme/infra/-/merge_requests/7",
+        branch: "add-vpc",
+        alreadyOpen: true,
+      },
+    ])
     expect(result.logs.at(-1)).toBe(
       "Updated merge request !7: https://gitlab.example.com/acme/infra/-/merge_requests/7",
     )
@@ -1741,6 +1770,8 @@ describe("GitPullRequest's run", () => {
       "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks found no pull request open from add-vpc in acme/infra into main, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
     ])
     expect(result.outputs).toEqual({})
+    // No card: the request it pushed to was not found.
+    expect(result.findings).toEqual([])
   })
 
   it("ends as a warning with no outputs when the lookup fails, saying why and to run it again with the branch", async () => {
