@@ -1295,12 +1295,58 @@ describe("GitPullRequest's run", () => {
     ])
   })
 
-  it("without a provider, refuses to guess between two tokens, or with none", async () => {
-    const both = await run({}, { repo: github() }, { env: { GITLAB_TOKEN: GITLAB } })
-    expect(both.failure).toContain('Set provider="github" or provider="gitlab"')
+  it("without a provider, with both tokens, opens the request on the provider whose token is for origin's host", async () => {
+    const onGitHub = await run(
+      {},
+      { repo: github() },
+      { env: { GITLAB_TOKEN: GITLAB }, values: { branchName: "b" } },
+    )
+    expect(onGitHub.failure).toBeUndefined()
+    expect(onGitHub.opened).toEqual([
+      expect.objectContaining({ token: GITHUB, host: "github.com" }),
+    ])
+    const onGitLab = await run(
+      {},
+      { repo: { ...github(), remote: "https://gitlab.com/acme/infra.git" } },
+      { env: { GITLAB_TOKEN: GITLAB }, values: { branchName: "b" } },
+    )
+    expect(onGitLab.failure).toBeUndefined()
+    expect(onGitLab.pushes).toEqual([{ branch: "b", token: GITLAB, username: "oauth2" }])
+    const selfManaged = await run(
+      {},
+      { repo: { ...github(), remote: "git@git.acme.dev:acme/infra.git" } },
+      { env: { GITLAB_TOKEN: GITLAB, GITLAB_HOST: "git.acme.dev" }, values: { branchName: "b" } },
+    )
+    expect(selfManaged.failure).toBeUndefined()
+    expect(selfManaged.pushes).toEqual([{ branch: "b", token: GITLAB, username: "oauth2" }])
+  })
+
+  it("without a provider, refuses two tokens for origin's host, or for neither, or no token", async () => {
+    const corp: Repo = { ...github(), remote: "https://git.acme.dev/acme/infra.git" }
+    const both = await run(
+      {},
+      { repo: corp },
+      { env: { GITHUB_HOST: "git.acme.dev", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "git.acme.dev" } },
+    )
+    expect(both.failure).toBe(
+      'GITHUB_TOKEN and GITLAB_TOKEN are both for git.acme.dev, so this block can\'t tell where to open the request. Set provider="github" or provider="gitlab".',
+    )
+    const neither = await run({}, { repo: corp }, { env: { GITLAB_TOKEN: GITLAB } })
+    expect(neither.failure).toBe(
+      "Neither token is for git.acme.dev, the host of this repository's origin: GITHUB_TOKEN is for github.com, and GITLAB_TOKEN is for gitlab.com. Give this block a token for git.acme.dev, with GITHUB_HOST=git.acme.dev or GITLAB_HOST=git.acme.dev, then run it again.",
+    )
+    const nowhere = await run(
+      {},
+      { repo: { ...github(), remote: "/srv/infra.git" } },
+      { env: { GITLAB_TOKEN: GITLAB } },
+    )
+    expect(nowhere.failure).toContain(
+      "Runbooks couldn't tell which host this repository's origin is on",
+    )
     const none = await run({}, { repo: github() }, { env: { GITHUB_TOKEN: "" } })
     expect(none.failure).toContain("This block has no GITHUB_TOKEN, GH_TOKEN or GITLAB_TOKEN")
-    expect([...both.pushes, ...none.pushes, ...both.opened, ...none.opened]).toEqual([])
+    const all = [both, neither, nowhere, none]
+    expect(all.flatMap((r) => [...r.pushes, ...r.opened])).toEqual([])
   })
 
   it("sends the token only to the host it is for, and only when that is origin's host", async () => {

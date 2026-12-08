@@ -4180,6 +4180,30 @@ describe("the token a clone sends", () => {
     }
   })
 
+  it("with a GitHub and a GitLab token, sends the one for the URL's host, and fails when both are", async () => {
+    const OTHER = "fake-other-token-a41c"
+    expect(await headerFor(REPO_URL, { GITHUB_TOKEN: TOKEN, GITLAB_TOKEN: OTHER })).toEqual({
+      header: `x-access-token:${TOKEN}`,
+      helper: "",
+    })
+    expect(
+      await headerFor("https://gitlab.com/acme/infra", {
+        GITHUB_TOKEN: OTHER,
+        GITLAB_TOKEN: TOKEN,
+      }),
+    ).toEqual({ header: `oauth2:${TOKEN}`, helper: "" })
+    const both = await cloneOf("https://git.acme.dev/acme/infra", {
+      GITHUB_TOKEN: TOKEN,
+      GITHUB_HOST: "git.acme.dev",
+      GITLAB_TOKEN: OTHER,
+      GITLAB_HOST: "git.acme.dev",
+    })
+    expect(both.failure).toBe(
+      "GITHUB_TOKEN and GITLAB_TOKEN are both for git.acme.dev, so the clone can't tell which to send. Name the block that signs in to git.acme.dev in `gitAuthId`, then run this block again.",
+    )
+    expect(both.sent).toBeUndefined()
+  })
+
   it("sends no token over plain http, nor to another host, nor with an SSH URL", async () => {
     expect(await headerFor("http://github.com/acme/infra", { GITHUB_TOKEN: TOKEN })).toBeUndefined()
     expect(
