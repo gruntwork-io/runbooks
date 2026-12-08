@@ -286,6 +286,18 @@ describe("summarizing a repository's changes with real git", () => {
     expect(numstat).toContain("-\t-\tblob.bin")
   })
 
+  // git stores a link as one line, its target, wherever it leads.
+  it("counts an untracked link as the one line git adds for it, to a file outside the repository or to none", async () => {
+    nodeFs.symlinkSync(at("outside", "secret.txt"), at("repo", "far.link"))
+    nodeFs.symlinkSync("missing.txt", at("repo", "dangling.link"))
+    const summary = await summarize(undefined)
+    expect(summary).toMatchObject({ files: 2, counted: 2, additions: 2, deletions: 0 })
+    git("add", "-N", ".")
+    const numstat = git("diff", "--numstat", "HEAD").toString()
+    expect(numstat).toContain("1\t0\tfar.link")
+    expect(numstat).toContain("1\t0\tdangling.link")
+  })
+
   // git refreshes the index entry of a file whose time changed, and writes
   // the index back under index.lock: a person's own git, started while
   // that is held, fails with "Unable to create index.lock". The summary is

@@ -6,12 +6,7 @@ import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import type { DiffEntry, GitClientShape, StatusEntry } from "../../services/GitClient.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeTestGitClient } from "../../test-utils/TestLayer.ts"
-import {
-  MAX_COUNTED_BYTES,
-  MAX_COUNTED_FILE_BYTES,
-  readRepositoryChanges,
-  repositoryChangeSummary,
-} from "./changes.ts"
+import { readRepositoryChanges, repositoryChangeSummary } from "./changes.ts"
 
 const FOLDER = "/work/s1/infra"
 
@@ -626,13 +621,24 @@ describe("summarizing a repository's changed files", () => {
       {
         files: {
           "early.bin": bytes(`${"line\n".repeat(10)}\0${"line\n".repeat(10)}`),
+          // A NUL as the 8,000th byte, the last git looks at, and as the 8,001st, the first it doesn't.
+          "edge.bin": bytes(`${"line\n".repeat(1_599)}abcd\0${"line\n".repeat(10)}`),
+          "past.dat": bytes(`${"line\n".repeat(1_600)}\0${"line\n".repeat(10)}`),
           "late.dat": bytes(`${"line\n".repeat(2_000)}\0${"line\n".repeat(10)}`),
         },
-        status: ["early.bin", "late.dat"].map((path) => ({ path, status: "??" })),
+        status: ["early.bin", "edge.bin", "past.dat", "late.dat"].map((path) => ({
+          path,
+          status: "??",
+        })),
       },
       undefined,
     )
-    expect(summary).toMatchObject({ files: 2, counted: 2, additions: 2_010, deletions: 0 })
+    expect(summary).toMatchObject({
+      files: 4,
+      counted: 4,
+      additions: 1_610 + 2_010,
+      deletions: 0,
+    })
   })
 
   it("counts the lines of the files it reads up to a size for each and for all together, and says how many it counted when it stops", async () => {
@@ -643,12 +649,13 @@ describe("summarizing a repository's changed files", () => {
         file.set(line.subarray(0, Math.min(line.length, bytes - at)), at)
       return file
     }
-    // One of the most a file may be, and one byte more: that file and those after it are not counted.
+    const mebibytes = (count: number) => count * 1024 * 1024
+    // One of 8 MiB, the most a file may be, and one byte more: that file and those after it are not counted.
     const exact = await summarize(
       {
         files: {
-          "a.txt": sized(MAX_COUNTED_FILE_BYTES),
-          "b.txt": sized(MAX_COUNTED_FILE_BYTES + 1),
+          "a.txt": sized(mebibytes(8)),
+          "b.txt": sized(mebibytes(8) + 1),
           "c.txt": sized(16),
         },
         status: ["a.txt", "b.txt", "c.txt"].map((path) => ({ path, status: "??" })),
@@ -658,20 +665,25 @@ describe("summarizing a repository's changed files", () => {
     expect(exact).toMatchObject({
       files: 3,
       counted: 1,
-      additions: MAX_COUNTED_FILE_BYTES / line.length,
+      additions: mebibytes(8) / line.length,
     })
-    // Files of the most each, until all together would pass what is read.
-    const each = MAX_COUNTED_FILE_BYTES
-    const fits = Math.floor(MAX_COUNTED_BYTES / each)
-    const names = Array.from({ length: fits + 1 }, (_, at) => `f${at}.txt`)
+    // Four files of 8 MiB, the 32 MiB read in all, then one byte more: that file is not counted.
+    const names = ["f0.txt", "f1.txt", "f2.txt", "f3.txt"]
     const together = await summarize(
       {
-        files: Object.fromEntries(names.map((name) => [name, sized(each)])),
-        status: names.map((path) => ({ path, status: "??" })),
+        files: {
+          ...Object.fromEntries(names.map((name) => [name, sized(mebibytes(8))])),
+          "f4.txt": sized(1),
+        },
+        status: [...names, "f4.txt"].map((path) => ({ path, status: "??" })),
       },
       undefined,
     )
-    expect(together).toMatchObject({ files: fits + 1, counted: fits })
+    expect(together).toMatchObject({
+      files: 5,
+      counted: 4,
+      additions: (4 * mebibytes(8)) / line.length,
+    })
   })
 
   it("is zero files and lines for a repository with nothing changed", async () => {

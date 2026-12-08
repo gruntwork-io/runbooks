@@ -266,8 +266,8 @@ export interface RepositoryChangeSummary {
  * all is about 0.03 seconds of counting line breaks, asked every few
  * seconds.
  */
-export const MAX_COUNTED_FILE_BYTES = 8 * 1024 * 1024
-export const MAX_COUNTED_BYTES = 32 * 1024 * 1024
+const MAX_COUNTED_FILE_BYTES = 8 * 1024 * 1024
+const MAX_COUNTED_BYTES = 32 * 1024 * 1024
 
 /** `path`, cut to `MAX_NESTED_PATH_CHARS` characters with `…` as the last when it was cut. */
 const cutPath = (path: string): string =>
