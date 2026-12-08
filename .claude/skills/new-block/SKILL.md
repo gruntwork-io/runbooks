@@ -5,7 +5,7 @@ description: Add a block (a new MDX tag) to Runbooks - settle its contract and c
 
 # Adding a block
 
-A block is its folder, `blocks/<name>/`, plus one or two registry lines, its window spec `e2e/<name>.spec.ts`, and the few files steps 4, 7, 9 and 10 name. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks section, "Adding a block" with it, holds the rules. This skill orders them into steps, each ending in a check. Read that section before step 1.
+A block is its folder, `blocks/<name>/`, plus one or two registry lines, its window spec `e2e/<name>.spec.ts`, and the few files steps 4, 7 and 9 name. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks section, "Adding a block" with it, holds the rules. This skill orders them into steps, each ending in a check. Read that section before step 1.
 
 Throughout, `<Tag>` is the MDX tag (PascalCase), `<name>` its folder in kebab case (`AwsAuth` is `aws-auth`), `<camelName>` its export in camel case (`awsAuth`), and `<case>` a fixture's folder. Work the steps in order: each check must pass before the next step.
 
@@ -93,7 +93,6 @@ Outside code, a block also changes:
 - `docs/src/content/docs/commands/watch.mdx`: a row, if it declares `cosmetic` props other than `title` and `description`.
 - `docs/cspell.json`: new words its docs page uses.
 - For a plugin-served credential block, its line in `blocks/fakes.ts` and its pin in `resources/plugins.lock` (step 8).
-- The coverage matrix's totals, which step 10 sets once the block is committed.
 
 Check:
 
@@ -197,22 +196,16 @@ Then write `e2e/<name>.spec.ts` for what a person does in the window beyond the 
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts   # every test passed
 ```
 
-## 10. Commit, then set the coverage totals
+## 10. Commit
 
-One file outside the folder changes with any new block, whatever its class: the totals below. The toy patches under `baseline/gate/toys/` hold each toy's own lines of the registry's files and nothing else of them, so a new block leaves them as they are. Remake one only to change its toy: `just gate-toy-block-put <name>`, then `just gate-toy-block-patch <name>`.
-
-- `baseline/gate/coverage.test.ts` holds the coverage matrix's totals, in a test's title and its `expect`. Set both to the counts `just gate-coverage` prints on its line "N covered, ... not applicable".
-
-Before you update it, one test fails: `baseline/gate/coverage.test.ts`, "the block coverage matrix's cells > counts N cells covered, ...", for the old totals.
+Commit the block. No file outside the folder and the ones steps 4 to 9 name changes with it. `baseline/gate/coverage.test.ts` works out the coverage matrix's totals from the registry and the fixtures, so a new block adds no count to it, and the toy patches under `baseline/gate/toys/` hold only each toy's own lines of the registry's files, so a new block leaves them as they are. Remake a toy's patch only to change that toy: `just gate-toy-block-put <name>`, then `just gate-toy-block-patch <name>`.
 
 Check:
 
 ```bash
 bun test --isolate baseline/gate/coverage.test.ts baseline/gate/entryPoints.test.ts baseline/gate/toyBlock.test.ts   # "0 fail"
-git status --short                                                                                                    # only the totals
+git status --short                                                                                                    # nothing
 ```
-
-Commit it.
 
 ## 11. The checks before the PR
 
@@ -227,7 +220,7 @@ just gate-toy-block-count         # exit 0
 just test-docs                    # spell check "Issues found: 0", the site builds, the link check passes
 just build && bunx playwright test --config e2e/playwright.config.ts e2e/<name>.spec.ts e2e/step-3-fixtures.spec.ts
                                   # every test passed
-git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/(coverage\.test\.ts|coverageLedger\.ts)|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
+git diff --name-only origin/main...HEAD | grep -vE '^(blocks/<name>/|e2e/<name>\.spec\.ts$|blocks/(index|views|inProcess|fakes)\.ts$|baseline/gate/coverageLedger\.ts|baseline/step3\.ts$|docs/|resources/plugins\.lock$|\.github/release-notes/unreleased\.md$)'
                                   # prints nothing: the block changed nothing but its folder, its spec and the files above
 ```
 
