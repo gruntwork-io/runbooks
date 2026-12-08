@@ -6,7 +6,11 @@
  * `electron.launch` returns, and its own readers take main's stdout and
  * stderr from the spawn, so what main writes before the fixture listens
  * never reaches the fixture. Here `app.whenReady()` resolves only once the
- * fixture calls `globalThis.runbooksE2eStart()`.
+ * fixture calls `globalThis.runbooksE2eStart()`. The app asks for
+ * `app.whenReady()` once its top level has run, so `globalThis.runbooksE2eLoaded`,
+ * which settles then, says every listener the app registers before it is
+ * ready is in place: a test can act on the app as the OS does before it
+ * starts (`LaunchOptions.beforeStart`).
  */
 import fs from "node:fs"
 import { app, BrowserWindow } from "electron"
@@ -25,7 +29,14 @@ let start
 const started = new Promise((resolve) => {
   start = resolve
 })
-app.whenReady = () => started.then(ready)
+let loaded
+globalThis.runbooksE2eLoaded = new Promise((resolve) => {
+  loaded = resolve
+})
+app.whenReady = () => {
+  loaded()
+  return started.then(ready)
+}
 globalThis.runbooksE2eStart = start
 
 // On macOS a test's window never takes the person's focus. The window is
