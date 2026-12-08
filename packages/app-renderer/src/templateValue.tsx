@@ -48,7 +48,9 @@ import {
   type ValuePart,
 } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
+import { tooLongToEnter } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { ValueNote } from "./valueNote.tsx"
 
 type FieldValue = NonNullable<FieldView["default"]>
 type Part = Extract<ValuePart, { readonly _tag: "Part" }>
@@ -205,12 +207,16 @@ function describe(part: Part): string {
  * One value as today's ValueChip: a chip that shows its value when that is
  * known and shown, else what it links to; pressed, a box in its place for
  * a value to use instead. A waiting chip is a link to its block, and its
- * pencil puts the box in its place.
+ * pencil puts the box in its place. A value that can't be entered
+ * (`refuse`) stays in the box, with why under it. A box whose value holds
+ * a character a reader doesn't see has the form's note under it
+ * (`ValueNote`), but a password box.
  */
 export function ValueChip({
   chip: { look, label, value, secret, description, waitsFor, reset, busy },
   disabled,
   onPage,
+  refuse,
   onEnter,
   onReset,
 }: {
@@ -218,11 +224,15 @@ export function ValueChip({
   readonly disabled: boolean
   /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
   readonly onPage: ReadonlySet<string>
+  /** Why `value` can't be entered, or undefined when it can. */
+  readonly refuse: (value: string) => string | undefined
   readonly onEnter: (value: string) => void
   readonly onReset: () => void
 }) {
   // What's in the box while the person is in it, or null when they aren't.
   const [draft, setDraft] = useState<string | null>(null)
+  // Why what's in the box wasn't entered.
+  const [refused, setRefused] = useState<string>()
   // How the person is leaving the box: Enter keeps what's in it, Escape drops it.
   const leaving = useRef<"enter" | "escape" | null>(null)
   // A value that reads a secret shows none, and its box starts empty.
@@ -287,17 +297,21 @@ export function ValueChip({
     const how = leaving.current
     leaving.current = null
     const entered = draft ?? initial
-    setDraft(null)
     // Enter keeps the value even as it was, so a part can be given that value,
     // or an empty one. Leaving the box otherwise keeps a change.
     const keep =
       how === "enter"
         ? look !== "entered" || entered !== initial
         : how !== "escape" && entered !== initial
+    const why = keep ? refuse(entered) : undefined
+    setRefused(why)
+    if (why !== undefined) return
+    setDraft(null)
     if (keep) onEnter(entered)
   }
+  const boxed = draft ?? initial
   return (
-    <span className="inline-flex max-w-full items-center align-middle">
+    <span className="inline-flex max-w-full flex-wrap items-center align-middle">
       {look === "entered" || draft !== null ? (
         <input
           type={secret ? "password" : "text"}
@@ -305,14 +319,18 @@ export function ValueChip({
           aria-label={`Value for ${named}`}
           title={`${named}: ${description}`}
           placeholder={secret ? "<redacted>" : named}
-          value={draft ?? initial}
+          value={boxed}
+          aria-invalid={refused === undefined ? undefined : true}
           // Only when it has just taken the chip's place.
           autoFocus={look !== "entered"}
           onFocus={(event) => {
             if (draft === null) setDraft(initial)
             event.currentTarget.select()
           }}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            setRefused(undefined)
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" && event.key !== "Escape") return
             event.preventDefault()
@@ -350,6 +368,14 @@ export function ValueChip({
           <RotateCcw aria-hidden="true" className="size-3" />
         </button>
       ) : null}
+      {refused === undefined ? null : (
+        <span className="form-error basis-full font-sans" role="alert">
+          {refused}
+        </span>
+      )}
+      {secret || (look !== "entered" && draft === null) ? null : (
+        <ValueNote value={boxed} className="basis-full font-sans" />
+      )}
     </span>
   )
 }
@@ -400,6 +426,7 @@ export function TemplateValue({
       chip={chipOf(part)}
       disabled={disabled}
       onPage={onPage}
+      refuse={(value) => tooLongToEnter({ [field.name]: [{ key: part.key, value }] })}
       onEnter={(value) => onPart(part.key, value)}
       onReset={() => onPart(part.key, null)}
     />

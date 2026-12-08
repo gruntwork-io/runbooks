@@ -13,13 +13,28 @@ import { holdsInvisibleCharacter, markedOneLine } from "@runbooks/core/protocol"
 const textOf = (value: unknown): string =>
   typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value)
 
-/** The note for `value`, or nothing. It has `data-value-note`, so a test can find it. */
-export function ValueNote({ value }: { readonly value: unknown }): ReactNode {
+/**
+ * The note for `value`, or nothing. It has `data-value-note`, so a test can
+ * find it. `className` places it, a span, where a paragraph can't go, as
+ * in a chip's line.
+ */
+export function ValueNote({
+  value,
+  className,
+}: {
+  readonly value: unknown
+  readonly className?: string
+}): ReactNode {
   const text = textOf(value)
   if (!holdsInvisibleCharacter(text)) return null
-  return (
+  const said = `This value holds characters no one can see: ${markedOneLine(text)}`
+  return className === undefined ? (
     <p className="form-value-note" role="note" data-value-note="">
-      {`This value holds characters no one can see: ${markedOneLine(text)}`}
+      {said}
     </p>
+  ) : (
+    <span className={`form-value-note ${className}`} role="note" data-value-note="">
+      {said}
+    </span>
   )
 }

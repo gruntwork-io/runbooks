@@ -195,7 +195,7 @@ sqlite3 sessions/db/sessions.db "SELECT id FROM sessions WHERE name = 'elegant-e
 
 ## What is encrypted
 
-The history can hold secrets: a password typed into a form, a script's outputs, sensitive ones too, what it wrote to `$RUNBOOK_ENV`, the end of its log with anything it printed, the text of the generated files you reviewed, and the keys and token an auth block signed in with. Runbooks encrypts the content of every history entry with the operating system's credential store before writing it to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
+The history can hold secrets: a password typed into a form, a value typed in place of a script's output, a script's outputs, sensitive ones too, what it wrote to `$RUNBOOK_ENV`, the end of its log with anything it printed, the text of the generated files you reviewed, and the keys and token an auth block signed in with. Runbooks encrypts the content of every history entry with the operating system's credential store before writing it to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
 
 Where it can't encrypt, as on Linux without a secret service, or after you refuse the Keychain's prompt on macOS, Runbooks saves no history entry, and writes a warning to its log. A session resumed there has its blocks as new, and keeps its directory and files.
 

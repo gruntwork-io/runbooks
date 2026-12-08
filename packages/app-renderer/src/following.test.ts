@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
+import { BlockId, DocumentView, LIMITS, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
-import { type FakeMain, fakeMain } from "./fakeMain.ts"
+import { dies, type FakeMain, fakeMain, fails } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
 
 // The window following a session: what it reads of the session's folder as it
@@ -35,8 +35,9 @@ const PREVIEW_TREE = {
 }
 
 /** A main with a trusted session whose folder is WORKING, and whose dialog picks `picked`. */
-const mainPicking = (picked: unknown) =>
+const mainPicking = (picked: unknown, answers: Readonly<Record<string, unknown>> = {}) =>
   fakeMain((tag) => {
+    if (tag in answers) return answers[tag]
     switch (tag) {
       case "GetSession":
         return {
@@ -114,6 +115,106 @@ describe("the window following a session", () => {
     expect(previewed).toEqual({ _tag: "Previewed", tree: PREVIEW_TREE })
     expect(main.asked.filter(({ tag }) => tag === "PreviewMarkdown")).toEqual([
       { tag: "PreviewMarkdown", payload: { text: "Adds the VPC module" } },
+    ])
+  })
+})
+
+describe("entering a value in place of an output a task's env reads", () => {
+  const USE = Schema.decodeSync(BlockId)("use")
+  const FETCH = Schema.decodeSync(BlockId)("fetch")
+  const enter = (answer: unknown, value: string | null) => {
+    const main = mainPicking({ _tag: "Cancelled" }, { EnterOutputs: answer })
+    return Effect.map(
+      Effect.promise(() =>
+        following(main, (followed) =>
+          followed.enterOutput(USE, { block: FETCH, key: "title" }, value),
+        ),
+      ),
+      (said) => ({ said, asked: main.asked.filter(({ tag }) => tag === "EnterOutputs") }),
+    )
+  }
+  const run = (answer: unknown, value: string | null) => Effect.runPromise(enter(answer, value))
+
+  it("sends the block, and the output's block and key with the value, and says nothing when the engine took it", async () => {
+    const { said, asked } = await run({ rejected: [] }, "Typed by hand")
+    expect(said).toBeUndefined()
+    expect(asked).toEqual([
+      {
+        tag: "EnterOutputs",
+        payload: {
+          session: SESSION,
+          block: "use",
+          outputs: [{ block: "fetch", key: "title", value: "Typed by hand" }],
+        },
+      },
+    ])
+    const reset = await run({ rejected: [] }, null)
+    expect(reset.asked.map(({ payload }) => payload)).toEqual([
+      { session: SESSION, block: "use", outputs: [{ block: "fetch", key: "title", value: null }] },
+    ])
+  })
+
+  it("says why the engine didn't take it: the env no longer reads the output, or the block's values would be too long", async () => {
+    const notRead = await run(
+      { rejected: [{ block: "fetch", key: "title", reason: "notRead" }] },
+      "x",
+    )
+    expect(notRead.said).toBe("It wasn't entered: the block's env no longer reads fetch.title.")
+    const tooLarge = await run(
+      { rejected: [{ block: "fetch", key: "title", reason: "tooLarge" }] },
+      "x",
+    )
+    expect(tooLarge.said).toBe(
+      "It wasn't entered: the values entered in place of this block's outputs would come to more than 1,048,576 characters as JSON, where a quote or a backslash counts as two.",
+    )
+  })
+
+  it("says what failed when the engine refuses the call or fails", async () => {
+    const unknown = await run(fails({ _tag: "UnknownBlock", session: SESSION, block: "use" }), "x")
+    expect(unknown.said).toBe("The engine has no block use in this runbook's session.")
+    const died = await run(dies({ name: "Error", message: "boom" }), "x")
+    expect(died.said).toStartWith("The engine failed")
+    expect(died.said).toContain("boom")
+  })
+
+  it("sends no value that comes to more than the values cap as JSON, and says so, naming the cap", async () => {
+    // Each quote is two characters as JSON: under the cap as text, over it as JSON.
+    const quotes = '"'.repeat(600_000)
+    const sent = JSON.stringify([{ block: "fetch", key: "title", value: quotes }]).length
+    expect([quotes.length < LIMITS.maxValuesChars, sent > LIMITS.maxValuesChars]).toEqual([
+      true,
+      true,
+    ])
+    const { said, asked } = await run({ rejected: [] }, quotes)
+    expect(asked).toEqual([])
+    expect(said).toBe(
+      `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`,
+    )
+  })
+})
+
+describe("entering a form's values", () => {
+  it("sends no values, parts or a view's values that come to more than the values cap as JSON, and says so, naming the cap", async () => {
+    const main = mainPicking({ _tag: "Cancelled" }, { SetValues: { errors: {}, sequence: 1 } })
+    const block = Schema.decodeSync(BlockId)("cfg")
+    const long = "a".repeat(LIMITS.maxValuesChars)
+    const said = await following(main, (followed) =>
+      Effect.all([
+        followed.enter(block, { name: long }),
+        followed.enter(block, {}, { name: [{ key: "k", value: long }] }),
+        // A view's values, as a page in an <Iframe> posts its outputs.
+        Effect.map(followed.act(block, { _tag: "SetValues", values: { name: long } }), (line) => ({
+          said: line,
+        })),
+      ]),
+    )
+    expect(main.asked.filter(({ tag }) => tag === "SetValues")).toEqual([])
+    const tooLong = (sent: unknown) =>
+      `Too long to enter: it comes to ${JSON.stringify(sent).length.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`
+    expect(said.map((entered) => entered.said)).toEqual([
+      tooLong({ name: long }),
+      tooLong({ name: [{ key: "k", value: long }] }),
+      tooLong({ name: long }),
     ])
   })
 })

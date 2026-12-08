@@ -413,19 +413,25 @@ export function followingOf(
     notKept,
     sessionFolder,
     act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
-    enter: (block, values, parts) =>
-      inTurn.withPermit(enterValues(engine, session, block, values, parts)),
-    enterOutput: (block, output, value) =>
-      inTurn.withPermit(
-        answered(
-          Effect.map(
-            engine.EnterOutputs({ session, block, outputs: [{ ...output, value }] }),
-            enteredOutputs,
-          ),
-          block,
-          (said) => said,
-        ),
-      ),
+    enter: (block, values, parts) => {
+      const long = valuesTooLong(values, parts)
+      return long === undefined
+        ? inTurn.withPermit(enterValues(engine, session, block, values, parts))
+        : Effect.succeed({ said: long, sequence: undefined })
+    },
+    enterOutput: (block, output, value) => {
+      const outputs = [{ ...output, value }]
+      const long = tooLongToEnter(outputs)
+      return long === undefined
+        ? inTurn.withPermit(
+            answered(
+              Effect.map(engine.EnterOutputs({ session, block, outputs }), enteredOutputs),
+              block,
+              (said) => said,
+            ),
+          )
+        : Effect.succeed(long)
+    },
     resolve: (block, approval, approve) =>
       inTurn.withPermit(
         answered(
@@ -538,7 +544,9 @@ const ask = (
         )
       case "ResetBlock":
         return Effect.as(engine.ResetBlock({ session, block }), undefined)
-      case "SetValues":
+      case "SetValues": {
+        const long = valuesTooLong(request.values, request.parts)
+        if (long !== undefined) return Effect.succeed(long)
         return Effect.map(
           engine.SetValues({
             session,
@@ -548,6 +556,7 @@ const ask = (
           }),
           entered,
         )
+      }
       case "ActOnCredential":
         return Effect.map(engine.ActOnCredential({ session, block, action: request.action }), acted)
       default: {
@@ -712,6 +721,26 @@ function entered(result: SetValuesResult): string | undefined {
     : rejected.map(([field, why]) => `${markedOneLine(field)}: ${why}`).join(" ")
 }
 
+const COUNT = new Intl.NumberFormat("en-US")
+
+/**
+ * Why values can't be sent as `sent`, or undefined: they come to more
+ * than `LIMITS.maxValuesChars` characters as JSON, the protocol's bound on
+ * the values, the parts or the outputs one call enters, which the engine
+ * client refuses to encode. A quote or a backslash is two
+ * characters as JSON.
+ */
+export const tooLongToEnter = (sent: unknown): string | undefined => {
+  const chars = JSON.stringify(sent).length
+  return chars > LIMITS.maxValuesChars
+    ? `Too long to enter: it comes to ${COUNT.format(chars)} characters as JSON, more than the ${COUNT.format(LIMITS.maxValuesChars)} Runbooks takes at once. A quote or a backslash counts as two.`
+    : undefined
+}
+
+/** Why a form's `values` and `parts` can't be sent, each bounded alone as the protocol bounds them, or undefined. */
+const valuesTooLong = (values: unknown, parts: unknown): string | undefined =>
+  tooLongToEnter(values) ?? (parts === undefined ? undefined : tooLongToEnter(parts))
+
 /** What entering a value in place of an output says, when it was not entered. */
 function enteredOutputs(result: EnterOutputsResult): string | undefined {
   const [first] = result.rejected
@@ -721,7 +750,7 @@ function enteredOutputs(result: EnterOutputsResult): string | undefined {
     case "notRead":
       return `It wasn't entered: the block's env no longer reads ${markedOneLine(`${first.block}.${first.key}`)}.`
     case "tooLarge":
-      return `It wasn't entered: the values entered in place of this block's outputs would come to more than ${LIMITS.maxValuesChars.toLocaleString("en-US")} characters.`
+      return `It wasn't entered: the values entered in place of this block's outputs would come to more than ${COUNT.format(LIMITS.maxValuesChars)} characters as JSON, where a quote or a backslash counts as two.`
     default: {
       const unhandled: never = first.reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

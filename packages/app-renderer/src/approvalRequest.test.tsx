@@ -16,7 +16,7 @@ import { makeNotKeptStore } from "./hidden.ts"
 // frame, as the person answers it, in a jsdom page (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, render, screen } = await import("@testing-library/react")
+const { act, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { Markdown } = await import("./markdown.tsx")
@@ -394,6 +394,48 @@ describe("an agent's request in its block's frame", () => {
       )
       expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
       expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", false)
+    })
+
+    it("draws an output its env reads as a chip that takes no value: the person approves the run as drawn", () => {
+      const reading = Schema.decodeUnknownSync(ShownView)({
+        index: 0,
+        nextRun: {
+          version: ASKED,
+          document: `sha256:${"a".repeat(64)}`,
+          scripts: [
+            {
+              source: { _tag: "Prop", prop: "command" },
+              language: "bash",
+              lines: 1,
+              invisible: [],
+            },
+          ],
+          env: [
+            {
+              name: "TITLE",
+              parts: [
+                {
+                  _tag: "Reference",
+                  source: { _tag: "Output", block: "fetch", key: "title" },
+                  state: { _tag: "Shown", value: "Fix typo" },
+                },
+              ],
+            },
+          ],
+        },
+      })
+      page(viewOf({ ...RUN, nextRunVersion: ASKED }), { block: SCRIPTED, shown: reading })
+      expect(drawnIn()).toEqual(["request"])
+      const chip = request()?.querySelector(".next-run-vars dd > [data-state]")
+      expect([chip?.tagName, chip?.getAttribute("data-state"), chip?.textContent]).toEqual([
+        "SPAN",
+        "linked",
+        "Fix typo",
+      ])
+      const asked = request()
+      if (asked === null) throw new Error("no request drawn")
+      expect(within(asked).queryByRole("button", { name: /^fetch\.title/ })).toBeNull()
+      expect(within(asked).queryByLabelText("Value for fetch.title")).toBeNull()
     })
 
     it("leaves the next run to the body for a request that names no version", () => {

@@ -460,7 +460,7 @@ describe("a task's next run, in its frame", () => {
     expect(asked.at(-1)).toEqual(["greet", "fetch.title", null])
   })
 
-  it("takes no value while the block runs, nor in an agent's request to run it, and says why the engine didn't take one", async () => {
+  it("takes no value while the block runs, and says why the engine didn't take one", async () => {
     const user = userEvent.setup()
     const env = [
       { name: "TITLE", parts: [reference(output("fetch", "title"), { _tag: "Waiting" })] },
@@ -485,6 +485,139 @@ describe("a task's next run, in its frame", () => {
     expect(within(frameOf("greet")).getByRole("status").textContent).toBe(
       "It wasn't entered: the block's env no longer reads fetch.title.",
     )
+  })
+
+  it("types in place of a sensitive output in a password box that starts empty", async () => {
+    const user = userEvent.setup()
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              { name: "TOKEN", parts: [reference(output("fetch", "token"), { _tag: "Hidden" })] },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    await user.click(
+      screen.getByRole("button", { name: "fetch.token: The output of fetch. It is sensitive." }),
+    )
+    const box = screen.getByLabelText("Value for fetch.token")
+    expect([
+      box.getAttribute("type"),
+      (box as HTMLInputElement).value,
+      box.getAttribute("placeholder"),
+    ]).toEqual(["password", "", "<redacted>"])
+  })
+
+  it("notes each character a reader doesn't see under a box that holds one, as a form's field does, but a password box", async () => {
+    const user = userEvent.setup()
+    // U+202E reverses the text after it; U+200B draws as nothing.
+    const [reverse, zeroWidth] = [String.fromCodePoint(0x202e), String.fromCodePoint(0x200b)]
+    const notes = () =>
+      Array.from(frameOf("greet").querySelectorAll("[data-value-note]"), (note) => note.textContent)
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              {
+                name: "ENTERED",
+                parts: [
+                  reference(output("fetch", "id"), {
+                    _tag: "Entered",
+                    value: { _tag: "Shown", value: `acct${reverse}-1` },
+                  }),
+                ],
+              },
+              {
+                name: "GIVEN",
+                parts: [
+                  reference(output("fetch", "name"), { _tag: "Shown", value: `a${zeroWidth}b` }),
+                ],
+              },
+              {
+                name: "SECRET",
+                parts: [reference(output("fetch", "token"), { _tag: "Hidden" })],
+              },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    // The entered value's box, which draws no mark.
+    expect(notes()).toEqual(["This value holds characters no one can see: acct[U+202E]-1"])
+    // A chip shows its value with the mark; its box, once clicked, is noted.
+    await user.click(screen.getByRole("button", { name: "fetch.name: a[U+200B]b" }))
+    expect(notes()).toEqual([
+      "This value holds characters no one can see: acct[U+202E]-1",
+      "This value holds characters no one can see: a[U+200B]b",
+    ])
+    await user.keyboard("{Escape}")
+    // A password box's value is the person's secret: nothing says it again.
+    await user.click(
+      screen.getByRole("button", { name: "fetch.token: The output of fetch. It is sensitive." }),
+    )
+    await user.keyboard(`x${reverse}y`)
+    expect(notes()).toEqual(["This value holds characters no one can see: acct[U+202E]-1"])
+  })
+
+  it("keeps a value too long to enter in its box, and says why there, naming the cap, without sending it", async () => {
+    const asked: Array<string | null> = []
+    const user = userEvent.setup()
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              {
+                name: "TITLE",
+                parts: [reference(output("fetch", "title"), { _tag: "Shown", value: "t" })],
+              },
+            ],
+          }),
+        ],
+        {
+          enterOutput: (_block, _read, value) =>
+            Effect.sync(() => {
+              asked.push(value)
+              return undefined
+            }),
+        },
+      ),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    // Under the cap as text, over it as JSON, where each quote is two characters.
+    const quotes = '"'.repeat(600_000)
+    await user.click(screen.getByRole("button", { name: "fetch.title: t" }))
+    const box = screen.getByLabelText("Value for fetch.title")
+    await user.clear(box)
+    await user.paste(quotes)
+    await user.keyboard("{Enter}")
+    expect(asked).toEqual([])
+    expect((box as HTMLInputElement).value).toBe(quotes)
+    expect(box.getAttribute("aria-invalid")).toBe("true")
+    const sent = JSON.stringify([{ block: "fetch", key: "title", value: quotes }]).length
+    expect(within(frameOf("greet")).getByRole("alert").textContent).toBe(
+      `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`,
+    )
+    // Escape drops it, and why.
+    await user.click(box)
+    await user.keyboard("{Escape}")
+    expect(screen.queryByLabelText("Value for fetch.title")).toBeNull()
+    expect(within(frameOf("greet")).queryByRole("alert")).toBeNull()
   })
 
   it("draws an inline script as the runbook has it, a {{ }} as text, with only its code, as today's, and no env list for a block with none", () => {

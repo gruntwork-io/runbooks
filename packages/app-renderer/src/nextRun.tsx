@@ -57,6 +57,7 @@ import { BlockLink } from "./blockLink.tsx"
 import type { BlockStatus } from "@runbooks/core/protocol"
 import { ScriptCode, ScriptText, undrawnCharacters } from "./scriptText.tsx"
 import { ScriptFacts } from "./sourceView.tsx"
+import { tooLongToEnter } from "./following.ts"
 import { type Chip, ValueChip } from "./templateValue.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -238,78 +239,89 @@ function ReferenceView({
   /** Whether a run gets the variable: none does one too large for a process (`tooLarge`). */
   readonly runGetsIt: boolean
 }) {
+  const words = (text: ReactNode) =>
+    text === undefined ? null : (
+      <>
+        {" "}
+        <span className="next-run-says">{text}</span>
+      </>
+    )
+  if (source._tag === "Output")
+    return (
+      <>
+        <ValueChip
+          chip={outputChip(source, state)}
+          disabled={onOutput === undefined}
+          onPage={onPage}
+          refuse={(value) => tooLongToEnter([{ block: source.block, key: source.key, value }])}
+          onEnter={(value) => onOutput?.(source, value)}
+          onReset={() => onOutput?.(source, null)}
+        />
+        {words(outputSays(source, state, status, onPage, runGetsIt))}
+      </>
+    )
   const label = labelOf(source)
-  const named = <ScriptText text={label} oneLine />
-  const chip = (text: ReactNode) =>
-    source._tag === "Output" ? (
-      <ValueChip
-        chip={outputChip(source, state)}
-        disabled={onOutput === undefined}
-        onPage={onPage}
-        onEnter={(value) => onOutput?.(source, value)}
-        onReset={() => onOutput?.(source, null)}
-      />
-    ) : (
+  return (
+    <>
       <span className="next-run-ref" data-state={state._tag} title={markedOneLine(label)}>
         <Link2 aria-hidden="true" />
-        <span>{text}</span>
+        <span>
+          {state._tag !== "Shown" ? (
+            <ScriptText text={label} oneLine />
+          ) : state.value === "" ? (
+            <em>(empty)</em>
+          ) : (
+            <ScriptText text={state.value} />
+          )}
+        </span>
       </span>
-    )
+      {/* The protocol has a value entered only in place of an output (`EnvPart`). */}
+      {words(state._tag === "Entered" ? undefined : says(source, state, status, onPage, runGetsIt))}
+    </>
+  )
+}
+
+/** What an output's reference reads now in words, when that is no value. */
+function outputSays(
+  source: Output,
+  state: Reference["state"],
+  status: BlockStatus | undefined,
+  onPage: ReadonlySet<string>,
+  runGetsIt: boolean,
+): ReactNode {
+  if (state._tag !== "Entered") return says(source, state, status, onPage, runGetsIt)
+  const { value } = state
+  return (
+    <>
+      {value._tag === "Hidden"
+        ? "hidden: it may be sensitive; "
+        : value._tag === "Skipped"
+          ? `${skipped(runGetsIt)}; `
+          : ""}
+      typed in place of the output of <BlockLink block={source.block} onPage={onPage} />
+    </>
+  )
+}
+
+/** What a reference that reads no value entered reads now in words, when that is no value. */
+function says(
+  source: Reference["source"],
+  state: Exclude<Reference["state"], { readonly _tag: "Entered" }>,
+  status: BlockStatus | undefined,
+  onPage: ReadonlySet<string>,
+  runGetsIt: boolean,
+): ReactNode {
   switch (state._tag) {
     case "Shown":
-      return chip(state.value === "" ? <em>(empty)</em> : <ScriptText text={state.value} />)
+      return undefined
     case "Hidden":
-      return (
-        <>
-          {chip(named)} <span className="next-run-says">hidden: it is sensitive</span>
-        </>
-      )
+      return "hidden: it is sensitive"
     case "Waiting":
-      return (
-        <>
-          {chip(named)}{" "}
-          <span className="next-run-says">
-            <WaitsFor source={source} status={status} onPage={onPage} />
-          </span>
-        </>
-      )
+      return <WaitsFor source={source} status={status} onPage={onPage} />
     case "Missing":
-      return (
-        <>
-          {chip(named)} <span className="next-run-says">missing: a run fails</span>
-        </>
-      )
+      return "missing: a run fails"
     case "Skipped":
-      return (
-        <>
-          {chip(named)} <span className="next-run-says">{skipped(runGetsIt)}</span>
-        </>
-      )
-    case "Entered": {
-      const { value } = state
-      return (
-        <>
-          {chip(
-            value._tag !== "Shown" ? (
-              named
-            ) : value.value === "" ? (
-              <em>(empty)</em>
-            ) : (
-              <ScriptText text={value.value} />
-            ),
-          )}{" "}
-          <span className="next-run-says">
-            {value._tag === "Hidden"
-              ? "hidden: it may be sensitive; "
-              : value._tag === "Skipped"
-                ? `${skipped(runGetsIt)}; `
-                : ""}
-            typed in place of the output of{" "}
-            {source._tag === "Output" ? <BlockLink block={source.block} onPage={onPage} /> : named}
-          </span>
-        </>
-      )
-    }
+      return skipped(runGetsIt)
     default: {
       const unhandled: never = state
       throw new Error(`The window has no words for the value ${JSON.stringify(unhandled)}.`)
