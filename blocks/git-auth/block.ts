@@ -29,6 +29,9 @@
  *   the hosts the provider knows, each badged where it was found, a Reload
  *   that looks again, and on GitLab today's Instance URL field, whose host
  *   is refused over http:// as any typed host is.
+ *   A signed-in block that pins no host has Switch host, which opens that
+ *   form again, at the provider it signed in at, and keeps the login until
+ *   the sign-in there ends well (`Ready.switch`).
  * - Its sign-in methods: "Sign in with GitHub" (GitHub's device flow, with
  *   the OAuth app `oauthClientId` names for an enterprise host, asking for
  *   `oauthScopes`, `repo` by default) and Personal Access Token. GitLab has
@@ -248,7 +251,8 @@ const INSTANCE_URL_FIELD: NonNullable<LevelLook["typed"]> = {
 /**
  * Whether the sign-in form asks the host, as today's host picker above the
  * tabs: on a block that pins its provider and not its host. One that pins
- * neither asks the provider first, then the host, once the person signs in.
+ * neither asks the provider first, then the host, once the person signs in
+ * (the form of a switch asks its host: `levelLooksOf`).
  */
 const asksHost = (p: Written): boolean =>
   pinnedProvider(p) !== undefined && writtenHost(p) === undefined
@@ -257,11 +261,15 @@ const asksHost = (p: Written): boolean =>
  * The host picker's words, on a block that asks the host in its form:
  * "GitLab host", with GitLab's Instance URL field always shown. GitHub's
  * picker has none, and its Other instance… opens one, as the engine's
- * typed host does.
+ * typed host does. A block that pins no provider and no host asks no host
+ * in its signed-out form, but gives a look for the form of a switch, which
+ * asks the host at the provider the block signed in at: "Host", and the
+ * field Other instance… opens.
  */
 const levelLooksOf = (p: GitAuthProps): { readonly [level: string]: LevelLook } | undefined => {
   const provider = pinnedProvider(p)
-  if (provider === undefined || !asksHost(p)) return undefined
+  if (writtenHost(p) !== undefined) return undefined
+  if (provider === undefined) return { [LEVELS.host]: { label: "Host" } }
   return {
     [LEVELS.host]: {
       label: `${PROVIDER_LABELS[provider]} host`,
