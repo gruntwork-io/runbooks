@@ -491,8 +491,6 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 
 ## Changes from earlier versions
 
-- `cloud="usgovernment"` signs in to Azure Government. See [Azure Government](#azure-government).
-- A run gets `ARM_ENVIRONMENT`, the sign-in's cloud, and the block publishes it as an output. See [Giving blocks the sign-in](#giving-blocks-the-sign-in).
 - In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
 - A service principal signs in with a federated token, typed in the **Service Principal** tab or found in the environment. See [Workload identity federation](#workload-identity-federation). Earlier versions took a client secret or a certificate only.
 - `methods` chooses the tabs the block shows. Earlier versions showed all three.
@@ -503,14 +501,13 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - `tenantId` fills in each tab's **Tenant ID**, which the user can still change; a sign-in to another tenant is then refused. It was locked.
 - `requiredRoles` can read a form's field or a block's output.
 - The user chooses the tenant, then the subscription, one list at a time, with **None** for no subscription.
-- A signed-in block can change its tenant or subscription without signing in again. See [Changing the tenant or subscription](#changing-the-tenant-or-subscription).
+- **Change subscription** shows when `tenantId` pins the tenant. Before, only a sign-in with nothing pinned could change, with **Change tenant**. See [Changing the tenant or subscription](#changing-the-tenant-or-subscription).
 - A sign-in that lacks a required role asks the user to sign in again. The subscription list didn't close, so another subscription could be chosen. The block no longer explains how a Global Administrator gets User Access Administrator at `/`.
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, is a configuration error when the runbook opens, not an error the block shows when it starts. An empty prefix is one too: write `'env'`.
 - The card doesn't show a guest's home tenant.
-- The tenant rows come from the engine, not from a script the window runs, so they appear once the block is signed in and never flash while they are checked again. A step that needs a role no longer starts for a tenant the sign-in can't reach, and nothing is recorded as its failure. See [Tenants the runbook uses](#tenants-the-runbook-uses).
+- The tenant rows come from the engine, not from a script the window runs, so they appear once the block is signed in. A step that needs a role no longer starts for a tenant the sign-in can't reach, and nothing is recorded as its failure. See [Tenants the runbook uses](#tenants-the-runbook-uses).
 - A tenant's ID isn't a block output: a step that needs one names its role in `azureTenants` and reads `AZURE_TENANT_<ROLE>`.
 - A step that names the roles it needs in `azureTenants` names the sign-in in `envFrom`. `azureAuthId` still works, with the warning it gives anywhere, but isn't written for it.
-- **Sign in to** *tenant* is on a row that couldn't be checked, as well as one that needs MFA or a sign-in, since the sign-in may be what fixes it.
 - A row shows the tenant's name and ID: its display name, else its domain.
 - A step doesn't wait for a role that hasn't been checked yet, only for one whose check said the sign-in can't reach it.
 - A role's `id` that is no tenant ID or domain name, is empty with no `optional`, or is more than 256 characters, shows **Bad ID** and holds the steps that need it. A role's name has at most 64 characters, and its `label` and `when` 200.

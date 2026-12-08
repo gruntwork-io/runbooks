@@ -177,6 +177,10 @@ tests:
 
 See [Configuration errors](/authoring/testing/#configuration-errors).
 
+## Some test file settings aren't built yet
+
+Earlier versions ran a test file's `working_dir`, an `output_path` other than `generated`, `use_temp_working_dir: false`, `cleanup` steps and `script` assertions. This version doesn't yet: a test case that uses one fails and says so. See [Testing](/authoring/testing/).
+
 ## `envFrom` replaces the `*AuthId` props
 
 Earlier versions named credentials with five props: `awsAuthId`, `googleAuthId`, `azureAuthId`, `githubAuthId` and `gitAuthId`. Now one ordered list, `envFrom`, names every block a script takes variables from, auth blocks and scripts alike. On a block that takes `envFrom`, which is a Command, Check, Finish, Prerequisites, GitClone or GitPullRequest (GitHubPullRequest and GitLabMergeRequest included), each `*AuthId` that isn't the block's own prop still works as one more `envFrom` source, after `envFrom`'s own, with a warning that gives the `envFrom` to write:
@@ -203,7 +207,7 @@ On `<GitClone>` and the pull request blocks, `gitAuthId` is the block's own prop
 
 ## A script runs as written
 
-Earlier versions filled in a `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a Command's or Check's script before it ran, and showed a note above a script that did. Now a script runs as written: Runbooks fills in no `{{ }}` in it, and a script makes a block wait for nothing. A value reaches a script only through the block's `env` prop.
+Earlier versions filled in a `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a Command's or Check's script before it ran, and showed a warning above it until those values were filled in. Now a script runs as written: Runbooks fills in no `{{ }}` in it, and a script makes a block wait for nothing. A value reaches a script only through the block's `env` prop.
 
 `runbooks validate` and the app warn at each `{{ .inputs.X }}` and `{{ .outputs.B.K }}` in a script, and at a `.inputs` or `.outputs` it reads whole, as in `{{ index .inputs "X" }}`, `{{ toJson .inputs }}` or `{{ range $k, $v := .inputs }}`, with the `env` entry to write in its place. The block still runs. A script that writes one for a template to fill later, such as a `boilerplate.yml`, gets the warning too: to write one on purpose, split its braces with the shell's quotes, as in `echo '{''{ .inputs.name }}'`. The [Command docs](/authoring/blocks/command/#values-in-the-script) show how in a heredoc.
 
@@ -503,8 +507,8 @@ See [Prerequisites](/authoring/blocks/prerequisites/).
 
 - It needs `title`.
 - Setting both `command` and `path` is a configuration error. Earlier versions ran `command`.
-- An `<Inputs>` in its next steps is a block of its own: the final check doesn't read it, and **Finish** doesn't wait for it.
-- A `<Finish>` with `autoCollapse` folds as it finishes, without the celebration.
+- As in earlier versions, an `<Inputs>` in its next steps is a block of its own: the final check doesn't read it, and **Finish** doesn't wait for it.
+- A `<Finish>` with `autoCollapse` folds as it finishes, without the celebration. Earlier versions ignored `autoCollapse` on a Finish.
 - Once a `<Finish>` with no final check is done, it keeps **Finish** disabled and shows a **Reset** beside it. Earlier versions showed **Finish** disabled, with no **Reset**.
 
 See [Finish](/authoring/blocks/finish/).
@@ -521,6 +525,7 @@ See [Iframe](/authoring/blocks/iframe/).
 ### Admonition
 
 - A sensitive field or output shows `<redacted>`. Earlier versions showed a sensitive field's value.
+- `storageKey` without `allowPermanentHide={true}`, and `allowPermanentHide={true}` without `confirmationText` or `storageKey`, are configuration errors. Earlier versions ignored them.
 
 See [Admonition](/authoring/blocks/admonition/).
 

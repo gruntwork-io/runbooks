@@ -318,7 +318,6 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - The block needs a `title`. Before, it defaulted to "Clone Repository".
 - A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Before, the block used `gitAuthId`.
 - `awsAuthId`, `googleAuthId` and `azureAuthId` work as more `envFrom` sources, each with a warning that gives the `envFrom` to write. Before, the block took only `gitAuthId` and `githubAuthId`.
-- The clone's settings are a form: the user edits **Ref**, **Repo Path** and **Local Path** in **Additional Settings** and clicks **Clone**. On the local source the same button says **Use This Repo**, as before.
 - **Clone** stays clickable while the only problem is the form's own fields: clicking it clones nothing, shows each field's message, and says how many there are. Before, it was off while **Git URL** was empty.
 - A clone into a folder that is already there asks to **Delete & Clone**, **Use existing** or **Cancel**. Before, it offered **Delete & Clone** and **Cancel**. **Use existing** is new: it uses a checkout of the same repository as the clone's result.
 - Once the block is done, **Clone again**, or **Stop using this repo** on the local source, takes the place of **Clone** (or **Use This Repo**) in the buttons below the result, where earlier versions drew it in the result's heading. It starts the block over as before: the blocks that read its outputs or its repository wait for it again, the folder stays, and the form comes back.
@@ -326,7 +325,8 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - A local checkout must be its top folder. Before, any folder inside a checkout worked.
 - A local checkout needs Git 2.38 or later. Before, Git 2.31 to 2.37 worked too, with a check of their own for folders of repository files.
 - A local checkout with more than 1,000 submodules, nested ones included, with submodules nested more than 8 deep, or with a submodule whose path isn't UTF-8 text, fails the run, as does one whose config or index git can't read within 5 seconds (see [Git and a folder's own config](#git-and-a-folders-own-config)). Before, the block read neither.
-- `prefilledLocalPath` and `prefilledRepoDir` that leave the working folder, and a `prefilledRepoPath` that leaves the repository, are configuration errors. Before, they failed when the user clicked.
+- On the local source, the folder is checked when the user clicks **Use This Repo**, and the result shows its repository. Before, typing a folder showed what it found, with its remote, or a warning when it wasn't a repository, and **Use This Repo** stayed off until it was one.
+- A `prefilledLocalPath` that leaves the working folder, and a `prefilledRepoPath` that leaves the repository, are configuration errors. Before, they failed when the user clicked. A `prefilledRepoDir` outside the working folder is one too. Before, the block used that folder, an absolute path included.
 - A Local Path, `prefilledLocalPath` or `prefilledRepoDir` that names a `.git` folder is refused, and a repository named `.git` clones into `repo`. Before, the block cloned into such a folder.
 - A repository with no commits fails the run. Before, the block offered **Create default branch**, which pushed an empty commit to the remote.
 - A run stops at 10 minutes, and a clone from **Git URL** at 2 GiB, 100,000 files and folders, or a path longer than the system opens; an adopted checkout's clone has only the time limit (see [Limits](#limits)). Before, a clone had no limit.
@@ -344,4 +344,3 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - In a resumed session, a check that can't tell (an older Git, a config git can't read, a folder that can't be read) keeps the repository. Before, the block started over.
 - In a resumed session, the block doesn't check which branch the repository is on. Before, it said when the repository was on another branch than the one it cloned or found.
 - A run that fails because the block `gitAuthId` or `envFrom` names can't give it its token links to that block (see [Private repositories](#private-repositories)). Before, the error named no block.
-- The message that the repository is gone goes when the block runs again. Before, it stayed until a run succeeded.

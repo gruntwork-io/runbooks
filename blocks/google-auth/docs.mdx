@@ -433,7 +433,6 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - A `defaultTab` that names no tab, such as `"keys"`, is a configuration error. The block opened **Service Account Key**. One that reads a value is checked once filled.
 - `title` is required. It was "Google Cloud Authentication" by default.
 - The credentials reach only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the credentials](#giving-blocks-the-credentials).
-- The region and zone come from `defaultRegion` and `defaultZone`, or the login.
 - **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** lists the machine's configurations in a menu, with no search, and with no project or region beside each. It greys none out: one set up for another account says so in its name, and the sign-in refuses it, naming both accounts.
 - **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
 - With one method in `methods`, the block shows its one tab. It showed the method with no tabs.
