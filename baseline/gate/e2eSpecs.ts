@@ -744,6 +744,17 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
+        what: "the issues banner showing no issue (:580): clone-test, a GitClone with no gitAuthId in a runbook with one git credential block, now warns",
+        change: "unnamedGitCredential",
+        cites: [
+          {
+            file: "e2e/kitchen-sink.spec.ts",
+            test: "opens clean but for its three *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all 39 block ids at once",
+            asserts: "await expectCleanRunbook(page, { warnings: WARNINGS, ...FIRST_DRAW })",
+          },
+        ],
+      },
+      {
         what: "gen-file-tpl writing its file, now on a click on Generate",
         change: "generateButton",
         cites: [

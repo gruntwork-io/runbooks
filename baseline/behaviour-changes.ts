@@ -1,5 +1,5 @@
 /**
- * The fifty-three behaviour changes the rebuild makes on purpose
+ * The fifty-four behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -73,6 +73,7 @@ export type BehaviourChange =
   | "forgeTokensOutOfGit"
   | "cloneTokenByHost"
   | "pullRequestProviderByToken"
+  | "unnamedGitCredential"
 
 interface Change {
   readonly before: string
@@ -697,6 +698,23 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Without provider or a login, the provider is the one whose token the run has, or of two, the one whose token is for origin's host; two for it, neither, or none fail the run, saying what to set",
     unpinned:
       "A pull request block pushes, so no runbook test runs one, and the old e2e specs that open a runbook with one (electron/e2e/kitchen-sink.spec.ts, web/e2e/test-sample-runbooks.spec.ts) check only that it renders. blocks/git-pull-request/block.test.ts tests the new behaviour.",
+  },
+  /**
+   * A block that takes `gitAuthId` and leaves it out, in a runbook with one
+   * git credential block (packages/core/src/document/parse.ts,
+   * `unnamedGitCredentials`). Today's app warned of nothing, and its GitHub
+   * repository browser used any GitHub token the session held. The rebuilt
+   * browser and Labels list only through `gitAuthId`, so the warning says
+   * to name the block. No patch adds `gitAuthId` to the fixtures that warn
+   * (kitchen-sink's clone-test, feature-demos/git-clone's clone-generic and
+   * clone-helper): a warning fails no runbook test, and naming the block
+   * would make each clone wait for a sign-in its test skips.
+   */
+  unnamedGitCredential: {
+    before:
+      "A GitClone or pull request block with no gitAuthId, in a runbook with one git credential block, has no warning",
+    after:
+      "It has a configuration warning that names the block to write in gitAuthId, says what the block lacks without it, and says the block then waits for it to sign in",
   },
 }
 
