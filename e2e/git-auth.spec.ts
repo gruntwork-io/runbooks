@@ -717,9 +717,11 @@ test.describe("GitAuth in the window", () => {
   }, testInfo) => {
     const REFUSED = "fake-refused-token-5b3a"
     const REPLACED = "fake-replacing-token-9d41"
+    // GitLab's client asks again with PRIVATE-TOKEN after a 401 for a Bearer token, which the stand-in
+    // doesn't see as a token: it answers 401 to every /user with no Bearer, so a refused token stays refused.
     const forge = await forgeStandIn(({ method, url, authorization }) =>
       method === "GET" && url === "/api/v4/user"
-        ? authorization === `Bearer ${REFUSED}`
+        ? authorization === undefined || authorization === `Bearer ${REFUSED}`
           ? [401, { message: "401 Unauthorized" }]
           : [200, { id: 1, username: "tanuki", name: "Tanuki E2E" }]
         : [404, { message: "404 Not Found" }],
@@ -786,10 +788,10 @@ test.describe("GitAuth in the window", () => {
       await gitlab.getByRole("button", { name: "Authenticate" }).click()
       await expect(gitlab.getByText("Signed in.")).toBeVisible()
       await expect(cardOf(page, "gitlab")).toHaveText(card)
-      // The host was asked about each token typed, none but those, and glab's was never read or dropped.
+      // The host was asked about each token typed, none but those (the retry with PRIVATE-TOKEN has no Bearer).
       expect(
         forge.received
-          .filter(({ url }) => url === "/api/v4/user")
+          .filter(({ url, authorization }) => url === "/api/v4/user" && authorization !== undefined)
           .map(({ authorization }) => authorization),
       ).toEqual([`Bearer ${TYPED}`, `Bearer ${REFUSED}`, `Bearer ${REPLACED}`])
     } finally {
