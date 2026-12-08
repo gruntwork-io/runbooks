@@ -7,12 +7,10 @@ import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
 import {
   DEFAULT_GITHUB_OAUTH_CLIENT_ID,
-  configuredGhHost,
   detectCliCredentials,
   detectEnvCredentials,
   detectGhConfigHosts,
   detectHostsYmlCredentials,
-  githubEnvBindings,
   githubEnvCredentialForHost,
   githubEnvTokenVarsForHost,
   githubSessionEnv,
@@ -21,6 +19,7 @@ import {
   parseGhHostsToken,
   resolveOAuthClientId,
 } from "./auth.ts"
+import { configuredGhHost, githubEnvBindings } from "../git/github-host.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"

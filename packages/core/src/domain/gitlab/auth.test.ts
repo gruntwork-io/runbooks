@@ -13,10 +13,10 @@ import {
   parseGlabExpiry,
   readGlabHostMeta,
   enumerateGlabHosts,
-  envTokenHost,
   mayAutoSendEnvToken,
   mayAutoSendGlabToken,
 } from "./auth.ts"
+import { envTokenHost } from "../git/gitlab-host.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"

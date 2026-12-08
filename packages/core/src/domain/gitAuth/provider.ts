@@ -44,21 +44,24 @@ import type {
 import type { InProcessProvider } from "../../credential/inProcess.ts"
 import { CREDENTIAL_LIMITS } from "../../credential/plugin.ts"
 import type { DeviceFlowStart, OAuthPollResult } from "../../services/GitHubClient.ts"
-import { DEFAULT_GITHUB_HOST, githubHostKind } from "../git/github-host.ts"
-import { hostToBaseUrl, tryNormalizeGitLabHost } from "../git/gitlab-host.ts"
 import {
   configuredGhHost,
+  DEFAULT_GITHUB_HOST,
   githubEnvBindings,
+  githubHostKind,
+} from "../git/github-host.ts"
+import {
+  configuredEnvHost,
+  envTokenHost,
+  hostToBaseUrl,
+  tryNormalizeGitLabHost,
+} from "../git/gitlab-host.ts"
+import {
   githubEnvCredentialForHost,
   oauthUnavailableMessage,
   resolveOAuthClientId,
 } from "../github/auth.ts"
-import {
-  configuredEnvHost,
-  envTokenHost,
-  GITLAB_TOKEN_ENV_VARS,
-  mayAutoSendEnvToken,
-} from "../gitlab/auth.ts"
+import { GITLAB_TOKEN_ENV_VARS, mayAutoSendEnvToken } from "../gitlab/auth.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import {
   CLI_SOURCE,

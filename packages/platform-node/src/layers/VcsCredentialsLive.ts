@@ -33,7 +33,6 @@ import {
   detectHostsYmlCredentials,
   detectGhConfigHosts,
   cliScopes as detectGhCliScopes,
-  configuredGhHost,
   GH_ENV_OVERRIDES,
 } from "@runbooks/core/domain/github/auth"
 import {
@@ -44,7 +43,6 @@ import {
   readGlabTokenForHost,
   mayAutoSendEnvToken,
   mayAutoSendGlabToken,
-  envTokenHost,
   GLAB_ENV_OVERRIDES,
 } from "@runbooks/core/domain/gitlab/auth"
 import type { GlabCliRead } from "@runbooks/core/domain/gitlab/auth"
@@ -57,10 +55,12 @@ import { buildCliEnv } from "@runbooks/core/domain/git/cli-token"
 import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import {
   DEFAULT_GITLAB_HOST,
+  envTokenHost,
   isGitLabHost,
   tryNormalizeGitLabBaseUrl,
 } from "@runbooks/core/domain/git/gitlab-host"
 import {
+  configuredGhHost,
   DEFAULT_GITHUB_HOST,
   isGitHubHost,
   tryNormalizeGitHubHost,
