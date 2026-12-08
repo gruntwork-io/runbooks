@@ -1,6 +1,6 @@
 /**
  * Launching the app as a person does: with a runbook on the command
- * line, with none, and again while it runs.
+ * line, with none, and again while it runs, or a file the OS opens with it.
  *
  * Runs against the build in app-out/: `just test-e2e` builds it first.
  * Each test launches it through the shared fixture (fixtures.ts).
@@ -271,6 +271,29 @@ test.describe("launching the app", () => {
       ])
     },
   )
+
+  // macOS gives a double-click in Finder as an `open-file` event, which the
+  // test emits as the OS does: a click in Finder, and a start of the app by
+  // one, show only in a packaged app on macOS.
+  test("given a file by an open-file event, shows that runbook in the window and keeps the one it showed open", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
+    await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
+    const walk = path.join(WALK, "runbook.mdx")
+
+    await runInMain(
+      app,
+      ({ app: electron }, file) => {
+        electron.emit("open-file", { preventDefault() {} }, file)
+      },
+      walk,
+    )
+
+    await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
+    expect(app.windows()).toHaveLength(1)
+    expect(await openRunbooks(page)).toEqual([path.join(RUNBOOK_FOLDER, "runbook.mdx"), walk])
+  })
 
   test(
     "again with no runbook focuses the first window and opens nothing",

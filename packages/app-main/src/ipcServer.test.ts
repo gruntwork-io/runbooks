@@ -37,6 +37,7 @@ import {
   followDropped,
   type Launch,
   type Launches,
+  makeFileLaunches,
   makeLaterLaunches,
   MAX_NOTICE_LINE,
   MAX_WAITING_LAUNCHES,
@@ -671,7 +672,7 @@ const launchesOf = (
   shown: string[] = [],
   watch: WatchMode = "notice",
 ): Launches => ({
-  first,
+  takeFirst: () => first,
   later,
   watch,
   clones: path.join(folder, "user data", "v1", "clones"),
@@ -1416,6 +1417,49 @@ describe("a launch that names no runbook", () => {
       1,
     )
     expect(sessions).toEqual([app, infra])
+    expect(shown).toEqual(["shown"])
+    expect(logged).toEqual([])
+  })
+
+  /**
+   * The app's first launch and the files the OS asks it to open, as main
+   * wires them: `before` is heard before `serveLaunch` takes the first
+   * launch, and `after` once it has.
+   */
+  const withFiles = (
+    first: Launch,
+    before: ReadonlyArray<string>,
+    after: ReadonlyArray<string> = [],
+  ) =>
+    Effect.runSync(
+      Effect.gen(function* () {
+        const later = yield* makeLaterLaunches()
+        const files = makeFileLaunches(first, later, (line) => logged.push(line))
+        for (const file of before) files.openFile(file)
+        const taken = files.takeFirst()
+        for (const file of after) files.openFile(file)
+        return { first: taken, later: yield* Queue.clear(later) }
+      }),
+    )
+
+  it("opens a file a cold start's double-click gives, in the place of the session the start would resume", async () => {
+    await startApp({ argument: FIXTURE, startedIn: folder })
+    // A start with nothing to open resumes that session...
+    expect((await startApp({ startedIn: folder })).sessions.map(({ file }) => file)).toEqual([
+      fixture,
+    ])
+    // ...and one a file opens does not.
+    const { first, later } = withFiles({ startedIn: folder }, [one()])
+    const { sessions, shown } = await startApp(first, later)
+    expect(sessions.map(({ file }) => file)).toEqual([path.join(folder, "one.mdx")])
+    expect(shown).toEqual([])
+    expect(logged).toEqual([])
+  })
+
+  it("opens a file a running app is given beside the runbook it shows, and shows it", async () => {
+    const { first, later } = withFiles({ argument: FIXTURE, startedIn: folder }, [], [one()])
+    const { sessions, shown } = await startApp(first, later, 1)
+    expect(sessions.map(({ file }) => file)).toEqual([fixture, path.join(folder, "one.mdx")])
     expect(shown).toEqual(["shown"])
     expect(logged).toEqual([])
   })

@@ -54,7 +54,11 @@
  * A second launch on the same user data folder quits at once. The first
  * focuses its window, and opens the runbook the second names, if any, from
  * the folder the second started in. Once it is open, main reloads the page,
- * which shows the session the engine opened last.
+ * which shows the session the engine opened last. A file macOS opens with
+ * the app (`open-file`: a double-click in Finder, Open With) is one launch
+ * more, as a path on the command line is (`makeFileLaunches`): on a cold
+ * start it opens in place of a session the app would resume, and in a
+ * running app it opens as a second launch's runbook does.
  *
  * Quitting stops the engine first: its sessions close, and a script still
  * running is sent SIGTERM. The app exits once each such script has ended
@@ -114,6 +118,7 @@ import {
   launchOf,
   laterLaunch,
   followDropped,
+  makeFileLaunches,
   makeLaterLaunches,
   oneBoxAtATime,
   remoteRunbooksLayer,
@@ -271,23 +276,35 @@ if (!firstInstance) app.quit()
 /** Whether this is an unpackaged run, and the folders the desktop starts the app in. */
 const launchContext = { defaultApp: process.defaultApp === true, desktop: desktopFolders() }
 
-/** The runbook the command line names, or, naming none, the session it resumes. */
-const launch = launchOf(process.argv, startedIn(), launchContext)
-
 /** The runbooks later launches name, waiting to open. */
 const laterLaunches = Effect.runSync(makeLaterLaunches())
 
-/** Why `launch` did not open, for the window to take. */
+/**
+ * The first launch, which opens the runbook the command line names or, naming
+ * none, resumes a session, and the files the OS asks the app to open.
+ */
+const fileLaunches = makeFileLaunches(
+  launchOf(process.argv, startedIn(), launchContext),
+  laterLaunches,
+  (line) => console.error(line),
+)
+
+/** Why the first launch did not open, for the window to take. */
 const firstLaunch = firstLaunchNotice()
 
 app.on("second-instance", (_event, argv, workingDirectory) => {
-  const [appWindow] = BrowserWindow.getAllWindows()
-  if (appWindow !== undefined) {
-    if (appWindow.isMinimized()) appWindow.restore()
-    appWindow.focus()
-  }
+  focusWindow()
   const later = laterLaunch(argv, workingDirectory, launchContext)
   if (later !== undefined) waitToOpen(laterLaunches, later, (line) => console.error(line))
+})
+
+// macOS gives a file opened with the app as this event, not as an argument,
+// and a cold start gets it before the app is ready: listening here, before
+// anything awaits, hears it. The other platforms never emit it.
+app.on("open-file", (event, file) => {
+  event.preventDefault()
+  focusWindow()
+  fileLaunches.openFile(file)
 })
 
 // A desktop launch's scripts get the login shell profile's variables and
@@ -512,7 +529,7 @@ if (firstInstance)
               }),
             ),
             serveLaunch(ipcProtocol, {
-              first: launch,
+              takeFirst: fileLaunches.takeFirst,
               later: laterLaunches,
               watch: watchModeOf(process.argv),
               clones,
@@ -606,6 +623,14 @@ if (firstInstance)
       console.error("The app could not open its window:", error)
       app.exit(1)
     })
+
+/** Brings the app's window to the front, restored if it is minimized. */
+function focusWindow(): void {
+  const [appWindow] = BrowserWindow.getAllWindows()
+  if (appWindow === undefined) return
+  if (appWindow.isMinimized()) appWindow.restore()
+  appWindow.focus()
+}
 
 /** The folder the app was started in, which `process.cwd()` can't read once it is deleted. */
 function startedIn(): string | undefined {
