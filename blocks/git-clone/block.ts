@@ -434,6 +434,7 @@ const folderThere = (folder: string, working: string) =>
       heading: "Local path already exists",
       message:
         "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
+      choices: ["delete", "use"] as const,
     })
   })
 

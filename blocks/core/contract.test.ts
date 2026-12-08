@@ -680,7 +680,12 @@ describe("what the compiler rejects", () => {
         ask: (_p, input) => {
           expectTypeOf(input.paths).toEqualTypeOf<{ readonly target: string }>()
           return Effect.succeed(
-            Option.some({ subject: input.paths.target, heading: "There", message: "It is." }),
+            Option.some({
+              subject: input.paths.target,
+              heading: "There",
+              message: "It is.",
+              choices: ["delete", "use"] as const,
+            }),
           )
         },
       },
