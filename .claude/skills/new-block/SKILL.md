@@ -20,7 +20,7 @@ Write these down before any code. They go in the PR description.
 - **Its outputs**: each name, and whether it is sensitive.
 - **What it names**: each prop that holds another block's id, and the capability (`Capability` in `blocks/core/contract.ts`) that block must provide.
 - **How it fails**: a problem in how the runbook is written is a configuration error, reported before anything runs (a prop the schema refuses, `writtenChecks`, a form's `fields` failing with `PropError`s). A failure while it runs is its status, shown in the block (a task's `TaskError`, a credential block's `CredentialFailure`). AGENTS.md's Conventions say which is which.
-- **What it may do to the machine**: its `effects` (`MachineEffect`).
+- **What it may do to the machine**: its `effects` (`MachineEffect`). A choice of its question that does more, such as a push, declares it on the choice (`Choice.effects`, person-only), not on the block.
 - **Anything it shows or asks beyond its class**: one of the five channels AGENTS.md lists (`findings`, `question`, notices, `viewData`, `lookup`). If the block needs a member no channel or existing member carries, stop: that is a contract change to `blocks/core/contract.ts`, its own PR, before the block.
 
 Pick the class from what it gives the runbook (`BlockClass` and the four block types in `blocks/core/contract.ts`; the class table in AGENTS.md):

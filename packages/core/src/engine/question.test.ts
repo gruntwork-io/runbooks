@@ -10,7 +10,7 @@
  * subject is past the limit is the block's fault: nothing runs.
  */
 import { describe, expect, it } from "bun:test"
-import { Clock, Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
+import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { BlockId, defineTask, PathOutsideRoot, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -1165,6 +1165,67 @@ describe("a question that offers some of its block's choices, one of which does 
     expect(told).toEqual([])
   })
 
+  it("asks anew when only the choices a question offers change, its words the same: a second QuestionChanged", async () => {
+    // Seed's words, whatever the folder holds: only the choices it offers tell its two questions apart.
+    const Same = defineTask({
+      ...Seed,
+      name: "Same",
+      question: {
+        choices: [DELETE, USE, SEED],
+        ask: (_p, { paths }) =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem
+            if (!(yield* fs.exists(paths.target))) return Option.none()
+            return Option.some({
+              subject: paths.target,
+              heading: "The folder is there",
+              message: "Choose.",
+              choices: (yield* fs.exists(`${paths.target}/empty`))
+                ? (["seed", "delete"] as const)
+                : (["delete", "use"] as const),
+            })
+          }),
+      },
+    })
+    await withSession(
+      '<Same id="x" label="x" />',
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const folder = yield* folderOf(rb, fs, false)
+          expect(yield* rb.ask("x")).toEqual(asked(folder))
+          // Asked again as it was: no new event.
+          expect(yield* rb.ask("x")).toEqual(asked(folder))
+          expect(yield* questionsOf(rb, "x")).toEqual([{ subject: folder, origin: "person" }])
+          yield* fs.writeFile(`${folder}/empty`, "").pipe(Effect.orDie)
+          expect(yield* rb.ask("x")).toEqual(asked(folder))
+          expect(yield* questionsOf(rb, "x")).toEqual([
+            { subject: folder, origin: "person" },
+            { subject: folder, origin: "person" },
+          ])
+          expect(asTask(yield* rb.view("x")).question?.choices).toEqual([DELETE, SEED])
+        }),
+      { blocks: { Same } },
+    )
+  })
+
+  it("refuses a reply naming a choice the question met now offers and the question the person was shown didn't, as the one that pushes: nothing runs, and the question shown stays", async () => {
+    told.length = 0
+    await withSession(
+      SEEDS,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const folder = yield* folderOf(rb, fs, false)
+          expect(yield* rb.ask("x")).toEqual(asked(folder))
+          // The folder becomes an empty repository: the question met now offers Create default branch.
+          yield* fs.writeFile(`${folder}/empty`, "").pipe(Effect.orDie)
+          expect(yield* rb.ask("x", "seed", folder)).toEqual(notOffered(["delete", "use"]))
+          expect(asTask(yield* rb.view("x")).question?.choices).toEqual([DELETE, USE])
+        }),
+      { blocks: { Seed } },
+    )
+    expect(told).toEqual([])
+  })
+
   it("asks again when the question the reply answers changed since, and its choice is no longer offered: nothing runs", async () => {
     told.length = 0
     await withSession(
@@ -1210,5 +1271,56 @@ describe("a question that offers some of its block's choices, one of which does 
       { blocks: { Seed } },
     )
     expect(told).toEqual(["seed"])
+  })
+})
+
+describe("a question that offers a key its block has no choice for", () => {
+  /** Asks a question that offers `offers`, which its block's types rule out. */
+  const offering = (offers: ReadonlyArray<string>) =>
+    defineTask({
+      name: "Odd",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ label: Schema.String }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["files"],
+      outputs: () => ({}),
+      question: {
+        choices: [{ key: "go", label: "Go", does: "It goes." }],
+        ask: () =>
+          Effect.succeed(
+            Option.some({
+              subject: "s",
+              heading: "H",
+              message: "M",
+              choices: offers as unknown as readonly ["go"],
+            }),
+          ),
+      },
+      run: () => Stream.empty,
+      instruction: () => [],
+    })
+
+  it("is a bug in Runbooks: the run dies, naming the key, and never starts with no answer", async () => {
+    for (const [offers, named] of [
+      [["nope"], 'a question offers "nope", which its block has no choice for'],
+      [["go", "nope"], 'a question offers "nope", which its block has no choice for'],
+      [[], "a question offers none of its block's choices"],
+    ] as const)
+      await withSession(
+        '<Odd id="x" label="x" />',
+        (rb) =>
+          Effect.gen(function* () {
+            const exit = yield* Effect.exit(rb.ask("x"))
+            expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toContain(
+              `This is a bug in Runbooks, not in the runbook: ${named}.`,
+            )
+            expect(statusOf(yield* rb.view("x"))._tag).not.toBe("Running")
+          }),
+        { blocks: { Odd: offering(offers) } },
+      )
   })
 })

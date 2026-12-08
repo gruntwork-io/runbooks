@@ -392,6 +392,23 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a task whose question's choice declares an effect and what it does, which an agent may give, as no choice may that does more than its block", () => {
+    const seed = { key: "seed", label: "Seed", does: "It seeds.", effects: ["push"] }
+    const registry = {
+      Seeds: {
+        ...shell,
+        name: "Seeds",
+        question: {
+          choices: [seed as unknown as { key: "seed"; label: string; does: string }] as const,
+          ask: () => Effect.succeedNone,
+        },
+      },
+    } satisfies Registry
+    expect(registryProblems(registry)).toEqual([
+      "Seeds: its question's choice seed declares push and what it does, so an agent could give it: a choice that does more than its block is personOnly",
+    ])
+  })
+
   it("names a task whose question offers a choice longer than an answer may name, 64 characters", () => {
     const keyed = (name: string, key: string) => ({
       ...shell,
