@@ -296,6 +296,15 @@ describe("a command", () => {
   })
 })
 
+describe("its words for its run", () => {
+  it("are Run and Running, and Reset for the button the window draws once a run has ended", async () => {
+    const labels = await withSession('<Command id="c" command="echo hi" />', (s) =>
+      Effect.map(s.view("c"), (view) => asTask(view).labels),
+    )
+    expect(labels).toEqual({ run: "Run", running: "Running", reset: "Reset" })
+  })
+})
+
 describe("its outputs", () => {
   it("are the ones its outputs prop declares, of those it writes", async () => {
     const outputs = await withSession(

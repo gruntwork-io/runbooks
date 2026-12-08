@@ -305,6 +305,23 @@ const COSMETIC = Object.entries(registry).flatMap(([tag, entry]) => {
 /** The page that says what a reload keeps of each block, the props it may change among it. */
 const WATCH_PAGE = path.join(import.meta.dir, "../docs/src/content/docs/commands/watch.mdx")
 
+describe("every task a pass leaves done", () => {
+  // A task that stays done after a pass (`staysDone`) offers no run until a
+  // reset, and the window draws a reset only where the block names its words
+  // (`TaskLabels.reset`): without them its person has no way back.
+  it("names the words of its reset, for each task in each block's testdata", async () => {
+    const seen = new Set<string>()
+    for (const { runbook, node, block } of await testdataBlocks()) {
+      if (block.class !== "task" || block.staysDone?.(node.props) !== true) continue
+      seen.add(`${runbook}: ${node.tag} ${node.id}`)
+      const reset = labelsOf(block, node.props, new Map())?.reset
+      expect(reset?.trim() ?? "", `${runbook}: ${node.tag} ${node.id}`).not.toBe("")
+    }
+    // Finish's testdata has a Finish with no final check, so this reads one.
+    expect(seen.size).toBeGreaterThan(0)
+  })
+})
+
 describe("every block's cosmetic props", () => {
   it("change nothing its functions give, for each block in each block's testdata", async () => {
     const seen = new Set<string>()

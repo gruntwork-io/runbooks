@@ -484,10 +484,11 @@ export const gitClone = defineTask({
   checkResumed: (_p, resumed) => checkResumed(resumed),
   instruction: instructionOf,
   // Today's words on each source: Clone and Cloning, or Use This Repo and Selecting. The frame's
-  // status line has no ellipsis, as Check's "Checking" has none.
+  // status line has no ellipsis, as Check's "Checking" has none. Once it is done, its reset button
+  // takes the run's place with today's Clone again, or Stop using this repo for a checkout.
   labels: (_p, values) =>
     sourceOf(values) === "local"
-      ? { run: "Use This Repo", running: "Selecting" }
-      : { run: "Clone", running: "Cloning" },
+      ? { run: "Use This Repo", running: "Selecting", reset: "Stop using this repo" }
+      : { run: "Clone", running: "Cloning", reset: "Clone again" },
   cosmetic: ["title"],
 })

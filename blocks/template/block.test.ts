@@ -447,12 +447,25 @@ describe("Template's contract", () => {
       step: true,
       effects: ["files"],
     })
+    // Today's Generate is a button of the kit's default size, where Clone and Create Pull Request are small.
     expect(asTask(view).labels).toEqual({
       run: "Generate",
       running: "Generating",
       again: "Update",
       done: "Up to date",
+      size: "default",
     })
+  })
+
+  it("names no Reset, so the window draws none: Update is how it runs again", async () => {
+    const view = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => s.view("vpc"),
+      {
+        files: VPC,
+      },
+    )
+    expect(asTask(view).labels).not.toHaveProperty("reset")
   })
 
   it("refuses a folder with no config and a file in place of a folder at `path`, and each problem in a malformed config at its place there", async () => {

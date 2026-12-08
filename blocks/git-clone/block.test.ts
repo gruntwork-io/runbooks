@@ -1061,7 +1061,11 @@ describe("GitClone's form", () => {
         }),
       { ...REMOTE, hangs: true },
     )
-    expect(asTask(block).labels).toEqual({ run: "Clone", running: "Cloning" })
+    expect(asTask(block).labels).toEqual({
+      run: "Clone",
+      running: "Cloning",
+      reset: "Clone again",
+    })
     expect(running).toEqual({ _tag: "Running" })
   })
 
@@ -1086,8 +1090,66 @@ describe("GitClone's form", () => {
         }),
       REMOTE,
     )
-    const useIt = { run: "Use This Repo", running: "Selecting" }
-    expect(labels).toEqual([useIt, useIt, { run: "Clone", running: "Cloning" }])
+    const useIt = {
+      run: "Use This Repo",
+      running: "Selecting",
+      reset: "Stop using this repo",
+    }
+    expect(labels).toEqual([
+      useIt,
+      useIt,
+      { run: "Clone", running: "Cloning", reset: "Clone again" },
+    ])
+  })
+
+  it("offers the reset its Clone again and Stop using this repo send once it is done, and the form comes back with it", async () => {
+    const [cloned, local, afterClone, afterLocal] = await withSession(
+      [
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        '<GitClone id="local" title="Use it" prefilledRepoDir="infra-live" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra-live`, { recursive: true })
+          yield* s.run("c")
+          yield* s.run("local")
+          const done = [yield* s.view("c"), yield* s.view("local")] as const
+          yield* s.client.ResetBlock({ session: s.session, block: blockId("c") })
+          yield* s.client.ResetBlock({ session: s.session, block: blockId("local") })
+          return [...done, yield* s.view("c"), yield* s.view("local")] as const
+        }),
+      {
+        ...REMOTE,
+        checkouts: { "infra-live": { files: ["a.tf"], remotes: { origin: REPO_URL } } },
+      },
+    )
+    for (const done of [cloned, local]) {
+      expect(done.status).toMatchObject({ _tag: "Done", outcome: "success" })
+      expect(done.actions).toContain("reset")
+    }
+    for (const reset of [afterClone, afterLocal]) {
+      expect(reset.status).toEqual({ _tag: "Idle" })
+      expect(reset.actions).toEqual(["run", "setValues", "confirmValues"])
+      expect(reset.outputs).toEqual({})
+    }
+  })
+
+  it("draws its run at the frame's small size on each source, as today's Clone and Use This Repo: its words declare no size", async () => {
+    const labels = await withSession(
+      [
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        '<GitClone id="local" title="Use it" prefilledRepoDir="infra-live" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.forEach(["c", "local"], (id) =>
+          Effect.map(
+            s.client.GetBlock({ session: s.session, block: blockId(id) }),
+            (view) => asTask(view).labels,
+          ),
+        ),
+      REMOTE,
+    )
+    expect(labels.map((words) => words !== undefined && "size" in words)).toEqual([false, false])
   })
 })
 

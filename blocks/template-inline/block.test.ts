@@ -320,6 +320,11 @@ describe("TemplateInline's contract", () => {
     expect(asTask(bare).labels).toEqual({ run: "Generate", running: "Generating", again: "Update" })
   })
 
+  it("names no Reset: its Update is how it runs again", async () => {
+    const view = await withSession(inline('id="gen" generateFile', "a"), (s) => s.view("gen"))
+    expect(asTask(view).labels).not.toHaveProperty("reset")
+  })
+
   it("refuses a generateFile that is neither true nor false, a template among them, at its line", async () => {
     const runbook = [
       APP,

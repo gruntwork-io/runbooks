@@ -167,6 +167,21 @@ describe("a finish", () => {
     })
   })
 
+  it("names a Reset only with no final check, which is where its Finish can't act again", async () => {
+    const [bare, checked] = await withSession(
+      '<Finish title="Finish" id="done" />\n\n<Finish title="Finish" id="checked" command="ok" />',
+      (s) =>
+        Effect.forEach(["done", "checked"], (id) =>
+          Effect.map(
+            s.client.GetBlock({ session: s.session, block: blockId(id) }),
+            (view) => asTask(view).labels,
+          ),
+        ),
+    )
+    expect(bare).toEqual({ run: "Finish", running: "Running the final check", reset: "Reset" })
+    expect(checked).toEqual({ run: "Finish", running: "Running the final check" })
+  })
+
   it("with a final check, ends by its exit code: 0 passes, 2 is a warning, any other fails", async () => {
     const ends = await withSession(
       ["zero", "two", "three"]

@@ -98,7 +98,13 @@ export const finish = defineTask({
         })
       : [],
   // Today's button and running line. The frame's status line has no ellipsis, as Check's "Checking" has none.
-  labels: { run: "Finish", running: "Running the final check" },
+  // A Finish with no final check names a Reset: once it is done it has no Finish to press again, and
+  // today's disabled one left no way to start it over. With a final check, Finish runs it again.
+  labels: (p) => ({
+    run: "Finish",
+    running: "Running the final check",
+    ...(hasFinalCheck(p) ? {} : { reset: "Reset" }),
+  }),
   finishesSession: true,
   // As today's, whose button a Finish with no final check disables once it passed: a run again would do nothing.
   staysDone: (p) => !hasFinalCheck(p),

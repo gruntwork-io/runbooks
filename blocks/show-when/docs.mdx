@@ -135,7 +135,7 @@ A step can name a `<ShowWhen>` by its `id`. It expects `success` when the block 
 
 ## Changes from earlier versions
 
-- A `<ShowWhen>` with a configuration error is that block's error, as any block's is: a runbook test fails each test case that has no `config_error` step, and judges one that has by its steps. Earlier versions failed every test of its runbook, whatever its steps.
+- A `<ShowWhen>` with a configuration error is that block's error, as any block's is: a runbook test fails each test case that has no `config_error` step for it, and judges one that has by its steps. Earlier versions failed every test of its runbook, whatever its steps.
 - A misconfigured `<ShowWhen>` shows as any misconfigured block does: a red frame with its ID badge, then each error with its line, such as `Line 13: …`, and its content inside the frame. Earlier versions showed an "Invalid ShowWhen" box, with an alert icon, a title and the message, above its content.
 - An `output` that names an output its block doesn't declare is a configuration error. Earlier versions showed or hid by `whenUnknown` and said nothing.
 - A block hidden by `showWhenBlock` or a `<ShowWhen>` can't be started by an agent either. Earlier versions let an agent run it.

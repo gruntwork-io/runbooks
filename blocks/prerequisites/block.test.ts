@@ -504,6 +504,15 @@ describe("its words", () => {
   })
 })
 
+describe("its words", () => {
+  it("name no Reset: Check again is how it runs again", async () => {
+    const view = await withSession(block('id="tools" title="Tools"', "tools:\n  - git"), (s) =>
+      s.block("tools"),
+    )
+    expect(asTask(view).labels).not.toHaveProperty("reset")
+  })
+})
+
 describe("what a check gives", () => {
   it("gives every output it declares when it passes or warns, empty where it doesn't apply, and a block that reads one runs with it", async () => {
     const runbook = [

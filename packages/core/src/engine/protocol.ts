@@ -1532,9 +1532,11 @@ const viewKeys = {
    * For a task whose block has its own words for its run, for an alias its
    * block's (`TaskBlock.labels` in the block contract), for its props and
    * the values it reads now: what its run button says, before a run and
-   * once one has ended (`again`), and what its status line says while one
-   * goes. Absent for a task whose block has none: the window says "Run"
-   * and "Running".
+   * once one has ended (`again`), what its status line says while one
+   * goes, the size the button is drawn at (`size`), and the words of the
+   * button that sends a reset once a run has ended (`reset`). Absent for a
+   * task whose block has none: the window says "Run" and "Running", on a
+   * small button, and draws no reset button.
    */
   labels: Schema.optionalKey(TaskLabels),
   log: Schema.optionalKey(LogPage),

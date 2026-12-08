@@ -1596,13 +1596,19 @@ describe("engine protocol", () => {
       status: idle,
       actions: [],
       outputs: {},
-      labels: { run: "Probe", running: "Probing", again: "Probe again" },
+      labels: {
+        run: "Probe",
+        running: "Probing",
+        again: "Probe again",
+        size: "default",
+        reset: "Reset",
+      },
     }
     const wire = JSON.parse(
       JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(probe))),
     )
     expect(wire).toEqual(probe)
-    const { again: _, ...twoWords } = probe.labels
+    const { again: _, size: _size, reset: _reset, ...twoWords } = probe.labels
     expect(taskView(Schema.decodeUnknownSync(json)({ ...probe, labels: twoWords })).labels).toEqual(
       twoWords,
     )
@@ -1611,6 +1617,10 @@ describe("engine protocol", () => {
       expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...probe, class: kind })).toThrow(
         /Expected no excess property\n  at \["labels"\]/,
       )
+    // A size the window has no name for is refused.
+    expect(() =>
+      Schema.decodeUnknownSync(json)({ ...probe, labels: { ...probe.labels, size: "huge" } }),
+    ).toThrow(/at \["labels"\]\["size"\]/)
     // Both words, or neither.
     expect(() => Schema.decodeUnknownSync(json)({ ...probe, labels: { run: "Probe" } })).toThrow(
       /at \["labels"\]\["running"\]/,

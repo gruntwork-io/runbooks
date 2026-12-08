@@ -44,13 +44,25 @@ export type MachineEffect = typeof MachineEffect.Type
  * Once a run has ended, done or failed, its run button says `again`, as
  * Prerequisites' "Check again", or `run` when it has none. A run done with
  * a pass says `done` in place of "Done", as Template's "Up to date"; one
- * done with a warning says the frame's own words.
+ * done with a warning says the frame's own words. Its run button is drawn
+ * at the window's small size unless `size` says `default`, the kit's
+ * default size, one step larger, as Template's Generate is.
+ *
+ * `reset` is the words of the button that sends the engine's reset once a
+ * run has ended, and the window draws it only while the engine offers a
+ * reset. A task with no form of its own draws it as a quiet button after
+ * its stop, once a run has ended, done or failed, as Command's "Reset". One
+ * with a form of its own draws it as an outline button in place of its run
+ * once it is done, as GitClone's "Clone again". A block without it draws no
+ * such button, and the engine's reset stays what an agent or the CLI can do.
  */
 export const TaskLabels = Schema.Struct({
   run: Schema.String,
   running: Schema.String,
   again: Schema.optionalKey(Schema.String),
   done: Schema.optionalKey(Schema.String),
+  size: Schema.optionalKey(Schema.Literal("default")),
+  reset: Schema.optionalKey(Schema.String),
 })
 export type TaskLabels = typeof TaskLabels.Type
 
@@ -85,8 +97,8 @@ export type TaskLabelsOf<P> = TaskLabels | ((p: P, values: TaskValues) => TaskLa
  * The words `block`'s run is called by, for its decoded `props` and
  * `values`, its own form's but its sensitive fields' (`TaskBlock.labels`):
  * its `labels`, or what they give for these when they are a function of
- * them. Undefined when it has none, so the window says
- * "Run" and "Running". Every reader of a task's labels calls this, so none
+ * them. Undefined when it has none, so the window says "Run" and
+ * "Running", draws its run button small, and draws no reset. Every reader of a task's labels calls this, so none
  * branches on the two forms. An alias's props hold the props it locks, so
  * an alias's words are its block's for those props.
  */
@@ -1721,7 +1733,7 @@ export interface TaskBlock<
    * would not; and every client is sent the words. It reads a value only
    * to choose its words, never to say it. An alias of it has them too, for
    * the props the alias locks. Read through `labelsOf`. Absent: "Run" and
-   * "Running".
+   * "Running", a small run button, and no reset button.
    */
   readonly labels?: TaskLabelsOf<P>
   /**

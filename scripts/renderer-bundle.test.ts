@@ -1,9 +1,11 @@
 /**
- * Can the renderer carry Effect Schema? The window will import the engine
- * protocol and decode every event with it. This bundles exactly that for
- * the browser with Vite, as the renderer build does, and checks that the
- * result needs nothing from Node, never evaluates code (so the app's CSP
- * can drop 'unsafe-eval'), runs, and stays within a size budget.
+ * Can the renderer carry Effect Schema? The window talks to the engine
+ * through its client (packages/app-renderer/src/engine.ts), which makes an
+ * `RpcClient` of the whole engine protocol, and decodes every event with
+ * the protocol's schemas. This bundles exactly that for the browser with
+ * Vite and checks that the result needs nothing from Node, never evaluates
+ * code (so the app's CSP can drop 'unsafe-eval'), runs, and stays within a
+ * size budget.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -14,19 +16,26 @@ import { build, type Rollup } from "vite"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const PROTOCOL = path.join(ROOT, "packages/core/src/engine/protocol.ts")
-/** What the window will import: the protocol, and Schema to decode with it. */
+/** The window's client of the engine, which reaches every command, answer and error of the protocol. */
+const CLIENT = path.join(ROOT, "packages/app-renderer/src/engine.ts")
+/** What the window imports: its client of the engine, the protocol's events, and Schema to decode them with. */
 const ENTRY_ID = "renderer-bundle-entry"
 
 /**
- * Gzipped bytes the bundle may reach, so a change that pulls in much more of
- * Effect fails here. Measured at 43,627 on 2026-12-01 with Effect 4.1.2 and
- * Vite 8.3.6. A bundle keeps every top-level schema of a module it loads,
- * used or not, unless it is marked `@__PURE__`: the protocol imports modules
- * that hold only what the window reads (document/tree.ts, not
- * document/document.ts), and scripts/plugin-types.ts marks each generated
- * schema.
+ * Gzipped bytes the bundle may reach, minified, so a change that pulls in
+ * much more of Effect fails here: Stream adds about 25 KB. The window's own
+ * build doesn't minify, and ships these modules in about 3.6 times the
+ * bytes (223,591 unminified), so this measures their share of the window,
+ * not what it loads. Measured at 62,046 on 2026-12-07 with Effect 4.1.5 and
+ * Vite 8.3.8, with the window's client of the engine in it, and set 5,538
+ * bytes above that: the room the event decoder alone had under 48 KiB when
+ * it measured 43,627 on 2026-12-01. A bundle keeps every top-level
+ * schema of a module it loads, used or not, unless it is marked
+ * `@__PURE__`: the protocol imports modules that hold only what the window
+ * reads (document/tree.ts, not document/document.ts), and
+ * scripts/plugin-types.ts marks each generated schema.
  */
-const MAX_GZIP_BYTES = 48 * 1024
+const MAX_GZIP_BYTES = 66 * 1024
 
 let dir: string
 let chunk: Rollup.OutputChunk
@@ -36,6 +45,7 @@ beforeAll(async () => {
   const entry = [
     `import { Schema } from "effect"`,
     `import { EventEnvelope } from ${JSON.stringify(PROTOCOL)}`,
+    `export * from ${JSON.stringify(CLIENT)}`,
     `export const decodeEvent = Schema.decodeUnknownSync(Schema.toCodecJson(EventEnvelope))`,
   ].join("\n")
   const result = await build({
@@ -73,10 +83,17 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-describe("the renderer bundle of Effect Schema and the engine protocol", () => {
+describe("the renderer bundle of the window's client of the engine and its event decoder", () => {
+  it("holds the window's client of the engine", () => {
+    expect(chunk.moduleIds).toContain(path.join(ROOT, "packages/app-renderer/src/engine.ts"))
+  })
+
   it("imports nothing, from Node or anywhere else", () => {
     expect(chunk.imports).toEqual([])
     expect(chunk.dynamicImports).toEqual([])
+    // Vite stands an empty module in for each of Node's that a browser
+    // bundle imports, so a Node import shows here, not in `imports`.
+    expect(chunk.moduleIds.filter((id) => id.includes("__vite-browser-external"))).toEqual([])
   })
 
   it("has no eval or Function call in its source", () => {
@@ -117,7 +134,14 @@ describe("the renderer bundle of Effect Schema and the engine protocol", () => {
 
   it(`stays under ${MAX_GZIP_BYTES} gzipped bytes`, () => {
     const gzipped = gzipSync(chunk.code).length
-    expect(gzipped).toBeLessThan(MAX_GZIP_BYTES)
+    const largest = Object.entries(chunk.modules)
+      .sort(([, a], [, b]) => b.renderedLength - a.renderedLength)
+      .slice(0, 15)
+      .map(([id, module]) => `  ${module.renderedLength}  ${path.relative(ROOT, id)}`)
+    expect(
+      gzipped,
+      [`The largest modules, in rendered bytes before minifying:`, ...largest].join("\n"),
+    ).toBeLessThan(MAX_GZIP_BYTES)
   })
 
   // The protocol reads a few things from these two, from the small modules

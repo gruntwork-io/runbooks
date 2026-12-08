@@ -320,5 +320,12 @@ export const template = defineTask({
   renderOutput: renderTemplate,
   run: write,
   instruction: (p, reads) => instruction(p, reads.values),
-  labels: { run: "Generate", running: "Generating", again: "Update", done: "Up to date" },
+  // Today's Generate is a button of the kit's default size, where Clone and Create Pull Request are small.
+  labels: {
+    run: "Generate",
+    running: "Generating",
+    again: "Update",
+    done: "Up to date",
+    size: "default",
+  },
 })

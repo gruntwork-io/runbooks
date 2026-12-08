@@ -190,7 +190,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   Probe: defineTask({
     ...TOY_REGISTRY.Run,
     name: "Probe",
-    labels: { run: "Probe", running: "Probing", again: "Probe again" },
+    labels: { run: "Probe", running: "Probing", again: "Probe again", size: "default" },
   }),
   /**
    * A task with a form of its own, a target and a sensitive token, whose
@@ -1410,7 +1410,12 @@ describe("a task's words for its run", () => {
     await withClients({ runbook }, ({ person }) =>
       Effect.gen(function* () {
         const { session } = yield* opened(person)
-        const probing = { run: "Probe", running: "Probing", again: "Probe again" }
+        const probing = {
+          run: "Probe",
+          running: "Probing",
+          again: "Probe again",
+          size: "default",
+        } as const
         expect(
           yield* labelsIn(person, session, ["config", "tools", "more-tools", "greet", "broken"]),
         ).toEqual([undefined, probing, probing, undefined, undefined])

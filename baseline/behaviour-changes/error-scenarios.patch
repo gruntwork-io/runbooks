@@ -1,0 +1,86 @@
+diff --git a/testdata/sample-runbooks/error-scenarios/runbook.mdx b/testdata/sample-runbooks/error-scenarios/runbook.mdx
+index 1b5e0556a..f1c9df8eb 100644
+--- a/testdata/sample-runbooks/error-scenarios/runbook.mdx
++++ b/testdata/sample-runbooks/error-scenarios/runbook.mdx
+@@ -145,17 +145,7 @@ This Check returns exit code 1 (failure):
+ 
+ ## 3. Inputs Block Errors
+ 
+-### 3.1 Inputs with Missing ID
+-
+-<Inputs>
+-```yaml
+-variables:
+-  - name: test_var
+-    type: string
+-```
+-</Inputs>
+-
+-### 3.2 Inputs with Invalid YAML
++### 3.1 Inputs with Invalid YAML
+ 
+ <Inputs id="invalid-yaml-inputs">
+ ```yaml
+@@ -167,7 +157,7 @@ variables:
+ ```
+ </Inputs>
+ 
+-### 3.3 Inputs with Unsupported Variable Type
++### 3.2 Inputs with Unsupported Variable Type
+ 
+ <Inputs id="unsupported-type">
+ ```yaml
+@@ -178,7 +168,7 @@ variables:
+ ```
+ </Inputs>
+ 
+-### 3.4 Duplicate Inputs ID
++### 3.3 Duplicate Inputs ID
+ 
+ <Inputs id="duplicate-inputs-id">
+ ```yaml
+@@ -299,7 +289,6 @@ variables:
+ | Command/Check | Execution failure | Red error inline + fail message |
+ | Command/Check | Duplicate ID | Red error box |
+ | Command/Check | Executable not found | Red error inline (previously silent!) |
+-| Inputs | Missing ID | Red error box |
+ | Inputs | Invalid YAML | Red error with parse details |
+ | Inputs | Duplicate ID | Red error box |
+ | Template | Missing path | Red error box |
+diff --git a/testdata/sample-runbooks/error-scenarios/runbook_test.yml b/testdata/sample-runbooks/error-scenarios/runbook_test.yml
+index e2446f13d..f00d42273 100644
+--- a/testdata/sample-runbooks/error-scenarios/runbook_test.yml
++++ b/testdata/sample-runbooks/error-scenarios/runbook_test.yml
+@@ -64,6 +64,11 @@ tests:
+       - block: duplicate-cmd-id
+         expect: success
+ 
++      # A later block of an id is a `duplicateId` error, which the step that names the id expects.
++      - block: duplicate-cmd-id
++        expect: config_error
++        error_contains: "already has the id"
++
+       - block: check-missing-file
+         expect: config_error
+         error_contains: "Script file not found"
+@@ -80,9 +85,17 @@ tests:
+       - block: duplicate-check-id
+         expect: success
+ 
+-      # - block: invalid-yaml-inputs
+-      #   expect: config_error
+-      #   error_contains: "failed to parse inline YAML"
++      - block: duplicate-check-id
++        expect: config_error
++        error_contains: "already has the id"
++
++      - block: invalid-yaml-inputs
++        expect: config_error
++        error_contains: "isn't valid"
++
++      - block: duplicate-inputs-id
++        expect: config_error
++        error_contains: "already has the id"
+ 
+       - block: template-missing-path
+         expect: config_error

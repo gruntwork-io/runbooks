@@ -192,7 +192,7 @@ describe("a check", () => {
         }),
       () => ({ exit: "never" }),
     )
-    expect(asTask(block).labels).toEqual({ run: "Check", running: "Checking" })
+    expect(asTask(block).labels).toEqual({ run: "Check", running: "Checking", reset: "Reset" })
     expect(running).toEqual({ _tag: "Running" })
   })
 })

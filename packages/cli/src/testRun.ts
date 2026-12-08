@@ -10,9 +10,10 @@
  * block by its configuration. The first step that does not end as it
  * expects ends the test case, as today.
  *
- * A runbook with configuration errors fails each test case that has no
- * `config_error` step, before any block runs. A case with one expects the
- * errors and is judged by its steps.
+ * A runbook with configuration errors fails, before any block runs, each
+ * test case that has no `config_error` step for the block an error is in. A
+ * `config_error` step expects the errors of the block it names and of no
+ * other; a case with none left is judged by its steps.
  *
  * The caller is a person (`Origin` "person"): the person running
  * `runbooks test` chose these runbooks on the command line, which is how the
@@ -82,7 +83,13 @@ import {
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
-import { type DocumentErrors, documentErrors, failedOnErrors } from "./documentErrors.ts"
+import {
+  type DocumentErrors,
+  documentErrors,
+  failedOnErrors,
+  kindsOf,
+  type MisconfiguredBlock,
+} from "./documentErrors.ts"
 
 type AssertionResult = typeof AssertionReport.Type
 import { fuzzValue } from "./fuzz.ts"
@@ -1029,6 +1036,20 @@ function verdict(
 /** `outputs.<block>.<key>`, as `missing_outputs` writes one. */
 const OUTPUT_REFERENCE = /^outputs\.([^.]+)\.(.+)$/u
 
+/** The block a step names: the first with its id, as written or normalized, as a later block with it is a `duplicateId` error. */
+const nodeNamed = (document: RunbookDocument, id: string): BlockNode | undefined =>
+  document.blocks.find((b) => b.id !== undefined && (b.id === id || b.idAsWritten === id))
+
+/**
+ * The blocks a `config_error` step names: each with the id of the first that
+ * has the one it gives, as written or normalized. A later block of an id is a
+ * `duplicateId` error, and the step that names the id expects it.
+ */
+const nodesNamed = (document: RunbookDocument, id: string): ReadonlyArray<BlockNode> => {
+  const first = nodeNamed(document, id)
+  return first === undefined ? [] : document.blocks.filter((b) => b.id === first.id)
+}
+
 const runStep = (
   s: Session,
   step: Step,
@@ -1039,9 +1060,7 @@ const runStep = (
   Effect.gen(function* () {
     const started = yield* Clock.monotonicTimeNanos
     const expect = step.expect ?? DEFAULT_EXPECT
-    const node = s.document.blocks.find(
-      (b) => b.id !== undefined && (b.id === step.block || b.idAsWritten === step.block),
-    )
+    const node = nodeNamed(s.document, step.block)
     const report = (ended: Ended, passed: boolean, message: string | undefined, log?: string) =>
       Effect.map(millisSince(started), (durationMillis): StepReport => ({
         block: step.block,
@@ -1079,12 +1098,19 @@ const runStep = (
           `Left as it is: the test's inputs don't name it, and it needs ${view.status.fields.join(", ")}. A block that reads it waits for it.`,
         )
     }
-    const ended = withInvalidInputs(
-      yield* runBlock(s, step, target, node),
-      toBlockId(step.block),
-      s.invalidInputs,
-    )
-    const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
+    // A `config_error` step is about every block with its id. The engine finds the first
+    // by the id, so when only a later block has an error, it is read from the document's.
+    const named = expect === "config_error" ? nodesNamed(s.document, step.block) : [node]
+    const errors = named.flatMap((each) => s.configErrors.get(each.index) ?? [])
+    const firstErrors = s.configErrors.get((named[0] ?? node).index) ?? []
+    const ended: Ended =
+      expect === "config_error" && firstErrors.length === 0 && errors.length > 0
+        ? { actual: "config_error", message: errors[0] }
+        : withInvalidInputs(
+            yield* runBlock(s, step, target, node),
+            toBlockId(step.block),
+            s.invalidInputs,
+          )
     let { passed, message } = verdict(step, expect, ended, errors, implicit)
     if (passed && expect === "blocked" && step.missing_outputs !== undefined) {
       const outputs = yield* s.client.GetOutputs({ session: s.session })
@@ -1709,12 +1735,65 @@ const openInProcess =
 /**
  * What the test cases of one runbook share about its configuration errors:
  * those its session's document lists, from the first case to open a session,
- * and whether a failed case has listed them, so the rest need not.
+ * and which sets of them a failed case has listed, so the rest need not. A
+ * set is the errors a case leaves unexpected (`unexpectedBlocks`), whichever
+ * steps leave them, named by the blocks they are in.
  */
 interface SharedErrors {
   errors: DocumentErrors | undefined
-  listed: boolean
+  readonly listed: Set<string>
 }
+
+/**
+ * The blocks a test case's `config_error` steps name, by index: each expects
+ * the errors of the blocks with its id. And the ids of those steps that
+ * name no block, each once, in step order.
+ */
+function namedForErrors(
+  document: RunbookDocument,
+  steps: ReadonlyArray<Step>,
+): { readonly named: ReadonlySet<number>; readonly missing: ReadonlyArray<string> } {
+  const named = new Set<number>()
+  const missing = new Set<string>()
+  for (const step of steps) {
+    if (step.expect !== "config_error") continue
+    const nodes = nodesNamed(document, step.block)
+    if (nodes.length === 0) missing.add(step.block)
+    for (const node of nodes) named.add(node.index)
+  }
+  return { named, missing: [...missing] }
+}
+
+/**
+ * The misconfigured blocks of the document, each with the errors no step
+ * expects: all of an unnamed block's, and of a named one's the error that
+ * counts the rest (`MAX_ERRORS`), which stands for blocks no step is known
+ * to name. A block with none left is left out.
+ */
+function unexpectedBlocks(
+  misconfigured: ReadonlyArray<MisconfiguredBlock>,
+  named: ReadonlySet<number>,
+): ReadonlyArray<MisconfiguredBlock> {
+  return misconfigured.flatMap((block) => {
+    const errors = named.has(block.index)
+      ? block.errors.filter((error) => error.rest !== undefined)
+      : block.errors
+    return errors.length === 0 ? [] : [{ ...block, errors }]
+  })
+}
+
+/**
+ * Names the errors `left` holds, in document order: each block's index, and
+ * `r` when the error that counts the rest is one of them. Two cases that
+ * leave the same errors have the same name, whichever steps leave them.
+ */
+const setOf = (left: ReadonlyArray<MisconfiguredBlock>): string =>
+  left
+    .map(
+      ({ index, errors }) =>
+        `${index}${errors.some((error) => error.rest !== undefined) ? "r" : ""}`,
+    )
+    .join(",")
 
 /** One test case, begun at `started`, as `runCase` runs it. */
 const runCaseFrom = <R extends Registry, E, Q>(
@@ -1743,10 +1822,14 @@ const runCaseFrom = <R extends Registry, E, Q>(
     )
     if (misconfigured.length > 0) {
       const errors = (shared.errors ??= documentErrors(misconfigured, loaded.file))
-      // A case expects the runbook's errors with a step that expects one, and is judged by its steps.
-      if (!(test.steps ?? []).some((step) => step.expect === "config_error")) {
-        const message = failedOnErrors(errors, shared.listed)
-        shared.listed = true
+      // A `config_error` step expects its own block's errors and no other's.
+      const { named, missing } = namedForErrors(loaded.document, test.steps ?? [])
+      const left = unexpectedBlocks(misconfigured, named)
+      if (left.length > 0) {
+        const unexpected = named.size === 0 ? errors : documentErrors(left, loaded.file)
+        const set = setOf(left)
+        const message = failedOnErrors(unexpected, shared.listed.has(set), kindsOf(left), missing)
+        shared.listed.add(set)
         return yield* failedCase(test.name, started, message)
       }
     }
@@ -1852,7 +1935,7 @@ export const runCase = <R extends Registry, E, Q>(
   loaded: Loaded,
   test: TestCase,
   open: OpenCase<E, Q>,
-  shared: SharedErrors = { errors: undefined, listed: false },
+  shared: SharedErrors = { errors: undefined, listed: new Set() },
 ): Effect.Effect<TestCaseReport, never, FileSystem | Exclude<Q, Scope.Scope>> =>
   Effect.flatMap(Clock.monotonicTimeNanos, (started) =>
     runCaseFrom(started, options, loaded, test, open, shared).pipe(
@@ -1886,7 +1969,7 @@ export const runTests = <R extends Registry>(
 > =>
   Effect.gen(function* () {
     const reports: TestCaseReport[] = []
-    const shared: SharedErrors = { errors: undefined, listed: false }
+    const shared: SharedErrors = { errors: undefined, listed: new Set() }
     for (const test of tests) {
       if (yield* Deferred.isDone(options.stop)) {
         reports.push({

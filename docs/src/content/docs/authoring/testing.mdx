@@ -181,7 +181,7 @@ steps:
 | `ready` | Only for a [pull request block](#testing-pull-request-blocks), which never runs in a test: the block would run now. The step reads the block and doesn't run it. When the block isn't ready, the step fails and says what the block waits for. |
 | `skip` | Don't run this block. On a sign-in block, such as an `<AwsAuth>` in a test that has no AWS credentials, the step still looks for a login, and passes only when it finds none: see [Testing sign-in blocks](#testing-sign-in-blocks). [Pull request blocks](#testing-pull-request-blocks) can only be tested with `ready`, `blocked` or `skip`. |
 | `hidden` | Block is hidden by its [`showWhenBlock`](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result): the block it names hasn't run, or its latest run didn't end with the status the prop gives. Or it is inside a [`<ShowWhen>`](/authoring/blocks/showwhen/) whose condition doesn't hold for the outputs so far. The block doesn't run. |
-| `config_error` | Block has a configuration error, such as a missing prop. A test case with a `config_error` step expects the runbook's configuration errors: see [Configuration errors](#configuration-errors). |
+| `config_error` | Block has a configuration error, such as a missing prop. A `config_error` step expects the configuration errors of its own block: see [Configuration errors](#configuration-errors). |
 
 A block that runs past the `timeout` setting is cancelled and gets the status `timeout`. No `expect` value matches it, so the step fails. For `dependsOn` and `showWhenBlock`, it counts as `fail`.
 
@@ -685,17 +685,25 @@ The runner prints each runbook's configuration warnings, such as a [deprecated p
 
 The runner prints each runbook's configuration errors under its name, in file order, whether or not a step runs the block: a duplicate block ID and a prop with the wrong type are two. Once a test case has opened the runbook, they are the errors the app lists when it opens it, the ones only the engine finds among them, such as an output that names a field its form doesn't have. If no test case opened it, such as when its test file is not valid, they are the parser's alone, as `runbooks validate` lists them. A runbook lists its first 100 errors and counts the rest, as the app does. The JSON report holds them in each runbook's `errors`, and the JUnit report in the suite's `<system-err>`.
 
-A runbook with a configuration error fails each of its test cases that has no `config_error` step. The test case fails before any block runs. The first one to fail gives the number of errors, then each as the app lists it: the block's tag, the line, and the error. Each later test case of the runbook says it has the same, so the report holds the errors once.
+A runbook with a configuration error fails each of its test cases that has no `config_error` step for the block the error is in. The test case fails before any block runs. The first one to fail gives the number of errors no step of it expects, then each as the app lists it: the block's tag, the line, and the error. Each later test case that fails on the same errors says it has the same, whichever steps it has, so the report holds them once.
 
 ```text
   ✗ runs-setup (0.02s)
-    Error: The runbook has 1 configuration error, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.
-    [Command] Line 5: <Command> on line 3 already has the id "setup". Each block needs its own id.
+    Error: The runbook has 1 configuration error this test case doesn't expect, so no block ran. Fix the errors in blocks that have an id, or give the test case a `config_error` step for each of those blocks.
+    [Command] Line 5: `path` on <Command id="setup"> names scripts/setup.sh: script file not found. The path is relative to the runbook's folder.
   ✗ builds (0.01s)
-    Error: The runbook has the same 1 configuration error, listed above, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.
+    Error: The runbook has the same 1 configuration error this test case doesn't expect, listed above, so no block ran. Fix the errors in blocks that have an id, or give the test case a `config_error` step for each of those blocks.
 ```
 
-A test case with a `config_error` step expects the runbook's errors, and its steps judge it, as they judge any test case: a `config_error` step passes when its block has an error that contains `error_contains`, and a step that expects `success` of a block with an error fails. Use one to test a runbook that has errors on purpose, such as a runbook that shows how a block refuses a prop. [`runbooks validate`](/commands/cli-reference/#runbooks-validate) lists a runbook's errors and runs nothing.
+A `config_error` step expects the errors of the blocks with the ID it names, and no other block's. A runbook with errors in three blocks needs three `config_error` steps in a test case that is to pass, and one step for a block does nothing for the others. The steps then judge the test case, as they judge any test case: a `config_error` step passes when a block with its ID has an error that contains `error_contains`, and a step that expects `success` of a block with an error fails. Use them to test a runbook that has errors on purpose, such as a runbook that shows how a block refuses a prop. [`runbooks validate`](/commands/cli-reference/#runbooks-validate) lists a runbook's errors and runs nothing.
+
+A second block with an ID an earlier block has is a duplicate ID error, and the `config_error` step that names the ID expects it. A step for any other status names the first block with the ID. No step can expect some errors, so these fail every test case of the runbook, whatever its steps expect:
+
+- An error in a block with no ID, which no step can name. Give the block an ID.
+- An error that refuses the runbook, such as an unknown block, which belongs to no block: the runbook doesn't open.
+- The error that counts the errors past a runbook's first 100. Fix errors until the runbook has 100 or fewer.
+
+The failure says what to do about the errors it leaves, and only what applies to them. It also names the ID of a `config_error` step that no block has, such as a misspelling, which the test case never reached.
 
 ### CI output
 
