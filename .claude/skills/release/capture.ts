@@ -35,15 +35,15 @@
  *   page, a shadow root, a canvas or an image.
  * - It checks that ffmpeg (a recording) or cwebp (a WebP) runs before it
  *   launches the app.
- * - Stopped with a SIGINT once the app is up, it writes no picture:
- *   Playwright's own handlers close the app, and the script removes its
- *   folders and exits 130. A SIGTERM then does the same but exits 1,
- *   failing on the closed page. A stop while the app is still starting can
- *   leave its processes running and the script waiting; media.md says how
- *   to find and end them.
+ * - Stopped with a SIGINT, SIGTERM or SIGHUP at any moment, the app's
+ *   starting too, it writes no more of a picture: it ends every process
+ *   whose command line names its folder, removes its folders and exits 130,
+ *   143 or 129, as a shell gives a script a signal stops (`endOnStop`). A
+ *   SIGKILL leaves the processes; media.md says how to find and end them.
  *
  * It prints the file it wrote, its size in pixels and its size in bytes,
- * tab-separated. Exit codes: 0 written, 1 failed, 2 usage.
+ * tab-separated. Exit codes: 0 written, 1 failed, 2 usage, 129, 130 or 143
+ * stopped by a signal.
  *
  * A picture that needs more steps than running blocks (typing in a form,
  * opening a tab) imports `openHidden`, `stillOf` and `record` from here
@@ -66,6 +66,7 @@ import { runInMain } from "../../../e2e/main-process.ts"
 import {
   BASE_ENV,
   enabledInTime,
+  endOnStop,
   type PrivateText,
   privateTextOf,
   refuseLines,
@@ -176,6 +177,8 @@ export async function openHidden(
     throw new Error(`No build at ${path.relative(ROOT, MAIN)}: run \`just build\` first.`)
   // Under /tmp, not the per-user temporary folder macOS names, which a block may show.
   const root = scratchFolder("/tmp/runbooks-capture-")
+  // Before the launch, so a stop at any moment of it ends the app and removes `root`.
+  const unhandleStop = endOnStop(root)
   const userData = path.join(root, "user-data")
   // Empty, so a script the runbook runs reads none of your dotfiles, such as git's identity.
   const home = path.join(root, "home")
@@ -189,6 +192,7 @@ export async function openHidden(
   const close = async () => {
     await app?.close()
     removeScratch(root)
+    unhandleStop()
   }
   try {
     app = await electron.launch({

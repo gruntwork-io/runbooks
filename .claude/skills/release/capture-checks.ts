@@ -3,8 +3,8 @@
  * the release skill's tests (scripts/release-skill/) load them without
  * Playwright: the app's environment, how long a run button may stay
  * disabled, the text a picture must not show, the watch that reads the
- * page for it, the check for the tools a picture is made with, and the
- * scratch folders any exit removes.
+ * page for it, the check for the tools a picture is made with, the
+ * scratch folders any exit removes, and what a stop does.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -161,13 +161,19 @@ export function requireTool(tool: "ffmpeg" | "cwebp", picture: string): void {
 }
 
 /**
- * Each scratch folder the script holds now, which any exit removes. On a
- * SIGINT, Playwright closes the app and ends the script with
- * process.exit(130), which runs no finally block.
+ * Each scratch folder the script holds now, which any exit removes: a stop
+ * (`endOnStop`) ends the script with process.exit, which runs no finally
+ * block.
  */
 const FOLDERS = new Set<string>()
+/**
+ * Removes `folder` and what is in it. A process that was ending may still
+ * write into it, so a removal that finds it not empty is tried again.
+ */
+const remove = (folder: string): void =>
+  fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 process.on("exit", () => {
-  for (const folder of FOLDERS) fs.rmSync(folder, { recursive: true, force: true })
+  for (const folder of FOLDERS) remove(folder)
 })
 
 /** A new folder whose name starts with `prefix`, as mkdtempSync makes one, which any exit removes. */
@@ -179,6 +185,55 @@ export function scratchFolder(prefix: string): string {
 
 /** Removes `folder`, which scratchFolder made, now. */
 export function removeScratch(folder: string): void {
-  fs.rmSync(folder, { recursive: true, force: true })
+  remove(folder)
   FOLDERS.delete(folder)
+}
+
+/**
+ * The signals that stop a capture, each with the exit code of a script it
+ * stops, as a shell gives one: 128 and the signal's number.
+ */
+const STOPS = [
+  { signal: "SIGHUP", exit: 129 },
+  { signal: "SIGINT", exit: 130 },
+  { signal: "SIGTERM", exit: 143 },
+] as const
+
+/**
+ * Ends each process whose command line names `folder`: the app's main
+ * process and its helpers, started with --user-data-dir inside it. It needs
+ * no process id, so it ends an app whose launch is still under way, which
+ * Playwright can't close yet.
+ */
+export function endProcessesIn(folder: string): void {
+  const escaped = folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  try {
+    execFileSync("pkill", ["-KILL", "-f", `${escaped}/`], { stdio: "ignore" })
+  } catch {
+    // pkill exits 1 when no process names the folder, as before the app starts.
+  }
+}
+
+/**
+ * Makes a SIGINT, SIGTERM or SIGHUP, at any moment from now, end the app's
+ * processes (`endProcessesIn`) and exit with 128 and the signal's number,
+ * which removes `folder`, as any exit does. Playwright installs handlers of
+ * its own only when it launches the app, and until the launch is done it
+ * can't close the app: a SIGTERM then does nothing, and a SIGINT can leave
+ * the app's processes running and the script waiting. These handlers are
+ * installed first and exit from within, so Playwright's never run. Gives
+ * the function that takes them off again, for a capture that has ended.
+ */
+export function endOnStop(folder: string): () => void {
+  const handlers = STOPS.map(({ signal, exit }) => {
+    const handler = () => {
+      endProcessesIn(folder)
+      process.exit(exit)
+    }
+    process.on(signal, handler)
+    return { signal, handler }
+  })
+  return () => {
+    for (const { signal, handler } of handlers) process.off(signal, handler)
+  }
 }

@@ -71,6 +71,15 @@ describe("capture.ts's launch", () => {
     })
   })
 
+  it("ends the app and removes its folder on a stop from before the launch until it is closed", () => {
+    const folder = source.indexOf('const root = scratchFolder("/tmp/runbooks-capture-")')
+    const handlers = source.indexOf("const unhandleStop = endOnStop(root)")
+    expect(folder).toBeGreaterThan(-1)
+    expect(handlers).toBeGreaterThan(folder)
+    expect(source.indexOf("electron.launch(")).toBeGreaterThan(handlers)
+    expect(bodyOf("openHidden")).toMatch(/removeScratch\(root\)\n\s+unhandleStop\(\)/u)
+  })
+
   it("never shows the window, before the app is let start", () => {
     const hide = source.indexOf("BrowserWindow.prototype.show = () => {}")
     expect(hide).toBeGreaterThan(-1)
@@ -225,7 +234,7 @@ describe("a capture's scratch folders", () => {
     rmSync(parent, { recursive: true, force: true })
   })
 
-  it("are removed by process.exit, which runs no finally block, as on a SIGINT through Playwright", () => {
+  it("are removed by process.exit, which runs no finally block, as on a stop", () => {
     const script = [
       `import { scratchFolder } from ${JSON.stringify(path.join(SKILL, "capture-checks.ts"))}`,
       `console.log(scratchFolder(${JSON.stringify(path.join(parent, "kept-"))}))`,
@@ -243,5 +252,89 @@ describe("a capture's scratch folders", () => {
     writeFileSync(path.join(folder, "frame.jpg"), "")
     removeScratch(folder)
     expect(existsSync(folder)).toBe(false)
+  })
+})
+
+describe("a capture stopped by a signal", () => {
+  let parent = ""
+  beforeEach(() => {
+    parent = realpathSync(mkdtempSync(path.join(tmpdir(), "stop-")))
+  })
+  afterEach(() => {
+    rmSync(parent, { recursive: true, force: true })
+  })
+
+  /**
+   * A script that, as openHidden does, makes a scratch folder and ends on a
+   * stop, then starts two stand-ins for processes of an app: one that
+   * names its folder on its command line, as Electron does with
+   * --user-data-dir, and one that names another folder. It says the folder
+   * and the two process ids, and waits.
+   */
+  const script = [
+    `import { endOnStop, scratchFolder } from ${JSON.stringify(path.join(SKILL, "capture-checks.ts"))}`,
+    `const folder = scratchFolder(${JSON.stringify(path.join(parent, "capture-"))})`,
+    `const other = ${JSON.stringify(path.join(parent, "another-capture"))}`,
+    "endOnStop(folder)",
+    'const standIn = (named) => Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)", named], { stdio: ["ignore", "ignore", "ignore"] }).pid',
+    'console.log(JSON.stringify({ folder, app: standIn(folder + "/user-data"), bystander: standIn(other) }))',
+    "setInterval(() => {}, 1000)",
+  ].join("\n")
+
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const until = async (done: () => boolean): Promise<boolean> => {
+    for (let waited = 0; waited < 5_000; waited += 50) {
+      if (done()) return true
+      await Bun.sleep(50)
+    }
+    return done()
+  }
+
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const)(
+    "on a %s ends the processes that name its folder and no other, removes the folder and exits %d",
+    async (signal, code) => {
+      const run = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "pipe" })
+      const reader = run.stdout.getReader()
+      const said = new TextDecoder().decode((await reader.read()).value)
+      const { folder, app, bystander } = JSON.parse(said) as {
+        folder: string
+        app: number
+        bystander: number
+      }
+      try {
+        expect(existsSync(folder)).toBe(true)
+        expect(alive(app)).toBe(true)
+        run.kill(signal)
+        expect(await run.exited).toBe(code)
+        expect(await until(() => !alive(app))).toBe(true)
+        expect(existsSync(folder)).toBe(false)
+        expect(alive(bystander)).toBe(true)
+      } finally {
+        for (const pid of [app, bystander]) if (alive(pid)) process.kill(pid, "SIGKILL")
+      }
+    },
+  )
+
+  it("stops ending the processes once the function it gave is called", () => {
+    const only = [
+      `import { endOnStop } from ${JSON.stringify(path.join(SKILL, "capture-checks.ts"))}`,
+      "const stop = endOnStop(" + JSON.stringify(path.join(parent, "nothing")) + ")",
+      "console.log(process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGHUP'))",
+      "stop()",
+      "console.log(process.listenerCount('SIGINT'), process.listenerCount('SIGTERM'), process.listenerCount('SIGHUP'))",
+    ].join("\n")
+    const run = Bun.spawnSync([process.execPath, "-e", only], { stdout: "pipe", stderr: "pipe" })
+    expect(run.stdout.toString().trim().split("\n")).toEqual(["1 1 1", "0 0 0"])
   })
 })
