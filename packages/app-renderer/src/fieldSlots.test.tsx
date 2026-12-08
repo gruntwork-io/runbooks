@@ -170,9 +170,17 @@ describe("a view's slot options for a field", () => {
     expect(optionsOf("labels")).toBe('["bug","docs"]')
   })
 
-  it("keeps the names as given: a name given twice stays twice, and the order is the view's", () => {
-    // Out of alphabetical order, with two of its names given twice.
-    const given = ["zeta", "bug", "zeta", "docs", "alpha", "bug"]
+  it("keeps the names as given: a name given twice stays twice, a name holding a control character stays, and the order is the view's", () => {
+    // Out of alphabetical order, with two of its names given twice, and one holding a bell (U+0007).
+    const given = [
+      "zeta",
+      "bug",
+      "zeta",
+      `needs${String.fromCodePoint(0x07)}review`,
+      "docs",
+      "alpha",
+      "bug",
+    ]
     render(view(given))
     expect(optionsOf("labels")).toBe(JSON.stringify(given))
   })
