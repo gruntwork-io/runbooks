@@ -890,6 +890,42 @@ describe("parseRunbook", () => {
       expect(found[1]?.message).toEndWith("(at 1.required).")
     })
 
+    describe("a string field with markdown", () => {
+      /** A form whose one field is the string field `rest` sets, written as YAML lines. */
+      const markdownForm = (...rest: ReadonlyArray<string>) =>
+        ['<Form id="f">', "```yaml", "- name: a", "  type: string", ...rest, "```", "</Form>"].join(
+          "\n",
+        )
+
+      it("is read when it is multiline and no secret", () => {
+        expect(configErrors(parse(markdownForm("  multiline: true", "  markdown: true")))).toEqual(
+          [],
+        )
+      })
+
+      it("is refused without multiline, as a one-line box has no preview", () => {
+        const found = errors(markdownForm("  markdown: true"))
+        expect(found.map((e) => [e.code, e.location.span.start, e.location.prop])).toEqual([
+          ["badChildren", { line: 3, column: 3 }, "variables"],
+        ])
+        expect(found[0]?.message).toContain(
+          "its markdown needs multiline, as a one-line box has no preview",
+        )
+      })
+
+      it("is refused when it is sensitive, as a preview draws the value in clear", () => {
+        const found = errors(
+          markdownForm("  multiline: true", "  markdown: true", "  sensitive: true"),
+        )
+        expect(found.map((e) => [e.code, e.location.span.start, e.location.prop])).toEqual([
+          ["badChildren", { line: 3, column: 3 }, "variables"],
+        ])
+        expect(found[0]?.message).toContain(
+          "its markdown can't be sensitive, as a preview draws the value in clear",
+        )
+      })
+    })
+
     it("refuses YAML children that do not parse, at their line", () => {
       const found = errors('<Form id="i">\n```yaml\n- name: [unclosed\n```\n</Form>')
       expect(found).toHaveLength(1)
