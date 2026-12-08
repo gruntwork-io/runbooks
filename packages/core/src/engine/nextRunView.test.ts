@@ -14,6 +14,7 @@ import {
   defineTask,
   RunbookPath,
   type TaskEvent,
+  TaskFailed,
 } from "@runbooks/blocks-core/contract"
 import { templateText } from "@runbooks/blocks-core/form"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
@@ -183,6 +184,41 @@ const probe = defineTask({
     }),
 })
 
+/**
+ * A task whose run writes `writes` to its `$RUNBOOK_OUTPUT`, a line each,
+ * as a script's `echo "key=value" >> "$RUNBOOK_OUTPUT"` does: a line may
+ * mark its output `sensitive:`. It declares each of `declares`, none
+ * sensitive.
+ */
+const writer = defineTask({
+  name: "Writer",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({
+    label: Schema.String,
+    writes: Schema.Array(Schema.String),
+    declares: Schema.Array(Schema.String),
+  }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: (p) => Object.fromEntries(p.declares.map((key) => [key, { sensitive: false }])),
+  run: (p, input) =>
+    Stream.fromEffectDrain(
+      Effect.gen(function* () {
+        const at = input.env["RUNBOOK_OUTPUT"]
+        if (at === undefined) return yield* new TaskFailed({ message: "No $RUNBOOK_OUTPUT." })
+        const fs = yield* FileSystem
+        yield* fs
+          .appendFile(Redacted.value(at), p.writes.map((line) => `${line}\n`).join(""))
+          .pipe(Effect.mapError(() => new TaskFailed({ message: "Not written." })))
+      }),
+    ),
+  instruction: () => [],
+})
+
 const REGISTRY = {
   ...TOY_REGISTRY,
   Shell: shell,
@@ -190,6 +226,7 @@ const REGISTRY = {
   Stall: stall,
   FileForm: fileForm,
   Probe: probe,
+  Writer: writer,
 }
 
 /** A toy form's block, its fields written as YAML lines. */
@@ -1330,6 +1367,39 @@ describe("a value a person enters in place of an output a task's env reads", () 
       GOT: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
     })
     expect(result.status?._tag).toBe("Idle")
+  })
+
+  it("hides a value entered before its block ran once the run writes that output sensitive, though the block declares it plain", async () => {
+    probed.clear()
+    const runbook = [
+      '<Writer id="w" label="w" writes={["sensitive:plain=P-REAL", "other=O-REAL"]} declares={["plain", "other"]} />',
+      '<Probe id="use" command="use" env={{ PLAIN: "{{ .outputs.w.plain }}", OTHER: "{{ .outputs.w.other }}" }} />',
+    ].join("\n\n")
+    const { result } = await withEngine(
+      runbook,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        yield* rb.enter("use", [["w", "plain", "typed-plain"]])
+        const before = yield* rb.nextRun
+        yield* rb.run("w")
+        const after = yield* rb.nextRun
+        yield* rb.run("use")
+        const session = yield* engine.getSession({ session: rb.session })
+        return { before, after, session, events: yield* rb.events }
+      }),
+    )
+    expect(statesOf(result.before)).toEqual({
+      PLAIN: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
+      OTHER: [{ _tag: "Waiting" }],
+    })
+    expect(statesOf(result.after)).toEqual({
+      PLAIN: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
+      OTHER: [{ _tag: "Shown", value: "O-REAL" }],
+    })
+    expect(probed.get("use")).toMatchObject({ PLAIN: "typed-plain", OTHER: "O-REAL" })
+    for (const read of [result.session, result.events])
+      expect(JSON.stringify(read)).not.toContain("typed-plain")
   })
 
   it(`enters values that come to ${LIMITS.maxValuesChars} characters as the session saves them, and rejects one more`, async () => {
