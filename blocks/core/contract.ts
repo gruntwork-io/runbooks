@@ -154,8 +154,9 @@ export type TaskMessages = typeof TaskMessages.Type
  * and its Cancel in place of the run; `outputs`, its outputs, from the
  * start, for the person to open;
  * `log`, its log, which a run doesn't open, since its own view shows what
- * the run found, and its outputs' bar, whose room is held while it has
- * none, so the block keeps its size through a run.
+ * the run found, and the room of what a run adds, held until it does: the
+ * frame's status line, and its outputs' bar while it has no outputs, so
+ * the block keeps its size through a run.
  */
 export const TaskFold = Schema.Literals(["form", "outputs", "log"])
 export type TaskFold = typeof TaskFold.Type
