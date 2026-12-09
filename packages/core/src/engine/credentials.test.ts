@@ -4724,6 +4724,39 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       expect(signedInOn).toEqual([1])
     })
 
+    // A CheckAgain with an empty `targets` names no host: it looks everywhere, as one with none does, and
+    // reads the form's hosts again, which a lookup at a host picked leaves as they were. Fails if an empty
+    // `targets` is a lookup.
+    it("takes a CheckAgain with an empty targets as one with none: it looks everywhere and lists the hosts again", async () => {
+      const LATER = { id: "later.example", name: "later.example" }
+      let grown = false
+      const listing = (): ScriptedProvider => ({
+        ...atGitLab(),
+        targets: () => Effect.sync(() => (grown ? [...HOSTS, LATER] : HOSTS)),
+      })
+      const hostsOf = (state: CredentialState) =>
+        state._tag === "SignedOut"
+          ? state.choices?.flatMap((choice) => choice.options.map((option) => option.id))
+          : state._tag
+      await withCloud(FORM_BLOCK, { git: listing }, (rb) =>
+        Effect.gen(function* () {
+          expect(hostsOf(yield* rb.until("git", "SignedOut"))).toEqual(["github.com", "gitlab.com"])
+          grown = true
+          expect(yield* rb.act("git", { _tag: "CheckAgain", targets: {} })).toEqual({
+            _tag: "Accepted",
+          })
+          yield* rb.until("git", "Detecting")
+          expect(hostsOf(yield* rb.until("git", "SignedOut"))).toEqual([
+            "github.com",
+            "gitlab.com",
+            LATER.id,
+          ])
+        }),
+      )
+      // Detection pinned no host, both times.
+      expect(pinsOfDetect()).toEqual([{}, {}])
+    })
+
     it("takes the targets only from the signed-out form, each one it lists at its level, and refuses others, an agent's too, with nothing moved", async () => {
       const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
         Effect.provideService(command, Caller, { origin: "agent" })
