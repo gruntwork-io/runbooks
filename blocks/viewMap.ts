@@ -211,6 +211,15 @@ export interface ViewProps<P, F = never, V = never> {
    */
   readonly instructionMode: boolean
   /**
+   * The session's own folder, its working folder, as an absolute path: where
+   * a clone goes and where a script starts. The window reads it once as it
+   * follows the session (`GetSessionFolder`), so it is absent until then and
+   * for a page that follows no session. A view that says where something
+   * goes in the folder says `session/<its path>` and gives this whole on
+   * hover, as the window shows each path in it.
+   */
+  readonly sessionFolder?: string
+  /**
    * The URL main serves the file `url` names in the runbook's assets/
    * folder at, for the block's session, or undefined when it names none:
    * the core's `assetUrl` (packages/core/src/document/assetUrl.ts),

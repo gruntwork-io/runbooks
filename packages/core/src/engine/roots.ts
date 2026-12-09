@@ -6,7 +6,7 @@
  * block to the next, so the working folder never moves.
  */
 import path from "node:path"
-import { Effect, Option } from "effect"
+import { Effect, Option, Result } from "effect"
 import {
   PathOutsideRoot,
   type RepositoryRef,
@@ -14,7 +14,9 @@ import {
   type Roots,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
-import { gitFolderPart, gitFolderPartReal } from "../domain/git/git-folder.ts"
+import { saidPath } from "../domain/boilerplate/said.ts"
+import { folderIn, refusalClause } from "../domain/files/folderInside.ts"
+import { gitFolderPartReal } from "../domain/git/git-folder.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 
 /** The folder generated files go to, in the working folder. */
@@ -34,14 +36,17 @@ export interface RunRoots {
 
 /**
  * Makes the working folder, then resolves each path a task names inside its
- * root. A path that leaves its root, as written or through a symbolic link,
- * fails the run, and so does one that names a folder git reads as a
- * repository's own (`gitFolderPart`), as written or once its links are
- * followed (`gitFolderPartReal`: a cloned repository can hold a link into
- * its own `.git`): a run that wrote there, or a clone that went there,
- * would make the folder above it a repository whose config git runs. So
- * does the path the task makes its repository in, unless it is a folder
- * inside the working folder: the task may delete what is there.
+ * root, by the text's own rule (`folderIn`, which a clone's preview draws
+ * from too) and then the links on its way. A path that leaves its root, as
+ * written or through a symbolic link, fails the run, and so does one that
+ * no file name can be (a NUL character, a name past what a file system
+ * takes) and one that names a folder git reads as a repository's own
+ * (`gitFolderPart`), as written or once its links are followed
+ * (`gitFolderPartReal`: a cloned repository can hold a link into its own
+ * `.git`): a run that wrote there, or a clone that went there, would make
+ * the folder above it a repository whose config git runs. So does the path
+ * the task makes its repository in, unless it is a folder inside the
+ * working folder: the task may delete what is there.
  */
 export const resolvePaths = Effect.fnUntraced(function* (
   at: RunRoots,
@@ -61,37 +66,42 @@ export const resolvePaths = Effect.fnUntraced(function* (
   const resolved: Record<string, string> = {}
   for (const [name, { root, path: written }] of Object.entries(named)) {
     const outside = (message: string) => new PathOutsideRoot({ root, path: written, message })
-    const gitFolder = gitFolderPart(written)
-    if (gitFolder !== undefined)
-      return yield* outside(
-        `${written} names ${gitFolder}, which git reads as a repository's own folder (.git): name another folder.`,
-      )
     const base =
       root === "repository"
         ? Option.map(at.repository, (ref) => ref.path)
         : Option.some(at.roots[root])
     if (Option.isNone(base))
-      return yield* outside(`${written} is in a repository, and the block names none.`)
-    const absolute = path.resolve(base.value, written)
-    // Under both readings of a `..`: as written, and after following a link.
+      return yield* outside(`${saidPath(written)} is in a repository, and the block names none.`)
+    // The text of the path, by the rule a clone's preview draws from too.
+    const placed = folderIn(base.value, written)
+    if (Result.isFailure(placed))
+      return yield* outside(
+        placed.failure._tag === "Outside"
+          ? `${saidPath(written)} is outside the ${root} folder, ${base.value}.`
+          : `${saidPath(written)} ${refusalClause(placed.failure)}: name another folder.`,
+      )
+    const absolute = path.join(base.value, ...placed.success)
+    // The links on its way, followed: the text can't tell where they lead.
     if (!(yield* fs.isContainedInReal(absolute, base.value)))
-      return yield* outside(`${written} is outside the ${root} folder, ${base.value}.`)
+      return yield* outside(`${saidPath(written)} is outside the ${root} folder, ${base.value}.`)
     const linked = yield* gitFolderPartReal(fs, absolute, base.value).pipe(
       Effect.catchTag("FileReadError", () =>
-        outside(`Runbooks could not follow the symbolic links in ${written}: name another folder.`),
+        outside(
+          `Runbooks could not follow the symbolic links in ${saidPath(written)}: name another folder.`,
+        ),
       ),
     )
     if (linked !== undefined)
       return yield* outside(
-        `${written} leads into ${linked} through a symbolic link, which git reads as a repository's own folder: name another folder.`,
+        `${saidPath(written)} leads into ${linked} through a symbolic link, which git reads as a repository's own folder: name another folder.`,
       )
     if (name === repository) {
       if (root !== "working")
         return yield* outside(`A repository goes in the working folder, not the ${root} folder.`)
-      // Inside each other both ways: it is the working folder itself.
-      if (yield* fs.isContainedInReal(base.value, absolute))
+      // The working folder itself, by its text, or through a link: inside each other both ways.
+      if (placed.success.length === 0 || (yield* fs.isContainedInReal(base.value, absolute)))
         return yield* outside(
-          `${written} is the working folder itself; a repository goes in a folder inside it.`,
+          `${saidPath(written)} is the working folder itself; a repository goes in a folder inside it.`,
         )
     }
     resolved[name] = absolute

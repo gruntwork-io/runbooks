@@ -104,6 +104,8 @@ echo '{}' > "$GENERATED_FILES/config/app.json"
 
 Repository files come from a git repository that a [GitClone](/authoring/blocks/gitclone/) block cloned, or from a local checkout the user selected in one. When the block is done, the workspace switches to the **Repository** tab, on its **All files** tab. The first time a change appears in the repository, the workspace switches to its **Changed files** tab, even from **Generated files**. If the block is reset or runs again, the repository leaves the workspace until the block is done again.
 
+A GitClone block with `showFileTree={false}` keeps its repository out of the workspace. The repository is still the block's: the blocks that name it in `repository` start in it.
+
 The clone is stored at the local path set in the GitClone block, relative to the working directory. The working directory is the runbook's [session directory](/commands/sessions/). A `cd` in a script [ends with that script](/authoring/blocks/command/#execution-context), so it never moves.
 
 Later changes to the repository come from blocks that name it with `repository`, set to the GitClone block's `id`: a [Template](/authoring/blocks/template/) or [TemplateInline](/authoring/blocks/templateinline/) block with `target="worktree"`, or a [Command](/authoring/blocks/command/), [Check](/authoring/blocks/check/) or [Finish](/authoring/blocks/finish/) block, whose script starts in the repository and finds its path in `$REPO_FILES`.

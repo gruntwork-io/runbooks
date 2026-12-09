@@ -89,6 +89,8 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
         fresh: Schema.optionalKey(Schema.Boolean),
         /** The branch its run says it checked out (`CheckedOut`); none unless given. */
         branch: Schema.optionalKey(Schema.String),
+        /** False keeps its repository out of the Files panel's list (`TaskBlock.listsRepository`). */
+        listed: Schema.optionalKey(Schema.Boolean),
       }),
       children: { kind: "none" },
       references: {},
@@ -106,6 +108,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
         return { target: { root: "working", path: typeof localPath === "string" ? localPath : "" } }
       },
       repository: "target",
+      listsRepository: (p) => p.listed !== false,
       question: {
         choices: CLONE_QUESTION.choices,
         ask: (p, { paths }) =>

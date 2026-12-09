@@ -294,6 +294,8 @@ const REGISTRY = {
   ...TOY_REGISTRY,
   Checked: checked,
   Branched: branched,
+  /** A `<Clone>` whose repository the Files panel doesn't list (`TaskBlock.listsRepository`). */
+  Unlisted: defineTask({ ...TOY_REGISTRY.Clone, name: "Unlisted", listsRepository: () => false }),
   Echo: echoes,
   Run: run,
   Script: defineTask({
@@ -1499,6 +1501,32 @@ describe("resuming a session", () => {
       }),
     )
     expect(before).toEqual([{ block: blockId("repo"), folder: expect.stringMatching(/\/infra$/) }])
+    expect(resumed).toEqual(before)
+  })
+
+  it("keeps a repository its block keeps out of the Files panel out of the list once the session resumes", async () => {
+    const on = machine(
+      [
+        '<Clone id="shown" url="https://example.com/acme/infra.git" />',
+        '<Unlisted id="helper" url="https://example.com/acme/helper.git" />',
+      ].join("\n\n"),
+    )
+    const listed = Effect.gen(function* () {
+      const rb = yield* open
+      return yield* (yield* Engine).getRepositories({ session: rb.view.session })
+    })
+    const before = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("helper")
+        yield* rb.run("shown")
+        return yield* (yield* Engine).getRepositories({ session: rb.view.session })
+      }),
+    )
+    const resumed = await start(on, listed)
+    expect(before).toEqual([{ block: blockId("shown"), folder: expect.stringMatching(/\/infra$/) }])
     expect(resumed).toEqual(before)
   })
 

@@ -19,6 +19,10 @@
  * folds them (`folds`), the frame draws no form while the summary shows,
  * and the outputs start folded, as today's.
  *
+ * Under the form's Local Path it draws, as today's does, where the clone
+ * will go before any run: `session/<Local Path, or the repository's name>`
+ * (`Destination`), once the window has read the session's folder.
+ *
  * Under the form's Git URL it draws, once its block's credential names a
  * forge to browse (its lookup's Source), today's repository browser
  * (`RepositoryBrowser`) and, for an SSH URL on that forge's host, the note
@@ -36,6 +40,8 @@ import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { Lookup } from "@runbooks/ui/lookup"
 import type { Forge } from "./browse.ts"
+import { Destination } from "./Destination.tsx"
+import { previewOf } from "./cloneFolder.ts"
 import type { CloneFindings } from "./findings.ts"
 import { RepositoryBrowser } from "./RepositoryBrowser.tsx"
 import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
@@ -46,6 +52,7 @@ export function GitCloneView({
   findings,
   oneLine,
   instructionMode,
+  sessionFolder,
   act,
   lookup,
   slot,
@@ -59,6 +66,8 @@ export function GitCloneView({
   readonly oneLine: (text: string) => ReactNode
   /** Whether the window is in instruction mode: `ViewProps.instructionMode`. */
   readonly instructionMode: boolean
+  /** The session's folder, once the window has read it (`ViewProps.sessionFolder`). */
+  readonly sessionFolder?: string
   /** Sets the form's Git URL and Ref (`ViewProps.act`). */
   readonly act: (request: {
     readonly _tag: "SetValues"
@@ -95,10 +104,19 @@ export function GitCloneView({
     return typeof written === "string" ? written : undefined
   }
   const set = (values: Readonly<Record<string, string>>) => act({ _tag: "SetValues", values })
+  // Where the clone goes, as the form says it: none until the form's two fields are read.
+  const [localPath, gitUrl] = [enteredText(fields, "localPath"), enteredText(fields, "gitUrl")]
+  const destination =
+    sessionFolder === undefined || localPath === undefined || gitUrl === undefined
+      ? undefined
+      : previewOf(localPath, gitUrl, sessionFolder)
   return (
     <>
       {children}
       {found === undefined ? null : <RunSummary found={found} oneLine={oneLine} />}
+      {destination === undefined
+        ? null
+        : slot("localPath", { node: <Destination preview={destination} oneLine={oneLine} /> })}
       {forge === undefined
         ? null
         : slot("gitUrl", {
@@ -126,6 +144,23 @@ export function GitCloneView({
           })}
     </>
   )
+}
+
+/**
+ * What the text field `name` holds as its readers get it, once the form has
+ * it: its typed value, or what a template in it comes to, and `""` for a
+ * field that holds nothing yet. None until the form is read, and while the
+ * field waits for an output.
+ */
+const enteredText = (
+  fields: ReadonlyArray<FieldView> | undefined,
+  name: string,
+): string | undefined => {
+  const field = fields?.find((each) => each.name === name)
+  if (field?.type !== "string" || field.unresolved.length > 0) return undefined
+  const held = field.resolvedValue ?? field.value
+  if (held === undefined) return ""
+  return held._tag === "Shown" && typeof held.value === "string" ? held.value : undefined
 }
 
 /** What the Git URL's empty box suggests, on the forge's instance, as today's. */

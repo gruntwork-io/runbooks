@@ -5402,6 +5402,7 @@ describe("instruction mode", () => {
     Own: View<Schema.Json, Schema.Json, Schema.Json>,
     shown: Omit<ShownView, "index"> | undefined,
     act: Following["act"] = () => Effect.never,
+    sessionFolder: Following["sessionFolder"] = NO_SESSION_FOLDER,
   ) => {
     const following = inInstructionMode(
       followingViews(
@@ -5422,7 +5423,7 @@ describe("instruction mode", () => {
     })
     return renderToStaticMarkup(
       <ViewsContext value={{ Run: Own }}>
-        <FollowingContext value={{ ...following, live, act }}>
+        <FollowingContext value={{ ...following, live, act, sessionFolder }}>
           <Markdown
             document={{
               tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
@@ -5524,6 +5525,56 @@ describe("instruction mode", () => {
       </ViewsContext>,
     )
     expect(task).toContain('<p class="toy">not instruction mode</p>')
+  })
+
+  /** A view that says the session's folder it is told, or that it is told none. */
+  const SaysFolder: View<Schema.Json, Schema.Json, Schema.Json> = ({ sessionFolder }) => (
+    <p className="toy">{sessionFolder ?? "no folder yet"}</p>
+  )
+  const FOLDER = "/work/sessions/s1"
+  const folderOf = (folder: string | undefined): Following["sessionFolder"] => ({
+    get: () => folder,
+    subscribe: () => () => undefined,
+  })
+  const toy = (said: string) => `<p class="toy">${said}</p>`
+  /** `block`, drawn by `SaysFolder` as the `Own` view of its tag, in a window whose session folder is `folder`. */
+  const drawnIn = (block: ReturnType<typeof placed>, tag: string, folder: string | undefined) =>
+    renderToStaticMarkup(
+      <ViewsContext value={{ [tag]: SaysFolder }}>
+        <FollowingContext
+          value={{
+            ...followingViews(view("gen", { _tag: "Idle" })),
+            sessionFolder: folderOf(folder),
+          }}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [block],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+
+  it("tells a task's own view the session's folder once the window has read it, and nothing before", () => {
+    const task = placed({ id: "gen", block: "Run", class: "task", props: {} })
+    expect(drawnIn(task, "Run", undefined)).toContain(toy("no folder yet"))
+    expect(drawnIn(task, "Run", FOLDER)).toContain(toy(FOLDER))
+  })
+
+  it("tells a display block's own view, which is its whole body, the session's folder once the window has read it, and nothing before", () => {
+    const display = placed({ id: "deploy", class: "display", step: false, props: {} })
+    expect(drawnIn(display, "Example", undefined)).toContain(toy("no folder yet"))
+    expect(drawnIn(display, "Example", FOLDER)).toContain(toy(FOLDER))
+  })
+
+  it("tells a task's own view in instruction mode the session's folder once the window has read it, and nothing before", () => {
+    const data = { viewData: { _tag: "Read", data: "a" } } as const
+    expect(instructedTask(SaysFolder, data)).toContain(toy("no folder yet"))
+    expect(instructedTask(SaysFolder, data, undefined, folderOf(FOLDER))).toContain(toy(FOLDER))
   })
 
   it("sends no Cancel and no credential action a view asks for", () => {

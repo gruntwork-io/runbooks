@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
-import { codePointName } from "@runbooks/core/protocol"
+import { codePointName, FieldView } from "@runbooks/core/protocol"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import type { CloneFindings } from "./findings.ts"
 
@@ -12,6 +12,7 @@ import type { CloneFindings } from "./findings.ts"
 // in the same page.
 const uninstall = installDom()
 afterAll(uninstall)
+const { MAX_PATH_SHOWN } = await import("./Destination.tsx")
 const { GitCloneView } = await import("./View.tsx")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 afterEach(cleanup)
@@ -213,5 +214,125 @@ describe("GitClone's copy button", () => {
     )
     await act(async () => void fireEvent.click(copyButton()))
     expect(written).toEqual([FOUND.path])
+  })
+})
+
+describe("GitClone's destination under Local Path", () => {
+  const SESSION_FOLDER = "/work/sessions/s1"
+
+  /**
+   * The form's text field `name`, as the engine sends it holding `value`, or
+   * holding nothing, as a field with no default is until it is typed in:
+   * `unresolved` names what it waits for.
+   */
+  const field = (name: string, value: string | undefined, unresolved: ReadonlyArray<string> = []) =>
+    Schema.decodeUnknownSync(FieldView)({
+      name,
+      type: "string",
+      description: { type: "root", children: [] },
+      required: false,
+      sensitive: false,
+      validations: [],
+      reviewed: false,
+      linkedDefault: false,
+      unresolved,
+      ...(value === undefined ? {} : { value: { _tag: "Shown", value } }),
+    })
+
+  /** The view in a form whose Local Path and Git URL hold these, its slots drawn in boxes named for their field. */
+  const form = (
+    localPath: string | undefined,
+    gitUrl: string,
+    more: {
+      readonly sessionFolder?: string | null
+      readonly unresolved?: ReadonlyArray<string>
+    } = {},
+  ) => {
+    const sessionFolder = more.sessionFolder === undefined ? SESSION_FOLDER : more.sessionFolder
+    render(
+      <GitCloneView
+        status={status({ _tag: "Idle" })}
+        oneLine={oneLine}
+        instructionMode={false}
+        act={() => {}}
+        lookup={() => () => {}}
+        slot={(name, { node }) => <div data-testid={`slot-${name}`}>{node}</div>}
+        fields={[field("localPath", localPath, more.unresolved), field("gitUrl", gitUrl)]}
+        {...(sessionFolder === null ? {} : { sessionFolder })}
+      />,
+    )
+    return screen.queryByTestId("slot-localPath")
+  }
+
+  it("says where the clone will go, as session/<Local Path>, the whole path on hover, and copies the whole path", async () => {
+    const written = installClipboard()
+    const under = form("infra-live", "https://github.com/acme/infra.git")
+    expect(under?.textContent).toBe("session/infra-live")
+    expect(under?.querySelector("code")?.title).toBe("/work/sessions/s1/infra-live")
+    await act(
+      async () => void fireEvent.click(screen.getByRole("button", { name: "Copy full path" })),
+    )
+    expect(written).toEqual(["/work/sessions/s1/infra-live"])
+  })
+
+  it("names the folder for the repository when Local Path is empty, or holds nothing yet, as a field with no default does before it is typed in", () => {
+    for (const localPath of ["", undefined]) {
+      const under = form(localPath, "https://github.com/acme/infra.git")
+      expect(under?.textContent).toBe("session/infra")
+      expect(under?.querySelector("code")?.title).toBe("/work/sessions/s1/infra")
+      cleanup()
+    }
+  })
+
+  it("draws nothing before the window has read the session's folder, with no Local Path and no Git URL, or while a field waits for an output", () => {
+    expect(form("infra", "", { sessionFolder: null })).toBeNull()
+    cleanup()
+    expect(form("", "")).toBeNull()
+    cleanup()
+    expect(
+      form("infra", "https://github.com/acme/infra.git", { unresolved: ["an output"] }),
+    ).toBeNull()
+  })
+
+  it("draws nothing for a folder the run refuses", () => {
+    for (const refused of ["../infra", "/tmp/infra", ".", "infra/.git"]) {
+      expect(form(refused, "https://github.com/acme/infra.git")).toBeNull()
+      cleanup()
+    }
+  })
+
+  it("cuts the label and both tooltips at MAX_PATH_SHOWN, however long Local Path is, and copies the whole path", async () => {
+    const written = installClipboard()
+    // A megabyte of one-character names: each is a name the run takes.
+    const names = "a/".repeat(500_000)
+    const under = form(names, "")
+    const code = under?.querySelector("code")
+    const button = screen.getByRole("button", { name: "Copy full path" })
+    expect(code?.title.length).toBe(MAX_PATH_SHOWN)
+    expect(code?.title.endsWith("…")).toBe(true)
+    expect(button.title.length).toBe("Copy full path: ".length + MAX_PATH_SHOWN)
+    expect(under?.textContent?.length).toBe(MAX_PATH_SHOWN)
+    expect(under?.textContent?.endsWith("…")).toBe(true)
+    await act(async () => void fireEvent.click(button))
+    expect(written).toEqual([`${SESSION_FOLDER}/${names.slice(0, -1)}`])
+  })
+
+  it("draws a path that fits whole, with no cut", () => {
+    const fits = `${"a/".repeat(1_000)}infra`
+    const under = form(fits, "")
+    expect(under?.textContent).toBe(`session/${fits}`)
+    expect(under?.querySelector("code")?.title).toBe(`${SESSION_FOLDER}/${fits}`)
+  })
+
+  it("draws the label as the frame draws one line, marks the tooltip, and copies the real path", async () => {
+    const written = installClipboard()
+    const under = form("in\u202Efra\tlive", "")
+    expect(under?.innerHTML).not.toMatch(/[\u202E\t]/u)
+    expect(under?.textContent).toBe("session/in‹U+202E›fra‹U+0009›live")
+    expect(under?.querySelector("code")?.title).toBe("/work/sessions/s1/in[U+202E]fra[U+0009]live")
+    await act(
+      async () => void fireEvent.click(screen.getByRole("button", { name: "Copy full path" })),
+    )
+    expect(written).toEqual(["/work/sessions/s1/in\u202Efra\tlive"])
   })
 })

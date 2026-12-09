@@ -22,10 +22,6 @@ tests:
             block: clone
             output: repo_name
             value: infra
-          - type: output_equals
-            block: clone
-            output: repo_id
-            value: ""
           - type: file_exists
             path: ../infra/modules/vpc/main.tf
       - block: after

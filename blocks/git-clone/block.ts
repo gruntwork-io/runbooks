@@ -32,9 +32,14 @@
  *   goes only to the host it is for (`variablesTokens`, `run.ts`). No git
  *   it runs has a forge's token among its variables, which a credential
  *   helper would send anywhere.
- * - Its outputs are always given, each empty where it doesn't apply:
- *   `repo_owner` and `repo_name` for a URL or remote they can't be read
- *   from, and `org_id` and `repo_id`, which no run can look up yet.
+ * - Its outputs: `clone_path`, `repo_owner` and `repo_name` are always
+ *   given, the last two empty for a URL or remote they can't be read
+ *   from. `org_id` and `repo_id`, GitHub's numeric ids, are given only when
+ *   a run that holds a GitHub token for the repository's host asked GitHub
+ *   for them (`githubIds`, `run.ts`): else they are absent, not empty, so
+ *   a template that tests for them with `hasKey` skips them.
+ * - Its repository is listed in the Files panel unless `showFileTree` is
+ *   false (`listsRepository`); the blocks that name it work in it either way.
  * - A clone stops at the limits a remote runbook's clone stops at: the
  *   run at CLONE_DEADLINE_MS (`timeLimit`), and a clone from Git URL at
  *   the first measure of its folder past CLONE_MAX_BYTES or
@@ -54,7 +59,7 @@
  *   over, and the block says so, as today's does. One on another branch
  *   than the run checked out keeps the run, and the block says so.
  */
-import { Effect, Option, Schema, type Stream } from "effect"
+import { Effect, Option, Result, Schema, type Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -68,13 +73,13 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/form"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
-import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
-import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { folderIn, refusalClause } from "@runbooks/core/domain/files/folderInside"
 import { stripUrlCredentials } from "@runbooks/core/domain/git/url"
-import { labelInside } from "@runbooks/core/relative-path"
+import { isAbsoluteAnywhere, labelInside } from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS, type GitClient } from "@runbooks/core/services/GitClient"
 import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { cloneFolder } from "./cloneFolder.ts"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
 import { CloneFindings } from "./findings.ts"
 import { browseLookup, type LookupServices } from "./lookup.ts"
@@ -83,36 +88,31 @@ import { checkResumed, type CloneEvent, emptyClone, OUTPUTS, runGitClone } from 
 /** The folded section a clone's optional settings are in, as today's form folds them. */
 const SETTINGS = "Additional Settings"
 
-/** The parts of a path as written, with either separator, so a check holds on Windows too. */
-const partsOf = (written: string): ReadonlyArray<string> => written.split(/[/\\]/)
-
-/** Whether a part goes up a folder: `..`, or a part Windows reads as one, such as `.. `. */
-const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)
-
-/** Whether `written` is an absolute path, on Unix or Windows. */
-const isAbsolute = (written: string): boolean =>
-  /^[/\\]/.test(written) || /^[A-Za-z]:/.test(written)
+/**
+ * The working folders a prop's path must land in, as each system writes
+ * one: a runbook opens on every system, so the path it writes does too. The
+ * folder's own name is no part of the path's text (`folderIn`).
+ */
+const WORKING_FOLDERS = ["/working", "C:\\working"] as const
 
 /**
  * What is wrong with `written` as a folder in the working folder, or
  * nothing: relative, never above the working folder, not the working
- * folder itself, since a clone may delete what is there, and naming no
- * folder git reads as `.git`, as the engine refuses for a run.
+ * folder itself, since a clone may delete what is there, and no folder the
+ * run refuses (`folderIn`: a name no file system takes, a part git reads as
+ * `.git`), on any system.
  */
 const notInWorkingFolder = (written: string): string | undefined => {
-  const gitFolder = gitFolderPart(written)
-  if (gitFolder !== undefined)
-    return `it names ${gitFolder}, which git reads as a repository's own folder (.git): name another folder, such as infra-live`
-  if (isAbsolute(written))
+  const placed = WORKING_FOLDERS.map((working) => folderIn(working, written))
+  const refusals = placed.flatMap((each) => (Result.isFailure(each) ? [each.failure] : []))
+  for (const refusal of refusals)
+    if (refusal._tag !== "Outside")
+      return `it ${refusalClause(refusal)}: name another folder, such as infra-live`
+  if (isAbsoluteAnywhere(written))
     return "it is an absolute path: name a folder in the session's working folder, relative to it, such as infra-live"
-  let depth = 0
-  for (const part of partsOf(written)) {
-    if (goesUp(part)) depth -= 1
-    else if (part.trim() !== "" && part !== ".") depth += 1
-    if (depth < 0)
-      return "it leads above the session's working folder: name a folder inside it, such as infra-live"
-  }
-  return depth === 0
+  if (refusals.length > 0)
+    return "it leads above the session's working folder: name a folder inside it, such as infra-live"
+  return placed.some((each) => Result.isSuccess(each) && each.success.length === 0)
     ? "it is the session's working folder itself: name a folder inside it, such as infra-live"
     : undefined
 }
@@ -133,7 +133,7 @@ const CheckoutFolderPath = Schema.String.check(
   Schema.makeFilter((written: string) => {
     if (written.trim() === "") return undefined
     const wrong = notInWorkingFolder(written)
-    return wrong !== undefined && isAbsolute(written) ? `${wrong}. ${ADOPT_INSTEAD}` : wrong
+    return wrong !== undefined && isAbsoluteAnywhere(written) ? `${wrong}. ${ADOPT_INSTEAD}` : wrong
   }),
 )
 
@@ -216,12 +216,14 @@ const GitCloneProps = Schema.Struct({
     }),
   ),
   /**
-   * Whether the files panel shows the repository. The engine registers the
-   * repository either way, for the blocks that name it.
+   * Whether the Files panel lists the repository (`listsRepository`). The
+   * engine registers the repository either way, for the blocks that name it.
    */
   showFileTree: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description: "Accepted, and has no effect yet: the window has no file workspace.",
+      description:
+        "Whether the Files panel lists the repository the block makes. `false` keeps it out, as for a helper repository the user has no need to browse; a block that names this one in `repository` still starts in it.",
+      default: true,
     }),
   ),
 })
@@ -343,25 +345,13 @@ const formOf = (p: GitCloneProps): FormSpec => ({
   ],
 })
 
-/**
- * The folder a clone goes in when Local Path is empty: the repository's
- * name, as today, or `repo` for a name that is no folder of its own: none,
- * `.` or `..`, or one git reads as `.git`, such as `https://host/acme/.git.git`'s.
- */
-const repositoryFolder = (url: string): string => {
-  const name = gitRemoteOwnerRepo(url)?.repo ?? ""
-  return name === "" || name === "." || name === ".." || gitFolderPart(name) !== undefined
-    ? "repo"
-    : name
-}
-
 /** The folder the repository is in, relative to the working folder. */
 const folderOf = (values: TaskValues): RootedPath => ({
   root: "working",
   path:
     sourceOf(values) === "local"
       ? textOf(values, FIELD.localCheckout)
-      : textOf(values, FIELD.localPath) || repositoryFolder(textOf(values, FIELD.gitUrl)),
+      : cloneFolder(textOf(values, FIELD.localPath), textOf(values, FIELD.gitUrl)),
 })
 
 /**
@@ -481,6 +471,7 @@ export const gitClone = defineTask({
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),
   repository: "clone",
+  listsRepository: (p) => p.showFileTree !== false,
   // The repository's files and branch change on disk between sessions.
   outsideState: true,
   question: {

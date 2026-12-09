@@ -230,8 +230,6 @@ test.describe("long paths", () => {
       new RegExp(`/${SEGMENT}$`),
       OWNER,
       SEGMENT,
-      "",
-      "",
     ])
 
     // A checkout that isn't there: the failure names it and the working folder.

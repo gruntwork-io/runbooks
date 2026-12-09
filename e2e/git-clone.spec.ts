@@ -58,8 +58,11 @@ async function clonePathOf(block: Locator): Promise<string> {
   return (await value.getAttribute("title")) ?? ""
 }
 
-/** Every output name a GitClone gives, in the order the window lists them. */
-const OUTPUT_NAMES = ["clone_path", "repo_owner", "repo_name", "org_id", "repo_id"]
+/**
+ * Every output name these GitClones give, in the order the window lists them: GitHub's ids,
+ * `org_id` and `repo_id`, only after a lookup, which a clone of git.example.com has none for.
+ */
+const OUTPUT_NAMES = ["clone_path", "repo_owner", "repo_name"]
 
 test.describe("GitClone in the window", () => {
   test("runs end-to-end's clones with Clone, and its local checkout with Use This Repo: a clone, a block in it, a sparse clone, a local checkout and a failed clone", async ({
@@ -121,6 +124,20 @@ test.describe("GitClone in the window", () => {
       "Adopt Checkout",
     ])
 
+    // Under Local Path, where the clone will go, as today's: the repository's name until Local Path
+    // says another folder, the whole path on hover.
+    const destination = clone.locator('[data-field-slot="localPath"]')
+    await expect(destination).toHaveText("session/infra")
+    await expect(destination.locator("code")).toHaveAttribute("title", /^\/.+\/infra$/)
+    await expect(destination.getByRole("button", { name: "Copy full path" })).toBeVisible()
+    const localPath = clone.getByRole("textbox", { name: "Local Path" })
+    await localPath.fill("elsewhere/infra")
+    await expect(destination).toHaveText("session/elsewhere/infra")
+    await localPath.fill("../infra")
+    await expect(destination).toHaveText("")
+    await localPath.fill("")
+    await expect(destination).toHaveText("session/infra")
+
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")
@@ -135,7 +152,7 @@ test.describe("GitClone in the window", () => {
     // The summary in the form's place, and the outputs folded, as today's.
     await expect(clone.getByRole("status").filter({ hasText: "Clone complete" })).toBeVisible()
     await expect(clone.locator(".form-field")).toHaveCount(0)
-    const outputsBar = clone.getByRole("button", { name: "View Outputs (5)" })
+    const outputsBar = clone.getByRole("button", { name: "View Outputs (3)" })
     await expect(outputsBar).toHaveAttribute("aria-expanded", "false")
     await expect(clone.getByLabel("Outputs", { exact: true })).toBeHidden()
     await outputsBar.click()
@@ -149,8 +166,6 @@ test.describe("GitClone in the window", () => {
       "session/infra",
       "acme",
       "infra",
-      "",
-      "",
     ])
     expect(path.basename(await clonePathOf(clone))).toBe("infra")
     expect(path.isAbsolute(await clonePathOf(clone))).toBe(true)
@@ -202,8 +217,6 @@ test.describe("GitClone in the window", () => {
       /\/infra$/,
       "acme",
       "infra",
-      "",
-      "",
     ])
 
     await missing.getByRole("button", { name: "Clone", exact: true }).click()
@@ -340,8 +353,6 @@ test.describe("GitClone in the window", () => {
       "session/infra",
       "acme",
       "infra",
-      "",
-      "",
     ])
     expect(await clonePathOf(again)).toBe(folder)
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
@@ -485,8 +496,6 @@ test.describe("GitClone in the window", () => {
         /\/infra$/,
         "acme",
         "infra",
-        "",
-        "",
       ])
       const clone = await clonePathOf(adopt)
       expect(path.relative(made, clone).startsWith("..")).toBe(true)

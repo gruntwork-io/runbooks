@@ -598,6 +598,8 @@ interface Runnable {
   readonly exclusive: boolean
   /** A run that passes leaves it nothing more to do (`TaskBlock.staysDone`). */
   readonly staysDone: boolean
+  /** The Files panel lists the repository it makes (`TaskBlock.listsRepository`). */
+  readonly listsRepository: boolean
   /** It runs commands: the `process` effect. */
   readonly runsCommands: boolean
 }
@@ -2161,9 +2163,14 @@ function runnableOf(node: BlockNode): Option.Option<Runnable> {
     outputs: block.outputs(props),
     exclusive: block.exclusive?.(props) ?? false,
     staysDone: block.staysDone?.(props) ?? false,
+    listsRepository: block.listsRepository?.(props) ?? true,
     runsCommands: block.effects.includes("process"),
   })
 }
+
+/** The mark a repository `slot`'s block made carries when the Files panel doesn't list it (`TaskBlock.listsRepository`). */
+const unlistedIf = (slot: Slot): { readonly unlisted?: true } =>
+  Option.exists(slot.runnable, ({ listsRepository }) => !listsRepository) ? { unlisted: true } : {}
 
 const outputsView = (outputs: ReadonlyMap<string, Held<string>>): Record<string, OutputView> =>
   Object.fromEntries(Array.from(outputs, ([key, output]) => [key, visible(output)]))
@@ -2503,6 +2510,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
               path: folder,
               remoteUrl: Option.fromNullOr(remoteUrl),
               branch: Option.fromUndefinedOr(branch),
+              ...unlistedIf(slot),
             }),
           ),
         },
@@ -6486,6 +6494,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             path: folder,
             remoteUrl: Option.none(),
             branch: state.branch,
+            ...unlistedIf(run.slot),
           })),
         }
         run.fromEarlierRun = false

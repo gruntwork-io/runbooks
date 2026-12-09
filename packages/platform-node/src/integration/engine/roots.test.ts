@@ -75,6 +75,28 @@ describe("the engine's roots, on the real filesystem", () => {
     )
   })
 
+  it("says why a destination is no file name, where the file system alone would only fail to find it", async () => {
+    await withLinkedSession((rb) =>
+      Effect.gen(function* () {
+        for (const [localPath, why] of [
+          ["a\0b", "holds a NUL character, which no file name can"],
+          ["x".repeat(256), "has a name of 256 bytes, past the 255 a file system takes"],
+        ] as const) {
+          yield* rb.set("clone", { localPath })
+          const ended = yield* rb.run("clone")
+          expect(ended, localPath).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "PathOutsideRoot", path: localPath },
+          })
+          expect(
+            ended._tag === "Failed" && "message" in ended.error ? ended.error.message : "",
+          ).toContain(why)
+        }
+        expect(rb.seen.size).toBe(0)
+      }),
+    )
+  })
+
   it("rejects a destination reached through a symlink that points outside", async () => {
     await withLinkedSession((rb) =>
       Effect.gen(function* () {

@@ -16,7 +16,7 @@ export const pathParts = (written: string): ReadonlyArray<string> => written.spl
  * spaces around them, as `.. ` or `...`, which Windows reads as `..` since
  * it drops a part's trailing dots and spaces.
  */
-const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)
+export const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)
 
 /**
  * Whether `written` is absolute on some system: a leading `/` or `\`

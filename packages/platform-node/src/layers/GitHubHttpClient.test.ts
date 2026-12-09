@@ -409,6 +409,62 @@ describe("GitHubHttpClient immutable IDs", () => {
       defaultBranch: "main",
     })
   })
+
+  it("reads no repository whose id or owner's id is not a non-negative safe integer", async () => {
+    const asked = (repo: { id: unknown; owner: { id: unknown } }) => {
+      mockFetch(() =>
+        json({
+          ...repo,
+          name: "infra",
+          full_name: "acme/infra",
+          private: false,
+          default_branch: "main",
+        }),
+      )
+      return Effect.runPromise(
+        Effect.flip(
+          withClient(
+            Effect.gen(function* () {
+              return yield* (yield* GitHubClient).getRepo("ghp_test", "acme", "infra")
+            }),
+          ),
+        ),
+      )
+    }
+    // 1e+300 and 2^53 are past the safe integers, -5 is negative, 1.5 and "42" are not integers.
+    for (const bad of [1e300, 2 ** 53, -5, 1.5, "42", null]) {
+      for (const repo of [
+        { id: bad, owner: { id: 991 } },
+        { id: 42, owner: { id: bad } },
+      ])
+        expect(await asked(repo), JSON.stringify(repo)).toMatchObject({
+          _tag: "GitHubApiError",
+          status: 0,
+          message: "GitHub answered with a repository this app cannot read.",
+        })
+    }
+  })
+
+  it("reads a repository whose ids are the largest safe integer and zero", async () => {
+    mockFetch(() =>
+      json({
+        id: Number.MAX_SAFE_INTEGER,
+        name: "infra",
+        full_name: "acme/infra",
+        private: false,
+        default_branch: "main",
+        owner: { id: 0 },
+      }),
+    )
+    const result = await Effect.runPromise(
+      withClient(
+        Effect.gen(function* () {
+          return yield* (yield* GitHubClient).getRepo("ghp_test", "acme", "infra")
+        }),
+      ),
+    )
+    expect(result).toMatchObject({ id: Number.MAX_SAFE_INTEGER, ownerId: 0 })
+  })
 })
 
 describe("GitHubHttpClient listRepos owner resolution", () => {

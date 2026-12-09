@@ -15,8 +15,9 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/core/protocol"
-import { FileReadError, FileWriteError, SpawnError } from "@runbooks/core/errors"
+import { FileReadError, FileWriteError, GitHubApiError, SpawnError } from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
+import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import {
   CLONE_DEADLINE_MS,
   CLONE_MAX_BYTES,
@@ -42,6 +43,8 @@ import {
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { gitClone } from "./block.ts"
+import { NAME_MAX_BYTES } from "@runbooks/core/domain/files/folderInside"
+import { previewOf } from "./cloneFolder.ts"
 import { FIELD } from "./fields.ts"
 import { emptyClone, runGitClone } from "./run.ts"
 
@@ -206,12 +209,17 @@ const fromWorking = (folder: string) => folder.replace(/^\/work\/[^/]+\/?/, "")
  * starts its git through GitClient, which reads checkouts' `.git` in
  * `files`.
  */
-const withGitClient = (files: FileSystemShape, spawner: Layer.Layer<ProcessSpawner>) => {
-  // The forges' clients are the lookup's, which these tests ask nothing of (lookup.test.ts).
+const withGitClient = (
+  files: FileSystemShape,
+  spawner: Layer.Layer<ProcessSpawner>,
+  github: Partial<GitHubClientShape> = {},
+) => {
+  // The forges' clients are the lookup's, which these tests ask nothing of (lookup.test.ts), and
+  // GitHub's, which a clone asks for its repository's ids (the tests of `githubIds`).
   const both = Layer.mergeAll(
     Layer.succeed(FileSystem, files),
     spawner,
-    makeTestGitHubClient(),
+    makeTestGitHubClient(github),
     makeTestGitLabClient(),
   )
   return Layer.provideMerge(
@@ -562,6 +570,8 @@ const withSession = <A>(
     readonly served?: (fs: FileSystemShape) => Partial<FileSystemShape>
     /** Time moves only as the test moves it (`TestClock.adjust`). */
     readonly testClock?: true
+    /** Calls of GitHub's client that answer, the others failing as unconfigured. */
+    readonly github?: Partial<GitHubClientShape>
   } = {},
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
@@ -645,7 +655,7 @@ const withSession = <A>(
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(testSessionStore()),
-        Effect.provide(withGitClient(served, git.spawner)),
+        Effect.provide(withGitClient(served, git.spawner, options.github)),
         options.testClock === undefined ? (run) => run : Effect.provide(TestClock.layer()),
       ),
     ),
@@ -654,6 +664,35 @@ const withSession = <A>(
 
 const REPO_URL = "https://github.com/acme/infra.git"
 const REMOTE: World = { remotes: { [REPO_URL]: { files: ["README.md", "main.tf"] } } }
+
+/** What GitHub's client is asked: the token it got, the repository and the host. */
+interface Asked {
+  readonly token: string
+  readonly owner: string
+  readonly repo: string
+  readonly host: string | undefined
+}
+
+/** GitHub's client answering a repository's ids, or failing with `failure`, noting each call. */
+const gitHub = (failure?: GitHubApiError) => {
+  const calls: Array<Asked> = []
+  const client: Partial<GitHubClientShape> = {
+    getRepo: (token, owner, repo, host) => {
+      calls.push({ token, owner, repo, host })
+      return failure === undefined
+        ? Effect.succeed({
+            id: 9876543,
+            ownerId: 1234567,
+            name: repo,
+            fullName: `${owner}/${repo}`,
+            private: true,
+            defaultBranch: "main",
+          })
+        : Effect.fail(failure)
+    },
+  }
+  return { calls, client }
+}
 
 /** Whether anything of `folder` is there: the folder, or the `.git/HEAD` a clone writes in it. */
 const isThere = (s: Session, folder: string) =>
@@ -1318,7 +1357,7 @@ const expectNamed = (message: string) => {
 }
 
 describe("a clone", () => {
-  it("clones the URL into a folder named for the repository, and gives every output, the ones that don't apply empty", async () => {
+  it("clones the URL into a folder named for the repository, and gives its outputs, with no GitHub ids without a token", async () => {
     const [ended, outputs, spawns, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
       (s) =>
@@ -1343,8 +1382,6 @@ describe("a clone", () => {
         clone_path: `${working}/infra`,
         repo_owner: "acme",
         repo_name: "infra",
-        org_id: "",
-        repo_id: "",
       }),
     )
   })
@@ -1445,6 +1482,9 @@ describe("a clone", () => {
       [{ gitUrl: "ext::sh -c touch% /tmp/pwned" }, "isn't a git URL Runbooks clones"],
       [{ gitUrl: "--upload-pack=touch /tmp/pwned" }, "isn't a git URL Runbooks clones"],
       [{ gitUrl: "https://github.com" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "h" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "not a url" }, "isn't a git URL Runbooks clones"],
+      [{ gitUrl: "git@github.com:acme" }, "isn't a git URL Runbooks clones"],
       [
         { gitUrl: REPO_URL, ref: "--upload-pack=touch" },
         `The ref "--upload-pack=touch" can't start with "-"`,
@@ -1519,6 +1559,113 @@ describe("a clone", () => {
       )
       expect(ended, localPath).toMatchObject({ _tag: "Failed", error: { _tag: "PathOutsideRoot" } })
       expect(spawns, localPath).toBe(0)
+    }
+  })
+
+  it("goes where the form's preview draws, and fails before any git, saying why, where it draws none: one rule for both", async () => {
+    const NAME = "x".repeat(NAME_MAX_BYTES)
+    const LONG = "x".repeat(NAME_MAX_BYTES + 1)
+    /** A Local Path, `<working>` standing for the working folder, and what the run says of it, if it fails. */
+    type Case = readonly [localPath: string, refused?: string]
+    const OUTSIDE = "is outside the working folder"
+    const cases: ReadonlyArray<Case> = [
+      ["infra"],
+      ["./infra"],
+      ["nested/infra/"],
+      ["infra//live"],
+      ["a/../infra"],
+      ["a/../infra2"],
+      [".github"],
+      ["..."],
+      ["C:\\x"],
+      ["\\\\srv\\share"],
+      ["a\\b"],
+      ["<working>/repo"],
+      [NAME],
+      [".", "is the working folder itself"],
+      ["./", "is the working folder itself"],
+      ["a/..", "is the working folder itself"],
+      ["<working>", "is the working folder itself"],
+      ["..", OUTSIDE],
+      ["../x", OUTSIDE],
+      ["a/../..", OUTSIDE],
+      ["/tmp/x", OUTSIDE],
+      ["<working>/..", OUTSIDE],
+      [".git", "names .git, which git reads as a repository's own folder"],
+      ["x/.GIT", "names .GIT, which git reads as a repository's own folder"],
+      ["git~1", "names git~1, which git reads as a repository's own folder"],
+      ["a\0b", "holds a NUL character, which no file name can"],
+      [
+        LONG,
+        `has a name of ${NAME_MAX_BYTES + 1} bytes, past the ${NAME_MAX_BYTES} a file system takes`,
+      ],
+      ["\u20ac".repeat(86), "has a name of 258 bytes, past the 255 a file system takes"],
+    ]
+    for (const [localPath, refused] of cases) {
+      const { ended, spawns, outputs, preview, working } = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            const written = localPath.replace("<working>", s.working)
+            yield* s.set("c", { localPath: written })
+            const end = yield* s.run("c")
+            return {
+              ended: end,
+              spawns: s.spawns.length,
+              outputs: yield* s.outputs("c"),
+              preview: previewOf(written, REPO_URL, s.working),
+              working: s.working,
+            }
+          }),
+        REMOTE,
+      )
+      if (refused === undefined) {
+        expect(ended, localPath).toEqual({ _tag: "Done", outcome: "success" })
+        expect(preview, localPath).toBeDefined()
+        expect(outputs, localPath).toMatchObject(shown({ clone_path: preview?.path ?? "" }))
+        expect(preview?.path.startsWith(`${working}/`), localPath).toBe(true)
+      } else {
+        expect(preview, localPath).toBeUndefined()
+        expect(ended, localPath).toMatchObject({
+          _tag: "Failed",
+          error: { _tag: "PathOutsideRoot" },
+        })
+        expect(messageOf(ended), localPath).toContain(refused)
+        expect(spawns, localPath).toBe(0)
+      }
+    }
+  })
+
+  it("goes where the preview draws for a folder named for the repository, and fails, saying why, for a name no file system takes", async () => {
+    for (const [name, refused] of [
+      ["r".repeat(NAME_MAX_BYTES), undefined],
+      [
+        "r".repeat(NAME_MAX_BYTES + 1),
+        `has a name of ${NAME_MAX_BYTES + 1} bytes, past the ${NAME_MAX_BYTES} a file system takes`,
+      ],
+    ] as const) {
+      const url = `https://github.com/acme/${name}.git`
+      const { ended, outputs, preview } = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${url}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            const end = yield* s.run("c")
+            return {
+              ended: end,
+              outputs: yield* s.outputs("c"),
+              preview: previewOf("", url, s.working),
+            }
+          }),
+        { remotes: { [url]: { files: ["README.md"] } } },
+      )
+      if (refused === undefined) {
+        expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+        expect(outputs).toMatchObject(shown({ clone_path: preview?.path ?? "" }))
+      } else {
+        expect(preview).toBeUndefined()
+        expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "PathOutsideRoot" } })
+        expect(messageOf(ended)).toContain(refused)
+      }
     }
   })
 
@@ -1942,8 +2089,6 @@ describe("a clone", () => {
         clone_path: `${working}/infra`,
         repo_owner: "acme",
         repo_name: "infra",
-        org_id: "",
-        repo_id: "",
       }),
     )
   })
@@ -1990,8 +2135,6 @@ describe("a clone", () => {
         clone_path: `${working}/infra`,
         repo_owner: "acme",
         repo_name: "infra",
-        org_id: "",
-        repo_id: "",
       }),
     )
     expect(spawns[0]).toEqual(["--version"])
@@ -2248,6 +2391,7 @@ describe("a clone", () => {
   })
 
   it("creates the default branch when the person chooses Create default branch: one empty commit on the branch HEAD names, pushed to origin with the clone's token, then the clone's outputs", async () => {
+    const asked = gitHub()
     const [ended, outputs, log, spawns, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}} />`,
       (s) =>
@@ -2268,16 +2412,22 @@ describe("a clone", () => {
           ] as const
         }),
       { remotes: { [REPO_URL]: { commits: false } } },
+      { github: asked.client },
     )
     const folder = `${working}/infra`
     expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    // A seeded clone sent its token to GitHub, so it gives the ids as a clone does: asked once,
+    // with that token, for that repository on that host.
+    expect(asked.calls).toEqual([
+      { token: TOKEN, owner: "acme", repo: "infra", host: "github.com" },
+    ])
     expect(outputs).toEqual(
       shown({
         clone_path: folder,
         repo_owner: "acme",
         repo_name: "infra",
-        org_id: "",
-        repo_id: "",
+        org_id: "1234567",
+        repo_id: "9876543",
       }),
     )
     const commit = spawns.find((g) => g.args[0] === "commit")
@@ -2367,6 +2517,53 @@ describe("a clone", () => {
     const message = ended?._tag === "Failed" ? ended.error.message : ""
     expect(message).toStartWith(`git could not push main to ${REPO_URL} (exit 1): `)
     expect(message).not.toContain(TOKEN)
+  })
+
+  /** The end, outputs and log of Create default branch on the empty clone of REPO_URL a run kept, with `props` and GitHub's `client`. */
+  const seededWith = (props: string, client: Partial<GitHubClientShape>) =>
+    withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" ${props} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          expect((yield* s.ask("c", "seed", `${s.working}/infra`))._tag).toBe("Started")
+          return {
+            end: yield* s.wait("c"),
+            outputs: yield* s.outputs("c"),
+            log: (yield* s.view("c")).log?.lines.map((l) => l.text) ?? [],
+          }
+        }),
+      { remotes: { [REPO_URL]: { commits: false } } },
+      { github: client },
+    )
+
+  it("gives a seeded clone no ids, and says why in the log with no token in it, when GitHub doesn't answer: the default branch is created all the same", async () => {
+    const asked = gitHub(new GitHubApiError({ status: 401, message: `Bad credentials ${TOKEN}` }))
+    const { end, outputs, log } = await seededWith(
+      `env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}}`,
+      asked.client,
+    )
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(asked.calls).toEqual([
+      { token: TOKEN, owner: "acme", repo: "infra", host: "github.com" },
+    ])
+    expect(Object.keys(outputs as object)).toEqual(["clone_path", "repo_owner", "repo_name"])
+    expect(log.find((line) => line.startsWith("GitHub didn't give the ids"))).toContain(
+      "so org_id and repo_id are not given",
+    )
+    expect(log.join("\n")).not.toContain(TOKEN)
+    expect(log).toContain(
+      `Created the default branch main of ${REPO_URL}: one empty commit, "Initial commit", pushed to origin with the token for github.com.`,
+    )
+  })
+
+  it("gives a seeded clone sent no token no ids, and asks GitHub nothing", async () => {
+    const asked = gitHub()
+    const { end, outputs } = await seededWith("", asked.client)
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(asked.calls).toEqual([])
+    expect(Object.keys(outputs as object)).toEqual(["clone_path", "repo_owner", "repo_name"])
   })
 
   it("takes the first commit back when its push fails, saying why, so the next run asks again", async () => {
@@ -3298,8 +3495,6 @@ describe("a local checkout", () => {
         clone_path: `${working}/infra-live`,
         repo_owner: "acme",
         repo_name: "live",
-        org_id: "",
-        repo_id: "",
       }),
     )
   })
@@ -3759,7 +3954,8 @@ describe("adopting a checkout", () => {
     })
 
   it("clones the checkout's commits into the folder with no network, then points the clone's origin at the checkout's, and gives a clone's outputs from Git URL", async () => {
-    // The run holds a token for github.com, in the block's `env`.
+    // The run holds a token for github.com, in the block's `env`; the clone reaches no host, so GitHub is asked no ids.
+    const asked: Array<string> = []
     const [[end, log], outputs, spawns, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}} />`,
       (s) =>
@@ -3767,8 +3963,17 @@ describe("adopting a checkout", () => {
           return [yield* adopt(s), yield* s.outputs("c"), s.spawns, s.working] as const
         }),
       adoptable({ changes: [" M main.tf", "?? notes.txt"] }),
+      {
+        github: {
+          getRepo: (token) =>
+            Effect.sync(() => asked.push(token)).pipe(
+              Effect.flatMap(() => Effect.die("no ids to ask")),
+            ),
+        },
+      },
     )
     expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(asked).toEqual([])
     const folder = `${working}/infra`
     const inside = spawns.filter((g) => g.args[1] === folder).map((g) => g.args)
     expect(spawns.find((g) => g.args[0] === "clone")?.args).toEqual([
@@ -3801,8 +4006,6 @@ describe("adopting a checkout", () => {
         clone_path: folder,
         repo_owner: "acme",
         repo_name: "infra",
-        org_id: "",
-        repo_id: "",
       }),
     )
     expect(log).toContain(
@@ -4840,6 +5043,306 @@ describe("the token a clone sends", () => {
         GITLAB_HOST: "gitlab.acme.dev",
       }),
     ).toBeUndefined()
+  })
+})
+
+describe("the GitHub ids a run looks up", () => {
+  const withToken = (variables: Record<string, string> = { GITHUB_TOKEN: TOKEN }) =>
+    `env={${JSON.stringify(variables)}}`
+  const IDS = { org_id: "1234567", repo_id: "9876543" }
+
+  /** The outputs and the log of a clone of `url`, with `props` and GitHub's `client`. */
+  const cloneOf = (url: string, props: string, client: Partial<GitHubClientShape>) =>
+    withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${url}" ${props} />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          const log = (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []
+          return { end, outputs: yield* s.outputs("c"), log, working: s.working }
+        }),
+      { remotes: { [url]: { files: ["README.md"] } } },
+      { github: client },
+    )
+
+  it("gives org_id and repo_id after a clone of a GitHub URL that sent a token, asked with that token for that repository on that host", async () => {
+    const asked = gitHub()
+    const { end, outputs, working } = await cloneOf(REPO_URL, withToken(), asked.client)
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(outputs).toEqual(
+      shown({
+        clone_path: `${working}/infra`,
+        repo_owner: "acme",
+        repo_name: "infra",
+        ...IDS,
+      }),
+    )
+    expect(asked.calls).toEqual([
+      { token: TOKEN, owner: "acme", repo: "infra", host: "github.com" },
+    ])
+  })
+
+  it("asks with the token of the sign-in the block names, when it is a GitHub sign-in for the URL's host, and not with another provider's", async () => {
+    const run = async (credential: { provider: string; host: string }) => {
+      const asked = gitHub()
+      const fs = testFileSystem({}, ["/work/s"])
+      const git = fakeGit(fs, { remotes: { [REPO_URL]: {} } })
+      const events = await Effect.runPromise(
+        Stream.runCollect(
+          runGitClone({
+            env: {},
+            cwd: "/work/s",
+            roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+            paths: { clone: "/work/s/infra" },
+            gitCredential: { block: blockId("git"), ...credential, token: Redacted.make(TOKEN) },
+            values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
+            outputs: new Map(),
+            files: new Map(),
+            fileBytes: new Map(),
+            envSources: new Map(),
+            answer: Option.none(),
+          }),
+        ).pipe(Effect.scoped, Effect.provide(withGitClient(fs, git.spawner, asked.client))),
+      )
+      return {
+        calls: asked.calls,
+        keys: [...events].flatMap((event) => (event._tag === "Output" ? [event.key] : [])),
+      }
+    }
+    expect(await run({ provider: "github", host: "github.com" })).toEqual({
+      calls: [{ token: TOKEN, owner: "acme", repo: "infra", host: "github.com" }],
+      keys: ["clone_path", "repo_owner", "repo_name", "org_id", "repo_id"],
+    })
+    // The same token, named for another host or by another provider, is sent nowhere and asked with nowhere.
+    for (const credential of [
+      { provider: "github", host: "ghe.acme.dev" },
+      { provider: "gitlab", host: "github.com" },
+    ])
+      expect(await run(credential), credential.host).toEqual({
+        calls: [],
+        keys: ["clone_path", "repo_owner", "repo_name"],
+      })
+  })
+
+  it("asks a GitHub Enterprise host the variables name", async () => {
+    const asked = gitHub()
+    const url = "https://ghe.acme.dev/acme/infra"
+    const { outputs } = await cloneOf(
+      url,
+      withToken({ GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" }),
+      asked.client,
+    )
+    expect(outputs).toMatchObject(shown(IDS))
+    expect(asked.calls).toEqual([
+      { token: TOKEN, owner: "acme", repo: "infra", host: "ghe.acme.dev" },
+    ])
+  })
+
+  it("gives neither without a token for the URL's host: the keys are absent, not empty, so a hasKey guard tells, and GitHub is asked nothing", async () => {
+    for (const [url, variables] of [
+      [REPO_URL, {}],
+      // A token for another host, and another provider's token.
+      ["https://ghe.acme.dev/acme/infra", { GITHUB_TOKEN: TOKEN }],
+      ["https://gitlab.com/acme/infra.git", { GITLAB_TOKEN: TOKEN }],
+    ] as const) {
+      const asked = gitHub()
+      const { end, outputs } = await cloneOf(url, withToken({ ...variables }), asked.client)
+      expect(end, url).toEqual({ _tag: "Done", outcome: "success" })
+      expect(Object.keys(outputs as object), url).toEqual(["clone_path", "repo_owner", "repo_name"])
+      expect(asked.calls, url).toEqual([])
+    }
+  })
+
+  it("gives neither, and says why in the log, when GitHub doesn't answer, with no token in it: the clone is done all the same", async () => {
+    const asked = gitHub(new GitHubApiError({ status: 401, message: `Bad credentials ${TOKEN}` }))
+    const { end, outputs, log } = await cloneOf(REPO_URL, withToken(), asked.client)
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(Object.keys(outputs as object)).toEqual(["clone_path", "repo_owner", "repo_name"])
+    expect(asked.calls).toHaveLength(1)
+    expect(log).toContain("Clone complete: 1 file.")
+    const said = log.find((line) => line.startsWith("GitHub didn't give the ids"))
+    expect(said).toContain("so org_id and repo_id are not given")
+    expect(log.join("\n")).not.toContain(TOKEN)
+  })
+
+  it("stopped while GitHub is asked for the ids, removes the clone it made, as a stop during git does: the lookup runs before the clone is kept", async () => {
+    const asked: Array<string> = []
+    // GitHub never answers: the run waits in the lookup until it is stopped.
+    const silent: Partial<GitHubClientShape> = {
+      getRepo: (_token, owner, repo) =>
+        Effect.sync(() => asked.push(`${owner}/${repo}`)).pipe(Effect.andThen(Effect.never)),
+    }
+    const [during, ended, left] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" ${withToken()} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("c")
+          while (asked.length === 0) yield* Effect.sleep(5)
+          const made = yield* isThere(s, "infra")
+          const end = yield* s.stop("c")
+          return [made, end, yield* isThere(s, "infra")] as const
+        }),
+      REMOTE,
+      { github: silent },
+    )
+    expect(asked).toEqual(["acme/infra"])
+    // The clone had landed when the lookup began, and the stop took it away.
+    expect(during).toBe(true)
+    expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    expect(left).toBe(false)
+  })
+
+  it("asks for a local checkout whose remote is on the token's host, over https or ssh, and for none whose remote is elsewhere or missing", async () => {
+    const asked = gitHub()
+    const checkout = (remotes: Record<string, string>) =>
+      withSession(
+        `<GitClone id="c" title="Use it" prefilledRepoDir="infra" ${withToken()} />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+            expect(yield* s.run("c")).toEqual({ _tag: "Done", outcome: "success" })
+            return yield* s.outputs("c")
+          }),
+        { checkouts: { infra: { remotes } } },
+        { github: asked.client },
+      )
+    for (const origin of [
+      REPO_URL,
+      "git@github.com:acme/infra.git",
+      "https://you:secret@github.com/acme/infra",
+    ])
+      expect(await checkout({ origin }), origin).toMatchObject(shown(IDS))
+    expect(asked.calls.map(({ owner, repo, host }) => [owner, repo, host])).toEqual([
+      ["acme", "infra", "github.com"],
+      ["acme", "infra", "github.com"],
+      ["acme", "infra", "github.com"],
+    ])
+    asked.calls.length = 0
+    for (const remotes of [{ origin: "https://git.example.com/acme/infra.git" }, {}]) {
+      const outputs = await checkout(remotes)
+      expect(Object.keys(outputs as object), JSON.stringify(remotes)).not.toContain("org_id")
+    }
+    expect(asked.calls).toEqual([])
+  })
+
+  it("asks for a local checkout whose remote is an SSH URL on the token's host, whatever port ssh uses, and keeps an HTTPS URL's port", async () => {
+    const ask = async (origin: string, variables: Record<string, string>) => {
+      const asked = gitHub()
+      const outputs = await withSession(
+        `<GitClone id="c" title="Use it" prefilledRepoDir="infra" ${withToken(variables)} />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+            expect(yield* s.run("c")).toEqual({ _tag: "Done", outcome: "success" })
+            return yield* s.outputs("c")
+          }),
+        { checkouts: { infra: { remotes: { origin } } } },
+        { github: asked.client },
+      )
+      return { hosts: asked.calls.map((call) => call.host), outputs }
+    }
+    const enterprise = { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev" }
+    // ssh's port is not the web host's: the token is for ghe.acme.dev, which GitHub's API is on.
+    for (const origin of [
+      "ssh://git@ghe.acme.dev:2222/acme/infra.git",
+      "ssh://ghe.acme.dev/acme/infra.git",
+      "git@ghe.acme.dev:acme/infra.git",
+      "git@[ghe.acme.dev:2222]:acme/infra.git",
+    ]) {
+      const { hosts, outputs } = await ask(origin, enterprise)
+      expect(hosts, origin).toEqual(["ghe.acme.dev"])
+      expect(outputs, origin).toMatchObject(shown(IDS))
+    }
+    // An HTTPS URL's port is the web host's own: a token for the host without it is for another.
+    const web = "https://ghe.acme.dev:8443/acme/infra.git"
+    const same = await ask(web, { GITHUB_TOKEN: TOKEN, GITHUB_HOST: "ghe.acme.dev:8443" })
+    expect(same.hosts).toEqual(["ghe.acme.dev:8443"])
+    expect(same.outputs).toMatchObject(shown(IDS))
+    const other = await ask(web, enterprise)
+    expect(other.hosts).toEqual([])
+    expect(Object.keys(other.outputs as object)).not.toContain("org_id")
+  })
+
+  it("asks for a folder used as it is, as for a clone from Git URL", async () => {
+    const asked = gitHub()
+    const outputs = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" ${withToken()} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+          expect((yield* s.ask("c", "use"))._tag).toBe("Started")
+          expect(yield* s.wait("c")).toEqual({ _tag: "Done", outcome: "success" })
+          return yield* s.outputs("c")
+        }),
+      { ...REMOTE, checkouts: { infra: { files: ["main.tf"], remotes: { origin: REPO_URL } } } },
+      { github: asked.client },
+    )
+    expect(outputs).toMatchObject(shown(IDS))
+    expect(asked.calls).toEqual([
+      { token: TOKEN, owner: "acme", repo: "infra", host: "github.com" },
+    ])
+  })
+})
+
+describe("GitClone's repository in the Files panel", () => {
+  const INFRA = "https://github.com/acme/infra.git"
+  const HELPER = "https://github.com/acme/helper.git"
+  const WORLD: World = {
+    remotes: { [INFRA]: { files: ["README.md"] }, [HELPER]: { files: ["README.md"] } },
+  }
+  const runbook = (helperProps: string) =>
+    [
+      `<GitClone id="infra" title="Clone infra" prefilledUrl="${INFRA}" />`,
+      `<GitClone id="helper" title="Clone the helper" prefilledUrl="${HELPER}" ${helperProps} />`,
+      '<Reads id="read" repository="helper" />',
+    ].join("\n\n")
+
+  /** The folders the Files panel lists once `infra` and `helper` are done, and whether a block that names `helper` ran in it. */
+  const panel = (helperProps: string) => {
+    branchesRead.length = 0
+    return withSession(
+      runbook(helperProps),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("infra")
+          yield* s.run("helper")
+          const read = yield* s.run("read")
+          const listed = yield* s.client.GetRepositories({ session: s.session })
+          return { read, listed, working: s.working }
+        }),
+      WORLD,
+    )
+  }
+
+  it("lists a clone's repository, and leaves out one whose showFileTree is false, which a block that names it still gets", async () => {
+    const { read, listed, working } = await panel("showFileTree={false}")
+    expect(listed).toEqual([{ block: blockId("infra"), folder: `${working}/infra` }])
+    expect(read).toEqual({ _tag: "Done", outcome: "success" })
+    expect(branchesRead).toEqual([Option.some("main")])
+  })
+
+  it("lists the repository of a block whose showFileTree is true or isn't given", async () => {
+    for (const props of ["showFileTree={true}", ""]) {
+      const { listed, working } = await panel(props)
+      expect(listed, props).toEqual([
+        { block: blockId("infra"), folder: `${working}/infra` },
+        { block: blockId("helper"), folder: `${working}/helper` },
+      ])
+    }
+  })
+
+  it("leaves out a local checkout's repository the same way", async () => {
+    const listed = await withSession(
+      '<GitClone id="local" title="Use the checkout" prefilledRepoDir="infra" showFileTree={false} />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+          expect(yield* s.run("local")).toEqual({ _tag: "Done", outcome: "success" })
+          return yield* s.client.GetRepositories({ session: s.session })
+        }),
+      { checkouts: { infra: { remotes: { origin: INFRA } } } },
+    )
+    expect(listed).toEqual([])
   })
 })
 
