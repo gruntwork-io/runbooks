@@ -28,8 +28,10 @@ name: Build and Release
 #   3. `validate` then creates the DRAFT release of the version, targeting
 #      the commit, with GitHub's generated notes from the tag the uptick
 #      step names: the highest published release for a release, the highest
-#      published release or beta for a beta. A beta's draft is a
-#      pre-release, so that publishing it never makes it the latest release.
+#      published release or beta for a beta; when they are too long for a
+#      release body, with a short note that links the changes instead. A
+#      beta's draft is a pre-release, so that publishing it never makes it
+#      the latest release.
 #      A rerun of the same version and commit reuses its draft, so a failed
 #      build can run again; a draft of the version that targets another
 #      commit is refused.
