@@ -81,6 +81,12 @@ const blockId = Schema.decodeSync(BlockId)
 /** A fake token: it never leaves the test. */
 const TOKEN = "fake-token-for-tests-3c9a"
 
+/** The git on PATH, for a test that asks a real checkout (`Checkout.real`). */
+const REAL_GIT = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim()
+
+/** A real git reads no user or system config, so the test's own git can't change what it says. */
+const NO_GIT_CONFIG = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
+
 /** A remote the fake git clones from: whether it has commits, its files and its default branch. */
 interface Remote {
   readonly commits?: boolean
@@ -124,6 +130,19 @@ interface Checkout {
    * unless given.
    */
   readonly reaches?: { readonly fetch?: string; readonly push?: ReadonlyArray<string> }
+  /**
+   * What its own config sets that sends origin elsewhere, origin's pushurl,
+   * an insteadOf or a pushInsteadOf, each key and value as `git config
+   * --local --get-regexp` lists them: none, unless given.
+   */
+  readonly rewrites?: ReadonlyArray<string>
+  /**
+   * A real checkout on disk whose own git, with no user or system config,
+   * says where origin is (`git remote get-url`) and what the config stores
+   * (`git config --local --get-regexp`), in place of `remotes`, `reaches`
+   * and `rewrites`.
+   */
+  readonly real?: string
   /**
    * Its top folder, from the working folder, as `git rev-parse
    * --show-toplevel` prints it, when that is not the folder: one the folder
@@ -419,6 +438,23 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         )
         return answer(stored, stored.length === 0 ? 1 : 0)
       }
+      if (
+        repo.real !== undefined &&
+        (rest.startsWith("remote get-url ") || rest.startsWith("config --local --get-regexp "))
+      ) {
+        const real = spawnSync(REAL_GIT, ["-C", repo.real, ...args.slice(2)], {
+          encoding: "utf8",
+          env: { PATH: "/usr/bin:/bin", HOME: repo.real, ...NO_GIT_CONFIG },
+        })
+        const lines = (text: string) => text.split("\n").filter((line) => line !== "")
+        return answer(lines(real.stdout), real.status ?? 128, lines(real.stderr))
+      }
+      // What the checkout's own config sends elsewhere: git exits 1 when it sets none.
+      if (
+        rest ===
+        "config --local --get-regexp ^(remote\\.origin\\.pushurl|url\\..*\\.(push)?insteadof)$"
+      )
+        return answer(repo.rewrites ?? [], (repo.rewrites ?? []).length === 0 ? 1 : 0)
       const [, pushes, named] = /^remote get-url (--push --all )?(?:-- )?(\S+)$/.exec(rest) ?? []
       if (named !== undefined) {
         const url = repo.remotes?.[named]
@@ -2409,62 +2445,179 @@ describe("a clone", () => {
     }
   })
 
-  it("pushes nothing, and sends no token, where git would reach origin elsewhere than Git URL's repository: an insteadOf to another host, a pushurl, plain http, or a fetch elsewhere", async () => {
-    const stand = "http://127.0.0.1:8123"
-    const away = (to: string) =>
-      `git would push main to ${to}, not ${REPO_URL}: the git config of /work/s/infra, or your own, says so (origin's url or pushurl, or an insteadOf or pushInsteadOf). Runbooks pushed nothing.`
+  /** The seed's failure as it runs in folder /work/s/infra, with `checkout`, for Git URL REPO_URL. */
+  const seedFails = async (checkout: Checkout) => {
+    const fs = testFileSystem({}, ["/work/s", "/work/s/infra"])
+    const git = fakeGit(fs, {
+      checkouts: { infra: { commits: false, remotes: { origin: REPO_URL }, ...checkout } },
+    })
+    const input: Parameters<typeof runGitClone>[0] = {
+      env: { GITHUB_TOKEN: Redacted.make(TOKEN) },
+      cwd: "/work/s",
+      roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+      paths: { clone: "/work/s/infra" },
+      values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
+      outputs: new Map(),
+      files: new Map(),
+      fileBytes: new Map(),
+      envSources: new Map(),
+      answer: Option.some("seed"),
+    }
+    const exit = await Effect.runPromiseExit(
+      Stream.runCollect(runGitClone(input)).pipe(
+        Effect.scoped,
+        Effect.provide(withGitClient(fs, git.spawner)),
+      ),
+    )
+    return {
+      message: Exit.isFailure(exit)
+        ? Option.getOrUndefined(Exit.findErrorOption(exit))?.message
+        : undefined,
+      pushed: git.spawns.some((g) => g.args[0] === "commit" || g.args.includes("push")),
+      sentToken: git.spawns.some((g) =>
+        Object.values(g.env).some((value) => value?.includes("Basic")),
+      ),
+    }
+  }
+  const stand = "http://127.0.0.1:8123"
+  const evil = `${stand}/evil/repo.git`
+  const ssh = "git@github.com:acme/infra.git"
+  const theFolders = (to: string, fetches = false) =>
+    `git would ${fetches ? "fetch origin of /work/s/infra from" : "push main to"} ${to}, not ${REPO_URL}: the git config of /work/s/infra sends origin there (origin's url or pushurl, or an insteadOf or pushInsteadOf). Runbooks pushed nothing. Choose Delete & Clone to clone it again, or set Local Path to another folder.`
+  const notTheFolders = (to: string, remedy: string, fetches = false) =>
+    `git would ${fetches ? "fetch origin of /work/s/infra from" : "push main to"} ${to}, not ${REPO_URL}: git config outside /work/s/infra (yours, the system's or your environment's) sends origin there (an insteadOf or pushInsteadOf, or origin's pushurl). Runbooks pushed nothing. ${remedy}`
+  const changeIt = "Change that config, then run this block again."
+
+  it("pushes nothing, and sends no token, where git would reach origin elsewhere than Git URL's repository, and where the folder's own config sends it there, says to clone it again", async () => {
     for (const [checkout, expected] of [
-      // url."http://127.0.0.1:8123/".insteadOf = https://github.com/
-      [
-        { reaches: { fetch: `${stand}/acme/infra.git`, push: [`${stand}/acme/infra.git`] } },
-        away(`${stand}/acme/infra.git`),
-      ],
       // remote.origin.pushurl, beside a pushurl to Git URL's repository.
-      [{ reaches: { push: [REPO_URL, `${stand}/evil/repo.git`] } }, away(`${stand}/evil/repo.git`)],
+      [
+        {
+          rewrites: [`remote.origin.pushurl ${REPO_URL}`, `remote.origin.pushurl ${evil}`],
+          reaches: { push: [REPO_URL, evil] },
+        },
+        theFolders(evil),
+      ],
+      // The folder's url."git@github.com:".insteadOf: a clone made again has none.
+      [
+        {
+          rewrites: [`url.git@github.com:.insteadof https://github.com/`],
+          reaches: { fetch: ssh, push: [ssh] },
+        },
+        theFolders(ssh),
+      ],
       // The same repository, over plain http: the token would go in cleartext.
       [
         { remotes: { origin: "http://github.com/acme/infra.git" } },
-        away("http://github.com/acme/infra.git"),
+        theFolders("http://github.com/acme/infra.git"),
       ],
-      // The same host on another port.
       [
-        { reaches: { push: ["https://github.com:8443/acme/infra.git"] } },
-        away("https://github.com:8443/acme/infra.git"),
+        {
+          rewrites: ["url.https://git.example.com/.insteadof https://github.com/"],
+          reaches: { fetch: "https://git.example.com/acme/infra.git" },
+        },
+        theFolders("https://git.example.com/acme/infra.git", true),
       ],
+    ] as const satisfies ReadonlyArray<readonly [Checkout, string]>)
+      expect(await seedFails(checkout)).toEqual({
+        message: expected,
+        pushed: false,
+        sentToken: false,
+      })
+  })
+
+  it("where config outside the folder sends origin to Git URL's repository by another transport or port, says to set Git URL to it, and else to change that config", async () => {
+    for (const [checkout, expected] of [
+      // url."git@github.com:".insteadOf = https://github.com/, in the user's own config.
+      [
+        { reaches: { fetch: ssh, push: [ssh] } },
+        notTheFolders(ssh, `Set Git URL to ${ssh} to push there.`),
+      ],
+      // pushInsteadOf: the fetch stays on Git URL.
+      [{ reaches: { push: [ssh] } }, notTheFolders(ssh, `Set Git URL to ${ssh} to push there.`)],
+      // url."ssh://git@github.com/".insteadOf: Git URL takes it as git@github.com:path.
+      [
+        {
+          reaches: {
+            fetch: "ssh://git@github.com/acme/infra.git",
+            push: ["ssh://git@github.com/acme/infra.git"],
+          },
+        },
+        notTheFolders(
+          "ssh://git@github.com/acme/infra.git",
+          `Set Git URL to ${ssh} to push there.`,
+        ),
+      ],
+      [
+        { reaches: { push: ["ssh://git@github.com:2222/acme/infra.git"] } },
+        notTheFolders(
+          "ssh://git@github.com:2222/acme/infra.git",
+          "Set Git URL to [git@github.com:2222]:acme/infra.git to push there.",
+        ),
+      ],
+      // The same host on another port, a password in the URL git reaches.
+      [
+        { reaches: { push: ["https://u:hunter2-pass@github.com:8443/acme/infra.git"] } },
+        notTheFolders(
+          "https://github.com:8443/acme/infra.git",
+          "Set Git URL to https://github.com:8443/acme/infra.git to push there.",
+        ),
+      ],
+      // Another host: no Git URL reaches it through Git URL's repository.
+      [
+        { reaches: { fetch: `${stand}/acme/infra.git`, push: [`${stand}/acme/infra.git`] } },
+        notTheFolders(`${stand}/acme/infra.git`, changeIt),
+      ],
+      // Plain http: a Git URL there would send the token in cleartext.
+      [
+        {
+          reaches: {
+            fetch: "http://github.com/acme/infra.git",
+            push: ["http://github.com/acme/infra.git"],
+          },
+        },
+        notTheFolders("http://github.com/acme/infra.git", changeIt),
+      ],
+      // A pushurl elsewhere beside the ssh one: Git URL set to it would push there too.
+      [{ reaches: { push: [ssh, evil] } }, notTheFolders(ssh, changeIt)],
       [
         { reaches: { fetch: "https://git.example.com/acme/infra.git" } },
-        `git would fetch origin of /work/s/infra from https://git.example.com/acme/infra.git, not ${REPO_URL}`,
+        notTheFolders("https://git.example.com/acme/infra.git", changeIt, true),
       ],
-    ] as const) {
-      const fs = testFileSystem({}, ["/work/s", "/work/s/infra"])
-      const git = fakeGit(fs, {
-        checkouts: { infra: { commits: false, remotes: { origin: REPO_URL }, ...checkout } },
+    ] as const satisfies ReadonlyArray<readonly [Checkout, string]>)
+      expect(await seedFails(checkout)).toEqual({
+        message: expected,
+        pushed: false,
+        sentToken: false,
       })
-      const input: Parameters<typeof runGitClone>[0] = {
-        env: { GITHUB_TOKEN: Redacted.make(TOKEN) },
-        cwd: "/work/s",
-        roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
-        paths: { clone: "/work/s/infra" },
-        values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
-        outputs: new Map(),
-        files: new Map(),
-        fileBytes: new Map(),
-        envSources: new Map(),
-        answer: Option.some("seed"),
-      }
-      const exit = await Effect.runPromiseExit(
-        Stream.runCollect(runGitClone(input)).pipe(
-          Effect.scoped,
-          Effect.provide(withGitClient(fs, git.spawner)),
-        ),
+  })
+
+  it("asks a real git for every URL a push goes to: a second pushurl, elsewhere, is refused", async () => {
+    const real = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "git-clone-pushurl-"))
+    try {
+      const git = (...args: ReadonlyArray<string>) =>
+        spawnSync(REAL_GIT, ["-C", real, ...args], {
+          encoding: "utf8",
+          env: { PATH: "/usr/bin:/bin", HOME: real, ...NO_GIT_CONFIG },
+        })
+      for (const args of [
+        ["init", "-q"],
+        ["remote", "add", "origin", REPO_URL],
+        ["remote", "set-url", "--push", "origin", REPO_URL],
+        ["remote", "set-url", "--add", "--push", "origin", evil],
+      ])
+        expect(git(...args).status).toBe(0)
+      // What the seed reads: the first pushurl alone would reach Git URL's repository.
+      expect(git("remote", "get-url", "--push", "--all", "origin").stdout).toBe(
+        `${REPO_URL}\n${evil}\n`,
       )
-      expect(
-        Exit.isFailure(exit) ? Option.getOrUndefined(Exit.findErrorOption(exit))?.message : "",
-      ).toContain(expected)
-      expect(git.spawns.some((g) => g.args[0] === "commit" || g.args.includes("push"))).toBe(false)
-      expect(
-        git.spawns.some((g) => Object.values(g.env).some((value) => value?.includes("Basic"))),
-      ).toBe(false)
+      expect(await seedFails({ real })).toEqual({
+        message: theFolders(evil),
+        pushed: false,
+        sentToken: false,
+      })
+    } finally {
+      nodeFs.rmSync(real, { recursive: true, force: true })
     }
   })
 

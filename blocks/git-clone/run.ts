@@ -1386,7 +1386,8 @@ const reachesRepository = (to: string, url: string): boolean => {
  * repository (`reachesRepository`), as the folder's config and the user's
  * rewrite origin's URL (insteadOf, pushInsteadOf, pushurl): the first URL a
  * push goes to (`git remote get-url --push --all`) that isn't, else the URL
- * a fetch does when it isn't. Undefined when each is.
+ * a fetch does when it isn't, with each URL a push and the fetch reach
+ * (`reached`). Undefined when each is Git URL's repository.
  */
 const originElsewhere = (folder: string, url: string, env: GitEnvironment) =>
   Effect.gen(function* () {
@@ -1406,11 +1407,60 @@ const originElsewhere = (folder: string, url: string, env: GitEnvironment) =>
         ),
       )
     const pushed = yield* read(["--push", "--all"])
-    const away = pushed.length === 0 ? "" : pushed.find((to) => !reachesRepository(to, url))
-    if (away !== undefined) return { pushes: true, to: away } as const
     const [fetched = ""] = yield* read([])
-    return reachesRepository(fetched, url) ? undefined : ({ pushes: false, to: fetched } as const)
+    const reached = [...pushed, fetched]
+    const away = pushed.length === 0 ? "" : pushed.find((to) => !reachesRepository(to, url))
+    if (away !== undefined) return { pushes: true, to: away, reached } as const
+    return reachesRepository(fetched, url)
+      ? undefined
+      : ({ pushes: false, to: fetched, reached } as const)
   })
+
+/**
+ * Whether the folder's own config sends origin elsewhere than Git URL
+ * `url`'s repository: its stored origin URL, `stored`, isn't Git URL's
+ * (`reachesRepository`), or it sets origin's pushurl, an insteadOf or a
+ * pushInsteadOf. A clone made again writes none of these, so Delete & Clone
+ * mends what the folder's config does, and nothing else. One git can't
+ * read is taken as the folder's.
+ */
+const folderSendsElsewhere = (folder: string, url: string, stored: string, env: GitEnvironment) =>
+  reachesRepository(stored, url)
+    ? gitQuery(
+        [
+          "-C",
+          folder,
+          "config",
+          "--local",
+          "--get-regexp",
+          "^(remote\\.origin\\.pushurl|url\\..*\\.(push)?insteadof)$",
+        ],
+        env,
+      ).pipe(
+        // git config exits 1 when no key matches, and 0 with each it does.
+        Effect.map(({ exitCode, stdout }) =>
+          exitCode === 0 ? stdout.some((line) => line !== "") : exitCode !== 1,
+        ),
+        Effect.orElseSucceed(() => true),
+      )
+    : Effect.succeed(true)
+
+/**
+ * The Git URL that names `to` as a clone takes one (`isCloneUrl`), for a
+ * person whose own config sends origin there: `to` itself, or an
+ * `ssh://user@host[:port]/path` as `user@host:path` (`[user@host:port]:path`).
+ * None for one a clone can't take, or for plain http, where Git URL would
+ * send the push in cleartext.
+ */
+const asGitUrl = (to: string): string | undefined => {
+  const remote = parseGitRemoteUrl(to)
+  if (remote === undefined || remote.scheme === "http") return undefined
+  const written =
+    remote.scpLike || remote.scheme !== "ssh" || remote.user === undefined
+      ? to
+      : `${remote.port === undefined ? `${remote.user}@${remote.hostname}` : `[${remote.user}@${remote.hostname}:${remote.port}]`}:${remote.path.replace(/^\//, "")}`
+  return isCloneUrl(written) && reachesRepository(to, written) ? written : undefined
+}
 
 /**
  * The remotes the checkout's own config stores, each name and URL as
@@ -1640,8 +1690,23 @@ const seeded = (
       const elsewhere = yield* originElsewhere(folder, url, env)
       if (elsewhere !== undefined) {
         const to = quoted(stripUrlCredentials(elsewhere.to), undefined)
+        const where = `${elsewhere.pushes ? `git would push ${named} to` : `git would fetch origin of ${namedPath(folder)} from`} ${to === "" ? "no URL" : to}, not ${shown}`
+        if (yield* folderSendsElsewhere(folder, url, origin.url, env))
+          return yield* failed(
+            `${where}: the git config of ${namedPath(folder)} sends origin there (origin's url or pushurl, or an insteadOf or pushInsteadOf). Runbooks pushed nothing. ${otherwise}`,
+          )
+        // Config outside the folder: a clone made again goes the same way.
+        // When it sends each push and the fetch to Git URL's repository, one
+        // by another transport or port, that URL is the Git URL to give.
+        const gitUrl = asGitUrl(stripUrlCredentials(elsewhere.to))
+        const instead =
+          gitUrl !== undefined &&
+          sameRepository(gitUrl, url) &&
+          elsewhere.reached.every((reached) => sameRepository(reached, url))
+            ? `Set Git URL to ${quoted(gitUrl, undefined)} to push there.`
+            : "Change that config, then run this block again."
         return yield* failed(
-          `${elsewhere.pushes ? `git would push ${named} to` : `git would fetch origin of ${namedPath(folder)} from`} ${to === "" ? "no URL" : to}, not ${shown}: the git config of ${namedPath(folder)}, or your own, says so (origin's url or pushurl, or an insteadOf or pushInsteadOf). Runbooks pushed nothing. ${otherwise}`,
+          `${where}: git config outside ${namedPath(folder)} (yours, the system's or your environment's) sends origin there (an insteadOf or pushInsteadOf, or origin's pushurl). Runbooks pushed nothing. ${instead}`,
         )
       }
       const { auth, note } = yield* tokenFor(url, input)
