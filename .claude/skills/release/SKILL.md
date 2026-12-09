@@ -131,7 +131,7 @@ Its Validate Release job checks these in order, before it creates anything. A re
 | CI (`test.yml`) concluded `success` on a push to `main` at the commit | No such run: pass a commit that was `main`'s head when CI ran. One under way or failed: wait for it, or rerun it on the maintainer's go, then start again. |
 | `APP_USER_DATA` in `packages/platform-node/src/mcp/contract.ts` at the commit is `"runbooks"`; an older commit that lacks the file is refused here too | Stop and tell the maintainer: a PR to `main` must set it back, and the release is of a commit after it. |
 
-Last, it creates the draft release `vX.Y.Z`, titled `vX.Y.Z`, targeting `<sha>`, with GitHub's generated notes from `vPREV` on, which step 7 replaces. A beta's draft is a pre-release. GitHub refuses a release body of more than 125,000 characters, and the notes since v0.35.0 are over 200,000: when the generated notes are over 125,000 bytes, the draft's body is instead a short note that gives their size and the limit and links `https://github.com/gruntwork-io/runbooks/compare/vPREV...vX.Y.Z`, and the run prints a `::warning::`. The link works once the tag exists, at publishing. If GitHub can't generate the notes, the run fails before it creates anything. If drafts of the version are already there:
+Last, it creates the draft release `vX.Y.Z`, titled `vX.Y.Z`, targeting `<sha>`, with GitHub's generated notes from `vPREV` on, which step 7 replaces. A beta's draft is a pre-release. GitHub refuses a release body of more than 125,000 characters, which the notes of a long gap since `vPREV` can pass: when the generated notes are over 125,000 bytes, the draft's body is instead a short note that gives their size and the limit and links `https://github.com/gruntwork-io/runbooks/compare/vPREV...vX.Y.Z`, and the run prints a `::warning::`. The link works once the tag exists, at publishing. If GitHub can't generate the notes, the run fails before it creates anything. If drafts of the version are already there:
 
 - One that targets `<sha>` is reused. If it is a beta's and is not a pre-release, the workflow marks it as one.
 - One that targets another commit is refused, naming both. Run with the draft's commit to build it again, or, on the maintainer's go, `gh release delete vX.Y.Z` and run again.
@@ -195,7 +195,7 @@ git show <sha>:.github/release-notes/unreleased.md
 ```
 
 - `unreleased.md` holds entries written ahead, with the changes that make them: start from them. The first PR after the stable release empties it, down to its comment; a beta leaves it.
-- The second command gives the notes the workflow put on the draft: GitHub's list of the PRs since `vPREV`, which goes under "All changes", and its Full Changelog line. When the run warned that the notes were too long, the draft holds only the short note: get the list with step 2's `generate-notes` command, which prints it whole. Read each user-facing PR's description and diff, not only its title. A commit pushed straight to `main` has no PR: add it by hand.
+- The second command gives the notes the workflow put on the draft: GitHub's list of the PRs since `vPREV`, which goes under "All changes", and its Full Changelog line. When the run warned that the notes were too long, the draft holds only the short note: get the list with step 2's `generate-notes` pipeline, which gives it as `- title (#N)` lines. Read each user-facing PR's description and diff, not only its title. A commit pushed straight to `main` has no PR: add it by hand.
 
 ### Format
 
@@ -237,7 +237,7 @@ One short paragraph: what it does, where it works, the limits worth knowing. [Do
 ````
 
 - Leave out a section with nothing in it. Dependency bumps, tests, CI and refactors appear only under "All changes".
-- A release body holds at most 125,000 characters. When "All changes" would take the notes past that, as the list since v0.35.0 does on its own, at over 130,000 bytes, leave it out and keep the Full Changelog line.
+- A release body holds at most 125,000 characters. When "All changes" would take the notes past that, as the list of a long gap can on its own, leave it out and keep the Full Changelog line.
 - Put several PRs in one entry when they make one feature: `(#394, #395)`. GitHub doesn't link a range such as `#362–#365`: list each number.
 - If a runbook that uses a feature needs this version to open, say so, as v0.35.0's "A runbook that uses `tenants`, `azureTenants` or `cloud` needs this version."
 
@@ -268,7 +268,7 @@ Read [media.md](media.md) before taking any: it builds the release commit and ru
 
 1. Write the notes to a file in the scratch folder, with a `📎 <file name>` line where each picture goes. `wc -c < <file>` must print at most 125000: GitHub refuses a longer release body.
 2. Show the maintainer the notes, and each picture's full path and size.
-3. On their go, replace the draft's generated notes with yours and check it is still the same draft:
+3. On their go, replace the draft's body, GitHub's generated notes or the short note, with yours and check it is still the same draft:
 
    ```bash
    gh release edit vX.Y.Z --notes-file <file>

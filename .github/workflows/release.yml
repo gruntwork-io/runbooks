@@ -130,9 +130,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .github/scripts/release/enforce-app-user-data.sh "$COMMIT"
 
-      # Last, so a refused run leaves no draft behind. GitHub's generated
-      # notes, from the tag the uptick step names, are the raw material the
-      # release notes replace.
+      # Last, so a refused run leaves no draft behind. The draft's body is
+      # GitHub's generated notes from the tag the uptick step names, or, when
+      # they are too long for a release body, a short note that links the
+      # changes: a placeholder either way, which the release notes replace.
       - name: Create or reuse the draft release
         env:
           VERSION: ${{ inputs.version }}
