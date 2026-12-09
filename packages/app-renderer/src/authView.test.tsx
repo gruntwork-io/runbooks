@@ -2394,13 +2394,15 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     methods: [PAT],
     defaultMethod: "pat",
     nothingFound: true,
-    nothingFoundHint: "Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+    nothingFoundHint:
+      "Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).",
     choices: [GITLAB_HOST],
   }
   /** GitAuth locked to GitHub: no field of its own for a typed host. */
   const GITHUB = {
     ...GITLAB,
-    nothingFoundHint: "Sign in below, set GITHUB_TOKEN, or run 'gh auth login'.",
+    nothingFoundHint:
+      "Sign in below, set GITHUB_TOKEN, or run 'gh auth login' (install the GitHub CLI first if you don't have it).",
     choices: [
       {
         level: { ...HOST, typed: { label: "Other instance…", placeholder: "github.example.com" } },
@@ -2450,7 +2452,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       "Re-read the CLI's config, refresh trust, and re-check credentials",
     )
     expect(document.querySelector(".auth-check-again")?.textContent).toBe(
-      "No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+      "No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).",
     )
     // Above the hint and the tabs, as today's.
     const tabs = screen.getByRole("tablist")

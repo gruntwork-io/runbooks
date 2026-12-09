@@ -1983,9 +1983,9 @@ export interface CredentialRequest {
   /**
    * What the person can do instead, in the block's words, after "No
    * existing credentials found." when detection found no login, as
-   * today's GitAuth's "Sign in below, set GITLAB_TOKEN, or run 'glab auth
-   * login'.". Plain text. Never sent to the provider. Absent: "Sign in
-   * below."
+   * GitAuth's "Sign in below, set GITLAB_TOKEN, or run 'glab auth login'
+   * (install the GitLab CLI first if you don't have it).". Plain text.
+   * Never sent to the provider. Absent: "Sign in below."
    */
   readonly nothingFoundHint?: string
 }

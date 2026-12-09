@@ -80,7 +80,7 @@ describe("GitAuth's request", () => {
       // Not asked while signed out: the provider is asked first. A switch of the host asks it.
       levelLooks: { host: { label: "Host" } },
       nothingFoundHint:
-        "Sign in below, set GITHUB_TOKEN or GITLAB_TOKEN, or run 'gh auth login' or 'glab auth login'.",
+        "Sign in below, set GITHUB_TOKEN or GITLAB_TOKEN, or run 'gh auth login' or 'glab auth login' (install the GitHub CLI or the GitLab CLI first if you don't have it).",
     })
   })
 
@@ -112,22 +112,25 @@ describe("GitAuth's request", () => {
     ])
   })
 
-  it("says today's words when detection finds nothing: each token variable and CLI sign-in, at the host it pins, and nothing with detection off", () => {
+  it("says one hint when detection finds nothing, true whether or not the CLI is installed: each token variable and CLI sign-in, at the host it pins, to install the CLI first, and nothing with detection off", () => {
     const hint = (written: Partial<GitAuthProps>) => request(props(written)).nothingFoundHint
     expect(hint({ provider: "gitlab", hideProviderSelect: true })).toBe(
-      "Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+      "Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).",
     )
     expect(hint({ hideProviderSelect: true })).toBe(
-      "Sign in below, set GITHUB_TOKEN, or run 'gh auth login'.",
+      "Sign in below, set GITHUB_TOKEN, or run 'gh auth login' (install the GitHub CLI first if you don't have it).",
     )
     expect(hint({ instanceUrl: "https://gitlab.example.com" })).toBe(
-      "Sign in below, set GITLAB_TOKEN, or run 'glab auth login --hostname gitlab.example.com'.",
+      "Sign in below, set GITLAB_TOKEN, or run 'glab auth login --hostname gitlab.example.com' (install the GitLab CLI first if you don't have it).",
     )
     expect(hint({ host: "github.com" })).toBe(
-      "Sign in below, set GITHUB_TOKEN, or run 'gh auth login'.",
+      "Sign in below, set GITHUB_TOKEN, or run 'gh auth login' (install the GitHub CLI first if you don't have it).",
+    )
+    expect(hint({ host: "github.example.com" })).toBe(
+      "Sign in below, set GITHUB_TOKEN, or run 'gh auth login --hostname github.example.com' (install the GitHub CLI first if you don't have it).",
     )
     expect(hint({ provider: "gitlab" })).toBe(
-      "Sign in below, set GITLAB_TOKEN or GITHUB_TOKEN, or run 'glab auth login' or 'gh auth login'.",
+      "Sign in below, set GITLAB_TOKEN or GITHUB_TOKEN, or run 'glab auth login' or 'gh auth login' (install the GitLab CLI or the GitHub CLI first if you don't have it).",
     )
     expect(hint({ provider: "gitlab", detectCredentials: false })).toBeUndefined()
   })
@@ -1191,7 +1194,8 @@ describe("GitAuth's host asked in its sign-in form, through the engine and the g
     )
     expect(seen.signedOut).toMatchObject({
       nothingFound: true,
-      nothingFoundHint: "Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+      nothingFoundHint:
+        "Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).",
       choices: [
         {
           level: { name: "host" },

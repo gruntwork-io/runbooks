@@ -593,11 +593,11 @@ test.describe("GitAuth in the window", () => {
       await expectCleanRunbook(page)
       await trust(page)
 
-      // Nothing found: today's words, and the picker, whose Reload takes Check again's place.
+      // Nothing found: one hint, true whether or not glab is installed, and the picker, whose Reload takes Check again's place.
       const gitlab = blockOf(page, "gitlab")
       await expect(
         gitlab.getByText(
-          "No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+          "No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).",
         ),
       ).toBeVisible()
       const picker = gitlab.getByLabel("GitLab host:")
