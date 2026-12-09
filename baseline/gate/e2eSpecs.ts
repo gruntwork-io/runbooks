@@ -70,7 +70,6 @@ export interface Counterpart {
 /** The work still owed that the map names, each in a sentence. */
 export const OWED = {
   resolvedValues: "The window draws no `resolvedValue`, `unresolved`, `validations` or `reviewed`",
-  checkAgain: "While a credential block waits at a source, the window offers no Check again",
   markDone: "instruction mode has no Mark as done",
   prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
@@ -1086,6 +1085,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
         asserts: 'await expect(gitlab.getByText("Signed in.")).toBeVisible()',
       },
+      // :331's Check again, offered beside the hint once nothing is found, and looking again in place.
+      {
+        file: "e2e/check-again.spec.ts",
+        test: "a sign-in block that looks in no source offers no Check again, nor Reload, and one that looked and found nothing offers it, and looks again",
+        asserts: 'await expect(on.getByRole("button", { name: "Check again" })).toBeVisible()',
+      },
     ],
     uncovered: [
       {
@@ -1100,7 +1105,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           },
         ],
       },
-      { what: "Check again detecting again (:331)", owed: OWED.checkAgain },
       { what: "the ca_cert harvest (:192)", change: "caCertHarvest" },
       { what: "the glab probe's degraded auth (:294)", change: "degradedSignIn" },
       { what: "recent hosts kept across a restart (:391)", change: "recentHosts" },

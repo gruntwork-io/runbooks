@@ -230,6 +230,16 @@ describe("runbooks mcp, headless", () => {
       await call("set_inputs", { session, block: "config", values: { password: SECRET_FIELD } })
       await call("confirm_inputs", { session, block: "config" })
       expect((await call("run_block", { session, block: "config" }))._tag).toBe("Submitted")
+      // Looking in no source, the signed-out block takes SignIn alone, and refuses CheckAgain.
+      let keys = await call("get_block", { session, block: "keys" })
+      for (let tries = 0; keys.credential?._tag !== "SignedOut" && tries < 200; tries++) {
+        await Bun.sleep(25)
+        keys = await call("get_block", { session, block: "keys" })
+      }
+      expect(keys.credentialActions).toEqual(["SignIn"])
+      expect(
+        await call("act_on_block", { session, block: "keys", action: { _tag: "CheckAgain" } }),
+      ).toEqual({ _tag: "NotAllowed", state: "SignedOut" })
       await call("act_on_block", {
         session,
         block: "keys",

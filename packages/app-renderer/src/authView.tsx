@@ -4,7 +4,12 @@
  * and fields are the provider's sign-in methods, from its `describe`
  * answer; the pickers are the targets the engine offers at one level; the
  * card is the `Identity`. Each button sends the action the state takes
- * (`ActOnCredential`), and the engine moves the block.
+ * (`ActOnCredential`), and the engine moves the block. Check again, and
+ * the picker's Reload, which sends it too, show only while the engine
+ * takes CheckAgain (`BlockView.credentialActions`): a block that looks in
+ * no source, signed out, has neither. While detection waits for the block
+ * a source names, the engine takes CheckAgain but sends no state, and the
+ * view draws nothing.
  *
  * The tab the person chose, and what they typed into each tab's fields but
  * a secret, stay while the block is drawn. A sign-in that fails, is
@@ -140,6 +145,7 @@ type Typed = ReadonlyMap<string, ReadonlyMap<string, string>>
 
 export function AuthView({
   state,
+  takes,
   act,
   ask,
   pickPath,
@@ -147,6 +153,8 @@ export function AuthView({
   onPage,
 }: {
   readonly state: State | undefined
+  /** The actions the engine takes from the block now (`BlockView.credentialActions`). */
+  readonly takes: ReadonlyArray<Action["_tag"]>
   readonly act: (request: ViewRequest) => void
   /** As `act`, and gives what to tell the person of the engine's answer, which this view shows itself. */
   readonly ask: (request: ViewRequest) => Effect.Effect<string | undefined>
@@ -202,6 +210,9 @@ export function AuthView({
     }
   }
   if (state === undefined) return null
+  const checksAgain = takes.includes("CheckAgain")
+  /** Check again, while the engine takes it. */
+  const checkAgain = checksAgain ? [["Check again", { _tag: "CheckAgain" }] as const] : []
   /**
    * A sign-in form: the levels it asks above its tabs, with Reload when
    * `reload` is given, then the tabs. A typed target goes by `ask`, so what
@@ -298,9 +309,13 @@ export function AuthView({
       const choices = state.choices ?? []
       // The picker's Reload looks again, as today's GitAuth's did, in place of Check again.
       const reloads = anyShown(choices)
-      const { rows, tabs } = signInForm(state.methods, state.defaultMethod, choices, () =>
-        send({ _tag: "CheckAgain" }),
+      const { rows, tabs } = signInForm(
+        state.methods,
+        state.defaultMethod,
+        choices,
+        checksAgain ? () => send({ _tag: "CheckAgain" }) : undefined,
       )
+      const again = checksAgain && !reloads
       return (
         <>
           {rows}
@@ -317,16 +332,16 @@ export function AuthView({
               {" below."}
             </p>
           )}
-          {reloads && state.nothingFound !== true ? null : (
+          {state.nothingFound !== true && !again ? null : (
             <div className="auth-check-again">
               {state.nothingFound === true ? (
                 <span>{`No existing credentials found. ${state.nothingFoundHint ?? "Sign in below."}`}</span>
               ) : null}
-              {reloads ? null : (
+              {again ? (
                 <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
                   Check again
                 </button>
-              )}
+              ) : null}
             </div>
           )}
           {tabs}
@@ -413,13 +428,7 @@ export function AuthView({
           </p>
           {state.message === undefined ? null : <ProviderWords text={state.message} />}
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
-          <Buttons
-            buttons={[
-              ["Check again", { _tag: "CheckAgain" }],
-              ["Sign out", { _tag: "SignOut" }],
-            ]}
-            send={send}
-          />
+          <Buttons buttons={[...checkAgain, ["Sign out", { _tag: "SignOut" }]]} send={send} />
         </>
       )
     case "Ready": {
@@ -459,9 +468,7 @@ export function AuthView({
           <Buttons
             buttons={[
               ...signInTo,
-              ...(state.reach === undefined || state.reach.length === 0
-                ? []
-                : [["Check again", { _tag: "CheckAgain" }] as const]),
+              ...(state.reach === undefined || state.reach.length === 0 ? [] : checkAgain),
               ...(state.change === undefined
                 ? []
                 : [
@@ -504,13 +511,7 @@ export function AuthView({
             The login has expired or is about to. Sign out, then sign in again.
           </p>
           <IdentityCard identity={state.identity} />
-          <Buttons
-            buttons={[
-              ["Check again", { _tag: "CheckAgain" }],
-              ["Sign out", { _tag: "SignOut" }],
-            ]}
-            send={send}
-          />
+          <Buttons buttons={[...checkAgain, ["Sign out", { _tag: "SignOut" }]]} send={send} />
         </>
       )
     case "Unavailable":
@@ -523,7 +524,7 @@ export function AuthView({
           {state.error.tool === undefined ? null : (
             <ToolLink name={state.error.tool.name} url={state.error.tool.installUrl} />
           )}
-          <Buttons buttons={[["Check again", { _tag: "CheckAgain" }]]} send={send} />
+          {checksAgain ? <Buttons buttons={checkAgain} send={send} /> : null}
         </>
       )
     default: {

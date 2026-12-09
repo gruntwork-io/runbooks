@@ -1508,8 +1508,12 @@ export interface Credentials {
     open: OpenProvider,
     origin: Origin,
   ) => Effect.Effect<ActResult>
-  /** Whether the block takes any action now. */
-  readonly acts: (index: number) => boolean
+  /**
+   * The actions the block's state takes now, in `TAKEN_IN`'s order: an
+   * action left out, `refusal` refuses as NotAllowed. Waiting for a
+   * source's block, CheckAgain alone.
+   */
+  readonly taken: (index: number) => ReadonlyArray<CredentialAction["_tag"]>
   /** What a run that names the block in `envFrom` gets its variables through. */
   readonly handle: (index: number) => CredentialHandle
   /** The block's outputs, from the values its provider gave, while it is Ready. */
@@ -3823,14 +3827,13 @@ export function makeCredentials(
     begin: (started, open) =>
       Effect.forEach(started, (index) => detect(at(index), open), { discard: true }),
 
-    acts: (index) => {
+    taken: (index) => {
       const credential = at(index)
       const { state, waiting } = credential
       // Waiting for a source's block, it takes CheckAgain.
-      if (waiting !== undefined) return true
-      return (
-        state !== undefined && ACTIONS.some((action) => takes(state, action, requestOf(credential)))
-      )
+      if (waiting !== undefined) return ["CheckAgain"]
+      if (state === undefined) return []
+      return ACTIONS.filter((action) => takes(state, action, requestOf(credential)))
     },
 
     act: (index, action, open, origin) =>

@@ -8525,9 +8525,84 @@ const expiring = (...minutes: ReadonlyArray<number>) => {
 const envCalls = () => callsOf("cloud").filter((method) => method === "env").length
 
 describe("a credential that expires", () => {
-  // useCredentialExpiry.test.ts "is valid, then expiring for the last 5
-  // minutes, then expired". Expiring and expired are now one state, which
-  // withdraws the values; `identity.expiresAt` tells the two apart.
+  // The window offers Check again only while the view lists CheckAgain: a block that looks in no source
+  // signed out, or expired, has no Check again, as today's GitAuth had none with detection off. Fails if
+  // the view lists the actions of the state's tag alone, without the block's detection.
+  it("lists the actions its state takes in its view: with detection off, CheckAgain only once Ready", async () => {
+    const taken: Array<unknown> = []
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))), env: expiring(60) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          const actions = Effect.map(credentialOf(rb, "cloud"), (view) => view.credentialActions)
+          yield* rb.until("cloud", "SignedOut")
+          taken.push(yield* actions)
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields: {} })
+          yield* rb.until("cloud", "Ready")
+          taken.push(yield* actions)
+          yield* TestClock.adjust(55 * MINUTE)
+          yield* rb.until("cloud", "Expired")
+          taken.push(yield* actions)
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({
+            _tag: "NotAllowed",
+            state: "Expired",
+          })
+        }),
+      { testClock: true },
+    )
+    expect(taken).toEqual([
+      ["SignIn"],
+      ["ChooseTarget", "ChangeTarget", "Switch", "CheckAgain", "SignInTo", "SignOut"],
+      ["SignIn", "SignOut"],
+    ])
+  })
+
+  it("lists CheckAgain with detection on: signed out with nothing found, waiting for a source's block, and expired", async () => {
+    const taken: Array<unknown> = []
+    const actions = (rb: EnvSession) =>
+      Effect.map(credentialOf(rb, "cloud"), (view) => view.credentialActions)
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => Effect.succeed(Option.none()) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          taken.push(yield* actions(rb))
+        }),
+    )
+    await withCloud(
+      runbookOf(KEYS, '<CloudLogin id="cloud" sources={[{ block: "keys" }]} />'),
+      { cloud: cloud({ detect: () => found(who("111"), "keys") }) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.wait("cloud")).toEqual(WAITING_FOR_KEYS)
+          taken.push(yield* actions(rb))
+          yield* rb.run("keys")
+          yield* rb.until("cloud", "Found")
+          taken.push(yield* actions(rb))
+        }),
+    )
+    await withCloud(
+      pinned,
+      { cloud: cloud({ detect: () => found(who("111")), env: expiring(60) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* TestClock.adjust(55 * MINUTE)
+          yield* rb.until("cloud", "Expired")
+          taken.push(yield* actions(rb))
+        }),
+      { testClock: true },
+    )
+    expect(taken).toEqual([
+      ["SignIn", "CheckAgain"],
+      ["CheckAgain"],
+      ["Confirm", "Decline"],
+      ["SignIn", "CheckAgain", "SignOut"],
+    ])
+  })
+
   it("is Ready, then Expired for its last five minutes, which withdraws its values", async () => {
     await withCloud(
       runbookOf(pinned, DEPLOY),
