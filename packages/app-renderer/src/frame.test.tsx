@@ -5973,7 +5973,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
         ]),
       )
     const draw = (
-      live: Live,
+      live: Following["live"],
       markDone: Following["markDone"],
       blocks: ReadonlyArray<DocumentBlock> = FINISH_AND_DEPLOY,
     ) =>
