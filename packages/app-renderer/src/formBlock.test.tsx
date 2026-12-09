@@ -36,7 +36,6 @@ const placed = (kind: "form" | "task") =>
     effects: [],
   })
 
-/** The buttons that act on the block: every button but its id badge, which copies its id. */
 /** The buttons that act on the block: none of its corner's, its ID badge, its mark and its fold. */
 const actionButtons = () =>
   screen.queryAllByRole("button").filter((b) => b.closest(".block-corner") === null)
