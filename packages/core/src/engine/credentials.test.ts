@@ -4757,6 +4757,27 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       expect(pinsOfDetect()).toEqual([{}, {}])
     })
 
+    // A block that waits for a source's block has no form to pick a host in, and no provider open.
+    // Fails if it takes a CheckAgain with targets: only one with none is taken, as before.
+    it("refuses a CheckAgain with targets while the block waits for a source's block, Blocked, and moves nothing", async () => {
+      await withCloud(
+        runbookOf(KEYS, '<CloudLogin id="cloud" sources={[{ block: "keys" }]} />'),
+        { cloud: cloud({ detect: () => found(who("111"), "keys") }) },
+        (rb) =>
+          Effect.gen(function* () {
+            expect(yield* rb.wait("cloud")).toEqual(WAITING_FOR_KEYS)
+            expect(
+              yield* rb.act("cloud", { _tag: "CheckAgain", targets: { account: "111" } }),
+            ).toEqual({
+              _tag: "NotAllowed",
+              state: "Blocked",
+            })
+            expect(yield* rb.status("cloud")).toEqual(WAITING_FOR_KEYS)
+            expect(callsOf("cloud")).toEqual([])
+          }),
+      )
+    })
+
     it("takes the targets only from the signed-out form, each one it lists at its level, and refuses others, an agent's too, with nothing moved", async () => {
       const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
         Effect.provideService(command, Caller, { origin: "agent" })
