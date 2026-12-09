@@ -499,7 +499,18 @@ export const CredentialAction = Schema.Union([
    */
   Schema.TaggedStruct("Switch", { level: Schema.String }),
   /** Look in the detection sources again. */
-  Schema.TaggedStruct("CheckAgain", {}),
+  Schema.TaggedStruct("CheckAgain", {
+    /**
+     * The target id picked at each level SignedOut's `choices` asks, by
+     * level name, from the targets listed there: look in the detection
+     * sources at those targets alone, on a provider of the block's own
+     * that it keeps only if a login is found there, which waits to be
+     * confirmed (Found). Nothing found leaves the block signed out, with
+     * the provider and the listing it had. Taken from SignedOut alone. An
+     * empty one is a CheckAgain without it.
+     */
+    targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  }),
   /** Sign in to the target of one role of a Ready block (`ReachRow`) that the sign-in cannot reach yet. */
   Schema.TaggedStruct("SignInTo", { role: Schema.String }),
   /** Sign in to the target a choice in progress named (`ChoosingTarget.needsSignIn`), then go on with the choice. */

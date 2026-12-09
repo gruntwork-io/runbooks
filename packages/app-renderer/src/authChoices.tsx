@@ -3,7 +3,9 @@
  * GitAuth asks its host (HostSelect.tsx, PatForm.tsx): above the tabs,
  * "GitLab host:", a select of the targets the engine listed, then the
  * chosen one's badges, where it was found (gh, glab, env), and Reload,
- * which looks for a login again (CheckAgain); in the method's form, above
+ * which looks for a login again (CheckAgain). Signed out, picking a target
+ * looks for a login there alone, as today's GitAuth did at a host picked
+ * (CheckAgain with `targets`); in the method's form, above
  * its fields, the block's field for a typed target, as today's GitLab
  * Instance URL, which takes the place of the one picked when it holds
  * text. At a level that takes a typed target, the select's last choice is
@@ -143,6 +145,7 @@ export function ChoiceRows({
   picks,
   pick,
   reload,
+  lookAt,
   focusTyped,
 }: {
   readonly id: string
@@ -151,6 +154,8 @@ export function ChoiceRows({
   readonly pick: (level: string, picked: Picked) => void
   /** Looks for a login again: CheckAgain. Absent: no Reload, where a form looks for none. */
   readonly reload: (() => void) | undefined
+  /** Looks for a login at the target picked at a level: absent where a pick looks for none. */
+  readonly lookAt: ((level: string, id: string) => void) | undefined
   /** Focuses the level's typed field. */
   readonly focusTyped: (level: string) => void
 }) {
@@ -164,7 +169,9 @@ export function ChoiceRows({
     const choose = (value: string) => {
       if (value !== OTHER) {
         // A pick takes the place of what was typed, as today's did.
-        pick(level.name, { id: options[Number(value)]?.id ?? "" })
+        const listed = options[Number(value)]?.id
+        pick(level.name, { id: listed ?? "" })
+        if (listed !== undefined) lookAt?.(level.name, listed)
         return
       }
       if (look.typed === undefined) pick(level.name, { ...picked, typing: true })

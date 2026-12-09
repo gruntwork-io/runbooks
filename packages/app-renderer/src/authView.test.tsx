@@ -178,6 +178,14 @@ const actions = (sent: ReadonlyArray<ViewRequest>) =>
 
 const click = async (name: string) => userEvent.setup().click(screen.getByRole("button", { name }))
 
+/** Each CheckAgain sent: the targets it looks at, or "everywhere" for none. */
+const looks = (sent: ReadonlyArray<ViewRequest>) =>
+  sent.flatMap((request) =>
+    request._tag === "ActOnCredential" && request.action._tag === "CheckAgain"
+      ? [request.action.targets ?? "everywhere"]
+      : [],
+  )
+
 describe("the common auth view", () => {
   it("asks to confirm a login it found, and shows who it is, what it selects and when it expires", async () => {
     const sent = drawn({ _tag: "Found", identity: IDENTITY, source: "env" })
@@ -2500,6 +2508,8 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(badges()).toEqual([])
     await userEvent.setup().selectOptions(select, "gitlab.corp.example")
     expect(badges()).toEqual(["glab"])
+    // The pick looks for a login at the host picked alone.
+    expect(looks(sent)).toEqual([{ host: "https://gitlab.corp.example" }])
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
     const reload = screen.getByRole("button", { name: "Reload" })
     expect(reload.getAttribute("title")).toBe(
@@ -2520,7 +2530,42 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       "Leave blank for the GitLab host above.",
     )
     await click("Reload")
-    expect(actions(sent)).toEqual(["CheckAgain"])
+    expect(looks(sent)).toEqual([{ host: "https://gitlab.corp.example" }, "everywhere"])
+  })
+
+  // Today's GitAuth looked for a login at a host picked above its tabs. Fails if a pick sends no
+  // CheckAgain, or one that names no host, or one for Other instance… or in a switch's form.
+  it("looks for a login at a host picked from the list, signed out, and at none for Other instance…, a switch's form, or a block whose engine takes no CheckAgain", async () => {
+    const user = userEvent.setup()
+    const { sent, move } = lived(GITLAB)
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    // The engine looks while the block is Detecting, and draws the form again with the host picked.
+    move({ _tag: "Detecting" })
+    move(GITLAB)
+    expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+      "gitlab.corp.example",
+    )
+    await user.selectOptions(picker("GitLab host:"), "gitlab.com")
+    await user.selectOptions(picker("GitLab host:"), "Other instance…")
+    expect(looks(sent)).toEqual([
+      { host: "https://gitlab.corp.example" },
+      { host: "https://gitlab.com" },
+    ])
+    cleanup()
+    const off = lived(GITLAB, undefined, undefined, ["SignIn"])
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    expect(off.sent).toEqual([])
+    cleanup()
+    const switching = lived({
+      _tag: "Switching",
+      identity: IDENTITY,
+      source: "env",
+      methods: [PAT],
+      defaultMethod: "pat",
+      choices: [GITLAB_HOST],
+    })
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    expect(switching.sent).toEqual([])
   })
 
   // GitLabAuth with detectCredentials={false} and no host pinned draws the picker, whose Reload sent a
@@ -2887,7 +2932,11 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await user.type(screen.getByLabelText(/^Token/), "glpat-one")
     expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
     expect(signIns(block.sent)).toEqual([])
-    expect(actions(block.sent)).toEqual(["CheckAgain", "CheckAgain"])
+    expect(looks(block.sent)).toEqual([
+      { host: "https://gitlab.corp.example" },
+      "everywhere",
+      "everywhere",
+    ])
   })
 
   it("says how many targets the listing left out, and where to type one of them", () => {

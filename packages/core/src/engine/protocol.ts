@@ -987,7 +987,9 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
  * or on a Ready block reads the login it already has, as a run would, and
  * keeps it and its target. It changes the block only where the provider
  * lost the login and refuses the values it last had: the block is then
- * signed out, or Expired for a login that ended by expiring. A check that
+ * signed out, or Expired for a login that ended by expiring. With
+ * `targets`, on a signed-out form, it looks at those alone: a login found
+ * there waits on Confirm, which is approved. A check that
  * cannot be made, for the network or a tool that cannot serve the block,
  * leaves the block Ready, or Expired if its login has expired. None is in
  * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's

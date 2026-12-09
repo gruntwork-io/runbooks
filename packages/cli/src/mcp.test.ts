@@ -240,6 +240,14 @@ describe("runbooks mcp, headless", () => {
       expect(
         await call("act_on_block", { session, block: "keys", action: { _tag: "CheckAgain" } }),
       ).toEqual({ _tag: "NotAllowed", state: "SignedOut" })
+      // Nor one that looks at a target: the tool takes `targets`, and the block, looking nowhere, refuses it.
+      expect(
+        await call("act_on_block", {
+          session,
+          block: "keys",
+          action: { _tag: "CheckAgain", targets: { account: "123456789012" } },
+        }),
+      ).toEqual({ _tag: "NotAllowed", state: "SignedOut" })
       await call("act_on_block", {
         session,
         block: "keys",

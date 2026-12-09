@@ -361,6 +361,16 @@ type Ready = Extract<CredentialState, { readonly _tag: "Ready" }>
 type SigningInTo = Extract<CredentialState, { readonly _tag: "SigningInTo" }>
 type SigningIn = Extract<CredentialState, { readonly _tag: "SigningIn" }>
 type ChoosingTarget = Extract<CredentialState, { readonly _tag: "ChoosingTarget" }>
+type Found = Extract<CredentialState, { readonly _tag: "Found" }>
+
+/**
+ * The provider a login was made or found on, which the block has from the
+ * move on, in place of the one it had: a switch's sign-in (`switchSignIn`),
+ * or a login found at the targets the person picked (`lookAt`).
+ */
+interface Adopts {
+  readonly adopt?: Opened
+}
 
 /**
  * A move to a state. One to Ready carries the values the block's provider
@@ -368,15 +378,10 @@ type ChoosingTarget = Extract<CredentialState, { readonly _tag: "ChoosingTarget"
  * goes on to, which no view shows.
  */
 type Move =
-  | (ToReady & {
-      /**
-       * The provider a switch's sign-in was made on, which the block has from
-       * this move on, in place of the one it had (`switchSignIn`).
-       */
-      readonly adopt?: Opened
-    })
+  | (ToReady & Adopts)
+  | (Found & Adopts)
   | (ChoosingTarget & { readonly toward: Choosing })
-  | Exclude<CredentialState, Ready | ChoosingTarget>
+  | Exclude<CredentialState, Ready | ChoosingTarget | Found>
 
 type ToReady = Ready & { readonly env: CredentialEnv }
 
@@ -1015,6 +1020,14 @@ const idsOf = (chosen: Chosen): Record<string, string | null> =>
   Object.fromEntries(
     Object.entries(chosen).map(([level, target]) => [level, target === null ? null : target.id]),
   )
+
+/** The targets a CheckAgain picks, by level: none when it names none, as an empty `targets` does. */
+const pickedIn = (
+  action: Extract<CredentialAction, { readonly _tag: "CheckAgain" }>,
+): Readonly<Record<string, string>> | undefined =>
+  action.targets === undefined || Object.keys(action.targets).length === 0
+    ? undefined
+    : action.targets
 
 /** The levels chosen before sign-in, as the sign-in's pins. A level with no target pins nothing. */
 const pinsOf = (chosen: Chosen): Record<string, string> =>
@@ -1688,14 +1701,15 @@ export function makeCredentials(
     if (!goesOn) credential.returnTo = undefined
     host.store.delete(credential.slot.id)
     if (!KEEPS_ANSWERS.includes(next._tag)) dropAnswers(credential)
+    const adopt = next._tag === "Ready" || next._tag === "Found" ? next.adopt : undefined
+    if (adopt !== undefined) {
+      // The provider the block had holds no login it moves to: it goes once the call ends.
+      credential.spare = credential.spare.filter((spare) => spare !== adopt)
+      if (Option.isSome(credential.opened)) credential.spare.push(credential.opened.value)
+      credential.opened = Option.some(adopt)
+    }
     if (next._tag === "Ready") {
       host.store.set(credential.slot.id, next.env)
-      if (next.adopt !== undefined) {
-        // The login the block had is the one it is leaving: its provider goes once the call ends.
-        credential.spare = credential.spare.filter((spare) => spare !== next.adopt)
-        if (Option.isSome(credential.opened)) credential.spare.push(credential.opened.value)
-        credential.opened = Option.some(next.adopt)
-      }
       state = {
         _tag: "Ready",
         identity: next.identity,
@@ -1707,6 +1721,9 @@ export function makeCredentials(
       const { toward, ...choosing } = next
       credential.choosing = Option.some(toward)
       state = choosing
+    } else if (next._tag === "Found") {
+      const { adopt: _, ...found } = next
+      state = found
     } else state = next
     credential.state = state
     credential.moved.openUnsafe()
@@ -2179,6 +2196,7 @@ export function makeCredentials(
     credential: Credential,
     opening: Effect.Effect<Opened, CredentialError>,
     turn: number,
+    constraints: Constraints = constraintsOf(requestOf(credential)),
   ): Effect.Effect<Option.Option<Detected>, CredentialError> =>
     Effect.gen(function* () {
       const request = requestOf(credential)
@@ -2188,9 +2206,7 @@ export function makeCredentials(
         const resolved = yield* resolve(credential, turn, source)
         if (Option.isNone(resolved)) continue
         const { provider } = yield* opening
-        const found = yield* bounded(
-          provider.detect([resolved.value], constraintsOf(request)),
-        ).pipe(
+        const found = yield* bounded(provider.detect([resolved.value], constraints)).pipe(
           Effect.catchIf(
             (error) => !isUnavailable(error.kind),
             (error) => {
@@ -2774,6 +2790,42 @@ export function makeCredentials(
     )
 
   /**
+   * Looks for a login at the targets the person picked in the signed-out
+   * form (`picked`), in the request's detection sources, pinned there too,
+   * on a provider of its own, as a switch's sign-in runs on one: the
+   * block's provider, and the targets its form lists, stay as they were. A
+   * login found there waits to be confirmed (Found), whatever the block
+   * pins, since the person asked about one target and says whether to use
+   * what is there; it takes the new provider with it (`Move.adopt`), which
+   * holds it. Nothing found leaves the block signed out with the provider
+   * it had, and the new one closes, as it does on an error or a stop.
+   */
+  const lookAt = (credential: Credential, open: OpenProvider, picked: Chosen) =>
+    start(credential, (turn) =>
+      Effect.gen(function* () {
+        const { opened } = credential
+        if (Option.isNone(opened))
+          return yield* bugInRunbooks(`${credential.slot.id} looks at a target with no provider`)
+        const trial = yield* makeOpened(credential, open)
+        credential.spare.push(trial)
+        const { pins, requirements } = requestOf(credential)
+        const found = yield* walk(credential, Effect.succeed(trial), turn, {
+          pins: { ...pins, ...pinsOf(picked) },
+          requirements,
+        })
+        if (Option.isNone(found))
+          return { ...signedOut(credential, opened.value), nothingFound: true }
+        const { identity, source } = found.value
+        return {
+          _tag: "Found",
+          identity: settledIdentity(trial.info.levels, identity),
+          source,
+          adopt: trial,
+        } satisfies Move
+      }),
+    )
+
+  /**
    * The row of the role `role` a Ready block has, if it is one a sign-in
    * may fix (`signInFixes`), with its id; or the roles it is, for a
    * refusal to offer.
@@ -3348,9 +3400,11 @@ export function makeCredentials(
     origin: Origin,
   ): ActResult | undefined => {
     const { state, opened } = credential
-    // Waiting for a source's block, it shows no state, as a block that has not started.
+    // Waiting for a source's block, it shows no state, as a block that has not started: no form to pick in.
     if (credential.waiting !== undefined)
-      return action._tag === "CheckAgain" ? undefined : { _tag: "NotAllowed", state: "Blocked" }
+      return action._tag === "CheckAgain" && pickedIn(action) === undefined
+        ? undefined
+        : { _tag: "NotAllowed", state: "Blocked" }
     if (state === undefined || !takes(state, action._tag, requestOf(credential)))
       return { _tag: "NotAllowed", state: state?._tag ?? "Blocked" }
     if (Option.isNone(opened)) return undefined
@@ -3398,13 +3452,36 @@ export function makeCredentials(
           return notOffered("level", action.level, [state.level.name])
         return action.id === needs.id ? undefined : notOffered("id", action.id, [needs.id])
       }
+      case "CheckAgain": {
+        // Targets are picked in the signed-out form alone: a switch's form looks at none.
+        const picked = pickedIn(action)
+        if (picked === undefined) return undefined
+        if (state._tag !== "SignedOut") return { _tag: "NotAllowed", state: state._tag }
+        return refused(lookedAt(credential, picked, origin))
+      }
       case "Confirm":
       case "Decline":
       case "Cancel":
-      case "CheckAgain":
       case "SignOut":
         return undefined
     }
+  }
+
+  /**
+   * The targets a CheckAgain names, each one the signed-out form lists at
+   * its level, as a SignIn's; or why one is not offered.
+   */
+  const lookedAt = (
+    credential: Credential,
+    picked: Readonly<Record<string, string>>,
+    origin: Origin,
+  ): { readonly refused: ActResult } | { readonly chosen: Chosen } => {
+    const checked = formChoices(credential, { targets: picked }, origin)
+    if ("refused" in checked) return checked
+    const chosen: Record<string, Target> = {}
+    for (const pick of checked.picks)
+      if ("option" in pick) chosen[pick.choice.level.name] = pick.option
+    return { chosen }
   }
 
   /**
@@ -3843,10 +3920,17 @@ export function makeCredentials(
         if (refused !== undefined) return refused
         // Only a sign-in to the target a choice waits on goes on counting how often it was asked again.
         if (action._tag !== "SignInTo" || "role" in action) credential.again = undefined
-        if (action._tag === "CheckAgain")
-          return credential.state?._tag === "Ready"
-            ? yield* checkReady(credential)
-            : yield* checkAgain(credential, open)
+        if (action._tag === "CheckAgain") {
+          if (credential.state?._tag === "Ready") return yield* checkReady(credential)
+          const picked = pickedIn(action)
+          if (picked === undefined) return yield* checkAgain(credential, open)
+          const looked = lookedAt(credential, picked, origin)
+          if ("refused" in looked) return looked.refused
+          yield* stop(credential)
+          yield* host.update((emit) => move(credential, { _tag: "Detecting" }, emit))
+          yield* lookAt(credential, open, looked.chosen)
+          return accepted
+        }
         const { state, opened } = credential
         // `refusalOf` takes no other action in a block with no state. Every state but
         // Unavailable was reached with the provider open, and Unavailable takes CheckAgain alone.

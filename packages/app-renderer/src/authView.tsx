@@ -9,7 +9,9 @@
  * takes CheckAgain (`BlockView.credentialActions`): a block that looks in
  * no source, signed out, has neither. While detection waits for the block
  * a source names, the engine takes CheckAgain but sends no state, and the
- * view draws nothing.
+ * view draws nothing. Signed out, a target picked in the form above the
+ * tabs is looked at alone (CheckAgain with `targets`), while the engine
+ * takes CheckAgain: a switch's form looks at none.
  *
  * The tab the person chose, and what they typed into each tab's fields but
  * a secret, stay while the block is drawn. A sign-in that fails, is
@@ -223,6 +225,7 @@ export function AuthView({
     first: string | undefined,
     choices: ReadonlyArray<Choice>,
     reload: (() => void) | undefined,
+    lookAt: ((level: string, id: string) => void) | undefined,
   ) => {
     const form = formTargets(choices, picks)
     const signIn = (action: Action) => {
@@ -241,6 +244,7 @@ export function AuthView({
           picks={picks}
           pick={pick}
           reload={reload}
+          lookAt={lookAt}
           focusTyped={(level) => typedFields.current.get(level)?.focus()}
         />
       ),
@@ -309,11 +313,17 @@ export function AuthView({
       const choices = state.choices ?? []
       // The picker's Reload looks again, as today's GitAuth's did, in place of Check again.
       const reloads = anyShown(choices)
+      // A pick looks for a login at what the form then shows at each level, the target picked among them.
+      const lookAt = (level: string, id: string) => {
+        const { targets } = formTargets(choices, new Map(picks).set(level, { id }))
+        if (targets !== undefined) send({ _tag: "CheckAgain", targets })
+      }
       const { rows, tabs } = signInForm(
         state.methods,
         state.defaultMethod,
         choices,
         checksAgain ? () => send({ _tag: "CheckAgain" }) : undefined,
+        checksAgain ? lookAt : undefined,
       )
       const again = checksAgain && !reloads
       return (
@@ -349,11 +359,12 @@ export function AuthView({
       )
     }
     case "Switching": {
-      // The sign-in form as a signed-out block has it, without Reload: nothing is looked for, and the login it has stays.
+      // The sign-in form as a signed-out block has it, without Reload, and a pick looks at nothing: the login it has stays.
       const { rows, tabs } = signInForm(
         state.methods,
         state.defaultMethod,
         state.choices,
+        undefined,
         undefined,
       )
       const where = state.choices[0]?.look.label

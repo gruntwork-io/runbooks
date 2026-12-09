@@ -45,6 +45,11 @@
  * self-hosted instance starts on it, and the token typed goes there, and
  * a token typed while another host showed goes when the host changes.
  *
+ * Signed out, picking a host GitLabAuth lists looks for glab's login at
+ * that host alone: nothing found leaves the form on the host picked, and a
+ * login found there is offered to confirm, and signed in with once the
+ * user takes it. The token goes to that host alone.
+ *
  * Signed in, GitLabAuth has Switch host beside Sign out: the form again,
  * starting on the host it has, with no Reload and no Sign out. A token the
  * host refuses, and Cancel, leave the login as it was, and a token it takes
@@ -54,7 +59,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { runInMain } from "./main-process.ts"
 import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
@@ -126,22 +131,24 @@ const gitlabStandIn = () =>
 /**
  * Stand-ins for the CLIs, in `folder`: glab, logged into `host` alone,
  * whose `glab config get token --host <host>` prints GLAB_TOKEN (with
- * `loggedIn` false, logged in nowhere), and whose configuration lists
- * gitlab.com, then `host`, until `list` writes the hosts it lists; and gh,
- * logged in nowhere. glab notes each command it is given, which `asked`
- * reads. `env` puts them first on PATH, which a launch from a terminal
- * keeps.
+ * `loggedIn` false, logged in nowhere, until `logIn`), and whose
+ * configuration lists gitlab.com, then `host`, until `list` writes the
+ * hosts it lists; and gh, logged in nowhere. glab notes each command it is
+ * given, which `asked` reads. `env` puts them first on PATH, which a
+ * launch from a terminal keeps.
  */
 function cliStandIns(folder: string, host: string, { loggedIn = true } = {}) {
   const bin = path.join(folder, "bin")
   const glabConfig = path.join(folder, "glab-cli")
   const ghConfig = path.join(folder, "gh")
   for (const each of [bin, glabConfig, ghConfig]) fs.mkdirSync(each, { recursive: true })
-  fs.writeFileSync(
-    path.join(bin, "glab"),
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> "$(dirname "$0")/../glab-asked"\n${loggedIn ? `if [ "$*" = "config get token --host ${host}" ]; then echo ${GLAB_TOKEN}; fi\n` : ""}`,
-    { mode: 0o755 },
-  )
+  const glab = (signedIn: boolean) =>
+    fs.writeFileSync(
+      path.join(bin, "glab"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> "$(dirname "$0")/../glab-asked"\n${signedIn ? `if [ "$*" = "config get token --host ${host}" ]; then echo ${GLAB_TOKEN}; fi\n` : ""}`,
+      { mode: 0o755 },
+    )
+  glab(loggedIn)
   fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho 'no oauth token found' >&2\nexit 1\n", {
     mode: 0o755,
   })
@@ -153,6 +160,8 @@ function cliStandIns(folder: string, host: string, { loggedIn = true } = {}) {
   list(["gitlab.com", host])
   return {
     list,
+    /** glab logs into `host`: its token is printed from the next time it is asked. */
+    logIn: () => glab(true),
     env: {
       PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
       GLAB_CONFIG_DIR: glabConfig,
@@ -163,6 +172,28 @@ function cliStandIns(folder: string, host: string, { loggedIn = true } = {}) {
     asked: () =>
       fs.readFileSync(path.join(folder, "glab-asked"), "utf8").split("\n").filter(Boolean),
   }
+}
+
+/**
+ * Picks `host` in the signed-out form's GitLab host picker, once the form
+ * shows, after the block's first look, and waits for the lookup there to
+ * end: glab asked for its token at `host` once more, and the block no
+ * longer looking. glab is asked after the block shows that it looks, so
+ * the form found after is the one drawn when it ended.
+ */
+async function pickHost(
+  gitlab: Locator,
+  cli: ReturnType<typeof cliStandIns>,
+  host: string,
+): Promise<void> {
+  const picker = gitlab.getByLabel("GitLab host:")
+  await expect(picker).toBeVisible()
+  const query = `config get token --host ${host}`
+  const askedAt = () => cli.asked().filter((each) => each === query).length
+  const before = askedAt()
+  await picker.selectOption({ label: host })
+  await expect.poll(askedAt).toBe(before + 1)
+  await expect(gitlab.getByText("Looking for a login.")).toHaveCount(0)
 }
 
 test.describe("GitAuth in the window", () => {
@@ -641,7 +672,10 @@ test.describe("GitAuth in the window", () => {
       // it. A token typed while gitlab.com showed goes with the pick, and is typed again.
       const token = gitlab.getByRole("textbox", { name: /^Personal Access Token/ })
       await token.fill(TYPED)
-      await picker.selectOption({ label: forge.host })
+      // The pick looks for glab's login at that host alone, and finds none.
+      await pickHost(gitlab, cli, forge.host)
+      expect(cli.asked().slice(3)).toEqual([`config get token --host ${forge.host}`])
+      await expect(picker.locator("option:checked")).toHaveText(forge.host)
       await expect(token).toHaveValue("")
       await expect(foundIn).toHaveText("glab")
       await instance.fill("")
@@ -712,6 +746,77 @@ test.describe("GitAuth in the window", () => {
     }
   })
 
+  test("host picked: signed out, picking a host looks for glab's login there alone; nothing found keeps the form on it, and a login found there is offered, then taken, and its token goes to that host alone", async ({
+    launch,
+  }, testInfo) => {
+    // Not dev mode: glab runs, and its token is checked at GitLab's stand-in, which the app trusts.
+    const forge = await gitlabStandIn()
+    try {
+      // glab is logged in nowhere yet, and its configuration lists gitlab.com and the stand-in's host.
+      const cli = cliStandIns(testInfo.outputPath("cli"), forge.host, { loggedIn: false })
+      const { page } = await launch({
+        args: [GLAB_HOST_RUNBOOK],
+        env: { ...cli.env, NODE_EXTRA_CA_CERTS: forge.ca },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const gitlab = blockOf(page, "gitlab")
+      const picker = gitlab.getByLabel("GitLab host:")
+      const nothingFound = gitlab.getByText(/^No existing credentials found\./)
+      await expect(nothingFound).toBeVisible()
+      await expect(picker.locator("option:checked")).toHaveText("gitlab.com")
+      const detected = cli.asked().length
+
+      // Nothing there: the form again, on the host picked, and the host got nothing.
+      await pickHost(gitlab, cli, forge.host)
+      expect(cli.asked().slice(detected)).toEqual([`config get token --host ${forge.host}`])
+      await expect(nothingFound).toBeVisible()
+      await expect(picker.locator("option:checked")).toHaveText(forge.host)
+      await expect(gitlab.getByRole("alert")).toHaveCount(0)
+      expect(forge.received).toEqual([])
+
+      // glab logs into the stand-in's host. gitlab.com, picked, has no login of glab's still.
+      cli.logIn()
+      await pickHost(gitlab, cli, "gitlab.com")
+      await expect(nothingFound).toBeVisible()
+      await expect(picker.locator("option:checked")).toHaveText("gitlab.com")
+
+      // The stand-in's host, picked again, has one: offered, not taken, until the user takes it.
+      await pickHost(gitlab, cli, forge.host)
+      await expect(gitlab.getByText("Found a login in the cli source. Use it?")).toBeVisible()
+      const card = [
+        "signed in as",
+        "tanuki",
+        "provider",
+        "GitLab (gitlab)",
+        "host",
+        `${forge.host} (${forge.web})`,
+      ]
+      await expect(cardOf(page, "gitlab")).toHaveText(card)
+      await expect(gitlab.getByText("Signed in.")).toHaveCount(0)
+      expect(cli.asked().slice(detected)).toEqual([
+        `config get token --host ${forge.host}`,
+        "config get token --host gitlab.com",
+        `config get token --host ${forge.host}`,
+      ])
+      await gitlab.getByRole("button", { name: "Use this login" }).click()
+      await expect(gitlab.getByText("Signed in.")).toBeVisible()
+      await expect(cardOf(page, "gitlab")).toHaveText(card)
+
+      // glab's token went to the stand-in's host, which it is glab's for, and nothing else did.
+      expect(
+        new Set(
+          forge.received
+            .filter(({ url }) => url === "/api/v4/user")
+            .map(({ authorization }) => authorization),
+        ),
+      ).toEqual(new Set([`Bearer ${GLAB_TOKEN}`]))
+      expect(await page.content()).not.toContain(GLAB_TOKEN)
+    } finally {
+      await forge.close()
+    }
+  })
+
   test("switch host: a signed-in block opens its sign-in form again and keeps its login while a token is refused or the switch is cancelled; a token the host takes replaces it", async ({
     launch,
   }, testInfo) => {
@@ -739,7 +844,7 @@ test.describe("GitAuth in the window", () => {
       const gitlab = blockOf(page, "gitlab")
       const picker = gitlab.getByLabel("GitLab host:")
       const token = gitlab.getByRole("textbox", { name: /^Personal Access Token/ })
-      await picker.selectOption({ label: forge.host })
+      await pickHost(gitlab, cli, forge.host)
       await token.fill(TYPED)
       await gitlab.getByRole("button", { name: "Authenticate" }).click()
       await expect(gitlab.getByText("Signed in.")).toBeVisible()
