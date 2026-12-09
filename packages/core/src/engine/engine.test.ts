@@ -2662,6 +2662,8 @@ describe("Engine values", () => {
         expect(waiting?.unresolved).toEqual([
           "Waits for regions to run: the options are its output names.",
         ])
+        // The window says which block, as a link, in place of a drop-down with nothing to pick.
+        expect(waiting?.optionsWaitFor).toEqual([blockId("regions")])
         expect(yield* rb.status("deploy")).toEqual({
           _tag: "Blocked",
           by: [waitingForValues("config")],
@@ -2670,6 +2672,7 @@ describe("Engine values", () => {
         yield* rb.wait("regions")
         const [listed] = (yield* rb.fields("config")) ?? []
         expect(listed).toMatchObject({ options: ["us-east-1", "eu-west-1"], unresolved: [] })
+        expect(listed).not.toHaveProperty("optionsWaitFor")
         expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
         const set = yield* rb.set("config", { region: "mars" })
         expect(set.errors).toEqual({ region: "Expected one of: us-east-1, eu-west-1." })

@@ -16,6 +16,7 @@ import {
   Fiber,
   Layer,
   Option,
+  Record as Rec,
   Redacted,
   Schema,
   Scope,
@@ -10040,4 +10041,260 @@ describe("an agent's credential action awaiting approval", () => {
     )
     expect(approvals()).toEqual([])
   })
+})
+
+// ---------------------------------------------------------------------------
+// What a state takes
+// ---------------------------------------------------------------------------
+
+describe("the actions a block's view lists (credentialActions)", () => {
+  /**
+   * One action of each tag, with the fields it needs where a block takes it.
+   * A new action fails the typecheck until it is probed here.
+   */
+  const PROBES: {
+    readonly [A in CredentialAction["_tag"]]: Extract<CredentialAction, { readonly _tag: A }>
+  } = {
+    Confirm: { _tag: "Confirm" },
+    Decline: { _tag: "Decline" },
+    SignIn: {
+      _tag: "SignIn",
+      method: "keys",
+      fields: { accessKey: Redacted.make("AKIAKEYS"), secretKey: Redacted.make("keys-SECRET") },
+    },
+    Cancel: { _tag: "Cancel" },
+    ChooseTarget: { _tag: "ChooseTarget", level: "account", id: "111" },
+    ChangeTarget: { _tag: "ChangeTarget", level: "account" },
+    Switch: { _tag: "Switch", level: "host" },
+    CheckAgain: { _tag: "CheckAgain" },
+    SignInTo: { _tag: "SignInTo", role: "Admin" },
+    SignOut: { _tag: "SignOut" },
+  }
+
+  /**
+   * Listed in a state, yet refused NotAllowed there. The list is what the
+   * state takes, and a choice waiting on a target that needs no sign-in
+   * takes no SignInTo: only a provider that reports a target needing one
+   * (`needsSignIn`) gives it, and no toy provider does.
+   *
+   * A listed action refused any other way is not an exception: NotOffered
+   * and ListingFailed say the block offers no such level, method or
+   * target, which the engine checks after the state.
+   */
+  const LISTED_YET_NOT_ALLOWED: ReadonlySet<string> = new Set(["ChoosingTarget:SignInTo"])
+
+  /** The states no scenario reaches, each with why. */
+  const NOT_REACHED = {
+    SigningInTo:
+      "only a block that lists roles to sign in to (`reach`, as AzureAuth's tenants) is in it, and no toy block does",
+  } as const satisfies { readonly [S in CredentialStateTag]?: string }
+
+  interface Scenario {
+    readonly state: CredentialStateTag | "Waiting"
+    /** Whether the block looks in a source, where its state's actions depend on it. */
+    readonly detection: "on" | "off"
+    readonly block: string
+    readonly runbook: string
+    /** Its providers, made anew for each session: a script may count its calls. */
+    readonly scripts: () => Readonly<Record<string, (config: ProviderConfig) => ScriptedProvider>>
+    readonly reach: (rb: EnvSession) => Effect.Effect<unknown, unknown, Caller>
+    readonly testClock?: true
+  }
+
+  const signedInAt = (state: CredentialStateTag) => (rb: EnvSession) =>
+    Effect.gen(function* () {
+      yield* rb.until("cloud", "SignedOut")
+      yield* rb.act("cloud", PROBES.SignIn)
+      yield* rb.until("cloud", state)
+    })
+
+  const OFFERING: Partial<ScriptedProvider> = {
+    targets: () => Effect.succeed(ROLES),
+    select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+  }
+
+  /** The states a sign-in reaches, with detection on and off. */
+  const afterSignIn = (detection: "on" | "off"): ReadonlyArray<Scenario> => {
+    const block = (props = "") =>
+      `<CloudLogin id="cloud"${detection === "off" ? " detect={false}" : ""}${props} />`
+    const state = (
+      tag: CredentialStateTag,
+      script: () => Partial<ScriptedProvider>,
+      more: Partial<Scenario> & { readonly props?: string } = {},
+    ): Scenario => ({
+      state: tag,
+      detection,
+      block: "cloud",
+      runbook: block(more.props),
+      scripts: () => ({ cloud: cloud({ ...OFFERING, ...script() }) }),
+      reach: tag === "SignedOut" ? (rb) => rb.until("cloud", "SignedOut") : signedInAt(tag),
+      ...(more.testClock === undefined ? {} : { testClock: more.testClock }),
+      ...(more.reach === undefined ? {} : { reach: more.reach }),
+    })
+    const signs = (identity: Identity) => () => ({ signIn: () => Stream.make(signedIn(identity)) })
+    const fails = (error: CredentialError) => () => ({ signIn: () => Stream.fail(error) })
+    return [
+      state("SignedOut", () => ({})),
+      state("SigningIn", () => ({ signIn: () => Stream.never })),
+      state("ChoosingTarget", signs(roleNotChosen), { props: ' account="111"' }),
+      state(
+        "RequirementNotMet",
+        fails(
+          credentialError("requirementNotMet", "No repo scope.", {
+            unmet: [{ kind: "scopes", scopes: ["repo"] }],
+          }),
+        ),
+      ),
+      state("Ready", signs(who("111"))),
+      state(
+        "Expired",
+        () => ({ signIn: () => Stream.make(signedIn(who("111"))), env: expiring(60) }),
+        {
+          testClock: true,
+          reach: (rb) =>
+            Effect.gen(function* () {
+              yield* signedInAt("Ready")(rb)
+              yield* TestClock.adjust(55 * MINUTE)
+              yield* rb.until("cloud", "Expired")
+            }),
+        },
+      ),
+      state("Unavailable", fails(credentialError("toolMissing", "Install the cloud CLI."))),
+    ]
+  }
+
+  /** The states only detection reaches, and a Ready block that switches the host its form asks. */
+  const SCENARIOS: ReadonlyArray<Scenario> = [
+    ...afterSignIn("on"),
+    ...afterSignIn("off"),
+    {
+      state: "Detecting",
+      detection: "on",
+      block: "cloud",
+      runbook: '<CloudLogin id="cloud" />',
+      scripts: () => ({ cloud: cloud({ detect: () => Effect.never }) }),
+      reach: (rb) => rb.until("cloud", "Detecting"),
+    },
+    {
+      state: "Found",
+      detection: "on",
+      block: "cloud",
+      runbook: '<CloudLogin id="cloud" />',
+      scripts: () => ({ cloud: cloud({ detect: () => found(who("111")) }) }),
+      reach: (rb) => rb.until("cloud", "Found"),
+    },
+    {
+      state: "Confirming",
+      detection: "on",
+      block: "cloud",
+      runbook: '<CloudLogin id="cloud" />',
+      scripts: () => ({ cloud: cloud({ detect: () => found(who("111")), env: Effect.never }) }),
+      reach: (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", PROBES.Confirm)
+          yield* rb.until("cloud", "Confirming")
+        }),
+    },
+    {
+      state: "Waiting",
+      detection: "on",
+      block: "cloud",
+      runbook: runbookOf(KEYS, '<CloudLogin id="cloud" sources={[{ block: "keys" }]} />'),
+      scripts: () => ({ cloud: cloud({ detect: () => found(who("111"), "keys") }) }),
+      reach: (rb) => rb.wait("cloud"),
+    },
+    {
+      state: "Switching",
+      detection: "on",
+      block: "git",
+      runbook: '<GitLogin id="git" detect form />',
+      scripts: () => ({
+        git: () => ({
+          info: {
+            ...GIT_INFO,
+            levels: [
+              {
+                name: "host",
+                label: "Host",
+                chosen: "beforeSignIn",
+                typed: { label: "Other instance…", placeholder: "git.example.com" },
+              },
+            ],
+          },
+          detect: () =>
+            found(
+              {
+                principal: "octocat",
+                kind: "user",
+                method: "token",
+                targets: { host: { id: "github.com", name: "GitHub" } },
+              },
+              "env",
+            ),
+          targets: () => Effect.succeed(HOSTS),
+          signIn: () => Stream.never,
+          env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+        }),
+      }),
+      reach: (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "Found")
+          yield* rb.act("git", PROBES.Confirm)
+          yield* rb.until("git", "Ready")
+          yield* rb.act("git", PROBES.Switch)
+          yield* rb.until("git", "Switching")
+        }),
+    },
+  ]
+
+  /** What the view lists in `scenario`'s state, and what `action` is answered there. */
+  const probe = (scenario: Scenario, action: CredentialAction["_tag"]) =>
+    withCloud(
+      scenario.runbook,
+      scenario.scripts(),
+      (rb) =>
+        Effect.gen(function* () {
+          yield* scenario.reach(rb)
+          const view = yield* credentialOf(rb, scenario.block)
+          const result = yield* rb.act(scenario.block, PROBES[action])
+          const listed: ReadonlyArray<CredentialAction["_tag"]> = view.credentialActions ?? []
+          return { reached: view.credential?._tag ?? "Waiting", listed, result }
+        }),
+      scenario.testClock === undefined ? {} : { testClock: true },
+    )
+
+  it("has a scenario for each state, but those it says no toy block reaches", () => {
+    const reached = new Set(SCENARIOS.map((scenario) => scenario.state))
+    expect(
+      Rec.keys(TRANSITIONS).filter((tag) => !reached.has(tag) && !Object.hasOwn(NOT_REACHED, tag)),
+    ).toEqual([])
+    expect(Rec.keys(NOT_REACHED).filter((tag) => reached.has(tag))).toEqual([])
+  })
+
+  // The window draws a button only for a listed action. A list that omits an action the state takes hides
+  // its button, and one that adds an action the state refuses draws a button that does nothing. Each
+  // action is probed in a session of its own, as one that is taken moves the block.
+  it("lists an action exactly when the engine does not refuse it NotAllowed, in each state, with detection on and off", async () => {
+    const problems: Array<string> = []
+    for (const scenario of SCENARIOS)
+      for (const action of Rec.keys(PROBES)) {
+        const where = `${scenario.state} (detection ${scenario.detection}), ${action}`
+        const { reached, listed, result } = await probe(scenario, action)
+        if (reached !== scenario.state) problems.push(`${where}: the block is ${reached}`)
+        else if (listed.includes(action)) {
+          const excepted = LISTED_YET_NOT_ALLOWED.has(`${scenario.state}:${action}`)
+          if (result._tag === "NotAllowed" && !excepted)
+            problems.push(`${where}: listed, and refused NotAllowed`)
+          if (result._tag !== "NotAllowed" && excepted)
+            problems.push(
+              `${where}: listed, no longer refused NotAllowed: take it off the exceptions`,
+            )
+        } else if (result._tag !== "NotAllowed")
+          problems.push(`${where}: not listed, and answered ${result._tag}`)
+        else if (result.state !== (scenario.state === "Waiting" ? "Blocked" : scenario.state))
+          problems.push(`${where}: not listed, and refused NotAllowed as ${result.state}`)
+      }
+    expect(problems).toEqual([])
+  }, 120_000)
 })

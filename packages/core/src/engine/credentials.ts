@@ -1523,8 +1523,9 @@ export interface Credentials {
   ) => Effect.Effect<ActResult>
   /**
    * The actions the block's state takes now, in `TAKEN_IN`'s order: an
-   * action left out, `refusal` refuses as NotAllowed. Waiting for a
-   * source's block, CheckAgain alone.
+   * action left out, `refusalOf` refuses as NotAllowed. One listed can
+   * still be refused after, as NotOffered where the block offers no such
+   * level, method or target. Waiting for a source's block, CheckAgain alone.
    */
   readonly taken: (index: number) => ReadonlyArray<CredentialAction["_tag"]>
   /** What a run that names the block in `envFrom` gets its variables through. */

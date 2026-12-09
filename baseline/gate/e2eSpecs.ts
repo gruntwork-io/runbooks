@@ -69,9 +69,7 @@ export interface Counterpart {
 
 /** The work still owed that the map names, each in a sentence. */
 export const OWED = {
-  resolvedValues: "The window draws no `resolvedValue`, `unresolved`, `validations` or `reviewed`",
   markDone: "instruction mode has no Mark as done",
-  prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
 
 /** e2e/script-env.spec.ts's test of an output entered by hand in place of the chip. */
@@ -1085,10 +1083,10 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
         asserts: 'await expect(gitlab.getByText("Signed in.")).toBeVisible()',
       },
-      // :331's Check again, offered beside the hint once nothing is found, and looking again in place.
+      // :331's Check again, offered beside the hint once nothing is found. The test asserts it is offered, and that the click shows no refusal.
       {
         file: "e2e/check-again.spec.ts",
-        test: "a sign-in block that looks in no source offers no Check again, nor Reload, and one that looked and found nothing offers it, and looks again",
+        test: "a sign-in block that looks in no source offers no Check again, nor Reload, and one that looked and found nothing offers it, and the engine takes it",
         asserts: 'await expect(on.getByRole("button", { name: "Check again" })).toBeVisible()',
       },
     ],
@@ -1259,21 +1257,15 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/prerequisites.spec.ts",
-        test: "keeps its view's height and each tool's place as one block fails, is checked again and warns",
+        test: "keeps its block's height and each tool's place as one block fails, is checked again and warns",
         asserts: 'await expect(block).toHaveAttribute("data-outcome", "warning")',
       },
       {
         file: "e2e/prerequisites.spec.ts",
-        test: "keeps its view's height and each tool's place as one block fails, is checked again and warns",
+        test: "keeps its block's height and each tool's place as one block fails, is checked again and warns",
         asserts: "expect(layouts).toEqual([layouts[0]])",
       },
       CHECKS_CONSOLE,
-    ],
-    uncovered: [
-      {
-        what: "the whole block's size kept through fail, Check again and warn (:20 watches the block's test id, its log and outputs with it): the rebuilt frame opens the log and adds the outputs below the view after a run, so the test watches the view alone",
-        owed: OWED.prerequisitesLog,
-      },
     ],
   },
   "web/e2e/resize-runbook.spec.ts": {

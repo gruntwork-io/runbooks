@@ -8,7 +8,8 @@
  * (`BlockView.credentialActions`). A block that looks in no source takes no
  * Check again signed out, so its form offers none, nor, above GitLab's
  * tabs, the host picker's Reload, which sends it too. One that looks in the
- * environment and finds nothing offers it, and it looks again.
+ * environment and finds nothing offers it, and the engine takes it: no
+ * refusal shows.
  *
  * Runs against the build in app-out/: `just build` builds it first.
  */
@@ -30,7 +31,7 @@ const NOTHING_FOUND = /^No existing credentials found\./
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 test.describe("Check again in the window", () => {
-  test("a sign-in block that looks in no source offers no Check again, nor Reload, and one that looked and found nothing offers it, and looks again", async ({
+  test("a sign-in block that looks in no source offers no Check again, nor Reload, and one that looked and found nothing offers it, and the engine takes it", async ({
     launch,
   }, testInfo) => {
     // gh and glab, where installed, read empty configuration folders: no login of the machine's is listed.
@@ -50,7 +51,7 @@ test.describe("Check again in the window", () => {
       await expect(off.getByRole("button", { name: "Check again" })).toHaveCount(0)
       await expect(off.getByText(NOTHING_FOUND)).toHaveCount(0)
 
-      // Signed out having found nothing: Check again, which looks again and finds nothing again.
+      // Signed out having found nothing: Check again, which the engine takes: the form stays, with no refusal.
       const on = blockOf(page, `${cloud}_on`)
       await expect(on.getByText(NOTHING_FOUND)).toBeVisible()
       await on.getByRole("button", { name: "Check again" }).click()
@@ -66,7 +67,7 @@ test.describe("Check again in the window", () => {
     await expect(gitlabOff.getByRole("button", { name: "Reload" })).toHaveCount(0)
     await expect(gitlabOff.getByRole("button", { name: "Check again" })).toHaveCount(0)
 
-    // Having found nothing, its picker's Reload takes Check again's place, and looks again.
+    // Having found nothing, its picker's Reload takes Check again's place, which the engine takes.
     const gitlabOn = blockOf(page, "gitlab_on")
     await expect(gitlabOn.getByText(NOTHING_FOUND)).toBeVisible()
     await expect(gitlabOn.getByRole("button", { name: "Check again" })).toHaveCount(0)

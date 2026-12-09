@@ -973,6 +973,119 @@ describe("FormView's read-only tabs", () => {
   })
 })
 
+describe("FormView's options from a block's output that has not run", () => {
+  const blocks = (...ids: ReadonlyArray<string>) =>
+    ids.map((id) => Schema.decodeSync(BlockId)(id)) as [BlockId, ...Array<BlockId>]
+  const WORDS = "Waiting for list_regions to run. The options come from its output."
+  const waits = (name: string) => screen.queryByTestId(`options-waiting-${name}`)
+
+  it("draws the line in place of a drop-down, linking the block, and the drop-down once the block has run", async () => {
+    const waiting = field("Region", "enum", { optionsWaitFor: blocks("list_regions") })
+    const engine = lateEngine([waiting], [], new Set(["list_regions"]))
+    engine.page()
+    expect(waits("Region")?.textContent).toBe(WORDS)
+    expect(inside(waits("Region")!).getByRole("link", { name: "list_regions" })).toBeDefined()
+    // Nothing to pick: no drop-down, not even an empty one.
+    expect(screen.queryByRole("combobox")).toBeNull()
+    expect(screen.getByTestId("field-Region").textContent).toContain("Region")
+    await engine.show([field("Region", "enum", { options: ["eastus", "westus2"] })])
+    expect(waits("Region")).toBeNull()
+    expect(
+      [...screen.getByRole<HTMLSelectElement>("combobox", { name: "Region" }).options].map(
+        (option) => option.value,
+      ),
+    ).toEqual(["", "eastus", "westus2"])
+  })
+
+  it("draws the line in place of a list's picker, not a box to type items in that the engine would refuse", async () => {
+    const engine = lateEngine(
+      [
+        field("AllowedRegions", "list", {
+          items: { _tag: "Choices" },
+          optionsWaitFor: blocks("list_regions"),
+        }),
+      ],
+      [],
+      new Set(["list_regions"]),
+    )
+    engine.page()
+    expect(waits("AllowedRegions")?.textContent).toBe(WORDS)
+    expect(screen.queryByRole("textbox")).toBeNull()
+    expect(screen.queryByRole("combobox")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Add" })).toBeNull()
+    await engine.show([
+      field("AllowedRegions", "list", {
+        items: { _tag: "Choices", options: ["eastus", "westus2"] },
+        value: shown([]),
+      }),
+    ])
+    expect(waits("AllowedRegions")).toBeNull()
+    expect(screen.getByRole("combobox", { name: "Allowed Regions" }).textContent).toBe(
+      "Select options...",
+    )
+  })
+
+  it("draws it in place of tabs and of a sensitive choice, and not for a field whose options are listed", () => {
+    lateEngine([
+      field("source", "enum", {
+        tabs: { icons: {}, label: "Source" },
+        optionsWaitFor: blocks("list_regions"),
+      }),
+      field("token", "enum", { sensitive: true, optionsWaitFor: blocks("list_regions") }),
+      field("Size", "enum", { options: ["s", "m"] }),
+    ]).page()
+    expect(waits("source")?.textContent).toBe(WORDS)
+    expect(waits("token")?.textContent).toBe(WORDS)
+    expect(waits("Size")).toBeNull()
+    expect(screen.queryByRole("tablist")).toBeNull()
+    expect(globalThis.document.querySelector("input[type=password]")).toBeNull()
+    // Only the field whose options are listed draws a control.
+    expect(screen.getAllByRole("combobox")).toHaveLength(1)
+  })
+
+  it("names each block it waits for in the order given, a link for each the page draws and text for the rest", () => {
+    lateEngine(
+      [field("Region", "enum", { optionsWaitFor: blocks("list_regions", "list_zones") })],
+      [],
+      new Set(["list_regions"]),
+    ).page()
+    expect(waits("Region")?.textContent).toBe(
+      "Waiting for list_regions, list_zones to run. The options come from its output.",
+    )
+    expect(
+      inside(waits("Region")!)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["list_regions"])
+  })
+
+  it("goes to the block when its link is clicked, and focuses its frame", async () => {
+    const user = userEvent.setup()
+    const frame = globalThis.document.createElement("section")
+    frame.id = "runbook-block-list_regions"
+    globalThis.document.body.append(frame)
+    const element = globalThis.window.Element.prototype
+    const ownScroll = element.scrollIntoView
+    const scrolled: Array<string> = []
+    element.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id)
+    }
+    try {
+      lateEngine(
+        [field("Region", "enum", { optionsWaitFor: blocks("list_regions") })],
+        [],
+        new Set(["list_regions"]),
+      ).page()
+      await user.click(inside(waits("Region")!).getByRole("link", { name: "list_regions" }))
+      expect(scrolled).toEqual(["runbook-block-list_regions"])
+      expect(globalThis.document.activeElement).toBe(frame)
+    } finally {
+      element.scrollIntoView = ownScroll
+      frame.remove()
+    }
+  })
+})
+
 describe("FormView's Write and Preview", () => {
   const words = (value: string): TreeNode => ({ type: "text", value })
   const paragraph = (...children: TreeNode[]): TreeNode => ({ type: "paragraph", children })

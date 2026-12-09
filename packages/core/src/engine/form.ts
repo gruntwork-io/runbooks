@@ -1201,6 +1201,9 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
         ...(Arr.isReadonlyArrayNonEmpty(checked.fromEarlierRun)
           ? { fromEarlierRun: checked.fromEarlierRun }
           : {}),
+        ...(Arr.isReadonlyArrayNonEmpty(checked.optionsWaitFor)
+          ? { optionsWaitFor: checked.optionsWaitFor }
+          : {}),
         ...(template !== undefined && read !== undefined && read.rendered && !field.sensitive
           ? { parts: linesOf(read) }
           : {}),
