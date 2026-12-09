@@ -56,8 +56,9 @@
  *
  * A second launch on the same user data folder quits at once. The first
  * focuses its window, and opens the runbook the second names, if any, from
- * the folder the second started in. Once it is open, main reloads the page,
- * which shows the session the engine opened last. A file macOS opens with
+ * the folder the second started in. Once the session the window shows is
+ * another, main reloads the page, which shows the session the engine lists
+ * last. A file macOS opens with
  * the app (`open-file`: a double-click in Finder, Open With) is one launch
  * more, as a path on the command line is (`makeFileLaunches`): on a cold
  * start it opens in place of a session the app would resume, and in a
@@ -537,7 +538,7 @@ if (firstInstance)
               watch: watchModeOf(process.argv),
               clones,
               log: (line) => console.error(line),
-              // The page shows the session the engine opened last.
+              // The page shows the session the engine lists last.
               show: () => {
                 if (!appWindow.isDestroyed()) appWindow.webContents.reload()
               },
