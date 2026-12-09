@@ -18,7 +18,16 @@
  * A Ready block whose state names a level to change (`Ready.change`) has a
  * button beside Sign out, "Change tenant", which sends ChangeTarget for it.
  * The picker that follows marks the target the block has (`current`), and
- * its Cancel goes back to the signed-in block.
+ * its Cancel goes back to the signed-in block. One whose state names a level
+ * to switch (`Ready.switch`), as GitAuth's host, has "Switch host" there
+ * too: it draws the sign-in form again (Switching), as a signed-out block
+ * has it but for Reload, starting on the target the block has, with the
+ * login it keeps on show and a Cancel that goes back to it. A sign-in that
+ * fails comes back to the form, with why.
+ *
+ * A path field (its look's `browse`) has a Browse… beside its box, which
+ * asks main for the OS's file dialog and enters the path picked as if it
+ * were typed.
  *
  * At a level that takes a typed target (`Level.typed`), its label is the
  * last choice: it opens a field, labelled with the level, to type one the
@@ -125,6 +134,7 @@ type Identity = Extract<State, { readonly _tag: "Ready" }>["identity"]
 type Row = NonNullable<Extract<State, { readonly _tag: "Ready" }>["reach"]>[number]
 type Method = Extract<State, { readonly _tag: "SignedOut" }>["methods"][number]
 type Action = Extract<ViewRequest, { readonly _tag: "ActOnCredential" }>["action"]
+type Choice = NonNullable<Extract<State, { readonly _tag: "SignedOut" }>["choices"]>[number]
 /** The text the person typed or picked in each method's fields, by method, then field. */
 type Typed = ReadonlyMap<string, ReadonlyMap<string, string>>
 
@@ -171,7 +181,91 @@ export function AuthView({
       document.getElementById(`${formId}-change`)?.focus()
     wasPicking.current = picking
   }, [picking, ready, formId])
+  // A switch's form takes the focus the Switch button had, on the first level it asks, and gives it back where it closes.
+  const switchLevel = state?._tag === "Switching" ? state.choices[0]?.level.name : undefined
+  const switching = switchLevel !== undefined
+  const wasSwitching = useRef(false)
+  useEffect(() => {
+    if (switching && !wasSwitching.current)
+      document.getElementById(`${formId}-${switchLevel}-pick`)?.focus()
+    else if (!switching && wasSwitching.current && ready)
+      document.getElementById(`${formId}-switch`)?.focus()
+    wasSwitching.current = switching
+  }, [switching, switchLevel, ready, formId])
+  const [seen, setSeen] = useState(state?._tag)
+  if (seen !== state?._tag) {
+    setSeen(state?._tag)
+    // A switch starts on the target the block has, not on one picked before it signed in.
+    if (seen === "Ready" && state?._tag === "Switching") {
+      setPicks(new Map())
+      setRefused(undefined)
+    }
+  }
   if (state === undefined) return null
+  /**
+   * A sign-in form: the levels it asks above its tabs, with Reload when
+   * `reload` is given, then the tabs. A typed target goes by `ask`, so what
+   * the engine says of it shows at its field.
+   */
+  const signInForm = (
+    methods: ReadonlyArray<Method>,
+    first: string | undefined,
+    choices: ReadonlyArray<Choice>,
+    reload: (() => void) | undefined,
+  ) => {
+    const form = formTargets(choices, picks)
+    const signIn = (action: Action) => {
+      if (form.typed === undefined) return send(action)
+      Effect.runFork(
+        Effect.flatMap(ask({ _tag: "ActOnCredential", action }), (said) =>
+          Effect.sync(() => setRefused(said)),
+        ),
+      )
+    }
+    return {
+      rows: (
+        <ChoiceRows
+          id={formId}
+          choices={choices}
+          picks={picks}
+          pick={pick}
+          reload={reload}
+          focusTyped={(level) => typedFields.current.get(level)?.focus()}
+        />
+      ),
+      tabs: (
+        <SignIn
+          methods={methods}
+          first={first}
+          chosen={chosen}
+          choose={choose}
+          typed={typed}
+          keep={keep}
+          send={signIn}
+          pickPath={pickPath}
+          levels={{
+            fields: (
+              <ChoiceFields
+                id={formId}
+                choices={choices}
+                picks={picks}
+                pick={pick}
+                refused={refused}
+                fieldRef={(level) => (field) => {
+                  if (field === null) typedFields.current.delete(level)
+                  else typedFields.current.set(level, field)
+                }}
+              />
+            ),
+            targets: form.targets,
+            typed: form.typed,
+            ready: form.ready,
+            key: form.key,
+          }}
+        />
+      ),
+    }
+  }
   switch (state._tag) {
     case "Detecting":
       return <p className="block-status">Looking for a login.</p>
@@ -204,26 +298,12 @@ export function AuthView({
       const choices = state.choices ?? []
       // The picker's Reload looks again, as today's GitAuth's did, in place of Check again.
       const reloads = anyShown(choices)
-      const form = formTargets(choices, picks)
-      // A typed target goes by `ask`, so what the engine says of it shows at its field.
-      const signIn = (action: Action) => {
-        if (form.typed === undefined) return send(action)
-        Effect.runFork(
-          Effect.flatMap(ask({ _tag: "ActOnCredential", action }), (said) =>
-            Effect.sync(() => setRefused(said)),
-          ),
-        )
-      }
+      const { rows, tabs } = signInForm(state.methods, state.defaultMethod, choices, () =>
+        send({ _tag: "CheckAgain" }),
+      )
       return (
         <>
-          <ChoiceRows
-            id={formId}
-            choices={choices}
-            picks={picks}
-            pick={pick}
-            reload={() => send({ _tag: "CheckAgain" })}
-            focusTyped={(level) => typedFields.current.get(level)?.focus()}
-          />
+          {rows}
           {state.lastError === undefined ? null : (
             <p className="form-error" role="alert">
               {"Not signed in: "}
@@ -249,35 +329,35 @@ export function AuthView({
               )}
             </div>
           )}
-          <SignIn
-            methods={state.methods}
-            first={state.defaultMethod}
-            chosen={chosen}
-            choose={choose}
-            typed={typed}
-            keep={keep}
-            send={signIn}
-            pickPath={pickPath}
-            levels={{
-              fields: (
-                <ChoiceFields
-                  id={formId}
-                  choices={choices}
-                  picks={picks}
-                  pick={pick}
-                  refused={refused}
-                  fieldRef={(level) => (field) => {
-                    if (field === null) typedFields.current.delete(level)
-                    else typedFields.current.set(level, field)
-                  }}
-                />
-              ),
-              targets: form.targets,
-              typed: form.typed,
-              ready: form.ready,
-              key: form.key,
-            }}
-          />
+          {tabs}
+        </>
+      )
+    }
+    case "Switching": {
+      // The sign-in form as a signed-out block has it, without Reload: nothing is looked for, and the login it has stays.
+      const { rows, tabs } = signInForm(
+        state.methods,
+        state.defaultMethod,
+        state.choices,
+        undefined,
+      )
+      const where = state.choices[0]?.look.label
+      return (
+        <>
+          <p className="block-status">
+            {where === undefined ? "Sign in again below." : `Sign in at another ${where} below.`}{" "}
+            The login you have stays until the new sign-in is accepted.
+          </p>
+          <IdentityCard identity={state.identity} />
+          {rows}
+          {state.lastError === undefined ? null : (
+            <p className="form-error" role="alert">
+              {"Not switched: "}
+              <ProviderText text={state.lastError.message} />
+            </p>
+          )}
+          {tabs}
+          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
       )
     }
@@ -390,11 +470,28 @@ export function AuthView({
                       { _tag: "ChangeTarget", level: state.change.level },
                     ] as const,
                   ]),
+              ...(state.switch === undefined
+                ? []
+                : [
+                    [
+                      `Switch ${inSentence(state.switch.label)}`,
+                      { _tag: "Switch", level: state.switch.level },
+                    ] as const,
+                  ]),
               ["Sign out", { _tag: "SignOut" }],
             ]}
-            {...(state.change === undefined
+            {...(state.change === undefined && state.switch === undefined
               ? {}
-              : { ids: { [`Change ${inSentence(state.change.label)}`]: `${formId}-change` } })}
+              : {
+                  ids: {
+                    ...(state.change === undefined
+                      ? {}
+                      : { [`Change ${inSentence(state.change.label)}`]: `${formId}-change` }),
+                    ...(state.switch === undefined
+                      ? {}
+                      : { [`Switch ${inSentence(state.switch.label)}`]: `${formId}-switch` }),
+                  },
+                })}
             send={send}
           />
         </>

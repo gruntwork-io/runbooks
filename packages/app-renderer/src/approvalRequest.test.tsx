@@ -238,6 +238,53 @@ describe("an agent's request in its block's frame", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toBeDefined()
   })
 
+  it("says an agent's SignIn in a switch replaces the login, at the target the card names, and that a Switch replaces nothing yet", () => {
+    const switching = {
+      class: "credential",
+      credential: {
+        _tag: "Switching",
+        identity: { principal: "alice", kind: "user", method: "pat", targets: {} },
+        source: "env",
+        methods: [],
+        choices: [],
+      },
+    }
+    page(
+      viewOf(
+        {
+          approval: "a-1",
+          action: "SignIn",
+          target: { level: "host", id: "gitlab.example.com", name: "gitlab.example.com" },
+        },
+        switching,
+      ),
+      { block: placed("credential") },
+    )
+    const card = request()?.textContent ?? ""
+    expect(card).toContain(
+      "An AI agent asks to sign in at the target shown, in place of this login.",
+    )
+    expect(card).toContain("If it works, this login is replaced")
+    expect(card).toContain("If it fails, this login stays.")
+    expect(card).toContain("Targetgitlab.example.com (gitlab.example.com)")
+    expect(card).not.toContain("An AI agent asks to sign in here.")
+    cleanup()
+    page(
+      viewOf(
+        { approval: "a-1", action: "Switch", target: { level: "host" } },
+        { class: "credential" },
+      ),
+      {
+        block: placed("credential"),
+      },
+    )
+    const switchCard = request()?.textContent ?? ""
+    expect(switchCard).toContain("This login stays until the new sign-in is accepted")
+    expect(switchCard).toContain(
+      "Nothing is signed out. This login is replaced only if a sign-in there is accepted.",
+    )
+  })
+
   it("turns its buttons off while the engine is asked, and on again, saying why, when the ask failed, until another request replaces it", async () => {
     const user = userEvent.setup()
     const answering = Effect.runSync(Deferred.make<string | undefined>())

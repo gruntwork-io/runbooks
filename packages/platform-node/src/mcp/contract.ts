@@ -99,6 +99,14 @@ const TYPED_TARGET =
 const changeTarget = (words: { readonly listingAfterApproval: string }) =>
   `ChangeTarget at a \`level\` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as \`current\`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with \`InUse\` while a run that uses the block's login is running, as is a ChooseTarget on a Ready block, and with \`NotOffered\` at a level the block fixes for this login, such as an Azure service principal's tenant. Either answers \`ListingFailed\`, with the provider's words, when the call is answered at once and the level's targets can't be listed: the block stays as it was.${words.listingAfterApproval}`
 
+/**
+ * What Switch does to a Ready block, and when it is refused: a login is made
+ * at one target of a level the sign-in form asks, as GitAuth's host, so
+ * another is a new sign-in, which the block keeps its login for.
+ */
+const SWITCH =
+  "Switch at the `level` of a Ready block's `switch` takes the block out of Ready to its sign-in form again: it is Switching, with the login it keeps (`identity`), the sign-in `methods`, and the targets listed at the level (`choices`), the one the login has marked `default`. SignIn then signs in at one of them (`targets`), and must name each level the form asks: a SignIn that names none is NotOffered. The block keeps its login until that sign-in is accepted: one that fails, one the block won't use (a token that expires within five minutes), and Cancel, leave it as it was, and nothing is signed out while it switches. An accepted sign-in replaces the login. It is refused with `InUse` while a run that uses the login is running, with `NotOffered` at a level the block doesn't offer, and with `ListingFailed` when the level's targets can't be listed, and the block stays Ready."
+
 /** What a signed-in block's rows are, and the action that fixes one. */
 const TENANT_ROWS =
   "A Ready block that lists roles (`reach`, as AzureAuth's `tenants`) has a row for each: its tenant, and whether the sign-in reaches it. SignInTo takes a role of a row that needs a sign-in or MFA, or that could not be checked: the block signs in to that tenant, the person finishes it in their browser, and every row is checked again. It is refused (InUse) while a run that uses the login is running. A ChoosingTarget with `needsSignIn` names the target the provider wants the person to sign in to before the choice can go on: SignInTo with that `level` and `id` signs in to it, and the choice goes on from there."
@@ -291,7 +299,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     ActOnCredential: {
       name: "act_on_block",
       title: "Act on a sign-in block",
-      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${changeTarget(words)} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
+      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${changeTarget(words)} ${SWITCH} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
       hints: RUNS,
     },
     ReadEvents: {

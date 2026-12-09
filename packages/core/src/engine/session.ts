@@ -2690,8 +2690,10 @@ const neverWaits = (
  * (`ApprovalTarget`): the role and the tenant its row has for a SignInTo
  * (for one that names the target a choice waits on: its level and id, with
  * the name the choice lists it by), the level and id for a ChooseTarget, with
- * the name the picker lists it by, and the level for a ChangeTarget. Each
- * text is the agent's or the provider's, cut to a line.
+ * the name the picker lists it by, the level for a ChangeTarget or a
+ * Switch, and, for the SignIn of a switch, the target it signs in at, as
+ * the form lists it. Each text is the agent's or the provider's, cut to a
+ * line.
  */
 function targetOf(
   action: CredentialAction,
@@ -2740,10 +2742,26 @@ function targetOf(
       }
     }
     case "ChangeTarget":
+    case "Switch":
       return { target: { level: targetText(action.level) } }
+    case "SignIn": {
+      // A switch's sign-in moves the login to the target it names, which the card says.
+      if (state?._tag !== "Switching") return {}
+      const [level, id] = Object.entries(action.targets ?? {})[0] ?? []
+      if (level === undefined || id === undefined) return {}
+      const named = state.choices
+        .find((choice) => choice.level.name === level)
+        ?.options.find((option) => option.id === id)?.name
+      return {
+        target: {
+          level: targetText(level),
+          id: targetText(id),
+          ...(named === undefined ? {} : { name: targetText(named) }),
+        },
+      }
+    }
     case "Confirm":
     case "Decline":
-    case "SignIn":
     case "Cancel":
     case "CheckAgain":
     case "SignOut":
@@ -2778,13 +2796,17 @@ function approvedAction(
 
 /**
  * Whether `action` taken in `state` moves what a Ready block's login
- * selects: a ChangeTarget, a ChooseTarget of a Ready block's, or a SignInTo,
- * which moves the provider's default while it signs in. A first choice,
- * before the block is Ready, does not.
+ * selects: a ChangeTarget, a ChooseTarget of a Ready block's, a SignInTo,
+ * which moves the provider's default while it signs in, or a Switch, which
+ * takes the block out of Ready to sign in at another target. A first
+ * choice, before the block is Ready, does not.
  */
 const movesReadyTarget = (action: CredentialAction, state: CredentialState | undefined): boolean =>
   state?._tag === "Ready" &&
-  (action._tag === "ChangeTarget" || action._tag === "ChooseTarget" || action._tag === "SignInTo")
+  (action._tag === "ChangeTarget" ||
+    action._tag === "Switch" ||
+    action._tag === "ChooseTarget" ||
+    action._tag === "SignInTo")
 
 export interface Session {
   readonly id: SessionId
@@ -3604,6 +3626,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       case "SigningIn":
       case "SigningInTo":
       case "ChoosingTarget":
+      case "Switching":
       case "Unavailable":
         return undefined
     }

@@ -3,10 +3,11 @@ import { spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
-import { Effect, Layer, Option, Redacted, Schema } from "effect"
+import { DateTime, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import { resolveTag } from "@runbooks/blocks-core/registry"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
+import type { CredentialProvider } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
 import { fillProps } from "@runbooks/core/document/fill"
 import { parseRunbook } from "@runbooks/core/document/parse"
@@ -76,6 +77,8 @@ describe("GitAuth's request", () => {
       defaultMethod: Option.some("oauth"),
       methodDefaults: {},
       methodLooks: expect.any(Object),
+      // Not asked while signed out: the provider is asked first. A switch of the host asks it.
+      levelLooks: { host: { label: "Host" } },
       nothingFoundHint:
         "Sign in below, set GITHUB_TOKEN or GITLAB_TOKEN, or run 'gh auth login' or 'glab auth login'.",
     })
@@ -94,15 +97,19 @@ describe("GitAuth's request", () => {
     expect(gitLabAuth.locked).toMatchObject({ provider: "gitlab", hideProviderSelect: true })
     // GitHub's picker has no field of its own: its Other instance… opens the engine's.
     expect(looks({ hideProviderSelect: true })).toEqual({ host: { label: "GitHub host" } })
-    // A pinned host, or GitLab's instanceUrl, leaves nothing to ask; a block that pins no
-    // provider asks the provider, then the host, once the person signs in.
+    // A pinned host, or GitLab's instanceUrl, leaves nothing to ask.
     expect([
       looks({ host: "github.example.com" }),
       looks({ instanceUrl: "https://gitlab.example.com" }),
       looks({ provider: "gitlab", hideProviderSelect: true, host: "gitlab.example.com" }),
-      looks({ provider: "gitlab" }),
-      looks({}),
-    ]).toEqual([undefined, undefined, undefined, undefined, undefined])
+    ]).toEqual([undefined, undefined, undefined])
+    // A block that pins no provider asks the provider, then the host, once the person signs in,
+    // and asks no host in the form it shows signed out. The look is for a switch of the host, at
+    // the provider it signed in at, which has no GitLab Instance URL field to give.
+    expect([looks({ provider: "gitlab" }), looks({})]).toEqual([
+      { host: { label: "Host" } },
+      { host: { label: "Host" } },
+    ])
   })
 
   it("says today's words when detection finds nothing: each token variable and CLI sign-in, at the host it pins, and nothing with detection off", () => {
@@ -1213,6 +1220,357 @@ describe("GitAuth's host asked in its sign-in form, through the engine and the g
   })
 })
 
+describe("GitAuth's switch of its host, through the engine and the git provider", () => {
+  const sign = (token: string, host: string) => ({
+    _tag: "SignIn" as const,
+    method: METHODS.pat,
+    fields: { [TOKEN_FIELD]: Redacted.make(token) },
+    targets: { host },
+  })
+  const CORP = "https://gitlab.corp.example"
+  const SERVICES = {
+    cliHosts: (provider: GitProvider) =>
+      Effect.succeed({
+        hosts: provider === "gitlab" ? ["gitlab.corp.example"] : [],
+        defaultHost: Option.none(),
+      }),
+  }
+
+  /** What a run of a block that names the login gets of its host: the host output the card shows. */
+  const hostOf = (credential: CredentialView | undefined) =>
+    credential?._tag === "Ready" ? credential.identity.targets["host"]?.id : undefined
+
+  it("keeps the login at the first host while another host refuses a token, goes back to it on Cancel, and replaces it once a token is taken", async () => {
+    const checks: Array<readonly [string, string]> = []
+    const seen = await throughEngine(
+      '<GitLabAuth id="lab" title="GitLab" />',
+      (_provider, host, token) =>
+        Effect.suspend(() => {
+          checks.push([host, Redacted.value(token)])
+          return Redacted.value(token) === "glpat-refused"
+            ? Effect.fail(new CredentialError({ kind: "accessDenied", message: "It refused it." }))
+            : Effect.succeed({
+                user: Option.some(host === CORP ? "corp-user" : "tanuki"),
+                scopes: Option.none(),
+                expiresAt: Option.none(),
+              })
+        }),
+      ({ person, session, once }) =>
+        Effect.gen(function* () {
+          const block = blockId("lab")
+          const act = (action: Parameters<typeof person.ActOnCredential>[0]["action"]) =>
+            person.ActOnCredential({ session, block, action })
+          const stateOf = () =>
+            Effect.map(person.GetBlock({ session, block }), (view) => asCredential(view))
+          /** The block's state once `done` holds of it: the sign-in is over before the call returns, or soon after. */
+          const until = (done: (credential: CredentialView | undefined) => boolean) =>
+            Effect.gen(function* () {
+              for (;;) {
+                const { credential } = yield* stateOf()
+                if (done(credential) && credential !== undefined) return credential
+                yield* person.WaitForBlock({ session, block, timeoutMillis: 50 })
+              }
+            })
+          yield* once("lab", "SignedOut")
+          yield* act(sign("glpat-first", "https://gitlab.com"))
+          const first = yield* once("lab", "Ready")
+          yield* act({ _tag: "Switch", level: "host" })
+          const switching = yield* once("lab", "Switching")
+          // A token the second host refuses: the form again, the first login still there.
+          yield* act(sign("glpat-refused", CORP))
+          const refused = yield* until(
+            (credential) => credential?._tag === "Switching" && credential.lastError !== undefined,
+          )
+          yield* act({ _tag: "Cancel" })
+          const back = yield* once("lab", "Ready")
+          const outputsBack = (yield* stateOf()).outputs
+          yield* act({ _tag: "Switch", level: "host" })
+          yield* once("lab", "Switching")
+          yield* act(sign("glpat-second", CORP))
+          const second = yield* until((credential) => hostOf(credential) === CORP)
+          const outputsAfter = (yield* stateOf()).outputs
+          return { first, switching, refused, back, outputsBack, second, outputsAfter }
+        }),
+      SERVICES,
+    )
+    expect(seen.first).toMatchObject({ switch: { level: "host", label: "Host" } })
+    // The form starts on the host the block has, and lists glab's.
+    expect(seen.switching).toMatchObject({
+      identity: { principal: "tanuki", targets: { host: { id: "https://gitlab.com" } } },
+      methods: [{ name: METHODS.pat }],
+      choices: [
+        {
+          level: { name: "host" },
+          look: { label: "GitLab host", typed: { label: "GitLab Instance URL" } },
+          options: [
+            { id: "https://gitlab.com", default: true },
+            { id: CORP, foundIn: ["glab"] },
+          ],
+        },
+      ],
+    })
+    expect(seen.refused).toMatchObject({
+      _tag: "Switching",
+      identity: { principal: "tanuki" },
+      lastError: { kind: "accessDenied" },
+    })
+    // Cancel is back to the login as it was, whose token the run still gets: nothing was signed out.
+    expect(seen.back).toEqual(seen.first)
+    expect(hostOf(seen.back)).toBe("https://gitlab.com")
+    expect(seen.outputsBack).toMatchObject({ GITLAB_HOST: { value: "gitlab.com" } })
+    expect(hostOf(seen.second)).toBe(CORP)
+    expect(seen.outputsAfter).toMatchObject({ GITLAB_HOST: { value: "gitlab.corp.example" } })
+    // Each token went to the host it was typed for, and the first was checked the once.
+    expect(checks).toEqual([
+      ["https://gitlab.com", "glpat-first"],
+      [CORP, "glpat-refused"],
+      [CORP, "glpat-second"],
+    ])
+  })
+
+  describe("a sign-in that does not switch leaves the login a detected block had", () => {
+    const DETECTED = "glpat-detected-by-glab"
+    /** A GitLab login found in glab's, which checks each token typed by what it says. */
+    const detecting = (check: GitAuthServices["check"]) => ({
+      check,
+      more: {
+        cliToken: (provider: GitProvider, host: string) =>
+          Effect.succeed(
+            provider === "gitlab" && host === "gitlab.com"
+              ? Option.some(Redacted.make(DETECTED))
+              : Option.none(),
+          ),
+        glabMaySend: () => Effect.succeed(true),
+        ...SERVICES,
+      },
+    })
+    const BLOCK = '<GitLabAuth id="lab" title="GitLab" detectCredentials={["cli"]} />'
+    const user = (login: string, expiresAt: Option.Option<DateTime.Utc> = Option.none()) =>
+      Effect.succeed({ user: Option.some(login), scopes: Option.none(), expiresAt })
+    /** Counts the provider's sign-outs: a switch that fails or is given up makes none. */
+    const spying = () => {
+      const signOuts: Array<true> = []
+      return {
+        signOuts,
+        wrap: (provider: CredentialProvider): CredentialProvider => ({
+          ...provider,
+          signOut: Effect.suspend(() => {
+            signOuts.push(true)
+            return provider.signOut
+          }),
+        }),
+      }
+    }
+
+    it("keeps glab's login when the host takes a token that expires within five minutes and the block won't use it, and the token the block holds is still glab's", async () => {
+      const spy = spying()
+      const { check, more } = detecting((_provider, _host, token) =>
+        Redacted.value(token) === "glpat-short-lived"
+          ? user("short-lived", Option.some(DateTime.makeUnsafe(Date.now() + 60_000)))
+          : user("tanuki"),
+      )
+      const seen = await throughEngine(
+        BLOCK,
+        check,
+        ({ person, session, once }) =>
+          Effect.gen(function* () {
+            const block = blockId("lab")
+            const act = (action: Parameters<typeof person.ActOnCredential>[0]["action"]) =>
+              person.ActOnCredential({ session, block, action })
+            const view = () =>
+              Effect.map(person.GetBlock({ session, block }), (shown) => asCredential(shown))
+            const until = (done: (credential: CredentialView | undefined) => boolean) =>
+              Effect.gen(function* () {
+                for (;;) {
+                  const { credential } = yield* view()
+                  if (credential !== undefined && done(credential)) return credential
+                  yield* person.WaitForBlock({ session, block, timeoutMillis: 50 })
+                }
+              })
+            // It pins its provider, so the login glab has is used with no click.
+            const first = yield* once("lab", "Ready")
+            const outputs = (yield* view()).outputs
+            yield* act({ _tag: "Switch", level: "host" })
+            yield* once("lab", "Switching")
+            yield* act(sign("glpat-short-lived", CORP))
+            const refused = yield* until(
+              (credential) =>
+                credential?._tag === "Switching" && credential.lastError !== undefined,
+            )
+            yield* act({ _tag: "Cancel" })
+            const back = yield* once("lab", "Ready")
+            return { first, refused, back, outputs, outputsBack: (yield* view()).outputs }
+          }),
+        more,
+        spy.wrap,
+      )
+      expect(seen.refused).toMatchObject({
+        identity: { principal: "tanuki", targets: { host: { id: "https://gitlab.com" } } },
+        lastError: { kind: "expired" },
+      })
+      expect(seen.back).toEqual(seen.first)
+      // The user the run reads, which the provider's own login gives, is glab's, with the identity shown.
+      expect(seen.outputs).toMatchObject({ GITLAB_USER: { value: "tanuki" } })
+      expect(seen.outputsBack).toEqual(seen.outputs)
+      expect(spy.signOuts).toEqual([])
+    })
+
+    it("keeps glab's login when its provider fails the sign-in, and when an agent names no host, and signs nothing out", async () => {
+      const spy = spying()
+      const { check, more } = detecting((_provider, _host, token) =>
+        Redacted.value(token) === "glpat-broken"
+          ? Effect.fail(new CredentialError({ kind: "toolMissing", message: "No tool." }))
+          : user("tanuki"),
+      )
+      const seen = await throughEngine(
+        BLOCK,
+        check,
+        ({ person, agent, session, once }) =>
+          Effect.gen(function* () {
+            const block = blockId("lab")
+            const first = yield* once("lab", "Ready")
+            yield* person.ActOnCredential({
+              session,
+              block,
+              action: { _tag: "Switch", level: "host" },
+            })
+            yield* once("lab", "Switching")
+            // No host: refused for an agent as for a person, before anything is asked or taken.
+            const nameless = {
+              _tag: "SignIn" as const,
+              method: METHODS.pat,
+              fields: { [TOKEN_FIELD]: Redacted.make("glpat-new") },
+            }
+            const byAgent = yield* agent.ActOnCredential({ session, block, action: nameless })
+            const byPerson = yield* person.ActOnCredential({ session, block, action: nameless })
+            yield* person.ActOnCredential({ session, block, action: sign("glpat-broken", CORP) })
+            let failed = yield* once("lab", "Switching")
+            for (
+              let i = 0;
+              i < 100 && failed._tag === "Switching" && failed.lastError === undefined;
+              i++
+            ) {
+              yield* person.WaitForBlock({ session, block, timeoutMillis: 20 })
+              failed = asCredential(yield* person.GetBlock({ session, block })).credential ?? failed
+            }
+            yield* person.ActOnCredential({ session, block, action: { _tag: "Cancel" } })
+            const back = yield* once("lab", "Ready")
+            return { first, byAgent, byPerson, failed, back }
+          }),
+        more,
+        spy.wrap,
+      )
+      for (const refused of [seen.byAgent, seen.byPerson])
+        expect(refused).toMatchObject({ _tag: "NotOffered", field: "id", value: null })
+      expect(seen.failed).toMatchObject({ _tag: "Switching", lastError: { kind: "toolMissing" } })
+      expect(seen.back).toEqual(seen.first)
+      expect(spy.signOuts).toEqual([])
+    })
+  })
+
+  it("switches the host of a GitAuth that pins no provider at the provider it signed in at, and offers none where the host is pinned", async () => {
+    const seen = await throughEngine(
+      '<GitAuth id="git" title="Git" />\n\n<GitLabAuth id="pinned" title="Pinned" instanceUrl="https://gitlab.pinned.example" />',
+      () =>
+        Effect.succeed({
+          user: Option.some("tanuki"),
+          scopes: Option.none(),
+          expiresAt: Option.none(),
+        }),
+      ({ person, session, once }) =>
+        Effect.gen(function* () {
+          const block = blockId("git")
+          yield* once("git", "SignedOut")
+          yield* person.ActOnCredential({
+            session,
+            block,
+            action: {
+              _tag: "SignIn",
+              method: METHODS.pat,
+              fields: { [TOKEN_FIELD]: Redacted.make("glpat-first") },
+            },
+          })
+          // The provider and the host are asked once the person signs in.
+          yield* once("git", "ChoosingTarget")
+          yield* person.ActOnCredential({
+            session,
+            block,
+            action: { _tag: "ChooseTarget", level: "provider", id: "gitlab" },
+          })
+          yield* once("git", "ChoosingTarget")
+          yield* person.ActOnCredential({
+            session,
+            block,
+            action: { _tag: "ChooseTarget", level: "host", id: "https://gitlab.com" },
+          })
+          const ready = yield* once("git", "Ready")
+          const switched = yield* person.ActOnCredential({
+            session,
+            block,
+            action: { _tag: "Switch", level: "host" },
+          })
+          const switching = yield* once("git", "Switching")
+          const other = yield* person.ActOnCredential({
+            session,
+            block,
+            action: {
+              _tag: "SignIn",
+              method: METHODS.pat,
+              fields: { [TOKEN_FIELD]: Redacted.make("glpat-second") },
+              targets: { host: CORP },
+            },
+          })
+          const moved = yield* once("git", "Ready")
+          return { ready, switched, switching, other, moved }
+        }),
+      SERVICES,
+    )
+    expect(seen.ready).toMatchObject({ switch: { level: "host", label: "Host" } })
+    expect(seen.switched).toEqual({ _tag: "Accepted" })
+    expect(seen.switching).toMatchObject({
+      choices: [
+        {
+          level: { name: "host" },
+          look: { label: "Host" },
+          options: [{ id: "https://gitlab.com", default: true }, { id: CORP }],
+        },
+      ],
+    })
+    expect(seen.other).toEqual({ _tag: "Accepted" })
+    // The provider is the one the login was made at, and the host the one picked.
+    expect(seen.moved).toMatchObject({
+      identity: { targets: { provider: { id: "gitlab" }, host: { id: CORP } } },
+    })
+  })
+
+  it("offers none where the block pins its host: it has nothing to switch to", async () => {
+    const ready = await throughEngine(
+      '<GitLabAuth id="lab" title="GitLab" instanceUrl="https://gitlab.pinned.example" />',
+      () =>
+        Effect.succeed({
+          user: Option.some("tanuki"),
+          scopes: Option.none(),
+          expiresAt: Option.none(),
+        }),
+      ({ person, session, once }) =>
+        Effect.gen(function* () {
+          yield* once("lab", "SignedOut")
+          yield* person.ActOnCredential({
+            session,
+            block: blockId("lab"),
+            action: {
+              _tag: "SignIn",
+              method: METHODS.pat,
+              fields: { [TOKEN_FIELD]: Redacted.make("glpat-first") },
+            },
+          })
+          return yield* once("lab", "Ready")
+        }),
+    )
+    expect(ready._tag === "Ready" ? ready.switch : "moved").toBeUndefined()
+  })
+})
+
 // As in 0.35 and earlier, GitAuth takes its provider from a form's input.
 describe("GitAuth's provider from a value", () => {
   const READS = { provider: "{{ .inputs.GitProvider }}", hideProviderSelect: true }
@@ -1567,6 +1925,8 @@ const throughEngine = <A>(
     readonly once: (block: string, tag: string) => Effect.Effect<CredentialView, unknown>
   }) => Effect.Effect<A, unknown>,
   more: Partial<GitAuthServices> = {},
+  /** The provider the engine gets, wrapped: a test spies on a call. */
+  wrap: (provider: CredentialProvider) => CredentialProvider = (provider) => provider,
 ): Promise<A> => {
   const services: GitAuthServices = {
     check,
@@ -1578,7 +1938,9 @@ const throughEngine = <A>(
     ...more,
   }
   const providers = withInProcess(
-    { git: Effect.succeed(makeGitProvider(services)) },
+    {
+      git: Effect.succeed((config) => Effect.map(makeGitProvider(services)(config), wrap)),
+    },
     testCredentialProviders({}, []),
   )
   return Effect.runPromise(

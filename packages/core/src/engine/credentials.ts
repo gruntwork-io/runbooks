@@ -82,6 +82,25 @@
  *   session's lock, so the block shows the target runs get: it is too
  *   late (NotAllowed, in the state the block is in then) if the choice was
  *   taken.
+ * - Switch{level} takes a Ready block to Switching at a level its sign-in
+ *   form asks (`Ready.switch`), as GitAuth's host: a login is made at one
+ *   target of such a level, so another is a new sign-in, which the person
+ *   makes with the form's methods (SignIn). The block keeps the login it
+ *   has until the new sign-in is accepted, and so does its provider: the
+ *   sign-in runs on a provider of its own (`switchSignIn`), which the block
+ *   takes only with the Ready it ends in, so a sign-in that fails, is not
+ *   taken (as one that expires within `EXPIRY_WARNING_MILLIS`) or is given
+ *   up leaves the block's provider holding the login the block's identity
+ *   is for. The block asks again, with why, and goes back to the login it
+ *   had, read again, when the person cancels, as ChangeTarget does. It
+ *   signs nothing out and drops no saved login while it switches. Once the
+ *   new sign-in is accepted the block has it in place of the old one, which
+ *   it no longer holds: a login found in the environment, gh or glab is
+ *   still there for a detection to find. A SignIn in the form names every
+ *   level it asks, or is refused, so no level is left to ask after the
+ *   sign-in starts. The block is not Ready meanwhile, so a block that needs
+ *   its login waits, and a run that uses it keeps the switch from starting
+ *   (`InUse`).
  * - A Ready credential is Expired from `EXPIRY_WARNING_MILLIS` before its
  *   expiry, which withdraws its values. Before then the engine refreshes it
  *   through `env`, and a later expiry keeps it Ready. A run that reads it in
@@ -349,7 +368,13 @@ type ChoosingTarget = Extract<CredentialState, { readonly _tag: "ChoosingTarget"
  * goes on to, which no view shows.
  */
 type Move =
-  | ToReady
+  | (ToReady & {
+      /**
+       * The provider a switch's sign-in was made on, which the block has from
+       * this move on, in place of the one it had (`switchSignIn`).
+       */
+      readonly adopt?: Opened
+    })
   | (ChoosingTarget & { readonly toward: Choosing })
   | Exclude<CredentialState, Ready | ChoosingTarget>
 
@@ -403,9 +428,10 @@ interface Credential {
   /** What the ChoosingTarget the block is in goes on to. */
   choosing: Option.Option<Choosing>
   /**
-   * While it signs in to one more target: the Ready block that sign-in
-   * started from, which giving it up goes back to. None for a block whose
-   * first sign-in it is. Any other move of the block drops it.
+   * While it signs in to one more target, or switches (Switching, and the
+   * SigningIn it goes on to): the Ready block that started from, which
+   * giving it up goes back to. None for a block whose first sign-in it is.
+   * Any other move of the block drops it.
    */
   returnTo: ToReady | undefined
   /**
@@ -449,6 +475,18 @@ interface Credential {
   readonly checks: Semaphore.Semaphore
   /** The levels its sign-in form asks, as its last detection listed them (`choicesOf`). */
   choices: ReadonlyArray<LevelChoice>
+  /**
+   * The levels the form of a switch asks, as the switch listed them, and
+   * the target the login has at each marked: what Switching shows, and
+   * what its sign-in chooses from. Read only while `returnTo` is set by a switch.
+   */
+  switchChoices: ReadonlyArray<LevelChoice>
+  /**
+   * Providers opened for the block that it holds none of, to close once the
+   * call that opened them ends: the one a switch's sign-in runs on until the
+   * block takes it, and the one it had before, once it does.
+   */
+  spare: Array<Opened>
 }
 
 // ---------------------------------------------------------------------------
@@ -557,11 +595,49 @@ const cutTargets = (
 }
 
 /**
+ * `choice` with the target `identity` has at its level added, first, when
+ * the listing lacks it, as a host the person typed that the CLIs don't
+ * list: the form of a block that switches offers it, and takes it. The
+ * listing keeps to `MAX_FORM_TARGETS`, counting what it leaves out.
+ */
+const listingWith = (choice: LevelChoice, identity: Identity): LevelChoice => {
+  const current = identity.targets[choice.level.name]
+  if (current === undefined || current === null) return choice
+  if (choice.options.some((target) => target.id === current.id)) return choice
+  const full = choice.options.length >= MAX_FORM_TARGETS
+  return {
+    ...choice,
+    options: [current, ...(full ? choice.options.slice(0, -1) : choice.options)],
+    ...(full ? { optionsMore: (choice.optionsMore ?? 0) + 1 } : {}),
+  }
+}
+
+/**
+ * `choice` with the target `identity` has at its level marked as the one a
+ * form starts on, and no other: where a block that switches starts.
+ */
+const startingOn = (choice: LevelChoice, identity: Identity): LevelChoice => {
+  const current = identity.targets[choice.level.name]
+  if (current === undefined || current === null) return choice
+  return {
+    ...choice,
+    options: choice.options.map((target): Target => ({
+      id: target.id,
+      name: target.name,
+      ...(target.foundIn === undefined ? {} : { foundIn: target.foundIn }),
+      ...(target.id === current.id ? { default: true as const } : {}),
+    })),
+  }
+}
+
+/**
  * The levels the sign-in form asks (`CredentialRequest.levelLooks`): each
  * chosen before sign-in that the block gives a look for and doesn't pin,
  * and whose every earlier level it pins, so its targets can be listed now.
+ * A Ready block that switches also has an earlier level fixed by the login
+ * it has, as GitAuth's provider (`fixed`): the form asks the levels after it.
  */
-const formLevels = (levels: ReadonlyArray<Level>, request: CredentialRequest) =>
+const formLevels = (levels: ReadonlyArray<Level>, request: CredentialRequest, fixed: Chosen = {}) =>
   levels.flatMap((level, index) => {
     const look =
       request.levelLooks !== undefined && Object.hasOwn(request.levelLooks, level.name)
@@ -570,10 +646,72 @@ const formLevels = (levels: ReadonlyArray<Level>, request: CredentialRequest) =>
     return look !== undefined &&
       level.chosen === "beforeSignIn" &&
       !Object.hasOwn(request.pins, level.name) &&
-      levels.slice(0, index).every((earlier) => Object.hasOwn(request.pins, earlier.name))
+      levels
+        .slice(0, index)
+        .every(
+          (earlier) =>
+            Object.hasOwn(request.pins, earlier.name) ||
+            (earlier.chosen === "beforeSignIn" && fixed[earlier.name] != null),
+        )
       ? [{ level, look }]
       : []
   })
+
+/**
+ * The target a Ready block's login has at each level chosen before sign-in
+ * that its request doesn't pin: where the login was made, and what a
+ * switch keeps while the person signs in at another target of a later level.
+ */
+const loginAt = (levels: ReadonlyArray<Level>, request: CredentialRequest, identity: Identity) =>
+  Object.fromEntries(
+    levels.flatMap((level) => {
+      const target = identity.targets[level.name]
+      return level.chosen === "beforeSignIn" &&
+        !Object.hasOwn(request.pins, level.name) &&
+        target !== undefined &&
+        target !== null
+        ? [[level.name, target] as const]
+        : []
+    }),
+  )
+
+/**
+ * The level a Ready block switches, and the levels its login fixes before
+ * it: the first level its sign-in form asks, under the levels `identity`
+ * has chosen before sign-in that the request doesn't pin (`loginAt`), when
+ * every other level chosen before sign-in is pinned or one the login fixes
+ * before it, so a sign-in from the form needs no other choice. None when
+ * the block asks no level, as one that pins its host, or a level depends on
+ * the one the person would change.
+ */
+const switchOf = (
+  levels: ReadonlyArray<Level>,
+  request: CredentialRequest,
+  identity: Identity,
+): { readonly asked: ReturnType<typeof formLevels>; readonly fixed: Chosen } => {
+  const none = { asked: [], fixed: {} }
+  const login = loginAt(levels, request, identity)
+  const first = formLevels(levels, request, login)[0]
+  if (first === undefined) return none
+  const at = levels.indexOf(first.level)
+  const fixed: Chosen = Object.fromEntries(
+    levels.slice(0, at).flatMap((level) => {
+      const target = login[level.name]
+      return level.chosen === "beforeSignIn" && target !== undefined
+        ? [[level.name, target] as const]
+        : []
+    }),
+  )
+  // A level chosen after sign-in that the block doesn't pin would be asked once the new login is
+  // made, with no login of the old one's to go back to: such a block has none to switch.
+  const covered = levels.every((level, index) =>
+    level.chosen === "afterSignIn"
+      ? Object.hasOwn(request.pins, level.name)
+      : Object.hasOwn(request.pins, level.name) ||
+        (index < at ? fixed[level.name] !== undefined : index === at),
+  )
+  return covered ? { asked: [first], fixed } : none
+}
 
 /**
  * Whether the block gives `method` a field of its own: a value for one of
@@ -969,10 +1107,11 @@ const TAKEN_IN: {
 } = {
   Confirm: ["Found"],
   Decline: ["Found"],
-  SignIn: ["SignedOut", "RequirementNotMet", "Expired"],
-  Cancel: ["Confirming", "SigningIn", "SigningInTo", "ChoosingTarget"],
+  SignIn: ["SignedOut", "RequirementNotMet", "Expired", "Switching"],
+  Cancel: ["Confirming", "SigningIn", "SigningInTo", "ChoosingTarget", "Switching"],
   ChooseTarget: ["ChoosingTarget", "Ready"],
   ChangeTarget: ["Ready"],
+  Switch: ["Ready"],
   CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable", "Ready"],
   SignInTo: ["Ready", "ChoosingTarget"],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
@@ -1167,6 +1306,16 @@ function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
   const errorShown = (error: CredentialError) => shownError(error, secrets)
   switch (next._tag) {
     case "SignedOut":
+      return {
+        ...next,
+        methods: next.methods.map((method) =>
+          method.unavailable === undefined
+            ? method
+            : { ...method, unavailable: errorShown(method.unavailable) },
+        ),
+        ...(next.lastError === undefined ? {} : { lastError: errorShown(next.lastError) }),
+      }
+    case "Switching":
       return {
         ...next,
         methods: next.methods.map((method) =>
@@ -1430,6 +1579,8 @@ export function makeCredentials(
     askAll: false,
     checks: Semaphore.makeUnsafe(1),
     choices: [],
+    switchChoices: [],
+    spare: [],
   })
   const credentials = new Map<number, Credential>(slots.map((slot) => [slot.index, fresh(slot)]))
   const at = (index: number): Credential => {
@@ -1495,6 +1646,24 @@ export function makeCredentials(
     return { change: { level: level.name, label: level.label } }
   }
 
+  /**
+   * The level a Ready block's view offers a button to switch (`switchOf`),
+   * when it offers a choice: one that takes a typed target, or that the last
+   * listing gave two or more targets at. None otherwise (`Ready.switch`).
+   */
+  const switchOffered = (credential: Credential, identity: Identity): Pick<Ready, "switch"> => {
+    const { request, opened } = credential
+    if (request === undefined || Option.isNone(opened)) return {}
+    const [asked] = switchOf(opened.value.info.levels, request, identity).asked
+    if (asked === undefined) return {}
+    const listed =
+      credential.choices.find((choice) => choice.level.name === asked.level.name)?.options.length ??
+      0
+    return asked.level.typed === undefined && listed < 2
+      ? {}
+      : { switch: { level: asked.level.name, label: asked.level.label } }
+  }
+
   /** The one place a block's state changes, and where the provider's words in it are made fit to show. */
   const move = (credential: Credential, moved: Move, emit: (event: EngineEvent) => void) => {
     const next = providerWordsIn(moved, secretsOf(credential))
@@ -1507,16 +1676,28 @@ export function makeCredentials(
       )
     let state: CredentialState
     credential.choosing = Option.none()
-    if (next._tag !== "SigningInTo") credential.returnTo = undefined
+    // Only these moves go on with what a Ready block's excursion held: a SigningIn that is a switch's.
+    const goesOn =
+      next._tag === "SigningInTo" ||
+      next._tag === "Switching" ||
+      (next._tag === "SigningIn" && (from?._tag === "Switching" || from?._tag === "SigningIn"))
+    if (!goesOn) credential.returnTo = undefined
     host.store.delete(credential.slot.id)
     if (!KEEPS_ANSWERS.includes(next._tag)) dropAnswers(credential)
     if (next._tag === "Ready") {
       host.store.set(credential.slot.id, next.env)
+      if (next.adopt !== undefined) {
+        // The login the block had is the one it is leaving: its provider goes once the call ends.
+        credential.spare = credential.spare.filter((spare) => spare !== next.adopt)
+        if (Option.isSome(credential.opened)) credential.spare.push(credential.opened.value)
+        credential.opened = Option.some(next.adopt)
+      }
       state = {
         _tag: "Ready",
         identity: next.identity,
         source: next.source,
         ...changeOffered(credential, next.identity),
+        ...switchOffered(credential, next.identity),
       }
     } else if (next._tag === "ChoosingTarget") {
       const { toward, ...choosing } = next
@@ -1696,16 +1877,9 @@ export function makeCredentials(
    */
   const signedOut = (credential: Credential, opened: Opened, lastError?: CredentialError): Move => {
     const request = requestOf(credential)
-    const preferred = Option.filter(request.defaultMethod, (name) =>
-      available(opened.methods).some((method) => method.name === name),
-    )
     return {
       _tag: "SignedOut",
-      methods: withTargetFilled(opened.methods, request, lastError),
-      ...Option.match(preferred, {
-        onNone: () => ({}),
-        onSome: (defaultMethod) => ({ defaultMethod }),
-      }),
+      ...signInMethods(credential, opened, lastError),
       ...(request.nothingFoundHint === undefined
         ? {}
         : { nothingFoundHint: request.nothingFoundHint }),
@@ -1713,6 +1887,41 @@ export function makeCredentials(
       ...(lastError === undefined ? {} : { lastError }),
     }
   }
+
+  /** The sign-in methods a form shows, with the block's default among them if it is one available. */
+  const signInMethods = (credential: Credential, opened: Opened, lastError?: CredentialError) => {
+    const request = requestOf(credential)
+    const preferred = Option.filter(request.defaultMethod, (name) =>
+      available(opened.methods).some((method) => method.name === name),
+    )
+    return {
+      methods: withTargetFilled(opened.methods, request, lastError),
+      ...Option.match(preferred, {
+        onNone: () => ({}),
+        onSome: (defaultMethod) => ({ defaultMethod }),
+      }),
+    }
+  }
+
+  /**
+   * The sign-in form of a Ready block that switches (`from`): each level it
+   * asks, starting on the target the block has there, and the methods. Why
+   * the last sign-in failed, when it did.
+   */
+  const switching = (
+    credential: Credential,
+    opened: Opened,
+    from: ToReady,
+    choices: ReadonlyArray<LevelChoice>,
+    lastError?: CredentialError,
+  ): Move => ({
+    _tag: "Switching",
+    identity: from.identity,
+    source: from.source,
+    ...signInMethods(credential, opened, lastError),
+    choices,
+    ...(lastError === undefined ? {} : { lastError }),
+  })
 
   /**
    * The targets at each level the block's sign-in form asks (`formLevels`).
@@ -1722,31 +1931,56 @@ export function makeCredentials(
    */
   const listChoices = (credential: Credential, opened: Opened) =>
     Effect.gen(function* () {
-      const { pins } = requestOf(credential)
-      const { levels } = opened.info
-      const choices = yield* Effect.forEach(
-        formLevels(levels, requestOf(credential)),
-        ({ level, look }) =>
-          bounded(
-            opened.provider.targets(level.name, parentOf(levels, level, {}, pins), Option.none()),
-          ).pipe(
-            Effect.map((options): ReadonlyArray<LevelChoice> => [
-              {
-                level,
-                look: levelLookView(look, level),
-                ...cutTargets(options),
-              },
-            ]),
-            Effect.orElseSucceed((): ReadonlyArray<LevelChoice> => []),
-          ),
+      const choices = yield* Effect.forEach(formChoicesOf(credential, opened), (listing) =>
+        listing.pipe(
+          Effect.map((choice): ReadonlyArray<LevelChoice> => [choice]),
+          Effect.orElseSucceed((): ReadonlyArray<LevelChoice> => []),
+        ),
       )
       return choices.flat()
     })
+
+  /**
+   * One listing of the targets at each level the block's sign-in form asks,
+   * each failing with the provider's error, under the levels `fixed` before
+   * them, which a Ready block that switches has from its login.
+   */
+  const formChoicesOf = (
+    credential: Credential,
+    opened: Opened,
+    asked: ReturnType<typeof formLevels> = formLevels(opened.info.levels, requestOf(credential)),
+    fixed: Chosen = {},
+  ) => {
+    const { pins } = requestOf(credential)
+    const { levels } = opened.info
+    return asked.map(({ level, look }) =>
+      bounded(
+        opened.provider.targets(level.name, parentOf(levels, level, fixed, pins), Option.none()),
+      ).pipe(
+        Effect.map((options): LevelChoice => ({
+          level,
+          look: levelLookView(look, level),
+          ...cutTargets(options),
+        })),
+      ),
+    )
+  }
 
   /** Where an error from a call made in the block's state leaves it. */
   const afterError = (credential: Credential, error: CredentialError): Move => {
     const { state, opened, choosing } = credential
     const allowed = TRANSITIONS[state?._tag ?? "Detecting"]
+    // A sign-in that fails while the person switches a Ready block's login leaves the login it has,
+    // whatever the failure: a provider that cannot serve, or cannot be opened, is the one the sign-in
+    // ran on, and the block's own is as it was. The form asks again.
+    if (state?._tag === "SigningIn" && credential.returnTo !== undefined && Option.isSome(opened))
+      return switching(
+        credential,
+        opened.value,
+        credential.returnTo,
+        credential.switchChoices,
+        error,
+      )
     if (Option.isNone(opened) || (isUnavailable(error.kind) && allowed.includes("Unavailable")))
       return { _tag: "Unavailable", error }
     // A choice that fails while the person changes a Ready block's target leaves the login it has,
@@ -1812,10 +2046,21 @@ export function makeCredentials(
             : Effect.sync(() => afterError(credential, errorOf(cause))),
         ),
         Effect.flatMap((next) => record(credential, turn, next)),
+        Effect.ensuring(closeSpare(credential)),
         Effect.ensuring(Effect.sync(() => settled.openUnsafe())),
         Effect.andThen(watch(credential, turn)),
       )
       credential.call = yield* Effect.forkIn(ended, host.scope, { startImmediately: true })
+    })
+
+  /** Closes the providers the block holds none of (`Credential.spare`): closing signs nothing out. */
+  const closeSpare = (credential: Credential) =>
+    Effect.suspend(() => {
+      const { spare } = credential
+      credential.spare = []
+      return Effect.forEach(spare, (opened) => Scope.close(opened.scope, Exit.void), {
+        discard: true,
+      })
     })
 
   /** Stops the block's running call, and waits for it to end. */
@@ -1827,42 +2072,52 @@ export function makeCredentials(
       return call === undefined ? Effect.void : Fiber.interrupt(call)
     })
 
+  /**
+   * A provider for the block, opened and described, and held by none: the
+   * block's own (`openFor`) or one a switch's sign-in runs on.
+   */
+  const makeOpened = (credential: Credential, open: OpenProvider) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.fork(host.scope)
+      const { block, id } = credential.slot
+      const request = requestOf(credential)
+      yield* looksFit(request, credential.slot)
+      const network = yield* host.network
+      const config: ProviderConfig = {
+        stateDir: stateDirOf(host.stateFolder, id),
+        environment: yield* host.environmentNow(block.envNames),
+        ...network,
+        settings: request.settings,
+      }
+      const provider = yield* Scope.provide(bounded(open(block.provider, config)), scope).pipe(
+        Effect.onError(() => Scope.close(scope, Exit.void)),
+      )
+      const info = yield* bounded(provider.describe).pipe(
+        Effect.tap((described) => namesDeclared(described, credential.slot)),
+        Effect.tap((described) => methodsDescribed(described, request, credential.slot)),
+        Effect.tap((described) =>
+          rolesCheckable(described, credential.slot, host.roles(credential.slot.id).length),
+        ),
+        Effect.onError(() => Scope.close(scope, Exit.void)),
+      )
+      const opened: Opened = {
+        provider,
+        info,
+        methods: methodViews(info, request),
+        scope,
+      }
+      return opened
+    })
+
   const openFor = (credential: Credential, open: OpenProvider) =>
     Option.match(credential.opened, {
       onSome: (opened) => Effect.succeed(opened),
       onNone: () =>
-        Effect.gen(function* () {
-          const scope = yield* Scope.fork(host.scope)
-          const { block, id } = credential.slot
-          const request = requestOf(credential)
-          yield* looksFit(request, credential.slot)
-          const network = yield* host.network
-          const config: ProviderConfig = {
-            stateDir: stateDirOf(host.stateFolder, id),
-            environment: yield* host.environmentNow(block.envNames),
-            ...network,
-            settings: request.settings,
-          }
-          const provider = yield* Scope.provide(bounded(open(block.provider, config)), scope).pipe(
-            Effect.onError(() => Scope.close(scope, Exit.void)),
-          )
-          const info = yield* bounded(provider.describe).pipe(
-            Effect.tap((described) => namesDeclared(described, credential.slot)),
-            Effect.tap((described) => methodsDescribed(described, request, credential.slot)),
-            Effect.tap((described) =>
-              rolesCheckable(described, credential.slot, host.roles(credential.slot.id).length),
-            ),
-            Effect.onError(() => Scope.close(scope, Exit.void)),
-          )
-          const opened: Opened = {
-            provider,
-            info,
-            methods: methodViews(info, request),
-            scope,
-          }
-          credential.opened = Option.some(opened)
-          return opened
-        }),
+        Effect.tap(makeOpened(credential, open), (opened) =>
+          Effect.sync(() => {
+            credential.opened = Option.some(opened)
+          }),
+        ),
     })
 
   /**
@@ -2374,7 +2629,7 @@ export function makeCredentials(
           fields,
         )
         if (tooLong !== undefined) return yield* tooLong
-        const { pins, requirements } = requestOf(credential)
+        const { pins } = requestOf(credential)
         const { levels } = opened.info
         let picked = chosen
         let level = nextLevel(levels, "beforeSignIn", picked, pins)
@@ -2403,47 +2658,114 @@ export function makeCredentials(
           picked = { ...picked, [level.name]: only }
           level = nextLevel(levels, "beforeSignIn", picked, pins)
         }
-        let identity: Identity | undefined
-        let shown = signingIn(method)
-        /** Shows a prompt on top of what the earlier ones showed. */
-        const show = (prompt: Partial<Omit<SigningIn, "_tag" | "method">>) => {
-          shown = { ...shown, ...prompt }
-          return record(credential, turn, shown)
-        }
-        yield* bounded(
-          Stream.runForEach(
-            opened.provider.signIn(method, fields, {
-              pins: { ...pins, ...pinsOf(picked) },
-              requirements,
-            }),
-            (event) => {
-              switch (event._tag) {
-                case "SignedIn":
-                  identity = event.identity
-                  return Effect.void
-                case "OpenUrl":
-                  return show({
-                    url: event.url,
-                    ...Option.match(event.code, {
-                      onNone: () => ({}),
-                      onSome: (code) => ({ code }),
-                    }),
-                  })
-                case "ShowCode":
-                  return show({ code: event.code })
-                case "Waiting":
-                  return show({ waiting: true })
-              }
-            },
-          ),
-          SIGN_IN_TIMEOUT_MILLIS,
-        )
-        if (identity === undefined)
-          return yield* new CredentialError({
-            kind: "providerFailed",
-            message: "The provider ended the sign-in without signing in.",
-          })
+        const identity = yield* runSignIn(credential, turn, opened, method, fields, picked)
         return yield* accept(credential, opened, identity, method)
+      }),
+    )
+
+  /**
+   * Runs the provider's sign-in of `method` at the levels `picked`, showing
+   * each prompt, until it ends: the identity it gives.
+   */
+  const runSignIn = (
+    credential: Credential,
+    turn: number,
+    opened: Opened,
+    method: string,
+    fields: Fields,
+    picked: Chosen,
+  ) =>
+    Effect.gen(function* () {
+      const { pins, requirements } = requestOf(credential)
+      let identity: Identity | undefined
+      let shown = signingIn(method)
+      /** Shows a prompt on top of what the earlier ones showed. */
+      const show = (prompt: Partial<Omit<SigningIn, "_tag" | "method">>) => {
+        shown = { ...shown, ...prompt }
+        return record(credential, turn, shown)
+      }
+      yield* bounded(
+        Stream.runForEach(
+          opened.provider.signIn(method, fields, {
+            pins: { ...pins, ...pinsOf(picked) },
+            requirements,
+          }),
+          (event) => {
+            switch (event._tag) {
+              case "SignedIn":
+                identity = event.identity
+                return Effect.void
+              case "OpenUrl":
+                return show({
+                  url: event.url,
+                  ...Option.match(event.code, {
+                    onNone: () => ({}),
+                    onSome: (code) => ({ code }),
+                  }),
+                })
+              case "ShowCode":
+                return show({ code: event.code })
+              case "Waiting":
+                return show({ waiting: true })
+            }
+          },
+        ),
+        SIGN_IN_TIMEOUT_MILLIS,
+      )
+      if (identity === undefined)
+        return yield* new CredentialError({
+          kind: "providerFailed",
+          message: "The provider ended the sign-in without signing in.",
+        })
+      return identity
+    })
+
+  /**
+   * The sign-in of a switch (`Switching`): `method`, with `fields`, at the
+   * levels the form chose and the login fixes (`chosen`), run on a provider
+   * of its own. The block's provider keeps the login the block has, so a
+   * sign-in the provider takes and the block refuses, as one that expires
+   * within `EXPIRY_WARNING_MILLIS`, one that fails, and one given up, leave
+   * the block as it was, its login and its provider paired: the form asks
+   * again, with why. Only a sign-in the block accepts is Ready, and takes
+   * the new provider with it (`Move.adopt`) in the same move, so there is
+   * no state in which the block holds the old login's identity and the new
+   * login's token. The form asks every level a sign-in needs, so none is
+   * left to ask, which would take the block out of the switch.
+   */
+  const switchSignIn = (
+    credential: Credential,
+    open: OpenProvider,
+    from: ToReady,
+    method: string,
+    fields: Fields,
+    chosen: Chosen,
+  ) =>
+    start(credential, (turn) =>
+      Effect.gen(function* () {
+        const trial = yield* makeOpened(credential, open)
+        credential.spare.push(trial)
+        const tooLong = fieldsTooLong(
+          trial.methods.find((candidate) => candidate.name === method),
+          fields,
+        )
+        if (tooLong !== undefined) return yield* tooLong
+        const { pins } = requestOf(credential)
+        if (nextLevel(trial.info.levels, "beforeSignIn", chosen, pins) !== undefined)
+          return yield* bugInRunbooks(
+            `${credential.slot.id} switches with a level its sign-in has still to ask`,
+          )
+        const identity = yield* runSignIn(credential, turn, trial, method, fields, chosen)
+        const accepted = yield* accept(credential, trial, identity, method)
+        if (accepted._tag === "Ready") return { ...accepted, adopt: trial } satisfies Move
+        // The provider took the login and the block did not: it asks again, with why, and keeps its own.
+        return switching(
+          credential,
+          trial,
+          from,
+          credential.switchChoices,
+          accepted._tag === "SignedOut" ? accepted.lastError : undefined,
+        )
       }),
     )
 
@@ -2873,12 +3195,15 @@ export function makeCredentials(
           )
         >
       } => {
-    const asked = credential.choices.map((choice) => choice.level.name)
+    // A switch's form lists its own levels, which are not the ones detection listed.
+    const choices =
+      credential.state?._tag === "Switching" ? credential.state.choices : credential.choices
+    const asked = choices.map((choice) => choice.level.name)
     const picked = action.targets ?? {}
     const typed = action.typed ?? {}
     const picks = []
     for (const [level, id] of Object.entries(picked)) {
-      const choice = credential.choices.find((candidate) => candidate.level.name === level)
+      const choice = choices.find((candidate) => candidate.level.name === level)
       if (choice === undefined) return { refused: notOffered("level", level, asked) }
       const offered = choice.options.map((candidate) => candidate.id)
       const option = choice.options.find((candidate) => candidate.id === id)
@@ -2886,7 +3211,7 @@ export function makeCredentials(
       picks.push({ choice, option })
     }
     for (const [level, text] of Object.entries(typed)) {
-      const choice = credential.choices.find((candidate) => candidate.level.name === level)
+      const choice = choices.find((candidate) => candidate.level.name === level)
       if (choice === undefined || Object.hasOwn(picked, level))
         return {
           refused: notOffered(
@@ -2904,6 +3229,18 @@ export function makeCredentials(
       const checked = unlisted(choice.level, text, offered, origin)
       if ("refused" in checked) return checked
       picks.push({ choice, typed: checked.typed })
+    }
+    // A switch's SignIn names every level its form asks. One left out would be asked once the sign-in
+    // starts, which takes the block out of the switch, and the login it has with it.
+    if (credential.state?._tag === "Switching") {
+      const unnamed = choices.find(
+        ({ level }) => !Object.hasOwn(picked, level.name) && !Object.hasOwn(typed, level.name),
+      )
+      if (unnamed !== undefined)
+        return typedRefused(
+          unnamed.options.map((candidate) => candidate.id),
+          `${unnamed.level.label}: a switch signs in at the one you choose. Name one the form lists.`,
+        )
     }
     return { picks }
   }
@@ -2924,7 +3261,11 @@ export function makeCredentials(
       const checked = formChoices(credential, action, origin)
       if ("refused" in checked) return checked
       const { pins } = requestOf(credential)
-      let chosen: Chosen = {}
+      // A switch signs in at the levels its login fixes: GitAuth's provider, for a host.
+      let chosen: Chosen =
+        state._tag === "Switching"
+          ? switchOf(opened.info.levels, requestOf(credential), state.identity).fixed
+          : {}
       for (const pick of checked.picks) {
         const { level, options } = pick.choice
         if ("option" in pick) {
@@ -3029,6 +3370,15 @@ export function makeCredentials(
       case "ChangeTarget":
         return state._tag === "Ready"
           ? refused(levelChangeable(credential, opened.value, state.identity, action.level))
+          : undefined
+      case "Switch":
+        // `takes` lets Switch through in a Ready block alone, which offers one level to switch, or none.
+        return state._tag === "Ready" && state.switch?.level !== action.level
+          ? notOffered(
+              "level",
+              action.level,
+              state.switch === undefined ? [] : [state.switch.level],
+            )
           : undefined
       case "SignInTo": {
         // A role is a Ready block's row to sign in to; a level and id, the choice that named it.
@@ -3270,6 +3620,45 @@ export function makeCredentials(
       return accepted
     })
 
+  /**
+   * Takes a Ready block to Switching: lists the targets at the levels its
+   * sign-in form asks, and waits for the person to sign in at one. The
+   * Ready it was is kept for Cancel, and the provider keeps the login: the
+   * form's sign-in replaces it only when it ends well. A level the provider
+   * cannot list is ListingFailed, with its words, and the block stays Ready,
+   * its values given to runs, as for ChangeTarget.
+   */
+  const switchLevel = (credential: Credential, opened: Opened, state: Ready) =>
+    Effect.gen(function* () {
+      const from = readyOf(credential, state)
+      if (from === undefined)
+        return yield* bugInRunbooks(`${credential.slot.id} is Ready and holds no values`)
+      const { asked, fixed } = switchOf(opened.info.levels, requestOf(credential), from.identity)
+      const listed = yield* host.unlocked(
+        Effect.result(Effect.all(formChoicesOf(credential, opened, asked, fixed))),
+      )
+      const moved = movedSince(credential, state)
+      if (moved !== undefined) return moved
+      // A run may have started with the login while the provider listed.
+      const using = inUseNow(credential)
+      if (using !== undefined) return using
+      if (Result.isFailure(listed))
+        return {
+          _tag: "ListingFailed",
+          level: state.switch?.level ?? "",
+          message: refusedWords(listed.failure.message, secretsOf(credential)),
+        } satisfies ActResult
+      credential.switchChoices = listed.success.map((choice) =>
+        startingOn(listingWith(choice, from.identity), from.identity),
+      )
+      yield* stop(credential)
+      yield* host.update((emit) => {
+        move(credential, switching(credential, opened, from, credential.switchChoices), emit)
+        credential.returnTo = from
+      })
+      return accepted
+    })
+
   /** Closes `credential`'s provider, if it has one open. */
   const closeOpened = (credential: Credential) =>
     Effect.suspend(() => {
@@ -3484,8 +3873,24 @@ export function makeCredentials(
             const { method } = offered
             const picked = yield* formTargets(credential, provider, state, action, origin)
             if ("refused" in picked) return picked.refused
+            const { returnTo } = credential
             yield* stop(credential)
             yield* host.update((emit) => move(credential, signingIn(method.name), emit))
+            if (state._tag === "Switching") {
+              if (returnTo === undefined)
+                return yield* bugInRunbooks(
+                  `${credential.slot.id} is switching with no login to go back to`,
+                )
+              yield* switchSignIn(
+                credential,
+                open,
+                returnTo,
+                method.name,
+                signInFields(method, requestOf(credential), action.fields),
+                picked.chosen,
+              )
+              return accepted
+            }
             yield* signIn(
               credential,
               provider,
@@ -3519,11 +3924,38 @@ export function makeCredentials(
             if (state._tag === "Ready")
               return yield* changeLevel(credential, provider, state, action.level)
             break
+          case "Switch":
+            if (state._tag === "Ready") return yield* switchLevel(credential, provider, state)
+            break
           case "Cancel": {
             // Stopping the check can stop a plugin that held the found login in memory
             // (credential/plugin.ts retires a session whose call is given up), so the block
             // looks for the login again, as CheckAgain does, rather than offering it as found.
             if (state._tag === "Confirming") return yield* checkAgain(credential, open)
+            // A switch's sign-in given up is back to its form, and the form's Cancel to the Ready block it
+            // started from, its login read again: nothing was signed out.
+            if (state._tag === "SigningIn" && credential.returnTo !== undefined) {
+              const { returnTo } = credential
+              yield* stop(credential)
+              yield* host.update((emit) => {
+                move(
+                  credential,
+                  switching(credential, provider, returnTo, credential.switchChoices),
+                  emit,
+                )
+              })
+              return accepted
+            }
+            if (state._tag === "Switching") {
+              const { returnTo } = credential
+              if (returnTo === undefined)
+                return yield* bugInRunbooks(
+                  `${credential.slot.id} is switching with no login to go back to`,
+                )
+              yield* stop(credential)
+              yield* start(credential, () => backTo(credential, provider, returnTo))
+              return accepted
+            }
             // Back to the Ready block the sign-in started from, its login read again; a first sign-in is signed out.
             if (state._tag === "SigningInTo") {
               const { returnTo } = credential

@@ -2276,7 +2276,7 @@ describe("engine protocol", () => {
   it("asks approval for a run and for a credential action that uses or forgets a login, and for nothing else, through JSON", () => {
     const json = Schema.toCodecJson(Approval)
     const approval = Schema.decodeUnknownSync(ApprovalId)("a1")
-    for (const action of ["run", "Confirm", "SignIn", "ChooseTarget", "SignOut"]) {
+    for (const action of ["run", "Confirm", "SignIn", "ChooseTarget", "Switch", "SignOut"]) {
       const asked = { approval, block: greet, action }
       const decoded: unknown = Schema.decodeUnknownSync(json)(asked)
       expect(decoded).toEqual(asked)

@@ -692,6 +692,7 @@ export function BlockFrame({
           nextRun={
             approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun, undefined) : null
           }
+          switching={view.class === "credential" && view.credential?._tag === "Switching"}
         />
       )}
       {folded ? null : (

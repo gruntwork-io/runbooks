@@ -160,6 +160,7 @@ describe("a sign-in block's state, as an agent's tools give it", () => {
       { _tag: "SigningInTo", identity, source: "env", purpose: { _tag: "Role", role: "r" } },
     ],
     ["ChoosingTarget", { _tag: "ChoosingTarget", level: {}, options: [], chosen: {}, identity }],
+    ["Switching", { _tag: "Switching", identity, source: "env", methods: [], choices: [] }],
   ])(
     "gives %s's identity with its principal and names as lines and its warnings cut",
     (_tag, state) => {
@@ -216,6 +217,47 @@ describe("a sign-in block's state, as an agent's tools give it", () => {
         secret: true,
       })
       expect(isGivenAsName(got.choices[0].options[0].name)).toBe(true)
+    }
+  })
+
+  it("gives the form of a switch as a signed-out form's: the login it keeps, the targets it lists at each level and each label of a field's choices, as lines", () => {
+    for (const got of credentialGiven({
+      _tag: "Switching",
+      identity,
+      source: "env",
+      methods: [
+        {
+          name: "profile",
+          label: "Local Profile",
+          fields: [
+            {
+              name: "profile",
+              label: "Profile",
+              required: true,
+              secret: false,
+              choices: [{ value: "dev", label: HOSTILE_NAME }],
+            },
+          ],
+          defaults: {},
+        },
+      ],
+      choices: [
+        {
+          level: { name: "host" },
+          look: { label: "Host" },
+          options: [{ ...target("h-1"), default: true }, target("h-2")],
+        },
+      ],
+    })) {
+      expectIdentityGiven(got.identity)
+      expect(isGivenAsName(got.methods[0].fields[0].choices[0].label)).toBe(true)
+      expect(got.methods[0].fields[0].choices[0].value).toBe("dev")
+      expect(got.choices[0].options.map((option: any) => isGivenAsName(option.name))).toEqual([
+        true,
+        true,
+      ])
+      expect(got.choices[0].options.map((option: any) => option.id)).toEqual(["h-1", "h-2"])
+      expect(got.choices[0].options[0].default).toBe(true)
     }
   })
 

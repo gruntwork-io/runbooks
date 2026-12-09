@@ -149,8 +149,8 @@ export function ChoiceRows({
   readonly choices: ReadonlyArray<Choice>
   readonly picks: Picks
   readonly pick: (level: string, picked: Picked) => void
-  /** Looks for a login again: CheckAgain. */
-  readonly reload: () => void
+  /** Looks for a login again: CheckAgain. Absent: no Reload, where a form looks for none. */
+  readonly reload: (() => void) | undefined
   /** Focuses the level's typed field. */
   readonly focusTyped: (level: string) => void
 }) {
@@ -209,7 +209,7 @@ export function ChoiceRows({
             ))}
           </ul>
         )}
-        {index < shown.length - 1 ? null : (
+        {index < shown.length - 1 || reload === undefined ? null : (
           <button
             type="button"
             className="auth-reload"

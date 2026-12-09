@@ -45,6 +45,11 @@
  * self-hosted instance starts on it, and the token typed goes there, and
  * a token typed while another host showed goes when the host changes.
  *
+ * Signed in, GitLabAuth has Switch host beside Sign out: the form again,
+ * starting on the host it has, with no Reload and no Sign out. A token the
+ * host refuses, and Cancel, leave the login as it was, and a token it takes
+ * replaces it.
+ *
  * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
@@ -702,6 +707,93 @@ test.describe("GitAuth in the window", () => {
       expect(forge.received.filter(({ url }) => url === "/api/v4/user")).toEqual([
         { method: "GET", url: "/api/v4/user", authorization: `Bearer ${TYPED}`, body: "" },
       ])
+    } finally {
+      await forge.close()
+    }
+  })
+
+  test("switch host: a signed-in block opens its sign-in form again and keeps its login while a token is refused or the switch is cancelled; a token the host takes replaces it", async ({
+    launch,
+  }, testInfo) => {
+    const REFUSED = "fake-refused-token-5b3a"
+    const REPLACED = "fake-replacing-token-9d41"
+    // GitLab's client asks again with PRIVATE-TOKEN after a 401 for a Bearer token, which the stand-in
+    // doesn't see as a token: it answers 401 to every /user with no Bearer, so a refused token stays refused.
+    const forge = await forgeStandIn(({ method, url, authorization }) =>
+      method === "GET" && url === "/api/v4/user"
+        ? authorization === undefined || authorization === `Bearer ${REFUSED}`
+          ? [401, { message: "401 Unauthorized" }]
+          : [200, { id: 1, username: "tanuki", name: "Tanuki E2E" }]
+        : [404, { message: "404 Not Found" }],
+    )
+    try {
+      // glab is logged in nowhere, and its configuration lists the stand-in's host and gitlab.com.
+      const cli = cliStandIns(testInfo.outputPath("cli"), forge.host, { loggedIn: false })
+      cli.list(["gitlab.com", forge.host])
+      const { page } = await launch({
+        args: [GLAB_HOST_RUNBOOK],
+        env: { ...cli.env, NODE_EXTRA_CA_CERTS: forge.ca },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const gitlab = blockOf(page, "gitlab")
+      const picker = gitlab.getByLabel("GitLab host:")
+      const token = gitlab.getByRole("textbox", { name: /^Personal Access Token/ })
+      await picker.selectOption({ label: forge.host })
+      await token.fill(TYPED)
+      await gitlab.getByRole("button", { name: "Authenticate" }).click()
+      await expect(gitlab.getByText("Signed in.")).toBeVisible()
+      const card = [
+        "signed in as",
+        "tanuki",
+        "provider",
+        "GitLab (gitlab)",
+        "host",
+        `${forge.host} (${forge.web})`,
+      ]
+      await expect(cardOf(page, "gitlab")).toHaveText(card)
+      await expect(gitlab.getByRole("button", { name: "Switch host" })).toBeVisible()
+      await expect(gitlab.getByRole("button", { name: "Sign out" })).toBeVisible()
+
+      // The form again, starting on the host the block has: no Reload, no Sign out, and the login still shown.
+      await gitlab.getByRole("button", { name: "Switch host" }).click()
+      await expect(picker).toBeFocused()
+      await expect(picker.locator("option:checked")).toHaveText(forge.host)
+      await expect(picker.locator("option")).toHaveText([
+        "gitlab.com",
+        forge.host,
+        "Other instance…",
+      ])
+      await expect(gitlab.getByRole("button", { name: "Reload" })).toHaveCount(0)
+      await expect(gitlab.getByRole("button", { name: "Sign out" })).toHaveCount(0)
+      await expect(cardOf(page, "gitlab")).toHaveText(card)
+
+      // A token the host refuses: the form again, with why, the login still shown.
+      await token.fill(REFUSED)
+      await gitlab.getByRole("button", { name: "Authenticate" }).click()
+      await expect(gitlab.getByRole("alert")).toContainText("Not switched:")
+      await expect(cardOf(page, "gitlab")).toHaveText(card)
+      await expect(picker.locator("option:checked")).toHaveText(forge.host)
+
+      // Cancel goes back to the login as it was, with the buttons it had.
+      await gitlab.getByRole("button", { name: "Cancel" }).click()
+      await expect(gitlab.getByText("Signed in.")).toBeVisible()
+      await expect(cardOf(page, "gitlab")).toHaveText(card)
+      await expect(gitlab.getByRole("button", { name: "Sign out" })).toBeVisible()
+      await expect(gitlab.getByRole("button", { name: "Switch host" })).toBeFocused()
+
+      // A token the host takes replaces the login: signed in again, not signed out between.
+      await gitlab.getByRole("button", { name: "Switch host" }).click()
+      await token.fill(REPLACED)
+      await gitlab.getByRole("button", { name: "Authenticate" }).click()
+      await expect(gitlab.getByText("Signed in.")).toBeVisible()
+      await expect(cardOf(page, "gitlab")).toHaveText(card)
+      // The host was asked about each token typed, none but those (the retry with PRIVATE-TOKEN has no Bearer).
+      expect(
+        forge.received
+          .filter(({ url, authorization }) => url === "/api/v4/user" && authorization !== undefined)
+          .map(({ authorization }) => authorization),
+      ).toEqual([`Bearer ${TYPED}`, `Bearer ${REFUSED}`, `Bearer ${REPLACED}`])
     } finally {
       await forge.close()
     }

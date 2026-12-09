@@ -962,7 +962,8 @@ export type LogPage = typeof LogPage.Type
 /**
  * The credential actions that wait, when an agent takes them, for approval:
  * those that use or forget a login. ChangeTarget takes the block out of
- * Ready to list a level's targets with it. ChooseTarget waits only while the block
+ * Ready to list a level's targets with it, and Switch to list the targets
+ * of a level it signs in at, and the sign-in methods. ChooseTarget waits only while the block
  * holds an identity (a target chosen after sign-in): before sign-in, as
  * GitAuth's provider and host, it chooses where to sign in and uses nothing.
  * An agent chooses only a target the level lists at a level that takes a
@@ -974,6 +975,7 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
   "SignIn",
   "ChooseTarget",
   "ChangeTarget",
+  "Switch",
   "SignInTo",
   "SignOut",
 ] as const satisfies ReadonlyArray<CredentialAction["_tag"]>
