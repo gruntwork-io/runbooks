@@ -21,9 +21,10 @@
  * recorded without the lock, each in one synchronous step.
  *
  * Finishing: the first run of a task that finishes the session
- * (`TaskBlock.finishesSession`) to end Done with outcome `success`
- * finishes it, once, in the step its end is recorded in. The session stays
- * open; nothing after undoes it.
+ * (`TaskBlock.finishesSession`) to end Done with outcome `success`, or the
+ * first mark of one done by a person (`MarkDone`), finishes it, once, in
+ * the step its end or its mark is recorded in. The session stays open;
+ * nothing after undoes it.
  *
  * Approvals: while the settings say so, an agent's run, and its credential
  * action that uses or forgets a login, waits for the person (`Approval`):
@@ -6546,7 +6547,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * did not. A cancelled run keeps the outputs the block published as it
    * started (`Running.kept`), and publishes them again: the block is not
    * done, but the blocks that read its outputs still can. A clean success
-   * of a task that finishes the session finishes it, if nothing has.
+   * of a task that finishes the session finishes it, as a person's mark
+   * does (`finishBy`), if nothing has.
    */
   const finish = (run: Run, exit: Exit.Exit<void, TaskError>) =>
     update((emit, at) => {

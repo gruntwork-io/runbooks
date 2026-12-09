@@ -2517,8 +2517,9 @@ const configuredKeys = {
   nestedIn: Index,
   /**
    * For a task whose run finishes the session, for an alias its block's
-   * (`TaskBlock.finishesSession`): only a clean success makes it a done
-   * step, as only one finishes the session.
+   * (`TaskBlock.finishesSession`): a run makes it a done step only by a
+   * clean success, which is what finishes the session. A person's mark
+   * finishes it too (`MarkDone`).
    */
   finishesSession: Schema.optionalKey(Schema.Literal(true)),
   /**

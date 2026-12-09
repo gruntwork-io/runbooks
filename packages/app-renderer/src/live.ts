@@ -232,8 +232,9 @@ function mark(
     case "NotSavedChanged":
       stale.notSaved = { now: event.notSaved }
       return
-    // Nothing draws that the session finished yet. The run that finished it
-    // has its own `BlockStatusChanged`, in the same step, which reads its block.
+    // Nothing draws that the session finished yet. What finished it has its own
+    // event in the same step, which reads its block: a run's `BlockStatusChanged`,
+    // or a mark's `MarkedDoneChanged`.
     case "SessionFinished":
       return
     case "SessionRenamed":

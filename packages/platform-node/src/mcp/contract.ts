@@ -207,7 +207,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     OpenSession: {
       name: "open_session",
       title: "Open a runbook",
-      description: `Opens the runbook at an absolute \`path\` in a session, or resumes its saved session, unless a run finished that one: then the session is new, and its \`previousFinished\` says when the last one finished. Nothing in a session runs until the person trusts the runbook as it is now${words.trust} \`watch\` is \`off\` (the default) or \`notice\`: a mode that reloads the runbook keeps its trust, so only the person chooses one. It gives the session as get_session does.`,
+      description: `Opens the runbook at an absolute \`path\` in a session, or resumes its saved session, unless a run or the person's mark finished that one: then the session is new, and its \`previousFinished\` says when the last one finished. Nothing in a session runs until the person trusts the runbook as it is now${words.trust} \`watch\` is \`off\` (the default) or \`notice\`: a mode that reloads the runbook keeps its trust, so only the person chooses one. It gives the session as get_session does.`,
       hints: ENTER,
     },
     CloseSession: {

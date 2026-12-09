@@ -752,7 +752,7 @@ export interface SessionStoreShape {
    * recently used one, read, unless a run or a mark finished it. Then the most
    * recently used unfinished one used since the runbook's last finish, as
    * today's app resumes (`latestUnfinishedSinceFinish`), or else when the
-   * run finished it. None when it has none.
+   * run or the mark finished it. None when it has none.
    */
   readonly latest: (runbook: string) => Effect.Effect<LatestSession>
   /**

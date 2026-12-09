@@ -94,7 +94,7 @@ export function SessionNotice({
   const { resumed, previousFinished, finished } = opened
   const when = (at: DateTime.Utc) => ago(DateTime.toEpochMillis(at), now)
   if (resumed !== undefined) {
-    // A session saved as finished says when; one a run of it finished since, which block too.
+    // A session saved as finished says when; one a run or a mark finished since, which block too.
     const finishedAt = resumed.finishedAt ?? finished?.at
     return (
       <div role="status" className="session-notice">

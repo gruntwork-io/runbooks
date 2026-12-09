@@ -2666,7 +2666,7 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(view)(viewWire)).toEqual(notSaved)
   })
 
-  it("says which run finished the session, and when, through JSON", () => {
+  it("says which block finished the session, and when, through JSON", () => {
     const block = Schema.decodeSync(BlockId)("done")
     const json = Schema.toCodecJson(EventEnvelope)
     const envelope: EventEnvelope = {
