@@ -1413,6 +1413,10 @@
   .form-earlier-run > svg {
     @apply mr-1 inline size-3 align-[-2px];
   }
+  /* A field whose options are an output not given yet says what it waits for, as today's does (optionsWaiting.tsx). */
+  .block .form-options-waiting {
+    @apply m-0 text-sm text-warning-foreground;
+  }
   /* A provider's message under the card's own sentence (authView.tsx), as plain text, its line breaks kept. */
   .block .auth-provider-words {
     @apply m-0 text-sm break-words whitespace-pre-wrap text-muted-foreground;

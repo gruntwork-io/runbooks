@@ -2302,6 +2302,41 @@ describe("options from an output", () => {
     expect(isReadable(form, read)).toBe(true)
   })
 
+  it("name the block they wait for in the field's view, for an enum and a list's choices, until it has run", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("region", { type: "enum", options: regions }),
+        field("allowed", { type: "list", items: { _tag: "Choices", options: regions } }),
+        field("size", { type: "enum", options: listed("s", "m") }),
+        // A default that waits for a block is not options that wait: the field's own words say it.
+        field("copy", { default: "{{ .outputs.mint.key }}" }),
+      ]),
+    )
+    const waits = (sources: FormSources) =>
+      Object.fromEntries(fieldViews(form, sources).map((view) => [view.name, view.optionsWaitFor]))
+    const listRegions = Schema.decodeSync(BlockId)("list_regions")
+    expect(waits(NONE)).toEqual({
+      region: [listRegions],
+      allowed: [listRegions],
+      size: undefined,
+      copy: undefined,
+    })
+    expect(waits(ran('["us-east-1"]'))).toEqual({
+      region: undefined,
+      allowed: undefined,
+      size: undefined,
+      copy: undefined,
+    })
+  })
+
+  it("name no block while the output is the field's error, not a wait", () => {
+    const form = formOf(toyFormSpec([field("region", { type: "enum", options: regions })]))
+    expect(viewOf(form, "region", ran('{"a": 1}'))).not.toHaveProperty("optionsWaitFor")
+    expect(viewOf(form, "region", sourcesOf({}, { list_regions: {} }))).not.toHaveProperty(
+      "optionsWaitFor",
+    )
+  })
+
   it("hold an enum's value, and each of a list's items, among them, though there are none", () => {
     const form = enter(
       formOf(

@@ -866,6 +866,15 @@ const fieldViewFields = {
    */
   fromEarlierRun: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
   /**
+   * Each block whose output the field's options are, while it has not given
+   * it (it has not run, or its run failed or was reset): the field lists no
+   * options (`options`, or a list's `items`) until it does, and the window
+   * says so in place of the control. `unresolved` says it in words. Absent
+   * when the options are listed, when the runbook writes them, and when the
+   * output is the field's `error`.
+   */
+  optionsWaitFor: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
+  /**
    * The template the field holds, in parts, while it holds one a window
    * draws as chips: its linked default as written, or a value typed with
    * `{{ }}` in it that renders. What it comes to (`resolvedValue`) is its

@@ -69,7 +69,6 @@ export interface Counterpart {
 
 /** The work still owed that the map names, each in a sentence. */
 export const OWED = {
-  resolvedValues: "The window draws no `resolvedValue`, `unresolved`, `validations` or `reviewed`",
   checkAgain: "While a credential block waits at a source, the window offers no Check again",
   markDone: "instruction mode has no Mark as done",
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
