@@ -3790,7 +3790,7 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  *   a person has open of it already, with the runbook as the file holds it
  *   now: that session answers, as it is, in `Opened`, and `ListSessions`
  *   lists it last, so the window shows it, and none opens. It is the last
- *   listed of the person's sessions on the runbook that no run finished
+ *   listed of the person's sessions on the runbook that no run or mark finished
  *   (`SessionView.finished`), that is not closing or being replaced, and
  *   whose document hash (`DocumentHash.combined`: the runbook and the files
  *   its blocks name) is the file's. A file changed since a session read it,

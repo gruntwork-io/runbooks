@@ -732,7 +732,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         }
         /**
          * The sessions a launch of the runbook `file` may answer, in the order
-         * listed: a person's, on the runbook, that no run finished and that is
+         * listed: a person's, on the runbook, that no run or mark finished and that is
          * not closing or being replaced. A remote launch (`source`, what its
          * clone was made of) finds the sessions on a clone of that source,
          * wherever the clone is.
