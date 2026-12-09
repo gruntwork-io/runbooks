@@ -91,7 +91,8 @@ const argvOf = (file: string): ReadonlyArray<ReadonlyArray<string>> => {
  * whether it counts characters or bytes, and a script that stays under the
  * limit in bytes stays under it in either. Its body is `--notes-file`'s,
  * from a file or from standard input (`-`), or, for `--generate-notes`, the
- * answer for the generate-notes endpoint. It records each call's arguments,
+ * answer for the generate-notes endpoint, read as given, line breaks at its
+ * end included, as gh posts it. It records each call's arguments,
  * a line a call and as the list gh was given, the body a draft was created
  * with, and the script's step outputs. `bash` runs the script, and `tools`
  * are more fake commands on PATH, each a name and its bash body.
@@ -138,13 +139,13 @@ const runScript = (
       'if [[ "$1" == release && "$2" == create ]]; then',
       '  body=""; generate=""; before=""',
       '  for arg in "$@"; do',
-      '    if [[ "$before" == --notes-file && "$arg" == - ]]; then body=$(cat); fi',
-      '    if [[ "$before" == --notes-file && "$arg" != - ]]; then body=$(cat "$arg"); fi',
+      '    if [[ "$before" == --notes-file && "$arg" == - ]]; then body=$(cat; printf x); body=${body%x}; fi',
+      '    if [[ "$before" == --notes-file && "$arg" != - ]]; then body=$(cat "$arg"; printf x); body=${body%x}; fi',
       '    if [[ "$arg" == --generate-notes ]]; then generate=1; fi',
       '    before="$arg"',
       "  done",
       "  generated=\"$GH_ANSWERS/$(printf '%s' \"repos/$GITHUB_REPOSITORY/releases/generate-notes\" | tr -c 'A-Za-z0-9._-' '_')\"",
-      '  if [[ -n "$generate" && -f "$generated" ]]; then body=$(cat "$generated"); fi',
+      '  if [[ -n "$generate" && -f "$generated" ]]; then body=$(cat "$generated"; printf x); body=${body%x}; fi',
       "  if (( $(printf '%s' \"$body\" | wc -c) > 125000 )); then",
       '    echo "HTTP 422: Validation Failed (https://api.github.com/repos/$GITHUB_REPOSITORY/releases)" >&2',
       '    echo "body is too long (maximum is 125000 characters)" >&2',
@@ -1073,17 +1074,28 @@ describe("Validate Release in release.yml: CI passed at the commit", () => {
 describe("Validate Release in release.yml: create the draft, or reuse it on a rerun", () => {
   const SCRIPT = ".github/scripts/release/create-draft.sh"
   const GENERATE = "repos/o/r/releases/generate-notes"
+  /** A UTF-8 locale this machine has: `C.utf8` on the Ubuntu runner, `en_US.UTF-8` on a Mac. */
+  const UTF8_LOCALE = Bun.spawnSync(["locale", "-a"])
+    .stdout.toString()
+    .split("\n")
+    .find((name) => /^(C|en_US)\.utf-?8$/iu.test(name))
   /** The most a release body holds, which GitHub gives as characters. */
   const LIMIT = 125_000
   const GENERATED =
     "## What's Changed\n* Add a block (#1)\n* Fix a crash (#2)\n\n**Full Changelog**: https://github.com/o/r/compare/v0.35.0...v0.35.1"
-  const createWith = (notes: Answer, ...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+  const createIn = (
+    env: Readonly<Record<string, string>>,
+    notes: Answer,
+    ...releases: ReadonlyArray<ReturnType<typeof release>>
+  ) =>
     runScript(
       SCRIPT,
       [],
-      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0", ...env },
       { [RELEASES]: listing(...releases), [GENERATE]: notes },
     )
+  const createWith = (notes: Answer, ...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+    createIn({}, notes, ...releases)
   const create = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
     createWith({ out: GENERATED }, ...releases)
   const created = (calls: ReadonlyArray<string>) =>
@@ -1091,6 +1103,9 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
   /** The calls that ask GitHub to generate notes, as the arguments gh was given. */
   const generating = (argv: ReadonlyArray<ReadonlyArray<string>>) =>
     argv.filter((args) => args.includes(GENERATE))
+  /** The `-f` fields a call was given, in name order: the order gh is given them in doesn't matter. */
+  const fieldsOf = (args: ReadonlyArray<string>) =>
+    args.filter((_, index) => args[index - 1] === "-f").sort()
   /** The warning lines of a run's output. */
   const warnings = (out: string) => out.split("\n").filter((line) => line.startsWith("::warning"))
   /** Notes of a PR list's shape, of more than a release body holds. */
@@ -1098,36 +1113,28 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     "\n",
   )
 
-  it("creates a draft of the version, pinned to the commit and titled with the version, with GitHub's generated notes since the previous tag, as they are, when they fit a release body", () => {
+  it("creates a draft of the version, pinned to the commit and titled with the version, with GitHub's generated notes since the previous tag, without their trailing line breaks, when they fit a release body", () => {
     const { code, out, notes, argv, calls } = create(release("v0.35.0", "published", OTHER))
     expect({
       code,
       notes,
-      generated: generating(argv),
+      generated: generating(argv).map(fieldsOf),
       created: created(calls),
       says: out.includes("GitHub's generated notes since v0.35.0"),
       warnings: warnings(out),
     }).toEqual({
       code: 0,
       notes: GENERATED,
-      generated: [
-        [
-          "api",
-          GENERATE,
-          "-f",
-          "tag_name=v0.35.1",
-          "-f",
-          `target_commitish=${SHA}`,
-          "-f",
-          "previous_tag_name=v0.35.0",
-          "--jq",
-          ".body",
-        ],
-      ],
+      generated: [["previous_tag_name=v0.35.0", `tag_name=v0.35.1`, `target_commitish=${SHA}`]],
       created: [`release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --notes-file -`],
       says: true,
       warnings: [],
     })
+  })
+
+  it("leaves the line breaks at the end of the generated notes out of the body, which gh prints one after", () => {
+    const { code, notes } = createWith({ out: `${GENERATED}\n\n` })
+    expect({ code, notes }).toEqual({ code: 0, notes: GENERATED })
   })
 
   it("creates the draft with a short body that links the changes when the generated notes are too long for a release", () => {
@@ -1175,12 +1182,28 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     ])
   })
 
+  it("runs the next test in a locale where bash and wc count a character that takes two bytes as one", () => {
+    const counts = Bun.spawnSync(
+      [
+        "bash",
+        "-c",
+        'x=é; echo "${#x} $(printf %s "$x" | wc -m | tr -d " ") $(printf %s "$x" | wc -c | tr -d " ")"',
+      ],
+      { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: UTF8_LOCALE ?? "" } },
+    )
+    expect({ locale: UTF8_LOCALE !== undefined, counts: counts.stdout.toString().trim() }).toEqual({
+      locale: true,
+      counts: "1 1 2",
+    })
+  })
+
   it("counts bytes, so notes of fewer characters than the limit but more bytes fall back", () => {
     // "é" is one character and two bytes: GitHub says characters, and
-    // doesn't say it never counts bytes.
+    // doesn't say it never counts bytes. Under the UTF-8 locale a script
+    // that counted characters, with bash or wc, would keep the second.
     const results = [62_500, 62_501].map((characters) => {
       const text = "é".repeat(characters)
-      const { code, notes } = createWith({ out: text })
+      const { code, notes } = createIn({ LC_ALL: UTF8_LOCALE ?? "" }, { out: text })
       return {
         characters,
         underInCharacters: text.length <= LIMIT,
@@ -1201,6 +1224,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       ...refusal(result, [
         "Could not generate the release notes of v0.35.1 since v0.35.0",
         "so the draft was not created",
+        "Run the workflow again",
       ]),
       created: created(result.calls),
     }).toEqual({ ...REFUSED, created: [] })
