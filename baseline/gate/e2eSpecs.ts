@@ -69,7 +69,6 @@ export interface Counterpart {
 
 /** The work still owed that the map names, each in a sentence. */
 export const OWED = {
-  resolvedValues: "The window draws no `resolvedValue`, `unresolved`, `validations` or `reviewed`",
   markDone: "instruction mode has no Mark as done",
 } as const
 
