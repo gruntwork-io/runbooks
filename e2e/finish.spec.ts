@@ -7,7 +7,9 @@
  * one runs. Then Finish's view: its next steps and success message only
  * once it passes, and the confetti as it does. Then the session: a warning
  * leaves it to resume, and a clean pass finishes it, so the runbook's next
- * open is a new one.
+ * open is a new one. In instruction mode, a Finish the person marks done
+ * finishes it the same way, with the confetti, and a step's mark is kept
+ * until then.
  *
  * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
@@ -25,7 +27,7 @@ const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
 /** The trust prompt, which a new session shows and a resumed trusted one does not. */
 const prompt = (page: Page) => page.getByRole("region", { name: "Trust this runbook" })
 
-/** The confetti's canvas, which the library puts in the page's body while it falls (blocks/finish/celebrate.ts). */
+/** The confetti's canvas, which the library puts in the page's body while it falls (packages/ui/src/celebrate.ts). */
 const confetti = (page: Page) => page.locator("body > canvas")
 
 /**
@@ -145,6 +147,42 @@ test.describe("Finish in the window", () => {
     await trust(third.page)
     await expect(third.page.locator("#runbook-block-done")).toHaveAttribute("data-status", "Idle")
     await expect(third.page.locator("#runbook-block-warned")).toHaveAttribute("data-status", "Idle")
+  })
+
+  test("in instruction mode, keeps a step's mark when the runbook opens again; a Finish marked done finishes the session, with confetti, so the next open is a new one, with no marks", async ({
+    launch,
+  }) => {
+    const instructed = {
+      args: [testdata("end-to-end")],
+      env: INSECURE_KEY,
+      settings: { instructionMode: true },
+    }
+    const first = await launch(instructed)
+    const setup = first.page.locator("#runbook-block-setup")
+    await setup.getByRole("button", { name: "Mark step as done" }).click()
+    await expect(setup).toHaveAttribute("data-completed", "true")
+    await first.app.close()
+
+    // Resumed, the mark kept: nothing ran, and nothing was trusted.
+    const second = await launch(instructed)
+    await expect(second.page.locator("#runbook-block-setup")).toHaveAttribute(
+      "data-completed",
+      "true",
+    )
+    const done = second.page.locator("#runbook-block-done")
+    // Untrusted, it waits for trust, which a mark doesn't need.
+    await expect(done).toHaveAttribute("data-status", "Blocked")
+    await done.getByRole("button", { name: "Mark step as done" }).click()
+    await expect(done).toHaveAttribute("data-completed", "true")
+    await expect(confetti(second.page)).toHaveCount(1)
+    await second.app.close()
+
+    // Finished, so not resumed: a new session, its blocks drawn with no mark.
+    const third = await launch(instructed)
+    const setupAgain = third.page.locator("#runbook-block-setup")
+    await expect(setupAgain).toHaveAttribute("data-status", "Blocked")
+    await expect(setupAgain).not.toHaveAttribute("data-completed")
+    await expect(setupAgain.getByRole("button", { name: "Mark step as done" })).toBeVisible()
   })
 
   test("draws a Finish's next steps and success message only once it passes, with confetti that Escape clears; a warning draws neither and fires none", async ({
