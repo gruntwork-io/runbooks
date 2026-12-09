@@ -1,17 +1,30 @@
 ---
 name: release
-description: Cut a Runbooks release - check main is ready, open the uptick PR, run the Build and Release workflow, which makes the draft release pinned to a commit and attaches the installers, check the draft, and write the release notes with stills and recordings taken from the app. Use when asked to release, cut, ship or uptick a version, or to write release notes.
+description: Cut a Runbooks release, or a beta of the next one - check main is ready, open the uptick PR, run the Build and Release workflow, which makes the draft release pinned to a commit and attaches the installers, check the draft, and write the release notes with stills and recordings taken from the app. Use when asked to release, cut, ship or uptick a version, to cut a beta, or to write release notes.
 ---
 
 # Releasing Runbooks
 
 A release is a GitHub release pinned to one commit of `main`. The Build and Release workflow (`.github/workflows/release.yml`), started by hand with a version and a commit, refuses anything but a proper release, creates the draft release of the version targeting the commit, builds the app for macOS, Linux and Windows from that commit, and attaches the installers to the draft. The maintainer publishes the draft, which creates the tag. `docs/src/content/docs/development/workflow.md` ("Releasing") describes the workflow.
 
-Do the steps in order. `X.Y.Z` is the new version, `vX.Y.Z` its tag, `vPREV` the last published tag, and `<sha>` the full 40-character lowercase SHA of the commit released.
+Do the steps in order. `X.Y.Z` is the new version, `vX.Y.Z` its tag, `vPREV` the last published release (for a beta, see "A beta"), and `<sha>` the full 40-character lowercase SHA of the commit released.
 
 **Wait for the maintainer's go before each outward step**: pushing and opening a PR (the plugin bump of step 1.5, the macOS floor's, the uptick), starting the workflow (which both creates the draft and starts the build), rerunning its jobs or CI's, deleting a draft, and writing the notes into the draft. Never merge a PR and never publish the release: both are the maintainer's.
 
 Work in worktrees of your own (`git worktree add`), never in a checkout another session may be using.
+
+## A beta
+
+A beta, `vX.Y.Z-beta.N`, is a build of the next version, `X.Y.Z`, to try before it ships. Cut it with the steps below. Where a step says `X.Y.Z` or `vX.Y.Z`, a beta's is `X.Y.Z-beta.N` or `vX.Y.Z-beta.N`, except where a step says otherwise. What differs:
+
+- **The version.** `X.Y.Z` is the version the beta leads to: the next patch, minor or major of the highest published `vX.Y.Z` release, with no published release and no tag as `vX.Y.Z`. `N` is 1 for the first beta of it, and after that one more than the highest published `vX.Y.Z-beta.*`, counted as a number (`beta.10` follows `beta.9`). Pick both with the maintainer. The workflow refuses another `N`, any other label (`rc`, `alpha`) and build metadata.
+- **The uptick PR** is the same: `"version": "X.Y.Z-beta.N"` in `package.json`, and `chore: uptick to X.Y.Z-beta.N` as its title.
+- **It is a pre-release.** The workflow makes the draft a pre-release, and marks a reused draft of a beta that is not one. Publish it as one: leave "Set as a pre-release" checked, and never choose "Set as the latest release". GitHub never makes a pre-release the latest release, so an installed app that is not a beta is never offered it.
+- **`vPREV`** is the highest published release by semver with betas counted: the previous beta of `X.Y.Z` when it has one, otherwise the last release. The draft's notes and the uptick PR's list start there, so beta.2 lists what changed since beta.1.
+- **`unreleased.md` stays as it is.** Only the stable release `X.Y.Z` empties it, so its notes still list what each beta had. For that release `vPREV` is the last stable release, so its generated list covers the betas' changes too, and its uptick PR sets plain `X.Y.Z`.
+- **Pictures** (step 6) are the maintainer's call for a beta: ask.
+
+The label is `beta` and not `rc` because of auto-update. electron-updater moves an installed pre-release on to a later pre-release, and to the stable release, only for `alpha` and `beta`: an app on `0.36.0-rc.1` would be offered only later `rc` releases, never `0.36.0`.
 
 ## 1. Before starting
 
@@ -22,12 +35,13 @@ Stop and report the first check that fails.
 
    ```bash
    git fetch origin
-   gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName'        # vPREV
+   gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName'   # vPREV of a release
+   gh release list --exclude-drafts --limit 10 --json tagName,isPrerelease --jq '.[] | [.tagName, .isPrerelease] | @tsv'   # for a beta: the highest of these by semver is vPREV
    gh release list --limit 10 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName'
    git log --oneline vPREV..origin/main
    ```
 
-   The second command lists drafts: a draft already there for the version you pick is a release someone else started, and the workflow reuses it only for the commit it targets, so ask. Pick `X.Y.Z` with the maintainer: the next patch for fixes only, the next minor for anything new or changed. The workflow accepts only the next patch, minor or major of the highest published `vX.Y.Z` release by semver, not a draft and not a prerelease, and only a version with no published release or tag.
+   The second command lists drafts: a draft already there for the version you pick is a release someone else started, and the workflow reuses it only for the commit it targets, so ask. Pick `X.Y.Z` with the maintainer: the next patch for fixes only, the next minor for anything new or changed. The workflow accepts only the next patch, minor or major of the highest published `vX.Y.Z` release by semver, not a draft, not a prerelease and not a beta, and only a version with no published release or tag. A beta is accepted for such an `X.Y.Z`, as "A beta" says.
 3. **The uptick worktree.** `git worktree add <dir> -b chore/uptick-X.Y.Z origin/main`. Run the next two checks in `<dir>`.
 4. **`main` is green.** CI runs on each push to `main`:
 
@@ -55,7 +69,7 @@ t=$(gh release view vPREV --json targetCommitish --jq .targetCommitish)
 git diff --stat "$t^1" "$t"                                  # package.json | 2 +-
 ```
 
-1. Set `"version": "X.Y.Z"` in `<dir>/package.json`. `git -C <dir> diff --stat` must show `package.json | 2 +-` and nothing else.
+1. Set `"version": "X.Y.Z"` in `<dir>/package.json` (`X.Y.Z-beta.N` for a beta). `git -C <dir> diff --stat` must show `package.json | 2 +-` and nothing else.
 2. If Electron changed major version since vPREV, check the macOS floor first (below).
 3. Commit as `chore: uptick to X.Y.Z`. On the maintainer's go, push and open the PR with that title. Its body says "Bumps the app version to X.Y.Z for the next release." and lists the PRs merged since vPREV, as `- title (#N)`, with no `@login`: GitHub notifies each account a PR body names. This turns GitHub's generated notes into that list, dropping their "by @login in URL" and their "New Contributors":
 
@@ -108,17 +122,18 @@ Its Validate Release job checks these in order, before it creates anything. A re
 
 | Gate | Fix when it refuses |
 | --- | --- |
-| `version` is `vX.Y.Z`, with no pre-release or build suffix | Pass it with its `v`, as `v0.36.0`. |
+| `version` is `vX.Y.Z` or `vX.Y.Z-beta.N`, with N from 1 and no leading zero, and no other pre-release label or build suffix | Pass it with its `v`, as `v0.36.0` or `v0.36.0-beta.1`. |
 | `commit` is the full 40-character lowercase SHA of a commit in this repository | Pass `<sha>` as `gh pr view` printed it, never a branch or a short SHA. |
 | `main` holds the commit | Pass the uptick's merge commit, not its PR branch's head. |
-| `package.json` at the commit holds `X.Y.Z` | The uptick hasn't merged, or the commit is older than it: pass its merge commit. |
+| `package.json` at the commit holds `version` without its `v`, a beta's suffix included | The uptick hasn't merged, or the commit is older than it: pass its merge commit. |
 | `version` is the next patch, minor or major of the highest published `vX.Y.Z`, with no published release or tag | Pass one of the three versions the annotation lists. One already published or tagged needs a new uptick to another version. |
+| For a beta, `X.Y.Z` is one of those three, with no published release and no tag as `vX.Y.Z`, and `N` is 1 or one more than the highest published `vX.Y.Z-beta.*` | Pass the beta the annotation names, or a beta of one of the three versions it lists. A beta of a version already released or tagged needs a new uptick to another version. |
 | CI (`test.yml`) concluded `success` on a push to `main` at the commit | No such run: pass a commit that was `main`'s head when CI ran. One under way or failed: wait for it, or rerun it on the maintainer's go, then start again. |
 | `APP_USER_DATA` in `packages/platform-node/src/mcp/contract.ts` at the commit is `"runbooks"`; an older commit that lacks the file is refused here too | Stop and tell the maintainer: a PR to `main` must set it back, and the release is of a commit after it. |
 
-Last, it creates the draft release `vX.Y.Z`, titled `vX.Y.Z`, targeting `<sha>`, with GitHub's generated notes from `vPREV` on, which step 7 replaces. If drafts of the version are already there:
+Last, it creates the draft release `vX.Y.Z`, titled `vX.Y.Z`, targeting `<sha>`, with GitHub's generated notes from `vPREV` on, which step 7 replaces. A beta's draft is a pre-release. If drafts of the version are already there:
 
-- One that targets `<sha>` is reused.
+- One that targets `<sha>` is reused. If it is a beta's and is not a pre-release, the workflow marks it as one.
 - One that targets another commit is refused, naming both. Run with the draft's commit to build it again, or, on the maintainer's go, `gh release delete vX.Y.Z` and run again.
 - Two or more are refused. On the maintainer's go, delete all but the one to build.
 
@@ -143,6 +158,7 @@ When it passes, check the draft:
 
 ```bash
 gh release view vX.Y.Z --json isDraft,targetCommitish,name --jq '[.isDraft, .targetCommitish, .name] | @tsv'   # true  <sha>  vX.Y.Z
+gh release view vX.Y.Z --json isPrerelease --jq .isPrerelease                                                           # a beta only: true
 v=X.Y.Z
 diff <(gh release view "v$v" --json assets --jq '.assets[].name' | sort) <(printf '%s\n' \
   "Runbooks-$v-mac-arm64.dmg" "Runbooks-$v-mac-arm64.zip" "Runbooks-$v-mac-x64.dmg" "Runbooks-$v-mac-x64.zip" \
@@ -178,7 +194,7 @@ gh release view vX.Y.Z --json body --jq .body
 git show <sha>:.github/release-notes/unreleased.md
 ```
 
-- `unreleased.md` holds entries written ahead, with the changes that make them: start from them. The first PR after the release empties it, down to its comment.
+- `unreleased.md` holds entries written ahead, with the changes that make them: start from them. The first PR after the stable release empties it, down to its comment; a beta leaves it.
 - The second command gives the notes the workflow put on the draft: GitHub's list of the PRs since `vPREV`, which goes under "All changes", and its Full Changelog line. Read each user-facing PR's description and diff, not only its title. A commit pushed straight to `main` has no PR: add it by hand.
 
 ### Format
@@ -262,8 +278,8 @@ Read [media.md](media.md) before taking any: it builds the release commit and ru
    - the draft's URL (`gh release view vX.Y.Z --json url --jq .url`), its commit, and the workflow run's URL and result;
    - the asset check's output from step 4;
    - the unproven list above;
-   - what is left for them: drag each picture onto its 📎 line in the draft's editor and delete the line, install from the draft's assets and try what is unproven, and publish.
+   - what is left for them: drag each picture onto its 📎 line in the draft's editor and delete the line, install from the draft's assets and try what is unproven, and publish (a beta as a pre-release, as "A beta" says).
 
 ## After publishing
 
-Installed apps pick the release up through `latest*.yml`. The first PR after it empties `.github/release-notes/unreleased.md`. A fix after the tag ships as a patch release: start again at step 1.
+Installed apps pick the release up through `latest*.yml`. The first PR after a stable release empties `.github/release-notes/unreleased.md`. A fix after the tag ships as a patch release: start again at step 1. An installed beta is offered later betas and the stable release; no other app is ever offered a beta. A fix after a beta ships as the next beta.
