@@ -530,6 +530,36 @@ describe("Validate Release in release.yml: package.json's version at the commit 
     ).toEqual(REFUSED)
   })
 
+  it("passes a beta when package.json's version at the commit is the version without its v, suffix included", () => {
+    const { code, calls } = withVersion("v0.36.0-beta.1", packageJson("0.36.0-beta.1"))
+    expect({ code, calls }).toEqual({
+      code: 0,
+      calls: [`api -H Accept: application/vnd.github.raw ${PACKAGE}`],
+    })
+  })
+
+  it("refuses a beta when package.json's version is the release without its suffix, another beta, or only starts with the beta's", () => {
+    for (const found of ["0.36.0", "0.36.0-beta.2", "0.36.0-beta.10", "0.36.0-rc.1", "0.35.0"])
+      expect({
+        found,
+        ...refusal(withVersion("v0.36.0-beta.1", packageJson(found)), [
+          "Input version is v0.36.0-beta.1",
+          `package.json's version at ${SHA} is ${found}`,
+          "expected 0.36.0-beta.1",
+        ]),
+      }).toEqual({ found, ...REFUSED })
+  })
+
+  it("refuses a release when package.json's version is a beta of it", () => {
+    expect(
+      refusal(withVersion("v0.36.0", packageJson("0.36.0-beta.1")), [
+        "Input version is v0.36.0",
+        "is 0.36.0-beta.1",
+        "expected 0.36.0",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
   it("refuses when it can't read package.json at the commit, or package.json has no version", () => {
     for (const answer of [{ fail: "gh: Not Found (HTTP 404)" }, { out: "{}" }, { out: "not json" }])
       expect({
