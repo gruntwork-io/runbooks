@@ -183,7 +183,7 @@ const refusal = (
 })
 const REFUSED = { code: 1, annotated: true, missing: [] }
 
-describe("Validate Release in release.yml: the version is vX.Y.Z", () => {
+describe("Validate Release in release.yml: the version is vX.Y.Z or vX.Y.Z-beta.N", () => {
   const SCRIPT = ".github/scripts/release/validate-semver.sh"
 
   it("passes a version of the form vX.Y.Z", () => {
@@ -191,16 +191,63 @@ describe("Validate Release in release.yml: the version is vX.Y.Z", () => {
       expect({ version, code: runScript(SCRIPT, [version]).code }).toEqual({ version, code: 0 })
   })
 
-  it("refuses any other version, naming the input, its value and the form it expects", () => {
-    for (const version of ["v1.0.0-rc1", "v1.0.0+build.1", "1.0.0", "v1", "v01.0.0", "main"])
+  it("passes a beta, vX.Y.Z-beta.N with N from 1, however many digits N has", () => {
+    for (const version of [
+      "v0.36.0-beta.1",
+      "v1.0.0-beta.9",
+      "v1.0.0-beta.10",
+      "v10.20.30-beta.123",
+    ])
+      expect({ version, code: runScript(SCRIPT, [version]).code }).toEqual({ version, code: 0 })
+  })
+
+  it("refuses any other version, naming the input, its value and the forms it expects", () => {
+    for (const version of [
+      "v1.0.0-rc1",
+      "v1.0.0-rc.1",
+      "v1.0.0-alpha.1",
+      "v1.0.0-Beta.1",
+      "v1.0.0-beta",
+      "v1.0.0-beta.",
+      "v1.0.0-beta.0",
+      "v1.0.0-beta.01",
+      "v1.0.0-beta.-1",
+      "v1.0.0-beta.1.2",
+      "v1.0.0-beta.1-x",
+      "v1.0.0-beta.1+build.1",
+      "v1.0.0-beta1",
+      "V1.0.0-beta.1",
+      "1.0.0-beta.1",
+      "v01.0.0-beta.1",
+      "v1.0-beta.1",
+      "v1.0.0+build.1",
+      "1.0.0",
+      "v1",
+      "v01.0.0",
+      "main",
+    ])
       expect({
         version,
-        ...refusal(runScript(SCRIPT, [version]), [`Input version is ${version}:`, "vX.Y.Z"]),
+        ...refusal(runScript(SCRIPT, [version]), [
+          `Input version is ${version}:`,
+          "vX.Y.Z",
+          "vX.Y.Z-beta.N",
+        ]),
       }).toEqual({
         version,
         ...REFUSED,
       })
-    expect(refusal(runScript(SCRIPT, [""]), ["Input version is '':", "vX.Y.Z"])).toEqual(REFUSED)
+    expect(
+      refusal(runScript(SCRIPT, [""]), ["Input version is '':", "vX.Y.Z", "vX.Y.Z-beta.N"]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses a beta with a line break after it, shown on one line so it can't start a workflow command", () => {
+    const result = runScript(SCRIPT, ["v1.0.0-beta.1\n::set-output name=x::y"])
+    expect(
+      refusal(result, ["Input version is $'v1.0.0-beta.1\\n::set-output name=x::y':"]),
+    ).toEqual(REFUSED)
+    expect(result.out.split("\n").filter((line) => line.startsWith("::"))).toHaveLength(1)
   })
 })
 
