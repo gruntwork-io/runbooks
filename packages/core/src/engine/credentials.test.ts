@@ -5609,6 +5609,53 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       },
     )
 
+    // A lookup is over once the block leaves Detecting, however it ended. Fails if a later Check again's
+    // provider failing is still read as the lookup's, which leaves the form in place of Unavailable.
+    it.each(["finds nothing", "fails (providerFailed)"] as const)(
+      "goes to Unavailable when the provider of a Check again cannot serve, after a lookup at a host picked that %s",
+      async (lookup) => {
+        const EMPTY = { id: "empty.example", name: "empty.example" }
+        const BROKEN = { id: "broken.example", name: "broken.example" }
+        let failing = false
+        const serving = (): ScriptedProvider => {
+          const base = holding(() => [...HOSTS, EMPTY, BROKEN])()
+          return {
+            ...base,
+            detect: (sources, constraints) =>
+              constraints.pins["host"] === EMPTY.id
+                ? Effect.succeed(Option.none())
+                : constraints.pins["host"] === BROKEN.id
+                  ? Effect.fail(credentialError("providerFailed", "The provider cannot look."))
+                  : failing
+                    ? Effect.fail(credentialError("providerFailed", "The provider stopped."))
+                    : (base.detect?.(sources, constraints) ?? Effect.succeed(Option.none())),
+          }
+        }
+        const { counts, layer } = counting(serving)
+        await withCloud(
+          FORM_BLOCK,
+          {},
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("git", "Found")
+              yield* rb.act("git", { _tag: "Decline" })
+              yield* rb.until("git", "SignedOut")
+              const host = lookup === "finds nothing" ? EMPTY.id : BROKEN.id
+              yield* rb.act("git", { _tag: "CheckAgain", targets: { host } })
+              yield* rb.until("git", "Detecting")
+              yield* rb.until("git", "SignedOut")
+              failing = true
+              expect(yield* rb.act("git", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+              expect(yield* rb.until("git", "Unavailable")).toMatchObject({
+                error: { kind: "providerFailed", message: "The provider stopped." },
+              })
+            }),
+          { providers: layer },
+        )
+        expect(counts.closed).toBe(counts.opened)
+      },
+    )
+
     it("opens the provider of a sign-in for the switch alone, and the block has it only once the sign-in is accepted: a refused one, and one given up, close theirs", async () => {
       await withCloud(runbookOf(FORM_BLOCK, DEPLOY_GIT), { git: holding() }, (rb) =>
         Effect.gen(function* () {
