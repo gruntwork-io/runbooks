@@ -54,11 +54,13 @@ const writeTool = (dir: string, name: string, body: string) => {
 }
 
 /**
- * What the fake `gh` answers a call with: its output, a listing's pages, or
- * the error it fails with.
+ * What the fake `gh` answers a call with: its output, a JSON document it
+ * filters with the call's `--jq`, a listing's pages, or the error it fails
+ * with.
  */
 type Answer =
   | { readonly out: string }
+  | { readonly json: string }
   | { readonly pages: readonly [string, ...ReadonlyArray<string>] }
   | { readonly fail: string }
 
@@ -84,7 +86,10 @@ const argvOf = (file: string): ReadonlyArray<ReadonlyArray<string>> => {
  * only the fields a `--json` call asks for, as gh does (an answer jq can't
  * read, as given), and with a listing's first page alone unless the call
  * asks for every page with `--paginate`, when it prints each page in turn.
- * It fails as GitHub does for an endpoint `answers` doesn't hold, and
+ * An answer `{ json }` is filtered with the call's `--jq` as gh does, with
+ * raw strings, so a call that drops or changes its filter reads another
+ * part of the document. It fails as GitHub does for an endpoint `answers`
+ * doesn't hold, and
  * succeeds silently at any other command but `release create`. That one
  * refuses a body of more than 125000 bytes, as GitHub refuses one of more
  * than 125000 characters with HTTP 422: bytes, since GitHub doesn't say
@@ -113,6 +118,7 @@ const runScript = (
   mkdirSync(dir)
   for (const [key, answer] of Object.entries(answers))
     if ("out" in answer) writeFileSync(path.join(dir, answerFile(key)), answer.out)
+    else if ("json" in answer) writeFileSync(path.join(dir, `${answerFile(key)}.json`), answer.json)
     else if ("pages" in answer) {
       const [first, ...rest] = answer.pages
       writeFileSync(path.join(dir, answerFile(key)), first)
@@ -127,15 +133,19 @@ const runScript = (
       'key="$1 $2"',
       'fields=""',
       'paginate=""',
+      'filter=""',
       'previous=""',
       'for arg in "$@"; do',
       '  if [[ "$1" == api && "$arg" == repos/* ]]; then key="$arg"; fi',
       '  if [[ "$previous" == --json ]]; then fields="$arg"; fi',
       '  if [[ "$arg" == --paginate ]]; then paginate=1; fi',
+      '  if [[ "$previous" == --jq ]]; then filter="$arg"; fi',
       '  previous="$arg"',
       "done",
       "file=\"$GH_ANSWERS/$(printf '%s' \"$key\" | tr -c 'A-Za-z0-9._-' '_')\"",
       'if [[ -f "$file.fail" ]]; then cat "$file.fail" >&2; exit 1; fi',
+      'if [[ -f "$file.json" && -n "$filter" ]]; then jq -r "$filter" "$file.json"; exit $?; fi',
+      'if [[ -f "$file.json" ]]; then cat "$file.json"; exit 0; fi',
       'if [[ "$1" == release && "$2" == create ]]; then',
       '  body=""; generate=""; before=""',
       '  for arg in "$@"; do',
@@ -145,7 +155,7 @@ const runScript = (
       '    before="$arg"',
       "  done",
       "  generated=\"$GH_ANSWERS/$(printf '%s' \"repos/$GITHUB_REPOSITORY/releases/generate-notes\" | tr -c 'A-Za-z0-9._-' '_')\"",
-      '  if [[ -n "$generate" && -f "$generated" ]]; then body=$(cat "$generated"; printf x); body=${body%x}; fi',
+      '  if [[ -n "$generate" && -f "$generated.json" ]]; then body=$(jq -j .body "$generated.json"; printf x); body=${body%x}; fi',
       "  if (( $(printf '%s' \"$body\" | wc -c) > 125000 )); then",
       '    echo "HTTP 422: Validation Failed (https://api.github.com/repos/$GITHUB_REPOSITORY/releases)" >&2',
       '    echo "body is too long (maximum is 125000 characters)" >&2',
@@ -1083,6 +1093,8 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
   const LIMIT = 125_000
   const GENERATED =
     "## What's Changed\n* Add a block (#1)\n* Fix a crash (#2)\n\n**Full Changelog**: https://github.com/o/r/compare/v0.35.0...v0.35.1"
+  /** What GitHub answers the generate-notes call with: a name, which isn't the body, and the body. */
+  const notesAs = (body: string): Answer => ({ json: JSON.stringify({ name: "A name", body }) })
   const createIn = (
     env: Readonly<Record<string, string>>,
     notes: Answer,
@@ -1097,7 +1109,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
   const createWith = (notes: Answer, ...releases: ReadonlyArray<ReturnType<typeof release>>) =>
     createIn({}, notes, ...releases)
   const create = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
-    createWith({ out: GENERATED }, ...releases)
+    createWith(notesAs(GENERATED), ...releases)
   const created = (calls: ReadonlyArray<string>) =>
     calls.filter((call) => call.startsWith("release create"))
   /** The calls that ask GitHub to generate notes, as the arguments gh was given. */
@@ -1133,14 +1145,14 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
   })
 
   it("leaves the line breaks at the end of the generated notes out of the body, which gh prints one after", () => {
-    const { code, notes } = createWith({ out: `${GENERATED}\n\n` })
+    const { code, notes } = createWith(notesAs(`${GENERATED}\n\n`))
     expect({ code, notes }).toEqual({ code: 0, notes: GENERATED })
   })
 
   it("creates the draft with a short body that links the changes when the generated notes are too long for a release", () => {
     const size = Buffer.byteLength(TOO_LONG)
     expect(size).toBeGreaterThan(LIMIT)
-    const { code, out, notes, calls } = createWith({ out: TOO_LONG })
+    const { code, out, notes, calls } = createWith(notesAs(TOO_LONG))
     const body = notes ?? ""
     expect({
       code,
@@ -1167,7 +1179,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
   it("keeps notes of exactly the limit and falls back for one byte more", () => {
     const results = [LIMIT, LIMIT + 1].map((size) => {
       const text = "x".repeat(size)
-      const { code, out, notes } = createWith({ out: text })
+      const { code, out, notes } = createWith(notesAs(text))
       return {
         size,
         code,
@@ -1203,7 +1215,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     // that counted characters, with bash or wc, would keep the second.
     const results = [62_500, 62_501].map((characters) => {
       const text = "é".repeat(characters)
-      const { code, notes } = createIn({ LC_ALL: UTF8_LOCALE ?? "" }, { out: text })
+      const { code, notes } = createIn({ LC_ALL: UTF8_LOCALE ?? "" }, notesAs(text))
       return {
         characters,
         underInCharacters: text.length <= LIMIT,
@@ -1237,7 +1249,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
       {
         [RELEASES]: listing(),
-        [GENERATE]: { out: GENERATED },
+        [GENERATE]: notesAs(GENERATED),
         "release create": { fail: "HTTP 422: Validation Failed" },
       },
     )
@@ -1357,7 +1369,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
         { [RELEASES]: listing(...releases), [GENERATE]: notes },
       )
     const createBeta = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
-      createBetaWith({ out: GENERATED }, ...releases)
+      createBetaWith(notesAs(GENERATED), ...releases)
     /** A draft of the beta, as GitHub lists it, marked as a pre-release or not. */
     const draftOf = (version: string, marked: boolean, target = SHA) => ({
       ...release(version, "draft", target),
@@ -1386,7 +1398,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     })
 
     it("creates the draft marked as a pre-release with the short body too, when the notes are too long", () => {
-      const { code, out, calls, notes } = createBetaWith({ out: TOO_LONG })
+      const { code, out, calls, notes } = createBetaWith(notesAs(TOO_LONG))
       expect({
         code,
         created: created(calls),
@@ -1426,7 +1438,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
             release("v0.36.0-beta.1", "prerelease", OTHER),
             release("v0.35.0", "published", OTHER),
           ),
-          [GENERATE]: { out: GENERATED },
+          [GENERATE]: notesAs(GENERATED),
         },
       )
       expect({ code, created: created(calls), edited: edited(calls) }).toEqual({
