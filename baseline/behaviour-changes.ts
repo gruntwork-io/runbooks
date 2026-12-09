@@ -1,5 +1,5 @@
 /**
- * The fifty-five behaviour changes the rebuild makes on purpose
+ * The fifty-six behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -75,6 +75,7 @@ export type BehaviourChange =
   | "cloneTokenByHost"
   | "pullRequestProviderByToken"
   | "unnamedGitCredential"
+  | "cliInstallHint"
 
 interface Change {
   readonly before: string
@@ -733,6 +734,18 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A GitClone or pull request block with no gitAuthId, in a runbook with one git credential block, has no warning",
     after:
       "It has a configuration warning that names the block to write in gitAuthId, says what the block lacks without it, and says the block then waits for it to sign in",
+  },
+  /**
+   * GitAuth's hint when detection finds no login (`nothingFoundHintOf`,
+   * blocks/git-auth/block.ts). Today's app asked main whether gh and glab
+   * were installed (vcs:cli-status) to pick one of two hints. The rebuilt
+   * block says one that holds either way, so nothing probes for the CLI.
+   */
+  cliInstallHint: {
+    before:
+      "Signed out with nothing found, GitAuth says to run 'gh auth login' when gh is installed, and to install the GitHub CLI (gh) when it isn't; on GitLab, glab and the GitLab CLI",
+    after:
+      "It says one hint either way: run 'gh auth login' (install the GitHub CLI first if you don't have it), with glab and the GitLab CLI on GitLab, and --hostname and the host it pins when that isn't the provider's public one",
   },
 }
 
