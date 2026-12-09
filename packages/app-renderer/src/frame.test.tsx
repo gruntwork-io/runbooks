@@ -5898,6 +5898,35 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     expect(frame.dataset["completed"]).toBe("true")
   })
 
+  it("says why the engine refused to take a mark off a step that folds once done, while it is folded", async () => {
+    const user = userEvent.setup()
+    const live = makeLiveStore()
+    live.set({ blocks: new Map([["deploy", deploy({ markedDone: true })]]), instructionMode: true })
+    const answer = "The engine no longer has this block."
+    render(
+      <FollowingContext
+        value={{ ...followingViews(), live, markDone: () => Effect.succeed(answer) }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "deploy", autoCollapse: true })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const frame = screen.getByRole("region", { name: "<Example> block" })
+    expect(frame.dataset["folded"]).toBe("true")
+    expect(screen.queryByRole("status")).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Mark as done: deploy", pressed: true }))
+    expect(screen.getByRole("status").textContent).toBe(answer)
+    // Still folded, and still marked: the engine refused.
+    expect(frame.dataset["folded"]).toBe("true")
+    expect(frame.dataset["completed"]).toBe("true")
+  })
+
   describe("celebrating a Finish marked done", () => {
     // The library's one cannon, which the celebration makes once and fires twice for each celebration (`celebrate.ts`).
     const bursts: unknown[] = []

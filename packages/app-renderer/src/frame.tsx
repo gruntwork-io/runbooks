@@ -674,6 +674,12 @@ export function BlockFrame({
     doneOrMarked &&
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
+  const saying =
+    said === undefined ? null : (
+      <p className="block-said" role="status">
+        {said}
+      </p>
+    )
   // Nothing hides in instruction mode: each block says its condition instead.
   const condition = instructionMode && block._tag === "Configured" ? showWhenOf(block) : undefined
   // For a block that reads view data: its latest read's state, or None before the engine sends one,
@@ -744,6 +750,8 @@ export function BlockFrame({
           switching={view.class === "credential" && view.credential?._tag === "Switching"}
         />
       )}
+      {/* A folded block shows only this: what the engine said of a click on its corner's mark. */}
+      {folded ? saying : null}
       {folded ? null : (
         <>
           {bare || block.description === undefined ? null : (
@@ -787,11 +795,7 @@ export function BlockFrame({
                   kept={task?.keptOutputs === true}
                 />
               )}
-              {said === undefined ? null : (
-                <p className="block-said" role="status">
-                  {said}
-                </p>
-              )}
+              {saying}
               {instructed || task?.fromEarlierRun !== true ? null : (
                 <div className="block-earlier-run">
                   <EarlierRunBadge />
