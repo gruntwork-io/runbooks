@@ -223,9 +223,11 @@ export interface Launch {
    * `argument` is a clone File > Open from URL… made of this remote source,
    * which opens as remote (`LaunchRunbook`'s `remote`), as a launch that
    * names a remote source does. It is the source through
-   * `redactSourceCredentials`: a URL's user name and password, and the value
-   * of an `sshkey` parameter, are gone, and a `token` parameter and a
-   * `#fragment` stay.
+   * `redactSourceCredentials`: an http(s) URL and a scheme-less
+   * `user:password@host` lose their whole userinfo, an ssh:// URL keeps its
+   * user and loses its password, an scp-style `git@host:` address keeps its
+   * user, an `sshkey` parameter loses its value, and a `token` parameter and
+   * a `#fragment` stay.
    */
   readonly remote?: string
 }

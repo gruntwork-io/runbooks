@@ -3788,9 +3788,11 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  * - `remote`: `path` is in a clone main made of the remote source it
  *   holds (File > Open from URL…, or a launch that names a URL), at most
  *   `LIMITS.maxRemoteSourceLength` characters. Main sends it through
- *   `redactSourceCredentials`: a URL's user name and password, and the
- *   value of an `sshkey` parameter, are gone. A `token` parameter and a
- *   `#fragment` are still in it. The clone is in a folder of its own that
+ *   `redactSourceCredentials`: an http(s) URL and a scheme-less
+ *   `user:password@host` lose their whole userinfo, an ssh:// URL keeps its
+ *   user and loses its password, an scp-style `git@host:` address keeps its
+ *   user, and an `sshkey` parameter loses its value. A `token` parameter and
+ *   a `#fragment` are still in it. The clone is in a folder of its own that
  *   main removes as it starts and quits. Each session the engine opens on
  *   that runbook while it runs is remote (`SessionSummary`'s `remote`). The
  *   session a launch answers is one on a clone of that source, whichever
