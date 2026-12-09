@@ -1207,6 +1207,49 @@ describe("reading a saved session", () => {
     )
   })
 
+  it("reads a mark's empty payload as the mark, and any other payload of its kind as Unreadable", async () => {
+    const database = memorySessionDatabase()
+    await withStore(keep(), { database })
+    const payloads = [
+      ["empty", "{}"],
+      ["spaced", " { } "],
+      ["withKey", '{"x":1}'],
+      ["array", "[]"],
+      ["text", '"s"'],
+      ["number", "5"],
+      ["null", "null"],
+    ] as const
+    for (const [block, json] of payloads)
+      database.put(row({ block, kind: "markedDone", payload: testCiphertext(json) }))
+    const { result } = await withStore(
+      Effect.flatMap(SessionStore, (store) => Effect.map(store.latest(RUNBOOK), resumable)),
+      { database, cipher: { key: 1 } },
+    )
+    expect(
+      Option.map(result, ({ events }) => events.map(({ block, content }) => [block, content._tag])),
+    ).toEqual(
+      Option.some([
+        ["empty", "Read"],
+        ["spaced", "Read"],
+        ["withKey", "Unreadable"],
+        ["array", "Unreadable"],
+        ["text", "Unreadable"],
+        ["number", "Unreadable"],
+        ["null", "Unreadable"],
+      ]),
+    )
+    expect(
+      Option.map(result, ({ events }) =>
+        events.flatMap(({ content }) => (content._tag === "Read" ? [content.saved] : [])),
+      ),
+    ).toEqual(
+      Option.some([
+        { kind: "markedDone", payload: {} },
+        { kind: "markedDone", payload: {} },
+      ]),
+    )
+  })
+
   it("finds no session for a row whose id the engine did not make", async () => {
     const database = memorySessionDatabase()
     const { result } = await withStore(
