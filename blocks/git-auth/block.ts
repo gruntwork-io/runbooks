@@ -230,15 +230,17 @@ const TOKEN_VARIABLES: Record<GitProvider, string> = {
 }
 
 /**
- * Today's hint when detection found nothing, after "No existing
- * credentials found.": each provider's token variable and CLI sign-in,
- * at the host the block pins.
+ * The hint when detection found nothing, after "No existing credentials
+ * found.": each provider's token variable and CLI sign-in, at the host the
+ * block pins, and to install the CLI first. It holds whether or not the CLI
+ * is installed, so nothing probes for it.
  */
 const nothingFoundHintOf = (p: GitAuthProps): string => {
   const offered = providersOf(p)
   const host = offered.length === 1 ? pinnedHost(p) : undefined
   const logins = offered.map((provider) => `'${loginCommand(provider, host)}'`)
-  return `Sign in below, set ${eitherOf(offered.map((provider) => TOKEN_VARIABLES[provider]))}, or run ${eitherOf(logins)}.`
+  const clis = offered.map((provider) => `the ${PROVIDER_LABELS[provider]} CLI`)
+  return `Sign in below, set ${eitherOf(offered.map((provider) => TOKEN_VARIABLES[provider]))}, or run ${eitherOf(logins)} (install ${eitherOf(clis)} first if you don't have it).`
 }
 
 /** Today's GitLab Instance URL field, in the token's form under the host picker. */
