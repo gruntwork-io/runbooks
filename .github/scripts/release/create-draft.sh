@@ -7,10 +7,10 @@ set -euo pipefail
 # It refuses a draft of the version that targets another commit, a version
 # already published, and a version with more than one draft.
 #
-# The draft's body is GitHub's generated notes since PREVIOUS when they fit
-# the most a release body holds, and else a short note that says so and links
-# the changes since PREVIOUS: GitHub refuses a longer body, and the release
-# notes written by hand replace either one.
+# The draft's body is GitHub's generated notes since PREVIOUS, less the line
+# breaks at their end, when they fit the most a release body holds, and else a
+# short note that says so and links the changes since PREVIOUS: GitHub refuses
+# a longer body, and the release notes written by hand replace either one.
 #
 # A beta, vX.Y.Z-beta.N, is marked as a pre-release, so that publishing it
 # never makes it the latest release: an installed release is offered the
@@ -33,14 +33,21 @@ set -euo pipefail
 # characters of the same text, so notes it passes are accepted whether GitHub
 # counts characters or bytes. A count of characters made with bash or wc
 # changes with the locale; wc -c does not.
+#
+# Not covered: a stored release body ends its lines with CRLF. If GitHub
+# counts a body after turning each \n into \r\n, notes within one byte per
+# line of the limit still get a 422 from gh release create. The recovery is
+# a draft made by hand, which the next run reuses.
 readonly NOTES_LIMIT=125000
 
 readonly BETA_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$'
 
-# Prints the body of a draft whose generated notes, of $1 bytes, are too long.
+# Prints the body of the draft of version $3 of repository $4, whose generated
+# notes since tag $2, of $1 bytes, are too long for a release.
 function short_notes {
+	local size=$1 previous=$2 version=$3 repository=$4
 	printf "GitHub's generated list of changes since %s is too long for a release: %s bytes, and a release body holds at most %s characters.\n\n**Full Changelog**: https://github.com/%s/compare/%s...%s" \
-		"$PREVIOUS" "$1" "$NOTES_LIMIT" "$GITHUB_REPOSITORY" "$PREVIOUS" "$VERSION"
+		"$previous" "$size" "$NOTES_LIMIT" "$repository" "$previous" "$version"
 }
 
 function main {
@@ -85,7 +92,7 @@ function main {
 		# The tag needn't exist: target_commitish says where it will be.
 		local notes size body
 		if ! notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$VERSION" -f target_commitish="$COMMIT" -f previous_tag_name="$PREVIOUS" --jq .body); then
-			echo "::error::Could not generate the release notes of $VERSION since $PREVIOUS (the error gh printed is above), so the draft was not created."
+			echo "::error::Could not generate the release notes of $VERSION since $PREVIOUS (the error gh printed is above), so the draft was not created. Run the workflow again: the call may succeed."
 			exit 1
 		fi
 		size=$(printf '%s' "$notes" | wc -c | tr -d ' ')
@@ -93,7 +100,7 @@ function main {
 			body=$notes
 			printf "The draft's body is GitHub's generated notes since %s (%s of %s bytes).\n" "$PREVIOUS" "$size" "$NOTES_LIMIT"
 		else
-			body=$(short_notes "$size")
+			body=$(short_notes "$size" "$PREVIOUS" "$VERSION" "$GITHUB_REPOSITORY")
 			echo "::warning::GitHub's generated notes since $PREVIOUS are $size bytes, over the $NOTES_LIMIT characters a release body holds: the draft's body is a short note that links the changes since $PREVIOUS, for the release notes to replace."
 		fi
 		# Through standard input: no temporary file to clean up, and a body near
