@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test"
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -53,11 +54,13 @@ const writeTool = (dir: string, name: string, body: string) => {
 }
 
 /**
- * What the fake `gh` answers a call with: its output, a listing's pages, or
- * the error it fails with.
+ * What the fake `gh` answers a call with: its output, a JSON document it
+ * filters with the call's `--jq`, a listing's pages, or the error it fails
+ * with.
  */
 type Answer =
   | { readonly out: string }
+  | { readonly json: string }
   | { readonly pages: readonly [string, ...ReadonlyArray<string>] }
   | { readonly fail: string }
 
@@ -83,11 +86,21 @@ const argvOf = (file: string): ReadonlyArray<ReadonlyArray<string>> => {
  * only the fields a `--json` call asks for, as gh does (an answer jq can't
  * read, as given), and with a listing's first page alone unless the call
  * asks for every page with `--paginate`, when it prints each page in turn.
- * It fails as GitHub does for an endpoint `answers` doesn't hold, and
- * succeeds silently at any other command. It records each call's
- * arguments, a line a call and as the list gh was given, and the script's
- * step outputs. `bash` runs the script, and `tools` are more fake commands
- * on PATH, each a name and its bash body.
+ * An answer `{ json }` is filtered with the call's `--jq` as gh does, with
+ * raw strings, so a call that drops or changes its filter reads another
+ * part of the document. It fails as GitHub does for an endpoint `answers`
+ * doesn't hold, and
+ * succeeds silently at any other command but `release create`. That one
+ * refuses a body of more than 125000 bytes, as GitHub refuses one of more
+ * than 125000 characters with HTTP 422: bytes, since GitHub doesn't say
+ * whether it counts characters or bytes, and a script that stays under the
+ * limit in bytes stays under it in either. Its body is `--notes-file`'s,
+ * from a file or from standard input (`-`), or, for `--generate-notes`, the
+ * answer for the generate-notes endpoint, read as given, line breaks at its
+ * end included, as gh posts it. It records each call's arguments,
+ * a line a call and as the list gh was given, the body a draft was created
+ * with, and the script's step outputs. `bash` runs the script, and `tools`
+ * are more fake commands on PATH, each a name and its bash body.
  */
 const runScript = (
   script: string,
@@ -105,6 +118,7 @@ const runScript = (
   mkdirSync(dir)
   for (const [key, answer] of Object.entries(answers))
     if ("out" in answer) writeFileSync(path.join(dir, answerFile(key)), answer.out)
+    else if ("json" in answer) writeFileSync(path.join(dir, `${answerFile(key)}.json`), answer.json)
     else if ("pages" in answer) {
       const [first, ...rest] = answer.pages
       writeFileSync(path.join(dir, answerFile(key)), first)
@@ -119,15 +133,37 @@ const runScript = (
       'key="$1 $2"',
       'fields=""',
       'paginate=""',
+      'filter=""',
       'previous=""',
       'for arg in "$@"; do',
       '  if [[ "$1" == api && "$arg" == repos/* ]]; then key="$arg"; fi',
       '  if [[ "$previous" == --json ]]; then fields="$arg"; fi',
       '  if [[ "$arg" == --paginate ]]; then paginate=1; fi',
+      '  if [[ "$previous" == --jq ]]; then filter="$arg"; fi',
       '  previous="$arg"',
       "done",
       "file=\"$GH_ANSWERS/$(printf '%s' \"$key\" | tr -c 'A-Za-z0-9._-' '_')\"",
       'if [[ -f "$file.fail" ]]; then cat "$file.fail" >&2; exit 1; fi',
+      'if [[ -f "$file.json" && -n "$filter" ]]; then jq -r "$filter" "$file.json"; exit $?; fi',
+      'if [[ -f "$file.json" ]]; then cat "$file.json"; exit 0; fi',
+      'if [[ "$1" == release && "$2" == create ]]; then',
+      '  body=""; generate=""; before=""',
+      '  for arg in "$@"; do',
+      '    if [[ "$before" == --notes-file && "$arg" == - ]]; then body=$(cat; printf x); body=${body%x}; fi',
+      '    if [[ "$before" == --notes-file && "$arg" != - ]]; then body=$(cat "$arg"; printf x); body=${body%x}; fi',
+      '    if [[ "$arg" == --generate-notes ]]; then generate=1; fi',
+      '    before="$arg"',
+      "  done",
+      "  generated=\"$GH_ANSWERS/$(printf '%s' \"repos/$GITHUB_REPOSITORY/releases/generate-notes\" | tr -c 'A-Za-z0-9._-' '_')\"",
+      '  if [[ -n "$generate" && -f "$generated.json" ]]; then body=$(jq -j .body "$generated.json"; printf x); body=${body%x}; fi',
+      "  if (( $(printf '%s' \"$body\" | wc -c) > 125000 )); then",
+      '    echo "HTTP 422: Validation Failed (https://api.github.com/repos/$GITHUB_REPOSITORY/releases)" >&2',
+      '    echo "body is too long (maximum is 125000 characters)" >&2',
+      "    exit 1",
+      "  fi",
+      '  printf \'%s\' "$body" >"$GH_NOTES"',
+      "  exit 0",
+      "fi",
       `if [[ -f "$file" && -n "$fields" ]]; then jq -c --arg fields "$fields" '($fields | split(",")) as $asked | with_entries(select(.key as $key | any($asked[]; . == $key)))' "$file" 2>/dev/null || cat "$file"; exit 0; fi`,
       'if [[ -f "$file" && -n "$paginate" && -f "$file.more" ]]; then cat "$file"; echo; cat "$file.more"; exit 0; fi',
       'if [[ -f "$file" ]]; then cat "$file"; exit 0; fi',
@@ -139,6 +175,7 @@ const runScript = (
   const calls = path.join(run, "calls")
   const argv = path.join(run, "argv")
   const output = path.join(run, "output")
+  const notes = path.join(run, "notes")
   writeFileSync(calls, "")
   writeFileSync(argv, "")
   writeFileSync(output, "")
@@ -151,6 +188,7 @@ const runScript = (
       GITHUB_OUTPUT: output,
       GH_CALLS: calls,
       GH_ARGV: argv,
+      GH_NOTES: notes,
       GH_ANSWERS: dir,
       ...env,
     },
@@ -161,8 +199,10 @@ const runScript = (
   return {
     code: result.exitCode,
     out: result.stdout.toString(),
+    err: result.stderr.toString(),
     calls: lines(calls),
     argv: argvOf(argv),
+    notes: existsSync(notes) ? readFileSync(notes, "utf8") : undefined,
     outputs: Object.fromEntries(
       lines(output).map((line) => [
         line.slice(0, line.indexOf("=")),
@@ -1043,24 +1083,195 @@ describe("Validate Release in release.yml: CI passed at the commit", () => {
 
 describe("Validate Release in release.yml: create the draft, or reuse it on a rerun", () => {
   const SCRIPT = ".github/scripts/release/create-draft.sh"
-  const create = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+  const GENERATE = "repos/o/r/releases/generate-notes"
+  /** A UTF-8 locale this machine has: `C.utf8` on the Ubuntu runner, `en_US.UTF-8` on a Mac. */
+  const UTF8_LOCALE = Bun.spawnSync(["locale", "-a"])
+    .stdout.toString()
+    .split("\n")
+    .find((name) => /^(C|en_US)\.utf-?8$/iu.test(name))
+  /** The most a release body holds, which GitHub gives as characters. */
+  const LIMIT = 125_000
+  const GENERATED =
+    "## What's Changed\n* Add a block (#1)\n* Fix a crash (#2)\n\n**Full Changelog**: https://github.com/o/r/compare/v0.35.0...v0.35.1"
+  /** What GitHub answers the generate-notes call with: a name, which isn't the body, and the body. */
+  const notesAs = (body: string): Answer => ({ json: JSON.stringify({ name: "A name", body }) })
+  const createIn = (
+    env: Readonly<Record<string, string>>,
+    notes: Answer,
+    ...releases: ReadonlyArray<ReturnType<typeof release>>
+  ) =>
     runScript(
       SCRIPT,
       [],
-      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
-      { [RELEASES]: listing(...releases) },
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0", ...env },
+      { [RELEASES]: listing(...releases), [GENERATE]: notes },
     )
+  const createWith = (notes: Answer, ...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+    createIn({}, notes, ...releases)
+  const create = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+    createWith(notesAs(GENERATED), ...releases)
   const created = (calls: ReadonlyArray<string>) =>
     calls.filter((call) => call.startsWith("release create"))
+  /** The calls that ask GitHub to generate notes, as the arguments gh was given. */
+  const generating = (argv: ReadonlyArray<ReadonlyArray<string>>) =>
+    argv.filter((args) => args.includes(GENERATE))
+  /** The `-f` fields a call was given, in name order: the order gh is given them in doesn't matter. */
+  const fieldsOf = (args: ReadonlyArray<string>) =>
+    args.filter((_, index) => args[index - 1] === "-f").sort()
+  /** The warning lines of a run's output. */
+  const warnings = (out: string) => out.split("\n").filter((line) => line.startsWith("::warning"))
+  /** Notes of a PR list's shape, of more than a release body holds. */
+  const TOO_LONG = Array.from({ length: 9000 }, (_, index) => `* Add a thing (#${index})`).join(
+    "\n",
+  )
 
-  it("creates a draft of the version, pinned to the commit and titled with the version, when it has no release", () => {
-    const { code, calls } = create(release("v0.35.0", "published", OTHER))
-    expect({ code, created: created(calls) }).toEqual({
+  it("creates a draft of the version, pinned to the commit and titled with the version, with GitHub's generated notes since the previous tag, without their trailing line breaks, when they fit a release body", () => {
+    const { code, out, notes, argv, calls } = create(release("v0.35.0", "published", OTHER))
+    expect({
+      code,
+      notes,
+      generated: generating(argv).map(fieldsOf),
+      created: created(calls),
+      says: out.includes("GitHub's generated notes since v0.35.0"),
+      warnings: warnings(out),
+    }).toEqual({
       code: 0,
-      created: [
-        `release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --generate-notes --notes-start-tag v0.35.0`,
-      ],
+      notes: GENERATED,
+      generated: [["previous_tag_name=v0.35.0", `tag_name=v0.35.1`, `target_commitish=${SHA}`]],
+      created: [`release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --notes-file -`],
+      says: true,
+      warnings: [],
     })
+  })
+
+  it("leaves the line breaks at the end of the generated notes out of the body, which gh prints one after", () => {
+    const { code, notes } = createWith(notesAs(`${GENERATED}\n\n`))
+    expect({ code, notes }).toEqual({ code: 0, notes: GENERATED })
+  })
+
+  it("creates the draft with a short body that links the changes when the generated notes are too long for a release", () => {
+    const size = Buffer.byteLength(TOO_LONG)
+    expect(size).toBeGreaterThan(LIMIT)
+    const { code, out, notes, calls } = createWith(notesAs(TOO_LONG))
+    const body = notes ?? ""
+    expect({
+      code,
+      created: created(calls),
+      missing: [
+        "GitHub's generated list of changes since v0.35.0 is too long",
+        `${size} bytes`,
+        `${LIMIT} characters`,
+        "https://github.com/o/r/compare/v0.35.0...v0.35.1",
+      ].filter((part) => !body.includes(part)),
+      short: body.length < 500,
+      keeps: body.includes("Add a thing"),
+      warned: warnings(out).map((line) => line.includes(`${size} bytes`)),
+    }).toEqual({
+      code: 0,
+      created: [`release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --notes-file -`],
+      missing: [],
+      short: true,
+      keeps: false,
+      warned: [true],
+    })
+  })
+
+  it("keeps notes of exactly the limit and falls back for one byte more", () => {
+    const results = [LIMIT, LIMIT + 1].map((size) => {
+      const text = "x".repeat(size)
+      const { code, out, notes } = createWith(notesAs(text))
+      return {
+        size,
+        code,
+        kept: notes === text,
+        fellBack: (notes ?? "").includes(`${size} bytes`),
+        warned: warnings(out).length,
+      }
+    })
+    expect(results).toEqual([
+      { size: LIMIT, code: 0, kept: true, fellBack: false, warned: 0 },
+      { size: LIMIT + 1, code: 0, kept: false, fellBack: true, warned: 1 },
+    ])
+  })
+
+  it("runs the next test in a locale where bash and wc count a character that takes two bytes as one", () => {
+    const counts = Bun.spawnSync(
+      [
+        "bash",
+        "-c",
+        'x=é; echo "${#x} $(printf %s "$x" | wc -m | tr -d " ") $(printf %s "$x" | wc -c | tr -d " ")"',
+      ],
+      { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: UTF8_LOCALE ?? "" } },
+    )
+    expect({ locale: UTF8_LOCALE !== undefined, counts: counts.stdout.toString().trim() }).toEqual({
+      locale: true,
+      counts: "1 1 2",
+    })
+  })
+
+  it("counts bytes, so notes of fewer characters than the limit but more bytes fall back", () => {
+    // "é" is one character and two bytes: GitHub says characters, and
+    // doesn't say it never counts bytes. Under the UTF-8 locale a script
+    // that counted characters, with bash or wc, would keep the second.
+    const results = [62_500, 62_501].map((characters) => {
+      const text = "é".repeat(characters)
+      const { code, notes } = createIn({ LC_ALL: UTF8_LOCALE ?? "" }, notesAs(text))
+      return {
+        characters,
+        underInCharacters: text.length <= LIMIT,
+        code,
+        kept: notes === text,
+        fellBack: (notes ?? "").includes(`${Buffer.byteLength(text)} bytes`),
+      }
+    })
+    expect(results).toEqual([
+      { characters: 62_500, underInCharacters: true, code: 0, kept: true, fellBack: false },
+      { characters: 62_501, underInCharacters: true, code: 0, kept: false, fellBack: true },
+    ])
+  })
+
+  it("refuses when GitHub can't generate the notes, naming the version and the tag, creating nothing", () => {
+    const result = createWith({ fail: "gh: HTTP 502" })
+    expect({
+      ...refusal(result, [
+        "Could not generate the release notes of v0.35.1 since v0.35.0",
+        "so the draft was not created",
+        "Run the workflow again",
+      ]),
+      created: created(result.calls),
+    }).toEqual({ ...REFUSED, created: [] })
+  })
+
+  it("fails when GitHub refuses the draft, and doesn't say it was created", () => {
+    const result = runScript(
+      SCRIPT,
+      [],
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+      {
+        [RELEASES]: listing(),
+        [GENERATE]: notesAs(GENERATED),
+        "release create": { fail: "HTTP 422: Validation Failed" },
+      },
+    )
+    expect({
+      code: result.code,
+      created: created(result.calls),
+      says: result.out.includes("Created the draft release"),
+    }).toEqual({
+      code: 1,
+      created: [`release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --notes-file -`],
+      says: false,
+    })
+  })
+
+  it("asks GitHub for no notes when it reuses a draft or refuses", () => {
+    const results = [
+      create(release("v0.35.1", "draft")),
+      create(release("v0.35.1", "draft", OTHER)),
+      create(release("v0.35.1", "published")),
+      create(release("v0.35.1", "draft"), release("v0.35.1", "draft")),
+    ].map(({ argv }) => generating(argv))
+    expect(results).toEqual([[], [], [], []])
   })
 
   it("reuses the version's draft when it targets the commit, so a failed build can run again", () => {
@@ -1147,13 +1358,18 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
   })
   describe("a beta, vX.Y.Z-beta.N", () => {
     const BETA = "v0.36.0-beta.2"
-    const createBeta = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+    const createBetaWith = (
+      notes: Answer,
+      ...releases: ReadonlyArray<ReturnType<typeof release>>
+    ) =>
       runScript(
         SCRIPT,
         [],
         { VERSION: BETA, COMMIT: SHA, PREVIOUS: "v0.36.0-beta.1" },
-        { [RELEASES]: listing(...releases) },
+        { [RELEASES]: listing(...releases), [GENERATE]: notes },
       )
+    const createBeta = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+      createBetaWith(notesAs(GENERATED), ...releases)
     /** A draft of the beta, as GitHub lists it, marked as a pre-release or not. */
     const draftOf = (version: string, marked: boolean, target = SHA) => ({
       ...release(version, "draft", target),
@@ -1163,13 +1379,52 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       calls.filter((call) => call.startsWith("release edit"))
 
     it("creates the draft marked as a pre-release, pinned to the commit, with notes from the tag it was given", () => {
-      const { code, calls } = createBeta(release("v0.36.0-beta.1", "prerelease", OTHER))
-      expect({ code, created: created(calls) }).toEqual({
+      const { code, calls, argv, notes } = createBeta(
+        release("v0.36.0-beta.1", "prerelease", OTHER),
+      )
+      expect({
+        code,
+        created: created(calls),
+        from: generating(argv).map((args) => args.filter((arg) => arg.startsWith("previous_tag"))),
+        notes,
+      }).toEqual({
         code: 0,
         created: [
-          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --generate-notes --notes-start-tag v0.36.0-beta.1`,
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --notes-file -`,
         ],
+        from: [["previous_tag_name=v0.36.0-beta.1"]],
+        notes: GENERATED,
       })
+    })
+
+    it("creates the draft marked as a pre-release with the short body too, when the notes are too long", () => {
+      const { code, out, calls, notes } = createBetaWith(notesAs(TOO_LONG))
+      expect({
+        code,
+        created: created(calls),
+        links: (notes ?? "").includes(
+          "https://github.com/o/r/compare/v0.36.0-beta.1...v0.36.0-beta.2",
+        ),
+        warned: warnings(out).length,
+      }).toEqual({
+        code: 0,
+        created: [
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --notes-file -`,
+        ],
+        links: true,
+        warned: 1,
+      })
+    })
+
+    it("asks GitHub for no notes when it reuses a beta's draft, marking it as a pre-release or not", () => {
+      const results = [draftOf(BETA, true), draftOf(BETA, false)].map((draft) => {
+        const { code, argv, calls } = createBeta(draft)
+        return { code, generated: generating(argv), created: created(calls) }
+      })
+      expect(results).toEqual([
+        { code: 0, generated: [], created: [] },
+        { code: 0, generated: [], created: [] },
+      ])
     })
 
     it("creates a release's draft as before, not marked as a pre-release, though betas of it are published", () => {
@@ -1183,13 +1438,12 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
             release("v0.36.0-beta.1", "prerelease", OTHER),
             release("v0.35.0", "published", OTHER),
           ),
+          [GENERATE]: notesAs(GENERATED),
         },
       )
       expect({ code, created: created(calls), edited: edited(calls) }).toEqual({
         code: 0,
-        created: [
-          `release create v0.36.0 --draft --target ${SHA} --title v0.36.0 --generate-notes --notes-start-tag v0.35.0`,
-        ],
+        created: [`release create v0.36.0 --draft --target ${SHA} --title v0.36.0 --notes-file -`],
         edited: [],
       })
     })
@@ -1269,7 +1523,7 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       expect({ code, created: created(calls), edited: edited(calls) }).toEqual({
         code: 0,
         created: [
-          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --generate-notes --notes-start-tag v0.36.0-beta.1`,
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --notes-file -`,
         ],
         edited: [],
       })
