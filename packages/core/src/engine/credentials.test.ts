@@ -4692,6 +4692,38 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       ])
     })
 
+    // The provider the block had is the one with the form's listing and, once a sign-in is made, the login.
+    // Fails if a lookup that finds nothing hands the block its own provider and closes the one it had:
+    // the same number of providers is opened and closed either way, so only a sign-in tells them apart.
+    it("keeps the provider it had when a lookup at a host picked finds nothing: the sign-in after it is made on that one", async () => {
+      let opened = 0
+      const signedInOn: Array<number> = []
+      const marked = (): ScriptedProvider => {
+        const mine = (opened += 1)
+        const base = atGitLab()
+        return {
+          ...base,
+          signIn: (method, fields, constraints) => {
+            signedInOn.push(mine)
+            return base.signIn?.(method, fields, constraints) ?? Stream.never
+          },
+        }
+      }
+      await withCloud(FORM_BLOCK, { git: marked }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", lookAt("github.com"))
+          yield* rb.until("git", "Detecting")
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", { ...SIGN_IN, targets: { host: "gitlab.com" } })
+          yield* rb.until("git", "Ready")
+        }),
+      )
+      // The block's own is the first opened, the lookup's the second.
+      expect(opened).toBe(2)
+      expect(signedInOn).toEqual([1])
+    })
+
     it("takes the targets only from the signed-out form, each one it lists at its level, and refuses others, an agent's too, with nothing moved", async () => {
       const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
         Effect.provideService(command, Caller, { origin: "agent" })
