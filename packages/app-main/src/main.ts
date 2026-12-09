@@ -22,13 +22,16 @@
  *   the web (`embeds.ts`). Only the local one serves a runbook's assets to
  *   a guest, and only it types a page, a stylesheet or a script. The
  *   window's policy is the same: a guest is a page of its own.
- * - It never navigates away from its page and opens no other window. A link
- *   to an http or https page opens in the browser instead, and a mailto link
- *   in the mail app: the links the window's walk makes clickable.
+ * - It never navigates away from its page and opens no other window. Its
+ *   page may load itself again (`isPageUrl`). A link to an http or https
+ *   page opens in the browser instead, and a mailto link in the mail app:
+ *   the links the window's walk makes clickable.
  *
  * Unpackaged, with ELECTRON_RENDERER_URL set (`electron-vite dev`), it loads
  * that dev server's page, under the same CSP plus the scripts and styles the
- * dev server tags and its socket.
+ * dev server tags and its socket. Vite's client reloads that page for a full
+ * reload, as after a change it can't hot-swap or once the server is back
+ * after its socket closed.
  *
  * It hosts the engine (`engine.ts`), which keeps its files in the user data
  * folder, and reads the process's environment once, here, for its runs.
@@ -127,7 +130,7 @@ import {
   watchModeOf,
 } from "./launch.ts"
 import { allowLogDownloads, pageOrigin } from "./logs/downloads.ts"
-import { APP_PAGE, pageFile } from "./pageScheme.ts"
+import { APP_PAGE, isPageUrl, pageFile } from "./pageScheme.ts"
 import { grants } from "./clipboardPermission.ts"
 import { notFound } from "./pathGuard.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
@@ -700,6 +703,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     return { action: "deny" }
   })
   appWindow.webContents.on("will-navigate", (event, url) => {
+    if (isPageUrl(url, page)) return
     event.preventDefault()
     openInBrowser(url)
   })
