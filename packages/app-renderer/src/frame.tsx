@@ -710,7 +710,11 @@ export function BlockFrame({
           </header>
           <div className="block-corner">
             {marks && block.id !== undefined ? (
-              <MarkDoneButton marked={marked} onToggle={toggleMark(block.id)} />
+              <MarkDoneButton
+                marked={marked}
+                name={block.title ?? block.idAsWritten ?? block.id}
+                onToggle={toggleMark(block.id)}
+              />
             ) : null}
             {block.id === undefined ? null : <BlockIdBadge id={block.idAsWritten ?? block.id} />}
             {folds && doneOrMarked ? (

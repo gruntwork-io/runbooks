@@ -143,16 +143,16 @@ test.describe("a block's frame", () => {
       await expect(progress).toHaveAttribute("aria-valuetext", "0 of 1 step done")
     }
     await unmarked()
-    await expect(block.getByRole("button", { name: "Mark step as done" })).toHaveText(
+    await expect(block.getByRole("button", { name: "Mark as done", pressed: false })).toHaveText(
       "Mark as done",
     )
 
-    await block.getByRole("button", { name: "Mark step as done" }).click()
+    await block.getByRole("button", { name: "Mark as done", pressed: false }).click()
     await expect(block).toHaveAttribute("data-completed", "true")
     await expect(progress).toHaveAttribute("aria-valuetext", "1 of 1 step done")
     // The mark leaves its status: it still waits for trust, which instruction mode never asks.
     await expect(block).toHaveAttribute("data-status", "Blocked")
-    const marked = block.getByRole("button", { name: "Mark step as not done" })
+    const marked = block.getByRole("button", { name: "Mark as done", pressed: true })
     await expect(marked).toHaveText("Done")
     // Green, as a block a run finished is (app.css's `.block[data-status="Done"]`).
     await expect(block).toHaveCSS(

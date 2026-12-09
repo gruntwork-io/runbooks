@@ -5758,7 +5758,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     view("deploy", status, { actions: ["run"], instruction: DEPLOY, ...fields })
   const IDLE = { _tag: "Idle" }
   /** How many times `shown` offers the mark. */
-  const offers = (shown: string) => shown.split('aria-label="Mark step as done"').length - 1
+  const offers = (shown: string) => shown.split('aria-label="Mark as done: ').length - 1
 
   it("offers each progress step Mark as done first in its corner, a task, a sign-in and a form alike, and none out of instruction mode, on a misconfigured block, which is no step, or on a block with no id", () => {
     const shown = (on: boolean) =>
@@ -5792,7 +5792,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const on = shown(true)
     expect(offers(on)).toBe(3)
     expect(on).toContain(
-      '<div class="block-corner"><button type="button" class="block-mark" aria-pressed="false" aria-label="Mark step as done">',
+      '<div class="block-corner"><button type="button" class="block-mark" aria-pressed="false" aria-label="Mark as done: deploy">',
     )
     expect(on).toContain("Mark as done</button>")
     expect(on).not.toContain("data-completed")
@@ -5808,7 +5808,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       )
     const on = shown(true)
     expect(on).toContain('data-completed="true"')
-    expect(on).toContain('aria-pressed="true" aria-label="Mark step as not done">')
+    expect(on).toContain('aria-pressed="true" aria-label="Mark as done: deploy">')
     expect(on).toContain("Done</button>")
     const off = shown(false)
     expect(off).not.toContain("data-completed")
@@ -5817,6 +5817,25 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     expect(appliedBy('.block[data-status][data-completed="true"]')).toContain(
       "border-success/30 bg-success-muted",
     )
+  })
+
+  it("names each step's mark by its title, or its id with none, with the words it shows in it, marked as one line and cut, pressed or not", () => {
+    const labelOf = (title: string | undefined, fields: Record<string, unknown> = {}) => {
+      const shown = page(
+        inInstructionMode(followingViews(deploy(fields))),
+        placed({ id: "deploy", ...(title === undefined ? {} : { title }) }),
+      )
+      return /class="block-mark"[^>]* aria-label="([^"]*)"/.exec(shown)?.[1]
+    }
+    expect(labelOf("Deploy the app")).toBe("Mark as done: Deploy the app")
+    // Each step's name is its own, and it holds what the button shows, which a checkbox's name must: the pressed state says whether it is done.
+    expect(labelOf("Deploy the app", { markedDone: true })).toBe("Mark as done: Deploy the app")
+    expect(labelOf(undefined)).toBe("Mark as done: deploy")
+    expect(labelOf("Deploy\u202E the\tapp")).toBe("Mark as done: Deploy[U+202E] the[U+0009]app")
+    const cut = labelOf("x".repeat(500))
+    expect(cut?.startsWith("Mark as done: xxx")).toBe(true)
+    expect(cut?.endsWith("…")).toBe(true)
+    expect(cut!.length).toBeLessThan(120)
   })
 
   it("folds a step that asks to once it is marked done, as a run's done does, with Open", () => {
@@ -5861,7 +5880,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
         />
       </FollowingContext>,
     )
-    await user.click(screen.getByRole("button", { name: "Mark step as done" }))
+    await user.click(screen.getByRole("button", { name: "Mark as done: deploy", pressed: false }))
     expect(asked).toEqual([["deploy", true]])
     // The engine's MarkedDoneChanged, as the window reads the block again.
     inReact(() =>
@@ -5870,7 +5889,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const frame = screen.getByRole("region", { name: "<Example> block" })
     expect(frame.dataset["completed"]).toBe("true")
     answer = "The engine no longer has this block."
-    await user.click(screen.getByRole("button", { name: "Mark step as not done" }))
+    await user.click(screen.getByRole("button", { name: "Mark as done: deploy", pressed: true }))
     expect(asked).toEqual([
       ["deploy", true],
       ["deploy", false],
@@ -5953,7 +5972,7 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       })
       const engineHolds = (marked: ReadonlyArray<string>) =>
         inReact(() => live.set({ ...live.get(), blocks: viewsOf(marked) }))
-      const marks = () => screen.getAllByRole("button", { name: /^Mark step as (not )?done$/ })
+      const marks = () => screen.getAllByRole("button", { name: /^Mark as done: / })
 
       // Asked twice before the view changed: the engine does nothing the second time, and it is one celebration.
       await user.dblClick(marks()[0]!)

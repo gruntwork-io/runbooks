@@ -159,7 +159,7 @@ test.describe("Finish in the window", () => {
     }
     const first = await launch(instructed)
     const setup = first.page.locator("#runbook-block-setup")
-    await setup.getByRole("button", { name: "Mark step as done" }).click()
+    await setup.getByRole("button", { name: "Mark as done", pressed: false }).click()
     await expect(setup).toHaveAttribute("data-completed", "true")
     await first.app.close()
 
@@ -172,7 +172,7 @@ test.describe("Finish in the window", () => {
     const done = second.page.locator("#runbook-block-done")
     // Untrusted, it waits for trust, which a mark doesn't need.
     await expect(done).toHaveAttribute("data-status", "Blocked")
-    await done.getByRole("button", { name: "Mark step as done" }).click()
+    await done.getByRole("button", { name: "Mark as done", pressed: false }).click()
     await expect(done).toHaveAttribute("data-completed", "true")
     await expect(confetti(second.page)).toHaveCount(1)
     await second.app.close()
@@ -182,7 +182,9 @@ test.describe("Finish in the window", () => {
     const setupAgain = third.page.locator("#runbook-block-setup")
     await expect(setupAgain).toHaveAttribute("data-status", "Blocked")
     await expect(setupAgain).not.toHaveAttribute("data-completed")
-    await expect(setupAgain.getByRole("button", { name: "Mark step as done" })).toBeVisible()
+    await expect(
+      setupAgain.getByRole("button", { name: "Mark as done", pressed: false }),
+    ).toBeVisible()
   })
 
   test("draws a Finish's next steps and success message only once it passes, with confetti that Escape clears; a warning draws neither and fires none", async ({

@@ -160,7 +160,7 @@ describe("a form block's frame", () => {
     const { asked } = page(viewOf({ _tag: "Idle" }, ["run", "setValues"]), true)
     await user.type(screen.getByRole("textbox", { name: "Region*" }), "e")
     expect(actionButtons()).toEqual([])
-    expect(screen.getByRole("button", { name: "Mark step as done" })).toBeDefined()
+    expect(screen.getByRole("button", { name: "Mark as done: config" })).toBeDefined()
     expect(asked).toEqual([{ _tag: "SetValues", values: { region: "e" } }])
   })
 
