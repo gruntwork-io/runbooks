@@ -72,7 +72,6 @@ export const OWED = {
   resolvedValues: "The window draws no `resolvedValue`, `unresolved`, `validations` or `reviewed`",
   checkAgain: "While a credential block waits at a source, the window offers no Check again",
   markDone: "instruction mode has no Mark as done",
-  authHelp: "The auth blocks' placeholders and help text need a protocol addition",
   prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
 
@@ -1089,7 +1088,18 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
     ],
     uncovered: [
-      { what: "gh's signed-out and install hints (:331, :367)", owed: OWED.authHelp },
+      {
+        what: "gh's signed-out and install hints (:331, :367), now one hint",
+        change: "cliInstallHint",
+        cites: [
+          {
+            file: "e2e/git-auth.spec.ts",
+            test: "host picker: GitLabAuth asks for its host above its tabs, with where each was found; Reload lists a host glab's configuration gains; an http:// Instance URL is refused at its field; the host picked is signed in to",
+            asserts:
+              "await expect(\ngitlab.getByText(\n\"No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).\",\n),\n).toBeVisible()",
+          },
+        ],
+      },
       { what: "Check again detecting again (:331)", owed: OWED.checkAgain },
       { what: "the ca_cert harvest (:192)", change: "caCertHarvest" },
       { what: "the glab probe's degraded auth (:294)", change: "degradedSignIn" },
