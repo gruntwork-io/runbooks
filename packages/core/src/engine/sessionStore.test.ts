@@ -1341,9 +1341,10 @@ const savedSession = (
 })
 
 const SUBMITTED: Saved = { kind: "run", payload: { _tag: "Submitted" } }
+const MARKED_DONE: Saved = { kind: "markedDone", payload: {} }
 
 describe("resuming a saved session", () => {
-  it("takes back values, runs, submits and credentials saved for the runbook as it is", async () => {
+  it("takes back values, runs, submits, credentials and marks saved for the runbook as it is", async () => {
     const document = await documentOf(RESUMED_RUNBOOK)
     const resume = resumeOf(
       document,
@@ -1354,6 +1355,7 @@ describe("resuming a saved session", () => {
           readEvent(document, "deploy", DONE),
           readEvent(document, "check", FAILED),
           readEvent(document, "cloud", LOGIN),
+          readEvent(document, "deploy", MARKED_DONE),
         ],
         Option.some(document.hash.combined),
       ),
@@ -1361,6 +1363,7 @@ describe("resuming a saved session", () => {
     expect(resume).toEqual({
       values: new Map([[blockId("form"), { values: { region: "eu" } }]]),
       entered: new Map(),
+      markedDone: new Set([blockId("deploy")]),
       runs: new Map([
         [blockId("form"), SUBMITTED.payload],
         [blockId("deploy"), DONE.payload],

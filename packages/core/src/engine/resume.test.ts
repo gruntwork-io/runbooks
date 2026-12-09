@@ -71,6 +71,7 @@ import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import {
+  type BlockSummary,
   Caller,
   type EventEnvelope,
   type Forbidden,
@@ -444,6 +445,8 @@ const open = Effect.gen(function* () {
     set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
       engine.setValues({ ...target(block), values }),
     reset: (block: string) => engine.resetBlock(target(block)),
+    /** Marks the block done, or takes the mark off, as a person does in instruction mode (`MarkDone`). */
+    mark: (block: string, done: boolean) => engine.markDone({ ...target(block), done }),
     /** Enters a value in place of a part of a field's template, as a person does by replacing a chip (`SetValues.parts`). */
     enterPart: (block: string, field: string, key: string, value: string) =>
       engine.setValues({ ...target(block), values: {}, parts: { [field]: [{ key, value }] } }),
@@ -6255,5 +6258,223 @@ describe("trusting a runbook until it changes while a reload lands", () => {
     const rows = on.database.rememberedTrust().map((row) => JSON.parse(row.hashes).combined)
     expect(result.now).not.toBe(result.read)
     expect(rows).toEqual([])
+  })
+})
+
+describe("a person's mark that a block is done (MarkDone)", () => {
+  /** A block of each class, in an untrusted session: instruction mode, where marks are made, runs nothing. */
+  const EACH_CLASS = [
+    '<Note id="note" title="Read me" />',
+    FORM,
+    DEPLOY,
+    '<CloudLogin id="cloud" />',
+  ]
+  const EACH = ["note", "form", "deploy", "cloud"]
+
+  /** The blocks a session's view shows marked done, in its order. */
+  const markedIn = (view: {
+    readonly blocks: ReadonlyArray<BlockSummary>
+  }): ReadonlyArray<string> =>
+    view.blocks.flatMap((block) => (block.markedDone === true ? [block.block] : []))
+
+  /** Each `MarkedDoneChanged` and `SessionFinished` among `events`, in order. */
+  const marksIn = (events: ReadonlyArray<EventEnvelope>): ReadonlyArray<Record<string, unknown>> =>
+    events.flatMap(({ event }) =>
+      event._tag === "MarkedDoneChanged" || event._tag === "SessionFinished" ? [event] : [],
+    )
+
+  /** The blocks the database holds a mark for. */
+  const savedMarks = (on: Machine) =>
+    on.database
+      .events()
+      .filter(({ kind }) => kind === "markedDone")
+      .map(({ block }) => block)
+      .sort()
+
+  it("marks a block of each class done and takes a mark off, each with its MarkedDoneChanged, the statuses as they were; a mark the block holds logs nothing", async () => {
+    const result = await start(
+      machine(EACH_CLASS.join("\n\n")),
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        for (const id of EACH) yield* rb.mark(id, true)
+        yield* rb.mark("deploy", true)
+        const marked = yield* engine.getSession({ session })
+        const views = yield* Effect.forEach(EACH, (id) =>
+          engine.getBlock({ session, block: blockId(id) }),
+        )
+        yield* rb.mark("form", false)
+        yield* rb.mark("form", false)
+        const after = yield* engine.getSession({ session })
+        return { before: rb.view, marked, views, after, events: yield* rb.close }
+      }),
+    )
+    expect(markedIn(result.before)).toEqual([])
+    expect(markedIn(result.marked)).toEqual(EACH)
+    expect(result.views.map(({ markedDone }) => markedDone)).toEqual([true, true, true, true])
+    expect(markedIn(result.after)).toEqual(["note", "deploy", "cloud"])
+    // A display block has no status.
+    const statuses = (view: { readonly blocks: ReadonlyArray<BlockSummary> }) =>
+      view.blocks.map((block) => ("status" in block ? block.status : undefined))
+    expect(statuses(result.after)).toEqual(statuses(result.before))
+    expect(marksIn(result.events)).toEqual([
+      ...EACH.map((id) => ({ _tag: "MarkedDoneChanged", block: id, markedDone: true })),
+      { _tag: "MarkedDoneChanged", block: "form" },
+    ])
+    const firstMark = result.events.findIndex(({ event }) => event._tag === "MarkedDoneChanged")
+    expect(
+      result.events.slice(firstMark).filter(({ event }) => event._tag === "BlockStatusChanged"),
+    ).toEqual([])
+  })
+
+  it("is saved, and a resumed session has it, but not one taken off, even first thing after the resume", async () => {
+    const on = machine(EACH_CLASS.join("\n\n"))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.mark("deploy", true)
+        yield* rb.mark("note", true)
+        yield* rb.close
+      }),
+    )
+    expect(savedMarks(on)).toEqual(["deploy", "note"])
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.mark("note", false)
+        yield* rb.close
+        return rb.view
+      }),
+    )
+    expect(resumed.resumed).toBeDefined()
+    expect(markedIn(resumed)).toEqual(["note", "deploy"])
+    expect(savedMarks(on)).toEqual(["deploy"])
+    const again = await start(
+      on,
+      Effect.map(open, (rb) => rb.view),
+    )
+    expect(again.session).toBe(resumed.session)
+    expect(markedIn(again)).toEqual(["deploy"])
+  })
+
+  it("goes with a reset of its block, a task's or a form's, which logs that it went, and is no longer saved", async () => {
+    const on = machine(EACH_CLASS.join("\n\n"))
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.mark("deploy", true)
+        yield* rb.mark("form", true)
+        yield* rb.mark("note", true)
+        yield* rb.reset("deploy")
+        yield* rb.reset("form")
+        const view = yield* engine.getSession({ session: rb.view.session })
+        return { view, events: yield* rb.close }
+      }),
+    )
+    expect(markedIn(first.view)).toEqual(["note"])
+    expect(marksIn(first.events).slice(3)).toEqual([
+      { _tag: "MarkedDoneChanged", block: "deploy" },
+      { _tag: "MarkedDoneChanged", block: "form" },
+    ])
+    expect(savedMarks(on)).toEqual(["note"])
+    const resumed = await start(
+      on,
+      Effect.map(open, (rb) => rb.view),
+    )
+    expect(markedIn(resumed)).toEqual(["note"])
+  })
+
+  it("finishes the session when it marks done a task that finishes it, untrusted too, once: taking it off leaves it finished, and the next open starts a new session", async () => {
+    const on = machine(`${FORM}\n\n<Wrap id="done" />`)
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        yield* rb.mark("form", true)
+        const notYet = (yield* engine.getSession({ session })).finished
+        yield* rb.mark("done", true)
+        const finished = (yield* engine.getSession({ session })).finished
+        yield* rb.mark("done", false)
+        yield* rb.mark("done", true)
+        const view = yield* engine.getSession({ session })
+        return { notYet, finished, view, events: yield* rb.close }
+      }),
+    )
+    expect(first.notYet).toBeUndefined()
+    expect(first.finished?.block).toBe(blockId("done"))
+    expect(first.view.finished).toEqual(first.finished)
+    expect(markedIn(first.view)).toEqual(["form", "done"])
+    expect(marksIn(first.events)).toEqual([
+      { _tag: "MarkedDoneChanged", block: "form", markedDone: true },
+      { _tag: "MarkedDoneChanged", block: "done", markedDone: true },
+      { _tag: "SessionFinished", block: "done" },
+      { _tag: "MarkedDoneChanged", block: "done" },
+      { _tag: "MarkedDoneChanged", block: "done", markedDone: true },
+    ])
+    // The mark and the finish are logged in one step, at one time.
+    const [marked, finished] = first.events.filter(
+      ({ event }) =>
+        (event._tag === "MarkedDoneChanged" && event.block === "done") ||
+        event._tag === "SessionFinished",
+    )
+    expect(finished?.sequence).toBe((marked?.sequence ?? 0) + 1)
+    expect(finished?.at).toEqual(first.finished?.at)
+    expect(on.database.sessions().map((row) => row.finishedAt)).toEqual([
+      Option.some(DateTime.toEpochMillis(first.finished!.at)),
+    ])
+    const second = await start(
+      on,
+      Effect.map(open, (rb) => rb.view),
+    )
+    expect(second.session).not.toBe(first.view.session)
+    expect(second.previousFinished?.at).toEqual(first.finished?.at)
+    expect(markedIn(second)).toEqual([])
+  })
+
+  it("finishes nothing when it marks done a task that does not finish the session", async () => {
+    const view = await start(
+      machine(DEPLOY),
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.mark("deploy", true)
+        return yield* engine.getSession({ session: rb.view.session })
+      }),
+    )
+    expect(markedIn(view)).toEqual(["deploy"])
+    expect(view.finished).toBeUndefined()
+  })
+
+  it("follows its block's id through a reload that starts the block over, and goes, saved too, with an id the runbook drops", async () => {
+    const on = machine(`${DEPLOY}\n\n<Run id="gone" command="deploy" />`)
+    const reloaded = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.mark("deploy", true)
+        yield* rb.mark("gone", true)
+        // Another command: the block starts over.
+        on.files[RUNBOOK] = '<Run id="deploy" command="half" outputs={["url", "secretToken"]} />'
+        expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
+        const view = yield* engine.getSession({ session: rb.view.session })
+        yield* rb.close
+        return view
+      }),
+    )
+    expect(markedIn(reloaded)).toEqual(["deploy"])
+    expect(savedMarks(on)).toEqual(["deploy"])
+    const resumed = await start(
+      on,
+      Effect.map(open, (rb) => rb.view),
+    )
+    expect(markedIn(resumed)).toEqual(["deploy"])
   })
 })

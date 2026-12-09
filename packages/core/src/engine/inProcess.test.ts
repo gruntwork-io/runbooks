@@ -2460,6 +2460,7 @@ describe("agent access", () => {
         ...block("greet"),
         outputs: [{ block: blockId("config"), key: "region", value: "eu-west-1" }],
       }),
+      MarkDone: agent.MarkDone({ ...block("greet"), done: true }),
       ConfirmValues: agent.ConfirmValues(block("config")),
       RunBlock: agent.RunBlock(block("greet")),
       CancelBlock: agent.CancelBlock(block("hang")),
@@ -2555,6 +2556,33 @@ describe("agent access", () => {
           }
           expect(refusedAsPersonOnly.sort()).toEqual([...PERSON_ONLY].sort())
         }),
+    )
+  })
+})
+
+describe("a person's mark that a block is done", () => {
+  it("refuses an agent's MarkDone, which marks nothing, and shows an agent the mark a person makes, in its session and block views", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const target = { session: view.session, block: blockId("greet") }
+        const markedFor = (client: EngineClient) =>
+          Effect.gen(function* () {
+            const session = yield* client.GetSession({ session: view.session })
+            const summary = session.blocks.find(({ block }) => block === target.block)
+            return [summary?.markedDone, (yield* client.GetBlock(target)).markedDone]
+          })
+        expect(yield* Effect.flip(agent.MarkDone({ ...target, done: true }))).toEqual(
+          new Forbidden({ command: "MarkDone", origin: "agent", reason: "personOnly" }),
+        )
+        expect(yield* markedFor(person)).toEqual([undefined, undefined])
+        yield* person.MarkDone({ ...target, done: true })
+        expect(yield* markedFor(agent)).toEqual([true, true])
+        expect(yield* Effect.flip(agent.MarkDone({ ...target, done: false }))).toBeInstanceOf(
+          Forbidden,
+        )
+        expect(yield* markedFor(person)).toEqual([true, true])
+      }),
     )
   })
 })
@@ -2801,6 +2829,7 @@ const UNUSED = {
   PreviewMarkdown: unused,
   SetValues: unused,
   EnterOutputs: unused,
+  MarkDone: unused,
   ConfirmValues: unused,
   RunBlock: unused,
   CancelBlock: unused,

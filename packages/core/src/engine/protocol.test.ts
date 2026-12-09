@@ -225,6 +225,7 @@ const Handlers = EngineProtocol.toLayer({
   PreviewMarkdown: unused,
   SetValues: unused,
   EnterOutputs: unused,
+  MarkDone: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
     id === session
@@ -1466,7 +1467,8 @@ describe("engine protocol", () => {
 
   it("holds each key of a block's summary and view only on the classes that have it, through JSON", () => {
     type Keys<U, C> = keyof Extract<U, { readonly class: C }>
-    type Head = "block" | "tag" | "class" | "title" | "actions" | "hidden"
+    // A person's mark that a block is done is every class's.
+    type Head = "block" | "tag" | "class" | "title" | "actions" | "hidden" | "markedDone"
     // A display block has no lifecycle; only a task asks a question; an approval is a run's or a sign-in's;
     // only a form's or a task's own fields may hold its run.
     expectTypeOf<Keys<BlockSummary, "display">>().toEqualTypeOf<Head>()
