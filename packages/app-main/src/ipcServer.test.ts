@@ -41,6 +41,7 @@ import {
   makeLaterLaunches,
   MAX_NOTICE_LINE,
   MAX_WAITING_LAUNCHES,
+  openFromUrl,
   serveLaunch,
   waitToOpen,
 } from "./launch.ts"
@@ -1345,7 +1346,12 @@ describe("the session a launch shows", () => {
    * them, and returns the sessions the page lists, each time main showed
    * one, and what it logged.
    */
-  const startApp = (first: Launch, later: ReadonlyArray<Launch> = [], shows = 0) =>
+  const startApp = (
+    first: Launch,
+    later: ReadonlyArray<Launch> = [],
+    shows = 0,
+    cloning?: Layer.Layer<GitClient | VcsCredentials>,
+  ) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -1369,7 +1375,7 @@ describe("the session a launch shows", () => {
           }
           for (const launch of later) waitToOpen(waiting, launch, launches.log)
           yield* serveLaunch(protocol, launches).pipe(
-            Effect.provide(launchEngine()),
+            Effect.provide(launchEngine(undefined, cloning === undefined ? {} : { cloning })),
             Effect.forkScoped,
           )
           // Main serves the page only once the first launch's open is done,
@@ -1431,8 +1437,9 @@ describe("the session a launch shows", () => {
     expect(logged).toEqual([])
   })
 
-  it("shows the runbook a later launch names when it is open already but not shown, in a session of its own, and leaves the first open", async () => {
+  it("shows the session of the runbook a later launch names when it is open already but not shown, as it is, and leaves the other open", async () => {
     const other = one()
+    const { sessions: opened } = await startApp({ argument: FIXTURE, startedIn: folder })
     const { sessions, shown } = await startApp(
       { argument: FIXTURE, startedIn: folder },
       [
@@ -1443,14 +1450,16 @@ describe("the session a launch shows", () => {
       ],
       2,
     )
-    expect(sessions.map(({ file }) => file)).toEqual([fixture, other, fixture])
-    expect(new Set(sessions.map(({ session }) => session)).size).toBe(3)
+    // The first session again, listed last: the window shows what is listed last.
+    expect(sessions.map(({ file }) => file)).toEqual([other, fixture])
+    expect(sessions[1]?.session).toBe(opened[0]?.session)
     expect(shown).toEqual(["shown", "shown"])
     expect(logged).toEqual([])
   })
 
-  it("shows the runbook a launch that replaces the shown one names when it is open already, and closes only the one replaced", async () => {
+  it("shows the session of the runbook a launch that replaces the shown one names when it is open already, and closes only the one replaced", async () => {
     const other = one()
+    const { sessions: opened } = await startApp({ argument: FIXTURE, startedIn: folder })
     const { sessions, shown } = await startApp(
       { argument: FIXTURE, startedIn: folder },
       [
@@ -1459,10 +1468,104 @@ describe("the session a launch shows", () => {
       ],
       2,
     )
-    expect(sessions.map(({ file }) => file)).toEqual([fixture, fixture])
-    expect(sessions[0]?.session).not.toBe(sessions[1]?.session)
+    expect(sessions).toEqual(opened)
+    expect(sessions.map(({ file }) => file)).toEqual([fixture])
     expect(shown).toEqual(["shown", "shown"])
     expect(logged).toEqual([])
+  })
+
+  it("keeps the session of the runbook shown when a launch names it again, closes nothing and shows nothing, in place of it or beside it", async () => {
+    const other = one()
+    const { sessions: opened } = await startApp({ argument: FIXTURE, startedIn: folder })
+    const { sessions, shown } = await startApp(
+      { argument: FIXTURE, startedIn: folder },
+      [
+        { argument: FIXTURE, startedIn: folder, inPlace: true },
+        { argument: FIXTURE, startedIn: folder },
+        // Shown once it opens, which is after the two above were answered.
+        { argument: other, startedIn: folder },
+      ],
+      1,
+    )
+    expect(sessions.map(({ file }) => file)).toEqual([fixture, other])
+    expect(sessions[0]?.session).toBe(opened[0]?.session)
+    expect(shown).toEqual(["shown"])
+    expect(logged).toEqual([])
+  })
+
+  describe("of a remote source", () => {
+    const SOURCE = "git::ssh://git@git.example.com/org/repo.git//rb"
+    /** A clone that writes `rb/runbook.mdx` in its folder, over ssh, which takes no token. */
+    const cloning = Layer.merge(
+      makeTestGitClient({
+        cloneSimple: (_url, dest) =>
+          Effect.sync(() => {
+            mkdirSync(path.join(dest, "rb"), { recursive: true })
+            writeFileSync(path.join(dest, "rb", "runbook.mdx"), "# Remote\n")
+          }),
+      }),
+      Layer.succeed(VcsCredentials, {
+        ...NO_CREDENTIALS,
+        detectProvider: () => Effect.succeed(undefined),
+      }),
+    )
+    const clones = () => path.join(folder, "user data", "v1", "clones")
+    /** The launch File > Open from URL… makes of `source`: a clone of it, waiting to open in place of the shown runbook. */
+    const fromUrl = (source: string) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const later = yield* makeLaterLaunches()
+          yield* openFromUrl(source, { later, clones: clones(), log: (line) => logged.push(line) })
+          return yield* Queue.clear(later)
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              cloning,
+              ChildProcessSpawnerLive,
+              ProcessEnvironmentLive,
+              NodeFileSystemLive,
+            ),
+          ),
+        ),
+      )
+
+    it("shows the session its source is open in when Open from URL… names it again, though its clone is another, and closes the runbook replaced", async () => {
+      const other = one()
+      const [again] = await fromUrl(SOURCE)
+      const { sessions, shown } = await startApp(
+        { argument: SOURCE, startedIn: folder },
+        [{ argument: other, startedIn: folder }, ...(again === undefined ? [] : [again])],
+        2,
+        cloning,
+      )
+      // One session, on the clone the first launch made; Open from URL… made another, which no session is on.
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0]?.file.startsWith(clones())).toBe(true)
+      expect(again?.argument).toBeDefined()
+      expect(again?.argument).not.toBe(sessions[0]?.file)
+      expect(shown).toEqual(["shown", "shown"])
+      expect(logged).toEqual([])
+    })
+
+    it("answers a later launch that names a source open already with its session, shows nothing for it, and opens another for a source that is not open", async () => {
+      const other = one()
+      const { sessions, shown } = await startApp(
+        { argument: SOURCE, startedIn: folder },
+        [
+          { argument: SOURCE, startedIn: folder },
+          { argument: `${SOURCE}2`, startedIn: folder },
+          // Shown once it opens, which is after the two above were.
+          { argument: other, startedIn: folder },
+        ],
+        2,
+        cloning,
+      )
+      // The first launch's session, the second source's, and the local one: the repeat opened none.
+      expect(sessions).toHaveLength(3)
+      expect(sessions[2]?.file).toBe(other)
+      expect(shown).toEqual(["shown", "shown"])
+      expect(logged).toEqual([])
+    })
   })
 
   /**

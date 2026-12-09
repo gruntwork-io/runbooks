@@ -83,6 +83,7 @@ import {
   SessionBusy,
   SessionId,
   SessionsUnreadable,
+  shownSession,
   UnknownSession,
 } from "./protocol.ts"
 import {
@@ -3463,6 +3464,148 @@ describe("a launch", () => {
     expect(await start(on, Effect.map(launch({ launchedFrom: "/work/app" }), sessionOf))).toBe(
       found.reset,
     )
+  })
+
+  /** The sessions open, in the order listed, as `[session, runbook]`. */
+  const listed = Effect.map(
+    Effect.flatMap(Engine, (engine) => engine.listSessions),
+    (sessions) => sessions.map(({ session, path }) => [session, path] as const),
+  )
+  /** What the session's form holds for `region`. */
+  const regionOf = (session: SessionId) =>
+    Effect.map(
+      Effect.flatMap(Engine, (engine) =>
+        engine.getBlock({ session, block: blockId("form"), logLimit: 10 }),
+      ),
+      (form) => valuesOf(asForm(form).fields).region,
+    )
+  /** Sets the session's form `region`. */
+  const setRegion = (session: SessionId, region: string) =>
+    Effect.flatMap(Engine, (engine) =>
+      engine.setValues({ session, block: blockId("form"), values: { region } }),
+    )
+
+  it("answers the session its runbook is open in, as it is, when a launch names the runbook again: no other session opens", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const first = (yield* launched({ path: RUNBOOK, launchedFrom: "/work/infra" })).session
+        yield* setRegion(first, "eu-west-1")
+        const again = (yield* launched({ path: RUNBOOK, launchedFrom: "/work/app" })).session
+        return { first, again, region: yield* regionOf(again), open: yield* listed }
+      }),
+    )
+    expect(found.again).toBe(found.first)
+    expect(found.region).toEqual({ _tag: "Shown", value: "eu-west-1" })
+    expect(found.open).toEqual([[found.first, RUNBOOK]])
+  })
+
+  it("answers the session of a runbook open but not shown, as it is, and lists it last so the window shows it", async () => {
+    const on = machine(FORM, { [OTHER_RUNBOOK]: FORM })
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const hidden = (yield* launched({ path: RUNBOOK })).session
+        yield* setRegion(hidden, "eu-west-1")
+        const beside = (yield* launched({ path: OTHER_RUNBOOK })).session
+        const shownBefore = shownSession(yield* (yield* Engine).listSessions)?.session
+        const answered = (yield* launched({ path: RUNBOOK })).session
+        return {
+          hidden,
+          beside,
+          shownBefore,
+          answered,
+          region: yield* regionOf(answered),
+          open: yield* listed,
+          shownAfter: shownSession(yield* (yield* Engine).listSessions)?.session,
+        }
+      }),
+    )
+    expect(found.shownBefore).toBe(found.beside)
+    expect(found.answered).toBe(found.hidden)
+    expect(found.region).toEqual({ _tag: "Shown", value: "eu-west-1" })
+    expect(found.open).toEqual([
+      [found.beside, OTHER_RUNBOOK],
+      [found.hidden, RUNBOOK],
+    ])
+    expect(found.shownAfter).toBe(found.hidden)
+  })
+
+  it("answers the open session of the remote source a launch's clone was made of, wherever the clone is, and opens another for another source", async () => {
+    const CLONE_A = "/rb/clone-a/runbook.mdx"
+    const CLONE_B = "/rb/clone-b/runbook.mdx"
+    const CLONE_C = "/rb/clone-c/runbook.mdx"
+    const SOURCE = "https://github.com/acme/runbooks/tree/main/rb"
+    const on = machine(FORM, { [CLONE_A]: FORM, [CLONE_B]: FORM, [CLONE_C]: FORM })
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const first = (yield* launched({ path: CLONE_A, remote: SOURCE })).session
+        yield* setRegion(first, "eu-west-1")
+        // The same source, cloned again.
+        const again = (yield* launched({ path: CLONE_B, remote: SOURCE })).session
+        // Another source, in a clone of the same text.
+        const other = (yield* launched({ path: CLONE_C, remote: `${SOURCE}2` })).session
+        return { first, again, other, region: yield* regionOf(again), open: yield* listed }
+      }),
+    )
+    expect(found.again).toBe(found.first)
+    expect(found.region).toEqual({ _tag: "Shown", value: "eu-west-1" })
+    expect(found.other).not.toBe(found.first)
+    expect(found.open).toEqual([
+      [found.first, CLONE_A],
+      [found.other, CLONE_C],
+    ])
+  })
+
+  it("opens a new session when the one its runbook is open in is finished, as a run that finished it asks", async () => {
+    const on = machine(`${FORM}\n\n<Wrap id="done" />`)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const view = yield* launched({ path: RUNBOOK })
+        const finished = view.session
+        yield* engine.trustSession({ session: finished, hash: view.trust.hash })
+        yield* engine.runBlock({ session: finished, block: blockId("done") })
+        yield* engine.waitForBlock({
+          session: finished,
+          block: blockId("done"),
+          timeoutMillis: 5_000,
+        })
+        const next = (yield* launched({ path: RUNBOOK })).session
+        return { finished, next, open: yield* listed }
+      }),
+    )
+    expect(found.next).not.toBe(found.finished)
+    expect(found.open).toEqual([
+      [found.finished, RUNBOOK],
+      [found.next, RUNBOOK],
+    ])
+  })
+
+  it("opens a session of its own beside one an agent has open, which is not the window's to take over, and answers that one after", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const agents = yield* engine
+          .openSession({ path: RUNBOOK })
+          .pipe(Effect.provideService(Caller, { origin: "agent" }))
+        if (agents._tag !== "Opened") throw new Error("The agent's open failed.")
+        const person = (yield* launched({ path: RUNBOOK })).session
+        const again = (yield* launched({ path: RUNBOOK })).session
+        return { agents: agents.session.session, person, again, open: yield* listed }
+      }),
+    )
+    expect(found.person).not.toBe(found.agents)
+    expect(found.again).toBe(found.person)
+    expect(found.open).toEqual([
+      [found.agents, RUNBOOK],
+      [found.person, RUNBOOK],
+    ])
   })
 
   it("opens a finished session's runbook in a new session, and an agent's open one's in another, taking over neither", async () => {
