@@ -1,6 +1,9 @@
 /**
  * Holds the app's start until the fixture reads main's output (fixtures.ts),
- * and on macOS keeps a test's window from taking the person's focus.
+ * keeps what main itself writes to its standard output and error apart from
+ * what Chromium's processes write to the same descriptors
+ * (`globalThis.runbooksE2eWrites`, main-writes.mjs), and on macOS keeps a
+ * test's window from taking the person's focus.
  * Electron loads it into main with `-r`, after Playwright's loader and
  * before the app. Playwright lets `app.whenReady()` resolve before
  * `electron.launch` returns, and its own readers take main's stdout and
@@ -14,6 +17,7 @@
  */
 import fs from "node:fs"
 import { app, BrowserWindow } from "electron"
+import { keepWrites } from "./main-writes.mjs"
 
 // Electron leaves `-r <this file>` in main's argv, where the app would take
 // this file for the runbook to open. Playwright's loader has taken its own.
@@ -38,6 +42,7 @@ app.whenReady = () => {
   return started.then(ready)
 }
 globalThis.runbooksE2eStart = start
+globalThis.runbooksE2eWrites = keepWrites([process.stdout, process.stderr])
 
 // On macOS a test's window never takes the person's focus. The window is
 // created hidden and shown at ready-to-show (main.ts), so every show passes

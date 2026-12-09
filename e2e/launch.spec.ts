@@ -6,6 +6,7 @@
  * Each test launches it through the shared fixture (fixtures.ts).
  */
 import { execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
@@ -239,10 +240,11 @@ test.describe("launching the app", () => {
     ])
   })
 
-  // The test below reads main's output, so it runs only unpackaged. Once
+  // The tests below read main's output, so they run only unpackaged. Once
   // packaged, a launch has no start gate (fixtures.ts) and the fixture can
   // miss any of main's output, so an assertion that it holds no secret
-  // would pass on nothing: output() throws instead.
+  // would pass on nothing: output() throws instead, and mainOutput(), which
+  // reads what the start gate kept, rejects.
   test(
     "hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
     { tag: "@packaged-only" },
@@ -251,6 +253,52 @@ test.describe("launching the app", () => {
       expect(() => output()).toThrow("A packaged launch has no start gate")
     },
   )
+
+  test(
+    "hands a spec none of main's own writes once packaged, whose launch has no start gate to keep them: mainOutput() rejects",
+    { tag: "@packaged-only" },
+    async ({ launch }) => {
+      const { mainOutput } = await launch()
+      await expect(mainOutput()).rejects.toThrow("A packaged launch has no start gate")
+    },
+  )
+
+  // Main's standard error is shared with Chromium's processes, whose lines
+  // (GPU warnings on Linux CI) can land between two of main's. Another
+  // process writes to it between two lines of main's here: output(), the
+  // pipe the fixture reads, has that line between them, and mainOutput(),
+  // what main's own code wrote, doesn't have it.
+  test("gives main's own writes without a line another process wrote between them, which output() has", async ({
+    launch,
+  }) => {
+    const { app, output, mainOutput } = await launch()
+    const id = randomUUID()
+    const lines = {
+      first: `wiring first ${id}`,
+      foreign: `wiring foreign ${id}`,
+      second: `wiring second ${id}`,
+    }
+    await runInMain(
+      app,
+      (_electron, { first, foreign, second }) => {
+        const { spawnSync } = process.getBuiltinModule("node:child_process")
+        // No wait between the lines, so no other line of main's lands between them.
+        process.stderr.write(`${first}\n`)
+        spawnSync("sh", ["-c", 'echo "$0" >&2', foreign], { stdio: "inherit" })
+        process.stderr.write(`${second}\n`)
+      },
+      lines,
+    )
+    // Other lines, Chromium's, may be in the pipe too, so the three are in order, not one after another.
+    await expect
+      .poll(output)
+      .toMatch(
+        new RegExp(`${lines.first}\\n[\\s\\S]*${lines.foreign}\\n[\\s\\S]*${lines.second}\\n`),
+      )
+    const own = await mainOutput()
+    expect(own).toContain(`${lines.first}\n${lines.second}\n`)
+    expect(own).not.toContain(lines.foreign)
+  })
 
   test("with a URL that can't be cloned, says why in one line without its credentials, and in the window over the welcome screen", async ({
     launch,
