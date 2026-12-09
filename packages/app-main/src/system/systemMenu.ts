@@ -150,7 +150,7 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
         registerAccelerator: false,
       },
     },
-    // The page shows the session the engine opened last, so a reload keeps the runbook.
+    // The page shows the session the engine lists last, so a reload keeps the runbook.
     { menu: "View", section: "reload", item: { role: "reload" } },
     { menu: "View", section: "reload", item: { role: "forceReload" } },
     { menu: "View", section: "reload", item: { role: "toggleDevTools" } },
@@ -173,7 +173,7 @@ export function systemMenu(platform: NodeJS.Platform, actions: SystemActions): M
 }
 
 /**
- * Closes the session the window shows, the one a person opened last
+ * Closes the session the window shows, the last listed of a person's
  * (`shownSession`), as a person. An agent's sessions stay open. Succeeds
  * with whether one was open to close.
  */

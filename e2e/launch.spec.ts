@@ -28,12 +28,19 @@ const RUNBOOK_FOLDER = path.resolve(
 const RUNBOOKS = path.join(import.meta.dirname, "runbooks")
 const WALK = path.join(RUNBOOKS, "walk")
 
+/** The engine's open sessions, in the order it lists them, as the page's raw `ListSessions` gets them. */
+async function openSessions(
+  page: Page,
+): Promise<ReadonlyArray<{ readonly session: string; readonly path: string }>> {
+  const exit = (await call(page, "list", "ListSessions")) as {
+    readonly value: ReadonlyArray<{ readonly session: string; readonly path: string }>
+  }
+  return exit.value
+}
+
 /** The runbook files of the engine's open sessions, as the page's raw `ListSessions` gets them. */
 async function openRunbooks(page: Page): Promise<ReadonlyArray<string>> {
-  const exit = (await call(page, "list", "ListSessions")) as {
-    readonly value: ReadonlyArray<{ readonly path: string }>
-  }
-  return exit.value.map((session) => session.path)
+  return (await openSessions(page)).map((session) => session.path)
 }
 
 /**
@@ -428,12 +435,13 @@ test.describe("launching the app", () => {
     expect(prevented).toEqual([true])
   })
 
-  test("given the file of a runbook that is open already but not shown by an open-file event, shows that runbook again, in a session of its own", async ({
+  test("given the file of a runbook that is open already but not shown by an open-file event, shows that runbook's session again, and opens no other", async ({
     launch,
   }) => {
     const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
     const endToEnd = path.join(RUNBOOK_FOLDER, "runbook.mdx")
     const walk = path.join(WALK, "runbook.mdx")
+    const [firstSession] = await openSessions(page)
     await openFileEvent(app, walk)
     await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
 
@@ -441,8 +449,27 @@ test.describe("launching the app", () => {
     await openFileEvent(app, endToEnd)
 
     await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
-    expect(await openRunbooks(page)).toEqual([endToEnd, walk, endToEnd])
+    // The engine lists the session the window shows last.
+    const sessions = await openSessions(page)
+    expect(sessions.map(({ path: file }) => file)).toEqual([walk, endToEnd])
+    expect(sessions[1]?.session).toBe(firstSession?.session)
   })
+
+  test(
+    "again with the path of the runbook the window shows, keeps its session and opens no other",
+    { tag: "@packaged" },
+    async ({ launch, launchAgain }) => {
+      const { page } = await launch({ args: [RUNBOOK_FOLDER] })
+      await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
+      const before = await openSessions(page)
+
+      const second = await launchAgain([RUNBOOK_FOLDER])
+
+      expect(second.code, second.output).toBe(0)
+      await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
+      expect(await openSessions(page)).toEqual(before)
+    },
+  )
 
   test(
     "again with no runbook focuses the first window and opens nothing",
