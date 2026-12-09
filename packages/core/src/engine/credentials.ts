@@ -492,6 +492,12 @@ interface Credential {
    * block takes it, and the one it had before, once it does.
    */
   spare: Array<Opened>
+  /**
+   * A lookup at the targets a person picked (`lookAt`) is running, on a
+   * provider of its own. An error from it, even one that means a provider
+   * cannot serve, leaves the block signed out on the provider it has.
+   */
+  looking: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -1599,6 +1605,7 @@ export function makeCredentials(
     choices: [],
     switchChoices: [],
     spare: [],
+    looking: false,
   })
   const credentials = new Map<number, Credential>(slots.map((slot) => [slot.index, fresh(slot)]))
   const at = (index: number): Credential => {
@@ -1700,6 +1707,7 @@ export function makeCredentials(
       next._tag === "Switching" ||
       (next._tag === "SigningIn" && (from?._tag === "Switching" || from?._tag === "SigningIn"))
     if (!goesOn) credential.returnTo = undefined
+    credential.looking = false
     host.store.delete(credential.slot.id)
     if (!KEEPS_ANSWERS.includes(next._tag)) dropAnswers(credential)
     const adopt = next._tag === "Ready" || next._tag === "Found" ? next.adopt : undefined
@@ -2003,6 +2011,10 @@ export function makeCredentials(
         credential.switchChoices,
         error,
       )
+    // A lookup at a host the person picked that its own provider cannot serve leaves the block's as it
+    // was, as a switch's sign-in does: the form asks again, with why.
+    if (credential.looking && Option.isSome(opened) && isUnavailable(error.kind))
+      return signedOut(credential, opened.value, error)
     if (Option.isNone(opened) || (isUnavailable(error.kind) && allowed.includes("Unavailable")))
       return { _tag: "Unavailable", error }
     // A choice that fails while the person changes a Ready block's target leaves the login it has,
@@ -2804,6 +2816,7 @@ export function makeCredentials(
   const lookAt = (credential: Credential, open: OpenProvider, picked: Chosen) =>
     start(credential, (turn) =>
       Effect.gen(function* () {
+        credential.looking = true
         const { opened } = credential
         if (Option.isNone(opened))
           return yield* bugInRunbooks(`${credential.slot.id} looks at a target with no provider`)

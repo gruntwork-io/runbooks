@@ -5463,6 +5463,66 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       expect(counts.closed).toBe(counts.opened)
     })
 
+    // The block's own provider is fine: it is the lookup's that cannot serve. Fails if the block goes to
+    // Unavailable, until Check again, or if it keeps the lookup's provider or leaves it open.
+    it.each([
+      "providerFailed",
+      "toolMissing",
+      "notConfigured",
+      "unsupportedProtocolVersion",
+    ] as const)(
+      "leaves the signed-out form as it was, with why, when the provider of a lookup at a host picked cannot serve (%s), keeping the block's own provider and closing the lookup's",
+      async (kind) => {
+        const BROKEN = { id: "broken.example", name: "broken.example" }
+        let opened = 0
+        const signedInOn: Array<number> = []
+        const serving = (): ScriptedProvider => {
+          const mine = (opened += 1)
+          const base = holding(() => [...HOSTS, BROKEN])()
+          return {
+            ...base,
+            detect: (sources, constraints) =>
+              constraints.pins["host"] === BROKEN.id
+                ? Effect.fail(credentialError(kind, "The provider cannot look."))
+                : (base.detect?.(sources, constraints) ?? Effect.succeed(Option.none())),
+            signIn: (method, fields, constraints) => {
+              signedInOn.push(mine)
+              return base.signIn?.(method, fields, constraints) ?? Stream.never
+            },
+          }
+        }
+        const { counts, layer } = counting(serving)
+        await withCloud(
+          FORM_BLOCK,
+          {},
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("git", "Found")
+              yield* rb.act("git", { _tag: "Decline" })
+              const form = yield* rb.until("git", "SignedOut")
+              yield* rb.act("git", { _tag: "CheckAgain", targets: { host: BROKEN.id } })
+              yield* rb.until("git", "Detecting")
+              expect(form._tag).toBe("SignedOut")
+              expect(yield* rb.until("git", "SignedOut")).toMatchObject({
+                ...(form._tag === "SignedOut"
+                  ? { methods: form.methods, choices: form.choices }
+                  : {}),
+                lastError: { kind },
+              })
+              // The block's own provider is open, and the lookup's is closed.
+              expect(yield* openNow(counts, 1)).toBe(1)
+              expect(counts.opened).toBe(2)
+              // A sign-in goes to the block's own provider, the first opened.
+              yield* rb.act("git", withToken("glpat-OWN", "gitlab.com"))
+              yield* rb.until("git", "Ready")
+            }),
+          { providers: layer },
+        )
+        expect(signedInOn).toEqual([1])
+        expect(counts.closed).toBe(counts.opened)
+      },
+    )
+
     it("opens the provider of a sign-in for the switch alone, and the block has it only once the sign-in is accepted: a refused one, and one given up, close theirs", async () => {
       await withCloud(runbookOf(FORM_BLOCK, DEPLOY_GIT), { git: holding() }, (rb) =>
         Effect.gen(function* () {
