@@ -1,5 +1,5 @@
 /**
- * The fifty-six behaviour changes the rebuild makes on purpose
+ * The fifty-seven behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
