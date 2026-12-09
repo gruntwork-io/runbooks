@@ -34,10 +34,11 @@ set -euo pipefail
 # counts characters or bytes. A count of characters made with bash or wc
 # changes with the locale; wc -c does not.
 #
-# Not covered: a stored release body ends its lines with CRLF. If GitHub
-# counts a body after turning each \n into \r\n, notes within one byte per
-# line of the limit still get a 422 from gh release create. The recovery is
-# a draft made by hand, which the next run reuses.
+# Not covered: a release body edited on github.com ends its lines with CRLF,
+# where one written through the API keeps LF. If GitHub counted a body with
+# each \n as \r\n anyway, notes within one byte per line of the limit would
+# still get a 422 from gh release create. The recovery is a draft made by
+# hand, which the next run reuses.
 readonly NOTES_LIMIT=125000
 
 readonly BETA_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$'
