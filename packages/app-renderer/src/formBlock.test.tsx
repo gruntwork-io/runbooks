@@ -101,6 +101,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: (_, request) => Effect.sync(() => (asked.push(request), undefined)),
+    enterOutput: () => Effect.succeed(undefined),
     enter: (_, values) =>
       Effect.sync(() => {
         asked.push({ _tag: "SetValues", values })

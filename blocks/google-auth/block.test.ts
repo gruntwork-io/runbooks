@@ -20,6 +20,7 @@ import {
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
 import { type CredentialProvider, CredentialProviders } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
+import { drawsAsMarkdown } from "@runbooks/core/document/markdown"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -97,15 +98,15 @@ describe("GoogleAuth's request", () => {
     const looks = request(props({})).methodLooks
     expect(fieldsOf(looks)).toEqual({
       service_account: {
-        key: { placeholder: "Paste the key JSON, or enter its file below" },
-        keyFile: { placeholder: "/path/to/key.json" },
+        key: { placeholder: "Paste the key JSON, or choose its file below" },
+        keyFile: { placeholder: "/path/to/key.json", browse: { kind: "file" } },
         project: {
           placeholder: "my-project-123456",
           help: "Leave blank to use the key's own `project_id`.",
         },
         defaultRegion: expect.any(Object),
       },
-      oauth: { defaultRegion: expect.any(Object) },
+      oauth: { clientFile: { browse: { kind: "file" } }, defaultRegion: expect.any(Object) },
       gcloud: { defaultRegion: expect.any(Object) },
     })
     const [guide, ...more] = looks?.["service_account"]?.help ?? []
@@ -116,6 +117,87 @@ describe("GoogleAuth's request", () => {
     expect(guide?.answer).toEndWith(
       "Organizations created on or after 3 May 2024 block new keys by default.",
     )
+  })
+
+  it('asks "How do I create an OAuth client?" on Google Sign-In and "How do I sign in to gcloud?" on gcloud Config, each answer short enough to draw as markdown', () => {
+    const looks = request(props({})).methodLooks
+    const helps = (method: string) => looks?.[method]?.help ?? []
+    expect(helps("oauth").map(({ question }) => question)).toEqual([
+      "How do I create an OAuth client?",
+      "What if my project is not in an organization?",
+    ])
+    expect(helps("gcloud").map(({ question }) => question)).toEqual(["How do I sign in to gcloud?"])
+    // The window draws a longer answer as its text, with the steps' marks and links showing.
+    for (const { answer } of [...helps("service_account"), ...helps("oauth"), ...helps("gcloud")])
+      expect(drawsAsMarkdown(answer)).toBe(true)
+    const [create, external] = helps("oauth").map(({ answer }) => answer)
+    // The OAuth client's steps, from Google Cloud's console, ending where the file goes in the tab.
+    for (const part of [
+      "(https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview)",
+      "(https://console.developers.google.com/auth/branding)",
+      "(https://console.developers.google.com/auth/clients)",
+      "choose **Desktop app**",
+      "**OAuth client file**",
+      "**Browse…**",
+    ])
+      expect(create).toContain(part)
+    for (const part of [
+      "(https://console.developers.google.com/auth/audience)",
+      "(https://console.developers.google.com/auth/scopes)",
+      "**Test users**",
+    ])
+      expect(external).toContain(part)
+    const [login] = helps("gcloud").map(({ answer }) => answer)
+    for (const part of [
+      "`gcloud auth application-default login`",
+      "**Select all**",
+      "(https://docs.cloud.google.com/sdk/docs/install)",
+    ])
+      expect(login).toContain(part)
+  })
+
+  describe("the External app's steps list the scopes the block asks for, as today's did", () => {
+    const externalOf = (written: Partial<GoogleAuthProps>) =>
+      request(props(written)).methodLooks?.["oauth"]?.help?.[1]?.answer ?? ""
+    /** The scopes listed under the Data Access step, in order. */
+    const listedIn = (answer: string) =>
+      answer
+        .split("\n")
+        .filter((line) => line.startsWith("   - "))
+        .map((line) => line.slice(5))
+
+    it("lists the scopes Google Sign-In asks for without `scopes`, and the block's own with it", () => {
+      expect(listedIn(externalOf({}))).toEqual([
+        "`https://www.googleapis.com/auth/cloud-platform`",
+        "`https://www.googleapis.com/auth/userinfo.email`",
+        "`openid`",
+      ])
+      const own = externalOf({
+        scopes: [" https://www.googleapis.com/auth/admin.directory.user.readonly ", "\u0085", ""],
+      })
+      expect(listedIn(own)).toEqual([
+        "`https://www.googleapis.com/auth/admin.directory.user.readonly`",
+      ])
+      expect(own).toContain("add these scopes and click **Save**:")
+    })
+
+    it("writes a scope that holds a backtick or a line break as one line of code, so it can't start text of its own", () => {
+      const listed = listedIn(externalOf({ scopes: ["a`b", "c\nd"] }))
+      expect(listed).toEqual(["``a`b``", "`c d`"])
+    })
+
+    it("cuts a list that would be drawn as plain text, saying how many scopes it leaves out", () => {
+      const scopes = Array.from({ length: 40 }, (_, i) => `https://example.test/auth/scope-${i}`)
+      const answer = externalOf({ scopes })
+      expect(drawsAsMarkdown(answer)).toBe(true)
+      const listed = listedIn(answer)
+      const more = listed.at(-1)
+      const shown = listed.length - 1
+      expect(shown).toBeGreaterThan(5)
+      expect(shown).toBeLessThan(40)
+      expect(listed.slice(0, shown)).toEqual(scopes.slice(0, shown).map((scope) => `\`${scope}\``))
+      expect(more).toBe(`and ${40 - shown} more, which the block's \`scopes\` lists`)
+    })
   })
 
   // The plugin reads a value with Rust's trim: U+0085 at an end goes, and U+FEFF stays.

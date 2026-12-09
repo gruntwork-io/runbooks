@@ -1,8 +1,8 @@
 /**
  * The app's window, as its page and its user can find it: it shows
  * the renderer, runs no string as code, has no Node, runs in the OS sandbox,
- * stays on its page, opens no other window, denies every permission, and
- * keeps nothing in storage across a restart.
+ * stays on its page, which it may reload, opens no other window, denies
+ * every permission, and keeps nothing in storage across a restart.
  *
  * Runs against the build in app-out/: `just test-e2e` builds it first.
  * Each test launches it through the shared fixture (fixtures.ts).
@@ -12,9 +12,9 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import type { ElectronApplication } from "@playwright/test"
+import type { ElectronApplication, Page } from "@playwright/test"
 import { readFromMain } from "./main-process.ts"
-import { expect, PAGE, recordBrowserOpens, runAsPage, test } from "./fixtures.ts"
+import { expect, expectFirstDraw, PAGE, recordBrowserOpens, runAsPage, test } from "./fixtures.ts"
 
 /**
  * How the OS confines the window's renderer process. macOS and Windows say
@@ -52,6 +52,82 @@ async function rendererConfinement(
   ].join("; ")
   return { confinement: { type, seccomp }, seen }
 }
+
+/** What a test's http server answers a request with. */
+interface Answer {
+  readonly status?: number
+  readonly type: string
+  readonly body: string | Buffer
+}
+
+/**
+ * Serves http on 127.0.0.1 while `use` runs, answering each request's path
+ * with `respond`. `use` gets the server's origin, as electron-vite names its
+ * dev server in ELECTRON_RENDERER_URL (no path), and each path asked for so
+ * far, in order.
+ */
+async function serving(
+  respond: (asked: string) => Answer,
+  use: (origin: string, asked: readonly string[]) => Promise<void>,
+): Promise<void> {
+  const asked: string[] = []
+  const server = http.createServer((request, response) => {
+    const { status = 200, type, body } = respond(request.url ?? "")
+    asked.push(request.url ?? "")
+    response.writeHead(status, { "Content-Type": type }).end(body)
+  })
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve)
+  })
+  try {
+    const { port } = server.address() as AddressInfo
+    await use(`http://127.0.0.1:${port}`, asked)
+  } finally {
+    server.close()
+  }
+}
+
+const RENDERER = path.join(import.meta.dirname, "..", "app-out", "renderer")
+const TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+}
+
+/** The renderer's build as a dev server serves the page: `/` is its page, and each other path its file. */
+function fromTheBuild(asked: string): Answer {
+  const { pathname } = new URL(asked, "http://127.0.0.1")
+  const file = path.join(RENDERER, pathname === "/" ? "index.html" : decodeURIComponent(pathname))
+  if (
+    !file.startsWith(RENDERER + path.sep) ||
+    !fs.statSync(file, { throwIfNoEntry: false })?.isFile()
+  )
+    return { status: 404, type: "text/plain", body: "" }
+  return {
+    type: TYPES[path.extname(file)] ?? "application/octet-stream",
+    body: fs.readFileSync(file),
+  }
+}
+
+/**
+ * Has `page` reload itself with `location.reload()`, as Vite's client does
+ * for a full reload, and says whether it loaded again within 15 s. Main
+ * refuses a navigation it doesn't allow, and the page never loads again.
+ */
+async function reloadsItself(page: Page): Promise<boolean> {
+  await page.evaluate(() => Reflect.set(window, "beforeReload", true))
+  const loaded = page.waitForEvent("load", { timeout: 15_000 }).then(
+    () => true,
+    () => false,
+  )
+  // On a later turn, so this evaluate returns before its page goes.
+  await page.evaluate(() => void setTimeout(() => location.reload()))
+  return loaded
+}
+
+/** The page's URL, and whether it is a new document: undefined once `reloadsItself`'s mark is gone. */
+const shownAfterReload = (page: Page) =>
+  page.evaluate(() => [location.href, Reflect.get(window, "beforeReload")])
 
 test.describe("the app's window", { tag: "@packaged" }, () => {
   test("shows the renderer's page", async ({ launch }) => {
@@ -221,27 +297,15 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
     "loads its own page, never the dev server ELECTRON_RENDERER_URL names, once packaged",
     { tag: "@packaged-only" },
     async ({ launch }) => {
-      const asked: string[] = []
-      const devServer = http.createServer((request, response) => {
-        asked.push(request.url ?? "")
-        response.end("<title>Not the app</title>")
-      })
-      await new Promise<void>((resolve) => {
-        devServer.listen(0, "127.0.0.1", resolve)
-      })
-      try {
-        const { port } = devServer.address() as AddressInfo
+      const notTheApp = (): Answer => ({ type: "text/html", body: "<title>Not the app</title>" })
+      await serving(notTheApp, async (devServer, asked) => {
         // An app that loads the dev server's page fails in launch(), whose
         // wait for the app's first draw times out, before the assertions
         // below: they name what a packaged app loads when launch() returns.
-        const { page } = await launch({
-          env: { ELECTRON_RENDERER_URL: `http://127.0.0.1:${port}/` },
-        })
+        const { page } = await launch({ env: { ELECTRON_RENDERER_URL: devServer } })
         await expect(page).toHaveTitle("Gruntwork Runbooks")
         expect({ url: page.url(), asked }).toEqual({ url: PAGE, asked: [] })
-      } finally {
-        devServer.close()
-      }
+      })
     },
   )
 
@@ -274,6 +338,14 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
       document.querySelector("header [role=img]")?.getAttribute("aria-label"),
     ])
     expect(shown).toEqual([PAGE, "Gruntwork Runbooks"])
+  })
+
+  // The dev server's page reloads this way too: the test after this describe.
+  test("loads its page again when the page reloads itself", async ({ launch }) => {
+    const { page } = await launch()
+    expect(await reloadsItself(page)).toBe(true)
+    await expectFirstDraw(page)
+    expect(await shownAfterReload(page)).toEqual([PAGE, undefined])
   })
 
   test.describe("logging the local file it may not open", () => {
@@ -373,5 +445,27 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
       undefined,
     )
     expect(folder).toBe(userDataDir)
+  })
+})
+
+// Unpackaged on a dev server, as `just dev` runs it: here a server of the
+// renderer's build, at the origin electron-vite would name. Vite's client
+// reloads the page with `location.reload()`, for a change it can't swap in
+// and once the server is back after its socket closed.
+test("loads the dev server's page again when the page reloads itself, and opens nothing in the browser", async ({
+  launch,
+}) => {
+  await serving(fromTheBuild, async (devServer, asked) => {
+    const { app, page } = await launch({ env: { ELECTRON_RENDERER_URL: devServer } })
+    expect(page.url()).toBe(`${devServer}/`)
+    const opened = await recordBrowserOpens(app)
+    const reloaded = await reloadsItself(page)
+    // A reload main refuses goes to the browser instead.
+    expect(await opened()).toEqual([])
+    expect(reloaded).toBe(true)
+    await expectFirstDraw(page)
+    await expect(page.locator("#root").getByRole("banner")).toBeVisible()
+    expect(await shownAfterReload(page)).toEqual([`${devServer}/`, undefined])
+    expect(asked.filter((url) => url === "/")).toEqual(["/", "/"])
   })
 })

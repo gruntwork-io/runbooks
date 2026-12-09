@@ -197,6 +197,83 @@ describe("the AI Agent Access dialog", () => {
     expect(dialog().querySelectorAll(".block")).toHaveLength(0)
   })
 
+  describe("its copy icons", () => {
+    /** The dialog while agents can reach the app, and a clipboard that keeps what it is given, or refuses it. */
+    async function listening() {
+      const clipboard = { written: [] as string[], refuse: false }
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: (text: string) => {
+            clipboard.written.push(text)
+            return clipboard.refuse ? Promise.reject(new Error("denied")) : Promise.resolve()
+          },
+        },
+      })
+      const { main, control } = await shown()
+      await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+      act(() => control.open())
+      await streamed(
+        main,
+        "WatchAgentListener",
+        quiet({ _tag: "Listening", url: URL, headersFile: HEADERS_FILE }),
+      )
+      return clipboard
+    }
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, "clipboard")
+    })
+
+    const icon = (name: string) => within(dialog()).getByRole("button", { name })
+    /** The box an icon copies from: the one the icon sits in, as the dialog draws it. */
+    const boxOf = (name: string) => icon(name).parentElement?.firstElementChild
+
+    it("copies the command and the configuration, each as its box shows it, from an icon that says which", async () => {
+      const clipboard = await listening()
+      const command = boxOf("Copy Claude Code command")
+      const configuration = boxOf("Copy HTTP configuration")
+      expect(command?.tagName).toBe("CODE")
+      expect(configuration?.tagName).toBe("PRE")
+
+      await userEvent.click(icon("Copy Claude Code command"))
+      expect(clipboard.written).toEqual(["claude mcp add runbooks -- runbooks mcp --app"])
+      expect(clipboard.written[0]).toBe(command?.textContent ?? "")
+      expect((await within(dialog()).findByRole("status")).textContent).toBe("Copied")
+
+      await userEvent.click(icon("Copy HTTP configuration"))
+      expect(clipboard.written).toHaveLength(2)
+      expect(clipboard.written[1]).toBe(configuration?.textContent ?? "")
+      expect(JSON.parse(clipboard.written[1] ?? "")).toEqual({
+        mcpServers: {
+          runbooks: {
+            type: "http",
+            url: URL,
+            headersHelper: "cat '/data/it'\\''s here/agent-mcp-headers.json'",
+          },
+        },
+      })
+      // Neither copy holds the token.
+      expect(clipboard.written.join("\n")).not.toContain("Bearer")
+    })
+
+    it("says why the clipboard refused a copy, beside the box it came from", async () => {
+      const clipboard = await listening()
+      clipboard.refuse = true
+      await userEvent.click(icon("Copy Claude Code command"))
+      const reason = await within(dialog()).findByText("Not copied: denied")
+      expect(icon("Copy Claude Code command").parentElement?.contains(reason)).toBe(true)
+      expect(icon("Copy HTTP configuration").parentElement?.contains(reason)).toBe(false)
+    })
+
+    it("draws no copy icon where no agent can reach the app", async () => {
+      const { main, control } = await shown()
+      await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
+      act(() => control.open())
+      await streamed(main, "WatchAgentListener", quiet({ _tag: "CannotListen", reason: "busy" }))
+      expect(within(dialog()).queryAllByRole("button", { name: /^Copy / })).toEqual([])
+    })
+  })
+
   it("says nothing of where agents reach the app while access is off", async () => {
     const { main, control } = await shown()
     await streamed(main, "WatchSettings", settingsView({}))

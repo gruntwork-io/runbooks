@@ -57,6 +57,7 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
+  inlineCode,
   type MethodLook,
   type InstructionStep,
   requiredTitle,
@@ -71,6 +72,7 @@ import {
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
+import { drawsAsMarkdown } from "@runbooks/core/document/markdown"
 import { shellPath, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { GOOGLE_REGIONS } from "./regions.ts"
 
@@ -127,14 +129,62 @@ const LABELS = {
   gcloud: "gcloud Config",
 } satisfies Record<(typeof METHODS)[number], string>
 
-/** Today's "How do I get a key?", the key given in either field: the block has no file picker. */
+/** Today's "How do I get a key?", the key given in either field: pasted, or as a file chosen with Browse…. */
 const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) and select a project.
 2. Click the email address of the service account you want to use.
 3. On the **Keys** tab, click **Add key**, then **Create new key**.
 4. Select **JSON** and click **Create**. Keep the downloaded key file safe. You cannot download it again.
-5. Paste the key above, or enter the downloaded file's path in **Key file**.
+5. Paste the key above, or choose the downloaded file with **Browse…** beside **Key file**.
 
 Organizations created on or after 3 May 2024 block new keys by default.`
+
+/**
+ * Today's "How do I create an OAuth client?", in two parts so that each
+ * is drawn as markdown (`drawsAsMarkdown`): Google Sign-In needs a Desktop
+ * app OAuth client, which the tab takes as an ID and secret or as a file.
+ */
+const OAUTH_STEPS = `1. Select a project you administer in the Google Cloud [project selector](https://console.cloud.google.com/projectselector2/home/dashboard), or create one.
+2. Turn on the [Cloud Resource Manager API](https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview) for it. The block lists your projects through it after you sign in.
+3. Open [Branding](https://console.developers.google.com/auth/branding). Give an **App name** you will recognize, such as \`Runbooks\`, your email as **User support email** and **Contact information**, and **Internal** as **Audience**. Accept the policy and click **Create**.
+4. Open [Clients](https://console.developers.google.com/auth/clients), click **Create client**, choose **Desktop app**, name it, such as \`Runbooks desktop\`, and click **Create**.
+5. Download the JSON file from the dialog that opens. Keep it safe: you cannot download it again.
+6. Enter the file's path in **OAuth client file**, or choose it with **Browse…**.`
+
+/**
+ * Today's "If using an External OAuth app", for a project that is not in an
+ * organization: the scopes the block asks for are the ones to add in Data
+ * Access, as today's listed them. A list that would take the text past what
+ * is drawn as markdown (`drawsAsMarkdown`) is cut, saying how many more.
+ */
+const externalSteps = (scopes: ReadonlyArray<string>): string => {
+  const written = (listed: ReadonlyArray<string>, more: number): string =>
+    [
+      "Choose **External** as the audience only if your project is not in an organization. Then, before you create the client:",
+      "",
+      "1. Open [Audience](https://console.developers.google.com/auth/audience). Under **Test users**, add your own email. While the app is in **Testing**, only test users can sign in.",
+      "2. Open [Data Access](https://console.developers.google.com/auth/scopes), click **Add or Remove Scopes**, add these scopes and click **Save**:",
+      ...listed.map((scope) => `   - ${inlineCode(scope)}`),
+      ...(more > 0 ? [`   - and ${more} more, which the block's \`scopes\` lists`] : []),
+      "",
+      "Google warns that the app is not verified. You can continue past the warning. While the app is in **Testing**, a sign-in lasts 7 days, and then you sign in again.",
+    ].join("\n")
+  let shown = 0
+  while (
+    shown < scopes.length &&
+    drawsAsMarkdown(written(scopes.slice(0, shown + 1), scopes.length - shown - 1))
+  )
+    shown += 1
+  return written(scopes.slice(0, shown), scopes.length - shown)
+}
+
+/** Today's login steps for gcloud Config, shown there when no login was found. */
+const GCLOUD_STEPS = `1. If you do not have gcloud, [install the Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install).
+2. Run \`gcloud auth application-default login\` in a terminal. It opens your browser.
+3. Choose the account you want to sign in as.
+4. If Google asks which permissions to allow, check **Select all**, then click **Continue**.
+5. Return to Runbooks and click **Continue** here.
+
+To sign in as another account, run the command again and choose that account.`
 
 /**
  * Each tab's Default Region, in today's words, picked from today's list of
@@ -156,35 +206,47 @@ const REGION_LOOK = {
   },
 }
 
-/** How each method's tab is drawn, in today's words. */
-const LOOKS = {
-  service_account: {
-    icon: "file-key",
-    description: "Sign in as a service account, using its key file.",
-    help: [{ question: "How do I get a key?", answer: KEY_STEPS }],
-    fields: {
-      key: { placeholder: "Paste the key JSON, or enter its file below" },
-      keyFile: { placeholder: "/path/to/key.json" },
-      project: {
-        placeholder: "my-project-123456",
-        help: "Leave blank to use the key's own `project_id`.",
+/**
+ * How each method's tab is drawn, in today's words. `scopes` are the ones
+ * Google Sign-In asks for, which its External app's steps list.
+ */
+const looksOf = (scopes: ReadonlyArray<string>) =>
+  ({
+    service_account: {
+      icon: "file-key",
+      description: "Sign in as a service account, using its key file.",
+      help: [{ question: "How do I get a key?", answer: KEY_STEPS }],
+      fields: {
+        key: { placeholder: "Paste the key JSON, or choose its file below" },
+        keyFile: { placeholder: "/path/to/key.json", browse: { kind: "file" } },
+        project: {
+          placeholder: "my-project-123456",
+          help: "Leave blank to use the key's own `project_id`.",
+        },
+        ...REGION_LOOK,
       },
-      ...REGION_LOOK,
     },
-  },
-  oauth: {
-    icon: "external-link",
-    description: "Sign in as yourself in your browser.",
-    submit: "Sign in with Google",
-    fields: REGION_LOOK,
-  },
-  gcloud: {
-    icon: "terminal",
-    description: "Use your existing gcloud login on this machine.",
-    submit: "Continue",
-    fields: REGION_LOOK,
-  },
-} satisfies Record<(typeof METHODS)[number], MethodLook>
+    oauth: {
+      icon: "external-link",
+      description: "Sign in as yourself in your browser.",
+      submit: "Sign in with Google",
+      help: [
+        { question: "How do I create an OAuth client?", answer: OAUTH_STEPS },
+        {
+          question: "What if my project is not in an organization?",
+          answer: externalSteps(scopes),
+        },
+      ],
+      fields: { clientFile: { browse: { kind: "file" } }, ...REGION_LOOK },
+    },
+    gcloud: {
+      icon: "terminal",
+      description: "Use your existing gcloud login on this machine.",
+      submit: "Continue",
+      help: [{ question: "How do I sign in to gcloud?", answer: GCLOUD_STEPS }],
+      fields: REGION_LOOK,
+    },
+  }) satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** The detection sources that find a method's login, by source: gcloud's own login is gcloud Config's. */
 const TIES = { adc: "gcloud", gcloud: "gcloud" } as const
@@ -367,7 +429,7 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
       }),
       gcloud: filledIn({ configuration: p.gcloudConfiguration, defaultRegion: p.defaultRegion }),
     },
-    methodLooks: LOOKS,
+    methodLooks: looksOf(scopes.length === 0 ? DEFAULT_SCOPES : scopes),
   }
 }
 

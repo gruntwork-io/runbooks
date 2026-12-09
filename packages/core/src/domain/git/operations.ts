@@ -252,6 +252,12 @@ export const commitsAheadOfBase = (repoPath: string, baseBranch: string) =>
 export type OpenedPullRequest = PullRequestResult & {
   /** True when the head branch already had an open request, which the push updated. */
   readonly alreadyOpen: boolean
+  /**
+   * True when the run committed, or found commits on the head branch that
+   * origin's copy lacks; false when it neither committed nor had anything
+   * to push, so a request already open got nothing new.
+   */
+  readonly changed: boolean
 }
 
 /**
@@ -269,6 +275,7 @@ const adoptOpenRequest = (
   host: string | undefined,
   refusal: string,
   provider: "github" | "gitlab",
+  changed: boolean,
   onProgress?: (line: string) => void,
 ) =>
   Effect.gen(function* () {
@@ -283,10 +290,13 @@ const adoptOpenRequest = (
     if (Option.isNone(found))
       return yield* new PullRequestAlreadyOpen({ refusal, lookup: { _tag: "NotFound" } })
     const [noun, symbol] = provider === "github" ? ["pull request", "#"] : ["merge request", "!"]
+    const open = `A ${noun} from ${query.headBranch} is already open (${symbol}${found.value.number})`
     yield* makeReport(onProgress)(
-      `A ${noun} from ${query.headBranch} is already open (${symbol}${found.value.number}), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.`,
+      changed
+        ? `${open}, so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.`
+        : `${open}, and this run had no new changes to commit and no commits to push, so it is as it was.`,
     )
-    const adopted: OpenedPullRequest = { ...found.value, alreadyOpen: true }
+    const adopted: OpenedPullRequest = { ...found.value, alreadyOpen: true, changed }
     return adopted
   })
 
@@ -340,6 +350,11 @@ const makeReport = (onProgress?: (line: string) => void) => (line: string) =>
  * PR/MR was opened from it. Running again with that name then pushes to the
  * open PR/MR's branch before the provider rejects the duplicate, and the
  * callers then give that open PR/MR (see adoptOpenRequest).
+ *
+ * Gives whether it changed anything origin will see: it committed, or HEAD
+ * had commits no branch of origin's has (`hasCommitsNotOnRemote`; when git
+ * can't tell, it counts as changed). A resume with neither still pushes,
+ * which git answers with "Everything up-to-date".
  */
 const runGitSteps = (
   token: string,
@@ -422,6 +437,14 @@ const runGitSteps = (
       }
     }
 
+    // Under a new name with nothing staged, the run got here only with commits origin lacks.
+    const changed =
+      hasStaged ||
+      !resuming ||
+      (yield* gitClient
+        .hasCommitsNotOnRemote(params.repoPath, "origin")
+        .pipe(Effect.orElseSucceed(() => true)))
+
     if (resuming) {
       yield* report(`Resuming on existing branch ${params.headBranch}…`)
     } else {
@@ -441,6 +464,7 @@ const runGitSteps = (
       auth: { token, username: gitCredentialUsername(provider), url: params.remoteUrl },
       setUpstream: true,
     })
+    return changed
   })
 
 /**
@@ -469,7 +493,7 @@ export const createPullRequest = (
     // token GitHub refuses (401) stops here, before anything is committed.
     const ghClient = yield* GitHubClient
     const author = yield* resolveAuthor(ghClient, token, params.host)
-    yield* runGitSteps(token, "github", params, author, onProgress)
+    const changed = yield* runGitSteps(token, "github", params, author, onProgress)
 
     const report = makeReport(onProgress)
 
@@ -487,11 +511,20 @@ export const createPullRequest = (
     const trust = yield* Effect.serviceOption(SystemTrust)
     const created = ghClient.createPullRequest(token, prParams, params.host)
     const pr = yield* withTrustReread(trust, created).pipe(
-      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false })),
+      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false, changed })),
       Effect.catchIf(
         (e) => e.status === 422 && /pull request already exists/i.test(e.message),
         (e) =>
-          adoptOpenRequest(ghClient, token, prParams, params.host, e.message, "github", onProgress),
+          adoptOpenRequest(
+            ghClient,
+            token,
+            prParams,
+            params.host,
+            e.message,
+            "github",
+            changed,
+            onProgress,
+          ),
       ),
     )
 
@@ -531,7 +564,7 @@ export const createMergeRequest = (
     // to them when the machine has no git identity configured. A token GitLab
     // refuses (401) stops here, before anything is committed.
     const author = yield* resolveAuthor(glClient, token, baseUrl)
-    yield* runGitSteps(token, "gitlab", params, author, onProgress)
+    const changed = yield* runGitSteps(token, "gitlab", params, author, onProgress)
 
     // Create the MR via GitLab API (labels applied inline)
     yield* report("Opening merge request…")
@@ -548,11 +581,20 @@ export const createMergeRequest = (
     const trust = yield* Effect.serviceOption(SystemTrust)
     const created = glClient.createPullRequest(token, mrParams, baseUrl)
     return yield* withTrustReread(trust, created).pipe(
-      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false })),
+      Effect.map((opened): OpenedPullRequest => ({ ...opened, alreadyOpen: false, changed })),
       Effect.catchIf(
         (e) => e.status === 409,
         (e) =>
-          adoptOpenRequest(glClient, token, mrParams, baseUrl, e.message, "gitlab", onProgress),
+          adoptOpenRequest(
+            glClient,
+            token,
+            mrParams,
+            baseUrl,
+            e.message,
+            "gitlab",
+            changed,
+            onProgress,
+          ),
       ),
     )
   })

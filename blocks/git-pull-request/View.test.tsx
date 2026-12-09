@@ -5,6 +5,7 @@ import type { LookedUp } from "@runbooks/ui/lookup"
 import { installDom } from "@runbooks/ui/test-dom"
 import { codePointName, FieldView } from "@runbooks/core/protocol"
 import type { ChangesReply, PullRequestReply } from "./asks.ts"
+import type { PullRequestFindings } from "./findings.ts"
 
 // The view draws with Radix and cmdk through the kit, which decide as they
 // load whether there is a page: it loads once a page is installed
@@ -79,6 +80,8 @@ interface Drawn {
   /** The Base Branch typed: none when the field holds no value. */
   readonly base: string | undefined
   readonly provider: "github" | "gitlab" | undefined
+  /** What its latest run found (`ViewProps.findings`): none before a run opens a request. */
+  readonly findings: PullRequestFindings | undefined
 }
 
 /** Draws the view as its block is in `shown`, its slots divs that note what the view gave them. */
@@ -87,13 +90,17 @@ const draw = (
   shown: BlockStatus | undefined,
   instructionMode = false,
   provider?: Drawn["provider"],
+  findings?: PullRequestFindings,
 ) => {
+  const acted: Array<unknown> = []
   const element = (now: Drawn) => (
     <GitPullRequestView
       props={now.provider === undefined ? {} : { provider: now.provider }}
       status={now.status}
+      {...(now.findings === undefined ? {} : { findings: now.findings })}
       instructionMode={now.instructionMode}
       oneLine={oneLine}
+      act={(request) => void acted.push(request)}
       lookup={look.lookup}
       fields={[baseField(now.base)]}
       slot={(field, { node, placeholder, options }) => (
@@ -108,9 +115,11 @@ const draw = (
       sectionSlot={(section, { node }) => <div data-section-slot={section}>{node}</div>}
     />
   )
-  let now: Drawn = { status: shown, instructionMode, base: undefined, provider }
+  let now: Drawn = { status: shown, instructionMode, base: undefined, provider, findings }
   const view = render(element(now))
   return {
+    /** What the view asked the engine for, in order (`ViewProps.act`). */
+    acted,
     /** What the view gave the Labels field's slot now: undefined when it drew none. */
     given: (): Given | undefined => {
       const slot = document.querySelector("[data-slot='labels']")
@@ -131,6 +140,11 @@ const draw = (
     /** The person types `base` in the form's Base Branch. */
     types: (base: string | undefined) => {
       now = { ...now, base }
+      view.rerender(element(now))
+    },
+    /** Draws the view again with what its latest run found, and its status. */
+    finds: (found: PullRequestFindings | undefined, current: BlockStatus | undefined) => {
+      now = { ...now, findings: found, status: current }
       view.rerender(element(now))
     },
   }
@@ -320,6 +334,7 @@ describe("GitPullRequest's view draws what the request would commit", () => {
       deletions: 0,
       nested: [],
       nestedCount: 0,
+      listed: [],
       ahead: 0,
       ...over,
     })
@@ -616,5 +631,259 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     opened({ _tag: "Failed", said: "bad\u200Bpath" })
     expect(said()).toContain("bad‹U+200B›path")
     expect(document.body.innerHTML).not.toMatch(/[\u202E\u200B]/u)
+  })
+})
+
+describe("GitPullRequest's view draws the request a run opened in the form's place", () => {
+  const DONE = status({ _tag: "Done", outcome: "success" })
+  const RUNNING = status({ _tag: "Running" })
+  const OPENED: PullRequestFindings = {
+    provider: "github",
+    number: 42,
+    url: "https://github.com/acme/infra/pull/42",
+    branch: "runbook/1764400000",
+    alreadyOpen: false,
+    changed: true,
+  }
+  const PUSH_NAME = "What will Git Push commit?"
+  const card = () => document.querySelector("[role='status']")
+  const button = (name: string | RegExp) => screen.queryByRole("button", { name })
+  const changes = (over: Partial<Extract<ChangesReply, { readonly _tag: "Changes" }>> = {}) =>
+    replied({
+      _tag: "Changes",
+      files: 0,
+      counted: 0,
+      additions: 0,
+      deletions: 0,
+      nested: [],
+      nestedCount: 0,
+      listed: [],
+      ahead: 0,
+      ...over,
+    })
+  /** Opens "What will Git Push commit?" and answers its ask with `looked`: what it then says. */
+  const summarized = (looked: LookedUp, found = OPENED) => {
+    const look = makeLookup()
+    draw(look, DONE, false, undefined, found)
+    fireEvent.click(screen.getByRole("button", { name: PUSH_NAME }))
+    const [ask] = look.asked
+    act(() => ask?.done(looked))
+    return {
+      asked: look.asked.map(({ request }) => request),
+      said: screen.getByRole("button", { name: PUSH_NAME }).nextElementSibling?.textContent,
+    }
+  }
+
+  it("draws the request opened, its link and its branch, with Git Push and or create another, once a run is done with a pass and findings, and nothing of the form's", () => {
+    const look = makeLookup()
+    draw(look, DONE, false, undefined, OPENED)
+    expect(card()?.textContent).toContain("PR #42 opened successfully")
+    const link = screen.getByRole("link")
+    expect(link.getAttribute("href")).toBe("https://github.com/acme/infra/pull/42")
+    expect(link.getAttribute("target")).toBe("_blank")
+    expect(card()?.textContent).toContain("Branch: runbook/1764400000")
+    expect(button("Git Push")).not.toBeNull()
+    expect(button("or create another PR")).not.toBeNull()
+    expect(button(PUSH_NAME)?.getAttribute("aria-expanded")).toBe("false")
+    // The form is folded: nothing is drawn in its slots, and its labels are not asked for.
+    expect(document.querySelector("[data-slot='labels'], [data-section-slot]")).toBeNull()
+    expect(look.asked).toEqual([])
+  })
+
+  it("says the request was updated, and why, when it was already open, in a merge request's words on GitLab", () => {
+    draw(makeLookup(), DONE, false, undefined, {
+      ...OPENED,
+      provider: "gitlab",
+      number: 7,
+      url: "https://gitlab.com/acme/infra/-/merge_requests/7",
+      alreadyOpen: true,
+    })
+    expect(card()?.textContent).toContain("MR !7 updated")
+    expect(card()?.textContent).toContain(
+      "A merge request from this branch was already open, so the commits were pushed to it instead of opening a new one.",
+    )
+    expect(button("or create another MR")).not.toBeNull()
+  })
+
+  it("Git Push enters the request's branch in Branch Name and clears Replace Existing Branch, then runs the block, so the run commits and pushes to that branch and never deletes it", () => {
+    const view = draw(makeLookup(), DONE, false, undefined, OPENED)
+    fireEvent.click(screen.getByRole("button", { name: "Git Push" }))
+    expect(view.acted).toEqual([
+      {
+        _tag: "SetValues",
+        values: { branchName: "runbook/1764400000", replaceExistingBranch: false },
+      },
+      { _tag: "RunBlock" },
+    ])
+  })
+
+  it("keeps what it said of the request through a Git Push that changed nothing, and says nothing changed", () => {
+    const view = draw(makeLookup(), DONE, false, undefined, OPENED)
+    const unchanged = { ...OPENED, alreadyOpen: true, changed: false }
+    view.finds(OPENED, RUNNING)
+    view.finds(unchanged, DONE)
+    expect(card()?.textContent).toContain("PR #42 opened successfully")
+    expect(card()?.textContent).toContain(
+      "Nothing changed: there were no new changes to commit and no commits to push, so the pull request is as it was.",
+    )
+    expect(card()?.textContent).not.toContain("pushed to it")
+    // One that pushed says so, and a later one that changed nothing keeps that.
+    view.finds({ ...OPENED, alreadyOpen: true }, DONE)
+    expect(card()?.textContent).toContain("PR #42 updated")
+    view.finds(unchanged, DONE)
+    expect(card()?.textContent).toContain("PR #42 updated")
+    expect(card()?.textContent).toContain("Nothing changed")
+    // Drawn first with such a run, with nothing said before, it says the request is open.
+    cleanup()
+    draw(makeLookup(), DONE, false, undefined, unchanged)
+    expect(card()?.textContent).toContain("PR #42 is open")
+    expect(card()?.textContent).toContain("Nothing changed")
+  })
+
+  it("or create another empties Branch Name, then resets the block, so its next run opens a request from a new branch", () => {
+    const view = draw(makeLookup(), DONE, false, undefined, OPENED)
+    fireEvent.click(screen.getByRole("button", { name: "or create another PR" }))
+    expect(view.acted).toEqual([
+      { _tag: "SetValues", values: { branchName: "" } },
+      { _tag: "ResetBlock" },
+    ])
+  })
+
+  it("keeps the card through the run Git Push started, both buttons off and Git Push saying Pushing..., with no disclosure, and gives the form back once the block is reset", () => {
+    const look = makeLookup()
+    const view = draw(look, DONE, false, undefined, OPENED)
+    view.finds(OPENED, RUNNING)
+    expect(card()?.textContent).toContain("PR #42 opened successfully")
+    expect((button(/Pushing\.\.\./) as HTMLButtonElement | null)?.disabled).toBe(true)
+    expect((button("or create another PR") as HTMLButtonElement | null)?.disabled).toBe(true)
+    expect(button(PUSH_NAME)).toBeNull()
+    expect(look.asked).toEqual([])
+    view.finds(undefined, IDLE)
+    expect(card()).toBeNull()
+    expect(document.querySelector("[data-section-slot]")).not.toBeNull()
+  })
+
+  it("draws no card for a run that ended with a warning or failed, before its status is known, or in instruction mode", () => {
+    const FAILED = status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })
+    for (const [shown, instructed] of [
+      [status({ _tag: "Done", outcome: "warning" }), false],
+      [FAILED, false],
+      [undefined, false],
+      [DONE, true],
+    ] as const) {
+      cleanup()
+      draw(makeLookup(), shown, instructed, undefined, OPENED)
+      expect(button("Git Push")).toBeNull()
+    }
+  })
+
+  it("asks once its disclosure is opened for the changes against the request's branch, and says what Git Push will commit and push to it", () => {
+    const { asked, said } = summarized(
+      changes({
+        files: 3,
+        counted: 3,
+        additions: 12,
+        deletions: 4,
+        listed: [
+          { path: "a.tf", change: "created" },
+          { path: "b.tf", change: "modified" },
+          { path: "c.tf", change: "deleted" },
+        ],
+      }),
+    )
+    expect(asked).toEqual([{ _tag: "Changes", base: "runbook/1764400000" }])
+    expect(said).toStartWith(
+      "Git Push will commit and push 3 files (+12, \u22124) to the runbook/1764400000 branch. Review your changes in the Changed files tab of the workspace panel.",
+    )
+  })
+
+  it("says there are no new changes, and what Git Push does with more, when there are none, and names the folders it leaves out", () => {
+    expect(summarized(changes()).said).toBe(
+      "No new file changes detected. If you make more changes to the cloned repository, use Git Push to add them to the open pull request on the runbook/1764400000 branch.",
+    )
+    cleanup()
+    expect(
+      summarized(
+        changes({
+          files: 1,
+          counted: 1,
+          nested: ["vendor"],
+          nestedCount: 1,
+          listed: [{ path: "a.tf", change: "modified" }],
+        }),
+      ).said,
+    ).toBe(
+      "Git Push will commit and push 1 file to the runbook/1764400000 branch. Review your changes in the Changed files tab of the workspace panel. It leaves out 1 folder that is a git repository of its own: vendor.modified a.tf",
+    )
+  })
+
+  it("lists the files Git Push will commit, each with how it changed, the first 50 and how many more, the names drawn as one line", () => {
+    const listed = [
+      { path: ".env", change: "created" },
+      { path: "main.tf", change: "modified" },
+      { path: "old.tf", change: "deleted" },
+      { path: `link${RLO}`, change: "created" },
+    ] as const
+    const { said } = summarized(changes({ files: 4, counted: 4, additions: 3, listed }))
+    expect(said).toStartWith(
+      "Git Push will commit and push 4 files (+3) to the runbook/1764400000 branch. Review your changes in the Changed files tab of the workspace panel.",
+    )
+    // Every name is listed: no "more".
+    expect(said).not.toContain("more")
+    const items = screen.getByRole("list", { name: "Files Git Push will commit" })
+    expect([...items.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+      "added .env",
+      "modified main.tf",
+      "deleted old.tf",
+      "added link\u2039U+202E\u203a",
+    ])
+    cleanup()
+    const fifty = Array.from({ length: 50 }, (_, at) => ({
+      path: `f${String(at).padStart(2, "0")}.tf`,
+      change: "created" as const,
+    }))
+    summarized(changes({ files: 120, counted: 120, additions: 120, listed: fifty }))
+    const many = screen.getByRole("list", { name: "Files Git Push will commit" })
+    const lines = [...many.querySelectorAll("li")].map((item) => item.textContent)
+    expect(lines).toHaveLength(51)
+    expect(lines.at(-1)).toBe("and 70 more")
+  })
+
+  it("draws no list when nothing changed", () => {
+    summarized(changes())
+    expect(screen.queryByRole("list")).toBeNull()
+  })
+
+  it("links only an http or https URL, whatever the scheme's case, opening it apart from the window", () => {
+    for (const [url, links] of [
+      ["https://github.com/acme/infra/pull/42", true],
+      ["HTTPS://GITHUB.COM/acme/infra/pull/42", true],
+      ["http://ghe.acme.com/acme/infra/pull/42", true],
+      ["javascript:alert(document.cookie)", false],
+      ["JAVASCRIPT:alert(1)", false],
+      ["data:text/html,<script>alert(1)</script>", false],
+      ["file:///etc/passwd", false],
+      ["https://github.com/acme/infra/pull/42 https://evil.example", false],
+    ] as const) {
+      cleanup()
+      draw(makeLookup(), DONE, false, undefined, { ...OPENED, url })
+      const link = screen.queryByRole("link")
+      expect([url, link?.getAttribute("href") ?? null]).toEqual([url, links ? url : null])
+      if (link !== null) {
+        expect(link.getAttribute("target")).toBe("_blank")
+        expect(link.getAttribute("rel")).toBe("noopener noreferrer")
+      } else expect(card()?.textContent).toContain(url)
+    }
+  })
+
+  it("draws a URL that is not a plain http link, and the branch, as one line, the characters a reader doesn't see marked, and links nothing", () => {
+    draw(makeLookup(), DONE, false, undefined, {
+      ...OPENED,
+      url: `https://github.com/acme/infra/pull/42${RLO}`,
+      branch: `runbook/${ZWSP}1`,
+    })
+    expect(screen.queryByRole("link")).toBeNull()
+    expect(card()?.textContent).toContain("https://github.com/acme/infra/pull/42\u2039U+202E\u203a")
+    expect(card()?.textContent).toContain("Branch: runbook/\u2039U+200B\u203a1")
   })
 })

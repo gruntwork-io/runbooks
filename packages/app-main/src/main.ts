@@ -22,13 +22,16 @@
  *   the web (`embeds.ts`). Only the local one serves a runbook's assets to
  *   a guest, and only it types a page, a stylesheet or a script. The
  *   window's policy is the same: a guest is a page of its own.
- * - It never navigates away from its page and opens no other window. A link
- *   to an http or https page opens in the browser instead, and a mailto link
- *   in the mail app: the links the window's walk makes clickable.
+ * - It never navigates away from its page and opens no other window. Its
+ *   page may load itself again (`isPageUrl`). A link to an http or https
+ *   page opens in the browser instead, and a mailto link in the mail app:
+ *   the links the window's walk makes clickable.
  *
  * Unpackaged, with ELECTRON_RENDERER_URL set (`electron-vite dev`), it loads
  * that dev server's page, under the same CSP plus the scripts and styles the
- * dev server tags and its socket.
+ * dev server tags and its socket. Vite's client reloads that page for a full
+ * reload, as after a change it can't hot-swap or once the server is back
+ * after its socket closed.
  *
  * It hosts the engine (`engine.ts`), which keeps its files in the user data
  * folder, and reads the process's environment once, here, for its runs.
@@ -54,7 +57,11 @@
  * A second launch on the same user data folder quits at once. The first
  * focuses its window, and opens the runbook the second names, if any, from
  * the folder the second started in. Once it is open, main reloads the page,
- * which shows the session the engine opened last.
+ * which shows the session the engine opened last. A file macOS opens with
+ * the app (`open-file`: a double-click in Finder, Open With) is one launch
+ * more, as a path on the command line is (`makeFileLaunches`): on a cold
+ * start it opens in place of a session the app would resume, and in a
+ * running app it opens as a second launch's runbook does.
  *
  * Quitting stops the engine first: its sessions close, and a script still
  * running is sent SIGTERM. The app exits once each such script has ended
@@ -114,6 +121,7 @@ import {
   launchOf,
   laterLaunch,
   followDropped,
+  makeFileLaunches,
   makeLaterLaunches,
   oneBoxAtATime,
   remoteRunbooksLayer,
@@ -122,7 +130,7 @@ import {
   watchModeOf,
 } from "./launch.ts"
 import { allowLogDownloads, pageOrigin } from "./logs/downloads.ts"
-import { APP_PAGE, pageFile } from "./pageScheme.ts"
+import { APP_PAGE, isPageUrl, pageFile } from "./pageScheme.ts"
 import { grants } from "./clipboardPermission.ts"
 import { notFound } from "./pathGuard.ts"
 import { clonesFolder, removeClones } from "./remoteRunbook.ts"
@@ -271,23 +279,35 @@ if (!firstInstance) app.quit()
 /** Whether this is an unpackaged run, and the folders the desktop starts the app in. */
 const launchContext = { defaultApp: process.defaultApp === true, desktop: desktopFolders() }
 
-/** The runbook the command line names, or, naming none, the session it resumes. */
-const launch = launchOf(process.argv, startedIn(), launchContext)
-
 /** The runbooks later launches name, waiting to open. */
 const laterLaunches = Effect.runSync(makeLaterLaunches())
 
-/** Why `launch` did not open, for the window to take. */
+/**
+ * The first launch, which opens the runbook the command line names or, naming
+ * none, resumes a session, and the files the OS asks the app to open.
+ */
+const fileLaunches = makeFileLaunches(
+  launchOf(process.argv, startedIn(), launchContext),
+  laterLaunches,
+  (line) => console.error(line),
+)
+
+/** Why the first launch did not open, for the window to take. */
 const firstLaunch = firstLaunchNotice()
 
 app.on("second-instance", (_event, argv, workingDirectory) => {
-  const [appWindow] = BrowserWindow.getAllWindows()
-  if (appWindow !== undefined) {
-    if (appWindow.isMinimized()) appWindow.restore()
-    appWindow.focus()
-  }
+  focusWindow()
   const later = laterLaunch(argv, workingDirectory, launchContext)
   if (later !== undefined) waitToOpen(laterLaunches, later, (line) => console.error(line))
+})
+
+// macOS gives a file opened with the app as this event, not as an argument,
+// and a cold start gets it before the app is ready: listening here, before
+// anything awaits, hears it. The other platforms never emit it.
+app.on("open-file", (event, file) => {
+  event.preventDefault()
+  focusWindow()
+  fileLaunches.openFile(file)
 })
 
 // A desktop launch's scripts get the login shell profile's variables and
@@ -512,7 +532,7 @@ if (firstInstance)
               }),
             ),
             serveLaunch(ipcProtocol, {
-              first: launch,
+              takeFirst: fileLaunches.takeFirst,
               later: laterLaunches,
               watch: watchModeOf(process.argv),
               clones,
@@ -607,6 +627,14 @@ if (firstInstance)
       app.exit(1)
     })
 
+/** Brings the app's window to the front, restored if it is minimized. */
+function focusWindow(): void {
+  const [appWindow] = BrowserWindow.getAllWindows()
+  if (appWindow === undefined) return
+  if (appWindow.isMinimized()) appWindow.restore()
+  appWindow.focus()
+}
+
 /** The folder the app was started in, which `process.cwd()` can't read once it is deleted. */
 function startedIn(): string | undefined {
   try {
@@ -675,6 +703,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     return { action: "deny" }
   })
   appWindow.webContents.on("will-navigate", (event, url) => {
+    if (isPageUrl(url, page)) return
     event.preventDefault()
     openInBrowser(url)
   })

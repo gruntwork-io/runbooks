@@ -687,9 +687,14 @@ const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
     help: [{ question: "Where are my keys?", answer: "In the [console](https://example.com)." }],
     fields: {
       accessKey: { placeholder: "AKIAEXAMPLE", help: "It starts with `AKIA`." },
-      secretKey: { placeholder: "wJalrEXAMPLEKEY", picker: TOY_PICKER },
-      region: { placeholder: "Select region...", picker: TOY_PICKER },
-      zone: { picker: TOY_PICKER },
+      // A secret field, a field with a picker and one with choices take no Browse…, whatever the look says.
+      // Each of `token`, `region` and `lane` has only the one of the three, so each rule is checked by itself.
+      secretKey: { placeholder: "wJalrEXAMPLEKEY", picker: TOY_PICKER, browse: { kind: "file" } },
+      token: { browse: { kind: "file" } },
+      region: { placeholder: "Select region...", picker: TOY_PICKER, browse: { kind: "file" } },
+      zone: { picker: TOY_PICKER, browse: { kind: "file" } },
+      lane: { browse: { kind: "file" } },
+      keyFile: { placeholder: "/path/to/key.json", browse: { kind: "file" } },
     },
   },
 }

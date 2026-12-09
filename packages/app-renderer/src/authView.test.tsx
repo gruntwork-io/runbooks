@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { BlockView, MAX_TYPED_TARGET, MAX_UNMET_NAME } from "@runbooks/core/protocol"
+import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { installDom } from "./testDom.ts"
 
 // The common auth view as a person uses it: each state the engine sends,
@@ -124,6 +125,8 @@ const SSO = {
 const lived = (
   json: Record<string, unknown>,
   answer: (request: ViewRequest) => string | undefined = () => undefined,
+  pick: (browse: PathBrowse) => Effect.Effect<PathPicked> = () =>
+    Effect.succeed({ _tag: "Cancelled" }),
 ) => {
   const sent: ViewRequest[] = []
   const view = (next: Record<string, unknown>) => (
@@ -136,6 +139,7 @@ const lived = (
           return answer(request)
         })
       }
+      pickPath={pick}
       block="aws"
       onPage={ON_PAGE}
     />
@@ -841,6 +845,106 @@ describe("the common auth view", () => {
     expect(
       [...(disclosure?.querySelectorAll("ol > li") ?? [])].map((item) => item.textContent),
     ).toEqual(["Open the console.", "Create a key."])
+  })
+
+  describe("a field that takes a path", () => {
+    /** Today's Service Account Key tab: a key to paste or a key file to name, one of the two. */
+    const SERVICE_ACCOUNT = {
+      name: "service_account",
+      label: "Service Account Key",
+      fields: [
+        { name: "key", label: "Service account key (JSON)", required: false, secret: true },
+        { name: "keyFile", label: "Key file", required: false, secret: false },
+        { name: "project", label: "Project ID", required: false, secret: false },
+      ],
+      oneOf: [["key", "keyFile"]],
+      defaults: {},
+      look: {
+        help: [],
+        fields: {
+          keyFile: { placeholder: "/path/to/key.json", browse: { kind: "file" } },
+          key: { placeholder: "Paste the key JSON" },
+        },
+      },
+    }
+    const SIGNED_OUT = { _tag: "SignedOut", methods: [SERVICE_ACCOUNT] }
+
+    it("has a Browse… beside its box, asks for a file, and enters the path picked as if it were typed, which the sign-in then sends", async () => {
+      const asked: PathBrowse[] = []
+      const { sent } = lived(
+        SIGNED_OUT,
+        () => undefined,
+        (browse) =>
+          Effect.sync(() => {
+            asked.push(browse)
+            return { _tag: "Picked", text: "/Users/me/Downloads/key.json" } as const
+          }),
+      )
+      expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
+      await click("Browse for Key file")
+      expect(asked).toEqual([{ kind: "file" }])
+      expect(screen.getByLabelText(/^Key file/)).toHaveProperty(
+        "value",
+        "/Users/me/Downloads/key.json",
+      )
+      // The path counts as the field's value: the method's one-of rule is met.
+      expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
+      await click("Authenticate")
+      const [request] = sent
+      if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+        throw new Error(`sent ${JSON.stringify(sent)}`)
+      expect(request.action.fields).toEqual({
+        keyFile: Redacted.make("/Users/me/Downloads/key.json"),
+      })
+    })
+
+    it("keeps the path it had when the person cancels the dialog, and says why none came when the dialog failed", async () => {
+      let answer: PathPicked = { _tag: "Cancelled" }
+      lived(
+        SIGNED_OUT,
+        () => undefined,
+        () => Effect.sync(() => answer),
+      )
+      await userEvent.setup().type(screen.getByLabelText(/^Key file/), "/old/key.json")
+      await click("Browse for Key file")
+      expect(screen.getByLabelText(/^Key file/)).toHaveProperty("value", "/old/key.json")
+      expect(screen.queryByRole("alert")).toBeNull()
+      answer = { _tag: "Failed", said: "The dialog could not be shown." }
+      await click("Browse for Key file")
+      expect(screen.getByRole("alert").textContent).toBe("The dialog could not be shown.")
+      expect(screen.getByLabelText(/^Key file/)).toHaveProperty("value", "/old/key.json")
+      // A later pick clears it.
+      answer = { _tag: "Picked", text: "/new/key.json" }
+      await click("Browse for Key file")
+      expect(screen.queryByRole("alert")).toBeNull()
+      expect(screen.getByLabelText(/^Key file/)).toHaveProperty("value", "/new/key.json")
+    })
+
+    it("asks for no second dialog while the first shows, and draws a Browse… for no other field", async () => {
+      let finish: (() => void) | undefined
+      lived(
+        SIGNED_OUT,
+        () => undefined,
+        () =>
+          Effect.callback<PathPicked>((resume) => {
+            finish = () => resume(Effect.succeed({ _tag: "Cancelled" }))
+          }),
+      )
+      await click("Browse for Key file")
+      expect(screen.getByRole("button", { name: "Browse for Key file" })).toHaveProperty(
+        "disabled",
+        true,
+      )
+      await inReact(async () => finish?.())
+      expect(screen.getByRole("button", { name: "Browse for Key file" })).toHaveProperty(
+        "disabled",
+        false,
+      )
+      // The key, which is secret, and the project have none.
+      expect(
+        screen.getAllByRole("button", { name: /^Browse/ }).map((button) => button.textContent),
+      ).toEqual(["Browse…"])
+    })
   })
 
   it("draws every sign-in button and the found-login button in the info pair, and a help answer in muted-foreground, each at 4.5:1 (theme.test.ts)", () => {
@@ -1884,6 +1988,7 @@ describe("the common auth view", () => {
         state={undefined}
         act={() => {}}
         ask={() => Effect.succeed(undefined)}
+        pickPath={() => Effect.succeed({ _tag: "Cancelled" })}
         block="aws"
         onPage={ON_PAGE}
       />,

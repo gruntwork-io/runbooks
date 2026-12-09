@@ -317,10 +317,12 @@ test.describe("a runbook given on the command line", () => {
     // Electron main ran out of stack opening a runbook this deep.
     const file = testInfo.outputPath("too-deep.mdx")
     fs.writeFileSync(file, `# Too deep\n\n${quoted(2000, "The bottom.")}`)
-    const { page, output } = await launch({ args: [file] })
+    const { page, mainOutput } = await launch({ args: [file] })
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
+    // Two lines of main's, one after the other: Chromium's own lines (GPU
+    // warnings on Linux CI) can land between them in `output`.
     await expect
-      .poll(output)
+      .poll(mainOutput)
       .toContain(
         `Runbooks could not open ${file}:\n  ${file}:3:${2 * MAX_NESTING + 1}: Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`,
       )

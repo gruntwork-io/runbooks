@@ -477,8 +477,9 @@ const treeOf = (markdown: string): TreeNode => blockMarkdownTree(markdown) ?? te
 
 /**
  * A method's look as the view draws it, its markdown parsed, for the fields
- * the method has: a picker for a field the provider gives its own `choices`
- * or keeps secret is left out.
+ * the method has: a picker or a Browse… for a field the provider gives its
+ * own `choices` or keeps secret is left out, and a Browse… for one that has
+ * a picker.
  */
 const lookView = (look: MethodLook, method: Method): MethodLookView => ({
   ...(look.icon === undefined ? {} : { icon: look.icon }),
@@ -501,6 +502,12 @@ const lookView = (look: MethodLook, method: Method): MethodLookView => ({
                 ...(given.picker === undefined || field.secret || field.choices !== undefined
                   ? {}
                   : { picker: given.picker }),
+                ...(given.browse === undefined ||
+                field.secret ||
+                field.choices !== undefined ||
+                given.picker !== undefined
+                  ? {}
+                  : { browse: given.browse }),
               },
             ] as const,
           ]

@@ -164,6 +164,7 @@ const pageOf = (
     nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
+    enterOutput: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: onTrust,

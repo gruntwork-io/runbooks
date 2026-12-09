@@ -107,6 +107,8 @@ import {
   RunBlock,
   RunId,
   ReferenceState,
+  type EnteredValue,
+  EnterOutputs,
   RunResult,
   ScriptFiles,
   SessionFolder,
@@ -222,6 +224,7 @@ const Handlers = EngineProtocol.toLayer({
   Lookup: unused,
   PreviewMarkdown: unused,
   SetValues: unused,
+  EnterOutputs: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
     id === session
@@ -362,6 +365,34 @@ describe("engine protocol", () => {
     expect(over).toContain(`Expected values of at most ${LIMITS.maxValuesChars} characters`)
     expect(over).toContain('at ["values"]')
     expect(over).not.toContain(secret)
+  })
+
+  it("refuses an EnterOutputs of more outputs, or more characters, than LIMITS says, naming the limit and quoting no value", () => {
+    const enter = Schema.decodeUnknownExit(Schema.toCodecJson(EnterOutputs.payloadSchema))
+    const message = (outputs: ReadonlyArray<unknown>) => {
+      const exit = enter({ session: "s1", block: "use", outputs })
+      return Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : "decoded"
+    }
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, place) => ({
+        block: "fetch",
+        key: `k${place}`,
+        value: place % 2 === 0 ? "x" : null,
+      }))
+    expect(message(many(LIMITS.maxValues))).toBe("decoded")
+    expect(message(many(LIMITS.maxValues + 1))).toContain(
+      `Expected at most ${LIMITS.maxValues} outputs, got ${LIMITS.maxValues + 1}.`,
+    )
+    const secret = "s3cr3t-output-never-shown"
+    const fill = (chars: number) => secret + "x".repeat(chars - secret.length)
+    // `[{"block":"b","key":"k","value":"…"}]` is 36 characters around the value.
+    const one = (chars: number) => [{ block: "b", key: "k", value: fill(chars) }]
+    expect(message(one(LIMITS.maxValuesChars - 36))).toBe("decoded")
+    const over = message(one(LIMITS.maxValuesChars - 35))
+    expect(over).toContain(`Expected outputs of at most ${LIMITS.maxValuesChars} characters`)
+    expect(over).toContain('at ["outputs"]')
+    expect(over).not.toContain(secret)
+    expect(message([{ block: "Not An Id", key: "k", value: "x" }])).toContain('at ["outputs"][0]')
   })
 
   it("refuses a SetValues of more parts, or more characters of them, than LIMITS says", () => {
@@ -3456,6 +3487,20 @@ describe("a task's next run, which a window draws before Run", () => {
     })
     expect(variable(reading(shown)).tooLarge).toBe(RUN_ENV_LIMITS.variableBytes + 1)
     expect(() => variable(reading({ _tag: "Hidden" }))).toThrow(/no Hidden value/)
+    // A value a person entered in place of an output: Hidden while it is sensitive, as the output's own.
+    const entered = (value: EnteredValue) => ({
+      ...over,
+      parts: [
+        text,
+        {
+          _tag: "Reference",
+          source: { _tag: "Output", block: "fetch", key: "id" },
+          state: { _tag: "Entered", value },
+        },
+      ],
+    })
+    expect(variable(entered(shown)).tooLarge).toBe(RUN_ENV_LIMITS.variableBytes + 1)
+    expect(() => variable(entered({ _tag: "Hidden" }))).toThrow(/no Hidden value/)
     // Shown carries the value whole, and no length of its own.
     expectTypeOf<Extract<ReferenceState, { readonly _tag: "Shown" }>>().toEqualTypeOf<{
       readonly _tag: "Shown"
@@ -3562,6 +3607,22 @@ describe("a task's next run, which a window draws before Run", () => {
         ],
       }),
     ).toThrow(/at \["parts"\]\[0\]\["source"\]\["path"\]/)
+    // Only an output has a value a person entered in its place.
+    const entered = { _tag: "Entered", value: { _tag: "Shown", value: "typed" } }
+    expect(
+      variable({
+        name: "X",
+        parts: [
+          { _tag: "Reference", source: { _tag: "Output", block: "a", key: "k" }, state: entered },
+        ],
+      }).parts,
+    ).toHaveLength(1)
+    expect(() =>
+      variable({
+        name: "X",
+        parts: [{ _tag: "Reference", source: { _tag: "Input", path: ["k"] }, state: entered }],
+      }),
+    ).toThrow(/Entered only on an output's reference/)
     expect(() =>
       Schema.decodeUnknownSync(NextRun)({
         version,

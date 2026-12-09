@@ -219,6 +219,15 @@ export const ConfigWarningCode = Schema.Literals([
    * the variable.
    */
   "unknownField",
+  /**
+   * A block that takes a `git-credential` prop and doesn't write it, in a
+   * runbook with exactly one block that gives a git credential. Only that
+   * prop gives the block's lookup or its run a git credential
+   * (`LookupInput.gitCredential`, `TaskInput.gitCredential`): without it,
+   * what its form lists from the host uses no sign-in, and its run uses a
+   * token only from its variables.
+   */
+  "unnamedGitCredential",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
 
@@ -244,6 +253,7 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   ignoredSetting: "ignored settings",
   referenceInScript: "references in scripts",
   unknownField: "`env` values that read a field no form has",
+  unnamedGitCredential: "blocks that name no git credential",
 }
 
 /**

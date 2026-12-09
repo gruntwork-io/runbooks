@@ -24,6 +24,7 @@ import {
 import {
   type AnyBlock,
   blocksOf,
+  lookupOf,
   type Registry,
   type Resolved,
   resolveTag,
@@ -611,6 +612,7 @@ class Parse {
     )
     if (this.found.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
+    this.unnamedGitCredentials(blocks, edges)
     this.roleSources(blocks, edges)
     this.unknownFields(blocks, texts)
     const order = byPlace(this.options.file)
@@ -681,6 +683,45 @@ class Parse {
           )
         }
       }
+    }
+  }
+
+  /**
+   * A warning for each block that takes a `git-credential` prop and doesn't
+   * write it, in a runbook with exactly one block that gives a git
+   * credential. Only that prop gives the block's lookup or its run a git
+   * credential (`LookupInput.gitCredential`, `TaskInput.gitCredential`), so
+   * without it the block's form lists nothing from the host, if it has a
+   * lookup, and its run uses a token only from its variables: a block that
+   * names the sign-in in `envFrom` warns too, which no lookup reads. A
+   * block with configuration errors gets none. The message says that
+   * naming it makes the block wait for it, as every reference does: in
+   * `runbooks test`, a sign-in the test skips leaves the block blocked.
+   */
+  private unnamedGitCredentials(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
+    const [signIn, ...others] = blocks.filter(({ block }) => provides(block, "git-credential"))
+    if (signIn?.idAsWritten === undefined || others.length > 0) return
+    const id = said(signIn.idAsWritten)
+    const named = new Set(
+      edges.flatMap(({ from, source }) =>
+        source._tag === "Prop" && source.capability === "git-credential" ? [from] : [],
+      ),
+    )
+    for (const reader of blocks) {
+      const prop = credentialPropOf(reader.block)
+      if (prop === undefined || named.has(reader.index) || this.found.hasErrorIn(reader.index))
+        continue
+      const loses = `${lookupOf(reader.block) === undefined ? "" : "the block's form lists nothing from the git host, and "}its run uses a token only from its variables`
+      this.warn(
+        "unnamedGitCredential",
+        `${blockName(reader)} names no git credential, and the runbook has one, ${blockName(signIn)}. Without \`${prop}\`, ${loses}. Add ${prop}="${id}" to name it; the block then waits for it to sign in.`,
+        reader.span,
+        {
+          tag: reader.tag,
+          ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+        },
+        prop,
+      )
     }
   }
 

@@ -33,9 +33,10 @@
  *   folds to its header each time it is done, and opens when the person
  *   opens it. A form never folds, nor a display block, which is never done.
  *   A task whose block folds parts of its frame (`DocumentBlock.folds`)
- *   draws no form while a run is done with a pass and findings, which its
- *   view draws in the form's place, as today's GitClone's summary, and
- *   starts its outputs folded;
+ *   draws no form, and no run button, while a run is done with a pass and
+ *   findings, which its view draws in the form's place, as today's
+ *   GitClone's summary, and starts its outputs folded. A run started from
+ *   there keeps the form folded, and its view the findings, until it ends;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/viewMap`), or its class's default. A display block's
  *   view gets its props filled when they read a value, but those its block
@@ -164,7 +165,7 @@ import {
   type ShownView,
   describeShowCondition,
   whyUnreached,
-  findingsOfPass,
+  foldedFindings,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
@@ -177,6 +178,7 @@ import { BlockLink, frameId } from "./blockLink.tsx"
 import { approvalOf, instructionOf, runNeedsInputOf, statusOf, viewDataDoesOf } from "./byClass.ts"
 import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import {
+  type Following,
   FollowingContext,
   useBlockView,
   useHidden,
@@ -540,11 +542,12 @@ export function BlockFrame({
     )
   }
   // Its block's view draws what the run found in the form's place, as today's GitClone's summary.
-  const formFolded =
-    block._tag === "Configured" &&
-    block.class === "task" &&
-    block.folds?.includes("form") === true &&
-    findingsOfPass(task?.status, task?.findings) !== undefined
+  const foldedFor = useFoldedFor(
+    block._tag === "Configured" && block.class === "task" && block.folds?.includes("form") === true,
+    task?.status,
+    task?.findings,
+  )
+  const formFolded = foldedFor !== undefined
   const fields =
     withForm?.fields === undefined || formFolded ? null : (
       <FormView
@@ -567,10 +570,29 @@ export function BlockFrame({
         onPage={onPage}
       />
     )
-  // A task's next run, drawn from the document's props: `filled` keeps only the props a view shows.
-  const nextRunView = (nextRun: NextRun) =>
+  // A value typed in place of an output its env reads, as the person's own: none while it runs.
+  const id = block.id
+  const onOutput =
+    id === undefined || status?._tag === "Running"
+      ? undefined
+      : (output: Parameters<Following["enterOutput"]>[1], value: string | null) => {
+          Effect.runFork(
+            Effect.flatMap(following.enterOutput(id, output, value), (line) =>
+              Effect.sync(() => setSaid(line)),
+            ),
+          )
+        }
+  // A task's next run, drawn from the document's props: `filled` keeps only the props a view
+  // shows. An agent's request to run it draws it with no value to type: the person approves it as drawn.
+  const nextRunView = (nextRun: NextRun, typed: typeof onOutput) =>
     written._tag === "Configured" ? (
-      <NextRunView block={written} nextRun={nextRun} status={status} onPage={onPage} />
+      <NextRunView
+        block={written}
+        nextRun={nextRun}
+        status={status}
+        onPage={onPage}
+        onOutput={typed}
+      />
     ) : null
   // An agent's run of the next run the engine shows: its request draws it, by Approve, in place of the body.
   const approval = approvalOf(view)
@@ -578,7 +600,7 @@ export function BlockFrame({
     approval?.action === "run" &&
     approval.nextRunVersion !== undefined &&
     approval.nextRunVersion === shown?.nextRun?.version
-  const nextRun = drawn === undefined || approving ? null : nextRunView(drawn)
+  const nextRun = drawn === undefined || approving ? null : nextRunView(drawn, onOutput)
   // A task's own form, written in its markdown.
   const nested = block._tag === "Configured" && block.class === "form" && "nestedIn" in block
   // The auth view says a credential block's state in its own words.
@@ -667,7 +689,9 @@ export function BlockFrame({
           key={approval.approval}
           block={view.block}
           approval={approval}
-          nextRun={approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun) : null}
+          nextRun={
+            approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun, undefined) : null
+          }
         />
       )}
       {folded ? null : (
@@ -760,6 +784,7 @@ export function BlockFrame({
                     cancel={cancel}
                     hidden={hidden}
                     fields={fields}
+                    foldedFor={foldedFor}
                     held={
                       revealed._tag === "Held" && runNeedsInputOf(view) ? (
                         <ErrorCount fields={withForm?.fields ?? []} />
@@ -1403,6 +1428,27 @@ function FootPlan({
   )
 }
 
+/**
+ * What a task that folds its form (`foldsForm`, `TaskFold`) draws in the
+ * form's place: the findings of a run done with a pass (`foldedFindings`;
+ * the engine sends none while a run goes), and, while a run started from
+ * them goes, still those, which its view is given, so the form and the
+ * view don't trade places for the length of a run the view starts. A run
+ * that ends without them, failed or cancelled, gives the form back.
+ * Undefined for a task that folds no form.
+ */
+function useFoldedFor(
+  foldsForm: boolean,
+  status: BlockStatus | undefined,
+  findings: Schema.Json | undefined,
+): Schema.Json | undefined {
+  const [held, setHeld] = useState<Schema.Json | undefined>(undefined)
+  const passed = foldsForm ? foldedFindings(status, findings) : undefined
+  const foldedFor = passed ?? (status?._tag === "Running" ? held : undefined)
+  if (foldedFor !== held) setHeld(foldedFor)
+  return foldedFor
+}
+
 /** How a task's latest run ended, as its panels' tint names it: none while it runs or before it has run. */
 function toneOf(status: BlockStatus | undefined): "success" | "warn" | "fail" | undefined {
   if (status?._tag === "Done") return status.outcome === "success" ? "success" : "warn"
@@ -1420,6 +1466,7 @@ function Body({
   cancel,
   hidden,
   fields,
+  foldedFor,
   held,
   nextRun,
   instructionMode,
@@ -1446,6 +1493,8 @@ function Body({
   readonly hidden: Hidden
   /** The block's fields, a form's or a task's own, drawn. */
   readonly fields: ReactNode
+  /** What its view draws in place of its folded form (`useFoldedFor`): undefined while the form shows. */
+  readonly foldedFor: Schema.Json | undefined
   /** How many errors its fields have, under its buttons, after a press they held (`ErrorCount`), or nothing. */
   readonly held: ReactNode
   /** A task's next run, drawn (`NextRunView`), or nothing. */
@@ -1467,6 +1516,7 @@ function Body({
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
+  const following = useContext(FollowingContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
   const assetOf = (url: string) => assetUrl(url, session)
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
@@ -1517,6 +1567,8 @@ function Body({
   const task = view?.class === "task" ? view : undefined
   // The fields of the block's own form, which a form block's and a task's both have.
   const ownFields = form?.fields ?? task?.fields
+  // What its latest run found, or, through a run started from its folded form, what it was folded for.
+  const findings = task?.findings ?? foldedFor
   // A form's or a task's own view takes the place of its markdown children,
   // which it gets to draw where it chooses, and its class's default draws
   // below it. One that writes none of the props it shows gets none
@@ -1541,7 +1593,7 @@ function Body({
         {...(values === undefined ? {} : { values })}
         {...(viewData === undefined ? {} : { viewData })}
         {...(ownFields === undefined ? {} : { fields: ownFields })}
-        {...(task?.findings === undefined ? {} : { findings: task.findings })}
+        {...(findings === undefined ? {} : { findings })}
       >
         {children}
       </Own>
@@ -1564,7 +1616,7 @@ function Body({
               row={
                 task?.fields === undefined
                   ? { _tag: "script", runsProcess: block.effects.includes("process") }
-                  : { _tag: "ownForm" }
+                  : { _tag: "ownForm", folded: foldedFor !== undefined }
               }
               act={act}
               tell={tell}
@@ -1609,6 +1661,7 @@ function Body({
             state={credential?.credential}
             act={act}
             ask={answer}
+            pickPath={following.pickPath}
             block={block.id}
             onPage={onPage}
           />
@@ -1769,11 +1822,14 @@ const FORM_WORDS: ButtonWords = { run: "Submit", reset: "Undo Submit" }
  * would sit by Stop and a misclick would undo the run. In the `script` row
  * it is a quiet text button after Stop, done or failed. In the `ownForm`
  * row it is an outline button in place of the run once the task is done, as
- * today's Clone again is: a failed run keeps its form and its run.
+ * today's Clone again is: a failed run keeps its form and its run. While
+ * the form is folded (`folded`, `TaskFold`), its view draws in its place
+ * what comes next, so the row draws no run: only the reset, if the block
+ * names one, and Cancel while a run can be cancelled.
  */
 type ActionRow =
   | { readonly _tag: "script"; readonly runsProcess: boolean }
-  | { readonly _tag: "ownForm" }
+  | { readonly _tag: "ownForm"; readonly folded: boolean }
   | { readonly _tag: "form" }
 
 /** Today's small outline button (ScriptBlock.tsx). */
@@ -1854,7 +1910,9 @@ export function buttonsFor(
     case "ownForm": {
       const startOver = reset(OUTLINE, status._tag === "Done")
       return [
-        ...(startOver.length === 0 ? [run({ variant: "default", size: "sm" })] : startOver),
+        ...(startOver.length > 0 || row.folded
+          ? startOver
+          : [run({ variant: "default", size: "sm" })]),
         ...(offered.has("cancel") ? [stop("Cancel")] : []),
       ]
     }

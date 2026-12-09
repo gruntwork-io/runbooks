@@ -77,6 +77,8 @@ A list shows at most 500 entries, a repository's branches and tags 500 of each. 
 
 It lists by the provider the sign-in names, never by the host's name, so a self-hosted GitHub Enterprise or GitLab instance works as `github.com` does. A block that names no `gitAuthId`, or one signed in to another provider, has no browser: the user types the URL and the ref. A GitHub or GitLab token among the block's variables clones private repositories (see [Private repositories](#private-repositories)) but isn't browsed with.
 
+A runbook with exactly one git credential block, such as a [GitAuth](/authoring/blocks/gitauth/), gets a configuration warning at each GitClone that names none with `gitAuthId`. It says to add `gitAuthId` with that block's id, such as `gitAuthId="git"`, what the block loses without it (its form lists nothing from the host, so it has no browser, and its run uses only a token among its variables), and that the block then waits for the git credential block to sign in. In a [runbook test](/authoring/testing/) that skips that sign-in, the clone then stays blocked. A GitClone that names the git credential block only in `envFrom` gets the warning too, since the browser never reads `envFrom`. A runbook with no git credential block, or with two, gets none: there is no one block to name.
+
 Only the user browses. An [AI agent](/commands/mcp/) sets **Git URL** and **Ref** with `set_inputs`, and has no tool to list what the account can see: that is the user's to choose from.
 
 ## Where the clone goes
@@ -356,6 +358,7 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - `org_id` and `repo_id` are always given, and always empty: the block can't ask GitHub for them yet. Before, a GitHub clone with a token gave them.
 - The help beside **Ref** no longer ends with a tip to use the GitHub or GitLab browser above it.
 - The [repository browsers](#browsing-repositories) list the account the block's `gitAuthId` names, by its provider. Before, the GitHub browser listed whatever GitHub token the session held, from any block or from the environment, and was hidden for an account in no organization, and the GitLab browser needed the block linked to a GitLab sign-in. A block with no `gitAuthId` has no browser now. A list is at most 500 long and searches the host past that, where GitHub's was not cut. Each list is asked for again each time the browser opens; before, the organizations or groups were kept once loaded. The path preview under **Local Path** isn't there.
+- A GitClone with no `gitAuthId`, in a runbook with exactly one git credential block, gets a configuration warning that says to add `gitAuthId` with that block's id, since the block has no browser without it (see [Browsing repositories](#browsing-repositories)). Earlier versions had no such warning.
 - The note about an [SSH URL](#ssh) on the sign-in's host is there as before, and a clone by SSH that fails for access repeats it in its failure.
 - `showFileTree` has no effect: the window has no file workspace yet.
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `clone` and `use_local_checkout` actions.

@@ -143,6 +143,7 @@ describe("AzureAuth's request", () => {
         ...tenant,
         clientCertificatePath: {
           placeholder: "/path/to/service-principal.pem",
+          browse: { kind: "file" },
           help: "A PEM file with the private key and certificate, as `az login --certificate` takes.",
         },
       },

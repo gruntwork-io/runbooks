@@ -24,7 +24,7 @@
  * ends with that request's number and URL as its outputs, as when it
  * opens one (the domain's adoptOpenRequest). That is how a person adds
  * changes to a request the block opened: run it again with the same
- * branch. When that request can't be found, from the same branch of the
+ * branch, as its view's Git Push does. When that request can't be found, from the same branch of the
  * same repository into the base, the run ends as a warning that says why,
  * with no outputs. A lookup the provider refuses the token for, or
  * rate-limits, fails the run as the create's would (`apiFailure`).
@@ -68,6 +68,7 @@ import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { GitPullRequestProps, GitPullRequestReferenced } from "./block.ts"
+import type { PullRequestFindings } from "./findings.ts"
 import { branchProblem } from "./branch.ts"
 import {
   type Credential,
@@ -91,6 +92,17 @@ import {
   type Provider,
   textOf,
 } from "./fields.ts"
+
+/**
+ * Why a run can't make `branch`: it is a branch already, and the repository
+ * is on `current` (`HEAD` when detached). A Git Push meets it once the
+ * repository was moved off the request's branch, which the run picks up on
+ * only when it is checked out; a first run, when an earlier one left it.
+ */
+const branchThere = (branch: string, current: string, noun: string): string =>
+  `${branch} is already a branch in the repository, which ${current === "" || current === "HEAD" ? "has no branch checked out" : `is on ${current}`}. ` +
+  `To add changes to the ${noun} open from ${branch}, as Git Push does, check out ${branch} in the repository (git switch ${branch}), then run this block again. ` +
+  `To open a new ${noun}, set Replace Existing Branch to delete ${branch} first, or choose another Branch Name.`
 
 /** Whether git refused to make a branch that is there. Each kind is named, so a new one fails the build here. */
 const isBranchExists = (failure: GitFailure): boolean => {
@@ -118,7 +130,7 @@ export const OUTPUTS = {
 } as const
 
 type OutputKey = keyof typeof OUTPUTS
-type Event = TaskEvent<OutputKey>
+type Event = TaskEvent<OutputKey, PullRequestFindings>
 /**
  * What a run uses: git, the two providers' APIs and the file system. Every
  * git goes through GitClient, which runs it with the app's environment, so
@@ -510,8 +522,19 @@ const pullRequest = (
       Effect.map((request): ReadonlyArray<Event> => {
         const url = unsecret(request.url)
         return [
+          {
+            _tag: "Findings",
+            findings: {
+              provider,
+              number: request.number,
+              url,
+              branch,
+              alreadyOpen: request.alreadyOpen,
+              changed: request.changed,
+            },
+          },
           log(
-            `${request.alreadyOpen ? "Updated" : "Opened"} ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${url}`,
+            `${!request.alreadyOpen ? "Opened" : request.changed ? "Updated" : "No change to"} ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${url}`,
           ),
           { _tag: "Output", key: "PR_ID", value: String(request.number) },
           { _tag: "Output", key: "PR_URL", value: url },
@@ -548,14 +571,14 @@ const pullRequest = (
           })
           if (refused !== undefined) return Effect.fail(refused)
         }
-        const reason = reasonOf(error, credential.token)
-        return Effect.fail(
-          failed(
-            error._tag === "GitError" && isBranchExists(gitFailureOf(error))
-              ? `${reason} Set Replace Existing Branch to delete it first, or choose another Branch Name.`
-              : reason,
-          ),
-        )
+        if (error._tag === "GitError" && isBranchExists(gitFailureOf(error)))
+          return gitClient.getCurrentBranch(repo).pipe(
+            Effect.orElseSucceed(() => ""),
+            Effect.flatMap((current) =>
+              Effect.fail(failed(branchThere(branch, current, noun.lower))),
+            ),
+          )
+        return Effect.fail(failed(reasonOf(error, credential.token)))
       }),
     )
   })
