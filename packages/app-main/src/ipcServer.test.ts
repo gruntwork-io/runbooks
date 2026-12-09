@@ -1495,13 +1495,15 @@ describe("the session a launch shows", () => {
 
   describe("of a remote source", () => {
     const SOURCE = "git::ssh://git@git.example.com/org/repo.git//rb"
-    /** A clone that writes `rb/runbook.mdx` in its folder, over ssh, which takes no token. */
+    /** A clone that writes `rb/runbook.mdx` and `rb2/runbook.mdx` in its folder, over ssh, which takes no token. */
     const cloning = Layer.merge(
       makeTestGitClient({
         cloneSimple: (_url, dest) =>
           Effect.sync(() => {
-            mkdirSync(path.join(dest, "rb"), { recursive: true })
-            writeFileSync(path.join(dest, "rb", "runbook.mdx"), "# Remote\n")
+            for (const name of ["rb", "rb2"]) {
+              mkdirSync(path.join(dest, name), { recursive: true })
+              writeFileSync(path.join(dest, name, "runbook.mdx"), "# Remote\n")
+            }
           }),
       }),
       Layer.succeed(VcsCredentials, {
@@ -1553,7 +1555,7 @@ describe("the session a launch shows", () => {
         { argument: SOURCE, startedIn: folder },
         [
           { argument: SOURCE, startedIn: folder },
-          { argument: `${SOURCE}2`, startedIn: folder },
+          { argument: SOURCE.replace("//rb", "//rb2"), startedIn: folder },
           // Shown once it opens, which is after the two above were.
           { argument: other, startedIn: folder },
         ],

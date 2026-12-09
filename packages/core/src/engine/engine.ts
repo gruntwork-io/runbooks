@@ -729,6 +729,31 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }
         }
         /**
+         * The open session a launch of the runbook `file` answers, if one is
+         * open: a person's, as the last listed of those on the runbook, not
+         * finished and not closing or being replaced. A remote launch
+         * (`source`, what its clone was made of) finds the sessions on a
+         * clone of that source, wherever the clone is. The answered session
+         * moves last in the list, as it is the one the window shows.
+         */
+        const answeredBy = (file: string, source: string | undefined): Session | undefined => {
+          let answer: SessionId | undefined
+          for (const [id, entry] of entries) {
+            if (entry._tag !== "Open" || entry.open.opener !== "person") continue
+            const { session } = entry.open
+            if (session.closing()) continue
+            const runbook = session.summary().path
+            const same =
+              source === undefined ? runbook === file : remoteRunbooks.get(runbook) === source
+            if (same && session.view().finished === undefined) answer = id
+          }
+          const entry = answer === undefined ? undefined : entries.get(answer)
+          if (answer === undefined || entry?._tag !== "Open") return undefined
+          entries.delete(answer)
+          entries.set(answer, entry)
+          return entry.open.session
+        }
+        /**
          * Why a command can't take `session`, whose entry `entry` another
          * holds: SessionBusy while it is opening or being replaced, which
          * ends, and UnknownSession otherwise.
@@ -1354,6 +1379,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             yield* personOnly("LaunchRunbook")
             const from = Option.fromUndefinedOr(launchedFrom)
             if (file !== undefined) {
+              // The session its runbook is open in is the one to show, as it is.
+              const answer = answeredBy(file, remote)
+              if (answer !== undefined) return { _tag: "Opened", session: answer.view() } as const
               // Before it opens, so its session is remote from the first.
               if (remote !== undefined) keepRemote(file, remote)
               return yield* openRunbook(file, watch, "person", from)

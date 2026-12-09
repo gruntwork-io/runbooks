@@ -2265,8 +2265,8 @@ export type SessionSummary = typeof SessionSummary.Type
 
 /**
  * The session the window shows, of `sessions` as `ListSessions` lists
- * them (in the order they were opened): the last one a person opened, or
- * undefined when a person opened none. An agent's sessions are the
+ * them (in the order they were opened or answered): the last one a person
+ * opened, or undefined when a person opened none. An agent's sessions are the
  * agent's: the window doesn't show them, and closing or replacing the
  * shown runbook leaves them open. Today's app had no agent tool that opens
  * a runbook, so its window always showed the person's runbook; this keeps
@@ -3607,9 +3607,10 @@ export class CloseSession extends Rpc.make("CloseSession", {
 }) {}
 
 /**
- * The sessions open in the engine, in the order it opened them: the last
- * is the one opened last. Opening a runbook that is already open opens
- * another session of it, which comes last.
+ * The sessions open in the engine, in the order it opened them, but for a
+ * session a launch answers (`LaunchRunbook`), which moves last: the last
+ * is the one opened or answered last. `OpenSession` of a runbook that is
+ * already open opens another session of it, which comes last.
  */
 export class ListSessions extends Rpc.make("ListSessions", {
   success: Schema.Array(SessionSummary),
@@ -3754,10 +3755,19 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  * Person only. What a launch of the app opens, for the person who launched
  * it, in `watch` (absent, `off`).
  *
- * - With `path`, that runbook, as `OpenSession` opens it. The session it
- *   opens or resumes records `launchedFrom`, the folder the person launched
- *   the app from, or keeps the one it had when there is none (the dock, a
- *   shortcut, the home folder, File > Open Runbook...).
+ * - With `path`, that runbook, as `OpenSession` opens it, but for a session
+ *   a person has open of it already: that session answers, as it is, in
+ *   `Opened`, and `ListSessions` lists it last, so the window shows it, and
+ *   none opens. It is the last listed of the person's sessions on the
+ *   runbook that no run finished (`SessionView.finished`) and that is not
+ *   closing or being replaced; a session an agent has open is not the
+ *   window's to take over (as `ResumeSession`'s `SessionOpen`), so the
+ *   runbook opens in another session beside it. An answered session keeps
+ *   the runbook it read when it opened and its watch mode, whatever `watch`
+ *   says, and its `launchedFrom`; the session a launch opens or resumes
+ *   records `launchedFrom`, the folder the person launched the app from, or
+ *   keeps the one it had when there is none (the dock, a shortcut, the home
+ *   folder, File > Open Runbook...).
  * - Without `path`, the session most recently used of those launched from
  *   `launchedFrom`, or of all saved sessions when there is none: resumed as
  *   it was, or, when a run finished it, its runbook opened as `OpenSession`
@@ -3773,7 +3783,9 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  *   its credentials, at most `LIMITS.maxRemoteSourceLength` characters. The
  *   clone is in a folder of its own that main removes as it starts and
  *   quits. Each session the engine opens on that runbook while it runs is
- *   remote (`SessionSummary`'s `remote`). Without `path`, it is ignored.
+ *   remote (`SessionSummary`'s `remote`). The session a launch answers is
+ *   one on a clone of that source, whichever clone it is. Without `path`,
+ *   it is ignored.
  */
 export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   payload: {

@@ -36,17 +36,19 @@
  *   says it over the welcome screen, as the page finds no session.
  * - A later launch on the same user data folder hands its runbook to this
  *   app, which opens them one at a time once the first is open. Each that
- *   opens is shown (`Launches.show`): main reloads the page, and the page
- *   shows the session the engine opened last. One that doesn't open leaves
- *   the page as it is: its line goes to this app's standard error, and main
- *   tells the window why (`Launches.tell`). File > Open Runbook…, Open from
- *   URL… and a drop open later launches too.
- * - A launch that names a runbook opens a session of it, and shows it, even
- *   when the runbook is open already: the engine opens another session,
- *   which `ListSessions` lists last, and the first stays open. A later
- *   launch that names none resumes one only from a folder, and shows it only
- *   if it was not open: one open already is as the window has it, as
- *   today's app does (electron/main/launch-session.ts `planSecondLaunch`).
+ *   changes the session the window shows is shown (`Launches.show`): main
+ *   reloads the page, and the page shows the session the engine lists last.
+ *   One that doesn't open leaves the page as it is: its line goes to this
+ *   app's standard error, and main tells the window why (`Launches.tell`).
+ *   File > Open Runbook…, Open from URL… and a drop open later launches too.
+ * - A launch that names a runbook shows the session it is open in, as
+ *   today's app did (electron/main/ipc/runbook.ts `sameRunbook`, and
+ *   src/domain/session/persistence.ts `findSaved`): the engine answers the
+ *   session a person has open of it, one that no run finished, with that
+ *   session as it is, and lists it last. A remote source's is the one open
+ *   on a clone of the same source, whichever clone. A runbook with none
+ *   opens a session of it, resumed or new. A launch that names none resumes
+ *   one only from a folder, and shows it only if it was not shown.
  * - A file the OS asks the app to open (macOS's `open-file`: a double-click in
  *   Finder, Open With, a drop on the Dock icon) is a launch too
  *   (`makeFileLaunches`), from no folder. Windows and Linux put the path on
@@ -201,9 +203,9 @@ export interface Launch {
   readonly launchedFrom?: string
   /**
    * Opens in place of the runbook the window shows, as File > Open
-   * Runbook… does: once it opens, the session a person opened last
-   * before it (`shownSession`) closes, and an agent's stay open. A later
-   * launch opens beside it.
+   * Runbook… does: once it opens, the session the window showed
+   * before it (`shownSession`) closes, unless the launch answered that
+   * session, and an agent's stay open. A later launch opens beside it.
    */
   readonly inPlace?: boolean
   /**
@@ -414,9 +416,13 @@ const linesOf = (notOpened: NotOpened): ReadonlyArray<string> =>
         ...notOpened.errors.map((error) => `  ${error}`),
       ]
 
-/** What a launch came to: it opened (`fresh`: a session that was not open), there was nothing to resume, or it didn't open. */
+/**
+ * What a launch came to: it opened or answered a session (`shownChanged`:
+ * the session the window shows is another now), there was nothing to
+ * resume, or it didn't open.
+ */
 type Outcome =
-  | { readonly _tag: "Opened"; readonly runbook: string; readonly fresh: boolean }
+  | { readonly _tag: "Opened"; readonly runbook: string; readonly shownChanged: boolean }
   | { readonly _tag: "NothingToResume" }
   | NotOpened
 
@@ -553,7 +559,7 @@ export interface Launches {
   readonly clones: string
   /** Main's standard error, one line at a time. */
   readonly log: (line: string) => void
-  /** Shows in the window the runbook a later launch opened. */
+  /** Shows in the window the session a later launch opened or answered, once it is another than the window shows. */
   readonly show: () => void
   /** Tells the window why a later launch did not open, or that it was the first of several files dropped (`LaunchNotice`). */
   readonly tell: (notice: LaunchNotice) => void
@@ -715,8 +721,8 @@ const openLaunch = (
     if (launch.dropped !== undefined && runbook !== undefined && !isRunbookFile(runbook))
       return yield* Effect.fail<LaunchProblem>({ _tag: "NotARunbook", path: runbook })
     const client = yield* makeInProcessClient("person")
-    const listed = yield* client.ListSessions()
-    const replaced = launch.inPlace === true ? shownSession(listed) : undefined
+    const shownBefore = shownSession(yield* client.ListSessions())
+    const replaced = launch.inPlace === true ? shownBefore : undefined
     // A clone Open from URL… made, or one this launch made of the source it names.
     const remote =
       launch.remote ??
@@ -731,18 +737,19 @@ const openLaunch = (
     })
     if (result._tag === "NothingToResume") return result
     if (result._tag === "Opened") {
-      if (replaced !== undefined)
+      // The engine answers the session the shown runbook is open in with that session: it stays.
+      if (replaced !== undefined && replaced.session !== result.session.session)
         yield* (
           client
             .CloseSession({ session: replaced.session })
             // Closed meanwhile: nothing is left to close.
             .pipe(Effect.catchTag("UnknownSession", () => Effect.void))
         )
+      const shownAfter = shownSession(yield* client.ListSessions())
       return {
         _tag: "Opened",
         runbook: result.session.path,
-        // Only a launch that names no runbook finds a session open already, which the page shows as it is.
-        fresh: !listed.some(({ session }) => session === result.session.session),
+        shownChanged: shownAfter?.session !== shownBefore?.session,
       } satisfies Outcome
     }
     return say({
@@ -787,7 +794,7 @@ export const serveLaunch = (
       Effect.flatMap((launch) =>
         Effect.flatMap(openLaunch(launch, launches), (outcome) =>
           Effect.sync(() => {
-            if (outcome._tag === "Opened" && outcome.fresh) launches.show()
+            if (outcome._tag === "Opened" && outcome.shownChanged) launches.show()
             const notice = noticeOf(launch, outcome)
             if (notice !== undefined) launches.tell(notice)
           }),
