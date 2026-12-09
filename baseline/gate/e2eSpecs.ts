@@ -1245,12 +1245,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/prerequisites.spec.ts",
-        test: "keeps its view's height and each tool's place as one block fails, is checked again and warns",
+        test: "keeps its block's height and each tool's place as one block fails, is checked again and warns",
         asserts: 'await expect(block).toHaveAttribute("data-outcome", "warning")',
       },
       {
         file: "e2e/prerequisites.spec.ts",
-        test: "keeps its view's height and each tool's place as one block fails, is checked again and warns",
+        test: "keeps its block's height and each tool's place as one block fails, is checked again and warns",
         asserts: "expect(layouts).toEqual([layouts[0]])",
       },
       CHECKS_CONSOLE,
