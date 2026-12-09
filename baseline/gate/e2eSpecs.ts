@@ -1085,10 +1085,10 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
         asserts: 'await expect(gitlab.getByText("Signed in.")).toBeVisible()',
       },
-      // :331's Check again, offered beside the hint once nothing is found, and looking again in place.
+      // :331's Check again, offered beside the hint once nothing is found. The test asserts it is offered, and that the click shows no refusal.
       {
         file: "e2e/check-again.spec.ts",
-        test: "a sign-in block that looks in no source offers no Check again, nor Reload, and one that looked and found nothing offers it, and looks again",
+        test: "a sign-in block that looks in no source offers no Check again, nor Reload, and one that looked and found nothing offers it, and the engine takes it",
         asserts: 'await expect(on.getByRole("button", { name: "Check again" })).toBeVisible()',
       },
     ],
