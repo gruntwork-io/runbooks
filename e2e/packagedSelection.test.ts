@@ -62,7 +62,7 @@ const PACKAGED = [
   "window.spec.ts: has no require or process",
   "window.spec.ts: runs its renderer in the OS sandbox",
   "window.spec.ts: stays on its page, and opens an https link in the browser instead",
-  "window.spec.ts: loads its page again when the page reloads itself, and opens nothing outside the app",
+  "window.spec.ts: loads its page again when the page reloads itself",
   "window.spec.ts: opens a mailto link it follows in the mail app, and stays on its page",
   "window.spec.ts: denies the page every permission it asks for",
   "window.spec.ts: keeps nothing in localStorage across a restart",
