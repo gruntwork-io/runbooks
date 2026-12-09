@@ -580,7 +580,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * A value typed in place of a yellow chip, which waits for a block's
    * output, may be that output's secret: the person typed it knowing what
    * the output will be. It shows once the block has run and the output
-   * isn't sensitive.
+   * isn't sensitive. So does one typed in place of an output a task's `env`
+   * reads, in its next run's chip.
    */
   waitingChipMask: {
     before:

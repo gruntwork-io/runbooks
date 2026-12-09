@@ -7,7 +7,7 @@
  * nothing itself.
  */
 import { Redacted, Result, Schema } from "effect"
-import type { RunbookPath } from "@runbooks/blocks-core/contract"
+import type { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import { invisibleCharactersIn } from "../document/invisible.ts"
 import { parseValueTemplate } from "../document/valueTemplate.ts"
@@ -16,16 +16,22 @@ import { RUN_ENV_LIMITS } from "./envLimits.ts"
 import {
   type EnvPart,
   type EnvVariable,
+  isHidden,
   LIMITS,
   type NextRun,
   type NextRunScript,
   NextRunVersion,
+  type EnteredValue,
   type ReferenceSource,
+  type ReferenceState,
 } from "./protocol.ts"
 
-/** What a reference reads now, as the session resolves it for a run started now. */
+/**
+ * What a reference reads now, as the session resolves it for a run started
+ * now: `Entered` for an output a person entered a value in place of.
+ */
 export type ReferenceRead =
-  | { readonly _tag: "Value"; readonly value: string; readonly sensitive: boolean }
+  | { readonly _tag: "Value" | "Entered"; readonly value: string; readonly sensitive: boolean }
   | { readonly _tag: "Waiting" | "Missing"; readonly sensitive: boolean }
 
 /** Where a script is, as its block gives it (`ScriptSource` in the block contract). */
@@ -70,11 +76,12 @@ export interface NextRunDraft {
   readonly hidden: ReadonlyArray<Redacted.Redacted<string>>
 }
 
-/** A value a draft holds as `Skipped` until it is shown: the parts it is in, and its place there. */
+/** A value a draft holds as `Skipped` until it is shown: the parts it is in, its place there, and whether a person entered it. */
 interface ToShow {
   readonly value: string
   readonly parts: Array<EnvPart>
   readonly at: number
+  readonly entered: boolean
 }
 
 /** `env` read with `read`, every value `Skipped`, and the values to show in order. */
@@ -83,6 +90,12 @@ interface Drafted {
   readonly toShow: ReadonlyArray<ToShow>
   readonly hidden: ReadonlyArray<Redacted.Redacted<string>>
 }
+
+const SKIPPED = { _tag: "Skipped" } as const
+
+/** A reference's state for what it reads: `Entered` with it, for a value a person entered. */
+const stateOf = (entered: boolean, value: EnteredValue): ReferenceState =>
+  entered ? { _tag: "Entered", value } : value
 
 /**
  * The block's `env` prop read with `read`, each value held `Skipped`, a
@@ -116,13 +129,22 @@ function drafted(
           ? { _tag: "Input", path: [first, ...keys] }
           : { _tag: "Output", block: part.source.block, key: part.source.key }
       const got = read(source)
+      const entered = got._tag === "Entered"
       if (got.sensitive) {
         readsHidden = true
-        hidden.push(Redacted.make(got._tag === "Value" ? `=${got.value}` : got._tag))
-        parts.push({ _tag: "Reference", source, state: { _tag: "Hidden" } })
-      } else if (got._tag === "Value") {
-        toShow.push({ value: got.value, parts, at: parts.length })
-        parts.push({ _tag: "Reference", source, state: { _tag: "Skipped" } })
+        hidden.push(
+          Redacted.make(
+            got._tag === "Value"
+              ? `=${got.value}`
+              : got._tag === "Entered"
+                ? `Entered=${got.value}`
+                : got._tag,
+          ),
+        )
+        parts.push({ _tag: "Reference", source, state: stateOf(entered, { _tag: "Hidden" }) })
+      } else if (got._tag === "Value" || got._tag === "Entered") {
+        toShow.push({ value: got.value, parts, at: parts.length, entered })
+        parts.push({ _tag: "Reference", source, state: stateOf(entered, SKIPPED) })
         text += got.value
       } else parts.push({ _tag: "Reference", source, state: { _tag: got._tag } })
     }
@@ -137,6 +159,27 @@ function drafted(
 }
 
 /**
+ * The keys of each block's outputs `env` reads (`{{ .outputs.<block>.<key> }}`):
+ * those a person may enter a value in place of (`EnterOutputs`). None of
+ * a template the parser refuses.
+ */
+export function envOutputs(
+  env: Readonly<Record<string, string>>,
+): ReadonlyMap<BlockId, ReadonlySet<string>> {
+  const outputs = new Map<BlockId, Set<string>>()
+  for (const template of Object.values(env)) {
+    const parsed = parseValueTemplate(template)
+    if (Result.isFailure(parsed)) continue
+    for (const part of parsed.success)
+      if (part._tag === "Reference" && part.source._tag === "Output") {
+        const { block, key } = part.source
+        outputs.set(block, (outputs.get(block) ?? new Set()).add(key))
+      }
+  }
+  return outputs
+}
+
+/**
  * The names in `env` whose value reads a sensitive value, read with `read`:
  * those a next run shows with a `Hidden` part. A run refused for its size
  * tells no number that counts one (engine/env.ts `RunEnvLayers.sensitive`).
@@ -148,16 +191,12 @@ export function sensitiveNames(
 ): ReadonlySet<string> {
   const names = new Set<string>()
   for (const { name, parts } of drafted(env, read)?.env ?? [])
-    if (parts.some((part) => part._tag === "Reference" && part.state._tag === "Hidden"))
-      names.add(name)
+    if (parts.some((part) => part._tag === "Reference" && isHidden(part.state))) names.add(name)
   return names
 }
 
 /** A version's characters, for measuring a next run before it has one. */
 const MEASURING_VERSION = "0".repeat(32)
-
-/** What `{"_tag":"Skipped"}` takes as JSON, which a value replaces once shown. */
-const SKIPPED_CHARS = JSON.stringify({ _tag: "Skipped" }).length
 
 /**
  * The next run of `scripts`, from the document `document`, with the block's
@@ -179,9 +218,9 @@ export function draftNextRun(
   const view = { document, scripts, env: draft.env }
   let chars = JSON.stringify({ version: MEASURING_VERSION, ...view }).length
   if (chars > LIMITS.maxNextRunChars) return undefined
-  for (const { value, parts, at } of draft.toShow) {
-    const state = { _tag: "Shown", value } as const
-    const more = JSON.stringify(state).length - SKIPPED_CHARS
+  for (const { value, parts, at, entered } of draft.toShow) {
+    const state = stateOf(entered, { _tag: "Shown", value })
+    const more = JSON.stringify(state).length - JSON.stringify(stateOf(entered, SKIPPED)).length
     if (chars + more > LIMITS.maxNextRunChars) break
     chars += more
     const part = parts[at]
@@ -205,8 +244,10 @@ export interface NextRunProblem {
  * (`LIMITS.maxNextRunScripts`, `maxNextRunEnv`, `maxEnvParts`), or scripts
  * and an `env` that pass `LIMITS.maxNextRunChars` as JSON at their largest,
  * every value `Skipped` and every variable `tooLarge`. A reference reads
- * `Skipped` or less (`Hidden`, `Waiting`, `Missing`), so no next run of
- * these passes the limit once this holds. Each names a limit, never a value.
+ * `Skipped` or less (`Hidden`, `Waiting`, `Missing`), and an output's
+ * `Entered` with its value `Skipped` or less, so each output is measured
+ * so: no next run of these passes the limit once this holds, whatever a
+ * person enters. Each names a limit, never a value.
  */
 export function nextRunProblems(
   scripts: ReadonlyArray<NextRunScript>,
@@ -223,7 +264,11 @@ export function nextRunProblems(
       message: `Its \`env\` sets ${names} variables, more than the ${LIMITS.maxNextRunEnv} Runbooks shows before a run.`,
       prop: "env",
     })
-  const draft = drafted(env, () => ({ _tag: "Value", value: "", sensitive: false }))
+  const draft = drafted(env, (source) => ({
+    _tag: source._tag === "Output" ? "Entered" : "Value",
+    value: "",
+    sensitive: false,
+  }))
   for (const variable of draft?.env ?? [])
     if (variable.parts.length > LIMITS.maxEnvParts)
       problems.push({

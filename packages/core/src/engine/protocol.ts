@@ -310,6 +310,10 @@ export const LIMITS = {
    * entered values and parts come to together, as JSON, as a saved session
    * keeps them: a `SetValues` past it enters none of what it sent, and
    * each field it named is rejected: with the limit, or its own reason.
+   * It bounds the outputs one `EnterOutputs` sends too, and all the values
+   * a task holds entered in place of outputs, as JSON, as a saved session
+   * keeps them (`SavedEntered`): an `EnterOutputs` past it enters none of
+   * what it sent, each rejected `tooLarge`.
    */
   maxValues: 256,
   maxValuesChars: 1_048_576,
@@ -1843,11 +1847,25 @@ export const ReferenceSource = Schema.Union([
 export type ReferenceSource = typeof ReferenceSource.Type
 
 /**
+ * What a person entered in place of an output (`ReferenceState`'s
+ * `Entered`): the text, `Hidden` while it may be sensitive, or `Skipped`
+ * as a `Shown` value is past `LIMITS.maxNextRunChars`.
+ */
+export const EnteredValue = Schema.Union([
+  Schema.TaggedStruct("Shown", { value: Schema.String }),
+  Schema.TaggedStruct("Hidden", {}),
+  Schema.TaggedStruct("Skipped", {}),
+])
+export type EnteredValue = typeof EnteredValue.Type
+
+/**
  * What a reference in an `env` value reads now: what a run started now
  * would get. A reference to a sensitive value, a sensitive field's or an
  * output its block declares sensitive, is `Hidden` whatever it reads:
  * empty, waiting, missing, skipped, or in a variable too large. Only the
- * other states tell those apart.
+ * other states tell those apart. An output a person entered a value in
+ * place of is `Entered` whatever its block gives, its value `Hidden` while
+ * it is or may be sensitive (`Entered`).
  */
 export const ReferenceState = Schema.Union([
   /**
@@ -1880,19 +1898,45 @@ export const ReferenceState = Schema.Union([
    * the next run past `LIMITS.maxNextRunChars`. A run gets it.
    */
   Schema.TaggedStruct("Skipped", {}),
+  /**
+   * An output a person entered a value in place of, for this block alone
+   * (`EnterOutputs`): a run started now gets `value`, whatever the
+   * output's block gives, and the block does not wait for that block to
+   * give it. `value` is `Hidden` while the output is sensitive, or is
+   * `Waiting` (its block has given no outputs), as it may be a secret,
+   * and from when a value is entered while the output is sensitive: one
+   * entered for a secret stays one. Otherwise, once its block has given
+   * outputs, one without it (`Missing`) or with it not sensitive, `value`
+   * shows.
+   */
+  Schema.TaggedStruct("Entered", { value: EnteredValue }),
 ])
 export type ReferenceState = typeof ReferenceState.Type
 
 /**
  * One part of an `env` value, in order: text the author wrote, which a run
  * gets as written (a `{{ "{{" }}` as `{{`, trims applied), or a reference
- * and what it reads now.
+ * and what it reads now. Only an output's reference is `Entered`.
  */
 export const EnvPart = Schema.Union([
   Schema.TaggedStruct("Text", { text: Schema.NonEmptyString }),
-  Schema.TaggedStruct("Reference", { source: ReferenceSource, state: ReferenceState }),
+  Schema.TaggedStruct("Reference", { source: ReferenceSource, state: ReferenceState }).check(
+    Schema.makeFilter(
+      (reference: {
+        readonly source: { readonly _tag: string }
+        readonly state: { readonly _tag: string }
+      }) =>
+        reference.state._tag !== "Entered" || reference.source._tag === "Output"
+          ? undefined
+          : "Expected Entered only on an output's reference.",
+    ),
+  ),
 ])
 export type EnvPart = typeof EnvPart.Type
+
+/** Whether a reference in `state` shows no value: `Hidden`, or `Entered` with its value `Hidden`. */
+export const isHidden = (state: ReferenceState): boolean =>
+  state._tag === "Hidden" || (state._tag === "Entered" && state.value._tag === "Hidden")
 
 /**
  * One variable of the block's `env` prop, filled as a run started now would
@@ -1924,7 +1968,7 @@ export const EnvVariable = Schema.Struct({
   Schema.makeFilter(
     (variable: { readonly parts: ReadonlyArray<EnvPart>; readonly tooLarge?: number }) =>
       variable.tooLarge === undefined ||
-      variable.parts.every((part) => part._tag === "Text" || part.state._tag !== "Hidden")
+      variable.parts.every((part) => part._tag === "Text" || !isHidden(part.state))
         ? undefined
         : "Expected tooLarge only on a variable that reads no Hidden value.",
   ),
@@ -1953,8 +1997,9 @@ export type EnvVariable = typeof EnvVariable.Type
  *   whole environment: the base environment and what `envFrom` sources
  *   give a run are not shown, and are read as the run starts.
  * - It changes as what it reads does: a value entered in a form the block
- *   reads, an output published or withdrawn, a reload. Each gives a new
- *   `version` (`NextRunVersion` says when), and a `ShownChanged`.
+ *   reads, an output published or withdrawn, a value entered in place of
+ *   an output (`EnterOutputs`), a reload. Each gives a new `version`
+ *   (`NextRunVersion` says when), and a `ShownChanged`.
  * - It is at most `LIMITS.maxNextRunChars` characters as JSON, of at most
  *   `LIMITS.maxNextRunScripts` scripts and `LIMITS.maxNextRunEnv`
  *   variables. What would pass it is `Skipped`, never cut.
@@ -2910,6 +2955,24 @@ export const SetValuesResult = Schema.Struct({
   sequence: Schema.optionalKey(Sequence),
 })
 export type SetValuesResult = typeof SetValuesResult.Type
+
+/**
+ * What `EnterOutputs` did not enter, each output by the block and key its
+ * reference names, and why: `notRead`, the block's `env` reads no such
+ * output; `tooLarge`, what the block holds entered would come to more than
+ * `LIMITS.maxValuesChars` characters as JSON, so nothing the call sent is
+ * entered.
+ */
+export const EnterOutputsResult = Schema.Struct({
+  rejected: Schema.Array(
+    Schema.Struct({
+      block: BlockId,
+      key: Schema.String,
+      reason: Schema.Literals(["notRead", "tooLarge"]),
+    }),
+  ),
+})
+export type EnterOutputsResult = typeof EnterOutputsResult.Type
 
 /**
  * What CancelBlock did: `cancelled` what it names, or, with nothing to
@@ -4524,6 +4587,49 @@ export class SetValues extends Rpc.make("SetValues", {
   error: ClassError,
 }) {}
 
+/**
+ * Values entered in place of outputs a task's `env` reads, each by the
+ * block and key its reference names (`ReferenceSource`'s `Output`); `null`
+ * takes the value out, so the reference reads the output again. At most
+ * `LIMITS.maxValues` outputs, of at most `LIMITS.maxValuesChars`
+ * characters as JSON, as `SetValues` takes values.
+ */
+const OutputValues = Schema.Array(
+  Schema.Struct({ block: BlockId, key: Schema.String, value: Schema.NullOr(Schema.String) }),
+).check(
+  Schema.makeFilter((outputs: ReadonlyArray<unknown>) => {
+    if (outputs.length > LIMITS.maxValues)
+      return `Expected at most ${LIMITS.maxValues} outputs, got ${outputs.length}.`
+    const chars = JSON.stringify(outputs).length
+    return chars > LIMITS.maxValuesChars
+      ? `Expected outputs of at most ${LIMITS.maxValuesChars} characters as JSON, got ${chars}.`
+      : undefined
+  }),
+)
+
+/**
+ * Person only. Enters values in place of outputs the task's `env` reads,
+ * for this block alone, so a person can run it when the block that gives
+ * one cannot run on their machine: its next run shows each `Entered`, a
+ * run gets the value, and the block does not wait for an output's block
+ * once each output it reads of that block has one. A block it names in
+ * `dependsOn` or `envFrom` it still waits for. A value is `Hidden` while
+ * its output's block has given no outputs (`Waiting`), as it may be a
+ * secret, but not once the block gave outputs without it (`Missing`), and
+ * one entered for an output that is sensitive then is sensitive for good.
+ *
+ * Each value stays until `null` takes it out: the output's block running
+ * or being reset, this block's run or reset, and a reload that keeps the
+ * reference leave it, and the session saves it, so a resumed session has
+ * it. One the `env` no longer reads is kept, and read again once the `env`
+ * does.
+ */
+export class EnterOutputs extends Rpc.make("EnterOutputs", {
+  payload: { ...block, outputs: OutputValues },
+  success: EnterOutputsResult,
+  error: Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden]),
+}) {}
+
 /** An agent accepts a form's values as shown, defaults included. */
 export class ConfirmValues extends Rpc.make("ConfirmValues", {
   payload: block,
@@ -5095,6 +5201,7 @@ export const EngineProtocol = RpcGroup.make(
   Lookup,
   PreviewMarkdown,
   SetValues,
+  EnterOutputs,
   ConfirmValues,
   RunBlock,
   CancelBlock,
@@ -5140,7 +5247,9 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
  * `runbooks` command, picking a path in the OS's dialog, asking a task
- * what its block lists for the person to choose from (`Lookup`), drawing a
+ * what its block lists for the person to choose from (`Lookup`), entering
+ * a value in place of an output a task's `env` reads, which the block then
+ * runs without waiting for (`EnterOutputs`), drawing a
  * text the person is writing as markdown for a preview (`PreviewMarkdown`),
  * reading the custom CA file's certificates, whether main reads PATH again, taking
  * why the app's own launch did not open, a task's next files, and the Files panel's: the generated files and a
@@ -5167,6 +5276,7 @@ export const PERSON_ONLY = [
   "GetRepositoryFolder",
   "GetRepositoryFile",
   "GetNextFiles",
+  "EnterOutputs",
   "Lookup",
   "PreviewMarkdown",
   "ResolveApproval",
