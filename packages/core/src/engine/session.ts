@@ -310,8 +310,8 @@ import { type Held, hold, redacted, reveal, visible } from "./held.ts"
 import type { Linked, LinkLookup, ValueRender } from "./linked.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import { boundedRead, viewInputOf, viewReadKey } from "./viewData.ts"
-import type { NextFilesRead } from "../domain/files/nextFiles.ts"
-import { newNextFilesVersion, renderFailure, renderKey, touchedIn, writtenIn } from "./nextFiles.ts"
+import type { NextFilesRead, Owned } from "../domain/files/nextFiles.ts"
+import { newNextFilesVersion, ownedAfter, readsKey, renderFailure, renderKey } from "./nextFiles.ts"
 import type { RunRoots } from "./roots.ts"
 import {
   fileHashesOf,
@@ -324,11 +324,13 @@ import {
   type Saved,
   savedFilesOf,
   savedLogOf,
+  savedOwnedOf,
   type SavedFiles,
   type SavedEntered,
   type SavedKind,
   type SavedOutputs,
   type SavedReview,
+  type SavedOwned,
   type SavedRun,
   type SessionSaver,
 } from "./sessionStore.ts"
@@ -487,14 +489,15 @@ export interface Runner {
    * makes too: a render goes there. The folder goes when the scope closes.
    */
   readonly makeRenderFolder: (parent: string) => Effect.Effect<string, TaskFailed, Scope.Scope>
-  /** Reads what a run that writes the render in `rendered` would change in `output` (`readNextFiles`). */
+  /**
+   * Reads what a run that writes the render in `rendered` would change in
+   * `output`, by what the block owns there (`readNextFiles`).
+   */
   readonly readNextFiles: (
     rendered: string,
     output: string,
-    previous: ReadonlyArray<string>,
+    owned: Owned,
   ) => Effect.Effect<NextFilesRead, TaskFailed>
-  /** A digest of the files at `paths` in `folder` (`digestFiles`). */
-  readonly digestFiles: (folder: string, paths: ReadonlyArray<string>) => Effect.Effect<string>
   /**
    * Asks a task's lookup (`TaskBlock.lookup`) with the block's services, as
    * `ask` asks a question. It fails as the lookup does, and dies as its
@@ -734,12 +737,20 @@ interface Run {
    */
   awaitsCheck: boolean
   /**
-   * For a run of a task that renders its output, what it wrote there, which
-   * an agent's Update after it checks the output folder against: absent
-   * until it ends, for one that was stopped, and for one whose files went
-   * past what `files` holds.
+   * For a run of a task that renders its output, what its block's runs left
+   * in its output folder (`Written`): the block's before the run, as it
+   * starts, and what the run wrote over that once it wrote it all, not once
+   * it failed or was stopped part way. Absent before the block's first run
+   * wrote any.
    */
   written: Written | undefined
+  /**
+   * Who asked for it: a person, auto-accept acting for one, or an agent,
+   * whose run a person may have approved. None for a run an earlier
+   * session ran. A change its outputs make to what a task that renders its
+   * output reads is theirs (`ReadsChanged`).
+   */
+  readonly origin: Origin | undefined
   /**
    * Whether the outputs the run leaves published, its own when it is done or
    * those it kept when it was cancelled, are the ones an earlier session's
@@ -751,11 +762,10 @@ interface Run {
 
 /**
  * What the latest run of a task that renders its output wrote, which its
- * next run goes by: the files it touched, which it removes once the render
- * no longer gives them, and what it wrote there (`Written`), which an
- * agent's next run checks the output folder against. A run's own, until a
- * reset takes the run away: the block then keeps it (`BlockRecord.wrote`),
- * as the files are still there.
+ * next run goes by: the files it touched, and what its block's runs left
+ * there (`Written`), which tells a person's edit from the block's own. A
+ * run's own, until a reset takes the run away: the block then keeps it
+ * (`BlockRecord.wrote`), as the files are still there.
  */
 interface Wrote {
   /** The run it is of, which a render of the next files is keyed by. */
@@ -774,15 +784,23 @@ const wroteOf = (run: Run): Wrote => ({
 })
 
 /**
- * What a run of a task that renders its output wrote: its output folder,
- * and a digest (`digestFiles`) of each file there it touched (`touchedIn`),
- * as the render it wrote had it, one it removed as absent. The same digest
- * of the output folder is equal while each of those files is as written.
+ * What the runs of a task that renders its output left there: its output
+ * folder, and each file they wrote there and have not removed since, with
+ * the hash of what they wrote (`Owned`). A file a run left as it was keeps
+ * what an earlier run wrote. A file in the output folder not as this has it
+ * is one a person changed, or one the block never wrote: a next file
+ * `edited`, which auto-accept holds.
  */
 interface Written {
   readonly output: string
-  readonly digest: string
+  readonly files: Owned
 }
+
+const NOTHING_OWNED: Owned = new Map()
+
+/** What `written` owns in `output`: nothing for another folder, as a repository cloned again elsewhere. */
+const ownedIn = (written: Written | undefined, output: string): Owned =>
+  written?.output === output ? written.files : NOTHING_OWNED
 
 /**
  * A task's next files, rendered and read, which the session keeps while it
@@ -798,9 +816,32 @@ interface KeptRender {
   readonly scope: Scope.Closeable
   /** The task's output folder, absolute. */
   readonly output: string
-  /** The files the run before wrote there, by their path there (`writtenIn`). */
-  readonly previous: ReadonlyArray<string>
+  /** What the block's runs own there (`ownedIn`), which the read went by. */
+  readonly owned: Owned
   readonly read: NextFilesRead
+}
+
+/**
+ * The next files a run accepts, and what it leaves as they are: nothing,
+ * for a run a person or an agent asked for, which writes over an edited
+ * file once the person saw it; or each edited file (`NextFile.edited`), for
+ * auto-accept, which holds them for the person.
+ */
+interface Accepts {
+  readonly kept: KeptRender
+  readonly holds: "nothing" | "edited"
+}
+
+/**
+ * Who changed what a task that renders its output reads that a person or
+ * an agent sets, its values and the outputs it reads (`readsKey`), since
+ * its latest run started: what auto-accept goes by. A change no one asked
+ * for, as opening, trusting or reloading the session makes, is no one's.
+ */
+interface ReadsChanged {
+  /** What it read, as last seen (`readsKey`). */
+  readonly seen: string
+  readonly by: ReadonlySet<Origin>
 }
 
 /** What a render of a task's next files is of, as the session asked for it. */
@@ -811,8 +852,8 @@ interface NextFilesRequest {
   readonly reads: TaskReads
   readonly at: RunRoots
   readonly named: Readonly<Record<string, RootedPath>>
-  /** The files the task's latest run touched (`Run.files`). */
-  readonly previous: ReadonlyMap<string, FileChange["change"]>
+  /** What the task's runs left in its output folder (`Written`). */
+  readonly written: Written | undefined
 }
 
 /**
@@ -1013,6 +1054,12 @@ interface BlockRecord {
   nextFiles: NextFilesHeld | undefined
   /** When its latest render of its next files started, in milliseconds: the next starts `LIMITS.viewDataEveryMillis` after. */
   nextFilesStarted: number | undefined
+  /**
+   * For a task that renders its output, while it has a run, who changed
+   * what it reads since that run started (`ReadsChanged`). Not saved: a
+   * session opened again knows of no change.
+   */
+  readsChanged: ReadsChanged | undefined
   /** What it shows, as last logged. */
   shownLogged: ShownView | undefined
   /**
@@ -1128,6 +1175,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     viewDataFailuresLogged: had?.viewDataFailuresLogged,
     nextFiles: undefined,
     nextFilesStarted: had?.nextFilesStarted,
+    readsChanged: kept?.readsChanged,
     shownLogged: undefined,
     markdownFilled: new Map(),
     nextRun: undefined,
@@ -2378,8 +2426,9 @@ const restoredOutputs = (saved: SavedOutputs): ReadonlyMap<string, Held<string>>
 function savedRunOf(run: Run): SavedRun {
   const { state, log } = run
   switch (state._tag) {
+    // What the block owned as it started: what it wrote part way counts as edited.
     case "Running":
-      return { _tag: "Running" }
+      return { _tag: "Running", ...savedWrittenOf(run.written) }
     case "Done":
       return {
         _tag: "Done",
@@ -2401,7 +2450,7 @@ function savedRunOf(run: Run): SavedRun {
         ...savedFindingsOf(run),
         ...savedPlanOf(run),
         ...savedFilesOfRun(run),
-        ...(run.written === undefined ? {} : { written: run.written }),
+        ...savedWrittenOf(run.written),
       }
     case "Failed":
       return {
@@ -2415,10 +2464,20 @@ function savedRunOf(run: Run): SavedRun {
         ...savedFindingsOf(run),
         ...savedPlanOf(run),
         ...savedFilesOfRun(run),
-        ...(run.written === undefined ? {} : { written: run.written }),
+        ...savedWrittenOf(run.written),
       }
   }
 }
+
+/** What the block owns in its output folder (`Written`), as it is saved: none before it owned any. */
+const savedWrittenOf = (written: Written | undefined): { readonly owned?: SavedOwned } =>
+  written === undefined ? {} : { owned: savedOwnedOf(written.output, written.files) }
+
+/** What the block owns, as a resumed session takes it back. */
+const restoredWritten = (saved: SavedOwned | undefined): Written | undefined =>
+  saved === undefined
+    ? undefined
+    : { output: saved.output, files: new Map(saved.files.map(({ path: at, hash }) => [at, hash])) }
 
 /** What a reset kept of a run, as it is saved: the files it touched, and what it wrote there. */
 const savedResetOf = (wrote: Wrote): SavedRun => ({
@@ -2427,7 +2486,7 @@ const savedResetOf = (wrote: Wrote): SavedRun => ({
     Array.from(wrote.files, ([file, change]) => ({ path: file, change })),
     wrote.filesTruncated,
   ),
-  ...(wrote.written === undefined ? {} : { written: wrote.written }),
+  ...savedWrittenOf(wrote.written),
 })
 
 /** What a resumed session takes back of a run a reset took away, under a new run id. */
@@ -2437,7 +2496,7 @@ const restoredWrote = (saved: SavedRun): Wrote | undefined =>
         run: crypto.randomUUID(),
         files: new Map((saved.files ?? []).map(({ path: file, change }) => [file, change])),
         filesTruncated: saved.filesTruncated === true,
-        written: saved.written,
+        written: restoredWritten(saved.owned),
       }
     : undefined
 
@@ -2457,7 +2516,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       readonly plan?: Schema.Json
     },
     // The files it touched, as `BlockView.files` listed them, and what it wrote (`Written`).
-    touched: SavedFiles & { readonly written?: Written } = {},
+    touched: SavedFiles & { readonly owned?: SavedOwned } = {},
   ): Run => {
     const log = makeWindow(RUN_LOG, kept.omitted)
     log.push(kept.lines)
@@ -2471,7 +2530,8 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
       plan: restoredPlan(kept.plan),
-      written: touched.written,
+      written: restoredWritten(touched.owned),
+      origin: undefined,
       awaitsCheck:
         state._tag === "Done" &&
         Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined),
@@ -2492,6 +2552,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
           kept: Option.none(),
         },
         { omitted: 0, lines: [] },
+        saved,
       )
     case "Done":
       return restore(
@@ -3135,6 +3196,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * (`confirmAgentRuns`).
    */
   readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
+  /**
+   * Whether the settings auto-accept a task's next files now: auto-accept
+   * is on (`Settings.autoAccept`), and instruction mode, which runs
+   * nothing, is off.
+   */
+  readonly autoAccept: Effect.Effect<boolean>
   /**
    * What watches the runbook and the files it names on disk, given the
    * session, what it holds at each named path now, and the runbook's text
@@ -4895,7 +4962,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (kept === undefined || keptVersion(slot) === undefined || trust._tag === "Untrusted")
         return undefined
       const again = yield* Effect.result(
-        trust.runner.readNextFiles(kept.folder, kept.output, kept.previous),
+        trust.runner.readNextFiles(kept.folder, kept.output, kept.owned),
       )
       if (Result.isSuccess(again) && again.success.disk === kept.read.disk) return kept
       return yield* update((): KeptRender | undefined => {
@@ -4950,33 +5017,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
-   * Whether an agent's Update of `slot` that writes `kept` would write over
-   * or remove a file that is not as the block's last run wrote it
-   * (`Written`): one changed since, one that run didn't touch, or any,
-   * when the session can't tell. Reads the output folder.
+   * Whether a run that writes `kept` would write over or remove a file
+   * that is not as the block's runs last wrote it (`NextFile.edited`): one
+   * a person changed since, one the block never wrote, or one it can't
+   * read. `keptAgain` read the output folder just before.
    */
-  const overwritesChange = (slot: Slot, kept: KeptRender, runner: Runner): Effect.Effect<boolean> =>
-    Effect.gen(function* () {
-      const last = wroteAt(slot.index)
-      const written = last?.written
-      if (last === undefined || written === undefined || last.filesTruncated) return true
-      const touched = new Set(touchedIn(kept.output, last.files))
-      if (kept.read.overwrites.some((at) => !touched.has(at))) return true
-      const now = yield* runner.digestFiles(written.output, touchedIn(written.output, last.files))
-      return now !== written.digest
-    })
-
-  /**
-   * Notes what `run` wrote into `output` from the render in `rendered`
-   * (`Written`), for an agent's Update after it: none for a run whose
-   * files went past what it lists.
-   */
-  const noteWritten = (run: Run, output: string, rendered: string, runner: Runner) =>
-    run.filesTruncated
-      ? Effect.void
-      : Effect.map(runner.digestFiles(rendered, touchedIn(output, run.files)), (digest) => {
-          run.written = { output, digest }
-        })
+  const overwritesEdit = (kept: KeptRender): boolean => kept.read.edited.length > 0
 
   /** The render the task at `index` keeps, which the run that starts now takes: no step drops it. */
   const takeKept = (index: number): KeptRender | undefined => {
@@ -5595,7 +5641,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       repository: Option.getOrUndefined(at.repository),
       run: wrote.run,
     })
-    return { key, block: task.block, props: task.props, reads, at, named, previous: wrote.files }
+    return { key, block: task.block, props: task.props, reads, at, named, written: wrote.written }
   }
 
   /** Drops what the task at `index` keeps of its next files: its folder goes once the step ends. */
@@ -5605,6 +5651,32 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     unkept.push(held.kept.scope)
     held.kept = undefined
   }
+
+  /**
+   * Notes, in the caller's step, who changed what each task that renders
+   * its output reads since its latest run started (`ReadsChanged`): `by`,
+   * for each whose values or outputs it reads (`readsKey`) differ from what
+   * it last saw, or no one. A task with no run has none to note against.
+   */
+  const noteReadsChanged = (by: Origin | undefined) =>
+    inOnePass(() => {
+      for (const node of document.blocks) {
+        const blockRecord = records.get(node.index)
+        if (blockRecord === undefined) continue
+        const slot = slotAt.get(node.index)
+        if (blockRecord.run === undefined || slot === undefined || !rendersOutput(node)) {
+          blockRecord.readsChanged = undefined
+          continue
+        }
+        const seen = readsKey(readsFor(slot))
+        const had = blockRecord.readsChanged
+        if (had?.seen === seen) continue
+        blockRecord.readsChanged =
+          had === undefined
+            ? { seen, by: new Set() }
+            : { seen, by: by === undefined ? had.by : new Set([...had.by, by]) }
+      }
+    })
 
   /**
    * The tasks whose next files render again, in the caller's step, as
@@ -5667,9 +5739,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               const paths = yield* runner.resolve(asked.at, asked.named, asked.block.repository)
               const output = yield* outputOf(paths)
               yield* runner.renderOutput(asked.block, asked.props, asked.reads, folder)
-              const previous = writtenIn(output, asked.previous)
-              const files = yield* runner.readNextFiles(folder, output, previous)
-              return { folder, output, previous, read: files }
+              const owned = ownedIn(asked.written, output)
+              const files = yield* runner.readNextFiles(folder, output, owned)
+              return { folder, output, owned, read: files }
             }),
           )
           yield* update(() => {
@@ -5685,8 +5757,79 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             taken = true
           })
         }).pipe(Effect.onExit(() => (taken ? Effect.void : Scope.close(held, Exit.void))))
+        // Apart from this render's fiber, which the run's own step interrupts as it starts.
+        const shown = records.get(index)?.nextFiles?.shown
+        if (taken && shown?._tag === "Rendered")
+          yield* Effect.forkIn(autoAccept(index, shown.version), scope)
       })
     })
+
+  /**
+   * Whether auto-accept writes the next files the task in `slot` shows at
+   * `version` now (`autoAccept`): they are still shown at it; the session
+   * is trusted; the block's latest run is done; a person changed what it
+   * reads since that run started, and no agent did (`ReadsChanged`); it is
+   * shown, ready, and nothing is asked of the person about it; and it asks
+   * no question, which no one is there to answer.
+   */
+  const autoAccepts = (slot: Slot, version: NextFilesVersion): boolean => {
+    const blockRecord = records.get(slot.index)
+    const shown = blockRecord?.nextFiles?.shown
+    const since = blockRecord?.readsChanged
+    return (
+      shown?._tag === "Rendered" &&
+      shown.version === version &&
+      trust._tag === "Trusted" &&
+      runAt(slot.index)?.state._tag === "Done" &&
+      since !== undefined &&
+      since.by.has("person") &&
+      !since.by.has("agent") &&
+      requestOf(slot.id) === undefined &&
+      Option.exists(slot.runnable, ({ node }) => node.block.question === undefined) &&
+      !inOnePass(() => hiddenAt(slot.index)) &&
+      !keptDone(slot, statusOf(slot)) &&
+      (notReady(slot) ?? unsubmittedFor(slot, "person") ?? reviewFor(slot, "person")) === undefined
+    )
+  }
+
+  /**
+   * Auto-accept (`Settings.autoAccept`): once the task at `index` shows the
+   * next files at `version` that a person's change to what it reads made,
+   * a run that writes them as a person's Accept would, read again first
+   * (`keptAgain`), but leaves each file a person changed since the block
+   * wrote it (`NextFile.edited`): the next files show it still, for the
+   * person to accept. While the settings say so and `autoAccepts` holds,
+   * and only for next files that write or remove a file: opening, trusting
+   * or reloading a session writes nothing, nor does an agent's change.
+   */
+  const autoAccept = (index: number, version: NextFilesVersion): Effect.Effect<void> =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        const slot = slotAt.get(index)
+        if (closing() || slot === undefined || !autoAccepts(slot, version)) return
+        if (!(yield* options.autoAccept)) return
+        const again = yield* keptAgain(slot)
+        if (again === undefined || !autoAccepts(slot, again.version)) return
+        const held = new Set(again.read.edited)
+        const writes = [...again.read.writes, ...again.read.removed].some((at) => !held.has(at))
+        if (!writes || Option.isNone(slot.runnable)) return
+        const kept = takeKept(index)
+        if (kept === undefined) return
+        // A run that never started never takes the render: its folder goes now.
+        yield* start(
+          slot,
+          slot.runnable.value,
+          undefined,
+          undefined,
+          { kept, holds: "edited" },
+          "person",
+        ).pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) ? Effect.void : Scope.close(kept.scope, Exit.void),
+          ),
+        )
+      }),
+    )
 
   /**
    * Applies `change` and logs the events it emits; logs each form's and
@@ -5700,15 +5843,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const update = <A>(
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
-  ): Effect.Effect<A> => Effect.map(updateLogged(change), ({ result }) => result)
+    by?: Origin,
+  ): Effect.Effect<A> => Effect.map(updateLogged(change, by), ({ result }) => result)
 
   /**
    * As `update`, and gives with `change`'s result the last event the session
    * had logged at the end of that step (`sequence`). Events logged after
-   * the step, before it returns, are not its.
+   * the step, before it returns, are not its. A step a person or an agent
+   * asked for names them (`by`): a change it makes to what a task that
+   * renders its output reads is theirs (`ReadsChanged`).
    */
   const updateLogged = <A>(
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
+    by?: Origin,
   ): Effect.Effect<{ readonly result: A; readonly sequence?: number }> =>
     Effect.clockWith((clock) =>
       Effect.sync(() => {
@@ -5729,6 +5876,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         // Before the statuses below, which a role a run needs may change.
         const asked = credentials.syncRows(emit)
         const reread = viewDataToRead()
+        noteReadsChanged(by)
         const rerenderFiles = nextFilesToRender()
         events.push(
           ...inOnePass(() => [
@@ -6535,7 +6683,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (Option.isSome(kept) && isCurrent(run))
           emit({ _tag: "OutputsPublished", block: run.slot.id, outputs: outputsView(kept.value) })
       }
-    })
+      // The outputs it publishes are the change of whoever asked for it.
+    }, run.origin)
 
   /**
    * The `envFrom` sources of a run, in the order written: a done task's
@@ -6659,10 +6808,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     answer: string | undefined,
     fails: TaskFailed | undefined,
     rendering: {
-      /** The files the block's run before touched (`Run.files`). */
-      readonly previous: ReadonlyMap<string, FileChange["change"]>
-      /** The render an Update named, which the run writes: else it renders now. */
-      readonly kept: KeptRender | undefined
+      /** What the block's runs left in its output folder before this one (`Written`). */
+      readonly written: Written | undefined
+      /** The next files the run accepts, which it writes: else it renders now. */
+      readonly accepts: Accepts | undefined
     },
   ) => {
     const flushEvery = Effect.forever(
@@ -6695,7 +6844,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const files = block.effects.includes("process")
           ? yield* Scope.provide(runner.makeRunFiles, held)
           : undefined
-        const rendered =
+        const writing =
           block.renderOutput === undefined
             ? undefined
             : yield* renderedFor(block, props, reads, paths, rendering, held, runner)
@@ -6708,19 +6857,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           paths,
           gitCredential,
           answer,
-          rendered,
+          writing?.rendered,
         )
         const ran = yield* Effect.exit(
           Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
             record(run, runnable, batch),
           ).pipe(
-            // What it wrote, from the render it wrote: not once stopped, part way through.
-            Effect.onExit((exit) =>
-              rendered === undefined || Exit.hasInterrupts(exit)
-                ? Effect.void
-                : Effect.flatMap(outputOf(paths), (output) =>
-                    noteWritten(run, output, rendered.folder, runner),
-                  ),
+            // What it owns once it wrote all it meant to: a run that failed or was stopped part
+            // way leaves the block's as it was, so what it did write counts as edited.
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (writing !== undefined) run.written = writing.written
+              }),
             ),
           ),
         )
@@ -6755,9 +6903,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * What a run of a task that renders its output writes
-   * (`TaskInput.rendered`): the render an Update named, or else one made
-   * now, in a folder the run holds, read against the output folder for the
-   * files the run removes.
+   * (`TaskInput.rendered`), and what its block owns in its output folder
+   * once it wrote it all (`Written`). A run that accepts next files writes
+   * them, but none `holds` leaves, which keep what the block owned of them.
+   * Any other renders now, in a folder the run holds, read against the
+   * output folder for the files it removes, and writes every file it
+   * renders, as the block's first run does.
    */
   const renderedFor = (
     block: TaskOf<AnyBlock>,
@@ -6765,24 +6916,41 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     reads: TaskReads,
     paths: Readonly<Record<string, string>>,
     rendering: {
-      readonly previous: ReadonlyMap<string, FileChange["change"]>
-      readonly kept: KeptRender | undefined
+      readonly written: Written | undefined
+      readonly accepts: Accepts | undefined
     },
     held: Scope.Scope,
     runner: Runner,
-  ): Effect.Effect<RenderedOutput, TaskError> =>
+  ): Effect.Effect<{ readonly rendered: RenderedOutput; readonly written: Written }, TaskError> =>
     Effect.gen(function* () {
-      const { kept } = rendering
-      if (kept !== undefined) return { folder: kept.folder, removed: kept.read.removed }
+      const { accepts } = rendering
+      if (accepts !== undefined) {
+        const { kept } = accepts
+        const left = new Set(accepts.holds === "edited" ? kept.read.edited : [])
+        const writes = (at: string) => !left.has(at)
+        return {
+          rendered: {
+            folder: kept.folder,
+            files: kept.read.writes.filter(writes),
+            removed: kept.read.removed.filter(writes),
+          },
+          written: { output: kept.output, files: ownedAfter(kept.owned, kept.read, left) },
+        }
+      }
       const output = yield* outputOf(paths)
       const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
       yield* runner.renderOutput(block, props, reads, folder)
-      const read = yield* runner.readNextFiles(
-        folder,
-        output,
-        writtenIn(output, rendering.previous),
-      )
-      return { folder, removed: read.removed }
+      const owned = ownedIn(rendering.written, output)
+      const read = yield* runner.readNextFiles(folder, output, owned)
+      return {
+        // Every file it gave, the same as there too, as a run with no next files shown always wrote.
+        rendered: {
+          folder,
+          files: [...new Set([...read.rendered.keys(), ...read.writes])],
+          removed: read.removed,
+        },
+        written: { output, files: ownedAfter(owned, read, new Set()) },
+      }
     })
 
   const notClosing = Effect.suspend(() =>
@@ -6848,8 +7016,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     slot: Slot,
     runnable: Runnable,
     answer: string | undefined,
-    fails?: TaskFailed,
-    kept?: KeptRender,
+    fails: TaskFailed | undefined,
+    accepts: Accepts | undefined,
+    origin: Origin,
   ) =>
     Effect.gen(function* () {
       // `notReady` refuses an untrusted session's block, so this holds the runner.
@@ -6870,8 +7039,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
           const runScope = yield* Scope.fork(scope)
-          if (kept !== undefined)
-            yield* Scope.addFinalizer(runScope, Scope.close(kept.scope, Exit.void))
+          if (accepts !== undefined)
+            yield* Scope.addFinalizer(runScope, Scope.close(accepts.kept.scope, Exit.void))
           const run: Run = {
             id: decodeRunId(crypto.randomUUID()),
             slot,
@@ -6882,7 +7051,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             findings: undefined,
             plan: undefined,
             awaitsCheck: false,
-            written: undefined,
+            // What the block owns until the run wrote it all.
+            written: wrote?.written,
+            origin,
             fromEarlierRun: previous?.fromEarlierRun === true,
             state: {
               _tag: "Running",
@@ -6902,13 +7073,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             recordAt(slot.index).run = run
             // The run writes what it writes, which it now answers for.
             recordAt(slot.index).wrote = undefined
+            // What it reads is as it runs it: a change since is one after it (`noteReadsChanged`).
+            recordAt(slot.index).readsChanged = undefined
             clearNotices(slot, emit)
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
           yield* Effect.forkIn(
             task(run, runnable, runScope, at, reads, sensitive, sources, runner, answer, fails, {
-              previous: wrote?.files ?? new Map(),
-              kept,
+              written: wrote?.written,
+              accepts,
             }),
             runScope,
             {
@@ -6932,10 +7105,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         reviewFor(slot, origin) ??
         nextRunChanged(slot, nextRunVersion)
       if (reason !== undefined) return { _tag: "Refused", reason } as const
+      // What the blocks that read it get as of a Submit is the change of whoever submitted it.
       yield* update(() => {
         const { form } = recordAt(slot.index)
         if (form !== undefined) form.submit = { state: "submitted", last: form.now }
-      })
+      }, origin)
       return { _tag: "Submitted" } as const
     })
 
@@ -7813,6 +7987,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           folder: kept.output,
           files: kept.read.files,
           total: kept.read.total,
+          ...(kept.read.edited.length === 0 ? {} : { edited: kept.read.edited.length }),
         })
       }),
 
@@ -7868,13 +8043,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (files?._tag === "Changed")
               return { _tag: "Refused", reason: { _tag: "NextFilesChanged" } } as const
             // With no person to see them, an agent's Update writes over only what the block wrote.
-            if (
-              origin === "agent" &&
-              !asks &&
-              files !== undefined &&
-              trust._tag === "Trusted" &&
-              (yield* overwritesChange(slot, files.kept, trust.runner))
-            )
+            if (origin === "agent" && !asks && files !== undefined && overwritesEdit(files.kept))
               return { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
             const asked = runAsked(slot, runnable, answer, files?.kept.version)
             // `notReady` refuses an untrusted session's block, so this holds the runner.
@@ -7890,7 +8059,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               ) {
                 const fails = subjectTooLong(met.value.question.subject.length)
                 if (asks) return yield* ask(slot, "run", { ...asked, answer: undefined, fails })
-                return yield* start(slot, runnable, undefined, fails)
+                return yield* start(slot, runnable, undefined, fails, undefined, origin)
               }
               // A reply names a choice of the question the person was shown (`Question.choices`),
               // and of the one met now. One the question shown offered and the question met now
@@ -7932,7 +8101,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               runnable,
               answer?.choice,
               files === undefined ? failedCheck(slot) : undefined,
-              kept,
+              kept === undefined ? undefined : { kept, holds: "nothing" },
+              origin,
             ).pipe(
               Effect.onExit((exit) =>
                 kept === undefined || Exit.isSuccess(exit)
@@ -7970,7 +8140,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 rejected: entered.rejected,
                 unreviewed: unreviewedOf(entered.form, sources),
               }
-            })
+            }, origin)
             const form = formNowAt(slot.index)
             const set = [...Object.keys(values), ...Object.keys(parts)].filter(
               (name) => !(name in result.rejected),
@@ -8028,7 +8198,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             // Equal values or not: its next run renews its version.
             movePlace(slot.index)
             return { rejected }
-          })
+            // Only a person enters outputs (`EnterOutputs`).
+          }, "person")
         }),
       ),
 
@@ -8191,7 +8362,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                       asked.runnable,
                       asked.answer?.choice,
                       asked.fails,
-                      kept,
+                      kept === undefined ? undefined : { kept, holds: "nothing" },
+                      // Only an agent's run waits for approval (`asksApproval`): approved, it is still the agent's.
+                      "agent",
                     ).pipe(
                       Effect.onExit((exit) =>
                         kept === undefined || Exit.isSuccess(exit)

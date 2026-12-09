@@ -3182,6 +3182,15 @@ export const Settings = Schema.Struct({
   /** On opening a runbook, the window asks what to do with files it generated before. */
   askAboutGeneratedFiles: Schema.Boolean,
   /**
+   * Once a task that renders its output ran, a person's change to the
+   * values or outputs its render reads writes its next files at once, but
+   * each file a person changed since the block wrote it
+   * (`NextFile.edited`), which waits for them to accept it. Never in
+   * instruction mode, nor for a change an agent made, which writes only
+   * once a person accepts it.
+   */
+  autoAccept: Schema.Boolean,
+  /**
    * A certificate file, PEM or DER, to trust beside the system's, for a
    * network that inspects TLS. A credential provider gets its certificates
    * as main read them (`SystemTrust.caBundleFile`) when it opens.
@@ -4284,6 +4293,15 @@ export const NextFile = Schema.Struct({
   additions: LineCount,
   deletions: LineCount,
   diff: NextFileDiff,
+  /**
+   * The file in the output folder is not as the block's runs last wrote
+   * it: a person changed it since, or the block never wrote it, or it
+   * can't be read. Auto-accept holds it (`Settings.autoAccept`): only a
+   * person's run that names these next files writes over or removes it.
+   * Absent for a file the block wrote as it is, and for one the run
+   * creates.
+   */
+  edited: Schema.optionalKey(Schema.Literal(true)),
 })
 export type NextFile = typeof NextFile.Type
 
@@ -4319,15 +4337,29 @@ export const NextFiles = Schema.Struct({
   files: Schema.Array(NextFile).check(Schema.isMaxLength(LIMITS.maxNextFiles)),
   /** How many files it would change: more than `files` lists past the limit. */
   total: LineCount,
+  /**
+   * How many of the `total` are `edited`, those past the limit too: absent
+   * when none is.
+   */
+  edited: Schema.optionalKey(LineCount),
 }).check(
-  Schema.makeFilter((next: { readonly files: ReadonlyArray<NextFile>; readonly total: number }) =>
-    next.total < next.files.length
-      ? `Expected a total of at least the ${next.files.length} files listed.`
-      : nextFilesLines(next.files) > LIMITS.maxNextFilesLines
-        ? `Expected at most ${LIMITS.maxNextFilesLines} diff lines.`
-        : nextFilesChars(next.files) > LIMITS.maxNextFilesChars
-          ? `Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines.`
-          : undefined,
+  Schema.makeFilter(
+    (next: {
+      readonly files: ReadonlyArray<NextFile>
+      readonly total: number
+      readonly edited?: number
+    }) =>
+      next.total < next.files.length
+        ? `Expected a total of at least the ${next.files.length} files listed.`
+        : (next.edited ?? 0) > next.total
+          ? `Expected at most the ${next.total} files it would change edited.`
+          : (next.edited ?? 0) < next.files.filter((file) => file.edited === true).length
+            ? "Expected a count of edited files of at least those listed edited."
+            : nextFilesLines(next.files) > LIMITS.maxNextFilesLines
+              ? `Expected at most ${LIMITS.maxNextFilesLines} diff lines.`
+              : nextFilesChars(next.files) > LIMITS.maxNextFilesChars
+                ? `Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines.`
+                : undefined,
   ),
 )
 export type NextFiles = typeof NextFiles.Type

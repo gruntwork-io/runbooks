@@ -59,8 +59,8 @@ let failNextRender: string | undefined
  * `many` renders that many files more, `bytes` renders `big.bin` of that many
  * bytes, `blank` renders `blank.txt` of that many empty lines and then the value
  * of `main`, `hang` makes its run wait, once it wrote, until it is stopped, and `stamp` renders `stamp.txt`
- * holding how many renders there have been, so no two renders are the same. Its run writes what the engine
- * rendered (`TaskInput.rendered`), and removes what it says to.
+ * holding how many renders there have been, so no two renders are the same. Its run writes the files of
+ * the engine's render it lists (`TaskInput.rendered`), and removes what it says to.
  */
 const writer = defineTask({
   name: "Writer",
@@ -118,11 +118,10 @@ const writer = defineTask({
         const { rendered } = input
         if (rendered === undefined) return yield* Effect.die("A Writer's run is given its render.")
         const events: TaskEvent<never>[] = []
-        const entries = yield* Effect.orDie(Stream.runCollect(fs.walk(rendered.folder)))
-        for (const entry of entries) {
-          const to = `${input.paths.output}/${entry.relativePath}`
+        for (const at of rendered.files) {
+          const to = `${input.paths.output}/${at}`
           const existed = yield* fs.exists(to)
-          yield* Effect.orDie(fs.copyFile(entry.path, to))
+          yield* Effect.orDie(fs.copyFile(`${rendered.folder}/${at}`, to))
           events.push({ _tag: "File", path: to, change: existed ? "modified" : "created" })
         }
         for (const gone of rendered.removed) {
@@ -316,6 +315,18 @@ const commandsFor = (
       approval: Effect.map(engine.getBlock(target("gen")), (view) => asTask(view).approval),
       resolve: (approval: ApprovalId, approve: boolean) =>
         engine.resolveApproval({ session, approval, approve }),
+      /** How many runs of `gen` have started. */
+      runs: Effect.map(engine.readEvents({ session, timeoutMillis: 0 }), (page) =>
+        page.events.reduce(
+          (count, { event }) =>
+            event._tag === "BlockStatusChanged" &&
+            event.block === blockId("gen") &&
+            event.status._tag === "Running"
+              ? count + 1
+              : count,
+          0,
+        ),
+      ),
       /** Each approval answered or withdrawn, and whether it was approved. */
       resolved: Effect.map(engine.readEvents({ session, timeoutMillis: 0 }), (page) =>
         page.events.flatMap(({ event }) =>
@@ -1099,5 +1110,261 @@ describe("a task's next files", () => {
         )
       })
     })
+  })
+})
+
+describe("auto-accept", () => {
+  const ON: SettingsChange = { autoAccept: true }
+
+  /**
+   * Once `gen` shows next files at a version other than `not`'s, what it
+   * shows when any run auto-accept started has ended: a run it would start
+   * starts as the render's step ends, so a test that waits that long sees it.
+   */
+  const settled = (rb: Effect.Success<ReturnType<typeof opened>>, not?: NextFilesState) =>
+    Effect.gen(function* () {
+      yield* rb.rendered(not)
+      yield* Effect.sleep("50 millis")
+      yield* rb.wait
+      return yield* rb.rendered()
+    })
+
+  it("writes a person's change at once, once the block ran, and then shows nothing to accept", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        // Never before its first run: Generate writes the first files.
+        yield* rb.set({ main: "zero" })
+        yield* Effect.sleep("50 millis")
+        expect([yield* rb.exists("main.txt"), yield* rb.runs]).toEqual([false, 0])
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two", extra: "more" })
+        const next = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual([
+          "two\n",
+          "more\n",
+        ])
+        expect([next.files, next.total, next.edited, yield* rb.runs]).toEqual([[], 0, undefined, 2])
+      }),
+      ON,
+    )
+  })
+
+  it("holds a file a person changed since the block wrote it, and writes the rest; the person's Accept then writes it over", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("main.txt", "mine\n")
+        yield* rb.set({ main: "two", extra: "f" })
+        const held = yield* settled(rb, yield* rb.state)
+        // Written but the file the person changed, which stays as they left it.
+        expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual(["mine\n", "f\n"])
+        expect(yield* rb.runs).toBe(2)
+        expect(rb.listed(held)).toEqual([
+          ["main.txt", "modified", ["deletion mine", "addition two"]],
+        ])
+        expect([held.files[0]?.edited, held.edited, held.total]).toEqual([true, 1, 1])
+        // Still held at the next change: it is still not as the block wrote it.
+        yield* rb.set({ extra: "g" })
+        const again = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual(["mine\n", "g\n"])
+        expect([again.edited, yield* rb.runs]).toEqual([1, 3])
+        // The person's Accept writes what they saw, the file they changed among it.
+        expect((yield* rb.start(again.version))._tag).toBe("Started")
+        yield* rb.wait
+        expect(yield* rb.read("main.txt")).toBe("two\n")
+        const accepted = yield* rb.rendered()
+        expect([accepted.total, accepted.edited]).toEqual([0, undefined])
+        // The block wrote it now, so the next change writes it at once.
+        yield* rb.set({ main: "three" })
+        yield* settled(rb, yield* rb.state)
+        expect(yield* rb.read("main.txt")).toBe("three\n")
+      }),
+      ON,
+    )
+  })
+
+  it("holds a file the render no longer gives that a person changed, and removes one they didn't", async () => {
+    await withEngine(
+      [CONFIG, '<Writer id="gen" inputsId={["cfg"]} many={2} />'].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("extra.txt", "mine\n")
+        yield* rb.set({ extra: "", main: "two" })
+        const held = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("extra.txt"), yield* rb.read("main.txt")]).toEqual([
+          "mine\n",
+          "two\n",
+        ])
+        expect(rb.listed(held)).toEqual([["extra.txt", "deleted", ["deletion mine"]]])
+        expect(held.files[0]?.edited).toBe(true)
+        // Accepted, it goes.
+        yield* rb.start(held.version)
+        yield* rb.wait
+        expect(yield* rb.exists("extra.txt")).toBe(false)
+      }),
+      ON,
+    )
+  })
+
+  it("writes nothing an agent changed, nor a person's change after it, until the person accepts it", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* asAgent(rb.set({ main: "agent" }))
+        const byAgent = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), yield* rb.runs]).toEqual(["one\n", 1])
+        expect(rb.listed(byAgent)).toEqual([
+          ["main.txt", "modified", ["deletion one", "addition agent"]],
+        ])
+        // A person's change after it writes nothing either: the agent's would go with it.
+        yield* rb.set({ extra: "person" })
+        const both = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), yield* rb.exists("extra.txt"), yield* rb.runs]).toEqual(
+          ["one\n", false, 1],
+        )
+        // The person's Accept writes both.
+        yield* rb.start(both.version)
+        yield* rb.wait
+        expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual([
+          "agent\n",
+          "person\n",
+        ])
+        // Accepted, the agent's change is behind it: a person's next change writes at once.
+        yield* rb.rendered()
+        yield* rb.set({ extra: "later" })
+        yield* settled(rb, yield* rb.state)
+        expect(yield* rb.read("extra.txt")).toBe("later\n")
+      }),
+      { ...ON, agentAccess: true, confirmAgentRuns: false },
+    )
+  })
+
+  it("writes nothing while it is off, nor in instruction mode", async () => {
+    for (const settings of [{ autoAccept: false }, { autoAccept: true, instructionMode: true }]) {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          yield* rb.set({ main: "two" })
+          const next = yield* settled(rb, yield* rb.state)
+          expect([yield* rb.read("main.txt"), next.total, yield* rb.runs]).toEqual(["one\n", 1, 1])
+        }),
+        settings,
+      )
+    }
+  })
+
+  it("writes nothing after a reset, until the block runs again", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.reset
+        yield* rb.set({ main: "two" })
+        const next = yield* settled(rb)
+        expect([yield* rb.read("main.txt"), next.total, yield* rb.runs]).toEqual(["one\n", 1, 1])
+      }),
+      ON,
+    )
+  })
+
+  it("writes nothing as a session is opened again and trusted, though it shows files to accept, and writes them with the person's next change", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        // Changed while auto-accept was off: shown, and not written.
+        yield* rb.set({ main: "two" })
+        yield* rb.rendered(yield* rb.state)
+        // A file the block held for the person, which a session opened again holds still.
+        yield* rb.write("extra.txt", "theirs\n")
+      }),
+      {},
+      machine,
+    )
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        const next = yield* settled(rb)
+        expect([yield* rb.read("main.txt"), next.total, yield* rb.runs]).toEqual(["one\n", 1, 0])
+        yield* rb.set({ extra: "e" })
+        const after = yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual([
+          "two\n",
+          "theirs\n",
+        ])
+        expect(rb.listed(after)).toEqual([
+          ["extra.txt", "modified", ["deletion theirs", "addition e"]],
+        ])
+        expect(after.files[0]?.edited).toBe(true)
+      }),
+      ON,
+      machine,
+    )
+  })
+
+  it("remembers, in a session opened again, the files the block wrote and the one a person changed", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "e" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.write("main.txt", "mine\n")
+        yield* rb.set({ main: "two", extra: "f" })
+        yield* settled(rb, yield* rb.state)
+        expect(yield* rb.read("extra.txt")).toBe("f\n")
+      }),
+      ON,
+      machine,
+    )
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        const next = yield* settled(rb)
+        expect(rb.listed(next)).toEqual([
+          ["main.txt", "modified", ["deletion mine", "addition two"]],
+        ])
+        expect(next.edited).toBe(1)
+        // The block's own file is its own still: a change writes it, and holds the person's.
+        yield* rb.set({ extra: "g" })
+        yield* settled(rb, yield* rb.state)
+        expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual(["mine\n", "g\n"])
+      }),
+      ON,
+      machine,
+    )
   })
 })

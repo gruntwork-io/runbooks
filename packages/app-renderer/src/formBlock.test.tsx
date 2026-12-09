@@ -88,6 +88,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
         instructionMode,
         runbookWidth: null,
         askAboutGeneratedFiles: true,
+        autoAccept: false,
         caBundleFile: null,
         proxy: null,
         agentAccess: false,

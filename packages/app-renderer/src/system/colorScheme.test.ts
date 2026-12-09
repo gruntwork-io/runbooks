@@ -62,6 +62,7 @@ const view = (theme: string) => ({
     instructionMode: false,
     runbookWidth: null,
     askAboutGeneratedFiles: true,
+    autoAccept: false,
     caBundleFile: null,
     proxy: null,
     agentAccess: false,

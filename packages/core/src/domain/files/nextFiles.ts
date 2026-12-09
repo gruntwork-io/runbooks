@@ -1,9 +1,10 @@
 /**
  * A task's next files (`NextFiles`): what a run that writes the files a
  * render gave (`TaskBlock.renderOutput` in the block contract) would add,
- * change and remove in its output folder, against what is there now. The
- * engine renders into a folder of its own, then reads that folder and the
- * output folder here; a read writes nothing.
+ * change and remove in its output folder, against what is there now, and
+ * which of them a person changed since the block last wrote them
+ * (`edited`). The engine renders into a folder of its own, then reads that
+ * folder and the output folder here; a read writes nothing.
  *
  * Bounded: the render's files (`LIMITS.maxRenderedFiles`), the bytes of a
  * file whose lines are diffed (`LIMITS.maxNextFileBytes`), the files listed
@@ -23,6 +24,14 @@ import { type DiffLine, LIMITS, type NextFile, type NextFileDiff } from "../../e
 import { FileSystem } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
 
+/**
+ * The files a task's runs wrote into its output folder and have not
+ * removed since, each by its path there with `/` between its folders, with
+ * the hash of the bytes a run last wrote there (`Side`'s `hash`): what a
+ * read tells a person's edit by.
+ */
+export type Owned = ReadonlyMap<string, string>
+
 /** What one read of the render and the output folder found. */
 export interface NextFilesRead {
   /**
@@ -33,18 +42,31 @@ export interface NextFilesRead {
   /** How many files it would add, change or remove: all of them. */
   readonly total: number
   /**
-   * Each of `previous` the render no longer gives that is a file in the
+   * Each file the render gives that is not in the output folder as the run
+   * would write it, by its path there, in path order: what the run writes,
+   * created or changed. Every one `total` counts, not only those `files`
+   * lists.
+   */
+  readonly writes: ReadonlyArray<string>
+  /**
+   * Each file of `owned` the render no longer gives that is a file in the
    * output folder now, by its path there, in path order: what the run
    * removes. One that is a folder now, or leads out of the folder, or
    * can't be read, stays, and is not listed.
    */
   readonly removed: ReadonlyArray<string>
   /**
-   * Each file in the output folder now that the run would write over or
-   * remove, by its path there, in path order: every one `total` counts that
-   * is there, not only those `files` lists.
+   * Each of `writes` and `removed` that is in the output folder now, but
+   * not as `owned` has it, in path order: a person changed it since the
+   * block last wrote it, or the block never wrote it, or it can't be read.
+   * The run writes over or removes each only when a person accepts it.
    */
-  readonly overwrites: ReadonlyArray<string>
+  readonly edited: ReadonlyArray<string>
+  /**
+   * Each file the render gave, by its path, with the hash of its bytes:
+   * what the block owns of it once a run wrote it.
+   */
+  readonly rendered: Owned
   /**
    * What the read found in the output folder, as a hash of each file it
    * read there: two reads with the same found every file as the other did.
@@ -200,42 +222,63 @@ const renderedFiles = (rendered: string) =>
   })
 
 /**
+ * Whether the file on `disk` is not as the block last wrote it, by
+ * `owned`'s hash of it: a person changed it, or the block never wrote it,
+ * or it can't be read. A file the render gives under other letters than
+ * the one the block wrote, where the file system ignores case, counts as
+ * one the block never wrote.
+ */
+const editedOn = (owned: Owned, at: string, disk: Side): boolean =>
+  disk._tag !== "Absent" && !(disk._tag === "Read" && owned.get(at) === disk.hash)
+
+/**
  * What a run that writes the files in `rendered`, a folder of the engine's
- * own, into `output`, and removes each of `previous` the render no longer
- * gives, would change there now. `previous` names the files the block's
- * run before wrote there, by their path in `output` with `/`. A file whose
- * lines would take the read past `LIMITS.maxNextFilesLines` or
- * `LIMITS.maxNextFilesChars` goes without them (`Skipped`), so a later,
- * smaller one may still have its lines.
+ * own, into `output`, and removes each of `owned` the render no longer
+ * gives, would change there now, and which of those a person changed
+ * since the block wrote them (`edited`). `owned` names the files the
+ * block's runs wrote there, by their path in `output` with `/`, and what
+ * they wrote. A file whose lines would take the read past
+ * `LIMITS.maxNextFilesLines` or `LIMITS.maxNextFilesChars` goes without
+ * them (`Skipped`), so a later, smaller one may still have its lines.
  */
 export const readNextFiles = (
   rendered: string,
   output: string,
-  previous: ReadonlyArray<string>,
+  owned: Owned,
 ): Effect.Effect<NextFilesRead, TaskFailed, FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const written = yield* renderedFiles(rendered)
     const given = new Set(written)
+    const previous = Array.from(owned.keys())
     const inOutput = (at: string) => path.join(output, ...at.split("/"))
     // A file the render no longer gives under its old name, that it gives under another: the same file where the file system ignores case.
     const renamed = yield* sameAsWritten(
       fs,
-      [...new Set(previous)].filter((at) => !given.has(at)).map(inOutput),
+      previous.filter((at) => !given.has(at)).map(inOutput),
       written.map(inOutput),
     )
-    const gone = [...new Set(previous)]
+    const gone = previous
       .filter((at) => !given.has(at) && !renamed.has(inOutput(at)))
       .sort(byCodeUnit)
     const files: NextFile[] = []
+    const writes: string[] = []
     const removed: string[] = []
-    const overwrites: string[] = []
+    const edited: string[] = []
+    const hashes = new Map<string, string>()
     const digest = createHash("sha256")
     let total = 0
     let chars = 0
     let lines = 0
-    const list = (at: string, change: NextFile["change"], rendering: Side, disk: Side) => {
+    const list = (
+      at: string,
+      change: NextFile["change"],
+      rendering: Side,
+      disk: Side,
+      changed: boolean,
+    ) => {
       total++
+      if (changed) edited.push(at)
       if (files.length >= LIMITS.maxNextFiles) return
       const read = diffOf(rendering, disk, {
         chars: LIMITS.maxNextFilesChars - chars,
@@ -245,48 +288,42 @@ export const readNextFiles = (
         chars += linesChars(read.diff.lines)
         lines += read.diff.lines.length
       }
-      files.push({ path: at, change, ...read })
+      files.push({ path: at, change, ...read, ...(changed ? { edited: true as const } : {}) })
     }
     // In path order across both lists, so the first `maxNextFiles` are the first by path.
     const all = [
-      ...written.map((at) => ({ at, writes: true })),
-      ...gone.map((at) => ({ at, writes: false })),
+      ...written.map((at) => ({ at, gives: true })),
+      ...gone.map((at) => ({ at, gives: false })),
     ].sort((a, b) => byCodeUnit(a.at, b.at))
-    for (const { at, writes } of all) {
+    for (const { at, gives } of all) {
       const disk = yield* sideOf(output, inOutput(at))
       digest.update(`${at}\0${noted(disk)}\n`)
-      if (!writes) {
+      if (!gives) {
         // Only a file it can read there: never a folder, nor one through a link that leads out.
         if (disk._tag !== "Read") continue
         removed.push(at)
-        overwrites.push(at)
-        list(at, "deleted", { _tag: "Absent" }, disk)
+        list(at, "deleted", { _tag: "Absent" }, disk, editedOn(owned, at, disk))
         continue
       }
       const rendering = yield* sideOf(rendered, path.join(rendered, ...at.split("/")))
+      if (rendering._tag === "Read") hashes.set(at, rendering.hash)
       if (!differs(rendering, disk)) continue
-      if (disk._tag !== "Absent") overwrites.push(at)
-      list(at, disk._tag === "Absent" ? "created" : "modified", rendering, disk)
+      writes.push(at)
+      list(
+        at,
+        disk._tag === "Absent" ? "created" : "modified",
+        rendering,
+        disk,
+        editedOn(owned, at, disk),
+      )
     }
-    return { files, total, removed, overwrites, disk: digest.digest("hex") }
-  })
-
-/**
- * A digest of the files at `paths` in `folder`, by their path there with
- * `/`, each noted as `NextFilesRead.disk` notes one: the hash of its
- * bytes, absent, or why it can't be read. Two digests of the same paths
- * are equal when each file is as the other had it: a render's and the
- * output folder's it was written to, when each file there is as written.
- */
-export const digestFiles = (
-  folder: string,
-  paths: ReadonlyArray<string>,
-): Effect.Effect<string, never, FileSystem> =>
-  Effect.gen(function* () {
-    const digest = createHash("sha256")
-    for (const at of [...new Set(paths)].sort(byCodeUnit)) {
-      const side = yield* sideOf(folder, path.join(folder, ...at.split("/")))
-      digest.update(`${at}\0${noted(side)}\n`)
+    return {
+      files,
+      total,
+      writes,
+      removed,
+      edited,
+      rendered: hashes,
+      disk: digest.digest("hex"),
     }
-    return digest.digest("hex")
   })

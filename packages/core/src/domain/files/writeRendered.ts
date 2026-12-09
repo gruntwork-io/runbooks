@@ -1,10 +1,10 @@
 /**
  * What the run of a task that renders its output (`TaskBlock.renderOutput`
  * in the block contract) does with the render the engine gives it
- * (`TaskInput.rendered`): writes each file into the output folder, and
- * removes each file the render no longer gives that the block's run before
- * wrote there, each as a `File` event. Template's and TemplateInline's
- * Generate and Update.
+ * (`TaskInput.rendered`): writes each file it lists into the output folder,
+ * and removes each file it names as removed, each as a `File` event.
+ * Template's and TemplateInline's Generate, and their runs that accept
+ * what they show pending.
  *
  * A file written or removed outside the folder through a symbolic link, or
  * in a folder git reads as `.git`, fails the run there. A file to remove
@@ -21,6 +21,7 @@ import {
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
 import { joinedPath } from "../boilerplate/formSpec.ts"
+import { separatorOf } from "./folderInside.ts"
 import { gitFolderPartReal } from "../git/git-folder.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
@@ -101,16 +102,24 @@ const copyOver = (fs: FileSystemShape, from: string, to: string) =>
       ),
     )
 
-/** Writes each file of the render into `into`, as a `File` event with its change. */
+/**
+ * Writes each file of the render `files` lists into `into`, as a `File`
+ * event with its change. A file it doesn't list stays as it is there.
+ */
 const writeFiles = (
   fs: FileSystemShape,
   folder: string,
+  files: ReadonlySet<string>,
   into: string,
   naming: Naming,
 ): Stream.Stream<TaskEvent<never>, TaskError> =>
   fs.walk(folder).pipe(
     Stream.mapError(() => failed(`Runbooks could not read the files ${naming.renderer} rendered.`)),
-    Stream.filter((entry) => !entry.isDirectory),
+    Stream.filter(
+      (entry) =>
+        !entry.isDirectory &&
+        (!entry.isFile || files.has(entry.relativePath.split(separatorOf(folder)).join("/"))),
+    ),
     Stream.mapEffect(
       Effect.fnUntraced(function* (entry): Effect.fn.Return<TaskEvent<never>, TaskError> {
         const name = naming.shown(entry.relativePath)
@@ -174,8 +183,8 @@ const removeFiles = (
   )
 
 /**
- * Writes `rendered` into `into`, the task's output folder: each file the
- * render gave, then removes each it names as removed.
+ * Writes `rendered` into `into`, the task's output folder: each file it
+ * lists, then removes each it names as removed.
  */
 export const writeRendered = (
   rendered: RenderedOutput,
@@ -187,7 +196,7 @@ export const writeRendered = (
       const fs = yield* FileSystem
       const written: string[] = []
       return Stream.concat(
-        writeFiles(fs, rendered.folder, into, naming).pipe(
+        writeFiles(fs, rendered.folder, new Set(rendered.files), into, naming).pipe(
           Stream.tap((event) =>
             Effect.sync(() => {
               if (event._tag === "File") written.push(event.path)

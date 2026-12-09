@@ -1989,6 +1989,8 @@ describe("Template writes only when a person or an agent runs it", () => {
             { kind: "addition", text: 'cidr = "10.0.0.0/16"' },
           ],
         },
+        // Not as the block wrote it: a person's edit, which only a person's run writes over.
+        edited: true,
       },
     ])
     expect(again).toBe("edited by hand\n")

@@ -313,7 +313,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_settings",
       title: "Show settings",
       description:
-        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode` (blocks show instructions and run nothing). `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
+        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval), `instructionMode` (blocks show instructions and run nothing) and `autoAccept` (a person's change to what a template reads writes its files at once; a change of yours never does, it waits for the person to accept it). `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
       hints: READ,
     },
   }

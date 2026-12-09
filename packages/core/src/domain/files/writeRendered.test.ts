@@ -17,9 +17,25 @@ const NAMING: Naming = {
   shown: (path) => path.replaceAll("s3cret", "<redacted>"),
 }
 
-/** The events a run that writes `rendered` gives, or its failure, over `fs`. */
-const write = (fs: FileSystemShape, removed: ReadonlyArray<string> = []) => {
-  const rendered: RenderedOutput = { folder: RENDERED, removed }
+/** Each file in the render's folder, by its path there: what a block's first run writes. */
+const allOf = (fs: FileSystemShape) =>
+  Effect.runPromise(
+    Stream.runCollect(fs.walk(RENDERED)).pipe(
+      Effect.map((entries) => entries.filter((entry) => entry.isFile).map((e) => e.relativePath)),
+      Effect.orElseSucceed(() => []),
+    ),
+  )
+
+/**
+ * The events a run that writes `rendered` gives, or its failure, over
+ * `fs`: each file `files` lists, every file of the render unless it says.
+ */
+const write = async (
+  fs: FileSystemShape,
+  removed: ReadonlyArray<string> = [],
+  files?: ReadonlyArray<string>,
+) => {
+  const rendered: RenderedOutput = { folder: RENDERED, files: files ?? (await allOf(fs)), removed }
   return Effect.runPromise(
     Effect.result(Stream.runCollect(writeRendered(rendered, OUTPUT, NAMING))).pipe(
       Effect.provide(Layer.succeed(FileSystem, fs)),
@@ -52,6 +68,25 @@ describe("writing a render into a task's output folder", () => {
     expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/main.tf`))).toBe("new\n")
     expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/sub/vars.tf`))).toBe("v\n")
     expect(await Effect.runPromise(fs.exists(`${OUTPUT}/old.tf`))).toBe(false)
+  })
+
+  it("writes only the files it lists, and leaves each other file of the render as it is there", async () => {
+    const fs = testFileSystem(
+      {
+        ...under(RENDERED, { "main.tf": "new\n", "held.tf": "render\n", "sub/vars.tf": "v\n" }),
+        ...under(OUTPUT, { "main.tf": "old\n", "held.tf": "mine\n", "kept.tf": "edited\n" }),
+      },
+      [RENDERED, OUTPUT],
+    )
+    expect(events(await write(fs, [], ["main.tf", "sub/vars.tf"]))).toEqual([
+      { _tag: "File", path: `${OUTPUT}/main.tf`, change: "modified" },
+      { _tag: "File", path: `${OUTPUT}/sub/vars.tf`, change: "created" },
+    ])
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/held.tf`))).toBe("mine\n")
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/kept.tf`))).toBe("edited\n")
+    // Listing none writes none.
+    expect(events(await write(fs, [], []))).toEqual([])
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/held.tf`))).toBe("mine\n")
   })
 
   it("removes no file that is the one it just wrote under other letters, on a file system that ignores case, and removes the files no written name reaches", async () => {
