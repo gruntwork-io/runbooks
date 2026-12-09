@@ -37,8 +37,9 @@ const placed = (kind: "form" | "task") =>
   })
 
 /** The buttons that act on the block: every button but its id badge, which copies its id. */
+/** The buttons that act on the block: none of its corner's, its ID badge, its mark and its fold. */
 const actionButtons = () =>
-  screen.queryAllByRole("button").filter((b) => b.getAttribute("aria-label") !== "Copy block ID")
+  screen.queryAllByRole("button").filter((b) => b.closest(".block-corner") === null)
 
 /** The form's one field, holding `value` if given. */
 const regionField = (value?: string) => ({
@@ -102,6 +103,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     sessionFolder: NO_SESSION_FOLDER,
     act: (_, request) => Effect.sync(() => (asked.push(request), undefined)),
     enterOutput: () => Effect.succeed(undefined),
+    markDone: () => Effect.succeed(undefined),
     enter: (_, values) =>
       Effect.sync(() => {
         asked.push({ _tag: "SetValues", values })
@@ -153,11 +155,12 @@ describe("a form block's frame", () => {
     ])
   })
 
-  it("in instruction mode, takes the values typed and offers no Submit or Reset", async () => {
+  it("in instruction mode, takes the values typed and offers no Submit or Reset, but Mark as done", async () => {
     const user = userEvent.setup()
     const { asked } = page(viewOf({ _tag: "Idle" }, ["run", "setValues"]), true)
     await user.type(screen.getByRole("textbox", { name: "Region*" }), "e")
     expect(actionButtons()).toEqual([])
+    expect(screen.getByRole("button", { name: "Mark step as done" })).toBeDefined()
     expect(asked).toEqual([{ _tag: "SetValues", values: { region: "e" } }])
   })
 

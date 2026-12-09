@@ -9,7 +9,11 @@
  *   is, as today's Check and Prerequisites are;
  * - for a task whose run finishes the session (`DocumentBlock.finishesSession`),
  *   only after a clean success, so one that warned is not, as today's
- *   Finish is not.
+ *   Finish is not;
+ * - in instruction mode, while the person marks it done (`BlockView.markedDone`),
+ *   whatever its status, as today's Mark as done: the person did it by
+ *   hand. Out of it the mark counts for nothing, and counts again once the
+ *   mode is back on.
  *
  * A sign-in is Done only while it is signed in: the engine says one about
  * to expire has Failed (packages/core/src/credential/lifecycle.ts).
@@ -17,10 +21,20 @@
  * Contents' count per page (`pages.tsx`) and the title bar's count
  * (`progress.tsx`) read these.
  */
-import type { BlockStatus, BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
+import type { BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
 import { statusOf } from "./byClass.ts"
 
-export function stepDone(block: DocumentBlock, status: BlockStatus | undefined): boolean {
+/** Whether the window shows `view` marked done: only in instruction mode, where it offers the mark. */
+export const markedIn = (view: BlockView | undefined, instructionMode: boolean): boolean =>
+  instructionMode && view?.markedDone === true
+
+function stepDone(
+  block: DocumentBlock,
+  view: BlockView | undefined,
+  instructionMode: boolean,
+): boolean {
+  if (markedIn(view, instructionMode)) return true
+  const status = statusOf(view)
   if (status?._tag !== "Done") return false
   const finishes =
     block._tag === "Configured" && block.class === "task" && block.finishesSession === true
@@ -69,7 +83,7 @@ export function progressOf(
 ): Progress {
   const counted = countedAmong(steps, shown, instructionMode)
   return {
-    done: counted.filter(({ id, block }) => stepDone(block, statusOf(views.get(id)))).length,
+    done: counted.filter(({ id, block }) => stepDone(block, views.get(id), instructionMode)).length,
     total: counted.length,
   }
 }
@@ -82,7 +96,7 @@ export const stepsLeft = (
   instructionMode: boolean,
 ): ReadonlyArray<Step> =>
   countedAmong(steps, shown, instructionMode).filter(
-    ({ id, block }) => !stepDone(block, statusOf(views.get(id))),
+    ({ id, block }) => !stepDone(block, views.get(id), instructionMode),
   )
 
 /**

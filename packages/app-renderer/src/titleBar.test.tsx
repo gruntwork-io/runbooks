@@ -98,6 +98,7 @@ const barOf = async (
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
+    markDone: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
@@ -692,6 +693,24 @@ describe("the step count and the progress bar", () => {
     expect(count()).toBe("1 of 6 steps done")
     act(() => store.set({ ...store.get(), instructionMode: false, shown: new Map() }))
     expect(count()).toBe("1 of 6 steps done")
+  })
+
+  it("counts a step the person marked done in instruction mode, whatever its status, and no mark out of it, nor one on a block that is no step", async () => {
+    // A finish that warned and a sign-in that expired, marked, a form with its own Submit, and a form a task holds.
+    const marked = new Map(
+      [...viewsOf({ finish: WARNED, login: EXPIRED })].map(([id, shown]) => [
+        id,
+        ["finish", "inputs", "login", "opts"].includes(id)
+          ? { ...shown, markedDone: true as const }
+          : shown,
+      ]),
+    )
+    const { store } = await barOf(renaming(), { blocks: marked }, { document: RUNBOOK })
+    expect(count()).toBe("0 of 6 steps done")
+    act(() => store.set({ ...store.get(), instructionMode: true }))
+    expect(count()).toBe("3 of 6 steps done")
+    act(() => store.set({ ...store.get(), instructionMode: false }))
+    expect(count()).toBe("0 of 6 steps done")
   })
 
   it("fills the bar in proportion, and once every step is done says so in green, with a check", async () => {

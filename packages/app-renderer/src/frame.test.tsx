@@ -768,6 +768,7 @@ const followingViews = (...views: BlockView[]): Following => {
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
+    markDone: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
@@ -3683,6 +3684,7 @@ describe("a task's default view", () => {
             }),
           // The engine takes the values and has not answered yet, so the box shows them as entered.
           enterOutput: () => Effect.succeed(undefined),
+          markDone: () => Effect.succeed(undefined),
           enter: (_, values) =>
             Effect.sync(() => {
               entered.push(values)
@@ -5017,6 +5019,7 @@ describe("a block's frame, following the engine", () => {
           sessionFolder: NO_SESSION_FOLDER,
           act: () => Effect.never,
           enterOutput: () => Effect.succeed(undefined),
+          markDone: () => Effect.succeed(undefined),
           enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
           resolve: () => Effect.succeed(undefined),
           trust: () => Effect.void,
@@ -5746,6 +5749,133 @@ describe("instruction mode", () => {
     expect(on).toContain('<code class="language-bash">tofu apply</code>')
     expect(on).not.toContain(">Run</button>")
     expect(offAgain).toContain(">Run</button>")
+  })
+})
+
+describe("a person's mark that a step is done, in instruction mode", () => {
+  const deploy = (fields: Record<string, unknown> = {}, status: Record<string, unknown> = IDLE) =>
+    view("deploy", status, { actions: ["run"], instruction: DEPLOY, ...fields })
+  const IDLE = { _tag: "Idle" }
+  /** How many times `shown` offers the mark. */
+  const offers = (shown: string) => shown.split('aria-label="Mark step as done"').length - 1
+
+  it("offers each progress step Mark as done first in its corner, a task, a sign-in and a form alike, and none out of instruction mode, on a misconfigured block, which is no step, or on a block with no id", () => {
+    const shown = (on: boolean) =>
+      page(
+        inInstructionMode(
+          followingViews(
+            deploy(),
+            view("cloud", IDLE, { class: "credential", instruction: [] }),
+            view("config", IDLE, { class: "form", actions: ["setValues"], fields: [REGION] }),
+          ),
+          on,
+        ),
+        placed({ id: "deploy" }),
+        placed({ id: "cloud", class: "credential" }),
+        placed({ id: "config", class: "form" }),
+        // Its errors in its place: no step.
+        placed({
+          _tag: "Misconfigured",
+          id: "broken",
+          errors: [
+            {
+              _tag: "ConfigError",
+              code: "badProp",
+              message: "set `command`",
+              location: { file: RUNBOOK, span: SPAN },
+            },
+          ],
+        }),
+        placed({}),
+      )
+    const on = shown(true)
+    expect(offers(on)).toBe(3)
+    expect(on).toContain(
+      '<div class="block-corner"><button type="button" class="block-mark" aria-pressed="false" aria-label="Mark step as done">',
+    )
+    expect(on).toContain("Mark as done</button>")
+    expect(on).not.toContain("data-completed")
+    expect(offers(shown(false))).toBe(0)
+  })
+
+  it("shows a step marked done as Done, pressed, and green whatever its status, and out of instruction mode no mark at all", () => {
+    const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "tofu was not found" } }
+    const shown = (on: boolean) =>
+      page(
+        inInstructionMode(followingViews(deploy({ markedDone: true }, failed)), on),
+        placed({ id: "deploy" }),
+      )
+    const on = shown(true)
+    expect(on).toContain('data-completed="true"')
+    expect(on).toContain('aria-pressed="true" aria-label="Mark step as not done">')
+    expect(on).toContain("Done</button>")
+    const off = shown(false)
+    expect(off).not.toContain("data-completed")
+    expect(off).not.toContain("block-mark")
+    // Green over its status's own tint, a failure's or a warning's.
+    expect(appliedBy('.block[data-status][data-completed="true"]')).toContain(
+      "border-success/30 bg-success-muted",
+    )
+  })
+
+  it("folds a step that asks to once it is marked done, as a run's done does, with Open", () => {
+    const shown = (fields: Record<string, unknown>) =>
+      page(
+        inInstructionMode(followingViews(deploy(fields))),
+        placed({ id: "deploy", autoCollapse: true }),
+      )
+    const marked = shown({ markedDone: true })
+    expect(marked).toContain('data-folded="true"')
+    expect(marked).toContain(">Open</button>")
+    expect(marked).not.toContain("tofu apply")
+    const unmarked = shown({})
+    expect(unmarked).toContain('data-folded="false"')
+    expect(unmarked).toContain("tofu apply")
+  })
+
+  it("asks the engine, as the person, to mark the step done, then to take the mark off, and says why when it did not", async () => {
+    const user = userEvent.setup()
+    const asked: Array<readonly [string, boolean]> = []
+    const live = makeLiveStore()
+    let answer: string | undefined
+    live.set({ blocks: new Map([["deploy", deploy()]]), instructionMode: true })
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(),
+          live,
+          markDone: (block, done) => {
+            asked.push([block, done])
+            return Effect.succeed(answer)
+          },
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "deploy" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    await user.click(screen.getByRole("button", { name: "Mark step as done" }))
+    expect(asked).toEqual([["deploy", true]])
+    // The engine's MarkedDoneChanged, as the window reads the block again.
+    inReact(() =>
+      live.set({ ...live.get(), blocks: new Map([["deploy", deploy({ markedDone: true })]]) }),
+    )
+    const frame = screen.getByRole("region", { name: "<Example> block" })
+    expect(frame.dataset["completed"]).toBe("true")
+    answer = "The engine no longer has this block."
+    await user.click(screen.getByRole("button", { name: "Mark step as not done" }))
+    expect(asked).toEqual([
+      ["deploy", true],
+      ["deploy", false],
+    ])
+    expect(screen.getByRole("status").textContent).toBe(answer)
+    expect(frame.dataset["completed"]).toBe("true")
   })
 })
 

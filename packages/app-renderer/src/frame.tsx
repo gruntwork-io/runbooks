@@ -6,7 +6,9 @@
  *   it reads a value (`SessionView.shown`), else as written; and at its top
  *   right, as today's, a small "ID" that opens to the id as the author
  *   wrote it and copies it (`blockIdBadge.tsx`), with the fold button
- *   beside it. Whether it is a progress step shows in Contents and the
+ *   beside it, and in instruction mode, on a progress step, the person's
+ *   mark that they did it by hand (`markDoneButton.tsx`) before them.
+ *   Whether it is a progress step shows in Contents and the
  *   title bar's count (`step.ts`), not on the block. A task's own form, written in its markdown
  *   (`nestedIn`), draws inside the task with no header and no status: the
  *   task's say what it waits for. A configured display block has neither:
@@ -100,7 +102,13 @@
  * view asks for but a form's values (`SetValues`), whatever its class. A
  * form still shows its fields, with no Submit or Reset, and a task its own
  * form's above its instruction: it is how the person gives the values an
- * instruction reads.
+ * instruction reads. Each progress step offers "Mark as done" in its corner
+ * instead (`MarkDone`, which the frame sends as the person's own, outside
+ * a view): marked, it is tinted green (`data-completed`), counts as done
+ * (`step.ts`), and folds when it asks to (`autoCollapse`); a mark on a
+ * task whose run finishes the session finishes it, and the frame celebrates
+ * as that run's view would (`@runbooks/ui/celebrate`). Out of instruction
+ * mode the frame shows no mark.
  *
  * It looks as today's blocks do (web/src/components/mdx): a card tinted by
  * the block's status, a task's or a credential block's status icon in a
@@ -149,6 +157,7 @@ import {
   type BlockStatus,
   assetUrl,
   type BlockAction,
+  type BlockId,
   type BlockView,
   didYouMean,
   type DocumentBlock,
@@ -168,6 +177,7 @@ import {
   foldedFindings,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { celebrate } from "@runbooks/ui/celebrate"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { Announced } from "./announced.tsx"
@@ -193,6 +203,7 @@ import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
 import { stripAnsi } from "./logs/ansi.ts"
 import { LogView, type LogViewHandle } from "./logs/logView.tsx"
+import { MarkDoneButton } from "./markDoneButton.tsx"
 import { useRunLog, wholeLog } from "./logs/runLog.ts"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { NextFilesView, updateOffer } from "./nextFilesView.tsx"
@@ -201,6 +212,7 @@ import { ViewPlan } from "./plan/viewPlan.tsx"
 import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
+import { markedIn } from "./step.ts"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -611,14 +623,35 @@ export function BlockFrame({
     view.credential !== undefined
   const bare = block._tag === "Configured" && drawsItself(block.class)
   const done = status?._tag === "Done"
+  // Instruction mode offers a progress step the person's mark that they did it by hand.
+  const marks =
+    instructionMode && block._tag === "Configured" && block.step && block.id !== undefined
+  const marked = marks && markedIn(view, instructionMode)
+  // Marked done, it folds as a block done by a run does, as today's did.
+  const doneOrMarked = done || marked
   const folds =
     block._tag === "Configured" && block.autoCollapse === true && foldsWhenDone(block.class)
   // Opened by the person since it was last done. Each time it is done, or no longer, it starts folded again.
   const [opened, setOpened] = useState(false)
-  const [wasDone, setWasDone] = useState(done)
-  if (wasDone !== done) {
-    setWasDone(done)
+  const [wasDone, setWasDone] = useState(doneOrMarked)
+  if (wasDone !== doneOrMarked) {
+    setWasDone(doneOrMarked)
     setOpened(false)
+  }
+  // Marks the step done, or takes the mark off. Marking done a task whose run finishes the
+  // session finishes it (`MarkDone`), and the frame celebrates once the engine took it.
+  const finishes =
+    block._tag === "Configured" && block.class === "task" && block.finishesSession === true
+  const toggleMark = (marking: BlockId) => () => {
+    const toMark = !marked
+    Effect.runFork(
+      Effect.flatMap(following.markDone(marking, toMark), (line) =>
+        Effect.sync(() => {
+          setSaid(line)
+          if (line === undefined && toMark && finishes) celebrate()
+        }),
+      ),
+    )
   }
   // What it said of an answer is of the run before once the block starts over.
   const idle = status?._tag === "Idle"
@@ -630,7 +663,7 @@ export function BlockFrame({
   // An agent's Update waits for the person to approve the changes the block shows: they stay in sight.
   const folded =
     folds &&
-    done &&
+    doneOrMarked &&
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
   // Nothing hides in instruction mode: each block says its condition instead.
@@ -651,6 +684,7 @@ export function BlockFrame({
       data-class={block.class}
       data-status={status?._tag}
       data-outcome={done ? status.outcome : undefined}
+      data-completed={marked || undefined}
       data-view-data={viewDataState}
       style={FRAME_STYLE}
     >
@@ -667,8 +701,11 @@ export function BlockFrame({
             )}
           </header>
           <div className="block-corner">
+            {marks && block.id !== undefined ? (
+              <MarkDoneButton marked={marked} onToggle={toggleMark(block.id)} />
+            ) : null}
             {block.id === undefined ? null : <BlockIdBadge id={block.idAsWritten ?? block.id} />}
-            {folds && done ? (
+            {folds && doneOrMarked ? (
               <button
                 type="button"
                 className="block-fold"
