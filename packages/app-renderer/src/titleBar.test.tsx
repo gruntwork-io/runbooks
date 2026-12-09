@@ -793,6 +793,31 @@ describe("the step count and the progress bar", () => {
       expect(scrolled.splice(0)).toEqual(["finish center"])
     })
 
+    it("passes over a step the person marked done in instruction mode, whatever its status, and not out of that mode", async () => {
+      const user = userEvent.setup()
+      drawFrames(STEPS)
+      // A finish that warned, which a clean success alone counts done, and a form with its own Submit.
+      const views = new Map(
+        [...viewsOf({ check: DONE, finish: WARNED })].map(([id, shown]) => [
+          id,
+          ["finish", "inputs"].includes(id) ? { ...shown, markedDone: true as const } : shown,
+        ]),
+      )
+      const { store } = await barOf(renaming(), { blocks: views }, { document: RUNBOOK })
+      await user.click(button())
+      expect(scrolled.splice(0)).toEqual(["finish center"])
+
+      act(() => store.set({ ...store.get(), instructionMode: true }))
+      expect(button().textContent).toBe("3 of 6 steps done")
+      for (let click = 0; click < 4; click++) await user.click(button())
+      expect(scrolled.splice(0)).toEqual([
+        "deploy center",
+        "login center",
+        "later center",
+        "deploy center",
+      ])
+    })
+
     it("shows the page the window hides that holds the step, as a link to it does, and scrolls to nothing itself", async () => {
       const user = userEvent.setup()
       drawFrames(STEPS)
