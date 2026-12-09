@@ -6,9 +6,10 @@
  * ends by the script's exit code, as a Check does: 0 passes, 2 is a
  * warning, any other fails (`endWithExitCode`). A Finish with neither runs
  * nothing, and is done at once, and then runs no more until a reset
- * (`staysDone`). Its first clean pass finishes the session
- * (`finishesSession`), so the runbook's next open starts a new one; a
- * warning does not. It must have a `title`. It is a script task
+ * (`staysDone`). Its first clean pass, or a person's mark that it is
+ * done (`MarkDone`), finishes the session (`finishesSession`), so the
+ * runbook's next open starts a new one; a warning does not. It must have a
+ * `title`. It is a script task
  * (`@runbooks/core/domain/exec/scriptTask`), as Command and Check are.
  */
 import { Schema, Stream } from "effect"

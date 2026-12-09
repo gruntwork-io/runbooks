@@ -372,8 +372,10 @@ export type SavedEntered = typeof SavedEntered.Type
 /**
  * That a person marked the block done (`MarkDone`). It holds nothing: the
  * block's state of this kind is the mark, and taking the mark off drops it.
+ * Only `{}` is read. `Schema.Struct({})` takes any value that is not null,
+ * so the payload is a record with no key a value could have.
  */
-export const SavedMarkedDone = Schema.Struct({})
+export const SavedMarkedDone = Schema.Record(Schema.String, Schema.Never)
 export type SavedMarkedDone = typeof SavedMarkedDone.Type
 
 export type Saved =
@@ -752,7 +754,7 @@ export interface SessionStoreShape {
    * recently used one, read, unless a run or a mark finished it. Then the most
    * recently used unfinished one used since the runbook's last finish, as
    * today's app resumes (`latestUnfinishedSinceFinish`), or else when the
-   * run finished it. None when it has none.
+   * run or the mark finished it. None when it has none.
    */
   readonly latest: (runbook: string) => Effect.Effect<LatestSession>
   /**
