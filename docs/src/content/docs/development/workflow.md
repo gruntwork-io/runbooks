@@ -103,7 +103,7 @@ CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged 
 
 ### Releasing
 
-The release workflow takes two inputs: `version`, as `vX.Y.Z`, and `commit`, the full 40-character SHA of the commit to release, usually the merge commit of the pull request that sets `package.json`'s version:
+The release workflow takes two inputs: `version`, as `vX.Y.Z` or, for a beta, `vX.Y.Z-beta.N`, and `commit`, the full 40-character SHA of the commit to release, usually the merge commit of the pull request that sets `package.json`'s version:
 
 ```bash
 gh workflow run release.yml -f version=vX.Y.Z -f commit="$(git rev-parse origin/main)"
@@ -111,14 +111,17 @@ gh workflow run release.yml -f version=vX.Y.Z -f commit="$(git rev-parse origin/
 
 Its Validate Release job refuses anything but a proper release before it creates anything. Each refusal is an error annotation on the run that names the input, its value and what was expected:
 
-- `version` is `vX.Y.Z`.
+- `version` is `vX.Y.Z` or `vX.Y.Z-beta.N`, with N from 1 and no leading zero. No other pre-release label and no build suffix is accepted.
 - `commit` is the full SHA of a commit in the repository, and `main` holds it.
-- `package.json`'s version at the commit is `version` without its `v`.
-- `version` is the next patch, minor or major of the highest published release: the highest `vX.Y.Z` tag by semver, not a draft and not a prerelease. After `v0.35.0`, that is `v0.35.1`, `v0.36.0` or `v1.0.0`. No release is published, and no tag exists, for `version`.
+- `package.json`'s version at the commit is `version` without its `v`, a beta's suffix included: `0.36.0-beta.1` for `v0.36.0-beta.1`.
+- `version` is the next patch, minor or major of the highest published release: the highest `vX.Y.Z` tag by semver, not a draft, not a prerelease and not a beta. After `v0.35.0`, that is `v0.35.1`, `v0.36.0` or `v1.0.0`. No release is published, and no tag exists, for `version`.
+- A beta's `X.Y.Z` is one of those three, and `vX.Y.Z` has no published release and no tag. Its N is 1 when no `vX.Y.Z-beta.*` release is published, and otherwise one more than the highest published N, counted as a number, so `beta.10` follows `beta.9`. After `v0.35.0`, with `v0.36.0-beta.1` published, the next beta is `v0.36.0-beta.2`, and `v0.36.0` is still allowed.
 - CI concluded success on a push to `main` at the commit.
 - The app at the commit keeps its data in `runbooks`, the released app's folder, which the app imports each user's settings from.
 
-It then creates the draft release of `version`, targeting the commit, with GitHub's generated notes from the highest published release on, for the release notes to replace. Running the workflow again with the same version and commit reuses that draft, so a failed build can run again. With another commit it is refused, naming both: delete the draft first to release another commit. One run of a version runs at a time. Upload Release Assets deletes any assets an earlier run left on the draft, then attaches the installers and `SHA256SUMS`. A maintainer publishes the draft, which creates the tag.
+It then creates the draft release of `version`, targeting the commit, with GitHub's generated notes, for the release notes to replace. For a release, they start from the highest published release, so they cover everything since the last release, whatever betas came between. For a beta, they start from the highest published release by semver with betas counted, so the notes of `v0.36.0-beta.2` start from `v0.36.0-beta.1`. A beta's draft is created as a pre-release, so publishing it doesn't make it the latest release. Running the workflow again with the same version and commit reuses that draft, so a failed build can run again. With another commit it is refused, naming both: delete the draft first to release another commit. One run of a version runs at a time. Upload Release Assets deletes any assets an earlier run left on the draft, then attaches the installers and `SHA256SUMS`. A maintainer publishes the draft, which creates the tag. A beta stays a pre-release when published.
+
+A beta is a build to try before the release it leads to. The label is `beta` and not `rc`: electron-updater moves an installed pre-release on to a later pre-release and to the final release only for `alpha` and `beta`, so an app on an `rc` would never be offered the final release. An installed app that is not a beta asks GitHub for its latest release, which is never a pre-release, so it is never offered a beta. An installed beta is offered later betas and the final release through the same `latest*.yml` files a release has: electron-builder's GitHub channel is `latest` whatever the version.
 
 Each job has a time limit of about three times its longest run in the last four releases, so a job that hangs fails rather than holding its runner. Notarization on Apple's side has no known upper bound, so on a slow day Build macOS can pass its 43 minutes and fail. Run the workflow again with the same version and commit: it reuses the draft.
 
