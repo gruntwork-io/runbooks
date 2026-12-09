@@ -714,6 +714,60 @@ describe("the git provider's detection", () => {
     })
   })
 
+  // A host the person picks in the form, which the engine pins for a lookup there, binds no token the
+  // runbook's author sent elsewhere: each source's token goes only to the host it is bound to. Fails if a
+  // block's values with no host, which are the public host's, are sent to the host picked.
+  it("sends each source's token only to the host it is bound to at a host picked: values that name none are the public host's, unless the block pins that host", async () => {
+    const token = "fake-gitlab-token-0001"
+    const corp = "gitlab.corp.example"
+    const bare = values("mint", { GITLAB_TOKEN: token })
+    const { provider, seen } = await open({
+      settings: { providers: "gitlab" },
+      environment: { GITLAB_TOKEN: token },
+      cliTokens: { "gitlab.com": token },
+    })
+    // At the host picked, neither the values' token nor the environment's, which name no host, nor
+    // glab's for gitlab.com: glab is asked of the host picked alone.
+    expect(await found(provider, [bare, ENV, CLI], pins({ host: corp }))).toBe("none")
+    expect(seen.checks).toEqual([])
+    expect(seen.cli).toEqual([["gitlab", corp]])
+    // At the public host, each is.
+    for (const source of [bare, ENV, CLI])
+      expect(await found(provider, [source], pins({ host: "gitlab.com" }))).toMatchObject({
+        host: "https://gitlab.com",
+      })
+    // Values that name the host picked send it there.
+    expect(
+      await found(
+        provider,
+        [values("mint", { GITLAB_TOKEN: token, GITLAB_HOST: corp })],
+        pins({ host: corp }),
+      ),
+    ).toMatchObject({ source: "mint", host: `https://${corp}` })
+    expect(seen.checks.map(([, host]) => host)).toEqual([
+      "https://gitlab.com",
+      "https://gitlab.com",
+      "https://gitlab.com",
+      `https://${corp}`,
+    ])
+    // The block pins the host: its values' token goes there, as the author sent it.
+    const pinned = await open({ settings: { providers: "gitlab", host: corp } })
+    expect(await found(pinned.provider, [bare], pins({ host: corp }))).toMatchObject({
+      source: "mint",
+      host: `https://${corp}`,
+    })
+    // GitHub's the same: values with no host are github.com's.
+    const github = await open({ settings: { providers: "github" } })
+    expect(
+      await found(
+        github.provider,
+        [values("mint", { GITHUB_TOKEN: "fake-ghes-token-0001" })],
+        pins({ host: "ghes.example.com" }),
+      ),
+    ).toBe("none")
+    expect(github.seen.checks).toEqual([])
+  })
+
   // A token sent over http:// goes unencrypted, so only the instance a block
   // pins, with the runbook's opt-in, gets one.
   it("takes no token from a block's values for a GitLab instance over http://, in any case of the scheme, but at the instance the block pins", async () => {

@@ -43,7 +43,7 @@ Each tab's button, **Authenticate** on **Service Account Key**, **Sign in with G
 
 The closed field shows what the sign-in will use. It opens on the first row, or on the one `gcloudConfiguration` names. Choose another row to sign in with it.
 
-The list is read when the block opens. A configuration activated, created or deleted in a terminal after that shows once the user chooses **Check again**, which reads it again, on a block that looks for credentials. With `detectCredentials={false}`, Check again doesn't read the list, and it shows when the runbook reloads. A field left as it opened signs in with whichever configuration gcloud has active at that moment.
+The list is read when the block opens. A configuration activated, created or deleted in a terminal after that shows once the user chooses **Check again**, which reads it again, on a block that looks for credentials. With `detectCredentials={false}`, the form has no **Check again**, and a new configuration shows when the runbook reloads. A field left as it opened signs in with whichever configuration gcloud has active at that moment.
 
 When no active configuration can be used, such as an `active_config` that names a configuration since deleted, a `CLOUDSDK_ACTIVE_CONFIG_NAME` that names one the machine lacks, or a name gcloud doesn't accept, that name isn't listed, **No configuration** is the first row, and the tab signs in with it. A `gcloudConfiguration` the machine lacks shows as a row of its own, and the sign-in fails, naming it and the configurations the machine has: `gcloud has no configuration prod; its configurations are default, dev`. A machine with more than 999 configuration files lists none: the field takes a name typed in, and leaves the active one in use when blank.
 
@@ -318,7 +318,7 @@ By default, the block looks for credentials in the standard Google environment v
 | `'gcloud'` | The active gcloud configuration's project, region and zone, with those Application Default Credentials. For a user's login, a configuration set up for another user is refused, with a message naming both: list `'adc'` to take the credentials without the configuration's settings |
 | `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a key. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GoogleAuth block |
 
-`detectCredentials={false}` turns detection off: the user always signs in.
+`detectCredentials={false}` turns detection off: the user always signs in, and the block has nothing to look in again, so it offers **Check again** only when it can't sign in at all, such as when a tool it needs is missing.
 
 The block looks once the runbook is trusted, at each source in order, and offers the first credentials it finds that fit the block: that reach the project it pins, and grant the scopes it requires. Credentials that don't fit don't stop it: it goes on to the next source. At a `{ block }` source whose block hasn't run yet, it waits for that block, and shows that it does, before it looks at any source after it. Once that block has run, the block looks at its outputs. If that block failed, or its outputs hold no credentials, or credentials that don't work, the block goes on to the next source.
 

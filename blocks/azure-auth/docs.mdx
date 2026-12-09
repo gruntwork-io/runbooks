@@ -391,7 +391,7 @@ By default, the block looks for a service principal in the environment Runbooks 
 | `'cli'` | Your own `az login`, in `AZURE_CONFIG_DIR` or `~/.azure`. The block uses a copy of it, so your own `az` session doesn't change |
 | `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a service principal. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per AzureAuth block |
 
-`detectCredentials={false}` turns detection off: the user always signs in.
+`detectCredentials={false}` turns detection off: the user always signs in, and the block has nothing to look in again, so it offers **Check again** only when it can't sign in at all, such as when the Azure CLI is missing, and under its [tenant rows](#tenants-the-runbook-uses) once signed in.
 
 The block looks once the runbook is trusted, at each source in order, and offers the first sign-in it finds that fits the block: in the tenant and subscription it pins, and holding the roles it requires. A sign-in that doesn't fit doesn't stop it: it goes on to the next source. At a `{ block }` source whose block hasn't run yet, it waits for that block, and shows that it does, before it looks at any source after it. Once that block has run, the block looks at its outputs. If that block failed, or its outputs hold no service principal, or one that doesn't work, the block goes on to the next source.
 

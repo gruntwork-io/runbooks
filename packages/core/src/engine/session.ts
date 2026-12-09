@@ -7021,7 +7021,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       case "display":
         return []
       case "credential":
-        return credentialSlotAt.has(slot.index) && credentials.acts(slot.index)
+        return credentialSlotAt.has(slot.index) && credentials.taken(slot.index).length > 0
           ? ["credential"]
           : []
       // "run" submits a form. A task's own form has no Submit, so nothing to run or undo.
@@ -7226,6 +7226,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       credentialSlotAt.has(slot.index) && credentials.waitingFor(slot.index) === undefined
         ? credentials.stateOf(slot.index)
         : undefined
+    const taken = credentialSlotAt.has(slot.index) ? credentials.taken(slot.index) : []
     const instruction = instructionOf(slot)
     const labels = labelsFor(slot)
     const sections = form === undefined ? [] : sectionsOf(form)
@@ -7254,6 +7255,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...steps,
           ...published,
           ...(credential === undefined ? {} : { credential }),
+          ...(Arr.isReadonlyArrayNonEmpty(taken) ? { credentialActions: taken } : {}),
         }
       case "task":
         return {

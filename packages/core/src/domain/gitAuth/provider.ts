@@ -672,10 +672,18 @@ export const makeGitProvider =
           }))
         })
 
+      /** `host` as `provider`'s hosts are named, if it is one. */
+      const hostOf = (provider: GitProvider, host: string | undefined) =>
+        host === undefined ? undefined : normalizeHost(provider, host)
+
       /**
        * A block's values: GitHub's token and host, or GitLab's; refused at a
        * host the pin doesn't name, and at a GitLab instance over http://
-       * unless it is the one the block pins (`overPlainHttp`).
+       * unless it is the one the block pins (`overPlainHttp`). A token whose
+       * values name no host goes to the host the block pins, where the
+       * runbook's author sent it, else only to the provider's public host:
+       * a host the person picked in the form is not one the author bound it
+       * to.
        */
       const fromValues = (
         provider: GitProvider,
@@ -696,6 +704,13 @@ export const makeGitProvider =
           named === undefined ? undefined : normalizeHost(provider, Redacted.value(named.value))
         const target = host ?? valuesHost ?? DEFAULT_HOSTS[provider]
         if (host !== undefined && valuesHost !== undefined && valuesHost !== host)
+          return Option.none()
+        if (
+          host !== undefined &&
+          valuesHost === undefined &&
+          host !== hostOf(provider, pinnedHost) &&
+          host !== hostOf(provider, DEFAULT_HOSTS[provider])
+        )
           return Option.none()
         if (host === undefined && overPlainHttp(valuesHost)) return Option.none()
         return Option.some({

@@ -2,7 +2,13 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { BlockView, MAX_TYPED_TARGET, MAX_UNMET_NAME } from "@runbooks/core/protocol"
+import {
+  APPROVED_CREDENTIAL_ACTIONS,
+  BlockView,
+  MAX_TYPED_TARGET,
+  MAX_UNMET_NAME,
+  NEVER_WAITING_CREDENTIAL_ACTIONS,
+} from "@runbooks/core/protocol"
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { installDom } from "./testDom.ts"
 
@@ -24,6 +30,12 @@ const { AuthView } = await import("./authView.tsx")
 afterEach(cleanup)
 
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
+type Taken = ReadonlyArray<
+  NonNullable<Extract<BlockView, { readonly class: "credential" }>["credentialActions"]>[number]
+>
+
+/** Every credential action: a view drawn with it shows each button its state has. */
+const EVERY_ACTION: Taken = [...APPROVED_CREDENTIAL_ACTIONS, ...NEVER_WAITING_CREDENTIAL_ACTIONS]
 
 /** A state as it crosses from the engine: decoded from JSON, in a credential block's view. */
 const state = (json: Record<string, unknown>): State => {
@@ -121,17 +133,20 @@ const SSO = {
  * The view of block `aws` in the state `json`, each request its buttons and
  * fields send, and `move`, which draws the next state the engine sends. A
  * request whose answer the view shows itself gets what `answer` says of it.
+ * The engine takes `takes` from the block, every action unless it says.
  */
 const lived = (
   json: Record<string, unknown>,
   answer: (request: ViewRequest) => string | undefined = () => undefined,
   pick: (browse: PathBrowse) => Effect.Effect<PathPicked> = () =>
     Effect.succeed({ _tag: "Cancelled" }),
+  takes: Taken = EVERY_ACTION,
 ) => {
   const sent: ViewRequest[] = []
   const view = (next: Record<string, unknown>) => (
     <AuthView
       state={state(next)}
+      takes={takes}
       act={(request) => sent.push(request)}
       ask={(request) =>
         Effect.sync(() => {
@@ -162,6 +177,14 @@ const actions = (sent: ReadonlyArray<ViewRequest>) =>
   )
 
 const click = async (name: string) => userEvent.setup().click(screen.getByRole("button", { name }))
+
+/** Each CheckAgain sent: the targets it looks at, or "everywhere" for none. */
+const looks = (sent: ReadonlyArray<ViewRequest>) =>
+  sent.flatMap((request) =>
+    request._tag === "ActOnCredential" && request.action._tag === "CheckAgain"
+      ? [request.action.targets ?? "everywhere"]
+      : [],
+  )
 
 describe("the common auth view", () => {
   it("asks to confirm a login it found, and shows who it is, what it selects and when it expires", async () => {
@@ -1245,6 +1268,40 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["CheckAgain"])
   })
 
+  // A block with detectCredentials={false} offered Check again signed out, and the engine refused it
+  // NotAllowed: the button did nothing. Fails if a state draws Check again the engine's list leaves out,
+  // or none it lists.
+  it.each([
+    ["signed out", { _tag: "SignedOut", methods: METHODS }, ["SignIn"]],
+    [
+      "lacking what it requires",
+      { _tag: "RequirementNotMet", unmet: [{ kind: "scopes", scopes: ["repo"] }] },
+      ["SignIn", "SignOut"],
+    ],
+    ["expired", { _tag: "Expired", identity: IDENTITY }, ["SignIn", "SignOut"]],
+    [
+      "unable to sign in",
+      {
+        _tag: "Unavailable",
+        error: { _tag: "CredentialError", kind: "toolMissing", message: "Install az." },
+      },
+      [],
+    ],
+  ] as const)(
+    "offers Check again %s only while the engine takes it",
+    async (_, json, without: Taken) => {
+      lived(json, undefined, undefined, without)
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+      // What else it offers stays.
+      for (const label of without.includes("SignOut") ? ["Sign out"] : [])
+        expect(screen.getByRole("button", { name: label })).toBeDefined()
+      cleanup()
+      const { sent } = lived(json, undefined, undefined, [...without, "CheckAgain"])
+      await click("Check again")
+      expect(actions(sent)).toEqual(["CheckAgain"])
+    },
+  )
+
   it("reads a field's default, and sends what was typed, under the field's own name, whatever the name", async () => {
     // Names an object has from its prototype: neither is a default, and each is sent as typed.
     const odd = {
@@ -1986,6 +2043,7 @@ describe("the common auth view", () => {
     const { container } = render(
       <AuthView
         state={undefined}
+        takes={[]}
         act={() => {}}
         ask={() => Effect.succeed(undefined)}
         pickPath={() => Effect.succeed({ _tag: "Cancelled" })}
@@ -2202,6 +2260,10 @@ describe("the tenant rows of a signed-in block", () => {
     cleanup()
     drawn({ _tag: "Ready", identity: IDENTITY, source: "env" })
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+    cleanup()
+    lived(READY, undefined, undefined, ["SignOut"])
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined()
   })
 
   it("shows no list for a block that lists no roles", () => {
@@ -2446,6 +2508,8 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(badges()).toEqual([])
     await userEvent.setup().selectOptions(select, "gitlab.corp.example")
     expect(badges()).toEqual(["glab"])
+    // The pick looks for a login at the host picked alone.
+    expect(looks(sent)).toEqual([{ host: "https://gitlab.corp.example" }])
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
     const reload = screen.getByRole("button", { name: "Reload" })
     expect(reload.getAttribute("title")).toBe(
@@ -2466,7 +2530,57 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       "Leave blank for the GitLab host above.",
     )
     await click("Reload")
-    expect(actions(sent)).toEqual(["CheckAgain"])
+    expect(looks(sent)).toEqual([{ host: "https://gitlab.corp.example" }, "everywhere"])
+  })
+
+  // Today's GitAuth looked for a login at a host picked above its tabs. Fails if a pick sends no
+  // CheckAgain, or one that names no host, or one for Other instance… or in a switch's form.
+  it("looks for a login at a host picked from the list, signed out, and at none for Other instance…, a switch's form, or a block whose engine takes no CheckAgain", async () => {
+    const user = userEvent.setup()
+    const { sent, move } = lived(GITLAB)
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    // The engine looks while the block is Detecting, and draws the form again with the host picked.
+    move({ _tag: "Detecting" })
+    move(GITLAB)
+    expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+      "gitlab.corp.example",
+    )
+    await user.selectOptions(picker("GitLab host:"), "gitlab.com")
+    await user.selectOptions(picker("GitLab host:"), "Other instance…")
+    expect(looks(sent)).toEqual([
+      { host: "https://gitlab.corp.example" },
+      { host: "https://gitlab.com" },
+    ])
+    cleanup()
+    const off = lived(GITLAB, undefined, undefined, ["SignIn"])
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    expect(off.sent).toEqual([])
+    cleanup()
+    const switching = lived({
+      _tag: "Switching",
+      identity: IDENTITY,
+      source: "env",
+      methods: [PAT],
+      defaultMethod: "pat",
+      choices: [GITLAB_HOST],
+    })
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    expect(switching.sent).toEqual([])
+  })
+
+  // GitLabAuth with detectCredentials={false} and no host pinned draws the picker, whose Reload sent a
+  // CheckAgain the engine refused. Fails if the picker draws Reload while the engine takes no CheckAgain.
+  it("draws the picker with no Reload while the engine takes no CheckAgain, and the hint's row not at all", () => {
+    const { nothingFound: _, nothingFoundHint: __, ...off } = GITLAB
+    lived(off, undefined, undefined, ["SignIn"])
+    expect(optionsOf(picker("GitLab host:"))).toEqual([
+      "gitlab.com",
+      "gitlab.corp.example",
+      "Other instance…",
+    ])
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+    expect(document.querySelector(".auth-check-again")).toBeNull()
   })
 
   it("signs in at the host picked, or at the Instance URL typed in its place, and shows the engine's refusal of a typed one at its field", async () => {
@@ -2818,7 +2932,11 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await user.type(screen.getByLabelText(/^Token/), "glpat-one")
     expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
     expect(signIns(block.sent)).toEqual([])
-    expect(actions(block.sent)).toEqual(["CheckAgain", "CheckAgain"])
+    expect(looks(block.sent)).toEqual([
+      { host: "https://gitlab.corp.example" },
+      "everywhere",
+      "everywhere",
+    ])
   })
 
   it("says how many targets the listing left out, and where to type one of them", () => {

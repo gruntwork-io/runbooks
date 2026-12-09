@@ -361,28 +361,30 @@ describe("a block's frame", () => {
     )
   })
 
+  /** A credential block "cloud" whose view the engine sends with `fields`, drawn under "Sign in first." */
+  const credentialShown = (fields: Record<string, unknown>) =>
+    renderToStaticMarkup(
+      <FollowingContext
+        value={followingViews(
+          view("cloud", { _tag: "Done", outcome: "success" }, { class: "credential", ...fields }),
+        )}
+      >
+        <Markdown
+          document={{
+            tree: {
+              type: "root",
+              children: [{ type: "block", index: 0, children: [text("Sign in first.")] }],
+            },
+            blocks: [placed({ id: "cloud", class: "credential" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+
   it("draws a credential block with the common auth view under its markdown, and its outputs, with no status line", () => {
-    const shown = (fields: Record<string, unknown>) =>
-      renderToStaticMarkup(
-        <FollowingContext
-          value={followingViews(
-            view("cloud", { _tag: "Done", outcome: "success" }, { class: "credential", ...fields }),
-          )}
-        >
-          <Markdown
-            document={{
-              tree: {
-                type: "root",
-                children: [{ type: "block", index: 0, children: [text("Sign in first.")] }],
-              },
-              blocks: [placed({ id: "cloud", class: "credential" })],
-            }}
-            runbook={RUNBOOK}
-            session={SESSION}
-          />
-        </FollowingContext>,
-      )
-    const ready = shown({
+    const ready = credentialShown({
       credential: {
         _tag: "Ready",
         identity: { principal: "dev@example.com", kind: "user", method: "token", targets: {} },
@@ -393,7 +395,23 @@ describe("a block's frame", () => {
     expect(ready).toMatch(/Sign in first\..*Signed in\..*dev@example\.com.*eu-west-1/)
     expect(ready).not.toContain('<p class="block-status">Done</p>')
     // With no state yet, the frame says the status.
-    expect(shown({})).toContain('<p class="block-status">Done</p>')
+    expect(credentialShown({})).toContain('<p class="block-status">Done</p>')
+  })
+
+  // The engine lists the actions a block's state takes in its view (`credentialActions`), and the auth
+  // view draws Check again only for a listed CheckAgain. Fails if the frame hands the auth view none.
+  it("draws a credential block's Check again only while its view lists CheckAgain", () => {
+    const unavailable = {
+      _tag: "Unavailable",
+      error: { _tag: "CredentialError", kind: "toolMissing", message: "Install the cloud CLI." },
+    }
+    expect(
+      credentialShown({ credential: unavailable, credentialActions: ["CheckAgain"] }),
+    ).toContain("Check again")
+    expect(credentialShown({ credential: unavailable })).not.toContain("Check again")
+    expect(
+      credentialShown({ credential: unavailable, credentialActions: ["SignOut"] }),
+    ).not.toContain("Check again")
   })
 
   it("draws a closed source view at a task's foot for each script file it names, as today's, and none for a block that names none", () => {

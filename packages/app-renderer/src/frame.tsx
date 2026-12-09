@@ -1743,6 +1743,7 @@ function Body({
           {children}
           <AuthView
             state={credential?.credential}
+            takes={credential?.credentialActions ?? []}
             act={act}
             ask={answer}
             pickPath={following.pickPath}

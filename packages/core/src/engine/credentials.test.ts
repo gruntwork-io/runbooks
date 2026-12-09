@@ -16,6 +16,7 @@ import {
   Fiber,
   Layer,
   Option,
+  Record as Rec,
   Redacted,
   Schema,
   Scope,
@@ -26,6 +27,7 @@ import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
+  type CredentialAction,
   type CredentialState,
   type CredentialStateTag,
   MAX_PROVIDER_WORDS,
@@ -4571,6 +4573,276 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     ])
   })
 
+  // Today's GitAuth looked for a login at the host picked above its tabs, in gh, glab and the environment,
+  // before asking for a token. Signed out, a CheckAgain with `targets` does, on a provider of its own.
+  describe("a host the person picks in the signed-out form (CheckAgain's `targets`)", () => {
+    const DEPLOY_GIT = '<Run id="deploy" command="deploy" envFrom={["git"]} />'
+    const loginAt = (host: string): Identity => ({
+      principal: "tanuki",
+      kind: "user",
+      method: "token",
+      targets: { host: { id: host, name: host } },
+    })
+    const lookAt = (host: string) => ({ _tag: "CheckAgain", targets: { host } }) as const
+    /**
+     * A git provider whose detection finds a login at gitlab.com alone,
+     * `glpat-FOUND`, which it then holds and gives runs; a detection pinned
+     * to no host, or another, finds none. A sign-in holds the token typed.
+     */
+    const atGitLab = (): ScriptedProvider => {
+      let held: string | undefined
+      return {
+        ...formGit()(),
+        signIn: (_method, fields, { pins }) =>
+          Stream.fromEffect(
+            Effect.sync(() => {
+              held = Redacted.value(fields["token"] ?? Redacted.make(""))
+              return signedIn(loginAt(pins["host"] ?? ""))
+            }),
+          ),
+        detect: (_sources, { pins }) =>
+          pins["host"] === "gitlab.com"
+            ? Effect.sync(() => {
+                held = "glpat-FOUND"
+                return Option.some({ identity: loginAt("gitlab.com"), source: "env" })
+              })
+            : Effect.succeed(Option.none()),
+        env: Effect.suspend(() =>
+          held === undefined
+            ? Effect.fail(credentialError("notSignedIn", "Sign in first."))
+            : Effect.succeed({
+                values: [
+                  {
+                    name: "GITLAB_TOKEN",
+                    value: Redacted.make(held),
+                    sensitive: true,
+                    to: ["env"],
+                    file: false,
+                  },
+                ],
+                expiresAt: Option.none(),
+              }),
+        ),
+      }
+    }
+    const pinsOfDetect = () =>
+      argsOf("git", "detect").map((args) => (args[1] as { readonly pins: unknown }).pins)
+
+    // Fails if the lookup runs at the hosts the block pins (none) in place of the one picked, or takes
+    // the login found without asking, or keeps the provider it had, which holds no login.
+    it("looks at the host picked alone, on a provider of its own, and offers what it finds there to confirm: Use this login gives runs the token found", async () => {
+      await withCloud(runbookOf(FORM_BLOCK, DEPLOY_GIT), { git: atGitLab }, (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.until("git", "SignedOut")).toMatchObject({ nothingFound: true })
+          expect(yield* rb.act("git", lookAt("gitlab.com"))).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("git", "Found")).toEqual({
+            _tag: "Found",
+            identity: loginAt("gitlab.com"),
+            source: "env",
+          })
+          // Not the block's until confirmed: what needs it waits.
+          expect(yield* rb.status("deploy")).toEqual({
+            _tag: "Blocked",
+            by: [{ _tag: "WaitingFor", block: blockId("git"), capability: "env" }],
+          })
+          expect((yield* rb.outputs).git).toBeUndefined()
+          yield* rb.act("git", { _tag: "Confirm" })
+          yield* rb.until("git", "Ready")
+          expect(yield* rb.run("deploy")).toEqual(done)
+          expect(rb.envOf("deploy")).toMatchObject({ GITLAB_TOKEN: "glpat-FOUND" })
+        }),
+      )
+      // The first detection pinned no host; the lookup, the host picked.
+      expect(pinsOfDetect()).toEqual([{}, { host: "gitlab.com" }])
+      expect(argsOf("git", "open")).toHaveLength(2)
+      expect(movesOf("git")).toEqual([
+        "Detecting",
+        "SignedOut",
+        "Detecting",
+        "Found",
+        "Confirming",
+        "Ready",
+      ])
+    })
+
+    it("leaves the form as it was when the host picked has no login: nothing found, the hosts it listed, and the provider it had", async () => {
+      await withCloud(FORM_BLOCK, { git: atGitLab }, (rb) =>
+        Effect.gen(function* () {
+          const form = yield* rb.until("git", "SignedOut")
+          expect(yield* rb.act("git", lookAt("github.com"))).toEqual({ _tag: "Accepted" })
+          yield* rb.until("git", "Detecting")
+          expect(yield* rb.until("git", "SignedOut")).toEqual(form)
+          // Signed in on the provider the block had: the lookup's opened for the lookup alone.
+          yield* rb.act("git", { ...SIGN_IN, targets: { host: "gitlab.com" } })
+          yield* rb.until("git", "Ready")
+        }),
+      )
+      expect(pinsOfDetect()).toEqual([{}, { host: "github.com" }])
+      // Listed once, for the first form: the lookup lists nothing again.
+      expect(argsOf("git", "targets")).toHaveLength(1)
+      expect(argsOf("git", "open")).toHaveLength(2)
+      expect(callsOf("git").filter((method) => method === "signIn")).toHaveLength(1)
+      expect(movesOf("git")).toEqual([
+        "Detecting",
+        "SignedOut",
+        "Detecting",
+        "SignedOut",
+        "SigningIn",
+        "Ready",
+      ])
+    })
+
+    // The provider the block had is the one with the form's listing and, once a sign-in is made, the login.
+    // Fails if a lookup that finds nothing hands the block its own provider and closes the one it had:
+    // the same number of providers is opened and closed either way, so only a sign-in tells them apart.
+    it("keeps the provider it had when a lookup at a host picked finds nothing: the sign-in after it is made on that one", async () => {
+      let opened = 0
+      const signedInOn: Array<number> = []
+      const marked = (): ScriptedProvider => {
+        const mine = (opened += 1)
+        const base = atGitLab()
+        return {
+          ...base,
+          signIn: (method, fields, constraints) => {
+            signedInOn.push(mine)
+            return base.signIn?.(method, fields, constraints) ?? Stream.never
+          },
+        }
+      }
+      await withCloud(FORM_BLOCK, { git: marked }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", lookAt("github.com"))
+          yield* rb.until("git", "Detecting")
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", { ...SIGN_IN, targets: { host: "gitlab.com" } })
+          yield* rb.until("git", "Ready")
+        }),
+      )
+      // The block's own is the first opened, the lookup's the second.
+      expect(opened).toBe(2)
+      expect(signedInOn).toEqual([1])
+    })
+
+    // A CheckAgain with an empty `targets` names no host: it looks everywhere, as one with none does, and
+    // reads the form's hosts again, which a lookup at a host picked leaves as they were. Fails if an empty
+    // `targets` is a lookup.
+    it("takes a CheckAgain with an empty targets as one with none: it looks everywhere and lists the hosts again", async () => {
+      const LATER = { id: "later.example", name: "later.example" }
+      let grown = false
+      const listing = (): ScriptedProvider => ({
+        ...atGitLab(),
+        targets: () => Effect.sync(() => (grown ? [...HOSTS, LATER] : HOSTS)),
+      })
+      const hostsOf = (state: CredentialState) =>
+        state._tag === "SignedOut"
+          ? state.choices?.flatMap((choice) => choice.options.map((option) => option.id))
+          : state._tag
+      await withCloud(FORM_BLOCK, { git: listing }, (rb) =>
+        Effect.gen(function* () {
+          expect(hostsOf(yield* rb.until("git", "SignedOut"))).toEqual(["github.com", "gitlab.com"])
+          grown = true
+          expect(yield* rb.act("git", { _tag: "CheckAgain", targets: {} })).toEqual({
+            _tag: "Accepted",
+          })
+          yield* rb.until("git", "Detecting")
+          expect(hostsOf(yield* rb.until("git", "SignedOut"))).toEqual([
+            "github.com",
+            "gitlab.com",
+            LATER.id,
+          ])
+        }),
+      )
+      // Detection pinned no host, both times.
+      expect(pinsOfDetect()).toEqual([{}, {}])
+    })
+
+    // A block that waits for a source's block has no form to pick a host in, and no provider open.
+    // Fails if it takes a CheckAgain with targets: only one with none is taken, as before.
+    it("refuses a CheckAgain with targets while the block waits for a source's block, Blocked, and moves nothing", async () => {
+      await withCloud(
+        runbookOf(KEYS, '<CloudLogin id="cloud" sources={[{ block: "keys" }]} />'),
+        { cloud: cloud({ detect: () => found(who("111"), "keys") }) },
+        (rb) =>
+          Effect.gen(function* () {
+            expect(yield* rb.wait("cloud")).toEqual(WAITING_FOR_KEYS)
+            expect(
+              yield* rb.act("cloud", { _tag: "CheckAgain", targets: { account: "111" } }),
+            ).toEqual({
+              _tag: "NotAllowed",
+              state: "Blocked",
+            })
+            expect(yield* rb.status("cloud")).toEqual(WAITING_FOR_KEYS)
+            expect(callsOf("cloud")).toEqual([])
+          }),
+      )
+    })
+
+    it("takes the targets only from the signed-out form, each one it lists at its level, and refuses others, an agent's too, with nothing moved", async () => {
+      const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+        Effect.provideService(command, Caller, { origin: "agent" })
+      await withCloud(
+        FORM_BLOCK,
+        { git: atGitLab },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            for (const act of [
+              rb.act,
+              (id: string, action: CredentialAction) => asAgent(rb.act(id, action)),
+            ]) {
+              expect(yield* act("git", lookAt("elsewhere.example"))).toEqual({
+                _tag: "NotOffered",
+                field: "id",
+                value: "elsewhere.example",
+                offered: ["github.com", "gitlab.com"],
+              })
+              expect(yield* act("git", { _tag: "CheckAgain", targets: { region: "eu" } })).toEqual({
+                _tag: "NotOffered",
+                field: "level",
+                value: "region",
+                offered: ["host"],
+              })
+            }
+            yield* rb.act("git", lookAt("gitlab.com"))
+            yield* rb.until("git", "Found")
+            // Found takes no CheckAgain; Ready, one with no targets alone.
+            expect(yield* rb.act("git", lookAt("gitlab.com"))).toEqual({
+              _tag: "NotAllowed",
+              state: "Found",
+            })
+            yield* rb.act("git", { _tag: "Confirm" })
+            yield* rb.until("git", "Ready")
+            expect(yield* rb.act("git", lookAt("gitlab.com"))).toEqual({
+              _tag: "NotAllowed",
+              state: "Ready",
+            })
+          }),
+        { settings: testSettingsStore({ agentAccess: true, confirmAgentRuns: false }) },
+      )
+      expect(pinsOfDetect()).toEqual([{}, { host: "gitlab.com" }])
+      expect(movesOf("git")).toEqual([
+        "Detecting",
+        "SignedOut",
+        "Detecting",
+        "Found",
+        "Confirming",
+        "Ready",
+      ])
+      // A block that looks in no source looks at no host either.
+      await withCloud('<GitLogin id="git" form />', { git: atGitLab }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          expect(yield* rb.act("git", lookAt("gitlab.com"))).toEqual({
+            _tag: "NotAllowed",
+            state: "SignedOut",
+          })
+        }),
+      )
+      expect(argsOf("git", "detect")).toEqual([])
+    })
+  })
+
   // A login is made at one host, so another is a new sign-in: the block keeps the one it has until it works.
   describe("a Ready block that switches the host its form asks", () => {
     const DEPLOY_GIT = '<Run id="deploy" command="deploy" envFrom={["git"]} />'
@@ -4611,7 +4883,10 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
         return {
           ...base,
           ...(info === undefined ? {} : { info }),
-          detect: () => {
+          // It finds its login at github.com: a detection pinned to another host finds none.
+          detect: (_sources, { pins }) => {
+            if (pins["host"] !== undefined && pins["host"] !== "github.com")
+              return Effect.succeed(Option.none())
             held = { host: "github.com", token: "gh-DETECTED" }
             return found(loginAt({ provider: "github", host: "github.com" }), "env")
           },
@@ -5123,10 +5398,11 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
 
     /**
      * The providers the engine opened and the ones it closed, counted at the
-     * scope each is opened in: the block's own, and the one each switch's
-     * sign-in runs on. `holding`'s providers are the scripted ones.
+     * scope each is opened in: the block's own, the one each switch's
+     * sign-in runs on, and the one each lookup at a host picked runs on.
+     * `script`'s providers, `holding`'s unless given, are the scripted ones.
      */
-    const counting = () => {
+    const counting = (script: () => ScriptedProvider = holding()) => {
       const counts = { opened: 0, closed: 0 }
       const layer = Layer.effect(
         CredentialProviders,
@@ -5146,24 +5422,26 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
               }),
           }
         }),
-      ).pipe(Layer.provide(testCredentialProviders({ git: holding() }, [])))
+      ).pipe(Layer.provide(testCredentialProviders({ git: script }, [])))
       return { counts, layer }
     }
 
-    it("closes every provider it opens: the one a switch leaves, a refused or given-up sign-in's, and one a closed session leaves running", async () => {
+    /** Waits for the providers open to be `count`: a close follows the move that frees it. */
+    const openNow = (counts: { readonly opened: number; readonly closed: number }, count: number) =>
+      Effect.gen(function* () {
+        for (let i = 0; i < 100 && counts.opened - counts.closed !== count; i++)
+          yield* Effect.sleep("10 millis")
+        return counts.opened - counts.closed
+      })
+
+    it("closes every provider it opens: the one a switch leaves, a refused or given-up sign-in's, a lookup's at a host picked, and one a closed session leaves running", async () => {
       const { counts, layer } = counting()
       await withCloud(
         FORM_BLOCK,
         {},
         (rb) =>
           Effect.gen(function* () {
-            /** Waits for the providers open to be `count`: a close follows the move that frees it. */
-            const open = (count: number) =>
-              Effect.gen(function* () {
-                for (let i = 0; i < 100 && counts.opened - counts.closed !== count; i++)
-                  yield* Effect.sleep("10 millis")
-                return counts.opened - counts.closed
-              })
+            const open = (count: number) => openNow(counts, count)
             yield* readyBlock(rb)
             // The block's own, and no other.
             expect(yield* open(1)).toBe(1)
@@ -5201,6 +5479,22 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
             yield* rb.until("git", "Ready")
             expect(yield* open(1)).toBe(1)
             expect(counts.opened).toBe(5)
+            // Signed out, a lookup at a host picked with no login there: its provider is closed.
+            yield* rb.act("git", { _tag: "SignOut" })
+            yield* rb.until("git", "SignedOut")
+            yield* rb.act("git", { _tag: "CheckAgain", targets: { host: "gitlab.com" } })
+            yield* rb.until("git", "SignedOut")
+            expect(yield* open(1)).toBe(1)
+            expect(counts.opened).toBe(6)
+            // One that finds a login: the block has its provider, and the one it had is closed.
+            yield* rb.act("git", { _tag: "CheckAgain", targets: { host: "github.com" } })
+            yield* rb.until("git", "Found")
+            expect(yield* open(1)).toBe(1)
+            expect(counts.opened).toBe(7)
+            yield* rb.act("git", { _tag: "Confirm" })
+            yield* rb.until("git", "Ready")
+            expect(yield* open(1)).toBe(1)
+            expect(counts.opened).toBe(7)
             // A session closed with a sign-in waiting, as the app closing does.
             yield* form
             yield* rb.act("git", withToken("wait", "gitlab.com"))
@@ -5209,9 +5503,158 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
         { providers: layer },
       )
       // Closed with the session: each provider opened was closed, the one that was waiting too.
-      expect(counts.opened).toBe(6)
+      expect(counts.opened).toBe(8)
       expect(counts.closed).toBe(counts.opened)
     })
+
+    it("closes a lookup's provider when the provider fails it, which leaves the form with why, and when the session closes while it looks", async () => {
+      const STUCK = { id: "stuck.example", name: "stuck.example" }
+      const REFUSING = { id: "refusing.example", name: "refusing.example" }
+      const looking = (): ScriptedProvider => {
+        const base = holding(() => [...HOSTS, STUCK, REFUSING])()
+        return {
+          ...base,
+          detect: (sources, constraints) =>
+            constraints.pins["host"] === STUCK.id
+              ? Effect.never
+              : constraints.pins["host"] === REFUSING.id
+                ? Effect.fail(credentialError("accessDenied", "The host refused the token."))
+                : (base.detect?.(sources, constraints) ?? Effect.succeed(Option.none())),
+        }
+      }
+      const { counts, layer } = counting(looking)
+      await withCloud(
+        FORM_BLOCK,
+        {},
+        (rb) =>
+          Effect.gen(function* () {
+            const open = (count: number) => openNow(counts, count)
+            yield* rb.until("git", "Found")
+            yield* rb.act("git", { _tag: "Decline" })
+            yield* rb.until("git", "SignedOut")
+            expect(yield* open(1)).toBe(1)
+            yield* rb.act("git", { _tag: "CheckAgain", targets: { host: REFUSING.id } })
+            expect(yield* rb.until("git", "SignedOut")).toMatchObject({
+              lastError: { kind: "accessDenied", message: "The host refused the token." },
+            })
+            expect(yield* open(1)).toBe(1)
+            expect(counts.opened).toBe(2)
+            // Looking while the session closes, as the app closing does.
+            yield* rb.act("git", { _tag: "CheckAgain", targets: { host: STUCK.id } })
+            expect(yield* open(2)).toBe(2)
+          }),
+        { providers: layer },
+      )
+      expect(counts.opened).toBe(3)
+      expect(counts.closed).toBe(counts.opened)
+    })
+
+    // The block's own provider is fine: it is the lookup's that cannot serve. Fails if the block goes to
+    // Unavailable, until Check again, or if it keeps the lookup's provider or leaves it open.
+    it.each([
+      "providerFailed",
+      "toolMissing",
+      "notConfigured",
+      "unsupportedProtocolVersion",
+    ] as const)(
+      "leaves the signed-out form as it was, with why, when the provider of a lookup at a host picked cannot serve (%s), keeping the block's own provider and closing the lookup's",
+      async (kind) => {
+        const BROKEN = { id: "broken.example", name: "broken.example" }
+        let opened = 0
+        const signedInOn: Array<number> = []
+        const serving = (): ScriptedProvider => {
+          const mine = (opened += 1)
+          const base = holding(() => [...HOSTS, BROKEN])()
+          return {
+            ...base,
+            detect: (sources, constraints) =>
+              constraints.pins["host"] === BROKEN.id
+                ? Effect.fail(credentialError(kind, "The provider cannot look."))
+                : (base.detect?.(sources, constraints) ?? Effect.succeed(Option.none())),
+            signIn: (method, fields, constraints) => {
+              signedInOn.push(mine)
+              return base.signIn?.(method, fields, constraints) ?? Stream.never
+            },
+          }
+        }
+        const { counts, layer } = counting(serving)
+        await withCloud(
+          FORM_BLOCK,
+          {},
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("git", "Found")
+              yield* rb.act("git", { _tag: "Decline" })
+              const form = yield* rb.until("git", "SignedOut")
+              yield* rb.act("git", { _tag: "CheckAgain", targets: { host: BROKEN.id } })
+              yield* rb.until("git", "Detecting")
+              expect(form._tag).toBe("SignedOut")
+              expect(yield* rb.until("git", "SignedOut")).toMatchObject({
+                ...(form._tag === "SignedOut"
+                  ? { methods: form.methods, choices: form.choices }
+                  : {}),
+                lastError: { kind },
+              })
+              // The block's own provider is open, and the lookup's is closed.
+              expect(yield* openNow(counts, 1)).toBe(1)
+              expect(counts.opened).toBe(2)
+              // A sign-in goes to the block's own provider, the first opened.
+              yield* rb.act("git", withToken("glpat-OWN", "gitlab.com"))
+              yield* rb.until("git", "Ready")
+            }),
+          { providers: layer },
+        )
+        expect(signedInOn).toEqual([1])
+        expect(counts.closed).toBe(counts.opened)
+      },
+    )
+
+    // A lookup is over once the block leaves Detecting, however it ended. Fails if a later Check again's
+    // provider failing is still read as the lookup's, which leaves the form in place of Unavailable.
+    it.each(["finds nothing", "fails (providerFailed)"] as const)(
+      "goes to Unavailable when the provider of a Check again cannot serve, after a lookup at a host picked that %s",
+      async (lookup) => {
+        const EMPTY = { id: "empty.example", name: "empty.example" }
+        const BROKEN = { id: "broken.example", name: "broken.example" }
+        let failing = false
+        const serving = (): ScriptedProvider => {
+          const base = holding(() => [...HOSTS, EMPTY, BROKEN])()
+          return {
+            ...base,
+            detect: (sources, constraints) =>
+              constraints.pins["host"] === EMPTY.id
+                ? Effect.succeed(Option.none())
+                : constraints.pins["host"] === BROKEN.id
+                  ? Effect.fail(credentialError("providerFailed", "The provider cannot look."))
+                  : failing
+                    ? Effect.fail(credentialError("providerFailed", "The provider stopped."))
+                    : (base.detect?.(sources, constraints) ?? Effect.succeed(Option.none())),
+          }
+        }
+        const { counts, layer } = counting(serving)
+        await withCloud(
+          FORM_BLOCK,
+          {},
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("git", "Found")
+              yield* rb.act("git", { _tag: "Decline" })
+              yield* rb.until("git", "SignedOut")
+              const host = lookup === "finds nothing" ? EMPTY.id : BROKEN.id
+              yield* rb.act("git", { _tag: "CheckAgain", targets: { host } })
+              yield* rb.until("git", "Detecting")
+              yield* rb.until("git", "SignedOut")
+              failing = true
+              expect(yield* rb.act("git", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+              expect(yield* rb.until("git", "Unavailable")).toMatchObject({
+                error: { kind: "providerFailed", message: "The provider stopped." },
+              })
+            }),
+          { providers: layer },
+        )
+        expect(counts.closed).toBe(counts.opened)
+      },
+    )
 
     it("opens the provider of a sign-in for the switch alone, and the block has it only once the sign-in is accepted: a refused one, and one given up, close theirs", async () => {
       await withCloud(runbookOf(FORM_BLOCK, DEPLOY_GIT), { git: holding() }, (rb) =>
@@ -8525,9 +8968,84 @@ const expiring = (...minutes: ReadonlyArray<number>) => {
 const envCalls = () => callsOf("cloud").filter((method) => method === "env").length
 
 describe("a credential that expires", () => {
-  // useCredentialExpiry.test.ts "is valid, then expiring for the last 5
-  // minutes, then expired". Expiring and expired are now one state, which
-  // withdraws the values; `identity.expiresAt` tells the two apart.
+  // The window offers Check again only while the view lists CheckAgain: a block that looks in no source
+  // signed out, or expired, has no Check again, as today's GitAuth had none with detection off. Fails if
+  // the view lists the actions of the state's tag alone, without the block's detection.
+  it("lists the actions its state takes in its view: with detection off, CheckAgain only once Ready", async () => {
+    const taken: Array<unknown> = []
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))), env: expiring(60) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          const actions = Effect.map(credentialOf(rb, "cloud"), (view) => view.credentialActions)
+          yield* rb.until("cloud", "SignedOut")
+          taken.push(yield* actions)
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields: {} })
+          yield* rb.until("cloud", "Ready")
+          taken.push(yield* actions)
+          yield* TestClock.adjust(55 * MINUTE)
+          yield* rb.until("cloud", "Expired")
+          taken.push(yield* actions)
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({
+            _tag: "NotAllowed",
+            state: "Expired",
+          })
+        }),
+      { testClock: true },
+    )
+    expect(taken).toEqual([
+      ["SignIn"],
+      ["ChooseTarget", "ChangeTarget", "Switch", "CheckAgain", "SignInTo", "SignOut"],
+      ["SignIn", "SignOut"],
+    ])
+  })
+
+  it("lists CheckAgain with detection on: signed out with nothing found, waiting for a source's block, and expired", async () => {
+    const taken: Array<unknown> = []
+    const actions = (rb: EnvSession) =>
+      Effect.map(credentialOf(rb, "cloud"), (view) => view.credentialActions)
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => Effect.succeed(Option.none()) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          taken.push(yield* actions(rb))
+        }),
+    )
+    await withCloud(
+      runbookOf(KEYS, '<CloudLogin id="cloud" sources={[{ block: "keys" }]} />'),
+      { cloud: cloud({ detect: () => found(who("111"), "keys") }) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.wait("cloud")).toEqual(WAITING_FOR_KEYS)
+          taken.push(yield* actions(rb))
+          yield* rb.run("keys")
+          yield* rb.until("cloud", "Found")
+          taken.push(yield* actions(rb))
+        }),
+    )
+    await withCloud(
+      pinned,
+      { cloud: cloud({ detect: () => found(who("111")), env: expiring(60) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* TestClock.adjust(55 * MINUTE)
+          yield* rb.until("cloud", "Expired")
+          taken.push(yield* actions(rb))
+        }),
+      { testClock: true },
+    )
+    expect(taken).toEqual([
+      ["SignIn", "CheckAgain"],
+      ["CheckAgain"],
+      ["Confirm", "Decline"],
+      ["SignIn", "CheckAgain", "SignOut"],
+    ])
+  })
+
   it("is Ready, then Expired for its last five minutes, which withdraws its values", async () => {
     await withCloud(
       runbookOf(pinned, DEPLOY),
@@ -9716,4 +10234,260 @@ describe("an agent's credential action awaiting approval", () => {
     )
     expect(approvals()).toEqual([])
   })
+})
+
+// ---------------------------------------------------------------------------
+// What a state takes
+// ---------------------------------------------------------------------------
+
+describe("the actions a block's view lists (credentialActions)", () => {
+  /**
+   * One action of each tag, with the fields it needs where a block takes it.
+   * A new action fails the typecheck until it is probed here.
+   */
+  const PROBES: {
+    readonly [A in CredentialAction["_tag"]]: Extract<CredentialAction, { readonly _tag: A }>
+  } = {
+    Confirm: { _tag: "Confirm" },
+    Decline: { _tag: "Decline" },
+    SignIn: {
+      _tag: "SignIn",
+      method: "keys",
+      fields: { accessKey: Redacted.make("AKIAKEYS"), secretKey: Redacted.make("keys-SECRET") },
+    },
+    Cancel: { _tag: "Cancel" },
+    ChooseTarget: { _tag: "ChooseTarget", level: "account", id: "111" },
+    ChangeTarget: { _tag: "ChangeTarget", level: "account" },
+    Switch: { _tag: "Switch", level: "host" },
+    CheckAgain: { _tag: "CheckAgain" },
+    SignInTo: { _tag: "SignInTo", role: "Admin" },
+    SignOut: { _tag: "SignOut" },
+  }
+
+  /**
+   * Listed in a state, yet refused NotAllowed there. The list is what the
+   * state takes, and a choice waiting on a target that needs no sign-in
+   * takes no SignInTo: only a provider that reports a target needing one
+   * (`needsSignIn`) gives it, and no toy provider does.
+   *
+   * A listed action refused any other way is not an exception: NotOffered
+   * and ListingFailed say the block offers no such level, method or
+   * target, which the engine checks after the state.
+   */
+  const LISTED_YET_NOT_ALLOWED: ReadonlySet<string> = new Set(["ChoosingTarget:SignInTo"])
+
+  /** The states no scenario reaches, each with why. */
+  const NOT_REACHED = {
+    SigningInTo:
+      "only a block that lists roles to sign in to (`reach`, as AzureAuth's tenants) is in it, and no toy block does",
+  } as const satisfies { readonly [S in CredentialStateTag]?: string }
+
+  interface Scenario {
+    readonly state: CredentialStateTag | "Waiting"
+    /** Whether the block looks in a source, where its state's actions depend on it. */
+    readonly detection: "on" | "off"
+    readonly block: string
+    readonly runbook: string
+    /** Its providers, made anew for each session: a script may count its calls. */
+    readonly scripts: () => Readonly<Record<string, (config: ProviderConfig) => ScriptedProvider>>
+    readonly reach: (rb: EnvSession) => Effect.Effect<unknown, unknown, Caller>
+    readonly testClock?: true
+  }
+
+  const signedInAt = (state: CredentialStateTag) => (rb: EnvSession) =>
+    Effect.gen(function* () {
+      yield* rb.until("cloud", "SignedOut")
+      yield* rb.act("cloud", PROBES.SignIn)
+      yield* rb.until("cloud", state)
+    })
+
+  const OFFERING: Partial<ScriptedProvider> = {
+    targets: () => Effect.succeed(ROLES),
+    select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+  }
+
+  /** The states a sign-in reaches, with detection on and off. */
+  const afterSignIn = (detection: "on" | "off"): ReadonlyArray<Scenario> => {
+    const block = (props = "") =>
+      `<CloudLogin id="cloud"${detection === "off" ? " detect={false}" : ""}${props} />`
+    const state = (
+      tag: CredentialStateTag,
+      script: () => Partial<ScriptedProvider>,
+      more: Partial<Scenario> & { readonly props?: string } = {},
+    ): Scenario => ({
+      state: tag,
+      detection,
+      block: "cloud",
+      runbook: block(more.props),
+      scripts: () => ({ cloud: cloud({ ...OFFERING, ...script() }) }),
+      reach: tag === "SignedOut" ? (rb) => rb.until("cloud", "SignedOut") : signedInAt(tag),
+      ...(more.testClock === undefined ? {} : { testClock: more.testClock }),
+      ...(more.reach === undefined ? {} : { reach: more.reach }),
+    })
+    const signs = (identity: Identity) => () => ({ signIn: () => Stream.make(signedIn(identity)) })
+    const fails = (error: CredentialError) => () => ({ signIn: () => Stream.fail(error) })
+    return [
+      state("SignedOut", () => ({})),
+      state("SigningIn", () => ({ signIn: () => Stream.never })),
+      state("ChoosingTarget", signs(roleNotChosen), { props: ' account="111"' }),
+      state(
+        "RequirementNotMet",
+        fails(
+          credentialError("requirementNotMet", "No repo scope.", {
+            unmet: [{ kind: "scopes", scopes: ["repo"] }],
+          }),
+        ),
+      ),
+      state("Ready", signs(who("111"))),
+      state(
+        "Expired",
+        () => ({ signIn: () => Stream.make(signedIn(who("111"))), env: expiring(60) }),
+        {
+          testClock: true,
+          reach: (rb) =>
+            Effect.gen(function* () {
+              yield* signedInAt("Ready")(rb)
+              yield* TestClock.adjust(55 * MINUTE)
+              yield* rb.until("cloud", "Expired")
+            }),
+        },
+      ),
+      state("Unavailable", fails(credentialError("toolMissing", "Install the cloud CLI."))),
+    ]
+  }
+
+  /** The states only detection reaches, and a Ready block that switches the host its form asks. */
+  const SCENARIOS: ReadonlyArray<Scenario> = [
+    ...afterSignIn("on"),
+    ...afterSignIn("off"),
+    {
+      state: "Detecting",
+      detection: "on",
+      block: "cloud",
+      runbook: '<CloudLogin id="cloud" />',
+      scripts: () => ({ cloud: cloud({ detect: () => Effect.never }) }),
+      reach: (rb) => rb.until("cloud", "Detecting"),
+    },
+    {
+      state: "Found",
+      detection: "on",
+      block: "cloud",
+      runbook: '<CloudLogin id="cloud" />',
+      scripts: () => ({ cloud: cloud({ detect: () => found(who("111")) }) }),
+      reach: (rb) => rb.until("cloud", "Found"),
+    },
+    {
+      state: "Confirming",
+      detection: "on",
+      block: "cloud",
+      runbook: '<CloudLogin id="cloud" />',
+      scripts: () => ({ cloud: cloud({ detect: () => found(who("111")), env: Effect.never }) }),
+      reach: (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", PROBES.Confirm)
+          yield* rb.until("cloud", "Confirming")
+        }),
+    },
+    {
+      state: "Waiting",
+      detection: "on",
+      block: "cloud",
+      runbook: runbookOf(KEYS, '<CloudLogin id="cloud" sources={[{ block: "keys" }]} />'),
+      scripts: () => ({ cloud: cloud({ detect: () => found(who("111"), "keys") }) }),
+      reach: (rb) => rb.wait("cloud"),
+    },
+    {
+      state: "Switching",
+      detection: "on",
+      block: "git",
+      runbook: '<GitLogin id="git" detect form />',
+      scripts: () => ({
+        git: () => ({
+          info: {
+            ...GIT_INFO,
+            levels: [
+              {
+                name: "host",
+                label: "Host",
+                chosen: "beforeSignIn",
+                typed: { label: "Other instance…", placeholder: "git.example.com" },
+              },
+            ],
+          },
+          detect: () =>
+            found(
+              {
+                principal: "octocat",
+                kind: "user",
+                method: "token",
+                targets: { host: { id: "github.com", name: "GitHub" } },
+              },
+              "env",
+            ),
+          targets: () => Effect.succeed(HOSTS),
+          signIn: () => Stream.never,
+          env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+        }),
+      }),
+      reach: (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "Found")
+          yield* rb.act("git", PROBES.Confirm)
+          yield* rb.until("git", "Ready")
+          yield* rb.act("git", PROBES.Switch)
+          yield* rb.until("git", "Switching")
+        }),
+    },
+  ]
+
+  /** What the view lists in `scenario`'s state, and what `action` is answered there. */
+  const probe = (scenario: Scenario, action: CredentialAction["_tag"]) =>
+    withCloud(
+      scenario.runbook,
+      scenario.scripts(),
+      (rb) =>
+        Effect.gen(function* () {
+          yield* scenario.reach(rb)
+          const view = yield* credentialOf(rb, scenario.block)
+          const result = yield* rb.act(scenario.block, PROBES[action])
+          const listed: ReadonlyArray<CredentialAction["_tag"]> = view.credentialActions ?? []
+          return { reached: view.credential?._tag ?? "Waiting", listed, result }
+        }),
+      scenario.testClock === undefined ? {} : { testClock: true },
+    )
+
+  it("has a scenario for each state, but those it says no toy block reaches", () => {
+    const reached = new Set(SCENARIOS.map((scenario) => scenario.state))
+    expect(
+      Rec.keys(TRANSITIONS).filter((tag) => !reached.has(tag) && !Object.hasOwn(NOT_REACHED, tag)),
+    ).toEqual([])
+    expect(Rec.keys(NOT_REACHED).filter((tag) => reached.has(tag))).toEqual([])
+  })
+
+  // The window draws a button only for a listed action. A list that omits an action the state takes hides
+  // its button, and one that adds an action the state refuses draws a button that does nothing. Each
+  // action is probed in a session of its own, as one that is taken moves the block.
+  it("lists an action exactly when the engine does not refuse it NotAllowed, in each state, with detection on and off", async () => {
+    const problems: Array<string> = []
+    for (const scenario of SCENARIOS)
+      for (const action of Rec.keys(PROBES)) {
+        const where = `${scenario.state} (detection ${scenario.detection}), ${action}`
+        const { reached, listed, result } = await probe(scenario, action)
+        if (reached !== scenario.state) problems.push(`${where}: the block is ${reached}`)
+        else if (listed.includes(action)) {
+          const excepted = LISTED_YET_NOT_ALLOWED.has(`${scenario.state}:${action}`)
+          if (result._tag === "NotAllowed" && !excepted)
+            problems.push(`${where}: listed, and refused NotAllowed`)
+          if (result._tag !== "NotAllowed" && excepted)
+            problems.push(
+              `${where}: listed, no longer refused NotAllowed: take it off the exceptions`,
+            )
+        } else if (result._tag !== "NotAllowed")
+          problems.push(`${where}: not listed, and answered ${result._tag}`)
+        else if (result.state !== (scenario.state === "Waiting" ? "Blocked" : scenario.state))
+          problems.push(`${where}: not listed, and refused NotAllowed as ${result.state}`)
+      }
+    expect(problems).toEqual([])
+  }, 120_000)
 })

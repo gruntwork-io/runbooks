@@ -996,7 +996,9 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
  * or on a Ready block reads the login it already has, as a run would, and
  * keeps it and its target. It changes the block only where the provider
  * lost the login and refuses the values it last had: the block is then
- * signed out, or Expired for a login that ended by expiring. A check that
+ * signed out, or Expired for a login that ended by expiring. With
+ * `targets`, on a signed-out form, it looks at those alone: a login found
+ * there waits on Confirm, which is approved. A check that
  * cannot be made, for the network or a tool that cannot serve the block,
  * leaves the block Ready, or Expired if its login has expired. None is in
  * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's
@@ -1651,6 +1653,22 @@ const viewKeys = {
    */
   credential: Schema.optionalKey(CredentialState),
   /**
+   * The credential actions (`ActOnCredential`'s `action._tag`) the block's
+   * state takes now: one left out is refused `NotAllowed`, and one listed
+   * can still be refused, as `NotOffered` where the block offers no such
+   * level, method or target. A view offers an action's button only while
+   * it is here, as Check again, which a block that looks in no source
+   * (detectCredentials off) takes only from Unavailable and Ready. While
+   * detection waits for the block a source names, CheckAgain alone.
+   * Absent while it takes none, as before its lifecycle starts: its
+   * `actions` lack `credential` then.
+   */
+  credentialActions: Schema.optionalKey(
+    Schema.NonEmptyArray(
+      Schema.Literals([...APPROVED_CREDENTIAL_ACTIONS, ...NEVER_WAITING_CREDENTIAL_ACTIONS]),
+    ),
+  ),
+  /**
    * The files the block's latest run wrote, changed or removed: one entry
    * per path, with its latest change, in the order the run first touched
    * each. The first `LIMITS.maxRunFiles` paths only: `filesTruncated` says
@@ -1765,7 +1783,14 @@ export const BlockView = everyClass(
     }),
     Schema.Struct({
       ...CredentialSummary.fields,
-      ...Struct.pick(viewKeys, ["sequence", "instruction", "outputs", "credential", "filesOnDisk"]),
+      ...Struct.pick(viewKeys, [
+        "sequence",
+        "instruction",
+        "outputs",
+        "credential",
+        "credentialActions",
+        "filesOnDisk",
+      ]),
     }),
   ]),
 )

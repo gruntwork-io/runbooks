@@ -32,7 +32,7 @@ The block shows one tab per sign-in method the AWS provider offers:
 | **AWS SSO** | The SSO start URL and region. The block shows a link to the AWS sign-in page and waits; then the user chooses an account and a role |
 | **Local Profile** | A local AWS profile, chosen from a list. A web identity profile, with `role_arn` and `web_identity_token_file`, assumes its role with the token in that file, read again at each sign-in |
 
-The list of profiles is read when the block opens. A profile added after that shows once the user chooses **Check again**, which reads it again, on a block that looks for credentials. With `detectCredentials={false}`, Check again doesn't read the list, and it shows when the runbook reloads.
+The list of profiles is read when the block opens. A profile added after that shows once the user chooses **Check again**, which reads it again, on a block that looks for credentials. With `detectCredentials={false}`, the form has no **Check again**, and a new profile shows when the runbook reloads.
 
 Each tab also has a **Default Region**, which `defaultRegion` fills in. The user picks another from a list of AWS regions, each code beside its name, which a search narrows by either. A `defaultRegion` the list doesn't name shows as its code. An optional box the user clears, such as **SSO Region**, signs in with the block's value for it, as one left alone does: a blank box is left out of the sign-in, and the block fills in what is left out. A required box the user clears, such as **SSO Start URL**, turns the tab's button off until the user enters a value.
 
@@ -161,7 +161,7 @@ By default, the block looks for credentials in the standard AWS environment vari
 | `{ env: { prefix: 'PROD_' } }` | The same variables under a prefix: `PROD_AWS_ACCESS_KEY_ID`, and so on |
 | `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that assumes a role. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per AwsAuth block |
 
-`detectCredentials={false}` turns detection off: the user always signs in.
+`detectCredentials={false}` turns detection off: the user always signs in, and the block has nothing to look in again, so it offers **Check again** only when it can't sign in at all, such as when a tool it needs is missing.
 
 The block looks once the runbook is trusted, at each source in order, and offers the first credentials it finds. At a `{ block }` source whose block hasn't run yet, it waits for that block, and shows that it does, before it looks at any source after it. Once that block has run, the block looks at its outputs. If that block failed, or its outputs hold no credentials, or credentials that don't work, the block goes on to the next source.
 

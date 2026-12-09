@@ -1,5 +1,5 @@
 /**
- * The fifty-six behaviour changes the rebuild makes on purpose
+ * The fifty-seven behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -76,6 +76,7 @@ export type BehaviourChange =
   | "pullRequestProviderByToken"
   | "unnamedGitCredential"
   | "cliInstallHint"
+  | "hostPickConfirms"
 
 interface Change {
   readonly before: string
@@ -746,6 +747,23 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Signed out with nothing found, GitAuth says to run 'gh auth login' when gh is installed, and to install the GitHub CLI (gh) when it isn't; on GitLab, glab and the GitLab CLI",
     after:
       "It says one hint either way: run 'gh auth login' (install the GitHub CLI first if you don't have it), with glab and the GitLab CLI on GitLab, and --hostname and the host it pins when that isn't the provider's public one",
+  },
+  /**
+   * A host picked in the signed-out GitAuth form (CheckAgain with
+   * `targets`, packages/core/src/engine/credentials.ts, `lookAt`). Today's
+   * GitAuth ran its detection again at the host picked
+   * (web/src/components/mdx/GitAuth/GitAuth.tsx) and signed in with what it
+   * found, as a block locked to its provider does at start. The rebuilt
+   * block looks there alone, on a provider of its own, and offers what it
+   * finds to confirm: the person picked a host to look at, not a login.
+   */
+  hostPickConfirms: {
+    before:
+      "Signed out, picking a host in a GitAuth locked to its provider looks for a login there, in gh, glab and the environment, and signs in with the one it finds",
+    after:
+      "It looks at that host alone and offers what it finds there to confirm with Use this login; nothing found leaves the form on the host picked. Switch host's form looks at none",
+    unpinned:
+      "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts, packages/app-renderer/src/authView.test.tsx and e2e/git-auth.spec.ts test the new behaviour.",
   },
 }
 

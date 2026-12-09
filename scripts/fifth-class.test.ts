@@ -99,8 +99,8 @@ const FIFTH_CLASS_SHOWN: ReadonlyArray<readonly [string, string, string]> = [
   ],
   [
     "packages/core/src/engine/protocol.ts",
-    '      ...Struct.pick(viewKeys, ["sequence", "instruction", "outputs", "credential", "filesOnDisk"]),\n    }),\n',
-    '      ...Struct.pick(viewKeys, ["sequence", "instruction", "outputs", "credential", "filesOnDisk"]),\n    }),\n    Schema.Struct({ ...summaryHead("fifth"), ...summaryTail }),\n',
+    '        "credentialActions",\n        "filesOnDisk",\n      ]),\n    }),\n',
+    '        "credentialActions",\n        "filesOnDisk",\n      ]),\n    }),\n    Schema.Struct({ ...summaryHead("fifth"), ...summaryTail }),\n',
   ],
   [
     "packages/core/src/engine/protocol.ts",
