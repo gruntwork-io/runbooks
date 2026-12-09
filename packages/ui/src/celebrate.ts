@@ -1,6 +1,8 @@
 /**
- * The confetti a Finish fires as it finishes the runbook, as today's
- * (web/src/components/mdx/Finish/celebrate.ts): a burst from each bottom
+ * The confetti the window fires as the runbook is finished, as today's
+ * (web/src/components/mdx/Finish/celebrate.ts): by a block's view as its
+ * run finishes the session, and by the frame as the person marks done a
+ * block whose run would (`MarkDone`). A burst from each bottom
  * corner of the window, aimed up and in, on a full-window canvas that takes
  * no pointer, so it never blocks the page. The library removes the canvas
  * when the last piece falls, in about 3 seconds. Escape, or a click
