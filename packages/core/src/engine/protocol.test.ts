@@ -4155,15 +4155,19 @@ describe("a session's trust, which a person may keep until its runbook changes",
     expect(() => Schema.decodeUnknownSync(payload)({ session, hash, remember: "yes" })).toThrow()
   })
 
-  it("says a launch, and each session on its runbook, is remote only with `remote: true`", () => {
+  it("says a launch is remote only with the source it was cloned from, and each session on its runbook only with `remote: true`", () => {
     const launch = Schema.Struct(LaunchRunbook.payloadSchema.fields)
     const path = "/clones/c1/repo/runbook.mdx"
+    const remote = "https://github.com/org/repo/tree/main/rb"
     expect(Schema.decodeUnknownSync(launch, STRICT)({ path })).toEqual({ path })
-    expect(Schema.decodeUnknownSync(launch, STRICT)({ path, remote: true })).toEqual({
-      path,
-      remote: true,
-    })
-    expect(() => Schema.decodeUnknownSync(launch)({ path, remote: false })).toThrow()
+    expect(Schema.decodeUnknownSync(launch, STRICT)({ path, remote })).toEqual({ path, remote })
+    expect(() => Schema.decodeUnknownSync(launch)({ path, remote: true })).toThrow()
+    expect(() =>
+      Schema.decodeUnknownSync(launch)({
+        path,
+        remote: "x".repeat(LIMITS.maxRemoteSourceLength + 1),
+      }),
+    ).toThrow()
     const summary = { session, name: "demo", path, blocks: 0, openedBy: "person" }
     expect(Schema.decodeUnknownSync(SessionSummary, STRICT)(summary)).toEqual<unknown>(summary)
     expect(
