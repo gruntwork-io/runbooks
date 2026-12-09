@@ -7,6 +7,7 @@ import {
   defineCredential,
   defineDisplay,
   defineForm,
+  defineLookup,
   defineTask,
   PropError,
   RunbookPath,
@@ -3266,6 +3267,145 @@ describe("parseRunbook", () => {
       })
       expect(doc.blocks[0]?.shared).toEqual({})
       expect(doc.warnings).toEqual([])
+    })
+  })
+
+  describe("a block that names no git credential", () => {
+    // Clone has no lookup. Browse has one, and runs a process, so it takes `envFrom`.
+    const REGISTRY = {
+      ...SCOPED,
+      Browse: defineTask({
+        ...TOY_REGISTRY.Clone,
+        name: "Browse",
+        effects: ["process", "network"],
+        lookup: defineLookup({
+          does: "list what the toy knows",
+          request: Schema.Struct({}),
+          reply: Schema.Struct({}),
+          answer: () => Effect.succeed({}),
+        }),
+      }),
+    }
+    const unnamed = (source: string) => {
+      const result = parseRunbook(source, REGISTRY, {
+        file: "demo/runbook.mdx",
+        appVersion: "0.31.0",
+      })
+      const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+      return warnings.filter(({ code }) => code === "unnamedGitCredential")
+    }
+    const CLONE = '<Clone id="c" url="https://example.com/r.git" />'
+
+    it("warns, at the block and the prop to write, in a runbook with one git sign-in", () => {
+      const [warning, ...others] = unnamed(`<GitLogin id="git" />\n\n${CLONE}`)
+      expect(others).toEqual([])
+      expect(warning?.location.span.start.line).toBe(3)
+      expect(warning?.location.block).toEqual({ tag: "Clone", id: "c" })
+      expect(warning?.location.prop).toBe("gitAuthId")
+      // The message says what to write, so the window adds no "Did you mean".
+      expect(warning?.suggestion).toBeUndefined()
+      expect(warning?.message).toContain('<Clone id="c"> names no git credential')
+      expect(warning?.message).toContain('<GitLogin id="git">')
+      expect(warning?.message).toContain(
+        'Add gitAuthId="git" to name it; the block then waits for it to sign in.',
+      )
+      expect(warning?.message).toContain("token only from its variables")
+    })
+
+    it("says the form lists nothing from the host only of a block that has a lookup", () => {
+      const [clone] = unnamed(`<GitLogin id="git" />\n\n${CLONE}`)
+      const [browse] = unnamed(
+        '<GitLogin id="git" />\n\n<Browse id="b" url="https://example.com/r.git" />',
+      )
+      expect(clone?.message).not.toContain("lists nothing")
+      expect(browse?.message).toContain("the block's form lists nothing from the git host")
+      expect(browse?.message).toContain("token only from its variables")
+    })
+
+    it("names the sign-in as it is written, when it is an alias or in front of the block", () => {
+      const [warning] = unnamed(`${CLONE}\n\n<GitHubLogin id="gh_auth" />`)
+      expect(warning?.location.span.start.line).toBe(1)
+      expect(warning?.message).toContain('<GitHubLogin id="gh_auth">')
+      expect(warning?.message).toContain(
+        'Add gitAuthId="gh_auth" to name it; the block then waits for it to sign in.',
+      )
+    })
+
+    it("warns for each block that names none, and only those", () => {
+      const found = unnamed(
+        `<GitLogin id="git" />\n\n${CLONE}\n\n<Clone id="d" url="https://example.com/r.git" gitAuthId="git" />\n\n<Browse id="b" url="https://example.com/r.git" />`,
+      )
+      expect(found.map(({ location }) => location.block?.id)).toEqual(["c", "b"])
+    })
+
+    it("still warns for a block that names the sign-in in envFrom, which no lookup reads", () => {
+      const [warning] = unnamed(
+        '<GitLogin id="git" />\n\n<Browse id="b" url="https://example.com/r.git" envFrom="git" />',
+      )
+      expect(warning?.location.block?.id).toBe("b")
+    })
+
+    it("warns in a runbook with one git sign-in and a sign-in of another kind, which gives no git credential", () => {
+      const [warning, ...others] = unnamed(
+        `<GitLogin id="git" />\n\n<CloudLogin id="aws" />\n\n${CLONE}`,
+      )
+      expect(others).toEqual([])
+      expect(warning?.message).toContain('the runbook has one, <GitLogin id="git">')
+      expect(warning?.message).toContain('Add gitAuthId="git" to name it')
+    })
+
+    it("lists the first warnings and counts the rest in one line", () => {
+      const clones = Array.from(
+        { length: MAX_WARNINGS + 2 },
+        (_, at) => `<Clone id="c${at}" url="https://example.com/r.git" />`,
+      )
+      const result = parseRunbook([`<GitLogin id="git" />`, ...clones].join("\n\n"), REGISTRY, {
+        file: "demo/runbook.mdx",
+        appVersion: "0.31.0",
+      })
+      const warnings = result._tag === "Parsed" ? result.document.warnings : result.warnings
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.slice(0, MAX_WARNINGS).map(({ location }) => location.block?.id)).toEqual(
+        clones.slice(0, MAX_WARNINGS).map((_, at) => `c${at}`),
+      )
+      expect(warnings.at(-1)?.message).toBe(
+        "And 2 more blocks that name no git credential from here on, not listed one by one.",
+      )
+    })
+
+    it("warns for none in a runbook with no git sign-in or with two", () => {
+      expect(unnamed(CLONE)).toEqual([])
+      expect(unnamed(`<CloudLogin id="aws" />\n\n${CLONE}`)).toEqual([])
+      expect(unnamed(`<GitLogin id="one" />\n\n<GitHubLogin id="two" />\n\n${CLONE}`)).toEqual([])
+    })
+
+    it("warns for none when the block names a sign-in, by gitAuthId or its old name githubAuthId", () => {
+      for (const prop of ["gitAuthId", "githubAuthId"])
+        expect(
+          unnamed(
+            `<GitLogin id="git" />\n\n<Clone id="c" url="https://example.com/r.git" ${prop}="git" />`,
+          ),
+        ).toEqual([])
+    })
+
+    it("warns for none of a block with no git-credential prop, whether or not it names the sign-in", () => {
+      expect(
+        unnamed(
+          '<GitLogin id="git" />\n\n<Run id="a" command="ls" />\n\n<Run id="b" command="ls" envFrom="git" />',
+        ),
+      ).toEqual([])
+    })
+
+    it("warns for none of a block with configuration errors, nor when the one sign-in has no id to write", () => {
+      expect(unnamed('<GitLogin id="git" />\n\n<Clone id="c" />')).toEqual([])
+      expect(unnamed(`<GitLogin />\n\n${CLONE}`)).toEqual([])
+    })
+
+    it("quotes a long id cut at 60 characters", () => {
+      const long = "x".repeat(100_000)
+      const [warning] = unnamed(`<GitLogin id="${long}" />\n\n${CLONE}`)
+      expect(warning?.message.length).toBeLessThan(1_000)
+      expect(warning?.message).toContain(`gitAuthId="${"x".repeat(60)}…"`)
     })
   })
 

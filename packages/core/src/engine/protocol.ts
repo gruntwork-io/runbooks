@@ -95,7 +95,7 @@ export {
  * effects too, whose order the trust prompt lists them in.
  */
 export { BlockId, MachineEffect } from "@runbooks/blocks-core/contract"
-export { BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
+export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
 
 /**
@@ -2452,8 +2452,9 @@ const configuredKeys = {
   finishesSession: Schema.optionalKey(Schema.Literal(true)),
   /**
    * For a task whose block folds parts of its frame, for an alias its
-   * block's (`TaskBlock.folds`): its form, once a run is done with a pass
-   * and findings, and its outputs, from the start. Absent: none.
+   * block's (`TaskBlock.folds`): its form and its run button, once a run
+   * is done with a pass and findings, and through a run started from
+   * there, and its outputs, from the start. Absent: none.
    */
   folds: Schema.optionalKey(Schema.NonEmptyArray(TaskFold)),
   /**

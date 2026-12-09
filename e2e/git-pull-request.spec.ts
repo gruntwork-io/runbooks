@@ -16,13 +16,16 @@
  *   so the test sees what was sent and with which token.
  *
  * The trust prompt's words; the form, its folded settings and the button's
- * name; the pull request opened, its outputs and what origin got; then a
- * second run with the same branch, which adds the new commit to the open
- * request, which GitHub's list of open requests from the branch gives, and
- * ends with its outputs. And the GitLab alias's form and button. Along the
- * way, the disclosure "What files will be committed?" after Customize
- * commit: not drawn while the block waits, then what the change comes to,
- * the commit the first run made, and the second change on top of it.
+ * name; the pull request opened, its outputs and what origin got, and the
+ * card in the form's place: the request, its link and branch; then Git
+ * Push, which runs the block again on that branch and adds the new commit
+ * to the open request, which GitHub's list of open requests from the
+ * branch gives, and ends with its outputs; then "or create another", which
+ * gives the form back with Branch Name empty. And the GitLab alias's form
+ * and button. Along the way, the disclosure "What files will be
+ * committed?" after Customize commit: not drawn while the block waits,
+ * then what the change comes to; and the card's "What will Git Push
+ * commit?": nothing new, then the second change.
  *
  * Then the Labels field, on a page the test writes with a GitHubAuth signed in
  * to under Other instance… with a typed token (`gitAuthId`): the typed list
@@ -251,26 +254,43 @@ test.describe("GitPullRequest in the window", () => {
         new Set([`Bearer ${TOKEN}`]),
       )
 
-      // Running it again with the same branch adds the new commit to the open
-      // request, which the block then gives, as today's app does.
-      // The change is committed: what is left is the commit the branch has that main hasn't, within the poll's 3 seconds.
-      await expect(summary).toContainText(
-        "There are no uncommitted file changes. This pull request will include the 1 commit already on this branch that the base branch does not have.",
+      // The request takes the form's place: its number, its link and its branch, with no form or
+      // Create button left to run it.
+      const card = pr.locator('[role="status"]', { hasText: "PR #7 opened successfully" })
+      await expect(card.getByRole("link")).toHaveAttribute(
+        "href",
+        `${github.web}/acme/infra/pull/7`,
+      )
+      await expect(card).toContainText("Branch: add-vpc")
+      await expect(pr.getByRole("textbox", { name: "PR Title" })).toHaveCount(0)
+      await expect(
+        pr.getByRole("button", { name: "Create Pull Request", exact: true }),
+      ).toHaveCount(0)
+
+      // Git Push runs it again on that branch: the new commit goes to the open request, which the
+      // block then gives, as today's app does. Until the change, there is nothing new to commit.
+      const pushSummary = pr.getByRole("button", { name: "What will Git Push commit?" })
+      await pushSummary.click()
+      await expect(pr).toContainText(
+        "No new file changes detected. If you make more changes to the cloned repository, use Git Push to add them to the open pull request on the add-vpc branch.",
         { timeout: POLLED },
       )
       await run("more")
-      await expect(summary).toContainText("This pull request will commit 1 file (+1)", {
-        timeout: POLLED,
-      })
-      await expect(summary).toContainText(
-        "It will also include the 1 commit already on this branch that the base branch does not have.",
+      await expect(pr).toContainText(
+        "Git Push will commit and push 1 file (+1) to the add-vpc branch. Review your changes in the Changed files tab of the workspace panel.",
+        { timeout: POLLED },
       )
-      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
-      await expect(pr).toHaveAttribute("data-status", "Done")
-      await expect(pr).toHaveAttribute("data-outcome", "success")
+      // It names the file it will commit, untracked as it is, and how it changed.
+      await expect(
+        pr.getByRole("list", { name: "Files Git Push will commit" }).getByRole("listitem"),
+      ).toHaveText(["added modules/vpc/variables.tf"])
+      await pr.getByRole("button", { name: "Git Push", exact: true }).click()
       await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         "A pull request from add-vpc is already open (#7), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
       )
+      await expect(pr).toHaveAttribute("data-status", "Done")
+      await expect(pr).toHaveAttribute("data-outcome", "success")
+      await expect(pr.locator('[role="status"]', { hasText: "PR #7 updated" })).toBeVisible()
       await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         `Updated pull request #7: ${github.web}/acme/infra/pull/7`,
       )
@@ -295,6 +315,17 @@ test.describe("GitPullRequest in the window", () => {
       // Nor in the block after the second run, or in what the app printed.
       await expect(pr).not.toContainText(TOKEN)
       expect(output()).not.toContain(TOKEN)
+
+      // "or create another" gives the form back, its outputs withdrawn and Branch Name empty, so
+      // its next run opens a request from a new branch.
+      await pr.getByRole("button", { name: "or create another PR" }).click()
+      await expect(
+        pr.getByRole("button", { name: "Create Pull Request", exact: true }),
+      ).toBeVisible()
+      await expect(pr.getByLabel("Outputs", { exact: true })).toHaveCount(0)
+      const customize = pr.getByRole("button", { name: "Customize commit" })
+      if ((await customize.getAttribute("aria-expanded")) === "false") await customize.click()
+      await expect(pr.getByRole("textbox", { name: "Branch Name" })).toHaveValue("")
     } finally {
       await github.close()
     }
@@ -437,6 +468,10 @@ const LABELS_URL = "/api/v3/repos/acme/infra/labels?per_page=100&page=1"
 const USER_URL = "/api/v3/user"
 const OCTO_USER = { login: "octo-e2e", name: "Octo E2E", email: "octo@example.com" }
 
+/** What the window warns of these runbooks' GitClone, which names no git credential though each has one git credential block, `git`. */
+const UNNAMED_CLONE_WARNING =
+  /^Line \d+: <GitClone id="infra"> names no git credential, and the runbook has one, <GitHubAuth id="git">\./
+
 /** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
@@ -521,7 +556,7 @@ test.describe("GitPullRequest's Labels in the window", () => {
           NODE_EXTRA_CA_CERTS: github.ca,
         },
       })
-      await expectCleanRunbook(page)
+      await expectCleanRunbook(page, { warnings: [UNNAMED_CLONE_WARNING] })
       await trust(page)
       const pr = blockOf(page, "pr")
       const typed = pr.getByPlaceholder("Type an entry and press Enter...")
@@ -619,7 +654,7 @@ test.describe("GitPullRequest's Labels in the window", () => {
           NODE_EXTRA_CA_CERTS: github.ca,
         },
       })
-      await expectCleanRunbook(page)
+      await expectCleanRunbook(page, { warnings: [UNNAMED_CLONE_WARNING] })
       await trust(page)
       const pr = blockOf(page, "pr")
       await signInTo(page, github.host)

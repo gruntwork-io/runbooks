@@ -653,29 +653,29 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/kitchen-sink.spec.ts",
-        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
-        asserts: "await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS, ...FIRST_DRAW })",
+        test: "opens clean but for its three *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts: "await expectCleanRunbook(page, { warnings: WARNINGS, ...FIRST_DRAW })",
       },
       {
         file: "e2e/kitchen-sink.spec.ts",
-        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        test: "opens clean but for its three *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all 39 block ids at once",
         asserts:
           'await expect(formatting.locator("em")).toHaveText(["italic text", "bold italic"])',
       },
       {
         file: "e2e/kitchen-sink.spec.ts",
-        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        test: "opens clean but for its three *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all 39 block ids at once",
         asserts: 'await expect(formatting.locator("del")).toHaveText(["strikethrough"])',
       },
       {
         file: "e2e/kitchen-sink.spec.ts",
-        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        test: "opens clean but for its three *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all 39 block ids at once",
         asserts:
           'await expect(table.getByRole("columnheader")).toHaveText(["Feature", "Status", "Notes"])',
       },
       {
         file: "e2e/kitchen-sink.spec.ts",
-        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        test: "opens clean but for its three *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all 39 block ids at once",
         asserts: [
           "await expect",
           ".poll(",
@@ -743,6 +743,17 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
     ],
     uncovered: [
+      {
+        what: "the issues banner showing no issue (:580): clone-test, a GitClone with no gitAuthId in a runbook with one git credential block, now warns",
+        change: "unnamedGitCredential",
+        cites: [
+          {
+            file: "e2e/kitchen-sink.spec.ts",
+            test: "opens clean but for its three *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all 39 block ids at once",
+            asserts: "await expectCleanRunbook(page, { warnings: WARNINGS, ...FIRST_DRAW })",
+          },
+        ],
+      },
       {
         what: "gen-file-tpl writing its file, now on a click on Generate",
         change: "generateButton",

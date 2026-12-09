@@ -76,14 +76,21 @@ export const BlockStatus = Schema.Union([
 export type BlockStatus = typeof BlockStatus.Type
 
 /**
- * What a task's latest run found (`BlockView.findings`), when that run
- * ended Done with a pass: its `findings`, else none. GitClone's view draws
- * its summary only then, and the frame folds the form of a block that folds
- * it (`TaskFold`) only then, so both ask this and the summary and the form
+ * What a task that folds its form (`TaskFold`) draws in the form's place,
+ * given its status and the findings it has: once its latest run ended Done
+ * with a pass, that run's findings, else none; while a run goes, the
+ * findings it has, which are those the form was folded for when the run
+ * started from there (`ViewProps.findings`), since the engine sends none
+ * while a run goes (`BlockView.findings`). GitClone's view draws its
+ * summary only from these, and the frame folds the form of a block that
+ * folds it only for these, so both ask this and the summary and the form
  * are never both shown, nor both gone. A view that draws findings of any
  * ended run, as Prerequisites' does, reads `BlockView.findings` itself.
  */
-export const findingsOfPass = <F>(
+export const foldedFindings = <F>(
   status: BlockStatus | undefined,
   findings: F | undefined,
-): F | undefined => (status?._tag === "Done" && status.outcome === "success" ? findings : undefined)
+): F | undefined =>
+  (status?._tag === "Done" && status.outcome === "success") || status?._tag === "Running"
+    ? findings
+    : undefined
