@@ -505,6 +505,12 @@ describe("summarizing a repository's changed files", () => {
       deletions: 4,
       nested: [],
       nestedCount: 0,
+      // In path order, each with how it changed.
+      listed: [
+        { path: "added.txt", change: "created" },
+        { path: "main.tf", change: "modified" },
+        { path: "old.txt", change: "deleted" },
+      ],
       ahead: 2,
     })
     // The tab's own numbers: the same lines, summed.
@@ -694,6 +700,7 @@ describe("summarizing a repository's changed files", () => {
       deletions: 0,
       nested: [],
       nestedCount: 0,
+      listed: [],
       ahead: 0,
     })
   })
@@ -716,6 +723,7 @@ describe("summarizing a repository's changed files", () => {
       additions: 1,
       nested: ["tools/cli", "vendor"],
       nestedCount: 2,
+      listed: [{ path: "a.txt", change: "created" }],
     })
   })
 
@@ -740,6 +748,8 @@ describe("summarizing a repository's changed files", () => {
       nested: ["z-lib"],
       nestedCount: 1,
     })
+    // The first 50 files are named, in path order; the rest only counted.
+    expect(summary.listed).toEqual(paths.slice(0, 50).map((path) => ({ path, change: "created" })))
   })
 
   it("names at most 20 nested folders, each cut to 255 characters, and counts them all", async () => {
@@ -759,6 +769,19 @@ describe("summarizing a repository's changed files", () => {
     expect(summary.nested[0]).toHaveLength(255)
     expect(summary.nested.slice(1)).toEqual(folders.slice(0, 19))
     expect(summary.files).toBe(0)
+  })
+
+  it("names a changed file's path cut to 255 characters, as it names a nested folder's", async () => {
+    const long = `deep/${"x".repeat(300)}.txt`
+    const summary = await summarize(
+      {
+        files: {},
+        status: [{ path: long, status: "D" }],
+        counts: () => Effect.succeed([counted(long, [0, 1])]),
+      },
+      undefined,
+    )
+    expect(summary.listed).toEqual([{ path: `${long.slice(0, 254)}…`, change: "deleted" }])
   })
 
   it("counts the commits ahead of the local base when origin's copy can't be read, and none when neither can", async () => {

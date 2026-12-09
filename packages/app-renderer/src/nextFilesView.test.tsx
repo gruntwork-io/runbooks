@@ -159,6 +159,7 @@ const following = (
         asked.push(request)
         return undefined
       }),
+    enterOutput: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,

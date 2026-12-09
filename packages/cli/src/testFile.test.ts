@@ -31,6 +31,8 @@ if (clone === undefined || !("class" in clone) || clone.class !== "task")
 /**
  * The toy registry, with an external task, which declares `push`. `Fresh`
  * is a Clone that asks, as GitClone does, what to do with its folder.
+ * `Seeding` asks too, and offers a choice that pushes (`Choice.effects`),
+ * as GitClone's Create default branch does.
  */
 const REGISTRY: Registry = {
   ...TOY_REGISTRY,
@@ -46,6 +48,18 @@ const REGISTRY: Registry = {
     },
   },
   Publish: { ...run, name: "Publish", effects: ["process", "push"] },
+  Seeding: {
+    ...clone,
+    name: "Seeding",
+    question: {
+      choices: [
+        { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+        { key: "use", label: "Use existing", does: "It uses the folder already there, as it is." },
+        { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
+      ],
+      ask: () => Effect.succeedNone,
+    },
+  },
 }
 
 const RUNBOOK = [
@@ -58,6 +72,7 @@ const RUNBOOK = [
   '<Ask id="shown" question="Shown?" />',
   '<Ask id="asked" question="Region?" answers={["region"]} />',
   '<Fresh id="fresh" url="https://git.example.com/acme/infra.git" />',
+  '<Seeding id="seeding" url="https://git.example.com/acme/empty.git" />',
 ].join("\n\n")
 
 const document = (() => {
@@ -150,7 +165,7 @@ tests:
 `
 
 describe("a block's kind", () => {
-  it("is its class, or external when it declares push", () => {
+  it("is its class, or external when it declares push: a choice of its question that pushes leaves it its class", () => {
     const kinds = Object.fromEntries(
       Object.entries(REGISTRY).flatMap(([tag, entry]) =>
         "class" in entry ? [[tag, kindOf(entry)]] : [],
@@ -163,6 +178,7 @@ describe("a block's kind", () => {
       Clone: "task",
       GitLogin: "credential",
       Publish: "external",
+      Seeding: "task",
     })
   })
 })
@@ -307,6 +323,11 @@ describe("runbook_test.yml", () => {
     )
     expect(decode(withSteps("- block: config\n  answer: use")).message).toContain(
       'A step for <Form> "config" cannot have answer',
+    )
+    // A choice that pushes is never a test's to give, though the block runs.
+    expect(decode(withSteps("- block: seeding\n  answer: use")).message).toBeUndefined()
+    expect(decode(withSteps("- block: seeding\n  answer: seed")).message).toBe(
+      'runbook_test.yml:6:9: tests[0].steps[0].answer: <Seeding> "seeding"\'s choice "seed" declares push, so a test never gives it: what it does, a test can\'t undo. Give "delete" | "use", or leave answer out',
     )
     // The key a clone's folder already there was answered with before: it names the one now.
     expect(decode(withSteps("- block: fresh\n  existing_folder: use")).message).toBe(

@@ -122,11 +122,11 @@ const RUNS_FOR_REAL =
 const TAGGED_RESULT = "The result's `_tag` says what happened; the output schema lists each."
 /** What a run that meets its block's question answers, wherever the tools are served, for any block. */
 const QUESTION =
-  "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly`."
+  "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly` with any `effects` it has beyond the block's."
 
 /** How an answer to that question is taken, wherever the tools are served. */
 const QUESTION_ANSWER =
-  "An answer whose `subject` is not what the block asks about now is not taken: the block asks again, or the run is Refused QuestionGone. `ahead: true` in place of `subject` answers ahead, for whatever the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer to any question the block may ask. Only the person gives a `personOnly` choice: yours is Forbidden. A choice the block doesn't offer is Refused NotOffered."
+  "An answer whose `subject` is not what the block asks about now is not taken: the block asks again, or the run is Refused QuestionGone. `ahead: true` in place of `subject` answers ahead, for whatever the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer to any question the block may ask. Only the person gives a `personOnly` choice: yours is Forbidden. A choice the block, or in a reply the question, doesn't offer is Refused NotOffered."
 
 /**
  * What an Update, a run of a block that renders its files once it ran (a

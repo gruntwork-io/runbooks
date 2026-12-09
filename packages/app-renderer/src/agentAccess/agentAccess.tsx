@@ -6,8 +6,8 @@
  *
  * - The dialog's two switches are the `agentAccess` and `confirmAgentRuns`
  *   settings. While access is on, it says where agents reach the app, with
- *   the command and the configuration that connect Claude Code, or why no
- *   agent can.
+ *   the command and the configuration that connect Claude Code, each with
+ *   a copy icon at the top right of its box, or why no agent can.
  * - The indicator shows while access is on. For two minutes after an
  *   agent's last command it says so, as today's does, with what the agent
  *   last did that changes something, as the engine says it
@@ -21,11 +21,12 @@
  *   X or focus leaving it closes it.
  */
 import { Bot, X } from "lucide-react"
-import { useEffect, useSyncExternalStore } from "react"
+import { type ReactNode, useEffect, useSyncExternalStore } from "react"
 import type { AgentAction, AgentListenerView } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
+import { CopyButton } from "../files/copy.tsx"
 import type { CommandSource } from "../palette/commands.ts"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
 
@@ -226,6 +227,28 @@ function Reached({ listener }: { readonly listener: AgentListenerView | undefine
   }
 }
 
+/**
+ * A command or configuration with a copy icon at its box's top right. The
+ * box leaves room for the icon, so it covers none of the text; a copy the
+ * clipboard refuses says why under the box.
+ */
+function CopyBox({
+  text,
+  label,
+  children,
+}: {
+  readonly text: string
+  readonly label: string
+  readonly children: ReactNode
+}) {
+  return (
+    <div className="copy-box">
+      {children}
+      <CopyButton text={text} label={label} />
+    </div>
+  )
+}
+
 function Connect({ url, headersFile }: { readonly url: string; readonly headersFile: string }) {
   // Single-quoted for the shell, with any ' in the path closed, escaped and reopened
   const helper = `cat '${headersFile.replaceAll("'", "'\\''")}'`
@@ -242,9 +265,11 @@ function Connect({ url, headersFile }: { readonly url: string; readonly headersF
       <div className="space-y-1">
         <p className="font-medium">Connect Claude Code</p>
         {/* Tailwind's `block` by its property: app.css's `.block` is a block's frame. */}
-        <code className="min-w-0 rounded bg-muted p-2 text-xs break-all whitespace-pre-wrap select-text [display:block]">
-          {STDIO_COMMAND}
-        </code>
+        <CopyBox text={STDIO_COMMAND} label="Copy Claude Code command">
+          <code className="min-w-0 rounded bg-muted p-2 pr-9 text-xs break-all whitespace-pre-wrap select-text [display:block]">
+            {STDIO_COMMAND}
+          </code>
+        </CopyBox>
         <p className="text-muted-foreground">
           <code>runbooks mcp --app</code> forwards each call to this app, and keeps working when it
           starts again. If you started Runbooks with <code>--user-data-dir</code>, add the same{" "}
@@ -257,9 +282,11 @@ function Connect({ url, headersFile }: { readonly url: string; readonly headersF
           Add this to <code>.mcp.json</code> or <code>~/.claude.json</code>. Claude Code runs the{" "}
           <code>headersHelper</code> command to read the current token.
         </p>
-        <pre className="min-w-0 overflow-x-auto rounded bg-muted p-2 text-xs break-all whitespace-pre-wrap select-text">
-          {mcpJson}
-        </pre>
+        <CopyBox text={mcpJson} label="Copy HTTP configuration">
+          <pre className="min-w-0 overflow-x-auto rounded bg-muted p-2 pr-9 text-xs break-all whitespace-pre-wrap select-text">
+            {mcpJson}
+          </pre>
+        </CopyBox>
       </div>
     </div>
   )

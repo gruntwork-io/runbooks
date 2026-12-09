@@ -15,11 +15,11 @@ test.describe("a runbook that would take seconds to read", () => {
       file,
       `# Slow\n\n<Run id="a" env={{ A: ${"`${x}`+".repeat(12_000)}\`x\` }} />\n`,
     )
-    const { page, output } = await launch({ args: [file] })
+    const { page, mainOutput } = await launch({ args: [file] })
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
     await expect(notice(page, file)).toContainText(`${file}:3:17: Move the values of the`)
     await expect
-      .poll(output)
+      .poll(mainOutput)
       .toContain(
         `Runbooks could not open ${file}:\n  ${file}:3:17: Move the values of the \`{...}\` expressions up to here into a file a block names.`,
       )

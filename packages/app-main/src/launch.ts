@@ -40,10 +40,17 @@
  *   shows the session the engine opened last. One that doesn't open leaves
  *   the page as it is: its line goes to this app's standard error, and main
  *   tells the window why (`Launches.tell`). File > Open Runbook…, Open from
- *   URL… and a drop open later launches too. A later launch that names no
- *   runbook resumes one only from a folder, and one already open is not
- *   shown again, as today's app does (electron/main/launch-session.ts
- *   `planSecondLaunch`).
+ *   URL… and a drop open later launches too.
+ * - A launch that names a runbook opens a session of it, and shows it, even
+ *   when the runbook is open already: the engine opens another session,
+ *   which `ListSessions` lists last, and the first stays open. A later
+ *   launch that names none resumes one only from a folder, and shows it only
+ *   if it was not open: one open already is as the window has it, as
+ *   today's app does (electron/main/launch-session.ts `planSecondLaunch`).
+ * - A file the OS asks the app to open (macOS's `open-file`: a double-click in
+ *   Finder, Open With, a drop on the Dock icon) is a launch too
+ *   (`makeFileLaunches`), from no folder. Windows and Linux put the path on
+ *   the command line instead.
  * - File > Open from URL… (`OpenFromUrl`, which main serves as
  *   `RemoteRunbooks`: `remoteRunbooksLayer`) clones the source the window
  *   sends, answers the window with why it couldn't, and opens the runbook
@@ -294,6 +301,44 @@ export function waitToOpen(
   )
 }
 
+/**
+ * The app's first launch, and the files the OS asks it to open: macOS's
+ * `open-file`, which a cold start gets before the app is ready, and a
+ * running app any time. A file is a launch as a path on the command line
+ * is, from no folder: only an absolute path opens, as a drop's does.
+ *
+ * - `takeFirst` gives the first launch, which `serveLaunch` opens before
+ *   anything else. Until it is taken, a file opens in place of a first
+ *   launch that names no runbook, which would resume a session or show
+ *   the welcome screen: a double-click starts the app on its runbook.
+ * - Any other file waits with the later launches (`waitToOpen`), and opens
+ *   as a path on a second launch's command line does, beside the runbook
+ *   the window shows.
+ */
+export function makeFileLaunches(
+  first: Launch,
+  later: Queue.Enqueue<Launch>,
+  log: (line: string) => void,
+): {
+  readonly takeFirst: () => Launch
+  readonly openFile: (file: string) => void
+} {
+  let firstLaunch = first
+  let taken = false
+  return {
+    takeFirst: () => {
+      taken = true
+      return firstLaunch
+    },
+    openFile: (file) => {
+      if (!path.isAbsolute(file)) return
+      const launch: Launch = { argument: file, startedIn: undefined }
+      if (!taken && firstLaunch.argument === undefined) firstLaunch = launch
+      else waitToOpen(later, launch, log)
+    },
+  }
+}
+
 /** Why the launch's runbook did not open. */
 type LaunchFailure =
   | LaunchProblem
@@ -494,8 +539,12 @@ type RemoteServices = VcsCredentials | GitClient | ProcessSpawner | Environment
 
 /** The launches main opens runbooks for, and what it does with them. */
 export interface Launches {
-  /** The runbook the app's own command line names, if any. */
-  readonly first: Launch | undefined
+  /**
+   * Takes the app's own launch: the runbook its command line names or a
+   * file the OS gave first (`makeFileLaunches`), if any. `serveLaunch`
+   * calls it once, as it starts.
+   */
+  readonly takeFirst: () => Launch | undefined
   /** The runbooks later launches name (`waitToOpen`). */
   readonly later: Queue.Dequeue<Launch>
   /** The watch mode each runbook opens in: the one the app's own command line asks for (`watchModeOf`). */
@@ -683,7 +732,7 @@ const openLaunch = (
       return {
         _tag: "Opened",
         runbook: result.session.path,
-        // One open already is the page's to show as it is.
+        // Only a launch that names no runbook finds a session open already, which the page shows as it is.
         fresh: !listed.some(({ session }) => session === result.session.session),
       } satisfies Outcome
     }
@@ -720,7 +769,7 @@ export const serveLaunch = (
   launches: Launches,
 ): Effect.Effect<never, never, EngineServed | FileSystem | RemoteServices> =>
   Effect.gen(function* () {
-    const { first } = launches
+    const first = launches.takeFirst()
     if (first !== undefined) {
       const notice = noticeOf(first, yield* openLaunch(first, launches))
       if (notice !== undefined) launches.keepFirst(notice)

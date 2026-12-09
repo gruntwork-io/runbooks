@@ -238,6 +238,15 @@ export const readRepositoryChanges = (
 export const MAX_NESTED_LISTED = 20
 export const MAX_NESTED_PATH_CHARS = 255
 
+/** The most files a summary names, with their changes: it counts the rest. */
+export const MAX_FILES_LISTED = 50
+
+/** A file a summary names: its path, cut to `MAX_NESTED_PATH_CHARS` characters, and how it changed. */
+export interface ListedChange {
+  readonly path: string
+  readonly change: Change
+}
+
 /**
  * What a repository's changes come to, for the summary of what a pull
  * request would commit: the Changed files tab's numbers, and the commits
@@ -254,6 +263,8 @@ export interface RepositoryChangeSummary {
   readonly nested: ReadonlyArray<string>
   /** How many such folders there are, whether `nested` names them or not. */
   readonly nestedCount: number
+  /** The first `MAX_FILES_LISTED` of the `files`, in path order, so a person sees which files a commit takes. */
+  readonly listed: ReadonlyArray<ListedChange>
   /** The commits `HEAD` has that the base branch doesn't: none when git can't tell, and none without a base. */
   readonly ahead: number
 }
@@ -409,6 +420,10 @@ export const repositoryChangeSummary = (
       counted++
     }
     const nested = listed.filter((file) => file.folder).map((file) => file.path)
+    const named = listed
+      .filter((file) => !file.folder)
+      .slice(0, MAX_FILES_LISTED)
+      .map(({ path, change }): ListedChange => ({ path: cutPath(path), change }))
     const ahead = base === undefined ? 0 : yield* commitsAheadOfBase(folder, base)
     return {
       files: listed.length - nested.length,
@@ -417,6 +432,7 @@ export const repositoryChangeSummary = (
       deletions,
       nested: nested.slice(0, MAX_NESTED_LISTED).map(cutPath),
       nestedCount: nested.length,
+      listed: named,
       ahead: Number.isInteger(ahead) && ahead >= 0 ? ahead : 0,
     }
   })

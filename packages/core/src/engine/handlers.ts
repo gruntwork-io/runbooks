@@ -162,6 +162,7 @@ const handlers = EngineProtocol.toLayer(
       Lookup: engine.lookup,
       PreviewMarkdown: engine.previewMarkdown,
       SetValues: engine.setValues,
+      EnterOutputs: engine.enterOutputs,
       ConfirmValues: engine.confirmValues,
       RunBlock: engine.runBlock,
       CancelBlock: engine.cancelBlock,

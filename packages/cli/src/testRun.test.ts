@@ -278,6 +278,74 @@ describe("a test case's step, as the engine answers", () => {
     ])
   })
 
+  it("fails a step whose answer its block takes only as a person's reply, which its test file refuses as it loads", async () => {
+    const shown = {
+      block: "clone",
+      tag: "Clone",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: ["run"],
+      outputs: {},
+    }
+    const report = await reportOf("clone", shown, { _tag: "ReplyOnly" }, "seed")
+    expect(report.steps.map((step) => [step.actual, step.message])).toEqual([
+      [
+        "fail",
+        "Expected success, got fail: The block takes answer: seed only as a person's reply: it does more than the block declares.",
+      ],
+    ])
+  })
+
+  it("fails a step whose run meets a question it doesn't answer, naming only the choices a test may give", async () => {
+    const asking = (choices: ReadonlyArray<object>) =>
+      caseReport('<Run id="clone" command="clone" />', "clone", {
+        GetBlock: () =>
+          Effect.succeed(
+            Schema.decodeUnknownSync(BlockView)({
+              block: "clone",
+              tag: "Clone",
+              class: "task",
+              status: { _tag: "Idle" },
+              actions: ["run", "cancel"],
+              outputs: {},
+              question: {
+                subject: "/work/s/repo",
+                heading: "This repository has no commits yet",
+                message: "Create its default branch, or clone again.",
+                choices,
+                origin: "person",
+              },
+            }),
+          ),
+        RunBlock: () => Effect.succeed({ _tag: "Asked", subject: "/work/s/repo" } as const),
+        SetValues: unsent("SetValues"),
+        WaitForBlock: unsent("WaitForBlock"),
+        CancelBlock: unsent("CancelBlock"),
+        GetOutputs: unsent("GetOutputs"),
+        ActOnCredential: unsent("ActOnCredential"),
+        ReadEvents: unsent("ReadEvents"),
+        GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+      })
+    const seed = {
+      key: "seed",
+      label: "Create default branch",
+      personOnly: true,
+      effects: ["push"],
+    }
+    const remove = { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true }
+    const messages = []
+    for (const choices of [[seed, remove], [seed]])
+      messages.push((await asking(choices)).steps.map((step) => step.message))
+    expect(messages).toEqual([
+      [
+        "Expected success, got fail: This repository has no commits yet: /work/s/repo. The step doesn't answer it: give it answer: delete.",
+      ],
+      [
+        "Expected success, got fail: This repository has no commits yet: /work/s/repo. The step doesn't answer it, and no answer it offers is a test's to give.",
+      ],
+    ])
+  })
+
   it("fails a step whose answer its block no longer takes, naming the answer and what the block offers, if anything", async () => {
     const shown = {
       block: "fix",

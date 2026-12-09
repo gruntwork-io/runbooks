@@ -337,6 +337,7 @@ describe("head branch with an open PR/MR", () => {
       number: 20,
       branch: "runbook/123",
       alreadyOpen: true,
+      changed: true,
     })
     expect(steps).toEqual(["push"])
     expect(lookups).toEqual([{ token: "tok", query: lookedFor, host: "ghe.acme.com" }])
@@ -374,11 +375,55 @@ describe("head branch with an open PR/MR", () => {
       number: 7,
       branch: "runbook/123",
       alreadyOpen: true,
+      changed: true,
     })
     expect(lookups).toEqual([{ token: "tok", query: lookedFor, host: "https://gitlab.com" }])
     expect(logs).toContain(
       "A merge request from runbook/123 is already open (!7), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
     )
+  })
+
+  it("says a request open from the branch got nothing new when the run committed nothing and origin had every commit, and still pushes", async () => {
+    const steps: string[] = []
+    const logs: string[] = []
+    const prs = (remoteLacks: boolean) =>
+      makeTestLayer({
+        git: {
+          ...onOpenBranch(steps),
+          // Nothing staged, and the branch's commits are ahead of main.
+          status: () => Effect.succeed([]),
+          hasCommitsNotIn: () => Effect.succeed(true),
+          hasCommitsNotOnRemote: () => Effect.succeed(remoteLacks),
+        },
+        github: {
+          createPullRequest: () => Effect.fail(prExists),
+          findOpenPullRequest: () =>
+            Effect.succeedSome({
+              url: "https://github.com/acme/infra/pull/20",
+              number: 20,
+              branch: "runbook/123",
+            }),
+        },
+      })
+    const unchanged = await Effect.runPromise(
+      createPullRequest("tok", params, (l) => logs.push(l)).pipe(Effect.provide(prs(false))),
+    )
+    expect(unchanged).toEqual({
+      url: "https://github.com/acme/infra/pull/20",
+      number: 20,
+      branch: "runbook/123",
+      alreadyOpen: true,
+      changed: false,
+    })
+    expect(steps).toEqual(["push"])
+    expect(logs).toContain(
+      "A pull request from runbook/123 is already open (#20), and this run had no new changes to commit and no commits to push, so it is as it was.",
+    )
+    // Commits a failed push left, which origin lacks, are a change.
+    const pushed = await Effect.runPromise(
+      createPullRequest("tok", params).pipe(Effect.provide(prs(true))),
+    )
+    expect(pushed.changed).toBe(true)
   })
 
   it("marks a request it opened as not already open, and looks for none", async () => {

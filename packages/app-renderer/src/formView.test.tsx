@@ -2479,6 +2479,35 @@ describe("FormView's templates as today's chips", () => {
     expect(secret?.value).toBe("")
   })
 
+  it("notes each character a reader doesn't see under a part's box, and keeps a value too long to enter there, saying why", async () => {
+    const user = userEvent.setup()
+    const reverse = String.fromCodePoint(0x202e)
+    const engine = lateEngine([bucket(typedIn(`we${reverse}b`))])
+    engine.page()
+    const notes = () =>
+      Array.from(
+        group("Bucket Name").querySelectorAll("[data-value-note]"),
+        (note) => note.textContent,
+      )
+    expect(notes()).toEqual(["This value holds characters no one can see: we[U+202E]b"])
+    // Typed over, the note follows what the box holds.
+    await user.click(box("Value for Project Name"))
+    await user.keyboard("{End}{Backspace}")
+    expect(notes()).toEqual(["This value holds characters no one can see: we[U+202E]"])
+    await user.keyboard("{Backspace}")
+    expect(notes()).toEqual([])
+    // A value over the cap as JSON stays in the box, with why, and nothing is sent.
+    await user.paste("\\".repeat(600_000))
+    await user.keyboard("{Enter}")
+    expect(engine.partsSent).toEqual([])
+    expect(inside(group("Bucket Name")).getByRole("alert").textContent).toStartWith(
+      "Too long to enter: it comes to ",
+    )
+    expect(inside(group("Bucket Name")).getByRole("alert").textContent).toEndWith(
+      " characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.",
+    )
+  })
+
   it("types over a part that reads a secret in a password box, Enter sends it, and nothing draws what was typed, a locked field's chip neither", async () => {
     const user = userEvent.setup()
     const SECRET = "s3cr3t-typed-never-shown"

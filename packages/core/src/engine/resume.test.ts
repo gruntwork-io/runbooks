@@ -77,6 +77,7 @@ import {
   type LaunchResult,
   LIMITS,
   type OpenResult,
+  type ReferenceState,
   type ResumeResult,
   type RunbookUnreadable,
   SessionBusy,
@@ -231,16 +232,28 @@ const checked = defineTask({
       if (p.url.endsWith("broken.git")) return yield* Effect.die(new CheckBroke())
       if (p.url.endsWith("slow.git"))
         return yield* Deferred.await(slowCheck.release).pipe(
-          Effect.as(Option.some({ heading: "Gone", message: "It went." })),
+          Effect.as(
+            Option.some({
+              _tag: "Gone",
+              notice: { heading: "Gone", message: "It went." },
+            } as const),
+          ),
           Effect.ensuring(Deferred.succeed(slowCheck.answered, undefined)),
         )
       const fs = yield* FileSystem
       const at = Option.getOrUndefined(repository)?.path
-      if (at === undefined || (yield* fs.exists(at))) return Option.none()
+      if (at === undefined) return Option.none()
+      if (yield* fs.exists(at))
+        return p.url.endsWith("moved.git")
+          ? Option.some({
+              _tag: "Changed",
+              notice: { heading: "This repository is on fix, not main", message: `At ${at}.` },
+            } as const)
+          : Option.none()
       return Option.some({
-        heading: "This block's repository is gone",
-        message: `Nothing is at ${at}.`,
-      })
+        _tag: "Gone",
+        notice: { heading: "This block's repository is gone", message: `Nothing is at ${at}.` },
+      } as const)
     })
   },
 })
@@ -4933,6 +4946,37 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(resumed.ran.notices).toBeUndefined()
   })
 
+  it("keeps a done run whose check finds what it left changed, its outputs and repository, and says what until the block runs again", async () => {
+    const { on } = machineWithDisk(
+      [
+        '<Checked id="moved" url="https://example.com/acme/moved.git" />',
+        '<Run id="after" command="deploy" dependsOn="moved" />',
+      ].join("\n\n"),
+    )
+    const made = await start(on, runAll(["moved"]))
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* eventAbout(rb.view.session, "NoticesChanged", "moved")
+        const before = { moved: yield* rb.task("moved"), after: yield* rb.task("after") }
+        const repositories = yield* (yield* Engine).getRepositories({ session: rb.view.session })
+        yield* rb.run("moved")
+        return { before, repositories, ran: yield* rb.task("moved") }
+      }),
+    )
+    const { moved, after } = resumed.before
+    expect(moved.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(moved.outputs.path).toMatchObject({ _tag: "Shown", value: made.moved })
+    expect(moved.notices).toEqual([
+      { heading: "This repository is on fix, not main", message: `At ${made.moved}.` },
+    ])
+    // The block that waits for it still has what it waits for, and the repository is still the session's.
+    expect(after.status).not.toMatchObject({ _tag: "Blocked" })
+    expect(resumed.repositories.map(({ block }) => block)).toEqual([blockId("moved")])
+    expect(resumed.ran.notices).toBeUndefined()
+  })
+
   it("keeps a done run whose check throws as it is asked, before it makes an effect, as one whose check dies", async () => {
     const { on, disk } = machineWithDisk(
       [
@@ -5999,6 +6043,118 @@ describe("resuming a session's form fields", () => {
     const again = await resumedValues(on)
     expect(again["region"]).toEqual(shown("eu-west-1"))
     expect(again["count"]).toEqual(shown(5))
+  })
+})
+
+describe("values entered in place of outputs a task's env reads", () => {
+  const USE =
+    '<Script id="use" command="none" env={{ URL: "{{ .outputs.deploy.url }}", PICKED: "{{ .outputs.pick.PATH }}" }} />'
+  const runbook = (secret: boolean) =>
+    [DEPLOY, secret ? '<Picker id="pick" secret />' : '<Picker id="pick" />', USE].join("\n\n")
+
+  /** The states of the parts of `use`'s next run, by variable, and its status. */
+  const useNow = (session: SessionId) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const view = yield* engine.getSession({ session })
+      const [next] = view.shown.flatMap((shown) =>
+        shown.nextRun === undefined ? [] : [shown.nextRun],
+      )
+      const block = yield* engine.getBlock({ session, block: blockId("use") })
+      return {
+        env: Object.fromEntries(
+          (next?.env ?? []).map(({ name, parts }) => [
+            name,
+            parts.map((part) => (part._tag === "Text" ? part.text : part.state)),
+          ]),
+        ),
+        status: statusOf(block)?._tag,
+      }
+    })
+
+  const ENTERED: Record<string, Array<string | ReferenceState>> = {
+    URL: [{ _tag: "Entered", value: { _tag: "Shown", value: "https://typed" } }],
+    PICKED: [{ _tag: "Entered", value: { _tag: "Hidden" } }],
+  }
+
+  it("stay through a reload and a resume, one entered for a sensitive output Hidden after the output no longer is, and the task waits for neither block", async () => {
+    const on = machine(runbook(true))
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.trust
+        // Each block gives its output, so only what was entered for a sensitive one stays hidden.
+        yield* rb.run("deploy")
+        yield* rb.set("pick", { path: "secret-folder" })
+        yield* rb.run("pick")
+        const { session } = rb.view
+        const answer = yield* engine.enterOutputs({
+          session,
+          block: blockId("use"),
+          outputs: [
+            { block: blockId("deploy"), key: "url", value: "https://typed" },
+            { block: blockId("pick"), key: "PATH", value: "typed-SECRET" },
+          ],
+        })
+        const entered = yield* useNow(session)
+        on.files[RUNBOOK] = runbook(false)
+        yield* engine.reloadRunbook(session, "read")
+        // The picker gives its output again, no longer sensitive.
+        yield* rb.set("pick", { path: "folder" })
+        yield* rb.run("pick")
+        const reloaded = yield* useNow(session)
+        return { answer, entered, reloaded, events: yield* rb.close }
+      }),
+    )
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        const now = yield* useNow(rb.view.session)
+        yield* rb.close
+        return now
+      }),
+    )
+    expect(first.answer).toEqual({ rejected: [] })
+    expect(first.entered).toEqual({ env: ENTERED, status: "Idle" })
+    expect(first.reloaded).toEqual({ env: ENTERED, status: "Idle" })
+    expect(resumed).toEqual({ env: ENTERED, status: "Idle" })
+    expect(JSON.stringify(first.events)).not.toContain("typed-SECRET")
+  })
+
+  it("go once taken out, and a resumed session has none", async () => {
+    const on = machine(runbook(false))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.trust
+        const target = { session: rb.view.session, block: blockId("use") }
+        yield* engine.enterOutputs({
+          ...target,
+          outputs: [{ block: blockId("deploy"), key: "url", value: "https://typed" }],
+        })
+        yield* engine.enterOutputs({
+          ...target,
+          outputs: [{ block: blockId("deploy"), key: "url", value: null }],
+        })
+        yield* rb.close
+      }),
+    )
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        return yield* useNow(rb.view.session)
+      }),
+    )
+    expect(resumed.env["URL"]).toEqual([{ _tag: "Waiting" }])
+    expect(on.database.events().filter((row) => row.kind === "entered")).toEqual([])
   })
 })
 

@@ -45,6 +45,7 @@ function listed(config: string): ReadonlyArray<Listed> {
 const PACKAGED_ONLY = [
   "saved-sessions.spec.ts: removes the folder today's app keeps its sessions in, v0, when it starts packaged, and nothing beside it",
   "launch.spec.ts: hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
+  "launch.spec.ts: hands a spec none of main's own writes once packaged, whose launch has no start gate to keep them: mainOutput() rejects",
   "window.spec.ts: loads its own page, never the dev server ELECTRON_RENDERER_URL names, once packaged",
 ]
 
@@ -62,6 +63,7 @@ const PACKAGED = [
   "window.spec.ts: has no require or process",
   "window.spec.ts: runs its renderer in the OS sandbox",
   "window.spec.ts: stays on its page, and opens an https link in the browser instead",
+  "window.spec.ts: loads its page again when the page reloads itself",
   "window.spec.ts: opens a mailto link it follows in the mail app, and stays on its page",
   "window.spec.ts: denies the page every permission it asks for",
   "window.spec.ts: keeps nothing in localStorage across a restart",
@@ -74,7 +76,7 @@ const PACKAGED = [
 ]
 
 describe("the packaged e2e run", () => {
-  it("runs at least the 24 specs tagged @packaged and @packaged-only, each tagged so", () => {
+  it("runs at least the 25 specs tagged @packaged and @packaged-only, each tagged so", () => {
     const run = listed("e2e/playwright.packaged.config.ts")
     const names = run.map(({ test }) => test)
     // The titles it doesn't run, by name, so a failure says which.

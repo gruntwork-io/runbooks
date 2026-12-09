@@ -38,6 +38,7 @@ import {
   EngineProtocol,
 } from "@runbooks/core/protocol"
 import { FROM_PAGE, MAX_PAGE_MESSAGE, TO_PAGE } from "./bridge.ts"
+import { isPageUrl } from "./pageScheme.ts"
 
 /**
  * A page load's messages main holds before the server takes them. The
@@ -111,16 +112,7 @@ export function isAppPage(event: SenderEvent, contents: Contents, page: URL): bo
   if (frame === null || frame.detached || frame.parent !== null) return false
   const main = contents.mainFrame
   if (frame.processId !== main.processId || frame.routingId !== main.routingId) return false
-  const url = URL.parse(frame.url)
-  if (url === null) return false
-  url.hash = ""
-  return url.href === withoutFragment(page).href
-}
-
-function withoutFragment(url: URL): URL {
-  const copy = new URL(url)
-  copy.hash = ""
-  return copy
+  return isPageUrl(frame.url, page)
 }
 
 // A request id as the client encodes it.

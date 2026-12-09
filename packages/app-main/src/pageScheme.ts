@@ -29,6 +29,20 @@ const PAGE_HOST = "window"
 export const APP_PAGE = new URL(`${PAGE_SCHEME}://${PAGE_HOST}/index.html`)
 
 /**
+ * Whether `url` is the window's page, `page` (`APP_PAGE`, or unpackaged the
+ * dev server's), fragment aside. Another path, query, origin or scheme is
+ * not, nor is a URL that doesn't parse.
+ */
+export function isPageUrl(url: string, page: URL): boolean {
+  const parsed = URL.parse(url)
+  if (parsed === null) return false
+  parsed.hash = ""
+  const bare = new URL(page)
+  bare.hash = ""
+  return parsed.href === bare.href
+}
+
+/**
  * The file in the renderer's build, `root`, that `requestUrl` names, or
  * undefined when it names none: another scheme or host, or a path the
  * path guard refuses.

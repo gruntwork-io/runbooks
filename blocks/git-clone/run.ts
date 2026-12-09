@@ -46,7 +46,7 @@
 import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
   type GitCredentialRef,
-  type Notice,
+  type ResumedCheck,
   type ResumedRun,
   type RunEnv,
   type TaskEvent,
@@ -1423,14 +1423,17 @@ const GONE_HEADING = "This block's repository is gone"
  */
 export const checkResumed = (
   resumed: ResumedRun,
-): Effect.Effect<Option.Option<Notice>, never, FileSystem | GitClient> =>
+): Effect.Effect<Option.Option<ResumedCheck>, never, FileSystem | GitClient> =>
   Effect.gen(function* () {
     if (Option.isNone(resumed.repository)) return Option.none()
     const folder = resumed.repository.value.path
-    const gone = (why: string) =>
+    const gone = (why: string): Option.Option<ResumedCheck> =>
       Option.some({
-        heading: GONE_HEADING,
-        message: `The repository at ${namedPath(folder)} is gone: ${why}. Clone it again, or select another checkout.`,
+        _tag: "Gone",
+        notice: {
+          heading: GONE_HEADING,
+          message: `The repository at ${namedPath(folder)} is gone: ${why}. Clone it again, or select another checkout.`,
+        },
       })
     const fs = yield* FileSystem
     const found = yield* fs.stat(folder).pipe(

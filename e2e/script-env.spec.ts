@@ -6,11 +6,16 @@
  * title as data, shell syntax and all, and nothing in it runs. The next
  * block doesn't see it.
  *
- * What differs from the old spec: this app's frame lists a block's
- * environment variables with a chip for the output print-title waits for,
- * but there is nothing to type in its place, and no Reset. The frame says
- * which block it waits for, and offers no Check until that block has run,
- * where the old frame showed Check disabled.
+ * The chip for the output print-title waits for takes a value typed in
+ * its place, as the old one did: print-title then runs with it, without
+ * fetch-title, and Reset goes back to the output. The engine keeps the
+ * value (`EnterOutputs`), so the frame draws what the engine holds.
+ *
+ * What differs from the old spec: the frame also says in words which
+ * block a value waits for, a link to it, and what a value typed in place
+ * of an output stands in for. A value typed in place of an output its
+ * block hasn't given goes in a password box and stays hidden, as a form's
+ * does, since the output may be a secret, where the old one showed it.
  *
  * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
@@ -31,6 +36,64 @@ const filesNamed = (folder: string, name: string) =>
     .filter((file) => path.basename(file) === name)
 
 test.describe("A block's env in the window", () => {
+  test("runs with an output entered by hand, then goes back to the output", async ({ launch }) => {
+    const { page } = await launch({ args: [DEMO] })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const fetch = page.locator("#runbook-block-fetch_title")
+    const print = page.locator("#runbook-block-print_title")
+    const env = print.getByRole("region", { name: "Environment variables" })
+    const check = print.getByRole("button", { name: "Check", exact: true })
+    const field = env.getByLabel("Value for fetch_title.title")
+
+    // Before fetch-title runs, the chip names the output the block waits for.
+    const waiting = env.getByRole("button", {
+      name: "fetch_title.title: Waiting for fetch_title to run.",
+    })
+    await expect(waiting).toHaveText("fetch_title.title")
+    await expect(check).toBeDisabled()
+
+    // Clicking it puts a box in its place; Enter keeps what is typed, and the block runs with it.
+    // Until fetch-title gives its title, which may be a secret, the box hides what was typed.
+    await waiting.click()
+    await expect(field).toBeFocused()
+    await expect(field).toHaveAttribute("type", "password")
+    await field.fill("Typed by hand")
+    await field.press("Enter")
+    await expect(field).toHaveAttribute("data-state", "entered")
+    await expect(field).toHaveValue("")
+    await expect(env.locator("dd")).toHaveText([
+      // The box is in the chip's place, so the words follow it.
+      "hidden: it may be sensitive; typed in place of the output of fetch_title",
+    ])
+    await expect(print.locator(".block-blockers")).toHaveCount(0)
+    await expect(check).toBeEnabled()
+    await check.click()
+    await expect(print.locator(".block-status")).toHaveText("Done")
+    await expect(print.getByLabel("Log output", { exact: true })).toContainText(
+      "Title: Typed by hand",
+    )
+
+    // Reset goes back to the output: it waits for fetch-title, then shows its title.
+    await env.getByRole("button", { name: "Reset fetch_title.title" }).click()
+    await expect(env.locator("dd")).toHaveText(["fetch_title.title waits for fetch_title"])
+    await fetch.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(fetch.locator(".block-status")).toHaveText("Done")
+    const linked = env.getByRole("button", { name: /^fetch_title\.title: Fix typo/ })
+    await expect(linked).toBeVisible()
+    await expect(env.locator("dd")).toHaveText([TITLE])
+
+    // The box for that long title stays inside the block; Escape drops it and brings the chip back.
+    await linked.click()
+    await expect(field).toBeFocused()
+    const [fieldBox, printBox] = await Promise.all([field.boundingBox(), print.boundingBox()])
+    if (fieldBox === null || printBox === null) throw new Error("the box or the block has no box")
+    expect(fieldBox.x + fieldBox.width).toBeLessThanOrEqual(printBox.x + printBox.width)
+    await field.press("Escape")
+    await expect(linked).toBeVisible()
+    await expect(field).toHaveCount(0)
+  })
+
   test("waits for the output it reads, then gets it as data, and only that block does", async ({
     launch,
     userDataDir,

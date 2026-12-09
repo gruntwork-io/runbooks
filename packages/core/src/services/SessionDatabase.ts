@@ -11,7 +11,11 @@
 import { Context, type Effect, type Option } from "effect"
 import type { SessionDatabaseError } from "../errors/index.ts"
 
-/** The most events `events` returns for one session: three kinds for each of a few thousand blocks. */
+/**
+ * The most events `events` returns for one session: a block saves a few
+ * kinds (its form's values, its run, its sign-in, the values entered in
+ * place of outputs its env reads), for each of a couple of thousand blocks.
+ */
 export const MAX_SESSION_EVENTS = 10_000
 
 export interface SessionRow {

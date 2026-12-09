@@ -17,7 +17,9 @@ import {
   launchArgument,
   launchOf,
   laterLaunch,
+  makeFileLaunches,
   makeLaterLaunches,
+  MAX_WAITING_LAUNCHES,
   oneBoxAtATime,
   openDropped,
   openFromUrl,
@@ -400,6 +402,80 @@ describe("openDropped", () => {
         [file],
       ),
     ).toEqual({ waiting: [], lines: [] })
+  })
+})
+
+describe("makeFileLaunches", () => {
+  const file = path.join(os.tmpdir(), "double-clicked", "runbook.mdx")
+  const other = path.join(os.tmpdir(), "other", "runbook.mdx")
+  /** From the dock, with nothing to name: the first launch resumes the last session. */
+  const resuming: Launch = { startedIn: "/" }
+
+  /**
+   * The app's first launch and what waits to open after main hears `before`
+   * the first launch is taken and then `after`.
+   */
+  const hear = (first: Launch, before: ReadonlyArray<string>, after: ReadonlyArray<string> = []) =>
+    Effect.runSync(
+      Effect.gen(function* () {
+        const later = yield* makeLaterLaunches()
+        const lines: Array<string> = []
+        const files = makeFileLaunches(first, later, (line) => lines.push(line))
+        for (const one of before) files.openFile(one)
+        const taken = files.takeFirst()
+        for (const one of after) files.openFile(one)
+        return { first: taken, waiting: yield* Queue.clear(later), lines }
+      }),
+    )
+
+  it("opens a file given before the first launch is taken in place of a first launch that resumes a session, from no folder", () => {
+    expect(hear({ startedIn: "/work/infra", launchedFrom: "/work/infra" }, [file])).toEqual({
+      first: { argument: file, startedIn: undefined },
+      waiting: [],
+      lines: [],
+    })
+  })
+
+  it("opens the files given together after the first, one at a time", () => {
+    expect(hear(resuming, [file, other])).toEqual({
+      first: { argument: file, startedIn: undefined },
+      waiting: [{ argument: other, startedIn: undefined }],
+      lines: [],
+    })
+  })
+
+  it("keeps the runbook the command line names as the first launch, and opens the file after it", () => {
+    const named: Launch = { argument: "/work/infra", startedIn: "/work" }
+    expect(hear(named, [file])).toEqual({
+      first: named,
+      waiting: [{ argument: file, startedIn: undefined }],
+      lines: [],
+    })
+  })
+
+  it("opens a file given once the first launch is taken as a later launch, leaving the first as it was", () => {
+    expect(hear(resuming, [], [file])).toEqual({
+      first: resuming,
+      waiting: [{ argument: file, startedIn: undefined }],
+      lines: [],
+    })
+  })
+
+  it("opens nothing for a path that is not absolute: a relative path, a remote source, an empty path", () => {
+    expect(
+      hear(resuming, ["runbook.mdx", "github.com/acme/runbooks//vpc", ""], ["./runbook.mdx"]),
+    ).toEqual({ first: resuming, waiting: [], lines: [] })
+  })
+
+  it("says, past the launches already waiting, that it can't open the file", () => {
+    const { lines } = hear(
+      resuming,
+      [],
+      Array.from({ length: MAX_WAITING_LAUNCHES + 1 }, (_, index) => `${file}${index}`),
+    )
+    expect(lines).toEqual([
+      `Runbooks could not open ${file}${MAX_WAITING_LAUNCHES}: ${MAX_WAITING_LAUNCHES} launches already wait to open. Launch it again once they have.`,
+    ])
   })
 })
 

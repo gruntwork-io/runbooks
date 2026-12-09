@@ -907,11 +907,11 @@ describe("the MCP tools", () => {
     // Wherever served, an agent never gives a choice only the person gives, and the words name no block.
     for (const said of [headless, window]) {
       expect(said.of("run_block")).toContain(
-        "Only the person gives a `personOnly` choice: yours is Forbidden.",
+        "Only the person gives a `personOnly` choice: yours is Forbidden. A choice the block, or in a reply the question, doesn't offer is Refused NotOffered.",
       )
       // What Asked means, and where the question's words and choices are.
       expect(said.of("run_block")).toContain(
-        "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly`.",
+        "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly` with any `effects` it has beyond the block's.",
       )
       // With a subject, cancel_block withdraws that question alone, and says when it's no longer asked.
       expect(said.of("cancel_block")).toContain(

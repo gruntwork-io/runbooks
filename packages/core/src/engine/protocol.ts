@@ -22,6 +22,7 @@ import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } fro
 import {
   BlockClass,
   BlockId,
+  ChoiceEffect,
   LookupFailed,
   MachineEffect,
   MAX_CHOICE_KEY_CHARS,
@@ -95,7 +96,7 @@ export {
  * effects too, whose order the trust prompt lists them in.
  */
 export { BlockId, MachineEffect } from "@runbooks/blocks-core/contract"
-export { BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
+export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
 
 /**
@@ -310,6 +311,10 @@ export const LIMITS = {
    * entered values and parts come to together, as JSON, as a saved session
    * keeps them: a `SetValues` past it enters none of what it sent, and
    * each field it named is rejected: with the limit, or its own reason.
+   * It bounds the outputs one `EnterOutputs` sends too, and all the values
+   * a task holds entered in place of outputs, as JSON, as a saved session
+   * keeps them (`SavedEntered`): an `EnterOutputs` past it enters none of
+   * what it sent, each rejected `tooLarge`.
    */
   maxValues: 256,
   maxValuesChars: 1_048_576,
@@ -1121,12 +1126,15 @@ const ChoiceKey = Schema.String.check(
   Schema.isMaxLength(LIMITS.maxChoiceKeyChars),
 )
 
+/** What a block's question's choices may do beyond the block's effects (`Choice.effects` in the block contract). */
+const ChoiceEffects = Schema.NonEmptyArray(ChoiceEffect)
+
 /**
  * One answer a block's question offers (`Choice` in the block contract), in
  * its words: a button, drawn red when `destructive`. An answer names its
  * `key` (`Answer.choice`). Either only the person gives it, and only such
- * a choice may be destructive, or it says what it does, the words an
- * agent's run that names it is approved with.
+ * a choice may be destructive or have `effects`, or it says what it does,
+ * the words an agent's run that names it is approved with.
  */
 export const ChoiceView = Schema.Union([
   Schema.Struct({
@@ -1135,6 +1143,12 @@ export const ChoiceView = Schema.Union([
     /** Only the person gives it: an agent's answer that names it is Forbidden, `personOnlyChoice`. */
     personOnly: Schema.Literal(true),
     destructive: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * What it does beyond its block's effects, as GitClone's Create default
+     * branch pushes. Taken only as a reply to the question that offers it:
+     * an answer sent ahead that names it is refused `ReplyOnly`.
+     */
+    effects: Schema.optionalKey(ChoiceEffects),
   }),
   Schema.Struct({
     key: ChoiceKey,
@@ -1169,7 +1183,11 @@ export const QuestionView = Schema.Struct({
   heading: QuestionText,
   /** Plain text. A window draws `subject` above it. */
   message: QuestionText,
-  /** In the order a window draws them, each `key` once. */
+  /**
+   * What this question offers of its block's choices, in the block's order,
+   * each `key` once: a block that asks more than one question offers each
+   * its own. A reply naming another is refused `NotOffered`.
+   */
   choices: Schema.NonEmptyArray(ChoiceView),
   /**
    * Who asked for the run that met the question. An agent's question is
@@ -1668,9 +1686,10 @@ const viewKeys = {
   /**
    * The warnings under the task's description, oldest first, at most
    * `LIMITS.maxNotices` (`Notice` in the block contract). The engine posts
-   * them: what a resumed run's check found gone, in the block's words, as
-   * it starts the block over (`TaskBlock.checkResumed`: a GitClone's
-   * repository, gone from disk); and, in the engine's words, that a run's
+   * them: what a resumed run's check found gone or changed, in the block's
+   * words (`TaskBlock.checkResumed`), gone as it starts the block over (a
+   * GitClone's repository, gone from disk), changed keeping the run (its
+   * repository, on another branch); and, in the engine's words, that a run's
    * PATH is the one from before, as the run starts (`TaskBlock.freshPath`).
    * They go when the block's next run starts, it is reset, or a reload
    * starts it over. Not saved: the session's next resume shows none.
@@ -1845,11 +1864,25 @@ export const ReferenceSource = Schema.Union([
 export type ReferenceSource = typeof ReferenceSource.Type
 
 /**
+ * What a person entered in place of an output (`ReferenceState`'s
+ * `Entered`): the text, `Hidden` while it may be sensitive, or `Skipped`
+ * as a `Shown` value is past `LIMITS.maxNextRunChars`.
+ */
+export const EnteredValue = Schema.Union([
+  Schema.TaggedStruct("Shown", { value: Schema.String }),
+  Schema.TaggedStruct("Hidden", {}),
+  Schema.TaggedStruct("Skipped", {}),
+])
+export type EnteredValue = typeof EnteredValue.Type
+
+/**
  * What a reference in an `env` value reads now: what a run started now
  * would get. A reference to a sensitive value, a sensitive field's or an
  * output its block declares sensitive, is `Hidden` whatever it reads:
  * empty, waiting, missing, skipped, or in a variable too large. Only the
- * other states tell those apart.
+ * other states tell those apart. An output a person entered a value in
+ * place of is `Entered` whatever its block gives, its value `Hidden` while
+ * it is or may be sensitive (`Entered`).
  */
 export const ReferenceState = Schema.Union([
   /**
@@ -1882,19 +1915,45 @@ export const ReferenceState = Schema.Union([
    * the next run past `LIMITS.maxNextRunChars`. A run gets it.
    */
   Schema.TaggedStruct("Skipped", {}),
+  /**
+   * An output a person entered a value in place of, for this block alone
+   * (`EnterOutputs`): a run started now gets `value`, whatever the
+   * output's block gives, and the block does not wait for that block to
+   * give it. `value` is `Hidden` while the output is sensitive, or is
+   * `Waiting` (its block has given no outputs), as it may be a secret,
+   * and from when a value is entered while the output is sensitive: one
+   * entered for a secret stays one. Otherwise, once its block has given
+   * outputs, one without it (`Missing`) or with it not sensitive, `value`
+   * shows.
+   */
+  Schema.TaggedStruct("Entered", { value: EnteredValue }),
 ])
 export type ReferenceState = typeof ReferenceState.Type
 
 /**
  * One part of an `env` value, in order: text the author wrote, which a run
  * gets as written (a `{{ "{{" }}` as `{{`, trims applied), or a reference
- * and what it reads now.
+ * and what it reads now. Only an output's reference is `Entered`.
  */
 export const EnvPart = Schema.Union([
   Schema.TaggedStruct("Text", { text: Schema.NonEmptyString }),
-  Schema.TaggedStruct("Reference", { source: ReferenceSource, state: ReferenceState }),
+  Schema.TaggedStruct("Reference", { source: ReferenceSource, state: ReferenceState }).check(
+    Schema.makeFilter(
+      (reference: {
+        readonly source: { readonly _tag: string }
+        readonly state: { readonly _tag: string }
+      }) =>
+        reference.state._tag !== "Entered" || reference.source._tag === "Output"
+          ? undefined
+          : "Expected Entered only on an output's reference.",
+    ),
+  ),
 ])
 export type EnvPart = typeof EnvPart.Type
+
+/** Whether a reference in `state` shows no value: `Hidden`, or `Entered` with its value `Hidden`. */
+export const isHidden = (state: ReferenceState): boolean =>
+  state._tag === "Hidden" || (state._tag === "Entered" && state.value._tag === "Hidden")
 
 /**
  * One variable of the block's `env` prop, filled as a run started now would
@@ -1926,7 +1985,7 @@ export const EnvVariable = Schema.Struct({
   Schema.makeFilter(
     (variable: { readonly parts: ReadonlyArray<EnvPart>; readonly tooLarge?: number }) =>
       variable.tooLarge === undefined ||
-      variable.parts.every((part) => part._tag === "Text" || part.state._tag !== "Hidden")
+      variable.parts.every((part) => part._tag === "Text" || !isHidden(part.state))
         ? undefined
         : "Expected tooLarge only on a variable that reads no Hidden value.",
   ),
@@ -1955,8 +2014,9 @@ export type EnvVariable = typeof EnvVariable.Type
  *   whole environment: the base environment and what `envFrom` sources
  *   give a run are not shown, and are read as the run starts.
  * - It changes as what it reads does: a value entered in a form the block
- *   reads, an output published or withdrawn, a reload. Each gives a new
- *   `version` (`NextRunVersion` says when), and a `ShownChanged`.
+ *   reads, an output published or withdrawn, a value entered in place of
+ *   an output (`EnterOutputs`), a reload. Each gives a new `version`
+ *   (`NextRunVersion` says when), and a `ShownChanged`.
  * - It is at most `LIMITS.maxNextRunChars` characters as JSON, of at most
  *   `LIMITS.maxNextRunScripts` scripts and `LIMITS.maxNextRunEnv`
  *   variables. What would pass it is `Skipped`, never cut.
@@ -2454,8 +2514,9 @@ const configuredKeys = {
   finishesSession: Schema.optionalKey(Schema.Literal(true)),
   /**
    * For a task whose block folds parts of its frame, for an alias its
-   * block's (`TaskBlock.folds`): its form, once a run is done with a pass
-   * and findings, and its outputs, from the start. Absent: none.
+   * block's (`TaskBlock.folds`): its form and its run button, once a run
+   * is done with a pass and findings, and through a run started from
+   * there, and its outputs, from the start. Absent: none.
    */
   folds: Schema.optionalKey(Schema.NonEmptyArray(TaskFold)),
   /**
@@ -2465,6 +2526,16 @@ const configuredKeys = {
    * and their trees in `markdown`.
    */
   messages: Schema.optionalKey(TaskMessages),
+  /**
+   * For a task whose question's choices do more than its block's effects,
+   * for an alias its block's (`Choice.effects` in the block contract): each
+   * such choice's label and effects, in the block's order, which the trust
+   * prompt lists as what the block may do if the person chooses it. Absent:
+   * none does.
+   */
+  choiceEffects: Schema.optionalKey(
+    Schema.NonEmptyArray(Schema.Struct({ label: Schema.String, effects: ChoiceEffects })),
+  ),
   /**
    * For a block that declares view data, for an alias its block's: what a
    * read of it may do, in the trust prompt's words after "may"
@@ -2585,6 +2656,7 @@ export const DocumentBlock = everyClass(
         "finishesSession",
         "folds",
         "messages",
+        "choiceEffects",
         "viewDataDoes",
         "props",
         "markdown",
@@ -2740,11 +2812,19 @@ export const Refusal = Schema.Union([
    */
   Schema.TaggedStruct("QuestionUnchecked", {}),
   /**
-   * The run's answer names a choice the block's question doesn't offer.
-   * `offered` lists the keys it does, empty for a block that asks none.
-   * Nothing started, and the block's question, if it has one, stays.
+   * The run's answer names a choice the block's question doesn't offer:
+   * one the block offers none of, or, in a reply, one the question it asks
+   * doesn't. `offered` lists the keys it does, empty for a block that asks
+   * none. Nothing started, and the block's question, if it has one, stays.
    */
   Schema.TaggedStruct("NotOffered", { offered: Schema.Array(Schema.String) }),
+  /**
+   * The run's answer, sent ahead (`ahead: true`), names a choice that does
+   * more than its block's effects (`ChoiceView.effects`), as GitClone's
+   * Create default branch pushes: such a choice is taken only as a reply to
+   * the question that offers it, which the person saw. Nothing started.
+   */
+  Schema.TaggedStruct("ReplyOnly", {}),
   /**
    * The run sent a `nextFilesVersion` that is not the version of the
    * block's next files now (`NextFiles.version`): something it reads
@@ -2911,6 +2991,24 @@ export const SetValuesResult = Schema.Struct({
   sequence: Schema.optionalKey(Sequence),
 })
 export type SetValuesResult = typeof SetValuesResult.Type
+
+/**
+ * What `EnterOutputs` did not enter, each output by the block and key its
+ * reference names, and why: `notRead`, the block's `env` reads no such
+ * output; `tooLarge`, what the block holds entered would come to more than
+ * `LIMITS.maxValuesChars` characters as JSON, so nothing the call sent is
+ * entered.
+ */
+export const EnterOutputsResult = Schema.Struct({
+  rejected: Schema.Array(
+    Schema.Struct({
+      block: BlockId,
+      key: Schema.String,
+      reason: Schema.Literals(["notRead", "tooLarge"]),
+    }),
+  ),
+})
+export type EnterOutputsResult = typeof EnterOutputsResult.Type
 
 /**
  * What CancelBlock did: `cancelled` what it names, or, with nothing to
@@ -4525,6 +4623,49 @@ export class SetValues extends Rpc.make("SetValues", {
   error: ClassError,
 }) {}
 
+/**
+ * Values entered in place of outputs a task's `env` reads, each by the
+ * block and key its reference names (`ReferenceSource`'s `Output`); `null`
+ * takes the value out, so the reference reads the output again. At most
+ * `LIMITS.maxValues` outputs, of at most `LIMITS.maxValuesChars`
+ * characters as JSON, as `SetValues` takes values.
+ */
+const OutputValues = Schema.Array(
+  Schema.Struct({ block: BlockId, key: Schema.String, value: Schema.NullOr(Schema.String) }),
+).check(
+  Schema.makeFilter((outputs: ReadonlyArray<unknown>) => {
+    if (outputs.length > LIMITS.maxValues)
+      return `Expected at most ${LIMITS.maxValues} outputs, got ${outputs.length}.`
+    const chars = JSON.stringify(outputs).length
+    return chars > LIMITS.maxValuesChars
+      ? `Expected outputs of at most ${LIMITS.maxValuesChars} characters as JSON, got ${chars}.`
+      : undefined
+  }),
+)
+
+/**
+ * Person only. Enters values in place of outputs the task's `env` reads,
+ * for this block alone, so a person can run it when the block that gives
+ * one cannot run on their machine: its next run shows each `Entered`, a
+ * run gets the value, and the block does not wait for an output's block
+ * once each output it reads of that block has one. A block it names in
+ * `dependsOn` or `envFrom` it still waits for. A value is `Hidden` while
+ * its output's block has given no outputs (`Waiting`), as it may be a
+ * secret, but not once the block gave outputs without it (`Missing`), and
+ * one entered for an output that is sensitive then is sensitive for good.
+ *
+ * Each value stays until `null` takes it out: the output's block running
+ * or being reset, this block's run or reset, and a reload that keeps the
+ * reference leave it, and the session saves it, so a resumed session has
+ * it. One the `env` no longer reads is kept, and read again once the `env`
+ * does.
+ */
+export class EnterOutputs extends Rpc.make("EnterOutputs", {
+  payload: { ...block, outputs: OutputValues },
+  success: EnterOutputsResult,
+  error: Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden]),
+}) {}
+
 /** An agent accepts a form's values as shown, defaults included. */
 export class ConfirmValues extends Rpc.make("ConfirmValues", {
   payload: block,
@@ -4573,7 +4714,8 @@ export class RunBlock extends Rpc.make("RunBlock", {
      * is. Without `answer`, a run that meets the question starts nothing
      * (`RunResult.Asked`). A choice the block doesn't offer is refused
      * `NotOffered`; an agent's choice only a person gives is `Forbidden`
-     * (`personOnlyChoice`).
+     * (`personOnlyChoice`); a choice with `effects` sent ahead is refused
+     * `ReplyOnly`.
      */
     answer: Schema.optionalKey(
       Answer.annotate({
@@ -5096,6 +5238,7 @@ export const EngineProtocol = RpcGroup.make(
   Lookup,
   PreviewMarkdown,
   SetValues,
+  EnterOutputs,
   ConfirmValues,
   RunBlock,
   CancelBlock,
@@ -5141,7 +5284,9 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
  * `runbooks` command, picking a path in the OS's dialog, asking a task
- * what its block lists for the person to choose from (`Lookup`), drawing a
+ * what its block lists for the person to choose from (`Lookup`), entering
+ * a value in place of an output a task's `env` reads, which the block then
+ * runs without waiting for (`EnterOutputs`), drawing a
  * text the person is writing as markdown for a preview (`PreviewMarkdown`),
  * reading the custom CA file's certificates, whether main reads PATH again, taking
  * why the app's own launch did not open, a task's next files, and the Files panel's: the generated files and a
@@ -5168,6 +5313,7 @@ export const PERSON_ONLY = [
   "GetRepositoryFolder",
   "GetRepositoryFile",
   "GetNextFiles",
+  "EnterOutputs",
   "Lookup",
   "PreviewMarkdown",
   "ResolveApproval",

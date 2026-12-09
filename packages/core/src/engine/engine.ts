@@ -25,8 +25,8 @@ import {
   type BlockId,
   type LookupBadRequest,
   type LookupFailed,
-  type Notice,
   type Question,
+  type ResumedCheck,
   type RunbookPath,
   type TaskError,
   type TaskEvent,
@@ -100,6 +100,7 @@ import {
   SessionBusy,
   SessionId,
   type SetValues,
+  type EnterOutputs,
   TrustNotForgotten,
   type TrustSession,
   UnknownSequence,
@@ -225,6 +226,8 @@ export interface EngineShape {
   readonly previewMarkdown: Command<typeof PreviewMarkdown, Caller>
   /** Enters values as if typed. An agent's are reviewed; a value a person changes is not. */
   readonly setValues: Command<typeof SetValues, Caller>
+  /** Person only: the block then runs without the output's block, which the runbook made it wait for. */
+  readonly enterOutputs: Command<typeof EnterOutputs, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
   readonly confirmValues: Command<typeof ConfirmValues, Caller>
   /**
@@ -604,7 +607,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           checkResumed: (block, props, resumed) => {
             // As `start`'s run: the block is one of `registry`'s.
             const check: Effect.Effect<
-              Option.Option<Notice>,
+              Option.Option<ResumedCheck>,
               never,
               ServicesOf<R>
             > = Effect.suspend(() => block.checkResumed?.(props, resumed) ?? Effect.succeedNone)
@@ -1616,6 +1619,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {
             const { origin } = yield* Caller
             return yield* (yield* lookup(session)).setValues(block, values, origin, parts)
+          }),
+
+          enterOutputs: Effect.fn("Engine.enterOutputs")(function* ({ session, block, outputs }) {
+            const { origin } = yield* Caller
+            if (origin !== "person")
+              return yield* new Forbidden({ command: "EnterOutputs", origin, reason: "personOnly" })
+            return yield* (yield* lookup(session)).enterOutputs(block, outputs)
           }),
 
           confirmValues: Effect.fn("Engine.confirmValues")(function* ({ session, block }) {

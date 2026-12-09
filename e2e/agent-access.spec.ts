@@ -15,6 +15,9 @@
  *   The indicator says an agent is connected once one sends a command,
  *   with what it last did, and its X turns access off, which the settings
  *   file then says.
+ * - The dialog's command and configuration each have a copy icon at the top
+ *   right of their box, which covers none of the text and puts that text on
+ *   the clipboard.
  * - With another program on the port, the indicator and the dialog say no
  *   agent can reach the app.
  * - An agent over HTTP, with the token from agent-mcp.json, is stopped at
@@ -37,6 +40,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import type { Page, TestInfo } from "@playwright/test"
 import { expect, type LaunchOptions, test, trust } from "./fixtures.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 
 const ROOT = path.resolve(import.meta.dirname, "..")
 const CLI = path.join(ROOT, "packages", "cli", "src", "main.ts")
@@ -385,6 +389,61 @@ test.describe("Agent access", () => {
     await expect.poll(() => fs.existsSync(endpointFile), { timeout: 10_000 }).toBe(false)
     const saved = JSON.parse(fs.readFileSync(path.join(userDataDir, "settings.json"), "utf8"))
     expect(saved.settings.agentAccess).toBe(false)
+  })
+
+  test("the dialog's copy icons sit at the top right of the command's box and the configuration's, cover none of their text, and copy each", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await launch(launchOn(runbookFolder(testInfo), true))
+    const { indicator, dialog } = agentAccessIn(page)
+    await indicator.getByRole("button", { name: "AI agent access is on" }).click()
+    const boxes = dialog.locator(".copy-box")
+    await expect(boxes).toHaveCount(2)
+    const readClipboard = () =>
+      readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
+
+    for (const [index, name, shown] of [
+      [0, "Copy Claude Code command", "code"],
+      [1, "Copy HTTP configuration", "pre"],
+    ] as const) {
+      const box = boxes.nth(index)
+      const text = (await box.locator(shown).textContent()) ?? ""
+      expect(text).not.toBe("")
+      const icon = box.getByRole("button", { name })
+      // In the corner, inside the box, with the box's padding reserved for it and no line of text under it.
+      const placed = await box.evaluate((frame, tag) => {
+        const corner = frame.getBoundingClientRect()
+        const button = frame.querySelector("button")?.getBoundingClientRect()
+        const field = frame.querySelector(tag)
+        if (button === undefined || field === null) return undefined
+        const lines = document.createRange()
+        lines.selectNodeContents(field)
+        return {
+          inside:
+            button.left >= corner.left &&
+            button.right <= corner.right &&
+            button.top >= corner.top &&
+            button.bottom <= corner.bottom,
+          topRight:
+            button.top - corner.top < corner.height / 2 &&
+            button.left > corner.left + corner.width / 2,
+          roomLeft: parseFloat(getComputedStyle(field).paddingRight) >= corner.right - button.left,
+          covered: [...lines.getClientRects()].filter(
+            (line) =>
+              line.right > button.left &&
+              line.left < button.right &&
+              line.bottom > button.top &&
+              line.top < button.bottom,
+          ).length,
+        }
+      }, shown)
+      expect(placed, name).toEqual({ inside: true, topRight: true, roomLeft: true, covered: 0 })
+
+      // Nothing on the clipboard before the click, so only the click can put the text there.
+      await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
+      await icon.click()
+      await expect.poll(readClipboard, { message: name }).toBe(text)
+    }
   })
 
   test("with another program on its port, the indicator and the dialog say no agent can reach the app", async ({

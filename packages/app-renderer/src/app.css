@@ -1761,6 +1761,21 @@
   .files-not-copied {
     @apply text-xs;
   }
+  /*
+   * A box of text with a copy button at its top right (the agent dialog's
+   * command and configuration), over the box's padding on that side: the box
+   * leaves room for it, so it covers no text. A copy the clipboard refused
+   * says why under the box.
+   */
+  .copy-box {
+    @apply relative;
+  }
+  .copy-box > .files-copy {
+    @apply absolute top-1 right-1 size-6 [&>svg]:size-3.5;
+  }
+  .copy-box > .files-not-copied {
+    @apply mt-1 block text-destructive;
+  }
   .files-tree {
     @apply mb-4 list-none p-0 text-sm;
   }

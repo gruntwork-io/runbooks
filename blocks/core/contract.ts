@@ -38,6 +38,15 @@ export const MachineEffect = Schema.Literals([
 export type MachineEffect = typeof MachineEffect.Type
 
 /**
+ * What one choice of a task's question may do beyond its block's effects
+ * (`Choice.effects`): `push`, which makes only that choice external. The
+ * engine reads the block's own effects to set up each run (its
+ * environment, `exclusive`), so the others stay the block's.
+ */
+export const ChoiceEffect = MachineEffect.pick(["push"])
+export type ChoiceEffect = typeof ChoiceEffect.Type
+
+/**
  * A task's own words for its run, where "Run" doesn't say what it does:
  * Check's "Check". The frame draws `run` on its run button and `running` as
  * its status while a run goes, in place of its own "Run" and "Running".
@@ -54,7 +63,9 @@ export type MachineEffect = typeof MachineEffect.Type
  * its stop, once a run has ended, done or failed, as Command's "Reset". One
  * with a form of its own draws it as an outline button in place of its run
  * once it is done, as GitClone's "Clone again". A block without it draws no
- * such button, and the engine's reset stays what an agent or the CLI can do.
+ * such button, and the engine's reset stays what an agent, the CLI or its
+ * view (`ViewProps.act`) can do. While its form is folded (`TaskFold`),
+ * the run button is not drawn either way.
  */
 export const TaskLabels = Schema.Struct({
   run: Schema.String,
@@ -72,8 +83,10 @@ export type TaskLabels = typeof TaskLabels.Type
  * the engine posts one, for any block:
  *
  * - in the block's words, when a resumed run's check finds what the run
- *   left gone (`TaskBlock.checkResumed`), which also starts the block over:
- *   a GitClone's repository, gone from disk since the session closed;
+ *   left gone or changed (`TaskBlock.checkResumed`): gone also starts the
+ *   block over, as a GitClone's repository gone from disk since the
+ *   session closed; changed keeps the run, as its repository on another
+ *   branch;
  * - in the engine's, when a `freshPath` run's PATH is the one from before
  *   (`TaskBlock.freshPath`), as the run starts.
  *
@@ -132,9 +145,14 @@ export type TaskMessages = typeof TaskMessages.Type
 
 /**
  * A part of a task's frame that its block folds (`TaskBlock.folds`), as
- * today's GitClone folds them: `form`, its form, once a run is done with a
- * pass and findings, which its view draws in the form's place, until a
- * reset; `outputs`, its outputs, from the start, for the person to open;
+ * today's GitClone folds them: `form`, its form and its run button, once a
+ * run is done with a pass and findings, which its view draws in the form's
+ * place, with what the person may do next, until a reset or a run that ends
+ * without them: a run started from there, as one the view starts, keeps the
+ * form folded and the view its findings while it runs (`ViewProps.findings`),
+ * and the frame draws only the block's reset words (`TaskLabels.reset`)
+ * and its Cancel in place of the run; `outputs`, its outputs, from the
+ * start, for the person to open;
  * `log`, its log, which a run doesn't open, since its own view shows what
  * the run found, and its outputs' bar, whose room is held while it has
  * none, so the block keeps its size through a run.
@@ -758,12 +776,19 @@ export const MAX_CHOICE_KEY_CHARS = 64
  *
  * - `personOnly`: only a person gives it. An agent's answer that names it
  *   is Forbidden (`personOnlyChoice`), a reply or sent ahead. Only this
- *   kind may be `destructive`.
+ *   kind may be `destructive`, and only this kind may declare `effects`
+ *   its block doesn't (`ChoiceEffect`), as GitClone's Create default
+ *   branch pushes. Such a choice is taken only as the person's reply to a
+ *   question that offers it: an answer sent ahead that names it is refused
+ *   (the protocol's `ReplyOnly`), and a test step's `answer:` that names it
+ *   is an error in the test file, as a test never runs what pushes. The
+ *   trust prompt names its effects with its label.
  * - Any other says what it does (`does`), in words that hold before any
  *   question is asked: the person approves an agent's run that names it,
  *   sent ahead or in reply, with these words (the protocol's
  *   `Approval.answer`). It is never `destructive`: a choice that destroys
- *   something is the person's alone.
+ *   something is the person's alone. It declares no effects: an approval
+ *   is skipped while the person lets agents run without one.
  */
 export type Choice<C extends string> =
   | {
@@ -772,6 +797,7 @@ export type Choice<C extends string> =
       readonly personOnly: true
       readonly does?: never
       readonly destructive?: true
+      readonly effects?: readonly [ChoiceEffect, ...Array<ChoiceEffect>]
     }
   | {
       readonly key: C
@@ -779,13 +805,14 @@ export type Choice<C extends string> =
       readonly personOnly?: never
       readonly does: string
       readonly destructive?: never
+      readonly effects?: never
     }
 
 /**
  * What a task asks before its run starts, in its words (`TaskQuestion.ask`):
- * GitClone's "The folder is already there".
+ * GitClone's "The folder is already there". `C` is its block's choices.
  */
-export interface Question {
+export interface Question<C extends string = string> {
   /**
    * What it is about, such as a folder's absolute path. A reply names it
    * (the protocol's `Answer.subject`), and holds only while the block asks
@@ -813,6 +840,17 @@ export interface Question {
    * and marked as it is, but its tabs and line breaks kept.
    */
   readonly message: string
+  /**
+   * The keys of the block's choices this question offers, as a block that
+   * asks more than one question offers each its own: GitClone's folder
+   * already there takes Delete & Clone or Use existing, its repository
+   * with no commits Create default branch or Delete & Clone. The window
+   * draws them in the block's order. A reply that names another, or one
+   * the question the person was shown didn't offer, is refused (the
+   * protocol's `NotOffered`, listing the shown question's). A key that is
+   * none of the block's choices is a bug in Runbooks: the run dies.
+   */
+  readonly choices: readonly [C, ...Array<C>]
 }
 
 /**
@@ -857,7 +895,8 @@ export interface RenderedOutput {
  *   run an answer starts is told it (`TaskInput.answer`).
  * - A run may send its answer ahead, for whatever it meets, with no
  *   question asked: the test CLI's `answer:`. The run is told it, and does
- *   what it says only if it meets what the question is about.
+ *   what it says only if it meets what the question is about. A choice
+ *   that declares `effects` is never sent ahead (`Choice`).
  */
 export interface TaskQuestion<P, N extends string, C extends string, R> {
   /** Its answers, in the order the window draws them, each `key` once and none empty (`registryProblems`). */
@@ -870,7 +909,10 @@ export interface TaskQuestion<P, N extends string, C extends string, R> {
    * answer then starts, so the run must look again itself; a reply is
    * refused (the protocol's `QuestionUnchecked`), and the question stays.
    */
-  readonly ask: (p: P, input: QuestionInput<N>) => Effect.Effect<Option.Option<Question>, never, R>
+  readonly ask: (
+    p: P,
+    input: QuestionInput<N>,
+  ) => Effect.Effect<Option.Option<Question<C>>, never, R>
 }
 
 /**
@@ -996,6 +1038,24 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
    */
   readonly rendered?: RenderedOutput
 }
+
+/**
+ * What a task's check found of a done run that a resumed session took back
+ * (`TaskBlock.checkResumed`), each with the notice the engine posts under
+ * the block (`Notice`):
+ *
+ * - `Gone`: what the run left is gone, as a GitClone's repository deleted
+ *   from disk. The engine starts the block over, as a reset does: its
+ *   outputs and repository withdrawn, and the blocks that wait for it
+ *   waiting again.
+ * - `Changed`: what the run left is there but not as the run left it, as a
+ *   GitClone's repository now on another branch. The engine keeps the run,
+ *   its outputs and repository, and the blocks after it read them as
+ *   before: the notice tells the person what to put back.
+ */
+export type ResumedCheck =
+  | { readonly _tag: "Gone"; readonly notice: Notice }
+  | { readonly _tag: "Changed"; readonly notice: Notice }
 
 /**
  * What a task's check is given of a done run that a resumed session took
@@ -1770,23 +1830,23 @@ export interface TaskBlock<
    */
   readonly staysDone?: (p: P) => boolean
   /**
-   * Whether what a done run of it left is still there, which the engine
-   * asks as a resumed session takes the run back, once the session is
-   * trusted: a GitClone's repository may have gone from disk while the
-   * session was closed. Only a run that ended Done is asked about. Some
-   * says what is gone, as a notice: the engine starts the block over, as a
-   * reset does (its outputs and repository withdrawn, and the blocks that
-   * wait for it waiting again), and posts the notice under it (`Notice`)
-   * until it runs again or is reset. None keeps the run, and so does a
-   * check that fails, or answers once the block ran or was reset since.
-   * It gets its block's services, as `run` does, so it says None when it
-   * can't tell, as when it can't start a program it needs. Absent: a
-   * resumed run is kept as it was saved.
+   * Whether what a done run of it left is still there as it left it, which
+   * the engine asks as a resumed session takes the run back, once the
+   * session is trusted: a GitClone's repository may have gone from disk, or
+   * moved to another branch, while the session was closed. Only a run that
+   * ended Done is asked about. Some says what it found (`ResumedCheck`):
+   * gone starts the block over, changed keeps the run; either way the
+   * engine posts its notice under the block (`Notice`) until it runs again
+   * or is reset. None keeps the run with no notice, and so does a check
+   * that fails, or answers once the block ran or was reset since. It gets
+   * its block's services, as `run` does, so it says None when it can't
+   * tell, as when it can't start a program it needs. Absent: a resumed run
+   * is kept as it was saved.
    */
   readonly checkResumed?: (
     p: P,
     resumed: ResumedRun,
-  ) => Effect.Effect<Option.Option<Notice>, never, R>
+  ) => Effect.Effect<Option.Option<ResumedCheck>, never, R>
   /**
    * Whether what it gives later blocks, here the repository it made and
    * its outputs, stands for something outside the session that changes
