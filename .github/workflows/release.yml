@@ -4,10 +4,11 @@ name: Build and Release
 #
 #   1. A maintainer runs this workflow via "Run workflow" (or
 #      `gh workflow run release.yml -f version=vX.Y.Z -f commit=<full SHA>`),
-#      passing the version and the full SHA of the commit to release.
+#      passing the version and the full SHA of the commit to release. A beta
+#      of a release, vX.Y.Z-beta.N, is released the same way.
 #   2. `validate` refuses anything but a proper release before it creates
 #      anything, each refusal an error annotation that names the input:
-#      - the version is vX.Y.Z;
+#      - the version is vX.Y.Z or vX.Y.Z-beta.N;
 #      - the commit is the full SHA of a commit in this repository, so no
 #        later commit can slip in between the draft and its publishing;
 #      - main holds the commit (GitHub's compare of it with main is
@@ -15,18 +16,23 @@ name: Build and Release
 #      - package.json's version at the commit is the version without its v,
 #        so the uptick PR merged;
 #      - the version is the next patch, minor or major of the highest
-#        published vX.Y.Z release by semver (no draft, no prerelease), and
-#        has no published release or tag;
+#        published vX.Y.Z release by semver (no draft, no prerelease, no
+#        beta), and has no published release or tag. For a beta, X.Y.Z is
+#        that next version, with no published release or tag as a release,
+#        and N is 1, or one more than the highest published beta of X.Y.Z;
 #      - CI (test.yml) concluded success on a push to main at the commit;
 #      - the app at the commit keeps its data in the released app's folder,
 #        `runbooks`, which the app imports each user's settings from: users
 #        who update would start with none of them (APP_USER_DATA in
 #        packages/platform-node/src/mcp/contract.ts).
 #   3. `validate` then creates the DRAFT release of the version, targeting
-#      the commit, with GitHub's generated notes from the highest published
-#      release on. A rerun of the same version and commit reuses its draft,
-#      so a failed build can run again; a draft of the version that targets
-#      another commit is refused.
+#      the commit, with GitHub's generated notes from the tag the uptick
+#      step names: the highest published release for a release, the highest
+#      published release or beta for a beta. A beta's draft is a
+#      pre-release, so that publishing it never makes it the latest release.
+#      A rerun of the same version and commit reuses its draft, so a failed
+#      build can run again; a draft of the version that targets another
+#      commit is refused.
 #   4. The per-platform `build-*` jobs build and package from that exact commit.
 #   5. `upload-assets` deletes any assets an earlier run left on the draft,
 #      then attaches the binaries + checksums.
@@ -37,7 +43,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, vX.Y.Z (e.g. v1.0.2)"
+        description: "Version to release, vX.Y.Z (e.g. v1.0.2) or a beta, vX.Y.Z-beta.N (e.g. v1.1.0-beta.1)"
         required: true
         type: string
       commit:
@@ -123,8 +129,8 @@ jobs:
         run: .github/scripts/release/enforce-app-user-data.sh "$COMMIT"
 
       # Last, so a refused run leaves no draft behind. GitHub's generated
-      # notes, from the highest published release on, are the raw material
-      # the release notes replace.
+      # notes, from the tag the uptick step names, are the raw material the
+      # release notes replace.
       - name: Create or reuse the draft release
         env:
           VERSION: ${{ inputs.version }}

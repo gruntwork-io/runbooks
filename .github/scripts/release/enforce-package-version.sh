@@ -4,7 +4,8 @@ set -euo pipefail
 
 # Script to refuse a release whose commit's package.json holds another
 # version. The uptick pull request sets package.json's version to the
-# release's, without its v, so this shows that pull request merged.
+# release's, without its v, so this shows that pull request merged. A
+# beta's keeps its suffix: v0.36.0-beta.1 needs 0.36.0-beta.1, not 0.36.0.
 #
 # It reads package.json at the release's commit, through GitHub's API: the
 # job's checkout is the ref the workflow was started from, not the release's.

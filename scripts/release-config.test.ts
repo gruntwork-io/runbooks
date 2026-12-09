@@ -50,6 +50,18 @@ describe("package.json: what an installed app updates by", () => {
       expect(at(packageJson, "build", section, "artifactName")).toBeUndefined()
     },
   )
+
+  // electron-builder's GitHub publisher writes the update files of the
+  // channel `latest` whatever the app's version, unless the config names
+  // another. So a beta (0.36.0-beta.1) writes latest*.yml, as a release
+  // does: the only files electron-updater reads for a release, the ones it
+  // falls back to for a beta whose own (beta*.yml) is missing, and the ones
+  // the release workflow's macOS merge step reads.
+  it("names no update channel, so a beta's update files are latest*.yml like a release's", () => {
+    expect(at(packageJson, "build", "publish", "channel")).toBeUndefined()
+    for (const section of ["mac", "dmg", "linux", "deb", "win", "nsis"])
+      expect(at(packageJson, "build", section, "publish")).toBeUndefined()
+  })
 })
 
 describe("package.json: what a release build holds", () => {

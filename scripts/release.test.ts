@@ -183,7 +183,7 @@ const refusal = (
 })
 const REFUSED = { code: 1, annotated: true, missing: [] }
 
-describe("Validate Release in release.yml: the version is vX.Y.Z", () => {
+describe("Validate Release in release.yml: the version is vX.Y.Z or vX.Y.Z-beta.N", () => {
   const SCRIPT = ".github/scripts/release/validate-semver.sh"
 
   it("passes a version of the form vX.Y.Z", () => {
@@ -191,16 +191,72 @@ describe("Validate Release in release.yml: the version is vX.Y.Z", () => {
       expect({ version, code: runScript(SCRIPT, [version]).code }).toEqual({ version, code: 0 })
   })
 
-  it("refuses any other version, naming the input, its value and the form it expects", () => {
-    for (const version of ["v1.0.0-rc1", "v1.0.0+build.1", "1.0.0", "v1", "v01.0.0", "main"])
+  it("passes a beta, vX.Y.Z-beta.N with N from 1, however many digits N has", () => {
+    for (const version of [
+      "v0.36.0-beta.1",
+      "v1.0.0-beta.9",
+      "v1.0.0-beta.10",
+      "v10.20.30-beta.123",
+    ])
+      expect({ version, code: runScript(SCRIPT, [version]).code }).toEqual({ version, code: 0 })
+  })
+
+  it("refuses any other version, naming the input, its value and the forms it expects", () => {
+    for (const version of [
+      "v1.0.0-rc1",
+      "v1.0.0-rc.1",
+      "v1.0.0-alpha.1",
+      "v1.0.0-Beta.1",
+      "v1.0.0-beta",
+      "v1.0.0-beta.",
+      "v1.0.0-beta.0",
+      "v1.0.0-beta.01",
+      "v1.0.0-beta.-1",
+      "v1.0.0-beta.1.2",
+      "v1.0.0-beta.1-x",
+      "v1.0.0-beta.1+build.1",
+      "v1.0.0-beta1",
+      "xv1.0.0-beta.1",
+      "refs/tags/v1.0.0-beta.1",
+      "xv1.0.0",
+      "V1.0.0-beta.1",
+      "1.0.0-beta.1",
+      "v01.0.0-beta.1",
+      "v1.0-beta.1",
+      "v1.0.0+build.1",
+      "1.0.0",
+      "v1",
+      "v01.0.0",
+      "main",
+    ])
       expect({
         version,
-        ...refusal(runScript(SCRIPT, [version]), [`Input version is ${version}:`, "vX.Y.Z"]),
+        ...refusal(runScript(SCRIPT, [version]), [
+          `Input version is ${version}:`,
+          "vX.Y.Z",
+          "vX.Y.Z-beta.N",
+        ]),
       }).toEqual({
         version,
         ...REFUSED,
       })
-    expect(refusal(runScript(SCRIPT, [""]), ["Input version is '':", "vX.Y.Z"])).toEqual(REFUSED)
+    expect(
+      refusal(runScript(SCRIPT, [""]), ["Input version is '':", "vX.Y.Z", "vX.Y.Z-beta.N"]),
+    ).toEqual(REFUSED)
+  })
+
+  it("refuses a beta with a line break after it, shown on one line so it can't start a workflow command", () => {
+    const result = runScript(SCRIPT, ["v1.0.0-beta.1\n::set-output name=x::y"])
+    expect(
+      refusal(result, ["Input version is $'v1.0.0-beta.1\\n::set-output name=x::y':"]),
+    ).toEqual(REFUSED)
+    expect(result.out.split("\n").filter((line) => line.startsWith("::"))).toHaveLength(1)
+  })
+
+  it("refuses a beta with a line break before it, shown on one line", () => {
+    const result = runScript(SCRIPT, ["\nv1.0.0-beta.1"])
+    expect(refusal(result, ["Input version is $'\\nv1.0.0-beta.1':"])).toEqual(REFUSED)
+    expect(result.out.split("\n").filter((line) => line.startsWith("::"))).toHaveLength(1)
   })
 })
 
@@ -245,6 +301,12 @@ describe("Validate Release in release.yml: the inputs, the gates and the draft",
       { name: "version", required: true, type: "string", default: undefined },
       { name: "commit", required: true, type: "string", default: undefined },
     ])
+  })
+
+  it("tells whoever starts it that the version is vX.Y.Z or a beta, vX.Y.Z-beta.N", () => {
+    const version = at(at(at(at(workflow, "on"), "workflow_dispatch"), "inputs"), "version")
+    expect(at(version, "description")).toContain("vX.Y.Z (e.g. v1.0.2)")
+    expect(at(version, "description")).toContain("vX.Y.Z-beta.N (e.g. v1.1.0-beta.1)")
   })
 
   it("runs one release of a version at a time, cancelling none, so two runs can't each create a draft", () => {
@@ -483,6 +545,36 @@ describe("Validate Release in release.yml: package.json's version at the commit 
     ).toEqual(REFUSED)
   })
 
+  it("passes a beta when package.json's version at the commit is the version without its v, suffix included", () => {
+    const { code, calls } = withVersion("v0.36.0-beta.1", packageJson("0.36.0-beta.1"))
+    expect({ code, calls }).toEqual({
+      code: 0,
+      calls: [`api -H Accept: application/vnd.github.raw ${PACKAGE}`],
+    })
+  })
+
+  it("refuses a beta when package.json's version is the release without its suffix, another beta, or only starts with the beta's", () => {
+    for (const found of ["0.36.0", "0.36.0-beta.2", "0.36.0-beta.10", "0.36.0-rc.1", "0.35.0"])
+      expect({
+        found,
+        ...refusal(withVersion("v0.36.0-beta.1", packageJson(found)), [
+          "Input version is v0.36.0-beta.1",
+          `package.json's version at ${SHA} is ${found}`,
+          "expected 0.36.0-beta.1",
+        ]),
+      }).toEqual({ found, ...REFUSED })
+  })
+
+  it("refuses a release when package.json's version is a beta of it", () => {
+    expect(
+      refusal(withVersion("v0.36.0", packageJson("0.36.0-beta.1")), [
+        "Input version is v0.36.0",
+        "is 0.36.0-beta.1",
+        "expected 0.36.0",
+      ]),
+    ).toEqual(REFUSED)
+  })
+
   it("refuses when it can't read package.json at the commit, or package.json has no version", () => {
     for (const answer of [{ fail: "gh: Not Found (HTTP 404)" }, { out: "{}" }, { out: "not json" }])
       expect({
@@ -497,7 +589,9 @@ describe("Validate Release in release.yml: package.json's version at the commit 
 
 describe("Validate Release in release.yml: the version is an uptick from the published releases", () => {
   const SCRIPT = ".github/scripts/release/enforce-uptick.sh"
-  const tags = (version: string) => `repos/o/r/git/matching-refs/tags/${version}`
+  /** The tags the script lists for a version: those that start with the vX.Y.Z it is, or is a beta of. */
+  const tags = (version: string) =>
+    `repos/o/r/git/matching-refs/tags/${version.replace(/-beta\.\d+$/u, "")}`
   /** The releases as GitHub lists them, newest first: v0.9.0 is the newest, v0.35.0 the highest. */
   const PUBLISHED = [
     release("v0.9.0", "published"),
@@ -616,6 +710,282 @@ describe("Validate Release in release.yml: the version is an uptick from the pub
     expect(
       refusal(untagged, ["Input version is v0.35.1:", "could not list the tags of o/r"]),
     ).toEqual(REFUSED)
+  })
+  describe("a beta, vX.Y.Z-beta.N", () => {
+    const betas = (base: string, ...numbers: ReadonlyArray<number>) =>
+      numbers.map((n) => release(`${base}-beta.${n}`, "prerelease"))
+
+    it("passes the first beta of the next patch, minor or major release, handing on the highest release as where its notes start", () => {
+      for (const version of ["v0.35.1-beta.1", "v0.36.0-beta.1", "v1.0.0-beta.1"]) {
+        const { code, outputs } = uptick(version)
+        expect({ version, code, outputs }).toEqual({
+          version,
+          code: 0,
+          outputs: { previous: "v0.35.0" },
+        })
+      }
+    })
+
+    it("passes the next beta of a version, with its notes starting from the highest published beta", () => {
+      const result = uptick("v0.36.0-beta.2", [...PUBLISHED, ...betas("v0.36.0", 1)])
+      expect({ code: result.code, outputs: result.outputs }).toEqual({
+        code: 0,
+        outputs: { previous: "v0.36.0-beta.1" },
+      })
+    })
+
+    it("counts N as a number: beta.11 follows beta.10, whichever order GitHub lists them in", () => {
+      const listed = [...PUBLISHED, ...betas("v0.36.0", 9, 2, 10, 3, 1, 4, 5, 6, 8, 7)]
+      const next = uptick("v0.36.0-beta.11", listed)
+      expect({ code: next.code, outputs: next.outputs }).toEqual({
+        code: 0,
+        outputs: { previous: "v0.36.0-beta.10" },
+      })
+      expect(
+        refusal(uptick("v0.36.0-beta.10", listed), [
+          "Input version is v0.36.0-beta.10:",
+          "already published",
+        ]),
+      ).toEqual(REFUSED)
+      expect(
+        refusal(uptick("v0.36.0-beta.9", [...PUBLISHED, ...betas("v0.36.0", 9, 10)]), [
+          "already published",
+        ]),
+      ).toEqual(REFUSED)
+    })
+
+    it("refuses a beta that isn't the next one, saying which it is", () => {
+      const first = uptick("v0.36.0-beta.2")
+      expect({
+        ...refusal(first, [
+          "Input version is v0.36.0-beta.2:",
+          "expected v0.36.0-beta.1, the first beta of v0.36.0",
+        ]),
+        outputs: first.outputs,
+      }).toEqual({ ...REFUSED, outputs: {} })
+      const skipped = uptick("v0.36.0-beta.4", [...PUBLISHED, ...betas("v0.36.0", 1, 2)])
+      expect({
+        ...refusal(skipped, [
+          "Input version is v0.36.0-beta.4:",
+          "expected v0.36.0-beta.3, the next beta of v0.36.0, after its highest published beta, v0.36.0-beta.2",
+        ]),
+        outputs: skipped.outputs,
+      }).toEqual({ ...REFUSED, outputs: {} })
+      const behind = uptick("v0.36.0-beta.1", [...PUBLISHED, ...betas("v0.36.0", 2)])
+      expect(
+        refusal(behind, ["Input version is v0.36.0-beta.1:", "expected v0.36.0-beta.3"]),
+      ).toEqual(REFUSED)
+    })
+
+    it("numbers the betas of each version on its own", () => {
+      const listed = [...PUBLISHED, ...betas("v0.36.0", 1, 2, 3)]
+      expect(uptick("v1.0.0-beta.1", listed).code).toBe(0)
+      expect(uptick("v0.35.1-beta.1", listed).code).toBe(0)
+      expect(
+        refusal(uptick("v1.0.0-beta.4", listed), ["expected v1.0.0-beta.1, the first beta"]),
+      ).toEqual(REFUSED)
+    })
+
+    it("counts a published beta that isn't marked as a pre-release, and a draft of one it doesn't", () => {
+      const listed = [
+        ...PUBLISHED,
+        release("v0.36.0-beta.1", "published"),
+        release("v0.36.0-beta.2", "draft"),
+        release("v0.36.0-beta.7", "draft"),
+      ]
+      const { code, outputs } = uptick("v0.36.0-beta.2", listed)
+      expect({ code, outputs }).toEqual({ code: 0, outputs: { previous: "v0.36.0-beta.1" } })
+      expect(refusal(uptick("v0.36.0-beta.3", listed), ["expected v0.36.0-beta.2"])).toEqual(
+        REFUSED,
+      )
+    })
+
+    it("starts a beta's notes from the highest published release by semver, whichever was published last", () => {
+      // v1.0.0-beta.1 is the highest by semver, and v0.9.0 and v0.36.0-rc1 are neither a release nor a beta.
+      const listed = [...PUBLISHED, ...betas("v1.0.0", 1), ...betas("v0.36.0", 1)]
+      const { code, outputs } = uptick("v0.36.0-beta.2", listed)
+      expect({ code, outputs }).toEqual({ code: 0, outputs: { previous: "v1.0.0-beta.1" } })
+    })
+
+    it("refuses a beta of a version that isn't the next patch, minor or major of the highest release, however many betas it has", () => {
+      const listed = [...PUBLISHED, ...betas("v0.36.0", 1, 2)]
+      for (const version of [
+        "v0.34.9-beta.1",
+        "v0.37.0-beta.1",
+        "v0.35.2-beta.1",
+        "v0.10.0-beta.1",
+        "v0.41.0-beta.1",
+        "v0.51.0-beta.1",
+        "v2.0.0-beta.1",
+      ]) {
+        const result = uptick(version, listed)
+        expect({
+          version,
+          ...refusal(result, [
+            `Input version is ${version}:`,
+            "expected a beta of the next patch, minor or major of v0.35.0",
+            "v0.35.1, v0.36.0 or v1.0.0",
+          ]),
+          outputs: result.outputs,
+        }).toEqual({ version, ...REFUSED, outputs: {} })
+      }
+    })
+
+    it("refuses a beta of a version that is already published as a release, naming it", () => {
+      for (const version of ["v0.35.0-beta.1", "v0.34.0-beta.1"])
+        expect({
+          version,
+          ...refusal(uptick(version), [
+            `Input version is ${version}:`,
+            `expected a beta of a version with no published release, but ${version.replace("-beta.1", "")} is already published`,
+          ]),
+        }).toEqual({ version, ...REFUSED })
+      const prerelease = uptick("v0.36.0-beta.1", [...PUBLISHED, release("v0.36.0", "prerelease")])
+      expect(
+        refusal(prerelease, ["Input version is v0.36.0-beta.1:", "v0.36.0 is already published"]),
+      ).toEqual(REFUSED)
+    })
+
+    it("refuses a beta of a version that is tagged as a release, naming the tag", () => {
+      const tagged = uptick("v0.36.0-beta.1", PUBLISHED, ["refs/tags/v0.36.0"])
+      expect(
+        refusal(tagged, [
+          "Input version is v0.36.0-beta.1:",
+          "expected a beta of a version with no tag, but tag v0.36.0 already exists",
+        ]),
+      ).toEqual(REFUSED)
+    })
+
+    it("refuses a beta with a published release or a tag, naming it, and passes over a draft of it", () => {
+      const published = uptick("v0.36.0-beta.1", [...PUBLISHED, ...betas("v0.36.0", 1)])
+      expect(refusal(published, ["Input version is v0.36.0-beta.1:", "already published"])).toEqual(
+        REFUSED,
+      )
+      const tagged = uptick("v0.36.0-beta.1", PUBLISHED, ["refs/tags/v0.36.0-beta.1"])
+      expect(
+        refusal(tagged, ["Input version is v0.36.0-beta.1:", "tag v0.36.0-beta.1 already exists"]),
+      ).toEqual(REFUSED)
+      expect(
+        uptick("v0.36.0-beta.1", [...PUBLISHED, release("v0.36.0-beta.1", "draft")]).code,
+      ).toBe(0)
+    })
+
+    it("tells a beta's tag from the tags that only start with it or with its version", () => {
+      const refs = [
+        "refs/tags/v0.36.0-beta.10",
+        "refs/tags/v0.36.0-beta.11",
+        "refs/tags/v0.36.00",
+        "refs/tags/v0.36.01",
+      ]
+      expect(uptick("v0.36.0-beta.1", PUBLISHED, refs).code).toBe(0)
+    })
+
+    it("reads every page of the releases and of the tags", () => {
+      const result = runScript(
+        SCRIPT,
+        ["v0.36.0-beta.3"],
+        {},
+        {
+          [RELEASES]: {
+            pages: [
+              JSON.stringify([...betas("v0.36.0", 2), release("v0.35.0", "published")]),
+              JSON.stringify(betas("v0.36.0", 1)),
+            ],
+          },
+          [tags("v0.36.0")]: {
+            pages: [JSON.stringify([{ ref: "refs/tags/v0.36.0-beta.1" }]), "[]"],
+          },
+        },
+      )
+      expect({ code: result.code, outputs: result.outputs }).toEqual({
+        code: 0,
+        outputs: { previous: "v0.36.0-beta.2" },
+      })
+      const tagged = runScript(
+        SCRIPT,
+        ["v0.36.0-beta.3"],
+        {},
+        {
+          [RELEASES]: listing(release("v0.35.0", "published"), ...betas("v0.36.0", 1, 2)),
+          [tags("v0.36.0")]: {
+            pages: [
+              JSON.stringify([{ ref: "refs/tags/v0.36.0-beta.1" }]),
+              '[{"ref":"refs/tags/v0.36.0-beta.3"}]',
+            ],
+          },
+        },
+      )
+      expect(refusal(tagged, ["tag v0.36.0-beta.3 already exists"])).toEqual(REFUSED)
+    })
+
+    it("refuses when no vX.Y.Z release is published, though betas are, and when GitHub can't list the releases or the tags", () => {
+      const none = uptick("v0.36.0-beta.2", betas("v0.36.0", 1))
+      expect(
+        refusal(none, ["Input version is v0.36.0-beta.2:", "no published vX.Y.Z release"]),
+      ).toEqual(REFUSED)
+      const unlisted = runScript(
+        SCRIPT,
+        ["v0.36.0-beta.1"],
+        {},
+        { [RELEASES]: { fail: "gh: HTTP 502" }, [tags("v0.36.0")]: { out: "[]" } },
+      )
+      expect(
+        refusal(unlisted, ["Input version is v0.36.0-beta.1:", "but GitHub could not list them"]),
+      ).toEqual(REFUSED)
+      const untagged = runScript(
+        SCRIPT,
+        ["v0.36.0-beta.1"],
+        {},
+        { [RELEASES]: listing(...PUBLISHED), [tags("v0.36.0")]: { fail: "gh: HTTP 502" } },
+      )
+      expect(
+        refusal(untagged, ["Input version is v0.36.0-beta.1:", "could not list the tags of o/r"]),
+      ).toEqual(REFUSED)
+    })
+  })
+
+  describe("a release after betas", () => {
+    const betas = (base: string, ...numbers: ReadonlyArray<number>) =>
+      numbers.map((n) => release(`${base}-beta.${n}`, "prerelease"))
+
+    it("is the next patch, minor or major of the highest release, which no beta raises, and starts its notes from that release", () => {
+      const listed = [...betas("v1.0.0", 1), ...betas("v0.36.0", 1, 2), ...PUBLISHED]
+      for (const version of ["v0.35.1", "v0.36.0", "v1.0.0"]) {
+        const { code, outputs } = uptick(version, listed)
+        expect({ version, code, outputs }).toEqual({
+          version,
+          code: 0,
+          outputs: { previous: "v0.35.0" },
+        })
+      }
+      expect(
+        refusal(uptick("v0.37.0", listed), [
+          "Input version is v0.37.0:",
+          "expected the next patch, minor or major of v0.35.0",
+          "v0.35.1, v0.36.0 or v1.0.0",
+        ]),
+      ).toEqual(REFUSED)
+    })
+
+    it("passes with betas of it published or tagged, and a beta published without its pre-release mark counts for no release", () => {
+      const listed = [...PUBLISHED, release("v0.36.0-beta.1", "published"), ...betas("v0.36.0", 2)]
+      const refs = ["refs/tags/v0.36.0-beta.1", "refs/tags/v0.36.0-beta.2"]
+      const { code, outputs } = uptick("v0.36.0", listed, refs)
+      expect({ code, outputs }).toEqual({ code: 0, outputs: { previous: "v0.35.0" } })
+    })
+
+    it("still refuses a release that is published or tagged", () => {
+      const listed = [...PUBLISHED, ...betas("v0.36.0", 1)]
+      expect(
+        refusal(uptick("v0.35.0", listed), ["Input version is v0.35.0:", "already published"]),
+      ).toEqual(REFUSED)
+      expect(
+        refusal(uptick("v0.36.0", listed, ["refs/tags/v0.36.0"]), [
+          "Input version is v0.36.0:",
+          "tag v0.36.0 already exists",
+        ]),
+      ).toEqual(REFUSED)
+    })
   })
 })
 
@@ -774,6 +1144,136 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       ...refusal(twice, ["Input version is v0.35.1", "2 draft releases"]),
       created: created(twice.calls),
     }).toEqual({ ...REFUSED, created: [] })
+  })
+  describe("a beta, vX.Y.Z-beta.N", () => {
+    const BETA = "v0.36.0-beta.2"
+    const createBeta = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+      runScript(
+        SCRIPT,
+        [],
+        { VERSION: BETA, COMMIT: SHA, PREVIOUS: "v0.36.0-beta.1" },
+        { [RELEASES]: listing(...releases) },
+      )
+    /** A draft of the beta, as GitHub lists it, marked as a pre-release or not. */
+    const draftOf = (version: string, marked: boolean, target = SHA) => ({
+      ...release(version, "draft", target),
+      prerelease: marked,
+    })
+    const edited = (calls: ReadonlyArray<string>) =>
+      calls.filter((call) => call.startsWith("release edit"))
+
+    it("creates the draft marked as a pre-release, pinned to the commit, with notes from the tag it was given", () => {
+      const { code, calls } = createBeta(release("v0.36.0-beta.1", "prerelease", OTHER))
+      expect({ code, created: created(calls) }).toEqual({
+        code: 0,
+        created: [
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --generate-notes --notes-start-tag v0.36.0-beta.1`,
+        ],
+      })
+    })
+
+    it("creates a release's draft as before, not marked as a pre-release, though betas of it are published", () => {
+      const { code, calls } = runScript(
+        SCRIPT,
+        [],
+        { VERSION: "v0.36.0", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+        {
+          [RELEASES]: listing(
+            release("v0.36.0-beta.2", "prerelease", OTHER),
+            release("v0.36.0-beta.1", "prerelease", OTHER),
+            release("v0.35.0", "published", OTHER),
+          ),
+        },
+      )
+      expect({ code, created: created(calls), edited: edited(calls) }).toEqual({
+        code: 0,
+        created: [
+          `release create v0.36.0 --draft --target ${SHA} --title v0.36.0 --generate-notes --notes-start-tag v0.35.0`,
+        ],
+        edited: [],
+      })
+    })
+
+    it("reuses the beta's draft when it targets the commit and is a pre-release, changing nothing", () => {
+      const { code, out, calls } = createBeta(draftOf(BETA, true))
+      expect({
+        code,
+        created: created(calls),
+        edited: edited(calls),
+        says: out.includes(`Reusing the draft release ${BETA}`),
+      }).toEqual({ code: 0, created: [], edited: [], says: true })
+    })
+
+    it("marks the reused draft of a beta as a pre-release when it isn't one, so publishing it can't make it the latest release", () => {
+      const { code, out, calls } = createBeta(draftOf(BETA, false))
+      expect({
+        code,
+        created: created(calls),
+        edited: edited(calls),
+        says: out.includes(`Marked the draft release ${BETA} as a pre-release`),
+      }).toEqual({
+        code: 0,
+        created: [],
+        edited: [`release edit ${BETA} --prerelease`],
+        says: true,
+      })
+    })
+
+    it("leaves a release's reused draft as it is, marked as a pre-release or not", () => {
+      for (const marked of [true, false]) {
+        const { code, calls } = runScript(
+          SCRIPT,
+          [],
+          { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+          { [RELEASES]: listing(draftOf("v0.35.1", marked)) },
+        )
+        expect({ marked, code, created: created(calls), edited: edited(calls) }).toEqual({
+          marked,
+          code: 0,
+          created: [],
+          edited: [],
+        })
+      }
+    })
+
+    it("refuses the beta's draft when it targets another commit, naming both, and changes nothing", () => {
+      const result = createBeta(draftOf(BETA, false, OTHER))
+      expect({
+        ...refusal(result, [`Input commit is ${SHA}`, `targets ${OTHER}`, BETA]),
+        created: created(result.calls),
+        edited: edited(result.calls),
+      }).toEqual({ ...REFUSED, created: [], edited: [] })
+    })
+
+    it("refuses a beta already published, or with more than one draft, creating nothing", () => {
+      const published = createBeta(release(BETA, "prerelease"))
+      expect({
+        ...refusal(published, [`Input version is ${BETA}`, "already published"]),
+        created: created(published.calls),
+      }).toEqual({ ...REFUSED, created: [] })
+      const twice = createBeta(draftOf(BETA, true), draftOf(BETA, true))
+      expect({
+        ...refusal(twice, [`Input version is ${BETA}`, "2 draft releases"]),
+        created: created(twice.calls),
+        edited: edited(twice.calls),
+      }).toEqual({ ...REFUSED, created: [], edited: [] })
+    })
+
+    it("keys its drafts by the whole tag: another beta's draft, and the release's, are not the beta's", () => {
+      const { code, calls } = createBeta(
+        draftOf("v0.36.0-beta.1", true, OTHER),
+        draftOf("v0.36.0-beta.20", true, OTHER),
+        draftOf("v0.36.0", false, OTHER),
+        release("v0.35.0", "published"),
+      )
+      expect({ code, created: created(calls), edited: edited(calls) }).toEqual({
+        code: 0,
+        created: [
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --generate-notes --notes-start-tag v0.36.0-beta.1`,
+        ],
+        edited: [],
+      })
+    })
   })
 })
 
