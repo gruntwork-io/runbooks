@@ -876,16 +876,25 @@ export interface QuestionInput<N extends string> {
  */
 export interface RenderedOutput {
   /**
-   * The folder the engine rendered the files in, absolute and of its own:
-   * the run writes each file in it at the same path in `output`. The
-   * engine removes it once the run ends.
+   * The folder the engine rendered the files in, absolute and of its own.
+   * The engine removes it once the run ends.
    */
   readonly folder: string
   /**
+   * Each file of `folder` the run writes, by its path there with `/`
+   * between its folders, at the same path in `output`: every file the
+   * render gave, for the block's first run; for a run that writes the next
+   * files a person saw (the protocol's `NextFiles`), each that is not in
+   * `output` as the render has it, and under auto-accept none a person
+   * changed since the block wrote it. A file of `folder` not listed is
+   * left as it is in `output`.
+   */
+  readonly files: ReadonlyArray<string>
+  /**
    * Each file, by its path in `output` with `/` between its folders, that
-   * the block's run before wrote there, created or changed, that the render
-   * no longer gives and that is still there: the run removes it. Empty for
-   * the block's first run, and its first after a reset.
+   * the block's runs wrote there, that the render no longer gives and that
+   * is still there: the run removes it. Empty for the block's first run.
+   * Under auto-accept, none a person changed since the block wrote it.
    */
   readonly removed: ReadonlyArray<string>
 }
@@ -1758,15 +1767,19 @@ export interface TaskBlock<
    * reads, each in clear.
    *
    * - Before each run of it, the engine renders, and gives the run what it
-   *   rendered (`TaskInput.rendered`): the run writes those files, and
-   *   removes each its run before wrote that the render no longer gives.
+   *   rendered (`TaskInput.rendered`): the run writes the files it lists,
+   *   and removes each the block's runs wrote that the render no longer
+   *   gives.
    * - Once a run of it has ended, while none runs and nothing keeps it
    *   from running, in a trusted session, the engine renders again each
    *   time what it reads changes, and diffs the render against what is in
    *   `output` (the protocol's `NextFiles`), so the person reads what the
-   *   next run would change before it does. A person's run that names
-   *   that diff writes that render, once the engine has read `output`
-   *   again and found it as the diff has it.
+   *   next run would change before it does, and which of those files they
+   *   changed since the block wrote them. A person's run that names that
+   *   diff writes that render, once the engine has read `output` again and
+   *   found it as the diff has it. Auto-accept (the protocol's
+   *   `Settings.autoAccept`) starts that run for a person's change, and it
+   *   leaves each file they changed.
    * - A failure fails the run, as one of `run` would, and is what the
    *   diff shows in place of the files.
    *

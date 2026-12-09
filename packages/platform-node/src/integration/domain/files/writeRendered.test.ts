@@ -29,11 +29,23 @@ afterEach(() => {
   nodeFs.rmSync(root, { recursive: true, force: true })
 })
 
+/** Each file the render gave, by its path in its folder: a block's first run writes them all. */
+const rendered = () =>
+  nodeFs
+    .readdirSync(at("render"), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      nodePath
+        .relative(at("render"), nodePath.join(entry.parentPath, entry.name))
+        .split(nodePath.sep)
+        .join("/"),
+    )
+
 const run = (removed: ReadonlyArray<string>) =>
   Effect.runPromise(
-    Stream.runCollect(writeRendered({ folder: at("render"), removed }, at("out"), NAMING)).pipe(
-      Effect.provide(NodeFileSystemLive),
-    ),
+    Stream.runCollect(
+      writeRendered({ folder: at("render"), files: rendered(), removed }, at("out"), NAMING),
+    ).pipe(Effect.provide(NodeFileSystemLive)),
   )
 
 const changes = (events: ReadonlyArray<TaskEvent<never>>) =>

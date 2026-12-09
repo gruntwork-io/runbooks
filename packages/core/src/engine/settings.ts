@@ -74,6 +74,7 @@ export const DEFAULT_SETTINGS: Settings = {
   instructionMode: false,
   runbookWidth: null,
   askAboutGeneratedFiles: true,
+  autoAccept: false,
   caBundleFile: null,
   proxy: null,
   agentAccess: false,

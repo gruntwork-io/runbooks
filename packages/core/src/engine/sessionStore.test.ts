@@ -28,6 +28,7 @@ import {
   MAX_SAVED_FILES_CHARS,
   MAX_SAVED_LOG_CHARS,
   MAX_SAVED_LOG_LINES,
+  MAX_SAVED_OWNED_CHARS,
   MAX_SAVED_PAYLOAD_CHARS,
   MAX_SAVED_REVIEWED_CHARS,
   MAX_SAVED_REVIEWED_TEXT_CHARS,
@@ -40,6 +41,8 @@ import {
   type Saved,
   type SavedEvent,
   savedFilesOf,
+  SavedOwned,
+  savedOwnedOf,
   savedLogOf,
   savedReviewIn,
   savedReviewOf,
@@ -1020,6 +1023,40 @@ describe("the files a run touched, saved", () => {
       files: four,
       filesTruncated: true,
     })
+  })
+})
+
+describe("the files a task that renders its output owns, saved", () => {
+  const hash = (letter: string) => letter.repeat(64)
+
+  it("are each file and the hash of what the block wrote, in its order, which a resumed session reads back", () => {
+    const owned = new Map([
+      ["main.tf", hash("a")],
+      ["sub/vars.tf", hash("b")],
+    ])
+    const saved = savedOwnedOf("/work/s1/generated", owned)
+    expect(saved).toEqual({
+      output: "/work/s1/generated",
+      files: [
+        { path: "main.tf", hash: hash("a") },
+        { path: "sub/vars.tf", hash: hash("b") },
+      ],
+    })
+    expect(Schema.decodeUnknownSync(SavedOwned)(JSON.parse(JSON.stringify(saved)))).toEqual(saved)
+    // A hash that is not a SHA-256's is none the session saved.
+    expect(() =>
+      Schema.decodeUnknownSync(SavedOwned)({ output: "/o", files: [{ path: "a", hash: "x" }] }),
+    ).toThrow()
+  })
+
+  it(`keep the first that come to at most ${MAX_SAVED_OWNED_CHARS} characters of JSON: to a resumed session, the rest are files the block never wrote`, () => {
+    // Four files of a quarter of the bound each, as saved: their JSON and a comma.
+    const saved = JSON.stringify({ path: "", hash: hash("a") }).length + 1
+    const quarter = (c: string) => [c.repeat(MAX_SAVED_OWNED_CHARS / 4 - saved), hash(c)] as const
+    const four = new Map(["a", "b", "c", "d"].map(quarter))
+    expect(savedOwnedOf("/o", four).files).toHaveLength(4)
+    const five = new Map([...four, ["e", hash("e")]])
+    expect(savedOwnedOf("/o", five).files.map(({ path }) => path)).toEqual(Array.from(four.keys()))
   })
 })
 

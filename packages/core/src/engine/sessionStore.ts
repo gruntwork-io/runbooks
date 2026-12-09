@@ -80,6 +80,13 @@ export const MAX_SAVED_LOG_CHARS = 65_536
  */
 export const MAX_SAVED_FILES_CHARS = 131_072
 /**
+ * The files a task that renders its output owns in its output folder are
+ * saved as the first that come to at most this many characters of JSON
+ * (`savedOwnedOf`). To a resumed session, a file past them is one the block
+ * never wrote, which its next files hold for the person.
+ */
+export const MAX_SAVED_OWNED_CHARS = 65_536
+/**
  * The generated files the person reviewed are saved as the first whose
  * paths and hashes come to at most this many characters of JSON...
  */
@@ -91,8 +98,10 @@ export const MAX_SAVED_REVIEWED_CHARS = 262_144
 export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
 /**
  * A run's plan is saved cut to this many characters of JSON (`fitPlan`), so
- * the plan, the log, the files the run touched and its findings leave a
- * saved state (`MAX_SAVED_PAYLOAD_CHARS`) half its room for the outputs.
+ * the plan, the log, the files the run touched, its findings and the files
+ * its block owns (`MAX_SAVED_OWNED_CHARS`) leave a saved state
+ * (`MAX_SAVED_PAYLOAD_CHARS`) over 400,000 of its characters for the
+ * outputs.
  */
 export const MAX_SAVED_PLAN_CHARS = 262_144
 /**
@@ -260,12 +269,30 @@ export const SavedOutputs = Schema.Array(
 export type SavedOutputs = typeof SavedOutputs.Type
 
 /**
- * What a run of a task that renders its output wrote (`Written` in the
- * session): its output folder, and a digest of the files it touched there,
- * as it wrote them, which holds nothing of what they hold. A resumed
- * session's agent's Update checks the output folder against it.
+ * What the runs of a task that renders its output left there (`Written` in
+ * the session): its output folder, and each file they wrote there and have
+ * not removed since, by its path there, with the SHA-256 of what they
+ * wrote, which holds nothing of what the file holds. A resumed session
+ * tells a person's edit from the block's own by it (`savedOwnedOf`).
  */
-const SavedWritten = Schema.Struct({ output: Schema.String, digest: Schema.String })
+export const SavedOwned = Schema.Struct({
+  output: Schema.String,
+  files: Schema.Array(Schema.Struct({ path: Schema.String, hash: GeneratedHash })),
+})
+export type SavedOwned = typeof SavedOwned.Type
+
+/** What a block that owns `files` in `output` saves of them (`MAX_SAVED_OWNED_CHARS`). */
+export function savedOwnedOf(output: string, files: ReadonlyMap<string, string>): SavedOwned {
+  const kept: Array<{ path: string; hash: string }> = []
+  let chars = 0
+  for (const [path, hash] of files) {
+    const file = { path, hash }
+    chars += savedChars(file)
+    if (chars > MAX_SAVED_OWNED_CHARS) break
+    kept.push(file)
+  }
+  return { output, files: kept }
+}
 
 export const SavedRun = Schema.Union([
   /** A form block, submitted. */
@@ -278,10 +305,13 @@ export const SavedRun = Schema.Union([
    */
   Schema.TaggedStruct("Reset", {
     ...SavedFiles.fields,
-    written: Schema.optionalKey(SavedWritten),
+    owned: Schema.optionalKey(SavedOwned),
   }),
-  /** A run the app stopped on before it ended. */
-  Schema.TaggedStruct("Running", {}),
+  /**
+   * A run the app stopped on before it ended, with what its block owned as
+   * it started: what it wrote part way counts as edited.
+   */
+  Schema.TaggedStruct("Running", { owned: Schema.optionalKey(SavedOwned) }),
   Schema.TaggedStruct("Done", {
     outcome: Outcome,
     /** The exit code that made it a warning (`BlockStatus` Done's `exitCode`); absent: none. */
@@ -307,7 +337,7 @@ export const SavedRun = Schema.Union([
      */
     plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
-    written: Schema.optionalKey(SavedWritten),
+    owned: Schema.optionalKey(SavedOwned),
   }),
   Schema.TaggedStruct("Failed", {
     error: TaskError,
@@ -317,7 +347,7 @@ export const SavedRun = Schema.Union([
     findings: Schema.optionalKey(Schema.Json),
     plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
-    written: Schema.optionalKey(SavedWritten),
+    owned: Schema.optionalKey(SavedOwned),
   }),
 ])
 export type SavedRun = typeof SavedRun.Type

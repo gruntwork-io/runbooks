@@ -123,7 +123,7 @@ import {
   readRepositoryInfo,
 } from "../domain/files/repositoryFiles.ts"
 import { readGeneratedFiles } from "../domain/files/generated.ts"
-import { digestFiles, readNextFiles } from "../domain/files/nextFiles.ts"
+import { readNextFiles } from "../domain/files/nextFiles.ts"
 import {
   emptyReview,
   markGenerated,
@@ -558,6 +558,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             confirm: confirmAgentRuns,
           }),
         )
+        const autoAccept = Effect.map(
+          settings.get,
+          ({ settings: { autoAccept: on, instructionMode } }) => on && !instructionMode,
+        )
         const base = baseEnvironment(options.processEnvironment, registry)
         const leftOut = leftOutOfBase(registry)
         /** The base as a run starting now reads it, with the entry point's live variables over it. */
@@ -682,10 +686,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               ),
               (folder) => Effect.ignore(files.rm(folder, { recursive: true, force: true })),
             ),
-          readNextFiles: (rendered, output, previous) =>
-            Effect.provideContext(readNextFiles(rendered, output, previous), fileSystem),
-          digestFiles: (folder, paths) =>
-            Effect.provideContext(digestFiles(folder, paths), fileSystem),
+          readNextFiles: (rendered, output, owned) =>
+            Effect.provideContext(readNextFiles(rendered, output, owned), fileSystem),
         }
         /** Each session id's entry: the open sessions in the order they opened. */
         const entries = new Map<SessionId, SessionEntry>()
@@ -1005,6 +1007,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             network,
             rereadTrust,
             agents,
+            autoAccept,
             resume: Option.map(saved, (found) => resumeOf(document, found)),
             previousFinished: Option.map(previousFinished, (finished) => ({
               at: DateTime.makeUnsafe(finished.at),
