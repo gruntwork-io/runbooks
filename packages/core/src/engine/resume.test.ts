@@ -104,6 +104,9 @@ const line = (text: string): TaskEvent<string> => ({ _tag: "Log", stream: "stdou
 /** How many times each script that runs differently after its first run has run (`SCRIPTS`). Each test that uses one empties it. */
 const laterRuns = { deployThenHang: 0, deployThenFail: 0 }
 
+/** How many times the `counted` script has run (`SCRIPTS`). Each test that uses it empties it. */
+const counted = { runs: 0 }
+
 /** What each `<Run command>` does. */
 const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskError>>> = {
   deploy: Stream.make(
@@ -117,6 +120,11 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
   // Five lines as long as a log line may be: 81,920 characters.
   wide: Stream.fromIterable(["a", "b", "c", "d", "e"].map((c) => line(c.repeat(16_384)))),
   hang: Stream.never,
+  // Deploys, and counts the run (`counted`).
+  counted: Stream.suspend(() => {
+    counted.runs++
+    return SCRIPTS.deploy!
+  }),
   // Gives a url and a list of names, as a block whose output a field's options may come from.
   urlAndNames: Stream.make(
     { _tag: "Output", key: "url", value: "https://app" },
@@ -6476,5 +6484,62 @@ describe("a person's mark that a block is done (MarkDone)", () => {
       Effect.map(open, (rb) => rb.view),
     )
     expect(markedIn(resumed)).toEqual(["deploy"])
+  })
+
+  it("in a trusted session runs nothing and satisfies nothing: what waits for the marked block stays blocked and refused, its script never runs, and a sign-out leaves a sign-in's mark", async () => {
+    counted.runs = 0
+    const on = machine(
+      [
+        '<Run id="first" command="counted" outputs={["url"]} />',
+        '<Run id="second" command="deploy" dependsOn="first" />',
+        PINNED,
+      ].join("\n\n"),
+    )
+    const waitingForFirst = {
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("first"), capability: "run" }],
+    } as const
+    const result = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        yield* rb.trust
+        yield* rb.until("cloud", "Ready")
+        const before = { first: yield* rb.status("first"), second: yield* rb.status("second") }
+        yield* rb.mark("first", true)
+        yield* rb.mark("cloud", true)
+        // A run the mark started would be over once this returns.
+        yield* engine.waitForBlock({ session, block: blockId("first"), timeoutMillis: 5_000 })
+        const marked = {
+          first: yield* rb.status("first"),
+          second: yield* rb.status("second"),
+          refused: yield* rb.start("second"),
+          runs: counted.runs,
+        }
+        yield* rb.act("cloud", { _tag: "SignOut" })
+        yield* rb.until("cloud", "SignedOut")
+        const signedOut = yield* engine.getSession({ session })
+        const signedOutMarks = savedMarks(on)
+        // The script counts a run, and a run of the marked block is what its waiter waits for.
+        yield* rb.run("first")
+        const ran = { runs: counted.runs, second: yield* rb.status("second") }
+        return { before, marked, signedOut, signedOutMarks, ran, events: yield* rb.close }
+      }),
+      { providers: { cloud: inEnvironment } },
+    )
+    expect(result.before).toEqual({ first: { _tag: "Idle" }, second: waitingForFirst })
+    expect(result.marked.runs).toBe(0)
+    expect(result.marked.first).toEqual({ _tag: "Idle" })
+    expect(result.marked.second).toEqual(waitingForFirst)
+    expect(result.marked.refused).toEqual({ _tag: "Refused", reason: waitingForFirst })
+    expect(markedIn(result.signedOut)).toEqual(["first", "cloud"])
+    expect(result.signedOutMarks).toEqual(["cloud", "first"])
+    expect(result.ran).toEqual({ runs: 1, second: { _tag: "Idle" } })
+    expect(marksIn(result.events)).toEqual([
+      { _tag: "MarkedDoneChanged", block: "first", markedDone: true },
+      { _tag: "MarkedDoneChanged", block: "cloud", markedDone: true },
+    ])
   })
 })
