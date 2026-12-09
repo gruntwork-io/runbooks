@@ -1130,6 +1130,136 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
       created: created(twice.calls),
     }).toEqual({ ...REFUSED, created: [] })
   })
+  describe("a beta, vX.Y.Z-beta.N", () => {
+    const BETA = "v0.36.0-beta.2"
+    const createBeta = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
+      runScript(
+        SCRIPT,
+        [],
+        { VERSION: BETA, COMMIT: SHA, PREVIOUS: "v0.36.0-beta.1" },
+        { [RELEASES]: listing(...releases) },
+      )
+    /** A draft of the beta, as GitHub lists it, marked as a pre-release or not. */
+    const draftOf = (version: string, marked: boolean, target = SHA) => ({
+      ...release(version, "draft", target),
+      prerelease: marked,
+    })
+    const edited = (calls: ReadonlyArray<string>) =>
+      calls.filter((call) => call.startsWith("release edit"))
+
+    it("creates the draft marked as a pre-release, pinned to the commit, with notes from the tag it was given", () => {
+      const { code, calls } = createBeta(release("v0.36.0-beta.1", "prerelease", OTHER))
+      expect({ code, created: created(calls) }).toEqual({
+        code: 0,
+        created: [
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --generate-notes --notes-start-tag v0.36.0-beta.1`,
+        ],
+      })
+    })
+
+    it("creates a release's draft as before, not marked as a pre-release, though betas of it are published", () => {
+      const { code, calls } = runScript(
+        SCRIPT,
+        [],
+        { VERSION: "v0.36.0", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+        {
+          [RELEASES]: listing(
+            release("v0.36.0-beta.2", "prerelease", OTHER),
+            release("v0.36.0-beta.1", "prerelease", OTHER),
+            release("v0.35.0", "published", OTHER),
+          ),
+        },
+      )
+      expect({ code, created: created(calls), edited: edited(calls) }).toEqual({
+        code: 0,
+        created: [
+          `release create v0.36.0 --draft --target ${SHA} --title v0.36.0 --generate-notes --notes-start-tag v0.35.0`,
+        ],
+        edited: [],
+      })
+    })
+
+    it("reuses the beta's draft when it targets the commit and is a pre-release, changing nothing", () => {
+      const { code, out, calls } = createBeta(draftOf(BETA, true))
+      expect({
+        code,
+        created: created(calls),
+        edited: edited(calls),
+        says: out.includes(`Reusing the draft release ${BETA}`),
+      }).toEqual({ code: 0, created: [], edited: [], says: true })
+    })
+
+    it("marks the reused draft of a beta as a pre-release when it isn't one, so publishing it can't make it the latest release", () => {
+      const { code, out, calls } = createBeta(draftOf(BETA, false))
+      expect({
+        code,
+        created: created(calls),
+        edited: edited(calls),
+        says: out.includes(`Marked the draft release ${BETA} as a pre-release`),
+      }).toEqual({
+        code: 0,
+        created: [],
+        edited: [`release edit ${BETA} --prerelease`],
+        says: true,
+      })
+    })
+
+    it("leaves a release's reused draft as it is, marked as a pre-release or not", () => {
+      for (const marked of [true, false]) {
+        const { code, calls } = runScript(
+          SCRIPT,
+          [],
+          { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+          { [RELEASES]: listing(draftOf("v0.35.1", marked)) },
+        )
+        expect({ marked, code, created: created(calls), edited: edited(calls) }).toEqual({
+          marked,
+          code: 0,
+          created: [],
+          edited: [],
+        })
+      }
+    })
+
+    it("refuses the beta's draft when it targets another commit, naming both, and changes nothing", () => {
+      const result = createBeta(draftOf(BETA, false, OTHER))
+      expect({
+        ...refusal(result, [`Input commit is ${SHA}`, `targets ${OTHER}`, BETA]),
+        created: created(result.calls),
+        edited: edited(result.calls),
+      }).toEqual({ ...REFUSED, created: [], edited: [] })
+    })
+
+    it("refuses a beta already published, or with more than one draft, creating nothing", () => {
+      const published = createBeta(release(BETA, "prerelease"))
+      expect({
+        ...refusal(published, [`Input version is ${BETA}`, "already published"]),
+        created: created(published.calls),
+      }).toEqual({ ...REFUSED, created: [] })
+      const twice = createBeta(draftOf(BETA, true), draftOf(BETA, true))
+      expect({
+        ...refusal(twice, [`Input version is ${BETA}`, "2 draft releases"]),
+        created: created(twice.calls),
+        edited: edited(twice.calls),
+      }).toEqual({ ...REFUSED, created: [], edited: [] })
+    })
+
+    it("keys its drafts by the whole tag: another beta's draft, and the release's, are not the beta's", () => {
+      const { code, calls } = createBeta(
+        draftOf("v0.36.0-beta.1", true, OTHER),
+        draftOf("v0.36.0-beta.20", true, OTHER),
+        draftOf("v0.36.0", false, OTHER),
+        release("v0.35.0", "published"),
+      )
+      expect({ code, created: created(calls), edited: edited(calls) }).toEqual({
+        code: 0,
+        created: [
+          `release create ${BETA} --draft --prerelease --target ${SHA} --title ${BETA} --generate-notes --notes-start-tag v0.36.0-beta.1`,
+        ],
+        edited: [],
+      })
+    })
+  })
 })
 
 describe("Validate Release in release.yml: the released app's data folder", () => {
