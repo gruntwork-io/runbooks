@@ -5817,6 +5817,10 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     expect(appliedBy('.block[data-status][data-completed="true"]')).toContain(
       "border-success/30 bg-success-muted",
     )
+    // Its words on that tint read at 4.5:1 in success-muted-foreground, and at 3.05:1 in success (theme.test.ts).
+    const words = appliedBy('.block-mark[aria-pressed="true"]')
+    expect(words).toContain("text-success-muted-foreground hover:text-success-muted-foreground")
+    expect(words).not.toMatch(/(^|\s)(hover:)?text-success(\s|;|$)/)
   })
 
   it("names each step's mark by its title, or its id with none, with the words it shows in it, marked as one line and cut, pressed or not", () => {

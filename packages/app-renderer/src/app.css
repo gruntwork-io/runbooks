@@ -447,7 +447,7 @@
     @apply flex cursor-pointer items-center gap-1 rounded px-1 text-xs whitespace-nowrap text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
   }
   .block-mark[aria-pressed="true"] {
-    @apply font-medium text-success hover:text-success;
+    @apply font-medium text-success-muted-foreground hover:text-success-muted-foreground;
   }
   .block-mark > svg {
     @apply size-3.5 shrink-0;
