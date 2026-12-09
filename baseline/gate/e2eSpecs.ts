@@ -1241,6 +1241,19 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: 'await expect(progress).toHaveAttribute("aria-valuetext", "1 of 1 step done")',
       },
     ],
+    uncovered: [
+      {
+        what: "a mark kept for the runbook across its sessions, in localStorage (:38-41): the rebuilt session holds it, and a new session starts with none",
+        change: "markedDonePerSession",
+        cites: [
+          {
+            file: "e2e/finish.spec.ts",
+            test: "in instruction mode, keeps a step's mark when the runbook opens again; a Finish marked done finishes the session, with confetti, so the next open is a new one, with no marks",
+            asserts: 'await expect(setupAgain).not.toHaveAttribute("data-completed")',
+          },
+        ],
+      },
+    ],
   },
   "web/e2e/prerequisites.spec.ts": {
     covers: [

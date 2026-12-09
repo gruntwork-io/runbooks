@@ -1,5 +1,5 @@
 /**
- * The fifty-four behaviour changes the rebuild makes on purpose
+ * The fifty-five behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -43,6 +43,7 @@ export type BehaviourChange =
   | "submitStays"
   | "themeInSettings"
   | "pageStoragePerSession"
+  | "markedDonePerSession"
   | "existingFolder"
   | "plainHttpGitLab"
   | "commandPreview"
@@ -291,6 +292,19 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before: "A runbook's local pages keep one storage for the runbook, across its sessions",
     after:
       "Each session's local pages have storage of their own: a new session of the runbook (Reset Session, or the next launch after a finished run) starts them empty",
+  },
+  /**
+   * The engine holds a person's mark that a step is done, in its session, so
+   * a new session starts with none. Today's hook keeps it in localStorage,
+   * under a key scoped to the runbook's identity
+   * (web/src/components/mdx/_shared/hooks/useBlockCompletion.ts), across
+   * every session of the runbook.
+   */
+  markedDonePerSession: {
+    before:
+      "A step marked done in instruction mode stays marked for the runbook, in localStorage, across its sessions and restarts",
+    after:
+      "The session holds the mark: a new session of the runbook (Reset Session, or the next launch after a finished run) starts with no step marked",
   },
   /**
    * With a folder of its own for each session, a clone into a folder already
