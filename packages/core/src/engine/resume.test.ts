@@ -3608,6 +3608,131 @@ describe("a launch", () => {
     ])
   })
 
+  it("opens a session of the file as it is now, untrusted, when it changed since the open session read it, and leaves that session as it was", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const first = yield* launched({ path: RUNBOOK })
+        yield* engine.trustSession({ session: first.session, hash: first.trust.hash })
+        // A block added while the session is open.
+        on.files[RUNBOOK] = FORM_AND_DEPLOY
+        const again = yield* launched({ path: RUNBOOK })
+        return {
+          first: first.session,
+          again,
+          kept: yield* engine.getSession({ session: first.session }),
+          open: yield* listed,
+        }
+      }),
+    )
+    expect(found.again.session).not.toBe(found.first)
+    expect(found.again.blocks.map(({ block }) => block)).toEqual([
+      blockId("form"),
+      blockId("deploy"),
+    ])
+    expect(found.again.trust.trusted).toBe(false)
+    expect(found.kept.blocks.map(({ block }) => block)).toEqual([blockId("form")])
+    expect(found.kept.trust.trusted).toBe(true)
+    expect(found.open).toEqual([
+      [found.first, RUNBOOK],
+      [found.again.session, RUNBOOK],
+    ])
+  })
+
+  it("answers, of the sessions open on the runbook, the last listed that holds the file as it is now, and an unchanged file answers the session it was opened in", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const first = (yield* launched({ path: RUNBOOK })).session
+        const unchanged = (yield* launched({ path: RUNBOOK })).session
+        on.files[RUNBOOK] = FORM_AND_DEPLOY
+        const second = (yield* launched({ path: RUNBOOK })).session
+        const changed = (yield* launched({ path: RUNBOOK })).session
+        // Written back as it was: the session that read it then is the one.
+        on.files[RUNBOOK] = FORM
+        const restored = (yield* launched({ path: RUNBOOK })).session
+        return { first, unchanged, second, changed, restored, open: yield* listed }
+      }),
+    )
+    expect(found.unchanged).toBe(found.first)
+    expect(found.second).not.toBe(found.first)
+    expect(found.changed).toBe(found.second)
+    expect(found.restored).toBe(found.first)
+    expect(found.open).toEqual([
+      [found.second, RUNBOOK],
+      [found.first, RUNBOOK],
+    ])
+  })
+
+  it("opens another session when a file written over the runbook's path is another runbook, and when the file has errors, or is gone, says why as an open does", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const first = (yield* launched({ path: RUNBOOK })).session
+        on.files[RUNBOOK] = '<Run id="deploy" command="deploy" />'
+        const written = (yield* launched({ path: RUNBOOK })).session
+        on.files[RUNBOOK] = "<Nothing id="
+        const invalid = yield* launch({ path: RUNBOOK })
+        delete on.files[RUNBOOK]
+        const gone = yield* Effect.flip(launch({ path: RUNBOOK }))
+        return { first, written, invalid: invalid._tag, gone: gone._tag, open: yield* listed }
+      }),
+    )
+    expect(found.written).not.toBe(found.first)
+    expect(found.invalid).toBe("Invalid")
+    expect(found.gone).toBe("RunbookUnreadable")
+    expect(found.open).toEqual([
+      [found.first, RUNBOOK],
+      [found.written, RUNBOOK],
+    ])
+  })
+
+  it("opens another session when a file a block of the runbook names changed, as the runbook's own text did", async () => {
+    const on = machine('<Run id="deploy" command="deploy" path="deploy.sh" />', {
+      "/rb/deploy.sh": "echo 1",
+    })
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const first = (yield* launched({ path: RUNBOOK })).session
+        const unchanged = (yield* launched({ path: RUNBOOK })).session
+        on.files["/rb/deploy.sh"] = "echo 2"
+        const changed = (yield* launched({ path: RUNBOOK })).session
+        return { first, unchanged, changed }
+      }),
+    )
+    expect(found.unchanged).toBe(found.first)
+    expect(found.changed).not.toBe(found.first)
+  })
+
+  it("answers the open session of a remote source only when the new clone holds the runbook that session holds", async () => {
+    const CLONE_A = "/rb/clone-a/runbook.mdx"
+    const CLONE_B = "/rb/clone-b/runbook.mdx"
+    const CLONE_C = "/rb/clone-c/runbook.mdx"
+    const SOURCE = "https://github.com/acme/runbooks/tree/main/rb"
+    // The repository moved on between the clones: the second holds a block more.
+    const on = machine(FORM, { [CLONE_A]: FORM, [CLONE_B]: FORM_AND_DEPLOY, [CLONE_C]: FORM })
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const first = (yield* launched({ path: CLONE_A, remote: SOURCE })).session
+        const moved = (yield* launched({ path: CLONE_B, remote: SOURCE })).session
+        const same = (yield* launched({ path: CLONE_C, remote: SOURCE })).session
+        return { first, moved, same, open: yield* listed }
+      }),
+    )
+    expect(found.moved).not.toBe(found.first)
+    expect(found.same).toBe(found.first)
+    expect(found.open).toEqual([
+      [found.moved, CLONE_B],
+      [found.first, CLONE_A],
+    ])
+  })
+
   it("answers the later listed of two sessions a person has open of the runbook", async () => {
     const on = machine(FORM)
     const found = await start(
