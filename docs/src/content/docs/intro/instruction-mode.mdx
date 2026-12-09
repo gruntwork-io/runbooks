@@ -49,7 +49,7 @@ banner at the top of every runbook says that nothing runs automatically.
 | AwsAuth | SSO, profile, or key UI. Captures credentials. | "Log into AWS in the `<account>` account", with the configured SSO details. No capture. |
 | GoogleAuth | Service account key, Google sign-in, or gcloud config UI. Captures credentials. | "Log into Google Cloud in the `<project>` project", noting the region, gcloud configuration, scopes, and the `gcloud auth application-default login` command. No capture. |
 | GitAuth, GitHubAuth, GitLabAuth | OAuth or token entry. Holds a token. | "Log into GitHub" or "Log into GitLab", noting the scopes the block needs. For GitLab it also names `glab auth login`. No capture. |
-| Inputs | Form you fill | Still a form. Its values are substituted into the displayed commands. |
+| Inputs | Form you fill, then Submit | Still a form, with no Submit. Its values are substituted into the displayed commands as you type them. |
 | Template | Generate button. Renders boilerplate to disk. | The variable form plus a copyable `boilerplate` invocation. No files written. |
 | TemplateInline | Inline rendered preview | The rendered text as a copy block. No files written. |
 | GitClone | Clone button | A copyable `git clone` command, with a sparse-checkout note for sub-paths. A block that uses a local checkout shows a `cd` to its `prefilledRepoDir` instead. |
@@ -91,18 +91,33 @@ Copying a command copies the characters themselves, not the marks, so what you p
 
 ## Tracking your progress
 
-Each step has a **Mark as done** checkbox in its top-right corner. Tick it once
-you've performed that step by hand and the block turns green. Your progress is
-remembered per runbook across reloads, and when you turn instruction mode off
-and back on.
+Each step, a block you act on as the [Progress](/authoring/blocks/#progress)
+table lists, has a **Mark as done** checkbox in its top-right corner. Tick it
+once you've performed that step by hand: the block turns green, the checkbox
+reads **Done**, and the step counts as done. Tick it again to take the mark
+off. The bar along the bottom of the title bar, the count next to the session
+name, and Contents show how many of the steps are done.
 
-The bar along the bottom of the title bar, and the count next to the session
-name, show how many of the steps are done. An `<Inputs>` form has a **Submit**
-button rather than a checkbox, and counts as done once you submit it.
+An `<Inputs>` form counts as done once you mark it, like any other step. It has
+no **Submit** in instruction mode: its values reach the commands as you type
+them.
+
+The [session](/commands/sessions/) holds your marks. They come back when you
+open the runbook again, and when it reloads in [watch mode](/commands/watch/),
+for each block whose ID it still has. Resetting a block takes its mark off, and
+a new session, after you [reset the session](/commands/sessions/#resetting-a-session)
+or finish the runbook, starts with none. Turning instruction mode off keeps your
+marks, but only instruction mode shows them or counts them. An
+[AI agent](/commands/mcp/) sees each mark as `markedDone`, and can't make one.
+
+Marking a `<Finish>` block as done finishes the runbook, as its **Finish**
+button does: it celebrates, and the session is
+[finished](/commands/sessions/#finishing-a-session). Taking the mark off
+afterwards leaves the session finished.
 
 A step whose block sets [`autoCollapse`](/authoring/blocks/#folding-done-blocks)
-folds down to its title, and its **Done** checkbox, once you mark it as done.
-Click it to show the step in full again.
+folds down to its title once you mark it as done. Its **Done** checkbox stays in
+the corner, beside **Open**, which shows the step in full again.
 
 ## Notes
 

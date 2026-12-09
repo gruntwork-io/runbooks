@@ -50,6 +50,8 @@ Any other change to a block starts it over, because what it ran or signed in to 
 - A form keeps the values of the fields it still has, for you to submit again.
 - An auth block drops the sign-in it gave, and looks for one again: it tries the one it had only if it still fits the new props, so a sign-in never carries over to an account, project or role the block now pins, nor from a source its `detectCredentials` no longer lists.
 
+A step you [marked as done](/intro/instruction-mode/#tracking-your-progress) in instruction mode stays marked through a reload, whether the reload keeps the block or starts it over, as long as the runbook still has its ID.
+
 What an agent asked to run is withdrawn on every reload, in a block it keeps too, so the agent asks again.
 
 Besides `title` and `description`, these blocks keep what they had when you change only the props listed. A block not listed keeps it through a change to its `title` or `description` only.
