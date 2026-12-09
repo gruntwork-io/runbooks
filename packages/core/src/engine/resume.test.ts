@@ -3608,6 +3608,77 @@ describe("a launch", () => {
     ])
   })
 
+  it("answers the later listed of two sessions a person has open of the runbook", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const opened = Effect.flatMap(engine.openSession({ path: RUNBOOK }), (result) =>
+          result._tag === "Opened"
+            ? Effect.succeed(result.session.session)
+            : Effect.die(new Error("The open failed.")),
+        )
+        const first = yield* opened
+        const second = yield* opened
+        const answered = (yield* launched({ path: RUNBOOK })).session
+        return { first, second, answered, open: yield* listed }
+      }),
+    )
+    expect(found.second).not.toBe(found.first)
+    expect(found.answered).toBe(found.second)
+    expect(found.open).toEqual([
+      [found.first, RUNBOOK],
+      [found.second, RUNBOOK],
+    ])
+  })
+
+  it("opens a session of its own beside one that is closing, which no launch answers", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const closed = (yield* launched({ path: RUNBOOK })).session
+        // The close waits in its last save.
+        const held = makeHold()
+        on.database.holding.set("putSession", held)
+        const closing = yield* Effect.forkChild(engine.closeSession({ session: closed }))
+        yield* Deferred.await(held.reached)
+        on.database.holding.delete("putSession")
+        const next = (yield* launched({ path: RUNBOOK })).session
+        yield* Deferred.succeed(held.release, undefined)
+        yield* Fiber.join(closing)
+        return { closed, next, open: yield* listed }
+      }),
+    )
+    expect(found.next).not.toBe(found.closed)
+    expect(found.open).toEqual([[found.next, RUNBOOK]])
+  })
+
+  it("treats runbooks whose paths differ only by letter case as two runbooks", async () => {
+    const UPPER = "/rb/A.mdx"
+    const LOWER = "/rb/a.mdx"
+    const on = machine(FORM, { [UPPER]: FORM, [LOWER]: FORM })
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const upper = (yield* launched({ path: UPPER })).session
+        const lower = (yield* launched({ path: LOWER })).session
+        const upperAgain = (yield* launched({ path: UPPER })).session
+        const lowerAgain = (yield* launched({ path: LOWER })).session
+        return { upper, lower, upperAgain, lowerAgain, open: yield* listed }
+      }),
+    )
+    expect(found.lower).not.toBe(found.upper)
+    expect(found.upperAgain).toBe(found.upper)
+    expect(found.lowerAgain).toBe(found.lower)
+    expect(found.open).toEqual([
+      [found.upper, UPPER],
+      [found.lower, LOWER],
+    ])
+  })
+
   it("opens a finished session's runbook in a new session, and an agent's open one's in another, taking over neither", async () => {
     const on = machine(`${FORM}\n\n<Wrap id="done" />`)
     const finished = await start(
