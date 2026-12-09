@@ -216,6 +216,9 @@ describe("Validate Release in release.yml: the version is vX.Y.Z or vX.Y.Z-beta.
       "v1.0.0-beta.1-x",
       "v1.0.0-beta.1+build.1",
       "v1.0.0-beta1",
+      "xv1.0.0-beta.1",
+      "refs/tags/v1.0.0-beta.1",
+      "xv1.0.0",
       "V1.0.0-beta.1",
       "1.0.0-beta.1",
       "v01.0.0-beta.1",
@@ -247,6 +250,12 @@ describe("Validate Release in release.yml: the version is vX.Y.Z or vX.Y.Z-beta.
     expect(
       refusal(result, ["Input version is $'v1.0.0-beta.1\\n::set-output name=x::y':"]),
     ).toEqual(REFUSED)
+    expect(result.out.split("\n").filter((line) => line.startsWith("::"))).toHaveLength(1)
+  })
+
+  it("refuses a beta with a line break before it, shown on one line", () => {
+    const result = runScript(SCRIPT, ["\nv1.0.0-beta.1"])
+    expect(refusal(result, ["Input version is $'\\nv1.0.0-beta.1':"])).toEqual(REFUSED)
     expect(result.out.split("\n").filter((line) => line.startsWith("::"))).toHaveLength(1)
   })
 })

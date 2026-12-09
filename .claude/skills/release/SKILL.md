@@ -36,7 +36,7 @@ Stop and report the first check that fails.
    ```bash
    git fetch origin
    gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName'   # vPREV of a release
-   gh release list --exclude-drafts --limit 10 --json tagName,isPrerelease --jq '.[] | [.tagName, .isPrerelease] | @tsv'   # for a beta: the highest of these by semver is vPREV
+   gh release list --exclude-drafts --limit 10 --json tagName,isPrerelease --jq '.[] | [.tagName, .isPrerelease] | @tsv'   # for a beta: the highest vX.Y.Z or vX.Y.Z-beta.N by semver is vPREV, leaving out a vX.Y.Z marked pre-release
    gh release list --limit 10 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName'
    git log --oneline vPREV..origin/main
    ```
@@ -282,4 +282,4 @@ Read [media.md](media.md) before taking any: it builds the release commit and ru
 
 ## After publishing
 
-Installed apps pick the release up through `latest*.yml`. The first PR after a stable release empties `.github/release-notes/unreleased.md`. A fix after the tag ships as a patch release: start again at step 1. An installed beta is offered later betas and the stable release; no other app is ever offered a beta. A fix after a beta ships as the next beta.
+Installed apps pick the release up through `latest*.yml`. The first PR after a stable release empties `.github/release-notes/unreleased.md`. A fix after the tag ships as a patch release: start again at step 1. An installed beta is offered later betas and the stable release; no other app is ever offered a beta. Its check asks for the release's `beta*.yml` first, gets a 404, since none is published, and then reads that release's `latest*.yml`: the 404 in its log is expected. A fix after a beta ships as the next beta.
