@@ -1,6 +1,6 @@
 /**
  * The window: its title bar (`titleBar.tsx`), with the Header menu, the
- * runbook of the session the engine opened last, or a welcome screen when
+ * runbook of the session the engine lists last, or a welcome screen when
  * none is open,
  * and the command palette (`palette/`), which Cmd+K on macOS and Ctrl+K
  * elsewhere opens and closes. Main opens a runbook the command line names before it
@@ -71,8 +71,8 @@ const NOT_SHOWN = failureLines(", so the window can't show the runbook")
 const failed = (message: string) => Effect.succeed<Shown>({ _tag: "Failed", message })
 
 /**
- * What the engine has open, as the window shows it: the session a person
- * opened last (`shownSession`), not an agent's, the one main's File >
+ * What the engine has open, as the window shows it: the last listed of the
+ * sessions a person opened (`shownSession`), not an agent's, the one main's File >
  * Close Runbook closes. When the engine fails instead of answering, as a
  * runbook nested deep enough to overflow its stack makes it, the window
  * says so rather than asking forever.

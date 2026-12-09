@@ -299,16 +299,19 @@ describe("openFromUrl", () => {
     cliStatus: unused,
     invalidateCache: unused,
   }
-  const services = Layer.mergeAll(
-    git,
-    NodeFileSystemLive,
-    ChildProcessSpawnerLive,
-    makeTestEnvironment({}),
-    Layer.succeed(VcsCredentials, credentials),
-  )
+  /** What a clone runs on, with `vcs` for its credentials. */
+  const servicesOf = (vcs: VcsCredentialsShape) =>
+    Layer.mergeAll(
+      git,
+      NodeFileSystemLive,
+      ChildProcessSpawnerLive,
+      makeTestEnvironment({}),
+      Layer.succeed(VcsCredentials, vcs),
+    )
+  const services = servicesOf(credentials)
 
   /** Opens `source` from a URL, and gives how it went and the launches that wait to open after it. */
-  const open = (source: string) =>
+  const open = (source: string, on: typeof services = services) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const later = yield* makeLaterLaunches()
@@ -322,7 +325,7 @@ describe("openFromUrl", () => {
         )
         const waiting: ReadonlyArray<Launch> = yield* Queue.clear(later)
         return { result, waiting, lines }
-      }).pipe(Effect.provide(services)),
+      }).pipe(Effect.provide(on)),
     )
 
   it("clones the source's repository and has the runbook it names wait to open, in place of the shown one, as a remote runbook", async () => {
@@ -333,11 +336,32 @@ describe("openFromUrl", () => {
     expect(cloned).toEqual(["ssh://git@git.example.com/org/repo.git"])
     expect(waiting).toHaveLength(1)
     const [launch] = waiting
-    expect(launch).toMatchObject({ startedIn: undefined, inPlace: true, remote: true })
+    expect(launch).toMatchObject({
+      startedIn: undefined,
+      inPlace: true,
+      remote: "git::ssh://git@git.example.com/org/repo.git//runbooks/vpc",
+    })
     expect(launch?.argument?.startsWith(path.join(folder, "clones"))).toBe(true)
     expect(launch?.argument?.endsWith(path.join("repo", "runbooks", "vpc", "runbook.mdx"))).toBe(
       true,
     )
+    expect(lines).toEqual([])
+  })
+
+  it("sends the source of a URL with credentials in it as remote, with its user name and password gone", async () => {
+    // Over https, which asks for a token, and finds none.
+    const onHttps = servicesOf({ ...credentials, tokenForHost: () => Effect.succeed(undefined) })
+    // Built at runtime so secret scanners don't flag the fixture.
+    const password = ["FAKE", "SECRET1234"].join("")
+    const { result, waiting, lines } = await open(
+      `https://someone:${password}@git.example.com/org/repo.git//runbooks/vpc`,
+      onHttps,
+    )
+    expect(result).toEqual(Result.succeed(undefined))
+    expect(cloned).toEqual(["https://git.example.com/org/repo.git"])
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0]?.remote).toBe("https://git.example.com/org/repo.git//runbooks/vpc")
+    expect(JSON.stringify(waiting)).not.toContain(password)
     expect(lines).toEqual([])
   })
 
