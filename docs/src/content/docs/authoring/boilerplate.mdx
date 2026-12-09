@@ -313,7 +313,7 @@ echo 'regions=[{"value":"eastus","label":"East US"},{"value":"westus2","label":"
 
 The reference is `{{ fromJson .outputs.<block_id>.<output_name> }}` or `{{ .outputs.<block_id>.<output_name> }}`, alone. The field then behaves like a [default that uses a block output](#defaults-that-use-other-variables):
 
-- Until the block has run, the field says it's waiting for that block, with a link to it, and the block's Generate or Submit button stays disabled. When the block runs again with another list, the options follow.
+- Until the block has run and given its output, the field says "Waiting for `list_regions` to run. The options come from its output." in place of the dropdown or picker, with a link to the block, and the block's Generate or Submit button stays disabled. An AI agent sees the block in the field's `optionsWaitFor`. When the block runs again with another list, the options follow.
 - A value that isn't one of the options, such as a `default` the list doesn't have, is an error on the field until you pick one that is.
 - If the output isn't a JSON array of options, the field shows an error that names the block and the output. A [sensitive](/authoring/inputs-and-outputs/#sensitive-outputs) output can't be shown as options, so it's an error too.
 - If no block on the page has the id, the field shows an error and the block is red, as for a default.

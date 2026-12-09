@@ -866,6 +866,15 @@ const fieldViewFields = {
    */
   fromEarlierRun: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
   /**
+   * Each block whose output the field's options are, while it has not given
+   * it (it has not run, or its run failed or was reset): the field lists no
+   * options (`options`, or a list's `items`) until it does, and the window
+   * says so in place of the control. `unresolved` says it in words. Absent
+   * when the options are listed, when the runbook writes them, and when the
+   * output is the field's `error`.
+   */
+  optionsWaitFor: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
+  /**
    * The template the field holds, in parts, while it holds one a window
    * draws as chips: its linked default as written, or a value typed with
    * `{{ }}` in it that renders. What it comes to (`resolvedValue`) is its
@@ -2526,7 +2535,8 @@ const configuredKeys = {
    * For a task whose block folds parts of its frame, for an alias its
    * block's (`TaskBlock.folds`): its form and its run button, once a run
    * is done with a pass and findings, and through a run started from
-   * there, and its outputs, from the start. Absent: none.
+   * there, its outputs, from the start, and its log, which a run doesn't
+   * open, with the room of what a run adds held until it does. Absent: none.
    */
   folds: Schema.optionalKey(Schema.NonEmptyArray(TaskFold)),
   /**

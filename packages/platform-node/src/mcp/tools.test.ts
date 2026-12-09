@@ -2358,6 +2358,8 @@ describe("the MCP tools", () => {
       expect(before["region"]?.unresolved).toEqual([
         "Waits for regions to run: the options are its output names.",
       ])
+      // The agent gets the block itself, as the window does for its link.
+      expect(before["region"]?.optionsWaitFor).toEqual(["regions"])
 
       await call(mcp, "set_inputs", { session, block: "config", values: { project: "shop" } })
       expect((await call(mcp, "run_block", { session, block: "regions" })).isError).toBe(false)
@@ -2366,6 +2368,7 @@ describe("the MCP tools", () => {
       expect(after["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "shop-state" })
       expect(after["region"]?.options).toEqual(["us-east-1", "eu-west-1"])
       expect(after["region"]?.unresolved).toEqual([])
+      expect(after["region"]).not.toHaveProperty("optionsWaitFor")
 
       // A value it types with `{{ }}` in it renders as a default does: it sees both.
       const typed = "{{ .project }}-logs"

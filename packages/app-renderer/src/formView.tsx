@@ -86,6 +86,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { EarlierRunHint } from "./earlierRun.tsx"
+import { OptionsWaiting } from "./optionsWaiting.tsx"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
@@ -700,7 +701,16 @@ function FormField({
       )}
     </label>
   )
-  const box = (
+  // Options that are an output not given yet leave nothing to pick: the line says what they wait for.
+  const waiting =
+    field.optionsWaitFor === undefined ? null : (
+      <OptionsWaiting
+        name={markedOneLine(field.name)}
+        blocks={field.optionsWaitFor}
+        onPage={onPage}
+      />
+    )
+  const box = waiting ?? (
     <Control
       id={id}
       labelId={labelId}
@@ -797,7 +807,9 @@ function FormField({
   if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
     return (
       <div className="form-field" data-testid={`field-${markedOneLine(field.name)}`} onBlur={leave}>
-        <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
+        {waiting ?? (
+          <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
+        )}
         <ValueNote value={value} />
         {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
       </div>
@@ -1011,7 +1023,8 @@ function Control(props: ControlProps) {
       // The names a view's slot gave are a list's choices, whatever the field's own items say.
       if (props.options !== undefined)
         return <ChoicesControl {...props} field={field} shown={{ options: props.options }} />
-      // Options still to come, or none, leave a list for typing its items.
+      // A list with no options is typed; one whose options are still to come draws
+      // no control (`OptionsWaiting`).
       const { items } = field
       if (items?._tag === "Choices" && (items.options ?? []).length > 0)
         return <ChoicesControl {...props} field={field} shown={items} />

@@ -38,7 +38,10 @@
  *   draws no form, and no run button, while a run is done with a pass and
  *   findings, which its view draws in the form's place, as today's
  *   GitClone's summary, and starts its outputs folded. A run started from
- *   there keeps the form folded, and its view the findings, until it ends;
+ *   there keeps the form folded, and its view the findings, until it ends.
+ *   One that folds its log keeps it closed through a run, and holds, unseen,
+ *   the room of the status line and of the outputs' bar while it has none
+ *   (`holdsSize`), so the block keeps its size through a run;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/viewMap`), or its class's default. A display block's
  *   view gets its props filled when they read a value, but those its block
@@ -345,6 +348,18 @@ const FRAME_LAYER = {
 } as const
 
 const FRAME_STYLE = { ...FRAME_LAYER, ...FRAME_TEXT } as const
+
+/** What a part drawn only for its room wears: out of sight, and out of the tab order. */
+const UNSEEN = { visibility: "hidden" } as const
+
+/**
+ * Whether a block holds its size through its runs (`TaskFold` "log"): the
+ * frame keeps, unseen, the room of what a run adds, the status line and the
+ * outputs' bar, so the block never changes size.
+ */
+function holdsSize(block: Configured): boolean {
+  return block.class === "task" && block.folds?.includes("log") === true
+}
 
 /**
  * Whether a configured block of `kind` draws all of itself, so the frame
@@ -787,6 +802,7 @@ export function BlockFrame({
                 <Status
                   status={status}
                   blockersAtActions={block.class === "task"}
+                  holdsRoom={block._tag === "Configured" && holdsSize(block)}
                   onPage={onPage}
                   running={runWords(task).running}
                   done={runWords(task).done}
@@ -1015,6 +1031,7 @@ function messageOf(
 function Status({
   status,
   blockersAtActions,
+  holdsRoom,
   onPage,
   running,
   done,
@@ -1025,6 +1042,8 @@ function Status({
   readonly status: BlockStatus
   /** A task says what it waits for at its buttons, as today's do (`TaskView`), not here. */
   readonly blockersAtActions: boolean
+  /** The block holds its size (`holdsSize`): where the frame draws no line, it keeps the room of one. */
+  readonly holdsRoom: boolean
   readonly onPage: ReadonlySet<string>
   /** What it says while the block runs (`runWords`). */
   readonly running: string
@@ -1037,14 +1056,22 @@ function Status({
   /** It was cancelled after a done run, whose outputs it keeps (`BlockView.keptOutputs`). */
   readonly kept: boolean
 }) {
+  // The line's own element and class, so the room it holds is its height. Its text is a no-break
+  // space: a plain one alone collapses, and the line would hold no room.
+  const held = holdsRoom ? (
+    <p className="block-status" aria-hidden="true" style={UNSEEN}>
+      {"\u00a0"}
+    </p>
+  ) : null
   switch (status._tag) {
     // Nothing, as today's: a ready block's buttons say it can run, and an
-    // empty field says under it that it needs a value.
+    // empty field says under it that it needs a value. A block that holds
+    // its size keeps the room of the line its run brings.
     case "Idle":
     case "NeedsInput":
-      return null
+      return held
     case "Blocked":
-      return blockersAtActions ? null : <Blockers by={status.by} onPage={onPage} cancel={cancel} />
+      return blockersAtActions ? held : <Blockers by={status.by} onPage={onPage} cancel={cancel} />
     case "Running":
       return <p className="block-status">{message ?? `${running}...`}</p>
     case "Done":
@@ -1419,7 +1446,7 @@ function Foot({
     (block.effects.includes("process") || (task.log?.total ?? 0) > 0)
   if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
   // Its own view shows what a run found, so its foot stays as it was through the run.
-  const quiet = block.class === "task" && block.folds?.includes("log") === true
+  const quiet = holdsSize(block)
   return (
     <div className="block-foot" data-panel-tone={toneOf(task?.status)}>
       {log && task?.plan !== undefined ? (
@@ -2225,7 +2252,7 @@ function Outputs({
   readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
   /** Folded until the person opens them (`DocumentBlock.folds`). */
   readonly startsFolded?: boolean
-  /** With none, the bar's room is held, unseen, so the block doesn't grow when they come (`TaskFold` "log"). */
+  /** With none, the bar is drawn unseen, so its room is held and the block doesn't grow when they come (`holdsSize`). */
   readonly holdsRoom?: boolean
   readonly fromEarlierRun?: boolean
 }) {
@@ -2234,16 +2261,9 @@ function Outputs({
   // Whose button was clicked last: an output's name, or Copy JSON's. It shows the check mark while the copy is Copied.
   const [last, setLast] = useState<string | typeof ALL>()
   const named = Object.entries(outputs)
-  if (named.length === 0)
-    return holdsRoom ? (
-      <div className="block-outputs-box" aria-hidden="true" style={{ visibility: "hidden" }}>
-        <div className="block-outputs-bar">
-          <button type="button" tabIndex={-1}>
-            View Outputs (0)
-          </button>
-        </div>
-      </div>
-    ) : null
+  // The bar of none, drawn as the bar of some is, so its room can't differ from it.
+  const held = named.length === 0
+  if (held && !holdsRoom) return null
   const copy = (what: string | typeof ALL, text: string) => {
     setLast(what)
     return copyText(text)
@@ -2257,7 +2277,12 @@ function Outputs({
   )
   const CopiedJson = copied?.what === ALL ? Check : Copy
   return (
-    <div className="block-outputs-box">
+    <div
+      className="block-outputs-box"
+      aria-hidden={held ? "true" : undefined}
+      style={held ? UNSEEN : undefined}
+      inert={held || undefined}
+    >
       <div className="block-outputs-bar">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
@@ -2292,11 +2317,11 @@ function Outputs({
         </p>
       ) : null}
       <div className="block-outputs-list">
-        <div className="block-outputs-head" aria-hidden="true" hidden={!open}>
+        <div className="block-outputs-head" aria-hidden="true" hidden={!open || held}>
           <span>Name</span>
           <span>Value</span>
         </div>
-        <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
+        <dl className="block-outputs" aria-label="Outputs" hidden={!open || held}>
           {named.map(([name, output]) => (
             <Fragment key={name}>
               <dt>{name}</dt>
