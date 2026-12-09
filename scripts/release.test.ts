@@ -294,6 +294,12 @@ describe("Validate Release in release.yml: the inputs, the gates and the draft",
     ])
   })
 
+  it("tells whoever starts it that the version is vX.Y.Z or a beta, vX.Y.Z-beta.N", () => {
+    const version = at(at(at(at(workflow, "on"), "workflow_dispatch"), "inputs"), "version")
+    expect(at(version, "description")).toContain("vX.Y.Z (e.g. v1.0.2)")
+    expect(at(version, "description")).toContain("vX.Y.Z-beta.N (e.g. v1.1.0-beta.1)")
+  })
+
   it("runs one release of a version at a time, cancelling none, so two runs can't each create a draft", () => {
     expect(at(workflow, "concurrency")).toEqual({
       group: "release-${{ inputs.version }}",
