@@ -5,7 +5,9 @@
  *
  * - A session is one row, found by its runbook's path, and each block's
  *   latest state of each kind: a form's values (`values`), a run or a
- *   submit (`run`), a Ready credential's login (`credential`). Saving one
+ *   submit (`run`), a Ready credential's login (`credential`), values
+ *   entered in place of outputs (`entered`), a person's mark that the
+ *   block is done (`markedDone`). Saving one
  *   replaces the block's last of its kind: the engine resumes only the
  *   latest, so nothing older is kept. What the session holds of its own,
  *   the generated files the person reviewed (`review`), is saved the same
@@ -16,7 +18,7 @@
  *   secret.
  * - Each state saved records the runbook's content hash and the hash of
  *   each file its block names (`resumeOf`).
- * - A session a run finished (`SessionSaver.finish`) is never resumed: the
+ * - A session a run or a mark finished (`SessionSaver.finish`) is never resumed: the
  *   runbook's next open, while it is the most recently used, starts a new
  *   session, which is told when it finished (`LatestSession`).
  * - Nothing here fails a session. A read the database refuses is logged,
@@ -367,9 +369,19 @@ export const SavedEntered = Schema.Struct({
 })
 export type SavedEntered = typeof SavedEntered.Type
 
+/**
+ * That a person marked the block done (`MarkDone`). It holds nothing: the
+ * block's state of this kind is the mark, and taking the mark off drops it.
+ * Only `{}` is read. `Schema.Struct({})` takes any value that is not null,
+ * so the payload is a record with no key a value could have.
+ */
+export const SavedMarkedDone = Schema.Record(Schema.String, Schema.Never)
+export type SavedMarkedDone = typeof SavedMarkedDone.Type
+
 export type Saved =
   | { readonly kind: "values"; readonly payload: SavedValues }
   | { readonly kind: "entered"; readonly payload: SavedEntered }
+  | { readonly kind: "markedDone"; readonly payload: SavedMarkedDone }
   | { readonly kind: "run"; readonly payload: SavedRun }
   | { readonly kind: "credential"; readonly payload: SavedCredential }
   | { readonly kind: "review"; readonly payload: SavedReview }
@@ -381,6 +393,7 @@ const jsonOf = <S extends Schema.Top>(schema: S) =>
 
 const valuesJson = jsonOf(SavedValues)
 const enteredJson = jsonOf(SavedEntered)
+const markedDoneJson = jsonOf(SavedMarkedDone)
 const runJson = jsonOf(SavedRun)
 const credentialJson = jsonOf(SavedCredential)
 const reviewJson = jsonOf(SavedReview)
@@ -391,6 +404,8 @@ function encodePayload(saved: Saved): string {
       return Schema.encodeSync(valuesJson)(saved.payload)
     case "entered":
       return Schema.encodeSync(enteredJson)(saved.payload)
+    case "markedDone":
+      return Schema.encodeSync(markedDoneJson)(saved.payload)
     case "run":
       return Schema.encodeSync(runJson)(saved.payload)
     case "credential":
@@ -409,6 +424,11 @@ function decodePayload(kind: string, json: string): Option.Option<Saved> {
       }))
     case "entered":
       return Option.map(Schema.decodeUnknownOption(enteredJson)(json), (payload): Saved => ({
+        kind,
+        payload,
+      }))
+    case "markedDone":
+      return Option.map(Schema.decodeUnknownOption(markedDoneJson)(json), (payload): Saved => ({
         kind,
         payload,
       }))
@@ -465,7 +485,7 @@ export interface SavedSession {
   readonly trusted: Option.Option<ContentHash>
   /** The event sequence it resumes from (`SEQUENCE_RESERVE`). */
   readonly nextSequence: number
-  /** When a run finished it, if one did: only `saved` gives one that did. */
+  /** When a run or a mark finished it, if one did: only `saved` gives one that did. */
   readonly finishedAt: Option.Option<number>
   /** The folder it was last launched from, if any, which it keeps when a launch names none. */
   readonly launchedFrom: Option.Option<string>
@@ -489,7 +509,7 @@ export interface SavedRow {
 export type LatestSession =
   /** It is read, and the next open resumes it. */
   | { readonly _tag: "Resumable"; readonly session: SavedSession }
-  /** A run finished it, the session `name`, at `at`: the next open starts a new session. */
+  /** A run or a mark finished it, the session `name`, at `at`: the next open starts a new session. */
   | { readonly _tag: "Finished"; readonly at: number; readonly name: string }
   /** The runbook has none, or it cannot be read. */
   | { readonly _tag: "None" }
@@ -513,6 +533,8 @@ export function savedReviewIn(saved: SavedSession): Option.Option<SavedReview> {
 export interface Resume {
   readonly values: ReadonlyMap<BlockId, SavedValues>
   readonly entered: ReadonlyMap<BlockId, SavedEntered>
+  /** The blocks a person marked done (`MarkDone`). */
+  readonly markedDone: ReadonlySet<BlockId>
   readonly runs: ReadonlyMap<BlockId, SavedRun>
   readonly credentials: ReadonlyMap<BlockId, SavedCredential>
   readonly resumed: Resumed
@@ -556,8 +578,8 @@ export const sameRecord = (
 
 /**
  * What a resumed session of `document` takes back from `saved`:
- * - Form values, values entered in place of outputs, and credentials,
- *   saved by this version or an older one.
+ * - Form values, values entered in place of outputs, marks that a block
+ *   is done, and credentials, saved by this version or an older one.
  * - A run or submit only if this version saved it, for the runbook as it
  *   is now and the files its block names as they are now.
  * - Nothing a newer version saved, nothing that cannot be read, and
@@ -574,6 +596,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
   )
   const values = new Map<BlockId, SavedValues>()
   const entered = new Map<BlockId, SavedEntered>()
+  const markedDone = new Set<BlockId>()
   const runs = new Map<BlockId, SavedRun>()
   const credentials = new Map<BlockId, SavedCredential>()
   const older = new Map<number, Set<BlockId>>()
@@ -607,6 +630,9 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
         break
       case "entered":
         entered.set(block, state.payload)
+        break
+      case "markedDone":
+        markedDone.add(block)
         break
       case "credential":
         credentials.set(block, state.payload)
@@ -651,6 +677,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
   return {
     values,
     entered,
+    markedDone,
     runs,
     credentials,
     resumed: {
@@ -706,7 +733,7 @@ export interface SessionSaver {
    */
   readonly runbookChanged: (hash: ContentHash) => Effect.Effect<void>
   /**
-   * Saves that a run finished the session at `at`, epoch milliseconds
+   * Saves that a run or a mark finished the session at `at`, epoch milliseconds
    * (`TaskBlock.finishesSession`): once saved, a later call changes nothing.
    */
   readonly finish: (at: number) => Effect.Effect<void, SessionDatabaseError>
@@ -724,10 +751,10 @@ export interface SessionSaver {
 export interface SessionStoreShape {
   /**
    * What the runbook's saved sessions leave its next open: the most
-   * recently used one, read, unless a run finished it. Then the most
+   * recently used one, read, unless a run or a mark finished it. Then the most
    * recently used unfinished one used since the runbook's last finish, as
    * today's app resumes (`latestUnfinishedSinceFinish`), or else when the
-   * run finished it. None when it has none.
+   * run or the mark finished it. None when it has none.
    */
   readonly latest: (runbook: string) => Effect.Effect<LatestSession>
   /**
@@ -746,7 +773,7 @@ export interface SessionStoreShape {
     readonly createdAt: number
     /** The session's first event sequence. */
     readonly firstSequence: number
-    /** When a run finished it, for a finished session the person resumed: it stays finished. */
+    /** When a run or a mark finished it, for a finished session the person resumed: it stays finished. */
     readonly finishedAt?: Option.Option<number>
     /** The folder the person launched it from, if any (`LaunchRunbook.launchedFrom`). */
     readonly launchedFrom?: Option.Option<string>

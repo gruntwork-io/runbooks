@@ -107,6 +107,7 @@ function drawn(
     nextFiles: NO_NEXT_FILES,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
+    markDone: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,

@@ -22,6 +22,7 @@
       "@runbooks/blocks/viewMap": ["../../blocks/viewMap.ts"],
       "@runbooks/ui/app-modal": ["../ui/src/app-modal.tsx"],
       "@runbooks/ui/button": ["../ui/src/button/index.ts"],
+      "@runbooks/ui/celebrate": ["../ui/src/celebrate.ts"],
       "@runbooks/ui/clipboard": ["../ui/src/clipboard.ts"],
       "@runbooks/ui/cn": ["../ui/src/cn.ts"],
       "@runbooks/ui/command": ["../ui/src/command.tsx"],

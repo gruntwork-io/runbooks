@@ -62,7 +62,7 @@ export const MIGRATIONS = [
      payload BLOB NOT NULL,
      PRIMARY KEY (session_id, block, kind)
    ) STRICT;`,
-  // When a run finished the session (`SessionRow.finishedAt`).
+  // When a run or a mark finished the session (`SessionRow.finishedAt`).
   "ALTER TABLE sessions ADD COLUMN finished_at INTEGER;",
   // The session's name (`SessionRow.name`). One saved before sessions had
   // names is named by its id, which no other session has.

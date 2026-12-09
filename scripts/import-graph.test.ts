@@ -278,8 +278,8 @@ describe("each file of the core and the blocks", () => {
   it("is found", () => {
     expect(files).toContain("packages/core/src/engine/session.ts")
     expect(files).toContain("blocks/command/block.ts")
-    expect(files).toContain("blocks/finish/celebrate.ts")
-    expect(files.filter(isView)).toContain("blocks/finish/celebrate.ts")
+    expect(files).toContain("blocks/git-clone/useListing.ts")
+    expect(files.filter(isView)).toContain("blocks/git-clone/useListing.ts")
     expect(files.filter(isView)).not.toContain("blocks/finish/block.ts")
   })
 

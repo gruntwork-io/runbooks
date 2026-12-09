@@ -5,8 +5,8 @@
  * finished one, with a session open or none:
  *
  * - Every saved session, grouped by runbook, the runbook the window shows
- *   first, each with when it was last used, and Finished when a run
- *   finished it. A filter narrows them by name or runbook.
+ *   first, each with when it was last used, and Finished when a run or a
+ *   mark finished it. A filter narrows them by name or runbook.
  * - A click opens one in place of the session the window shows
  *   (`ResumeSession`), which closes and stays saved. The window then asks
  *   again what is shown (`onOpened`): the one that opened, which the
