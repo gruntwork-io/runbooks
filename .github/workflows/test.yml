@@ -464,6 +464,12 @@ jobs:
         shell: bash
         run: just check-packaged-cli resources/bin
 
+      # git on Windows checks text files out with CRLF unless told not to. It
+      # runs after the CLI, so a failing run names both.
+      - name: Check the fixtures out with LF
+        if: ${{ !cancelled() }}
+        run: bun test scripts/source/fixture-line-endings.test.ts
+
   # `runbooks test` over every fixture in testdata/, through the
   # baseline gate's fixture runner (baseline/gate/fixtures.ts): it applies the
   # behaviour-change patches to a copy of testdata/ and runs packages/cli from
