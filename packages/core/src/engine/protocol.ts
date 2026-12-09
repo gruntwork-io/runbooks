@@ -1635,12 +1635,14 @@ const viewKeys = {
   credential: Schema.optionalKey(CredentialState),
   /**
    * The credential actions (`ActOnCredential`'s `action._tag`) the block's
-   * state takes now: one left out is refused `NotAllowed`. A view offers
-   * an action's button only while it is here, as Check again, which a
-   * block that looks in no source (detectCredentials off) takes only
-   * from Unavailable and Ready. While detection waits for the block a
-   * source names, CheckAgain alone. Absent while it takes none, as before
-   * its lifecycle starts: its `actions` lack `credential` then.
+   * state takes now: one left out is refused `NotAllowed`, and one listed
+   * can still be refused, as `NotOffered` where the block offers no such
+   * level, method or target. A view offers an action's button only while
+   * it is here, as Check again, which a block that looks in no source
+   * (detectCredentials off) takes only from Unavailable and Ready. While
+   * detection waits for the block a source names, CheckAgain alone.
+   * Absent while it takes none, as before its lifecycle starts: its
+   * `actions` lack `credential` then.
    */
   credentialActions: Schema.optionalKey(
     Schema.NonEmptyArray(
