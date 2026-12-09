@@ -4718,6 +4718,32 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       ])
     })
 
+    it("offers no switch to a block with a level chosen after sign-in that it doesn't pin, as its new login would need a choice and the old one would have none to go back to", async () => {
+      const AFTER = { name: "account", label: "Account", chosen: "afterSignIn" } as const
+      /** A login that has the account too, so the block is Ready with it. */
+      const withAccount = (pins: Record<string, string>): Identity => ({
+        ...atHost(pins["host"] ?? ""),
+        targets: {
+          host: { id: pins["host"] ?? "", name: pins["host"] ?? "" },
+          account: { id: "acct", name: "acct" },
+        },
+      })
+      const offered: Array<unknown> = []
+      for (const provider of [
+        // The host the form asks, and nothing after sign-in: offered.
+        holding(),
+        // A level after sign-in the block leaves to the person: no switch.
+        holding(() => HOSTS, { ...GIT_INFO, levels: [FORM_HOST, AFTER] }, withAccount),
+      ])
+        await withCloud(FORM_BLOCK, { git: provider }, (rb) =>
+          Effect.gen(function* () {
+            const state = yield* readyBlock(rb)
+            offered.push(state._tag === "Ready" ? (state.switch ?? "none") : "moved")
+          }),
+        )
+      expect(offered).toEqual([{ level: "host", label: "Host" }, "none"])
+    })
+
     it("lists the hosts and the methods and waits, keeping the detected login: nothing is signed out, and Cancel goes back to it as it was", async () => {
       await withCloud(runbookOf(FORM_BLOCK, DEPLOY_GIT), { git: holding() }, (rb) =>
         Effect.gen(function* () {
@@ -5093,6 +5119,98 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
           }),
         { settings: testSettingsStore({ agentAccess: true }) },
       )
+    })
+
+    /**
+     * The providers the engine opened and the ones it closed, counted at the
+     * scope each is opened in: the block's own, and the one each switch's
+     * sign-in runs on. `holding`'s providers are the scripted ones.
+     */
+    const counting = () => {
+      const counts = { opened: 0, closed: 0 }
+      const layer = Layer.effect(
+        CredentialProviders,
+        Effect.gen(function* () {
+          const inner = yield* CredentialProviders
+          return {
+            open: (name: string, config: ProviderConfig) =>
+              Effect.gen(function* () {
+                const provider = yield* inner.open(name, config)
+                counts.opened += 1
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    counts.closed += 1
+                  }),
+                )
+                return provider
+              }),
+          }
+        }),
+      ).pipe(Layer.provide(testCredentialProviders({ git: holding() }, [])))
+      return { counts, layer }
+    }
+
+    it("closes every provider it opens: the one a switch leaves, a refused or given-up sign-in's, and one a closed session leaves running", async () => {
+      const { counts, layer } = counting()
+      await withCloud(
+        FORM_BLOCK,
+        {},
+        (rb) =>
+          Effect.gen(function* () {
+            /** Waits for the providers open to be `count`: a close follows the move that frees it. */
+            const open = (count: number) =>
+              Effect.gen(function* () {
+                for (let i = 0; i < 100 && counts.opened - counts.closed !== count; i++)
+                  yield* Effect.sleep("10 millis")
+                return counts.opened - counts.closed
+              })
+            yield* readyBlock(rb)
+            // The block's own, and no other.
+            expect(yield* open(1)).toBe(1)
+            expect(counts.opened).toBe(1)
+            const form = Effect.gen(function* () {
+              yield* rb.act("git", { _tag: "Switch", level: "host" })
+              yield* rb.until("git", "Switching")
+            })
+            const cancel = Effect.gen(function* () {
+              yield* rb.act("git", { _tag: "Cancel" })
+              yield* rb.until("git", "Ready")
+            })
+            // A sign-in the block refuses: its provider is closed once the form is back.
+            yield* form
+            yield* rb.act("git", withToken("expiring", "gitlab.com"))
+            yield* rb.until("git", "SigningIn")
+            expect(yield* open(1)).toBe(1)
+            expect(counts.opened).toBe(2)
+            // A sign-in the provider refuses.
+            yield* rb.act("git", withToken("bad", "gitlab.com"))
+            expect(yield* open(1)).toBe(1)
+            expect(counts.opened).toBe(3)
+            // A sign-in given up while it waits: its provider is open meanwhile, and closed after.
+            yield* rb.act("git", withToken("wait", "gitlab.com"))
+            expect(yield* open(2)).toBe(2)
+            yield* rb.act("git", { _tag: "Cancel" })
+            expect(yield* open(1)).toBe(1)
+            // The form's Cancel opens none.
+            yield* cancel
+            expect(yield* open(1)).toBe(1)
+            expect(counts.opened).toBe(4)
+            // A sign-in accepted: the block has the new provider, and the one it had is closed.
+            yield* form
+            yield* rb.act("git", withToken("glpat-NEW", "gitlab.com"))
+            yield* rb.until("git", "Ready")
+            expect(yield* open(1)).toBe(1)
+            expect(counts.opened).toBe(5)
+            // A session closed with a sign-in waiting, as the app closing does.
+            yield* form
+            yield* rb.act("git", withToken("wait", "gitlab.com"))
+            expect(yield* open(2)).toBe(2)
+          }),
+        { providers: layer },
+      )
+      // Closed with the session: each provider opened was closed, the one that was waiting too.
+      expect(counts.opened).toBe(6)
+      expect(counts.closed).toBe(counts.opened)
     })
 
     it("opens the provider of a sign-in for the switch alone, and the block has it only once the sign-in is accepted: a refused one, and one given up, close theirs", async () => {
