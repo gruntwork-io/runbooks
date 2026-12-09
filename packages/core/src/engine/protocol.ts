@@ -2516,7 +2516,8 @@ const configuredKeys = {
    * For a task whose block folds parts of its frame, for an alias its
    * block's (`TaskBlock.folds`): its form and its run button, once a run
    * is done with a pass and findings, and through a run started from
-   * there, and its outputs, from the start. Absent: none.
+   * there, its outputs, from the start, and its log, which a run doesn't
+   * open, with the room of what a run adds held until it does. Absent: none.
    */
   folds: Schema.optionalKey(Schema.NonEmptyArray(TaskFold)),
   /**

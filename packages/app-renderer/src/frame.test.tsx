@@ -3199,7 +3199,7 @@ describe("a task's default view", () => {
     })
   })
 
-  it("keeps the log of a block that folds its log closed through a run, and the room of its outputs' bar held while it has none", () => {
+  it("keeps the log of a block that folds its log closed through a run, and the room of its outputs' bar held while it has none, drawn as the bar is", () => {
     const drawn = (
       status: Record<string, unknown>,
       outputs: Record<string, unknown>,
@@ -3236,28 +3236,88 @@ describe("a task's default view", () => {
           />
         </FollowingContext>,
       )
-      const reserved = globalThis.document.querySelector('.block-outputs-box[aria-hidden="true"]')
+      const reserved = globalThis.document.querySelector<HTMLElement>(
+        '.block-outputs-box[aria-hidden="true"]',
+      )
       return {
         logOpen: screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded"),
-        reserved: reserved !== null && reserved.getAttribute("style")?.includes("hidden") === true,
+        // Out of sight, and its buttons out of the tab order.
+        reserved:
+          reserved !== null &&
+          reserved.style.visibility === "hidden" &&
+          reserved.hasAttribute("inert"),
         bars: screen.queryAllByRole("button", { name: /^View Outputs/ }).length,
+        // Each element of the bar, whose height is the room: the held bar can't differ from the real one.
+        bar: Array.from(globalThis.document.querySelectorAll(".block-outputs-bar *"), (element) =>
+          [element.localName, element.getAttribute("class")].join("."),
+        ),
       }
     }
     const shown = { region: { _tag: "Shown", value: "eu" } }
     // A running run opens its log, and a block with no outputs has no bar.
-    expect(drawn({ _tag: "Running" }, {})).toEqual({ logOpen: "true", reserved: false, bars: 0 })
-    // One that folds its log keeps it closed through the run, and holds the bar's room.
-    expect(drawn({ _tag: "Running" }, {}, ["log"])).toEqual({
-      logOpen: "false",
-      reserved: true,
-      bars: 0,
-    })
-    // Its outputs, once it has them, take that room: the bar is real, and nothing is held.
-    expect(drawn({ _tag: "Done", outcome: "success" }, shown, ["log"])).toEqual({
-      logOpen: "false",
+    expect(drawn({ _tag: "Running" }, {})).toEqual({
+      logOpen: "true",
       reserved: false,
-      bars: 1,
+      bars: 0,
+      bar: [],
     })
+    // One that folds its log keeps it closed through the run, and holds the bar's room.
+    const held = drawn({ _tag: "Running" }, {}, ["log"])
+    expect(held).toMatchObject({ logOpen: "false", reserved: true, bars: 0 })
+    // Its outputs, once it has them, take that room: the bar is real, and nothing is held.
+    const real = drawn({ _tag: "Done", outcome: "success" }, shown, ["log"])
+    expect(real).toMatchObject({ logOpen: "false", reserved: false, bars: 1 })
+    // The held bar draws every part the real one does, Copy JSON among them, so it takes the same room.
+    expect(held.bar).toEqual(real.bar)
+    expect(held.bar.length).toBeGreaterThan(0)
+  })
+
+  it("holds the room of its status line, unseen, while a block that folds its log has none to draw, and draws it as it was for a block that doesn't", () => {
+    const drawn = (status: Record<string, unknown>, folds?: string[]) => {
+      cleanup()
+      render(
+        <FollowingContext value={followingViews(view("check", status))}>
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "check", ...(folds === undefined ? {} : { folds }) })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      // Each status line of the frame: its words, or "held" for the one drawn only for its room:
+      // unseen, and holding a no-break space, since a plain space alone collapses to no height.
+      return Array.from(
+        globalThis.document.querySelectorAll<HTMLElement>(".block > .block-status"),
+        (line) =>
+          line.getAttribute("aria-hidden") === "true" &&
+          line.style.visibility === "hidden" &&
+          line.textContent === "\u00a0"
+            ? "held"
+            : line.textContent,
+      )
+    }
+    const idle = { _tag: "Idle" }
+    const blocked = {
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: "build", capability: "run" }],
+    }
+    // A block that holds its size has a line's room in every state that draws none.
+    expect(drawn(idle, ["log"])).toEqual(["held"])
+    expect(drawn(blocked, ["log"])).toEqual(["held"])
+    expect(drawn({ _tag: "NeedsInput", fields: ["region"] }, ["log"])).toEqual(["held"])
+    // Its run draws the line itself, in the room: one line, not two.
+    expect(drawn({ _tag: "Running" }, ["log"])).toEqual(["Running..."])
+    expect(drawn({ _tag: "Done", outcome: "success" }, ["log"])).toEqual(["Done"])
+    const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "Install jq." } }
+    expect(drawn(failed, ["log"])).toEqual([expect.stringContaining("Install jq.")])
+    // A block that folds no log, or no part, draws no line before a run, as today's.
+    expect(drawn(idle)).toEqual([])
+    expect(drawn(idle, ["outputs"])).toEqual([])
+    expect(drawn(blocked)).toEqual([])
+    expect(drawn({ _tag: "Running" })).toEqual(["Running..."])
   })
 
   it("opens a run's log when its first lines come, though the window never saw it running, and its prompt names the runbook", async () => {

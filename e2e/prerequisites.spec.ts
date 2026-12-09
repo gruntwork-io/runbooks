@@ -11,9 +11,10 @@
  *
  * As the old web/e2e/prerequisites.spec.ts, one block fails, is checked
  * again and warns, against a stand-in tool on PATH whose version the test
- * changes between the checks, and its view keeps its height and each
- * tool's place at every change between. The view is what the block draws:
- * the frame below it draws the log and the outputs, which grow.
+ * changes between the checks, and the whole block, its frame and the log
+ * and outputs bar below its view with it, keeps its height and each
+ * tool's place at every change between. The view's height is watched too,
+ * so a change in it can't hide in the frame's.
  *
  * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
@@ -46,27 +47,30 @@ tools:
 </Prerequisites>
 `
 
-/** What the view looks like at one moment: its height, each tool's offset from its top, and its message. */
+/** What the block looks like at one moment: its height and its view's, and each tool's offset from the block's top. */
 interface Layout {
   readonly height: number
+  readonly viewHeight: number
   readonly tools: Readonly<Record<string, number>>
 }
 
 /**
- * Records, from now on, each layout `view` takes that differs from the one
+ * Records, from now on, each layout `block` takes that differs from the one
  * before, on every change inside it and every change of its size, and each
  * message its status line shows. Returns a reader of both.
  */
 async function recordLayouts(
-  view: Locator,
+  block: Locator,
 ): Promise<() => Promise<{ layouts: Layout[]; messages: string[] }>> {
-  await view.evaluate((element) => {
+  await block.evaluate((element) => {
     const seen: { layouts: Layout[]; messages: string[] } = { layouts: [], messages: [] }
     Object.assign(globalThis, { prerequisitesSeen: seen })
     const record = () => {
       const box = element.getBoundingClientRect()
+      const view = element.querySelector('ul[aria-label="Tools"]')?.parentElement
       const layout: Layout = {
         height: box.height,
+        viewHeight: view?.getBoundingClientRect().height ?? 0,
         tools: Object.fromEntries(
           Array.from(element.querySelectorAll<HTMLElement>('[data-testid^="tool-"]'), (tool) => [
             tool.dataset["testid"] ?? "",
@@ -88,7 +92,7 @@ async function recordLayouts(
     new ResizeObserver(record).observe(element)
   })
   return () =>
-    view.evaluate(() => {
+    block.evaluate(() => {
       const seen = Reflect.get(globalThis, "prerequisitesSeen") as {
         layouts: Layout[]
         messages: string[]
@@ -245,7 +249,7 @@ test.describe("Prerequisites in the window", () => {
     )
   })
 
-  test("keeps its view's height and each tool's place as one block fails, is checked again and warns", async ({
+  test("keeps its block's height and each tool's place as one block fails, is checked again and warns", async ({
     launch,
   }, testInfo) => {
     // The stand-in, on PATH from launch, answers 1.0.0 until the test changes it.
@@ -283,7 +287,7 @@ test.describe("Prerequisites in the window", () => {
     const standInTool = view.locator('[data-testid="tool-runbooks-e2e-stand-in"]')
     const optionalTool = view.locator('[data-testid="tool-runbooks-e2e-optional-tool"]')
     const standInHint = view.locator('[data-testid="install-runbooks-e2e-stand-in"]')
-    const seen = await recordLayouts(view)
+    const seen = await recordLayouts(block)
 
     await block.getByRole("button", CHECK).click()
     await expect(block).toHaveAttribute("data-status", "Failed")
@@ -301,7 +305,7 @@ test.describe("Prerequisites in the window", () => {
     await expect(standInHint).toBeHidden()
     await expect(optionalTool).toHaveAttribute("data-status", "missing")
 
-    // The view was watched through both checks, and kept one layout throughout.
+    // The block was watched through both checks, and kept one layout throughout.
     const { layouts, messages } = await seen()
     expect(messages).toEqual(
       expect.arrayContaining([
