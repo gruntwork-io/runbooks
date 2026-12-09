@@ -1,15 +1,23 @@
 /**
  * Holds the app's start until the fixture reads main's output (fixtures.ts),
- * and on macOS keeps a test's window from taking the person's focus.
+ * keeps what main itself writes to its standard output and error apart from
+ * what Chromium's processes write to the same descriptors
+ * (`globalThis.runbooksE2eWrites`, main-writes.mjs), and on macOS keeps a
+ * test's window from taking the person's focus.
  * Electron loads it into main with `-r`, after Playwright's loader and
  * before the app. Playwright lets `app.whenReady()` resolve before
  * `electron.launch` returns, and its own readers take main's stdout and
  * stderr from the spawn, so what main writes before the fixture listens
  * never reaches the fixture. Here `app.whenReady()` resolves only once the
- * fixture calls `globalThis.runbooksE2eStart()`.
+ * fixture calls `globalThis.runbooksE2eStart()`. The app asks for
+ * `app.whenReady()` once its top level has run, so `globalThis.runbooksE2eLoaded`,
+ * which settles then, says every listener the app registers before it is
+ * ready is in place: a test can act on the app as the OS does before it
+ * starts (`LaunchOptions.beforeStart`).
  */
 import fs from "node:fs"
 import { app, BrowserWindow } from "electron"
+import { keepWrites } from "./main-writes.mjs"
 
 // Electron leaves `-r <this file>` in main's argv, where the app would take
 // this file for the runbook to open. Playwright's loader has taken its own.
@@ -25,8 +33,16 @@ let start
 const started = new Promise((resolve) => {
   start = resolve
 })
-app.whenReady = () => started.then(ready)
+let loaded
+globalThis.runbooksE2eLoaded = new Promise((resolve) => {
+  loaded = resolve
+})
+app.whenReady = () => {
+  loaded()
+  return started.then(ready)
+}
 globalThis.runbooksE2eStart = start
+globalThis.runbooksE2eWrites = keepWrites([process.stdout, process.stderr])
 
 // On macOS a test's window never takes the person's focus. The window is
 // created hidden and shown at ready-to-show (main.ts), so every show passes

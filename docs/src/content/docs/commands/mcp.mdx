@@ -34,7 +34,7 @@ While it's on, the app serves MCP over Streamable HTTP at `http://127.0.0.1:4782
 - **Only small requests.** It refuses a request over 4 MiB.
 - **Off ends it.** When agent access goes off, the app stops listening and ends the calls in flight, and the engine refuses every command an agent sends.
 
-The dialog shows the URL agents reach, with the command and the configuration that connect Claude Code (see [Connect Claude Code](#connect-claude-code)). It never shows the token. If another program holds the port, the dialog says why the app can't listen, the indicator says no agent can reach the app, and the app serves no agent. Once the port is free, turn agent access off and on again, or start the app again.
+The dialog shows the URL agents reach, with the command and the configuration that connect Claude Code (see [Connect Claude Code](#connect-claude-code)). A copy icon at the top right of each box copies it, and says why when the clipboard refuses. It never shows the token. If another program holds the port, the dialog says why the app can't listen, the indicator says no agent can reach the app, and the app serves no agent. Once the port is free, turn agent access off and on again, or start the app again.
 
 ## Approve what an agent asks
 
@@ -154,7 +154,6 @@ A sign-in block's provider is a plugin, and its words may hold any text. Its mes
 
 ## Limitations
 
-- **No copy buttons.** Select the command or the configuration in the dialog to copy it.
 - **Cancelling over HTTP.** A client that cancels a call with the 2025 protocol's cancel notification, and keeps the call's request open, doesn't stop it in the app, so a wait runs until its timeout. `runbooks mcp --app` cancels a call by ending its request, which does.
 - **Instruction mode.** While [instruction mode](/intro/instruction-mode/) is on, blocks show instructions and run nothing.
 

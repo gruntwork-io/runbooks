@@ -2456,6 +2456,10 @@ describe("agent access", () => {
       Lookup: agent.Lookup({ ...block("greet"), request: {} }),
       PreviewMarkdown: agent.PreviewMarkdown({ text: "# Summary" }),
       SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
+      EnterOutputs: agent.EnterOutputs({
+        ...block("greet"),
+        outputs: [{ block: blockId("config"), key: "region", value: "eu-west-1" }],
+      }),
       ConfirmValues: agent.ConfirmValues(block("config")),
       RunBlock: agent.RunBlock(block("greet")),
       CancelBlock: agent.CancelBlock(block("hang")),
@@ -2796,6 +2800,7 @@ const UNUSED = {
   Lookup: unused,
   PreviewMarkdown: unused,
   SetValues: unused,
+  EnterOutputs: unused,
   ConfirmValues: unused,
   RunBlock: unused,
   CancelBlock: unused,

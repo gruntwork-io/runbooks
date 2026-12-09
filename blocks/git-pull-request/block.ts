@@ -16,6 +16,11 @@
  *   (`run.ts`).
  * - It pushes (`push`), so it is external: a runbook test never runs it.
  * - Its outputs are `PR_ID` and `PR_URL`, as today's.
+ * - Once a run opened a request, or pushed to the one open from its
+ *   branch, its view draws a card in the form's place (`folds`, findings):
+ *   the request, its link and branch, Git Push, which runs it again on that
+ *   branch, and "or create another", which empties Branch Name and resets
+ *   it (`View.tsx`).
  */
 import { Effect, Schema } from "effect"
 import {
@@ -32,6 +37,7 @@ import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateStri
 import { namedWord, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { branchProblem } from "./branch.ts"
 import { fieldsFor, formNoun, PROVIDERS, unescapeNewlines } from "./fields.ts"
+import { PullRequestFindings } from "./findings.ts"
 import { pullRequestLookup } from "./lookup.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
 
@@ -275,7 +281,10 @@ export const gitPullRequest = defineTask({
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
   run: runPullRequest,
-  // What the form asks while it is open: the repository's labels.
+  // The request a run opened or pushed to, for the card its view draws in the form's place.
+  findings: PullRequestFindings,
+  folds: ["form"],
+  // What the form asks while it is open: the repository's labels and changes.
   lookup: pullRequestLookup,
   instruction: instructionOf,
   // Today's button: `Create ${noun.singular}`, and `Creating ${noun.singular}...` while it runs.

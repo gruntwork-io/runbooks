@@ -5,19 +5,22 @@
  * (`patchedTestdata`): the runbook as this app needs it, with the behaviour
  * changes since 0.35 and earlier.
  *
- * It opens clean but for the three warnings the patch leaves (its Commands
- * that still name their credentials by *AuthId), with no console error (the
- * fixture's teardown), draws the markdown's emphasis, strikethrough and
- * table, and every one of its 39 block ids at once. Trusted, expr-test's
- * and expr-check's titles follow all-types' Submit, an inline Command and
- * a script one run (where the old app said "Executable not found" or that
- * a path was outside the folders it allowed), check-with-inputs checks
- * with its own form's value, and users-list and teams-list render
- * list-complex-data's JSON outputs. The halves of section 10 that the patch
- * rewrites run as it writes them: verify-env gets the variables set-env
- * writes to $RUNBOOK_ENV, as it names set-env in `envFrom`, and
- * verify-workdir starts in the session's working folder after change-dir's
- * `cd /tmp` (baseline/behaviour-changes.ts, runbookEnv and cd).
+ * It opens clean but for four warnings: the three the patch leaves, at its
+ * Commands that still name their credentials by *AuthId, and one the
+ * fixture has with or without the patch, at its GitClone, which names no
+ * git credential in a runbook with one git credential block. It opens with
+ * no console error (the fixture's teardown), draws the markdown's emphasis,
+ * strikethrough and table, and every one of its 39 block ids at once.
+ * Trusted, expr-test's and expr-check's titles follow all-types' Submit, an
+ * inline Command and a script one run (where the old app said "Executable
+ * not found" or that a path was outside the folders it allowed),
+ * check-with-inputs checks with its own form's value, and users-list and
+ * teams-list render list-complex-data's JSON outputs. The halves of section
+ * 10 that the patch rewrites run as it writes them: verify-env gets the
+ * variables set-env writes to $RUNBOOK_ENV, as it names set-env in
+ * `envFrom`, and verify-workdir starts in the session's working folder
+ * after change-dir's `cd /tmp` (baseline/behaviour-changes.ts, runbookEnv
+ * and cd).
  *
  * The auth blocks, GitClone, GitHubPullRequest and the Commands that use
  * them need a cloud or a forge, so here they are only counted among the
@@ -112,12 +115,19 @@ const AUTH_ID_WARNINGS = [
   /^Line \d+: `googleAuthId` still works, and `envFrom` replaces it: envFrom=\{\["google-auth-test"\]\} passes the same variables\.$/,
 ]
 
+/** What the window warns of the GitClone that names no git credential in a runbook with one git credential block, after the three above. */
+const UNNAMED_GIT_CREDENTIAL_WARNING =
+  /^Line \d+: <GitClone id="clone-test"> names no git credential, and the runbook has one, <GitHubAuth id="gh-auth-test">\. .* Add gitAuthId="gh-auth-test" to name it; the block then waits for it to sign in\.$/
+
+/** Every warning the window lists, in the runbook's order. */
+const WARNINGS = [...AUTH_ID_WARNINGS, UNNAMED_GIT_CREDENTIAL_WARNING]
+
 test.describe("kitchen-sink in the window", () => {
-  test("opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once", async ({
+  test("opens clean but for its three *AuthId warnings and its clone's gitAuthId one, with its emphasis, strikethrough and table, and all 39 block ids at once", async ({
     launch,
   }, testInfo) => {
     const { page } = await launch({ args: [kitchenSink(testInfo)] })
-    await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS, ...FIRST_DRAW })
+    await expectCleanRunbook(page, { warnings: WARNINGS, ...FIRST_DRAW })
     await expect(runbookHeading(page, "Kitchen Sink Test Runbook")).toBeVisible()
 
     // **Bold text**, *italic text*, ***bold italic***, ~~strikethrough~~, and `inline code`.

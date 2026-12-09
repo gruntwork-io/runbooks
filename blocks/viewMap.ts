@@ -118,7 +118,10 @@ export interface ViewProps<P, F = never, V = never> {
    * What the block's latest run found (`TaskBlock.findings`), decoded with
    * its block's schema, once the run has ended, a failed one's too
    * (`BlockView.findings`). Absent while it runs, before its first run,
-   * after a reset, and for a block that finds nothing.
+   * after a reset, and for a block that finds nothing, but for a block
+   * that folds its form (`TaskFold`): a run started while it is folded,
+   * as one the view starts from what it drew there, keeps the findings it
+   * was folded for until that run ends, with `status` Running.
    */
   readonly findings?: F
   readonly act: (request: ViewRequest) => void

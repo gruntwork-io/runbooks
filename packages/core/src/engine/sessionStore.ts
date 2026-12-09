@@ -351,8 +351,25 @@ export const SavedCredential = Schema.Struct({
 })
 export type SavedCredential = typeof SavedCredential.Type
 
+/**
+ * The values a person entered in place of outputs a task's `env` reads
+ * (`EnterOutputs`), by the output's block, then its key, each with whether
+ * it is sensitive.
+ */
+export const SavedEntered = Schema.Struct({
+  outputs: Schema.Record(
+    Schema.String,
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ value: Schema.String, sensitive: Schema.Boolean }),
+    ),
+  ),
+})
+export type SavedEntered = typeof SavedEntered.Type
+
 export type Saved =
   | { readonly kind: "values"; readonly payload: SavedValues }
+  | { readonly kind: "entered"; readonly payload: SavedEntered }
   | { readonly kind: "run"; readonly payload: SavedRun }
   | { readonly kind: "credential"; readonly payload: SavedCredential }
   | { readonly kind: "review"; readonly payload: SavedReview }
@@ -363,6 +380,7 @@ const jsonOf = <S extends Schema.Top>(schema: S) =>
   Schema.fromJsonString(Schema.toCodecJson(schema))
 
 const valuesJson = jsonOf(SavedValues)
+const enteredJson = jsonOf(SavedEntered)
 const runJson = jsonOf(SavedRun)
 const credentialJson = jsonOf(SavedCredential)
 const reviewJson = jsonOf(SavedReview)
@@ -371,6 +389,8 @@ function encodePayload(saved: Saved): string {
   switch (saved.kind) {
     case "values":
       return Schema.encodeSync(valuesJson)(saved.payload)
+    case "entered":
+      return Schema.encodeSync(enteredJson)(saved.payload)
     case "run":
       return Schema.encodeSync(runJson)(saved.payload)
     case "credential":
@@ -384,6 +404,11 @@ function decodePayload(kind: string, json: string): Option.Option<Saved> {
   switch (kind) {
     case "values":
       return Option.map(Schema.decodeUnknownOption(valuesJson)(json), (payload): Saved => ({
+        kind,
+        payload,
+      }))
+    case "entered":
+      return Option.map(Schema.decodeUnknownOption(enteredJson)(json), (payload): Saved => ({
         kind,
         payload,
       }))
@@ -487,6 +512,7 @@ export function savedReviewIn(saved: SavedSession): Option.Option<SavedReview> {
 /** What a resumed session takes back, by block, and what it does not. */
 export interface Resume {
   readonly values: ReadonlyMap<BlockId, SavedValues>
+  readonly entered: ReadonlyMap<BlockId, SavedEntered>
   readonly runs: ReadonlyMap<BlockId, SavedRun>
   readonly credentials: ReadonlyMap<BlockId, SavedCredential>
   readonly resumed: Resumed
@@ -530,7 +556,8 @@ export const sameRecord = (
 
 /**
  * What a resumed session of `document` takes back from `saved`:
- * - Form values and credentials, saved by this version or an older one.
+ * - Form values, values entered in place of outputs, and credentials,
+ *   saved by this version or an older one.
  * - A run or submit only if this version saved it, for the runbook as it
  *   is now and the files its block names as they are now.
  * - Nothing a newer version saved, nothing that cannot be read, and
@@ -546,6 +573,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
     document.blocks.flatMap((node) => (node.id === undefined ? [] : [[node.id, node.id] as const])),
   )
   const values = new Map<BlockId, SavedValues>()
+  const entered = new Map<BlockId, SavedEntered>()
   const runs = new Map<BlockId, SavedRun>()
   const credentials = new Map<BlockId, SavedCredential>()
   const older = new Map<number, Set<BlockId>>()
@@ -576,6 +604,9 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
     switch (state.kind) {
       case "values":
         values.set(block, state.payload)
+        break
+      case "entered":
+        entered.set(block, state.payload)
         break
       case "credential":
         credentials.set(block, state.payload)
@@ -619,6 +650,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
   ]
   return {
     values,
+    entered,
     runs,
     credentials,
     resumed: {

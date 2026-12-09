@@ -118,6 +118,7 @@ const following = (
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+    enterOutput: () => Effect.succeed(undefined),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
     forgetTrust: () => Effect.void,
@@ -219,10 +220,15 @@ describe("a task's next run, in its frame", () => {
     ])
     expect(chips).toEqual([
       ["Shown", "Name"],
-      ["Shown", "setup.region"],
       ["Shown", "Note"],
       // A field inside an object: its path, as the template names it.
       ["Shown", "Config.zone"],
+    ])
+    // An output's is the form's chip, which takes a value in its place: a field's is typed in its form.
+    const region = screen.getByRole("button", { name: "setup.region: us-east-1" })
+    expect([region.getAttribute("data-state"), region.getAttribute("title")]).toEqual([
+      "linked",
+      "setup.region: The output of setup. Click to enter a value.",
     ])
     // Above Run: the person reads it before the button.
     const run = screen.getByRole("button", { name: "Run" })
@@ -328,6 +334,290 @@ describe("a task's next run, in its frame", () => {
         "=Blob not shown: too much to show before a runToo large: HUGE and its value come to 140,000 bytes, more than a process takes for one variable, so a run fails before it starts.",
       ],
     ])
+  })
+
+  it("says a value a person entered in place of an output was typed, not given by its block, its value hidden while sensitive", () => {
+    const entered = (value: Record<string, unknown>) => ({ _tag: "Entered", value })
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              {
+                name: "ID",
+                parts: [
+                  { _tag: "Text", text: "acct-" },
+                  reference(output("fetch", "id"), entered({ _tag: "Shown", value: "123" })),
+                ],
+              },
+              {
+                name: "TOKEN",
+                parts: [reference(output("fetch", "token"), entered({ _tag: "Hidden" }))],
+              },
+              {
+                name: "NOTES",
+                parts: [reference(output("fetch", "notes"), entered({ _tag: "Skipped" }))],
+              },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    expect(variablesIn("greet")).toEqual([
+      ["ID", "acct- typed in place of the output of fetch"],
+      ["TOKEN", " hidden: it may be sensitive; typed in place of the output of fetch"],
+      [
+        "NOTES",
+        " not shown: too much to show before a run, but a run gets it; typed in place of the output of fetch",
+      ],
+    ])
+    // Each stays the box it was typed in, as a form's chip does: a sensitive one's a password box, empty.
+    const boxes = Array.from(
+      frameOf("greet").querySelectorAll("input"),
+      (box): ReadonlyArray<string | null> => [
+        box.getAttribute("aria-label"),
+        box.getAttribute("type"),
+        box.value,
+        box.getAttribute("placeholder"),
+        box.getAttribute("data-state"),
+      ],
+    )
+    expect(boxes).toEqual([
+      ["Value for fetch.id", "text", "123", "fetch.id", "entered"],
+      ["Value for fetch.token", "password", "", "<redacted>", "entered"],
+      ["Value for fetch.notes", "text", "", "fetch.notes", "entered"],
+    ])
+    expect(
+      screen
+        .getAllByRole("button", { name: /^Reset / })
+        .map((reset) => reset.getAttribute("title")),
+    ).toEqual([
+      "Use the output of fetch again",
+      "Use the output of fetch again",
+      "Use the output of fetch again",
+    ])
+  })
+
+  it("takes a value typed in place of an output, on Enter or on leaving the box, and drops it on Escape; Reset reads the output again", async () => {
+    const asked: Array<readonly [string, string, string | null]> = []
+    const user = userEvent.setup()
+    const shownWith = (state: Record<string, unknown>) =>
+      shownAt(0, {
+        scripts: [inline(1)],
+        env: [{ name: "TITLE", parts: [reference(output("fetch", "title"), state)] }],
+      })
+    const with_ = following(
+      [
+        view("greet", {
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: "fetch", capability: "run" }],
+        }),
+      ],
+      [shownWith({ _tag: "Waiting" })],
+      {
+        enterOutput: (block, read, value) =>
+          Effect.sync(() => {
+            asked.push([block, `${read.block}.${read.key}`, value])
+            return undefined
+          }),
+      },
+    )
+    drawn(with_, GREET, placed({ id: "fetch" }))
+    // A waiting chip opens the box, as today's did: the words after it link to the block. The box
+    // is a password box, as the output it waits for may be a secret.
+    await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
+    const box = screen.getByLabelText("Value for fetch.title")
+    expect(document.activeElement).toBe(box)
+    expect(box.getAttribute("type")).toBe("password")
+    await user.type(box, "Typed by hand{Enter}")
+    expect(asked).toEqual([["greet", "fetch.title", "Typed by hand"]])
+    // Escape drops what was typed.
+    await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
+    await user.type(screen.getByLabelText("Value for fetch.title"), "no{Escape}")
+    expect(asked).toHaveLength(1)
+    // The engine took it, and fetch has run since: the chip stays the box, and Reset reads the output again.
+    inReact(() =>
+      with_.live.set({
+        ...with_.live.get(),
+        blocks: new Map([["greet", view("greet", READY)]]),
+        shown: new Map([
+          [0, shownWith({ _tag: "Entered", value: { _tag: "Shown", value: "Typed by hand" } })],
+        ]),
+      }),
+    )
+    const entered = screen.getByRole("textbox", { name: "Value for fetch.title" })
+    expect((entered as HTMLInputElement).value).toBe("Typed by hand")
+    // Leaving the box with a change keeps it.
+    await user.clear(entered)
+    await user.type(entered, "Changed")
+    await user.tab()
+    expect(asked.at(-1)).toEqual(["greet", "fetch.title", "Changed"])
+    await user.click(screen.getByRole("button", { name: "Reset fetch.title" }))
+    expect(asked.at(-1)).toEqual(["greet", "fetch.title", null])
+  })
+
+  it("takes no value while the block runs, and says why the engine didn't take one", async () => {
+    const user = userEvent.setup()
+    const env = [
+      { name: "TITLE", parts: [reference(output("fetch", "title"), { _tag: "Waiting" })] },
+    ]
+    const running = drawn(
+      following([view("greet", { _tag: "Running" })], [shownAt(0, { scripts: [inline(1)], env })]),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    expect(within(frameOf("greet")).queryByRole("button", { name: /^fetch\.title/ })).toBeNull()
+    running.unmount()
+    drawn(
+      following([view("greet", READY)], [shownAt(0, { scripts: [inline(1)], env })], {
+        enterOutput: () =>
+          Effect.succeed("It wasn't entered: the block's env no longer reads fetch.title."),
+      }),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
+    await user.type(screen.getByLabelText("Value for fetch.title"), "x{Enter}")
+    expect(within(frameOf("greet")).getByRole("status").textContent).toBe(
+      "It wasn't entered: the block's env no longer reads fetch.title.",
+    )
+  })
+
+  it("types in place of a sensitive output in a password box that starts empty", async () => {
+    const user = userEvent.setup()
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              { name: "TOKEN", parts: [reference(output("fetch", "token"), { _tag: "Hidden" })] },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    await user.click(
+      screen.getByRole("button", { name: "fetch.token: The output of fetch. It is sensitive." }),
+    )
+    const box = screen.getByLabelText("Value for fetch.token")
+    expect([
+      box.getAttribute("type"),
+      (box as HTMLInputElement).value,
+      box.getAttribute("placeholder"),
+    ]).toEqual(["password", "", "<redacted>"])
+  })
+
+  it("notes each character a reader doesn't see under a box that holds one, as a form's field does, but a password box", async () => {
+    const user = userEvent.setup()
+    // U+202E reverses the text after it; U+200B draws as nothing.
+    const [reverse, zeroWidth] = [String.fromCodePoint(0x202e), String.fromCodePoint(0x200b)]
+    const notes = () =>
+      Array.from(frameOf("greet").querySelectorAll("[data-value-note]"), (note) => note.textContent)
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              {
+                name: "ENTERED",
+                parts: [
+                  reference(output("fetch", "id"), {
+                    _tag: "Entered",
+                    value: { _tag: "Shown", value: `acct${reverse}-1` },
+                  }),
+                ],
+              },
+              {
+                name: "GIVEN",
+                parts: [
+                  reference(output("fetch", "name"), { _tag: "Shown", value: `a${zeroWidth}b` }),
+                ],
+              },
+              {
+                name: "SECRET",
+                parts: [reference(output("fetch", "token"), { _tag: "Hidden" })],
+              },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    // The entered value's box, which draws no mark.
+    expect(notes()).toEqual(["This value holds characters no one can see: acct[U+202E]-1"])
+    // A chip shows its value with the mark; its box, once clicked, is noted.
+    await user.click(screen.getByRole("button", { name: "fetch.name: a[U+200B]b" }))
+    expect(notes()).toEqual([
+      "This value holds characters no one can see: acct[U+202E]-1",
+      "This value holds characters no one can see: a[U+200B]b",
+    ])
+    await user.keyboard("{Escape}")
+    // A password box's value is the person's secret: nothing says it again.
+    await user.click(
+      screen.getByRole("button", { name: "fetch.token: The output of fetch. It is sensitive." }),
+    )
+    await user.keyboard(`x${reverse}y`)
+    expect(notes()).toEqual(["This value holds characters no one can see: acct[U+202E]-1"])
+  })
+
+  it("keeps a value too long to enter in its box, and says why there, naming the cap, without sending it", async () => {
+    const asked: Array<string | null> = []
+    const user = userEvent.setup()
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              {
+                name: "TITLE",
+                parts: [reference(output("fetch", "title"), { _tag: "Shown", value: "t" })],
+              },
+            ],
+          }),
+        ],
+        {
+          enterOutput: (_block, _read, value) =>
+            Effect.sync(() => {
+              asked.push(value)
+              return undefined
+            }),
+        },
+      ),
+      GREET,
+      placed({ id: "fetch" }),
+    )
+    // Under the cap as text, over it as JSON, where each quote is two characters.
+    const quotes = '"'.repeat(600_000)
+    await user.click(screen.getByRole("button", { name: "fetch.title: t" }))
+    const box = screen.getByLabelText("Value for fetch.title")
+    await user.clear(box)
+    await user.paste(quotes)
+    await user.keyboard("{Enter}")
+    expect(asked).toEqual([])
+    expect((box as HTMLInputElement).value).toBe(quotes)
+    expect(box.getAttribute("aria-invalid")).toBe("true")
+    const sent = JSON.stringify([{ block: "fetch", key: "title", value: quotes }]).length
+    expect(within(frameOf("greet")).getByRole("alert").textContent).toBe(
+      `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`,
+    )
+    // Escape drops it, and why.
+    await user.click(box)
+    await user.keyboard("{Escape}")
+    expect(screen.queryByLabelText("Value for fetch.title")).toBeNull()
+    expect(within(frameOf("greet")).queryByRole("alert")).toBeNull()
   })
 
   it("draws an inline script as the runbook has it, a {{ }} as text, with only its code, as today's, and no env list for a block with none", () => {
@@ -555,8 +845,14 @@ describe("the invisible characters in a next run's script", () => {
     ])
     // A chip's title, where no mark can be drawn, says it by its code points.
     expect(
-      Array.from(env.querySelectorAll(".next-run-ref"), (chip) => chip.getAttribute("title")),
-    ).toEqual(["Na[U+202E]me", "T[U+202E]oken", "setup.r[U+202E]egion"])
+      Array.from(env.querySelectorAll(".next-run-ref, button[data-state]"), (chip) =>
+        chip.getAttribute("title"),
+      ),
+    ).toEqual([
+      "Na[U+202E]me",
+      "T[U+202E]oken",
+      "setup.r[U+202E]egion: setup gave no such output. Click to enter a value.",
+    ])
   })
 
   it("marks a run of one character once, with how many, and each character of a mixed run", () => {

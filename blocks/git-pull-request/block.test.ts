@@ -525,6 +525,8 @@ interface World {
   >
   /** What git answers to the push, after it is recorded: by default, that it pushed. */
   readonly push?: () => Effect.Effect<void, GitError>
+  /** Whether HEAD has commits no branch of origin's has: by default, none. */
+  readonly aheadOfOrigin?: boolean
 }
 
 const REPO = "/work/s/infra"
@@ -633,8 +635,8 @@ const run = async (
         steps.push(`delete ${branch}`)
         repo.branches.delete(branch)
       }),
-    hasCommitsNotIn: () => Effect.succeed(false),
-    hasCommitsNotOnRemote: () => Effect.succeed(false),
+    hasCommitsNotIn: () => Effect.succeed(world.aheadOfOrigin !== undefined),
+    hasCommitsNotOnRemote: () => Effect.succeed(world.aheadOfOrigin === true),
   })
   const user = world.user
   const github = makeTestGitHubClient({
@@ -767,6 +769,8 @@ const run = async (
     ),
     logs: events.flatMap((e) => (e._tag === "Log" ? [e.line] : [])),
     warnings: events.flatMap((e) => (e._tag === "Warning" ? [e.message] : [])),
+    /** What the run found for its view's card: the request, its link and the branch pushed. */
+    findings: events.flatMap((e) => (e._tag === "Findings" ? [e.findings] : [])),
     spawns: spawner.calls,
   }
 }
@@ -819,6 +823,16 @@ describe("GitPullRequest's run", () => {
       PR_ID: "7",
       PR_URL: "https://github.com/acme/infra/pull/7",
     })
+    expect(result.findings).toEqual([
+      {
+        provider: "github",
+        number: 7,
+        url: "https://github.com/acme/infra/pull/7",
+        branch: "add-vpc",
+        alreadyOpen: false,
+        changed: true,
+      },
+    ])
     expect(result.logs).toContain(
       "Opening a pull request on github.com for acme/infra, from add-vpc into main",
     )
@@ -1659,10 +1673,71 @@ describe("GitPullRequest's run", () => {
       },
     ])
     expect(result.outputs).toEqual({ PR_ID: "20", PR_URL: "https://github.com/acme/infra/pull/20" })
+    expect(result.findings).toEqual([
+      {
+        provider: "github",
+        number: 20,
+        url: "https://github.com/acme/infra/pull/20",
+        branch: "add-vpc",
+        alreadyOpen: true,
+        changed: true,
+      },
+    ])
     expect(result.logs.slice(-2)).toEqual([
       "A pull request from add-vpc is already open (#20), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
       "Updated pull request #20: https://github.com/acme/infra/pull/20",
     ])
+  })
+
+  it("says the request open from the branch is as it was when the run had nothing to commit or push, and gives it", async () => {
+    const adopt = (aheadOfOrigin: boolean) =>
+      run(
+        {},
+        {
+          repo: {
+            ...github(),
+            changes: [],
+            current: "add-vpc",
+            branches: new Set(["main", "add-vpc"]),
+          },
+          aheadOfOrigin,
+          github: alreadyThere,
+          open: () =>
+            Effect.succeedSome({
+              url: "https://github.com/acme/infra/pull/20",
+              number: 20,
+              branch: "add-vpc",
+            }),
+        },
+        { values: { branchName: "add-vpc" } },
+      )
+    const unchanged = await adopt(false)
+    expect(unchanged.failure).toBeUndefined()
+    expect(unchanged.steps).toEqual(["stage"])
+    expect(unchanged.findings).toEqual([
+      {
+        provider: "github",
+        number: 20,
+        url: "https://github.com/acme/infra/pull/20",
+        branch: "add-vpc",
+        alreadyOpen: true,
+        changed: false,
+      },
+    ])
+    expect(unchanged.outputs).toEqual({
+      PR_ID: "20",
+      PR_URL: "https://github.com/acme/infra/pull/20",
+    })
+    expect(unchanged.logs.slice(-2)).toEqual([
+      "A pull request from add-vpc is already open (#20), and this run had no new changes to commit and no commits to push, so it is as it was.",
+      "No change to pull request #20: https://github.com/acme/infra/pull/20",
+    ])
+    // Commits origin lacks, such as a failed push's, are pushed to it: a change.
+    const pushed = await adopt(true)
+    expect(pushed.findings.map(({ changed }) => changed)).toEqual([true])
+    expect(pushed.logs.at(-1)).toBe(
+      "Updated pull request #20: https://github.com/acme/infra/pull/20",
+    )
   })
 
   it("gives the merge request already open from the branch, looked up on the repository's instance", async () => {
@@ -1706,6 +1781,16 @@ describe("GitPullRequest's run", () => {
       PR_ID: "7",
       PR_URL: "https://gitlab.example.com/acme/infra/-/merge_requests/7",
     })
+    expect(result.findings).toEqual([
+      {
+        provider: "gitlab",
+        number: 7,
+        url: "https://gitlab.example.com/acme/infra/-/merge_requests/7",
+        branch: "add-vpc",
+        alreadyOpen: true,
+        changed: true,
+      },
+    ])
     expect(result.logs.at(-1)).toBe(
       "Updated merge request !7: https://gitlab.example.com/acme/infra/-/merge_requests/7",
     )
@@ -1751,6 +1836,8 @@ describe("GitPullRequest's run", () => {
       "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks found no pull request open from add-vpc in acme/infra into main, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
     ])
     expect(result.outputs).toEqual({})
+    // No card: the request it pushed to was not found.
+    expect(result.findings).toEqual([])
   })
 
   it("ends as a warning with no outputs when the lookup fails, saying why and to run it again with the branch", async () => {
@@ -1796,11 +1883,17 @@ describe("GitPullRequest's run", () => {
     /** A run whose create GitHub refuses as already open, and whose lookup fails with `error`. */
     const lookupFailing = (error: GitHubApiError) =>
       run({}, { repo: onBranch(), github: refusedAsOpen, open: () => Effect.fail(error) }, options)
-    /** Everything a run showed: its log lines, its warnings, its failure and its outputs. */
+    /** Everything a run showed: its log lines, its warnings, its failure, its outputs and what it found for the card. */
     const shown = (result: Awaited<ReturnType<typeof run>>) =>
-      JSON.stringify([result.logs, result.warnings, result.failure ?? "", result.outputs])
+      JSON.stringify([
+        result.logs,
+        result.warnings,
+        result.failure ?? "",
+        result.outputs,
+        result.findings,
+      ])
 
-    it("shows it in no log line, warning, error or output: a failed lookup, create, labels or push, or the found request's URL", async () => {
+    it("shows it in no log line, warning, error, output or card: a failed lookup, create, labels or push, or the found request's URL", async () => {
       const lookups = await Promise.all([
         ...[401, 403, 500].map((status) =>
           lookupFailing(new GitHubApiError({ status, message: echo })),
@@ -1893,6 +1986,29 @@ describe("GitPullRequest's run", () => {
         expect.stringContaining("Warning: PR #7 was created but labels could not be applied:"),
       )
       expect(push.failure).toContain("fatal: unable to access 'https://github.com/acme/infra.git/'")
+    })
+
+    it("gives the card, the log and the outputs the request's URL without a credential the provider wrote in it", async () => {
+      const OTHER = "hunter2hunter2"
+      const result = await run(
+        {},
+        {
+          repo: github(),
+          github: (p) =>
+            Effect.succeed({
+              url: `https://octo:${OTHER}@github.com/acme/infra/pull/7?token=${SECRET}`,
+              number: 7,
+              branch: p.headBranch,
+            }),
+        },
+        options,
+      )
+      expect(result.failure).toBeUndefined()
+      const [found] = result.findings
+      expect(found?.url).toStartWith("https://")
+      expect(found?.url).toContain("github.com/acme/infra/pull/7")
+      for (const secret of [SECRET, OTHER]) expect(shown(result)).not.toContain(secret)
+      expect(result.outputs.PR_URL).toBe(found?.url)
     })
 
     // The lookup's 401, 403 and 429 read as the create's do ("when the host
@@ -2205,11 +2321,20 @@ describe("GitPullRequest's run", () => {
     })
   })
 
-  it("says how to go on when the branch is there and not checked out, and replaces it when asked", async () => {
+  it("says how to go on when the branch is there and not checked out, naming the branch the repository is on, and replaces it when asked", async () => {
     const repo = (): Repo => ({ ...github(), branches: new Set(["main", "add-vpc"]) })
     const there = await run({}, { repo: repo() }, { values: { branchName: "add-vpc" } })
     expect(there.failure).toBe(
-      "fatal: a branch named 'add-vpc' already exists Set Replace Existing Branch to delete it first, or choose another Branch Name.",
+      "add-vpc is already a branch in the repository, which is on main. To add changes to the pull request open from add-vpc, as Git Push does, check out add-vpc in the repository (git switch add-vpc), then run this block again. To open a new pull request, set Replace Existing Branch to delete add-vpc first, or choose another Branch Name.",
+    )
+    expect([...there.pushes, ...there.opened]).toEqual([])
+    const detached = await run(
+      {},
+      { repo: { ...repo(), current: "HEAD" } },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(detached.failure).toStartWith(
+      "add-vpc is already a branch in the repository, which has no branch checked out. To add changes",
     )
     const replaced = await run(
       {},

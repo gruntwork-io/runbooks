@@ -26,6 +26,9 @@
  * this app's own choice. A pencil beside it types over the part, as
  * clicking the waiting chip of 0.35 and earlier did.
  *
+ * A task's next run draws each output its `env` reads with this chip too
+ * (nextRun.tsx), as today's EnvVars.tsx drew it with today's ValueChip.
+ *
  * A chip a person presses shows this app's focus ring (`ring-2`), as
  * its other controls do, where the chip of 0.35 and earlier had the
  * browser's outline.
@@ -45,7 +48,9 @@ import {
   type ValuePart,
 } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
+import { tooLongToEnter } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
+import { ValueNote } from "./valueNote.tsx"
 
 type FieldValue = NonNullable<FieldView["default"]>
 type Part = Extract<ValuePart, { readonly _tag: "Part" }>
@@ -66,7 +71,7 @@ export const holdsEnteredPart = (field: FieldView): boolean =>
   )
 
 /** How a chip looks: today's ValueChip states, with `failed` in its `missing` colours. */
-type Look = "entered" | "linked" | "waiting" | "failed"
+export type Look = "entered" | "linked" | "waiting" | "failed"
 
 const lookOf = (state: Part["state"]): Look => {
   switch (state._tag) {
@@ -147,6 +152,40 @@ function sourceOf(part: Part): {
   }
 }
 
+/**
+ * A value a chip stands for, as `ValueChip` draws it: a form field's part
+ * (`chipOf`), or an output a task's next run reads (nextRun.tsx).
+ */
+export interface Chip {
+  readonly look: Look
+  /** What it reads, as its template names it. */
+  readonly label: string
+  /** The value it stands for, when that is known and shown. */
+  readonly value: string | undefined
+  /** It reads a secret: it shows no value, and its box is a password box that starts empty. */
+  readonly secret: boolean
+  /** Where its value comes from, which shows on hover. */
+  readonly description: string
+  /** The block it waits for, which a waiting chip links to. */
+  readonly waitsFor: string | undefined
+  /** What its reset does, which shows on hover. */
+  readonly reset: string
+  /** Its value is still being worked out. */
+  readonly busy: boolean
+}
+
+/** A field's part as a chip. */
+const chipOf = (part: Part): Chip => ({
+  look: lookOf(part.state),
+  label: part.label,
+  value: valueOf(part.state),
+  secret: part.sensitive,
+  description: describe(part),
+  waitsFor: part.state._tag === "Waiting" ? part.state.block : undefined,
+  reset: sourceOf(part).reset,
+  busy: part.state._tag === "Rendering",
+})
+
 /** Where a part's value comes from, which shows on hover. */
 function describe(part: Part): string {
   const source = sourceOf(part)
@@ -165,59 +204,63 @@ function describe(part: Part): string {
 }
 
 /**
- * One part as today's ValueChip: a chip that shows its value when that is
+ * One value as today's ValueChip: a chip that shows its value when that is
  * known and shown, else what it links to; pressed, a box in its place for
- * a value to use instead. A waiting part's chip is a link to its block,
- * and its pencil puts the box in its place.
+ * a value to use instead. A waiting chip is a link to its block, and its
+ * pencil puts the box in its place. A value that can't be entered
+ * (`refuse`) stays in the box, with why under it. A box whose value holds
+ * a character a reader doesn't see has the form's note under it
+ * (`ValueNote`), but a password box.
  */
-function PartChip({
-  part,
+export function ValueChip({
+  chip: { look, label, value, secret, description, waitsFor, reset, busy },
   disabled,
   onPage,
+  refuse,
   onEnter,
   onReset,
 }: {
-  readonly part: Part
+  readonly chip: Chip
   readonly disabled: boolean
   /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
   readonly onPage: ReadonlySet<string>
+  /** Why `value` can't be entered, or undefined when it can. */
+  readonly refuse: (value: string) => string | undefined
   readonly onEnter: (value: string) => void
   readonly onReset: () => void
 }) {
   // What's in the box while the person is in it, or null when they aren't.
   const [draft, setDraft] = useState<string | null>(null)
+  // Why what's in the box wasn't entered.
+  const [refused, setRefused] = useState<string>()
   // How the person is leaving the box: Enter keeps what's in it, Escape drops it.
   const leaving = useRef<"enter" | "escape" | null>(null)
-  const look = lookOf(part.state)
-  const value = valueOf(part.state)
-  // A part that reads a secret shows none, and its box starts empty.
-  const secret = part.sensitive
+  // A value that reads a secret shows none, and its box starts empty.
   const initial = value === undefined || secret ? "" : value
-  const text = value === undefined ? part.label : value === "" ? "(empty)" : value
+  const text = value === undefined ? label : value === "" ? "(empty)" : value
   // As a name, a tooltip or a placeholder says the label: no mark can be drawn there.
-  const named = markedOneLine(part.label)
-  const description = describe(part)
+  const named = markedOneLine(label)
   const Icon = look === "entered" ? Pencil : Link2
   const content = (
     <>
       <Icon aria-hidden="true" className={`size-3 shrink-0 ${ICON_LOOK[look]}`} />
       <span className={value === "" ? "min-w-0 italic" : "min-w-0"}>
-        <ScriptText text={value === undefined ? part.label : text} oneLine />
+        <ScriptText text={value === undefined ? label : text} oneLine />
       </span>
     </>
   )
   const chip = `${CHIP} ${CHIP_LOOK[look]}`
   // A link to the block it waits for, a chip that reads as one where the page has its frame.
   const link =
-    part.state._tag === "Waiting" && draft === null ? (
+    waitsFor !== undefined && draft === null ? (
       <BlockLink
-        block={part.state.block}
+        block={waitsFor}
         onPage={onPage}
         focus
         // No underline on hover, as the runbook's prose gives a link (github-markdown.css).
-        className={onPage.has(part.state.block) ? `${chip} ${PRESSED} hover:no-underline` : chip}
+        className={onPage.has(waitsFor) ? `${chip} ${PRESSED} hover:no-underline` : chip}
         title={
-          onPage.has(part.state.block)
+          onPage.has(waitsFor)
             ? `${named}: ${description} Click to go to it.`
             : `${named}: ${description} Its block is hidden.`
         }
@@ -254,17 +297,21 @@ function PartChip({
     const how = leaving.current
     leaving.current = null
     const entered = draft ?? initial
-    setDraft(null)
     // Enter keeps the value even as it was, so a part can be given that value,
     // or an empty one. Leaving the box otherwise keeps a change.
     const keep =
       how === "enter"
         ? look !== "entered" || entered !== initial
         : how !== "escape" && entered !== initial
+    const why = keep ? refuse(entered) : undefined
+    setRefused(why)
+    if (why !== undefined) return
+    setDraft(null)
     if (keep) onEnter(entered)
   }
+  const boxed = draft ?? initial
   return (
-    <span className="inline-flex max-w-full items-center align-middle">
+    <span className="inline-flex max-w-full flex-wrap items-center align-middle">
       {look === "entered" || draft !== null ? (
         <input
           type={secret ? "password" : "text"}
@@ -272,14 +319,18 @@ function PartChip({
           aria-label={`Value for ${named}`}
           title={`${named}: ${description}`}
           placeholder={secret ? "<redacted>" : named}
-          value={draft ?? initial}
+          value={boxed}
+          aria-invalid={refused === undefined ? undefined : true}
           // Only when it has just taken the chip's place.
           autoFocus={look !== "entered"}
           onFocus={(event) => {
             if (draft === null) setDraft(initial)
             event.currentTarget.select()
           }}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            setRefused(undefined)
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" && event.key !== "Escape") return
             event.preventDefault()
@@ -299,7 +350,7 @@ function PartChip({
           data-state={look}
           title={`${named}: ${description} Click to enter a value.`}
           aria-label={`${named}: ${value === undefined ? description : markedOneLine(text)}`}
-          aria-busy={part.state._tag === "Rendering" ? true : undefined}
+          aria-busy={busy ? true : undefined}
           onClick={() => setDraft(initial)}
           className={`${chip} ${PRESSED}`}
         >
@@ -311,12 +362,20 @@ function PartChip({
           type="button"
           onClick={onReset}
           aria-label={`Reset ${named}`}
-          title={sourceOf(part).reset}
+          title={reset}
           className={ICON_BUTTON}
         >
           <RotateCcw aria-hidden="true" className="size-3" />
         </button>
       ) : null}
+      {refused === undefined ? null : (
+        <span className="form-error basis-full font-sans" role="alert">
+          {refused}
+        </span>
+      )}
+      {secret || (look !== "entered" && draft === null) ? null : (
+        <ValueNote value={boxed} className="basis-full font-sans" />
+      )}
     </span>
   )
 }
@@ -362,11 +421,12 @@ export function TemplateValue({
 }) {
   const disabled = onClear === undefined
   const chip = (part: Part, index: number) => (
-    <PartChip
+    <ValueChip
       key={`${index}-${part.key}`}
-      part={part}
+      chip={chipOf(part)}
       disabled={disabled}
       onPage={onPage}
+      refuse={(value) => tooLongToEnter({ [field.name]: [{ key: part.key, value }] })}
       onEnter={(value) => onPart(part.key, value)}
       onReset={() => onPart(part.key, null)}
     />
