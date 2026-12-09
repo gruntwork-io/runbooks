@@ -312,6 +312,25 @@ describe("what the compiler rejects", () => {
     expectTypeOf<"showWhen">().not.toExtend<keyof CredentialBlock<object>>()
   })
 
+  it("a question that names no choices it offers, or one its block lacks", () => {
+    // The engine reads each question's keys (`choicesOf`): one that named none would offer nothing it could tell.
+    expectTypeOf<{ subject: string; heading: string; message: string }>().not.toExtend<
+      Question<"keep">
+    >()
+    expectTypeOf<{
+      subject: string
+      heading: string
+      message: string
+      choices: readonly ["drop"]
+    }>().not.toExtend<Question<"keep">>()
+    expectTypeOf<{
+      subject: string
+      heading: string
+      message: string
+      choices: readonly ["keep"]
+    }>().toExtend<Question<"keep">>()
+  })
+
   it("a form block that declares a machine effect", () => {
     expectTypeOf<{ effects: readonly ["process"] }>().not.toExtend<
       Pick<FormBlock<object>, "effects">
