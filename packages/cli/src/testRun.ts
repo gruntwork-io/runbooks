@@ -773,12 +773,16 @@ const runBlock = (
         const view = yield* s.client.GetBlock({ session: s.session, block })
         // Only a task's run asks a question.
         const question = view.class === "task" ? view.question : undefined
+        // A choice that does more than its block (`effects`) is never a test's to give.
+        const given = (question?.choices ?? []).flatMap((choice) =>
+          "effects" in choice && choice.effects !== undefined ? [] : [choice.key],
+        )
         return {
           actual: "fail",
           message:
             question === undefined
               ? `The block asked about ${result.subject}, and the step doesn't answer it: give it answer.`
-              : `${question.heading}: ${result.subject}. The step doesn't answer it: give it answer: ${question.choices.map(({ key }) => key).join(" or ")}.`,
+              : `${question.heading}: ${result.subject}. The step doesn't answer it${given.length === 0 ? ", and no answer it offers is a test's to give." : `: give it answer: ${given.join(" or ")}.`}`,
           view,
         }
       }
@@ -826,6 +830,14 @@ const runBlock = (
             return {
               actual: "fail",
               message: "Runbooks couldn't tell in time whether the block's question still holds.",
+              view,
+            }
+          // Its test file refuses such a choice as it loads, so only a block that changed since
+          // gets here.
+          case "ReplyOnly":
+            return {
+              actual: "fail",
+              message: `The block takes answer: ${step.answer} only as a person's reply: it does more than the block declares.`,
               view,
             }
           // Its test file is checked against the block's choices as it loads, so only a block

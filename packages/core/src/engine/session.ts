@@ -82,6 +82,7 @@ import type {
   RunbookTexts,
   RunEnv,
   RenderedOutput,
+  ResumedCheck,
   ResumedRun,
   TaskError,
   TaskEvent,
@@ -154,7 +155,7 @@ import {
   type FilledMarkdown,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
+import { noticesWith, type QuestionWords, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
@@ -422,16 +423,16 @@ export interface Runner {
   ) => Stream.Stream<TaskEvent<string, unknown>, TaskError>
   /**
    * Asks a task's block whether what a done run that a resumed session
-   * took back left is still there (`TaskBlock.checkResumed`): None for a
-   * block that doesn't check. It dies as the block's check does, or as
-   * the block throws as it is asked, which the session takes as an answer
-   * that can't tell.
+   * took back left is still there as it left it (`TaskBlock.checkResumed`):
+   * None for a block that doesn't check. It dies as the block's check
+   * does, or as the block throws as it is asked, which the session takes
+   * as an answer that can't tell.
    */
   readonly checkResumed: (
     block: TaskOf<AnyBlock>,
     props: unknown,
     resumed: ResumedRun,
-  ) => Effect.Effect<Option.Option<Notice>>
+  ) => Effect.Effect<Option.Option<ResumedCheck>>
   /** Makes the working folder and resolves each path a run names inside its root (`resolvePaths`). */
   readonly resolve: (
     at: RunRoots,
@@ -1244,29 +1245,71 @@ const pathNotReadNotice = ({ message }: PathNotRead): Notice => ({
 
 /**
  * The question a run meets (`TaskQuestion.ask`), as every client gets it
- * (`shownQuestion`), with the choices its block offers.
+ * (`shownQuestion`), with the choices it offers of its block's
+ * (`Question.choices`).
  */
 interface Met {
-  readonly question: Question
+  readonly question: QuestionWords
   readonly choices: Arr.NonEmptyReadonlyArray<Choice<string>>
 }
 
-/** A choice as a window draws it (`ChoiceView`): only one the person alone gives is destructive. */
+/**
+ * A choice as a window draws it (`ChoiceView`): only one the person alone
+ * gives is destructive or does more than its block (`effects`).
+ */
 const choiceView = (choice: Choice<string>): ChoiceView => {
   const { key, label } = choice
   if (choice.personOnly !== true) return { key, label, does: choice.does }
-  return choice.destructive === true
-    ? { key, label, personOnly: true, destructive: true }
-    : { key, label, personOnly: true }
+  return {
+    key,
+    label,
+    personOnly: true,
+    ...(choice.destructive === true ? { destructive: true } : {}),
+    ...(choice.effects === undefined ? {} : { effects: choice.effects }),
+  }
 }
 
-/** Whether a window would show `a` and `b` alike: the choices are the block's, so the same. */
+/**
+ * The choices of `offered`, its block's, that `question` names
+ * (`Question.choices`), in the block's order. A key none of them has, or
+ * no key, is ruled out by the block's types: a bug in Runbooks, which
+ * never starts a run its question can't say the answers of.
+ */
+const choicesOf = (
+  question: Question,
+  offered: Arr.NonEmptyReadonlyArray<Choice<string>>,
+): Effect.Effect<Arr.NonEmptyReadonlyArray<Choice<string>>> => {
+  const named: ReadonlyArray<string> = question.choices
+  const unknown = named.filter((key) => !offered.some((choice) => choice.key === key))
+  if (unknown.length > 0)
+    return bugInRunbooks(
+      `a question offers ${unknown.map((key) => JSON.stringify(key)).join(", ")}, which its block has no choice for`,
+    )
+  const kept = offered.filter((choice) => named.includes(choice.key))
+  return Arr.isReadonlyArrayNonEmpty(kept)
+    ? Effect.succeed(kept)
+    : bugInRunbooks("a question offers none of its block's choices")
+}
+
+/** Whether `choice` is one of the block's that does more than it (`Choice.effects`): taken only in reply. */
+const repliesOnly = (slot: Slot, choice: string): boolean =>
+  Option.exists(
+    slot.runnable,
+    ({ node }) =>
+      node.block.question?.choices.some(
+        (offered) => offered.key === choice && offered.effects !== undefined,
+      ) === true,
+  )
+
+/** Whether a window would show `a` and `b` alike, their choices among it. */
 const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
   a.subject === b.subject &&
   a.subjectLabel === b.subjectLabel &&
   a.heading === b.heading &&
   a.message === b.message &&
-  a.origin === b.origin
+  a.origin === b.origin &&
+  a.choices.length === b.choices.length &&
+  a.choices.every((choice, i) => choice.key === b.choices[i]?.key)
 
 /**
  * Why a run fails whose block asked about a subject past
@@ -1708,6 +1751,22 @@ function foldsOf(folds: ReadonlyArray<TaskFold> | undefined): {
 }
 
 /**
+ * The choices of a task's question that do more than its block, each its
+ * label and effects (`DocumentBlock.choiceEffects`): none for most.
+ */
+function choiceEffectsOf(
+  choices: ReadonlyArray<Choice<string>> | undefined,
+): Pick<
+  Extract<DocumentBlock, { readonly _tag: "Configured"; readonly class: "task" }>,
+  "choiceEffects"
+> {
+  const listed = (choices ?? []).flatMap(({ label, effects }) =>
+    effects === undefined ? [] : [{ label, effects }],
+  )
+  return Arr.isReadonlyArrayNonEmpty(listed) ? { choiceEffects: listed } : {}
+}
+
+/**
  * Each file `node`'s task runs as a script (a `File` its `scripts`
  * gives), in its order, with its text as the session read it (`files`).
  * None for a task that declares no scripts. An inline script is in the
@@ -1960,6 +2019,7 @@ function documentViewOf(
             effects: node.block.effects,
             ...(node.block.finishesSession === true ? { finishesSession: true } : {}),
             ...foldsOf(node.block.folds),
+            ...choiceEffectsOf(node.block.question?.choices),
             ...(node.block.messages === undefined ? {} : { messages: node.block.messages }),
             ...reads,
             ...content,
@@ -5828,12 +5888,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /**
-   * Asks `run`'s block whether what the run left is still there
-   * (`TaskBlock.checkResumed`). One that is gone starts the block over, as a
-   * reset does, and the block's view says what is gone, unless the block
-   * ran, was reset, or a reload started it over or dropped it since: the
-   * answer is not about the run it has then. A check that fails says
-   * nothing, so the run stays.
+   * Asks `run`'s block whether what the run left is still there as it left
+   * it (`TaskBlock.checkResumed`). One that is gone starts the block over,
+   * as a reset does, and one that changed keeps the run; either way the
+   * block's view says what the check found, unless the block ran, was
+   * reset, or a reload started it over or dropped it since: the answer is
+   * not about the run it has then. A check that fails says nothing, so the
+   * run stays.
    */
   const checkRun = (run: Run, runner: Runner, env: RunEnv) =>
     Effect.gen(function* () {
@@ -5851,9 +5912,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       yield* update((emit) => {
         const holder = holderOf(run)
         if (holder === undefined) return
-        emit({ _tag: "OutputsWithdrawn", block: holder.id })
-        recordAt(holder.index).run = undefined
-        postNotice(holder, found, emit)
+        switch (found._tag) {
+          case "Gone":
+            emit({ _tag: "OutputsWithdrawn", block: holder.id })
+            recordAt(holder.index).run = undefined
+            break
+          case "Changed":
+            break
+          default:
+            Function.absurd(found)
+        }
+        postNotice(holder, found.notice, emit)
       })
     })
 
@@ -6034,11 +6103,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         runner.ask(block, props, { values, paths: resolved.value, roots }),
       )
       if (Exit.isFailure(asked)) return "unchecked" as const
+      if (Option.isNone(asked.value)) return Option.none<Met>()
+      const offered = yield* choicesOf(asked.value.value, choices)
       // As every client gets it, so a reply names the subject a view shows.
-      return Option.map(asked.value, (question): Met => ({
-        question: shownQuestion(question),
-        choices,
-      }))
+      return Option.some<Met>({ question: shownQuestion(asked.value.value), choices: offered })
     }).pipe(
       Effect.timeoutOption(QUESTION_TIMEOUT),
       Effect.map(Option.getOrElse(() => "unchecked" as const)),
@@ -7747,6 +7815,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             const offered = offeredBy(runnable)
             if (answer !== undefined && !offered.includes(answer.choice))
               return { _tag: "Refused", reason: { _tag: "NotOffered", offered } } as const
+            if (answer !== undefined && "ahead" in answer && repliesOnly(slot, answer.choice))
+              return { _tag: "Refused", reason: { _tag: "ReplyOnly" } } as const
             const previous = runAt(slot.index)
             if (previous?.state._tag === "Running")
               return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
@@ -7789,6 +7859,26 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 const fails = subjectTooLong(met.value.question.subject.length)
                 if (asks) return yield* ask(slot, "run", { ...asked, answer: undefined, fails })
                 return yield* start(slot, runnable, undefined, fails)
+              }
+              // A reply names a choice of the question the person was shown (`Question.choices`),
+              // and of the one met now. One the question shown offered and the question met now
+              // doesn't answers a question that changed: the block asks the one it meets. Any other
+              // is not offered, a choice only the question met now offers among them: the person
+              // never saw it.
+              if (
+                answer !== undefined &&
+                !("ahead" in answer) &&
+                Option.isSome(met) &&
+                answers(slot, answer, met)
+              ) {
+                const shown = askingOf(slot.id)?.question.choices.map(({ key }) => key) ?? []
+                if (!shown.includes(answer.choice))
+                  return {
+                    _tag: "Refused",
+                    reason: { _tag: "NotOffered", offered: shown },
+                  } as const
+                if (!met.value.choices.some(({ key }) => key === answer.choice))
+                  return yield* askQuestion(slot, met.value, origin, asked)
               }
               if (answer === undefined || !answers(slot, answer, met)) {
                 if (Option.isSome(met)) return yield* askQuestion(slot, met.value, origin, asked)

@@ -33,6 +33,7 @@ import {
   type QuestionInput,
   type References,
   type RepositoryRef,
+  type ResumedCheck,
   type RunbookPath,
   type ScriptSource,
   ShowCondition,
@@ -311,6 +312,25 @@ describe("what the compiler rejects", () => {
     expectTypeOf<"showWhen">().not.toExtend<keyof CredentialBlock<object>>()
   })
 
+  it("a question that names no choices it offers, or one its block lacks", () => {
+    // The engine reads each question's keys (`choicesOf`): one that named none would offer nothing it could tell.
+    expectTypeOf<{ subject: string; heading: string; message: string }>().not.toExtend<
+      Question<"keep">
+    >()
+    expectTypeOf<{
+      subject: string
+      heading: string
+      message: string
+      choices: readonly ["drop"]
+    }>().not.toExtend<Question<"keep">>()
+    expectTypeOf<{
+      subject: string
+      heading: string
+      message: string
+      choices: readonly ["keep"]
+    }>().toExtend<Question<"keep">>()
+  })
+
   it("a form block that declares a machine effect", () => {
     expectTypeOf<{ effects: readonly ["process"] }>().not.toExtend<
       Pick<FormBlock<object>, "effects">
@@ -579,13 +599,16 @@ describe("what the compiler rejects", () => {
     expectTypeOf<Parameters<DependsOn["ids"]>[0]>().toEqualTypeOf<BlockId>()
   })
 
-  it("a run told that its PATH is the one from before, or a resumed run's check that says anything but a notice", () => {
+  it("a run told that its PATH is the one from before, or a resumed run's check that says anything but gone or changed, each with a notice", () => {
     // The engine says it, under the block and in the run's log, in its own words: the run is told nothing.
     expectTypeOf<"pathNotRead">().not.toExtend<keyof TaskInput>()
     type Check = NonNullable<TaskBlock<object, never, never>["checkResumed"]>
     expectTypeOf<ReturnType<Check>>().toEqualTypeOf<
-      Effect.Effect<Option.Option<Notice>, never, never>
+      Effect.Effect<Option.Option<ResumedCheck>, never, never>
     >()
+    expectTypeOf<ResumedCheck["_tag"]>().toEqualTypeOf<"Gone" | "Changed">()
+    // A bare notice says neither whether the run is kept nor that it is gone.
+    expectTypeOf<Notice>().not.toExtend<ResumedCheck>()
     expectTypeOf<Notice>().toEqualTypeOf<{ readonly heading: string; readonly message: string }>()
   })
 
@@ -603,6 +626,56 @@ describe("what the compiler rejects", () => {
     expectTypeOf<{ key: "keep"; label: "Keep" }>().not.toExtend<Choice<"keep">>()
     type Choices = TaskQuestion<object, never, "keep", never>["choices"]
     expectTypeOf<readonly []>().not.toExtend<Choices>()
+  })
+
+  it("a choice an agent's approval gives that does more than its block, or one that does more than push", () => {
+    // Only the person gives a choice that pushes: an agent's run may go without an approval.
+    expectTypeOf({
+      key: "seed",
+      label: "Seed",
+      personOnly: true,
+      effects: ["push"],
+    } as const).toExtend<Choice<"seed">>()
+    expectTypeOf({
+      key: "seed",
+      label: "Seed",
+      does: "It pushes a first commit.",
+      effects: ["push"],
+    } as const).not.toExtend<Choice<"seed">>()
+    // The engine sets each run up from its block's own effects, so a choice adds only push.
+    expectTypeOf({
+      key: "seed",
+      label: "Seed",
+      personOnly: true,
+      effects: ["process"],
+    } as const).not.toExtend<Choice<"seed">>()
+    expectTypeOf({
+      key: "seed",
+      label: "Seed",
+      personOnly: true,
+      effects: [],
+    } as const).not.toExtend<Choice<"seed">>()
+  })
+
+  it("a question that offers a choice its block doesn't, or none", () => {
+    expectTypeOf<{
+      subject: "/w/repo"
+      heading: "There"
+      message: "It is."
+      choices: readonly ["keep"]
+    }>().toExtend<Question<"keep" | "wipe">>()
+    expectTypeOf<{
+      subject: "/w/repo"
+      heading: "There"
+      message: "It is."
+      choices: readonly ["seed"]
+    }>().not.toExtend<Question<"keep" | "wipe">>()
+    expectTypeOf<{
+      subject: "/w/repo"
+      heading: "There"
+      message: "It is."
+      choices: readonly []
+    }>().not.toExtend<Question<"keep" | "wipe">>()
   })
 
   it("a run told a choice its question doesn't offer, or a question that reads a path its task did not name", () => {
@@ -626,7 +699,12 @@ describe("what the compiler rejects", () => {
         ask: (_p, input) => {
           expectTypeOf(input.paths).toEqualTypeOf<{ readonly target: string }>()
           return Effect.succeed(
-            Option.some({ subject: input.paths.target, heading: "There", message: "It is." }),
+            Option.some({
+              subject: input.paths.target,
+              heading: "There",
+              message: "It is.",
+              choices: ["delete", "use"] as const,
+            }),
           )
         },
       },
@@ -780,12 +858,16 @@ describe("what the compiler rejects", () => {
   it("a question's check that asks for a service its block doesn't, or answers with anything but a question", () => {
     class Disk extends Context.Service<Disk, { readonly read: Effect.Effect<string> }>()("Disk") {}
     type Ask = TaskQuestion<object, never, "keep", never>["ask"]
-    expectTypeOf<() => Effect.Effect<Option.Option<Question>, never, Disk>>().not.toExtend<Ask>()
-    expectTypeOf<() => Effect.Effect<Option.Option<Question>, never, Disk>>().toExtend<
+    expectTypeOf<
+      () => Effect.Effect<Option.Option<Question<"keep">>, never, Disk>
+    >().not.toExtend<Ask>()
+    expectTypeOf<() => Effect.Effect<Option.Option<Question<"keep">>, never, Disk>>().toExtend<
       TaskQuestion<object, never, "keep", Disk>["ask"]
     >()
     // It can't fail: one that can't tell says None.
-    expectTypeOf<() => Effect.Effect<Option.Option<Question>, Error, never>>().not.toExtend<Ask>()
+    expectTypeOf<
+      () => Effect.Effect<Option.Option<Question<"keep">>, Error, never>
+    >().not.toExtend<Ask>()
     expectTypeOf<
       () => Effect.Effect<Option.Option<{ heading: string }>, never, never>
     >().not.toExtend<Ask>()

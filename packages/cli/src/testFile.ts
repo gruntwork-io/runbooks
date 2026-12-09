@@ -39,14 +39,17 @@ import { ExpectedStatus } from "./contract.ts"
 export const StepKind = Schema.Literals(["display", "form", "task", "credential", "external"])
 export type StepKind = typeof StepKind.Type
 
-/** Why a block is external: what it declares that a test cannot undo. Undefined for one that is not. */
-export function externalBecause(block: AnyBlock): string | undefined {
-  const effects: ReadonlyArray<MachineEffect> = block.effects
+/**
+ * Why a block, or a choice of its question (`Choice.effects`), is external:
+ * what its `effects` declare that a test cannot undo. Undefined for one
+ * that is not.
+ */
+export function externalBecause(effects: ReadonlyArray<MachineEffect>): string | undefined {
   return effects.includes("push") ? "declares push" : undefined
 }
 
 export const kindOf = (block: AnyBlock): StepKind =>
-  externalBecause(block) === undefined ? block.class : "external"
+  externalBecause(block.effects) === undefined ? block.class : "external"
 
 /** The keys a step may have besides `block` and `expect`. */
 type StepKey =
@@ -76,7 +79,7 @@ interface KindRules {
  * `error_contains` goes with `config_error`, `missing_outputs` with
  * `blocked`, `set_outputs` with a form that declares outputs, and
  * `answer` with a task that asks a question (`TaskBlock.question`), one
- * of the choices it offers.
+ * of the choices it offers that is not external (`externalBecause`).
  */
 export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
   display: { expects: ["success", "skip", "config_error"], keys: ["error_contains"] },
@@ -448,6 +451,8 @@ export interface Target {
   readonly takesInputs: boolean
   /** The keys of the choices its question offers (`TaskBlock.question`): none for a block that asks none. */
   readonly choices: ReadonlyArray<string>
+  /** Why each external choice among them is (`externalBecause`), by key: a test never gives one. */
+  readonly externalChoices: ReadonlyMap<string, string>
 }
 
 /** Each block of `document` with an id, by the id as written and as templates write it. */
@@ -463,7 +468,7 @@ export function targetsOf(document: RunbookDocument): Map<string, Target> {
       node._tag === "Misconfigured" || node.class === "display"
         ? undefined
         : Object.keys(node.block.outputs(node.props))
-    const external = externalBecause(block)
+    const external = externalBecause(block.effects)
     const target: Target = {
       tag: node.tag,
       kind: kindOf(block),
@@ -481,18 +486,26 @@ export function targetsOf(document: RunbookDocument): Map<string, Target> {
  * What a test step may ask of a block by its class: `inputs` for its
  * fields, a form's or a task's own, and `answer` for a task's question.
  */
-function asksOf(block: AnyBlock): Pick<Target, "takesInputs" | "choices"> {
+function asksOf(block: AnyBlock): Pick<Target, "takesInputs" | "choices" | "externalChoices"> {
   switch (block.class) {
     case "form":
-      return { takesInputs: true, choices: [] }
-    case "task":
+      return { takesInputs: true, choices: [], externalChoices: new Map() }
+    case "task": {
+      const choices = block.question?.choices ?? []
       return {
         takesInputs: block.fields !== undefined,
-        choices: block.question?.choices.map(({ key }) => key) ?? [],
+        choices: choices.map(({ key }) => key),
+        externalChoices: new Map(
+          choices.flatMap(({ key, effects }) => {
+            const why = externalBecause(effects ?? [])
+            return why === undefined ? [] : [[key, why] as const]
+          }),
+        ),
       }
+    }
     case "display":
     case "credential":
-      return { takesInputs: false, choices: [] }
+      return { takesInputs: false, choices: [], externalChoices: new Map() }
   }
 }
 
@@ -539,6 +552,15 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
         path: [...at, "answer"],
         issue: `${what} offers ${target.choices.map((key) => `"${key}"`).join(" | ")}, not ${JSON.stringify(step.answer)}`,
       })
+    else {
+      const external = target.externalChoices.get(step.answer)
+      const given = target.choices.filter((key) => !target.externalChoices.has(key))
+      if (external !== undefined)
+        issues.push({
+          path: [...at, "answer"],
+          issue: `${what}'s choice ${JSON.stringify(step.answer)} ${external}, so a test never gives it: what it does, a test can't undo. ${given.length === 0 ? "Leave answer out" : `Give ${given.map((key) => `"${key}"`).join(" | ")}, or leave answer out`}`,
+        })
+    }
   if (step.set_outputs !== undefined && rules.keys.includes("set_outputs")) {
     const declared = target.outputs
     if (declared !== undefined)

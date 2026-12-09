@@ -4496,8 +4496,11 @@ describe("a resumed GitClone's check (checkResumed)", () => {
 
   /** What the block says of a repository at `folder` gone for `why`, in today's words (useGitClone.ts). */
   const goneFor = (folder: string, why: string) => ({
-    heading: "This block's repository is gone",
-    message: `The repository at ${folder} is gone: ${why}. Clone it again, or select another checkout.`,
+    _tag: "Gone" as const,
+    notice: {
+      heading: "This block's repository is gone",
+      message: `The repository at ${folder} is gone: ${why}. Clone it again, or select another checkout.`,
+    },
   })
 
   it("finds nothing gone while the folder is a checkout's top folder, as git finds it", async () => {

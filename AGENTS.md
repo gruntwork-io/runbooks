@@ -136,8 +136,8 @@ Iframe and TemplateInline are choosers (`defineChooser`): their props pick the c
 What a block shows or asks beyond its class goes through five channels, which the engine and every client run the same way for any block, naming none:
 
 - `findings`: what a task's run found, for its view, as JSON only its schema reads (Prerequisites' tools).
-- `question`: what a task's run asks before it starts, with its choices (GitClone's folder already there).
-- notices: a warning under a block (`Notice`), which the engine posts from `checkResumed` or `freshPath`.
+- `question`: what a task's run asks before it starts, with its choices (GitClone's folder already there). Each question names the keys it offers (`Question.choices`). A person-only choice may declare `effects` beyond its block's, `push` only (`ChoiceEffect`): the trust prompt names it, and the engine takes it only as the person's reply to a question that showed it.
+- notices: a warning under a block (`Notice`), which the engine posts from `checkResumed` or `freshPath`. `checkResumed` answers a `ResumedCheck`: `Gone` starts the block over, `Changed` keeps its run.
 - `viewData`: what a display, form or task block reads for its view with its services, after trust, as JSON only its schema reads (DirPicker's folders, TemplateInline's file).
 - `lookup`: what a person asks a task for while its form is open, answered with its services, the git credential it names and the repository it names (once the block that made it is done), after trust, as JSON its own schemas read and write, for a person only and never an agent (GitClone's repository browsers).
 

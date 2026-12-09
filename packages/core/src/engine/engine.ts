@@ -25,8 +25,8 @@ import {
   type BlockId,
   type LookupBadRequest,
   type LookupFailed,
-  type Notice,
   type Question,
+  type ResumedCheck,
   type RunbookPath,
   type TaskError,
   type TaskEvent,
@@ -607,7 +607,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           checkResumed: (block, props, resumed) => {
             // As `start`'s run: the block is one of `registry`'s.
             const check: Effect.Effect<
-              Option.Option<Notice>,
+              Option.Option<ResumedCheck>,
               never,
               ServicesOf<R>
             > = Effect.suspend(() => block.checkResumed?.(props, resumed) ?? Effect.succeedNone)
