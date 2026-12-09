@@ -187,6 +187,30 @@ describe("a template's render, in a worker thread of its own", () => {
     }
   }, 20_000)
 
+  // Go's os/user reads the user and group ids as its program starts, and Node and Bun define
+  // them on POSIX alone: with none, Go panics before the WASM registers its render.
+  it("renders in a worker whose process has none of the POSIX ids, as on Windows", async () => {
+    const folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "runbooks-windows-"))
+    const windows = path.join(folder, "windowsWorker.ts")
+    fs.writeFileSync(
+      windows,
+      [
+        'for (const id of ["getuid", "getgid", "geteuid", "getegid", "getgroups"])',
+        "  Reflect.deleteProperty(process, id)",
+        `await import(${JSON.stringify(WORKER)})`,
+        "",
+      ].join("\n"),
+    )
+    const runtime = runtimeOver(windows)
+    try {
+      const view = await runtime.runPromise(previewOf('{{ "renders" }} without ids'))
+      expect(view).toEqual({ _tag: "Rendered", text: "renders without ids", length: 19 })
+    } finally {
+      await runtime.dispose()
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
+  }, 20_000)
+
   // The whole text stays in the worker: only what a block shows crosses to this thread.
   it("posts back at most the characters asked for, with the whole text's length", async () => {
     const worker = new threads.Worker(WORKER, {
