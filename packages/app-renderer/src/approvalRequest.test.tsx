@@ -106,6 +106,7 @@ function page(
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
+    markDone: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: (asked, approval, approve) =>
       Effect.suspend(() => {

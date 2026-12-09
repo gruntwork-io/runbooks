@@ -21,9 +21,10 @@
  * recorded without the lock, each in one synchronous step.
  *
  * Finishing: the first run of a task that finishes the session
- * (`TaskBlock.finishesSession`) to end Done with outcome `success`
- * finishes it, once, in the step its end is recorded in. The session stays
- * open; nothing after undoes it.
+ * (`TaskBlock.finishesSession`) to end Done with outcome `success`, or the
+ * first mark of one done by a person (`MarkDone`), finishes it, once, in
+ * the step its end or its mark is recorded in. The session stays open;
+ * nothing after undoes it.
  *
  * Approvals: while the settings say so, an agent's run, and its credential
  * action that uses or forgets a login, waits for the person (`Approval`):
@@ -1035,6 +1036,8 @@ interface BlockRecord {
    * holds none. Replaced whole at each change. Saved with the session.
    */
   entered: EnteredOutputs | undefined
+  /** Whether a person marked it done (`MarkDone`). Saved with the session. */
+  markedDone: boolean
 }
 
 /** Values entered in place of outputs, by the output's block's id, then its key (`BlockRecord.entered`). */
@@ -1086,7 +1089,8 @@ type Before =
  *
  * A block keeps the values a person entered in place of outputs, whether
  * the reload keeps it or starts it over, as its form keeps its values: one
- * its `env` no longer reads is not read (`enteredOf`).
+ * its `env` no longer reads is not read (`enteredOf`). It keeps a person's
+ * mark that it is done the same way: the mark follows its id.
  */
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
@@ -1135,6 +1139,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     readPlaces: undefined,
     request: undefined,
     entered: had?.entered,
+    markedDone: had?.markedDone ?? false,
   }
 }
 
@@ -2214,10 +2219,17 @@ interface SavedBlock {
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
   readonly entered: EnteredOutputs | undefined
+  readonly markedDone: boolean | undefined
 }
 
 /** The kinds of state a block saves: what goes with a block a reload removed. */
-const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = ["values", "run", "credential", "entered"]
+const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = [
+  "values",
+  "run",
+  "credential",
+  "entered",
+  "markedDone",
+]
 
 const NOTHING_SAVED: SavedBlock = {
   form: undefined,
@@ -2227,6 +2239,7 @@ const NOTHING_SAVED: SavedBlock = {
   credential: undefined,
   env: undefined,
   entered: undefined,
+  markedDone: undefined,
 }
 
 /** The values entered in place of outputs, as the session saves them. */
@@ -2921,6 +2934,14 @@ export interface Session {
       readonly value: string | null
     }>,
   ) => Effect.Effect<EnterOutputsResult, UnknownSession | UnknownBlock | WrongClass>
+  /**
+   * Marks the block done, or takes the mark off (`MarkDone`). The engine
+   * lets only a person's through.
+   */
+  readonly markDone: (
+    block: BlockId,
+    done: boolean,
+  ) => Effect.Effect<void, UnknownSession | UnknownBlock>
   /** An agent's counts every field the form shows as reviewed; a person's changes nothing. */
   readonly confirmValues: (
     block: BlockId,
@@ -3185,9 +3206,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Why the session is not saved, from a save the database refused until one succeeds. */
   let notSaved: NotSaved | undefined
   /**
-   * The run that finished the session, once one did
-   * (`TaskBlock.finishesSession`), with whether `SessionFinished` is logged
-   * (it comes once, in the step the run finished in). Each save saves that
+   * The run or the mark that finished the session, once one did
+   * (`finishBy`), with whether `SessionFinished` is logged (it comes once,
+   * in the step that finished it). Each save saves that
    * it finished, which changes nothing once the database has it
    * (`SessionSaver.finish`).
    */
@@ -3535,6 +3556,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const entered = resume?.entered.get(slot.id)
     if (entered !== undefined && slot.node.class === "task")
       record.entered = restoredEntered(entered)
+    // Only the block its id names, as only that block saves it.
+    if (resume?.markedDone.has(slot.id) === true && blockIndices.get(slot.id) === slot.index)
+      record.markedDone = true
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
     // A resumed session saved the form as it was, not as it was submitted, so that is what its latest Submit took.
@@ -3634,8 +3658,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Saves the trust, the finish, the name, the review, and each block's
-   * form, submit, run, and credential with the env it gave, that changed
-   * since the last save. First the session's row, if the database has not
+   * form, submit, run, credential with the env it gave, values entered in
+   * place of outputs, and mark that it is done, that changed since the
+   * last save. First the session's row, if the database has not
    * taken it: refused, nothing else is saved, and the next save tries it
    * again. Each write marks what it saved once the database has it, so one
    * the database refused is made again on the next update, and warned of
@@ -3758,6 +3783,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 ? saver.drop(slot.id, "entered")
                 : saver.put(slot.id, { kind: "entered", payload: savedEnteredOf(entered) }, files),
               mark({ entered }),
+            )
+          const markedDone = records.get(slot.index)?.markedDone === true
+          if (markedDone !== (last.markedDone ?? false))
+            write(
+              markedDone
+                ? saver.put(slot.id, { kind: "markedDone", payload: {} }, files)
+                : saver.drop(slot.id, "markedDone"),
+              mark({ markedDone }),
             )
           const credential = credentialSlotAt.get(slot.index)
           const login = credential === undefined ? undefined : credentials.stateOf(slot.index)
@@ -5249,7 +5282,29 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const sameHeld = (a: ReloadHeld | undefined, b: ReloadHeld | undefined): boolean =>
     a?._tag === "Running" && b?._tag === "Running" ? a.blocks.join() === b.blocks.join() : a === b
 
-  /** `SessionFinished`, in the step a run finished the session, after its block's status. */
+  /**
+   * Finishes the session at `at` by the block in `slot`, a run of it that
+   * ended well or a person's mark, when the block finishes it
+   * (`TaskBlock.finishesSession`) and nothing has.
+   */
+  const finishBy = (slot: Slot, at: DateTime.Utc) => {
+    if (
+      finishedBy === undefined &&
+      Option.exists(slot.runnable, ({ node }) => node.block.finishesSession === true)
+    )
+      finishedBy = { finished: { at, block: slot.id }, logged: false }
+  }
+
+  /** `MarkedDoneChanged`, with the block's mark as it is now. */
+  const markedDoneChanged = (slot: Slot): EngineEvent =>
+    recordAt(slot.index).markedDone
+      ? { _tag: "MarkedDoneChanged", block: slot.id, markedDone: true }
+      : { _tag: "MarkedDoneChanged", block: slot.id }
+
+  /**
+   * `SessionFinished`, in the step a run or a mark finished the session,
+   * after its block's status or mark.
+   */
   const finishedChanges = (): ReadonlyArray<EngineEvent> => {
     if (finishedBy === undefined || finishedBy.logged) return []
     finishedBy.logged = true
@@ -6492,7 +6547,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * did not. A cancelled run keeps the outputs the block published as it
    * started (`Running.kept`), and publishes them again: the block is not
    * done, but the blocks that read its outputs still can. A clean success
-   * of a task that finishes the session finishes it, if nothing has.
+   * of a task that finishes the session finishes it, as a person's mark
+   * does (`finishBy`), if nothing has.
    */
   const finish = (run: Run, exit: Exit.Exit<void, TaskError>) =>
     update((emit, at) => {
@@ -6500,12 +6556,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (state._tag !== "Running") return
       flush(run, emit)
       if (Exit.isSuccess(exit)) {
-        if (
-          finishedBy === undefined &&
-          !state.warned &&
-          Option.exists(run.slot.runnable, ({ node }) => node.block.finishesSession === true)
-        )
-          finishedBy = { finished: { at, block: run.slot.id }, logged: false }
+        if (!state.warned) finishBy(run.slot, at)
         run.state = {
           _tag: "Done",
           outcome: state.warned ? "warning" : "success",
@@ -7054,6 +7105,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const tail = (status: BlockStatus | undefined) => ({
       actions: actionsOf(slot, status),
       ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true as const } : {}),
+      ...(records.get(slot.index)?.markedDone === true ? { markedDone: true as const } : {}),
     })
     if (slot.node.class === "display") return { ...head, class: "display", ...tail(undefined) }
     const status = lifecycleStatusOf(slot)
@@ -8032,6 +8084,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
+    markDone: (block, done) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          yield* notClosing
+          const slot = yield* byId(block)
+          yield* update((emit, at) => {
+            const blockRecord = recordAt(slot.index)
+            if (blockRecord.markedDone === done) return
+            blockRecord.markedDone = done
+            emit(markedDoneChanged(slot))
+            if (done) finishBy(slot, at)
+          })
+        }),
+      ),
+
     confirmValues: (block, origin) =>
       lock.withPermit(
         Effect.gen(function* () {
@@ -8077,6 +8144,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (form !== undefined && form.submit.state !== "never")
               form.submit = { state: "reset", last: form.submit.last }
             clearNotices(slot, emit)
+            if (blockRecord.markedDone) {
+              blockRecord.markedDone = false
+              emit(markedDoneChanged(slot))
+            }
             // Its view data is read again, from nothing: a read under way is dropped when it ends.
             blockRecord.viewData = undefined
             if (run === undefined) return

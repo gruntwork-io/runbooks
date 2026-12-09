@@ -9,7 +9,7 @@
  * The message is today's green success line, and the next steps today's
  * MarkdownChildren in the text colour.
  *
- * It celebrates (`celebrate.ts`) as the block goes from a status it had to
+ * It celebrates (`@runbooks/ui/celebrate`) as the block goes from a status it had to
  * done with a pass, each time it does, and never for one it first draws
  * done: a block the window finds finished, or one it draws again, as an
  * `autoCollapse` block is opened.
@@ -19,7 +19,7 @@ import { MarkdownChildren } from "@runbooks/ui/markdown-children"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 import type { finish } from "./block.ts"
-import { celebrate } from "./celebrate.ts"
+import { celebrate } from "@runbooks/ui/celebrate"
 
 type Props = ViewPropsOf<typeof finish>
 

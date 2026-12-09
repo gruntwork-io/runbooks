@@ -9,7 +9,7 @@ Runbooks keeps a session for every runbook you open. A session is what the runbo
 - A directory of its own. Scripts start there, or in the repository their block names, [\<GitClone\>](/authoring/blocks/gitclone/) blocks clone into it, and [generated files](/intro/files_workspace/#generated-files) are written to it.
 - What each block's last run gave the blocks that name it in `envFrom`: the variables a script wrote to `$RUNBOOK_ENV`, and the credentials a sign-in block signed in with. Nothing else a script sets carries on: an `export` or a `cd` ends with its script, as [Execution context](/authoring/blocks/command/#execution-context) says.
 - The repositories its \<GitClone\> blocks cloned or opened.
-- Its history: what you did in its blocks. The values you typed into forms, each block's last script run with its status, logs and outputs, the repositories you cloned or selected, the pull requests you opened, and the accounts you signed in to.
+- Its history: what you did in its blocks. The values you typed into forms, each block's last script run with its status, logs and outputs, the repositories you cloned or selected, the pull requests you opened, the accounts you signed in to, and the steps you [marked as done](/intro/instruction-mode/#tracking-your-progress) in instruction mode.
 
 Runbooks saves the session after every change, so quitting the app keeps it.
 
@@ -57,7 +57,7 @@ The notice also lists what the session couldn't take back, and why:
 - A newer version of Runbooks saved a block, in a form this one can't read. The block starts over.
 - A block's saved state couldn't be decrypted, as when the operating system's credential store changed. The block starts over.
 
-The blocks come back as you left them, and so does the runbook's [progress](/authoring/blocks/#progress). Each block shows what the session's history has for it at once. A block whose state depends on something outside the app then checks it in the background, and starts over, saying why, if it no longer holds:
+The blocks come back as you left them, and so does the runbook's [progress](/authoring/blocks/#progress), the steps you marked as done in instruction mode among it. Each block shows what the session's history has for it at once. A block whose state depends on something outside the app then checks it in the background, and starts over, saying why, if it no longer holds:
 
 | Block | What comes back | What is checked |
 |-------|-----------------|-----------------|
@@ -125,7 +125,7 @@ If the session is already being reset or switched from, Runbooks does nothing an
 
 ## Finishing a session
 
-A runbook can end with a [\<Finish\>](/authoring/blocks/finish/) block. When you click **Finish**, and its final check passes if it has one, you have finished the runbook, and Runbooks marks the session finished. In [instruction mode](/intro/instruction-mode/), ticking **Mark as done** on the \<Finish\> block does the same. A session is marked finished once: finishing the runbook again in it, or a later failed final check, changes nothing.
+A runbook can end with a [\<Finish\>](/authoring/blocks/finish/) block. When you click **Finish**, and its final check passes if it has one, you have finished the runbook, and Runbooks marks the session finished. In [instruction mode](/intro/instruction-mode/), ticking **Mark as done** on the \<Finish\> block does the same. A session is marked finished once: finishing the runbook again in it, a later failed final check, or taking the mark off again, changes nothing.
 
 Runbooks doesn't resume a finished session on its own. The next time you open its runbook, in the running app or after a restart, the runbook opens in a new session. A notice at the top of the runbook names the finished session, with a **Switch session…** button to go back to it or to another session.
 

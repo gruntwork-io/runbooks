@@ -141,6 +141,12 @@ export interface Following {
     value: string | null,
   ) => Effect.Effect<string | undefined>
   /**
+   * Asks the engine to mark `block` done, as the person, or to take the
+   * mark off (`MarkDone`), in turn with `act`'s requests: what to tell the
+   * person when it did not.
+   */
+  readonly markDone: (block: BlockView["block"], done: boolean) => Effect.Effect<string | undefined>
+  /**
    * Answers, as the person, `approval`: what an agent asked of `block`,
    * which waits for them (`BlockView.approval`). Approving starts what the
    * agent asked; denying starts nothing. It goes in turn with `act`'s
@@ -216,6 +222,7 @@ export const FollowingContext = createContext<Following>({
   act: () => Effect.succeed(undefined),
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
   enterOutput: () => Effect.succeed(undefined),
+  markDone: () => Effect.succeed(undefined),
   resolve: () => Effect.succeed(undefined),
   trust: () => Effect.void,
   forgetTrust: () => Effect.void,
@@ -432,6 +439,14 @@ export function followingOf(
           )
         : Effect.succeed(long)
     },
+    markDone: (block, done) =>
+      inTurn.withPermit(
+        answered(
+          Effect.as(engine.MarkDone({ session, block, done }), undefined),
+          block,
+          (said) => said,
+        ),
+      ),
     resolve: (block, approval, approve) =>
       inTurn.withPermit(
         answered(
@@ -596,7 +611,7 @@ const enterValues = (
  * fails with: what it refuses, and a call it never answered.
  */
 type AskFailure = Effect.Error<
-  ReturnType<EngineClient[ViewRequest["_tag"] | "ResolveApproval" | "EnterOutputs"]>
+  ReturnType<EngineClient[ViewRequest["_tag"] | "ResolveApproval" | "EnterOutputs" | "MarkDone"]>
 >
 
 /** A failed ask's lines here say only the failure: the view the person asked from shows what came of it. */

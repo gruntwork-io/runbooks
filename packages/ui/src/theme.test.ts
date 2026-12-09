@@ -80,7 +80,7 @@ const PANEL_TEXT = ["panel-muted-foreground", "panel-success", "panel-destructiv
 /** Each text token on the surface the window draws it on, and where. */
 const PAIRS = [
   ["info-foreground", "info", "every sign-in block's sign-in and found-login buttons"],
-  ["success-muted-foreground", "success-muted", "GitClone's Clone complete"],
+  ["success-muted-foreground", "success-muted", "GitClone's Clone complete, a step marked done"],
   ["warning-foreground", "warning-muted", "the chosen sign-in tab, on a sign-in block"],
   // A help answer, a sign-in's lead and an unselected tab, a field's description, "(optional)".
   ...TINTED.map((surface) => ["muted-foreground", surface, "muted words"] as const),

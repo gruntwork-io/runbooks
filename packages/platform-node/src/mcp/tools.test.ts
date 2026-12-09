@@ -1376,7 +1376,7 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("says, through each tool's schema, which run finished the session: get_session's `finished` and read_events' SessionFinished", async () => {
+  it("says, through each tool's schema, which block finished the session: get_session's `finished` and read_events' SessionFinished", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, FINISHING))
       expect((await call(mcp, "get_session", { session })).structured?.result).not.toHaveProperty(
