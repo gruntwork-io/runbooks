@@ -705,15 +705,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
          * from: each in a folder main made for that open and removes as it
          * starts and quits, so a file stays remote while the engine runs, and
          * each session on it is (`SessionSummary`'s `remote`). It holds every
-         * file a session is
-         * open on, however many that is: the session stays remote however
-         * many were launched since. It holds the launch's own file too, as no
-         * session is open on it yet. The other files, which no session is open
-         * on, are bounded to the latest that fit under `MAX_REMOTE_RUNBOOKS`
-         * with those two, the oldest going first. With `MAX_REMOTE_RUNBOOKS` or
-         * more files in use, none of the others stays, and the set holds the
-         * launch's file as well as them. A session closed, then resumed once its
-         * file went, is not remote.
+         * file a session is open on, however many that is: the session stays
+         * remote however many were launched since. It holds the launch's own
+         * file too, as no session is open on it yet. The other files, which no
+         * session is open on, are bounded to the latest that fit under
+         * `MAX_REMOTE_RUNBOOKS` with those two, the oldest going first. With
+         * `MAX_REMOTE_RUNBOOKS` or more files in use, none of the others stays,
+         * and the set holds the launch's file as well as them. A session
+         * closed, then resumed once its file went, is not remote.
          */
         const remoteRunbooks = new Map<string, string>()
         const keepRemote = (file: string, source: string) => {
@@ -729,30 +728,56 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }
         }
         /**
-         * The open session a launch of the runbook `file` answers, if one is
-         * open: a person's, as the last listed of those on the runbook, not
-         * finished and not closing or being replaced. A remote launch
-         * (`source`, what its clone was made of) finds the sessions on a
-         * clone of that source, wherever the clone is. The answered session
-         * moves last in the list, as it is the one the window shows.
+         * The sessions a launch of the runbook `file` may answer, in the order
+         * listed: a person's, on the runbook, that no run finished and that is
+         * not closing or being replaced. A remote launch (`source`, what its
+         * clone was made of) finds the sessions on a clone of that source,
+         * wherever the clone is.
          */
-        const answeredBy = (file: string, source: string | undefined): Session | undefined => {
-          let answer: SessionId | undefined
+        const answerable = (
+          file: string,
+          source: string | undefined,
+        ): ReadonlyArray<readonly [SessionId, OpenEntry]> => {
+          const found: Array<readonly [SessionId, OpenEntry]> = []
           for (const [id, entry] of entries) {
             if (entry._tag !== "Open" || entry.open.opener !== "person") continue
             const { session } = entry.open
-            if (session.closing()) continue
+            if (session.closing() || session.view().finished !== undefined) continue
             const runbook = session.summary().path
-            const same =
-              source === undefined ? runbook === file : remoteRunbooks.get(runbook) === source
-            if (same && session.view().finished === undefined) answer = id
+            if (source === undefined ? runbook === file : remoteRunbooks.get(runbook) === source)
+              found.push([id, entry.open])
           }
-          const entry = answer === undefined ? undefined : entries.get(answer)
-          if (answer === undefined || entry?._tag !== "Open") return undefined
-          entries.delete(answer)
-          entries.set(answer, entry)
-          return entry.open.session
+          return found
         }
+        /**
+         * The open session a launch of the runbook `file` answers, if one is
+         * open on it as it is on disk now: the last listed of the sessions
+         * `answerable` finds whose document is the one `file` holds now (its
+         * `hash.combined`, the one `trust` compares). With none, the runbook
+         * opens in a session of its own, as an open of changed content
+         * does: the launch reloads no session and trusts none, and the
+         * session it opens is trusted only as any open of that content is. A
+         * file that can't be read, or parses with errors, answers none, and
+         * the open reports it. The answered session moves last in the list,
+         * as it is the one the window shows.
+         */
+        const answeredBy = Effect.fnUntraced(function* (file: string, source: string | undefined) {
+          if (answerable(file, source).length === 0) return undefined
+          const read = yield* load(file).pipe(
+            Effect.catchTag("RunbookUnreadable", () => Effect.succeed(undefined)),
+          )
+          if (read?._tag !== "Parsed") return undefined
+          let answer: readonly [SessionId, OpenEntry] | undefined
+          // Listed again: a session may have closed while the file was read.
+          for (const found of answerable(file, source))
+            if (found[1].session.documentHash().combined === read.document.hash.combined)
+              answer = found
+          if (answer === undefined) return undefined
+          const [id, open] = answer
+          entries.delete(id)
+          entries.set(id, { _tag: "Open", open })
+          return open.session
+        })
         /**
          * Why a command can't take `session`, whose entry `entry` another
          * holds: SessionBusy while it is opening or being replaced, which
@@ -1380,7 +1405,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const from = Option.fromUndefinedOr(launchedFrom)
             if (file !== undefined) {
               // The session its runbook is open in is the one to show, as it is.
-              const answer = answeredBy(file, remote)
+              const answer = yield* answeredBy(file, remote)
               if (answer !== undefined) return { _tag: "Opened", session: answer.view() } as const
               // Before it opens, so its session is remote from the first.
               if (remote !== undefined) keepRemote(file, remote)

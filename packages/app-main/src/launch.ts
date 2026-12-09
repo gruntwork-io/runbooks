@@ -44,11 +44,15 @@
  * - A launch that names a runbook shows the session it is open in, as
  *   today's app did (electron/main/ipc/runbook.ts `sameRunbook`, and
  *   src/domain/session/persistence.ts `findSaved`): the engine answers the
- *   session a person has open of it, one that no run finished, with that
- *   session as it is, and lists it last. A remote source's is the one open
- *   on a clone of the same source, whichever clone. A runbook with none
- *   opens a session of it, resumed or new. A launch that names none resumes
- *   one only from a folder, and shows it only if it was not shown.
+ *   session a person has open of it, one that no run finished and that
+ *   holds the file as it is on disk now, with that session as it is, and
+ *   lists it last. A remote source's is the one open on a clone of the
+ *   same source, whichever clone, that holds the new clone's file. A
+ *   runbook with none, as one edited since it opened or written over by
+ *   another file, opens a session of it, resumed or new, which reads the
+ *   file as it is. A launch that names none resumes one only from a folder,
+ *   and shows it only if it was not open: one open already answers as it
+ *   is, and stays where it is listed.
  * - A file the OS asks the app to open (macOS's `open-file`: a double-click in
  *   Finder, Open With, a drop on the Dock icon) is a launch too
  *   (`makeFileLaunches`), from no folder. Windows and Linux put the path on
@@ -217,8 +221,11 @@ export interface Launch {
   readonly dropped?: { readonly files: number }
   /**
    * `argument` is a clone File > Open from URL… made of this remote source,
-   * without its credentials, which opens as remote (`LaunchRunbook`'s
-   * `remote`), as a launch that names a remote source does.
+   * which opens as remote (`LaunchRunbook`'s `remote`), as a launch that
+   * names a remote source does. It is the source through
+   * `redactSourceCredentials`: a URL's user name and password, and the value
+   * of an `sshkey` parameter, are gone, and a `token` parameter and a
+   * `#fragment` stay.
    */
   readonly remote?: string
 }

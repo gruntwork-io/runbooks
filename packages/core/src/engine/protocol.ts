@@ -3756,36 +3756,46 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  * it, in `watch` (absent, `off`).
  *
  * - With `path`, that runbook, as `OpenSession` opens it, but for a session
- *   a person has open of it already: that session answers, as it is, in
- *   `Opened`, and `ListSessions` lists it last, so the window shows it, and
- *   none opens. It is the last listed of the person's sessions on the
- *   runbook that no run finished (`SessionView.finished`) and that is not
- *   closing or being replaced; a session an agent has open is not the
- *   window's to take over (as `ResumeSession`'s `SessionOpen`), so the
+ *   a person has open of it already, with the runbook as the file holds it
+ *   now: that session answers, as it is, in `Opened`, and `ListSessions`
+ *   lists it last, so the window shows it, and none opens. It is the last
+ *   listed of the person's sessions on the runbook that no run finished
+ *   (`SessionView.finished`), that is not closing or being replaced, and
+ *   whose document hash (`DocumentHash.combined`: the runbook and the files
+ *   its blocks name) is the file's. A file changed since a session read it,
+ *   or another file written over its path, is none of theirs: the runbook
+ *   opens in another session, which reads the file as it is and is trusted
+ *   only as any open of that content is, and the launch reloads and trusts
+ *   none. A file that can't be read, or parses with errors, opens as
+ *   `OpenSession` does, which says why. A session an agent has open is not
+ *   the window's to take over (as `ResumeSession`'s `SessionOpen`), so the
  *   runbook opens in another session beside it. An answered session keeps
- *   the runbook it read when it opened and its watch mode, whatever `watch`
- *   says, and its `launchedFrom`; the session a launch opens or resumes
- *   records `launchedFrom`, the folder the person launched the app from, or
- *   keeps the one it had when there is none (the dock, a shortcut, the home
- *   folder, File > Open Runbook...).
+ *   its watch mode, whatever `watch` says, and its `launchedFrom`; the
+ *   session a launch opens or resumes records `launchedFrom`, the folder
+ *   the person launched the app from, or keeps the one it had when there is
+ *   none (the dock, a shortcut, the home folder, File > Open Runbook...).
  * - Without `path`, the session most recently used of those launched from
  *   `launchedFrom`, or of all saved sessions when there is none: resumed as
  *   it was, or, when a run finished it, its runbook opened as `OpenSession`
- *   opens it. One the person has open already answers its view, unless a
- *   reset or a switch is replacing it, or another command is closing it,
- *   now; one an agent has open is not
- *   the window's to take over (as `ResumeSession`'s `SessionOpen`), so its
- *   runbook opens as `OpenSession` opens it, in another session.
+ *   opens it. One the person has open already answers its view, as it is
+ *   and where `ListSessions` lists it, unless a reset or a switch is
+ *   replacing it, or another command is closing it, now; one an agent has
+ *   open is not the window's to take over (as `ResumeSession`'s
+ *   `SessionOpen`), so its runbook opens as `OpenSession` opens it, in
+ *   another session.
  *   `NothingToResume` when there is none to resume.
  * - `launchedFrom` is at most `LIMITS.maxLaunchFolderLength` characters.
  * - `remote`: `path` is in a clone main made of the remote source it
- *   holds (File > Open from URL…, or a launch that names a URL), without
- *   its credentials, at most `LIMITS.maxRemoteSourceLength` characters. The
- *   clone is in a folder of its own that main removes as it starts and
- *   quits. Each session the engine opens on that runbook while it runs is
- *   remote (`SessionSummary`'s `remote`). The session a launch answers is
- *   one on a clone of that source, whichever clone it is. Without `path`,
- *   it is ignored.
+ *   holds (File > Open from URL…, or a launch that names a URL), at most
+ *   `LIMITS.maxRemoteSourceLength` characters. Main sends it through
+ *   `redactSourceCredentials`: a URL's user name and password, and the
+ *   value of an `sshkey` parameter, are gone. A `token` parameter and a
+ *   `#fragment` are still in it. The clone is in a folder of its own that
+ *   main removes as it starts and quits. Each session the engine opens on
+ *   that runbook while it runs is remote (`SessionSummary`'s `remote`). The
+ *   session a launch answers is one on a clone of that source, whichever
+ *   clone it is, whose document is the one the new clone holds. Without
+ *   `path`, it is ignored.
  */
 export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   payload: {
