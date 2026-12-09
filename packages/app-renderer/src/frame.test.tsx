@@ -3236,10 +3236,16 @@ describe("a task's default view", () => {
           />
         </FollowingContext>,
       )
-      const reserved = globalThis.document.querySelector('.block-outputs-box[aria-hidden="true"]')
+      const reserved = globalThis.document.querySelector<HTMLElement>(
+        '.block-outputs-box[aria-hidden="true"]',
+      )
       return {
         logOpen: screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded"),
-        reserved: reserved !== null && reserved.getAttribute("style")?.includes("hidden") === true,
+        // Out of sight, and its buttons out of the tab order.
+        reserved:
+          reserved !== null &&
+          reserved.style.visibility === "hidden" &&
+          reserved.hasAttribute("inert"),
         bars: screen.queryAllByRole("button", { name: /^View Outputs/ }).length,
         // Each element of the bar, whose height is the room: the held bar can't differ from the real one.
         bar: Array.from(globalThis.document.querySelectorAll(".block-outputs-bar *"), (element) =>
@@ -3281,12 +3287,16 @@ describe("a task's default view", () => {
           />
         </FollowingContext>,
       )
-      // Each status line of the frame: its words, or "held" for the one drawn only for its room.
-      return Array.from(globalThis.document.querySelectorAll(".block > .block-status"), (line) =>
-        line.getAttribute("aria-hidden") === "true" &&
-        line.getAttribute("style")?.includes("hidden") === true
-          ? "held"
-          : line.textContent,
+      // Each status line of the frame: its words, or "held" for the one drawn only for its room:
+      // unseen, and holding a no-break space, since a plain space alone collapses to no height.
+      return Array.from(
+        globalThis.document.querySelectorAll<HTMLElement>(".block > .block-status"),
+        (line) =>
+          line.getAttribute("aria-hidden") === "true" &&
+          line.style.visibility === "hidden" &&
+          line.textContent === "\u00a0"
+            ? "held"
+            : line.textContent,
       )
     }
     const idle = { _tag: "Idle" }
@@ -3297,9 +3307,12 @@ describe("a task's default view", () => {
     // A block that holds its size has a line's room in every state that draws none.
     expect(drawn(idle, ["log"])).toEqual(["held"])
     expect(drawn(blocked, ["log"])).toEqual(["held"])
+    expect(drawn({ _tag: "NeedsInput", fields: ["region"] }, ["log"])).toEqual(["held"])
     // Its run draws the line itself, in the room: one line, not two.
     expect(drawn({ _tag: "Running" }, ["log"])).toEqual(["Running..."])
     expect(drawn({ _tag: "Done", outcome: "success" }, ["log"])).toEqual(["Done"])
+    const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "Install jq." } }
+    expect(drawn(failed, ["log"])).toEqual([expect.stringContaining("Install jq.")])
     // A block that folds no log, or no part, draws no line before a run, as today's.
     expect(drawn(idle)).toEqual([])
     expect(drawn(idle, ["outputs"])).toEqual([])

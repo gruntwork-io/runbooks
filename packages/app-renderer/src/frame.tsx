@@ -36,7 +36,10 @@
  *   draws no form, and no run button, while a run is done with a pass and
  *   findings, which its view draws in the form's place, as today's
  *   GitClone's summary, and starts its outputs folded. A run started from
- *   there keeps the form folded, and its view the findings, until it ends;
+ *   there keeps the form folded, and its view the findings, until it ends.
+ *   One that folds its log keeps it closed through a run, and holds, unseen,
+ *   the room of the status line and of the outputs' bar while it has none
+ *   (`holdsSize`), so the block keeps its size through a run;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/viewMap`), or its class's default. A display block's
  *   view gets its props filled when they read a value, but those its block
@@ -1000,7 +1003,8 @@ function Status({
   /** It was cancelled after a done run, whose outputs it keeps (`BlockView.keptOutputs`). */
   readonly kept: boolean
 }) {
-  // The line's own element and class, with a space for its text, so the room it holds is its height.
+  // The line's own element and class, so the room it holds is its height. Its text is a no-break
+  // space: a plain one alone collapses, and the line would hold no room.
   const held = holdsRoom ? (
     <p className="block-status" aria-hidden="true" style={UNSEEN}>
       {"\u00a0"}
@@ -2224,6 +2228,7 @@ function Outputs({
       className="block-outputs-box"
       aria-hidden={held ? "true" : undefined}
       style={held ? UNSEEN : undefined}
+      inert={held || undefined}
     >
       <div className="block-outputs-bar">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
