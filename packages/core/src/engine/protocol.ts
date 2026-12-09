@@ -3768,16 +3768,19 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  *   runbook opens as `OpenSession` opens it, in another session.
  *   `NothingToResume` when there is none to resume.
  * - `launchedFrom` is at most `LIMITS.maxLaunchFolderLength` characters.
- * - `remote`: `path` is in a clone main made of a remote source (File >
- *   Open from URL…, or a launch that names a URL), in a folder of its own
- *   that main removes as it starts and quits. Each session the engine
- *   opens on that runbook while it runs is remote (`SessionSummary`'s
- *   `remote`). Without `path`, it is ignored.
+ * - `remote`: `path` is in a clone main made of the remote source it
+ *   holds (File > Open from URL…, or a launch that names a URL), without
+ *   its credentials, at most `LIMITS.maxRemoteSourceLength` characters. The
+ *   clone is in a folder of its own that main removes as it starts and
+ *   quits. Each session the engine opens on that runbook while it runs is
+ *   remote (`SessionSummary`'s `remote`). Without `path`, it is ignored.
  */
 export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   payload: {
     path: Schema.optionalKey(AbsolutePath),
-    remote: Schema.optionalKey(Schema.Literal(true)),
+    remote: Schema.optionalKey(
+      Schema.String.check(Schema.isMaxLength(LIMITS.maxRemoteSourceLength)),
+    ),
     launchedFrom: Schema.optionalKey(
       AbsolutePath.check(Schema.isMaxLength(LIMITS.maxLaunchFolderLength)),
     ),

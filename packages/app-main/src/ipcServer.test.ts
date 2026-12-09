@@ -692,7 +692,7 @@ describe("a runbook the launch names", () => {
     launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
     watch?: WatchMode,
     launchedFrom?: string,
-    remote?: true,
+    remote?: string,
     cloning?: Layer.Layer<GitClient | VcsCredentials>,
   ) =>
     Effect.runPromise(
@@ -756,15 +756,25 @@ describe("a runbook the launch names", () => {
 
   it("asks the engine to open a remote source's clone as remote, and a runbook on the disk as no such thing", async () => {
     const asked: unknown[] = []
-    await listFirst(FIXTURE, recordingLaunches(asked), "notice", undefined, true)
+    await listFirst(
+      FIXTURE,
+      recordingLaunches(asked),
+      "notice",
+      undefined,
+      "https://example.com/rb",
+    )
     await listFirst(FIXTURE, recordingLaunches(asked), "notice")
     expect(asked).toEqual([
-      { path: path.join(FIXTURE, "runbook.mdx"), remote: true, watch: "notice" },
+      {
+        path: path.join(FIXTURE, "runbook.mdx"),
+        remote: "https://example.com/rb",
+        watch: "notice",
+      },
       { path: path.join(FIXTURE, "runbook.mdx"), watch: "notice" },
     ])
   })
 
-  it("asks the engine to open the clone a launch that names a remote source makes as remote", async () => {
+  it("asks the engine to open the clone a launch that names a remote source makes as remote, with the source and not its credentials", async () => {
     const asked: unknown[] = []
     // A clone that writes `rb/runbook.mdx` in its folder, over ssh, which takes no token.
     const cloning = Layer.merge(
@@ -781,7 +791,7 @@ describe("a runbook the launch names", () => {
       }),
     )
     await listFirst(
-      "git::ssh://git@git.example.com/org/repo.git//rb",
+      "git::ssh://git:not-a-password@git.example.com/org/repo.git//rb",
       recordingLaunches(asked),
       "notice",
       undefined,
@@ -792,7 +802,7 @@ describe("a runbook the launch names", () => {
     expect(asked).toEqual([
       {
         path: expect.stringMatching(/\/repo\/rb\/runbook\.mdx$/),
-        remote: true,
+        remote: "git::ssh://git@git.example.com/org/repo.git//rb",
         watch: "notice",
       },
     ])

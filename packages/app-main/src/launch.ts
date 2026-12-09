@@ -214,11 +214,11 @@ export interface Launch {
    */
   readonly dropped?: { readonly files: number }
   /**
-   * `argument` is a clone File > Open from URL… made of a remote source,
-   * which opens as remote (`LaunchRunbook`'s `remote`), as a launch that
-   * names a remote source does.
+   * `argument` is a clone File > Open from URL… made of this remote source,
+   * without its credentials, which opens as remote (`LaunchRunbook`'s
+   * `remote`), as a launch that names a remote source does.
    */
-  readonly remote?: true
+  readonly remote?: string
 }
 
 /** What main knows of where a launch starts. */
@@ -603,7 +603,12 @@ export const openFromUrl = (
     Effect.sync(() =>
       waitToOpen(
         later,
-        { argument: runbook, startedIn: undefined, inPlace: true, remote: true },
+        {
+          argument: runbook,
+          startedIn: undefined,
+          inPlace: true,
+          remote: redactSourceCredentials(source),
+        },
         log,
       ),
     ),
@@ -713,10 +718,14 @@ const openLaunch = (
     const listed = yield* client.ListSessions()
     const replaced = launch.inPlace === true ? shownSession(listed) : undefined
     // A clone Open from URL… made, or one this launch made of the source it names.
-    const remote = launch.remote === true || (argument !== undefined && isRemoteSource(argument))
+    const remote =
+      launch.remote ??
+      (argument !== undefined && isRemoteSource(argument)
+        ? redactSourceCredentials(argument)
+        : undefined)
     const result = yield* client.LaunchRunbook({
       ...(runbook === undefined ? {} : { path: runbook }),
-      ...(runbook !== undefined && remote ? { remote } : {}),
+      ...(runbook !== undefined && remote !== undefined ? { remote } : {}),
       ...(launchedFrom === undefined ? {} : { launchedFrom }),
       watch,
     })

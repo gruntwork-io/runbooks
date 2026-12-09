@@ -701,10 +701,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           )
         /**
          * The runbook files launched as a remote source's clone
-         * (`LaunchRunbook`'s `remote`): each in a folder main made for that
-         * open and removes as it starts and quits, so a file stays remote
-         * while the engine runs, and each session on it is
-         * (`SessionSummary`'s `remote`). It holds every file a session is
+         * (`LaunchRunbook`'s `remote`), each with the source it was cloned
+         * from: each in a folder main made for that open and removes as it
+         * starts and quits, so a file stays remote while the engine runs, and
+         * each session on it is (`SessionSummary`'s `remote`). It holds every
+         * file a session is
          * open on, however many that is: the session stays remote however
          * many were launched since. It holds the launch's own file too, as no
          * session is open on it yet. The other files, which no session is open
@@ -714,14 +715,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
          * launch's file as well as them. A session closed, then resumed once its
          * file went, is not remote.
          */
-        const remoteRunbooks = new Set<string>()
-        const keepRemote = (file: string) => {
+        const remoteRunbooks = new Map<string, string>()
+        const keepRemote = (file: string, source: string) => {
           // Opened again, it is the latest.
           remoteRunbooks.delete(file)
-          remoteRunbooks.add(file)
+          remoteRunbooks.set(file, source)
           if (remoteRunbooks.size <= MAX_REMOTE_RUNBOOKS) return
           const inUse = new Set(openEntries().map(({ session }) => session.summary().path))
-          for (const oldest of remoteRunbooks) {
+          for (const oldest of remoteRunbooks.keys()) {
             if (remoteRunbooks.size <= MAX_REMOTE_RUNBOOKS) break
             // `file` has no session yet: it opens once this returns.
             if (oldest !== file && !inUse.has(oldest)) remoteRunbooks.delete(oldest)
@@ -1354,7 +1355,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const from = Option.fromUndefinedOr(launchedFrom)
             if (file !== undefined) {
               // Before it opens, so its session is remote from the first.
-              if (remote === true) keepRemote(file)
+              if (remote !== undefined) keepRemote(file, remote)
               return yield* openRunbook(file, watch, "person", from)
             }
             const nothing = { _tag: "NothingToResume" } as const

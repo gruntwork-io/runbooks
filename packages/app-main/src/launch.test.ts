@@ -333,7 +333,11 @@ describe("openFromUrl", () => {
     expect(cloned).toEqual(["ssh://git@git.example.com/org/repo.git"])
     expect(waiting).toHaveLength(1)
     const [launch] = waiting
-    expect(launch).toMatchObject({ startedIn: undefined, inPlace: true, remote: true })
+    expect(launch).toMatchObject({
+      startedIn: undefined,
+      inPlace: true,
+      remote: "git::ssh://git@git.example.com/org/repo.git//runbooks/vpc",
+    })
     expect(launch?.argument?.startsWith(path.join(folder, "clones"))).toBe(true)
     expect(launch?.argument?.endsWith(path.join("repo", "runbooks", "vpc", "runbook.mdx"))).toBe(
       true,
