@@ -422,6 +422,54 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+  # The CLI the release compiles for Windows, run on a Windows runner's
+  # checkout, as the release's Build Windows runs it on the package's: the
+  # other jobs run on Linux, where a Windows-only fault shows first in a
+  # release. resources/ holds what electron-builder copies into the
+  # package, in the same layout, so `resources/bin` stands for the package's
+  # bin folder. The fixtures are the ones `check-packaged-cli` runs.
+  test-windows:
+    name: Windows CLI Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
+    runs-on: windows-latest
+    # fetch-boilerplate and fetch-plugins ask for each file up to 4 times, 5
+    # minutes a try. The job takes under 5 minutes.
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Fetch boilerplate
+        shell: bash
+        run: just fetch-boilerplate windows amd64
+
+      - name: Fetch plugins
+        shell: bash
+        run: just fetch-plugins windows-amd64
+
+      - name: Compile the CLI
+        shell: bash
+        run: just compile-test-cli windows amd64
+
+      # It finds the boilerplate CLI, the WASM and the plugins beside it.
+      - name: Run the compiled CLI on fixtures
+        shell: bash
+        run: just check-packaged-cli resources/bin
+
+      # git on Windows checks text files out with CRLF unless told not to. It
+      # runs after the CLI, so a failing run names both.
+      - name: Check the fixtures out with LF
+        if: ${{ !cancelled() }}
+        run: bun test scripts/source/fixture-line-endings.test.ts
+
   # `runbooks test` over every fixture in testdata/, through the
   # baseline gate's fixture runner (baseline/gate/fixtures.ts): it applies the
   # behaviour-change patches to a copy of testdata/ and runs packages/cli from
@@ -637,6 +685,7 @@ jobs:
         test-boilerplate,
         test-e2e,
         test-e2e-packaged,
+        test-windows,
         test-runbooks,
         test-runbooks-app-token,
         baseline-gate,
@@ -659,6 +708,7 @@ jobs:
           BOILERPLATE_RESULT: ${{ needs.test-boilerplate.result }}
           E2E_RESULT: ${{ needs.test-e2e.result }}
           PACKAGED_E2E_RESULT: ${{ needs.test-e2e-packaged.result }}
+          WINDOWS_RESULT: ${{ needs.test-windows.result }}
           RUNBOOKS_RESULT: ${{ needs.test-runbooks.result }}
           RUNBOOKS_APP_RESULT: ${{ needs.test-runbooks-app-token.result }}
           BASELINE_GATE_RESULT: ${{ needs.baseline-gate.result }}
@@ -677,7 +727,7 @@ jobs:
             echo "CI failed: the Stack tip job gave run='$TESTED', neither true nor false with a covered-by line."
             exit 1
           fi
-          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$BOILERPLATE_RESULT" "$E2E_RESULT" "$PACKAGED_E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$BASELINE_GATE_RESULT" "$DOCS_RESULT"; do
+          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$BOILERPLATE_RESULT" "$E2E_RESULT" "$PACKAGED_E2E_RESULT" "$WINDOWS_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$BASELINE_GATE_RESULT" "$DOCS_RESULT"; do
             # Each test job runs on run=true alone, so a skipped one is a failure too.
             if [ "$result" != "success" ]; then
               echo "CI failed!"

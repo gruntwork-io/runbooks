@@ -156,7 +156,7 @@ describe("CI Summary in test.yml", () => {
   })
 
   it("fails a tested run when any one job failed, was cancelled or was skipped", () => {
-    expect(RESULTS.length).toBe(11)
+    expect(RESULTS.length).toBe(12)
     for (const name of RESULTS)
       // Skipped too: each test job's only condition is run=true, so a tested run skips none.
       for (const result of ["failure", "cancelled", "skipped"])

@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test"
-import { GO_FS, withMemoryCap } from "./wasmLoad.ts"
+import { GO_FS, withMemoryCap, withPosixProcess } from "./wasmLoad.ts"
 
 describe("the file system Go's syscall reads in the boilerplate WASM", () => {
   const refused = Object.keys(GO_FS).filter(
@@ -42,6 +42,32 @@ describe("the file system Go's syscall reads in the boilerplate WASM", () => {
     } finally {
       for (const spy of watched) spy.mockRestore()
     }
+  })
+})
+
+describe("withPosixProcess", () => {
+  const IDS = ["getuid", "getgid", "geteuid", "getegid"] as const
+
+  it("gives a process with none of the POSIX functions an id of -1 and no groups, as Go's own stand-in does", () => {
+    const windows: Record<string, () => unknown> = {}
+    withPosixProcess(windows)
+    for (const id of IDS) expect({ id, answer: windows[id]?.() }).toEqual({ id, answer: -1 })
+    let failure: unknown
+    try {
+      windows["getgroups"]?.()
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).toMatchObject({ code: "ENOSYS" })
+  })
+
+  it("leaves the functions a process has", () => {
+    const posix = { getuid: () => 501, getgid: () => 20, geteuid: () => 502, getegid: () => 21 }
+    const getgroups = () => [20]
+    const process = { ...posix, getgroups }
+    withPosixProcess(process)
+    expect(IDS.map((id) => process[id]())).toEqual([501, 20, 502, 21])
+    expect(process.getgroups).toBe(getgroups)
   })
 })
 

@@ -125,6 +125,39 @@ export const GO_FS = {
   ),
 }
 
+/**
+ * What Go's `syscall` calls on `process` that Node and Bun define on POSIX
+ * alone, and what each answers when this platform lacks it, as wasm_exec.js's
+ * own `process` does, which it makes only when there is none: -1 for an id,
+ * and a failure for the groups.
+ *
+ * Go calls each without looking for it
+ * (https://github.com/golang/go/blob/master/src/syscall/syscall_js.go,
+ * `Getuid`), and its `os/user` package calls `getuid` and `getgid` as the
+ * WASM's program starts. Without them, on Windows, Go panics there, and the
+ * program stops before it registers `boilerplateRenderTemplate`.
+ */
+const POSIX_PROCESS = {
+  getuid: () => -1,
+  getgid: () => -1,
+  geteuid: () => -1,
+  getegid: () => -1,
+  getgroups: (): never => {
+    throw Object.assign(new Error("not implemented"), { code: "ENOSYS" })
+  },
+}
+
+/**
+ * Gives `target`, the `process` of the thread the WASM loads in, each
+ * function of `POSIX_PROCESS` it lacks. The worker's `process` is its own:
+ * the main thread's keeps what the platform gives it.
+ */
+export function withPosixProcess(target: object): void {
+  for (const [name, answer] of Object.entries(POSIX_PROCESS))
+    if (typeof Reflect.get(target, name) !== "function")
+      Object.defineProperty(target, name, { value: answer, configurable: true, writable: true })
+}
+
 /** A WASM page's bytes: memory grows a page at a time. */
 const PAGE_BYTES = 65_536
 
@@ -203,6 +236,7 @@ export async function loadWasm(
 
   const read = async () => {
     Object.assign(globalThis, { fs: GO_FS })
+    withPosixProcess(process)
     // Importing wasm_exec.js sets globalThis.Go as a side effect.
     await import(wasmExecPath)
     return decompress(await fs.readFile(wasmPath))
