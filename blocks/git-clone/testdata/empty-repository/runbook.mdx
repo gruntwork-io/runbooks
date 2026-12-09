@@ -1,0 +1,30 @@
+# GitClone of a repository with no commits
+
+`runbooks test` runs this runbook with a real git and no network (`blocks/git-clone/cli.test.ts`), and the window runs it in `e2e/git-clone-empty-repository.spec.ts`, where a person creates the default branch.
+
+`origin` makes a repository with no commits whose HEAD names `main`, at `$ORIGIN_REPO` when that is set, else `origin.git` in the working folder. It has git read `https://git.example.com/acme/infra.git` as that folder: a block that names `origin` in `envFrom` clones the folder when it clones the URL.
+
+<Command
+  id="origin"
+  title="Make an empty repository"
+  command={`set -e
+repo="\${ORIGIN_REPO:-$PWD/origin.git}"
+git init -q --bare "$repo"
+git -C "$repo" symbolic-ref HEAD refs/heads/main
+echo "GIT_CONFIG_COUNT=1" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_KEY_0=url.file://$repo.insteadOf" >> "$RUNBOOK_ENV"
+echo "GIT_CONFIG_VALUE_0=https://git.example.com/acme/infra.git" >> "$RUNBOOK_ENV"`}
+/>
+
+`clone` clones it into `infra`. The repository has no commits, so the run fails and keeps the empty clone. Run again, the block asks whether to create the default branch, which pushes one empty commit and which only a person chooses, or to delete the clone and clone again.
+
+<GitClone
+  id="clone"
+  title="Clone the new repository"
+  prefilledUrl="https://git.example.com/acme/infra.git"
+  envFrom={["origin"]}
+/>
+
+`after` works in the clone, once it has its default branch.
+
+<Command id="after" title="List the commits" repository="clone" command={`git log --format=%s`} />

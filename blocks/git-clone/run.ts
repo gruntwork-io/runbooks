@@ -38,10 +38,13 @@
  *   or timed-out clone, or one past a bound, leaves nothing to replace. A
  *   failed clone's folder is removed before the run fails, so a folder
  *   that can't be removed is named in the failure (`removedAfter`), and a
- *   stop during that removal waits for it.
+ *   stop during that removal waits for it. The one it keeps is the clone of
+ *   a repository with no commits, Git URL's (`emptyClone`): the block's
+ *   next run asks whether to create its default branch (`seeded`), which
+ *   pushes one empty commit, as only the person chooses.
  * - A resumed session checks that the repository a done run made or took
- *   is still a checkout there (`checkResumed`), with the git a local
- *   checkout's run starts.
+ *   is still a checkout there, and still on the branch the run checked
+ *   out (`checkResumed`), with the git a local checkout's run starts.
  */
 import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
@@ -66,7 +69,11 @@ import { SAFE_BARE_REPOSITORY_GIT_VERSION } from "@runbooks/core/domain/git/env"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
-import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
+import {
+  type GitRemoteUrl,
+  gitRemoteOwnerRepo,
+  parseGitRemoteUrl,
+} from "@runbooks/core/domain/git/remote-url"
 import { tokensFor, variablesTokens } from "@runbooks/core/domain/git/token-host"
 import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
@@ -83,6 +90,7 @@ import {
   unsafeShellWord,
 } from "@runbooks/core/domain/exec/blockEnv"
 import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/deleteInside"
+import type { GitError, SpawnError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -358,7 +366,20 @@ const noCommits = (folder: string, env: GitEnvironment) =>
   Effect.gen(function* () {
     const branch = yield* branchOf(folder, env)
     return failed(
-      `The repository has no commits yet. Push a first commit to its default branch${branch ? ` (${branch})` : ""}, then run this block again.`,
+      `The repository has no commits yet. Push a first commit to its default branch${branch ? ` (${namedPath(branch)})` : ""}, then run this block again.`,
+    )
+  })
+
+/**
+ * The failure of a clone from Git URL of a repository with no commits,
+ * whose clone the run keeps in `folder` (`emptyClone`), naming the branch
+ * its HEAD waits for: the block's next run asks whether to create it.
+ */
+const keptEmpty = (folder: string, env: GitEnvironment) =>
+  Effect.gen(function* () {
+    const branch = yield* branchOf(folder, env)
+    return failed(
+      `The repository has no commits yet, so it has no branch to check out. Its empty clone stays at ${namedPath(folder)}: run the block again to create its default branch${branch ? ` (${namedPath(branch)})` : ""} with one empty commit, or push a first commit to it yourself and choose Delete & Clone.`,
     )
   })
 
@@ -386,7 +407,7 @@ const isCloneUrl = (url: string): boolean => {
 }
 
 /** The keys of GitClone's question's choices (`gitClone.question`). */
-type CloneAnswer = "delete" | "use"
+type CloneAnswer = "seed" | "delete" | "use"
 
 /** What GitClone's run gets: its `clone` path, its question's answer and the git credential `gitAuthId` names. */
 type CloneInput = TaskInput<"clone", CloneAnswer, GitCloneReferenced>
@@ -399,13 +420,14 @@ interface CloneAuth {
 }
 
 /**
- * The token the clone of an https `url` sends (`variablesTokens` gives the
- * rule): the git credential the block names, only when it is for the
- * URL's host, and never a variable's in its place; else the GitHub or
- * GitLab token among the run's variables that is for the URL's host. Both
- * for it fails the run: which login is meant only `gitAuthId` says. The
- * provider decides the user name, never the host. `note` says why no token
- * goes, when the block named a login or has a token.
+ * The token the clone of an https `url` sends, and a default branch's push
+ * (`seeded`) with it, by the rule `variablesTokens` gives: the git
+ * credential the block names, only when it is for the URL's host, and
+ * never a variable's in its place; else the GitHub or GitLab token among
+ * the run's variables that is for the URL's host. Both for it fails the
+ * run: which login is meant only `gitAuthId` says. The provider decides
+ * the user name, never the host. `note` says why no token goes, when the
+ * block named a login or has a token.
  */
 const tokenFor = (
   url: string,
@@ -761,7 +783,21 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
                 ),
                 useExisting(input, folder, url),
               )
-      }
+        if (choice === "seed")
+          return adopting === ""
+            ? seeded(input, folder, url)
+            : Stream.concat(
+                Stream.make(
+                  log(
+                    `Adopt Checkout (${namedPath(adopting)}) is left aside: Create default branch finishes the empty clone already there, and adopts nothing.`,
+                  ),
+                ),
+                seeded(input, folder, url),
+              )
+      } else if (Option.contains(input.answer, "seed"))
+        return yield* failed(
+          `${namedPath(folder)} is gone, and with it the empty clone Create default branch was to finish: Runbooks pushed nothing. Run the block again to clone.`,
+        )
       // The checkout it adopts passes its checks before anything is deleted.
       const adopted = adopting === "" ? undefined : yield* adoptable(input, adopting, folder, url)
       // A clone from Git URL sends the token for its host only, chosen before anything is
@@ -880,7 +916,12 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
           // A clone from Git URL that ends between two measures is measured once more.
           const passed = adopted === undefined ? yield* passedBound(folder) : Option.none()
           if (Option.isSome(passed)) return yield* Effect.fail(passed.value)
-          if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
+          if (!(yield* hasCommits(folder, env))) {
+            if (adopted !== undefined) return yield* yield* noCommits(folder, env)
+            // Kept, not removed: the block's next run asks to create its default branch.
+            yield* Ref.set(settled, true)
+            return yield* yield* keptEmpty(folder, env)
+          }
           if (adopted !== undefined) {
             const lacking = yield* unwritten(folder, env)
             if (lacking === undefined)
@@ -911,13 +952,15 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
       )
       // A clone that fails is removed before the run says why, so the message can say so if not.
       // A stop waits for the removal: once settled, the finalizer removes nothing, so a removal
-      // stopped part of the way would leave the folder, and no message would say so.
+      // stopped part of the way would leave the folder, and no message would say so. One settled
+      // already is the empty clone the run keeps (`keptEmpty`).
       return Stream.catch(Stream.concat(watched, done), (error) =>
         Stream.fromEffect(
           Effect.uninterruptible(
-            Effect.andThen(
-              Ref.set(settled, true),
-              removedAfter(error, folder, input.roots.working, repoPath.success),
+            Effect.flatMap(Ref.getAndSet(settled, true), (kept) =>
+              kept && error instanceof TaskFailed
+                ? Effect.fail(error)
+                : removedAfter(error, folder, input.roots.working, repoPath.success),
             ),
           ),
         ),
@@ -1164,6 +1207,14 @@ interface CheckoutWords {
  */
 const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
   Effect.gen(function* () {
+    const env = yield* checkoutEnv(folder, inherited, words)
+    if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
+    return env
+  })
+
+/** A checkout's checks (`checkedOut`) but its commits, which an empty clone has none of (`seeded`). */
+const checkoutEnv = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
+  Effect.gen(function* () {
     const { written } = words
     // Before any git looks at the folder.
     yield* requireSafeGit(yield* (yield* GitClient).environment(inherited), words.using)
@@ -1243,7 +1294,6 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
       return yield* failed(
         `${namedPath(written)} is a folder inside the checkout at ${namedPath(top)}. ${words.notTop}`,
       )
-    if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
     return env
   })
 
@@ -1311,6 +1361,105 @@ const sameRepository = (a: string, b: string): boolean => {
     named.owner.toLowerCase() === other.owner.toLowerCase() &&
     named.repo.toLowerCase() === other.repo.toLowerCase()
   )
+}
+
+/**
+ * Whether git, reaching `to`, reaches the repository Git URL `url` names,
+ * as a push there may: the same repository (`sameRepository`), on the same
+ * port, over the same transport, or over https for a plain http Git URL.
+ * Plain http for an https Git URL is not: the push's token would go in
+ * cleartext. One that names no host, such as a path on disk, is not.
+ */
+const reachesRepository = (to: string, url: string): boolean => {
+  const [there, named] = [parseGitRemoteUrl(to), parseGitRemoteUrl(url)]
+  if (there === undefined || named === undefined || !sameRepository(to, url)) return false
+  const transport = (remote: GitRemoteUrl) => (remote.scpLike ? "ssh" : remote.scheme)
+  return (
+    (there.port ?? "") === (named.port ?? "") &&
+    (transport(there) === transport(named) ||
+      (transport(named) === "http" && transport(there) === "https"))
+  )
+}
+
+/**
+ * Where git reaches origin of `folder` that isn't Git URL `url`'s
+ * repository (`reachesRepository`), as the folder's config and the user's
+ * rewrite origin's URL (insteadOf, pushInsteadOf, pushurl): the first URL a
+ * push goes to (`git remote get-url --push --all`) that isn't, else the URL
+ * a fetch does when it isn't, with each URL a push and the fetch reach
+ * (`reached`). Undefined when each is Git URL's repository.
+ */
+const originElsewhere = (folder: string, url: string, env: GitEnvironment) =>
+  Effect.gen(function* () {
+    const read = (args: ReadonlyArray<string>) =>
+      gitQuery(["-C", folder, "remote", "get-url", ...args, "origin"], env).pipe(
+        Effect.mapError(() =>
+          failed(`Runbooks could not ask git where origin of ${namedPath(folder)} is.`),
+        ),
+        Effect.flatMap(({ exitCode, stdout }) =>
+          exitCode === 0
+            ? Effect.succeed(stdout.filter((line) => line !== ""))
+            : Effect.fail(
+                failed(
+                  `git could not say where origin of ${namedPath(folder)} is (exit ${exitCode}), so Runbooks pushed nothing.`,
+                ),
+              ),
+        ),
+      )
+    const pushed = yield* read(["--push", "--all"])
+    const [fetched = ""] = yield* read([])
+    const reached = [...pushed, fetched]
+    const away = pushed.length === 0 ? "" : pushed.find((to) => !reachesRepository(to, url))
+    if (away !== undefined) return { pushes: true, to: away, reached } as const
+    return reachesRepository(fetched, url)
+      ? undefined
+      : ({ pushes: false, to: fetched, reached } as const)
+  })
+
+/**
+ * Whether the folder's own config sends origin elsewhere than Git URL
+ * `url`'s repository: its stored origin URL, `stored`, isn't Git URL's
+ * (`reachesRepository`), or it sets origin's pushurl, an insteadOf or a
+ * pushInsteadOf. A clone made again writes none of these, so Delete & Clone
+ * mends what the folder's config does, and nothing else. One git can't
+ * read is taken as the folder's.
+ */
+const folderSendsElsewhere = (folder: string, url: string, stored: string, env: GitEnvironment) =>
+  reachesRepository(stored, url)
+    ? gitQuery(
+        [
+          "-C",
+          folder,
+          "config",
+          "--local",
+          "--get-regexp",
+          "^(remote\\.origin\\.pushurl|url\\..*\\.(push)?insteadof)$",
+        ],
+        env,
+      ).pipe(
+        // git config exits 1 when no key matches, and 0 with each it does.
+        Effect.map(({ exitCode, stdout }) =>
+          exitCode === 0 ? stdout.some((line) => line !== "") : exitCode !== 1,
+        ),
+        Effect.orElseSucceed(() => true),
+      )
+    : Effect.succeed(true)
+
+/**
+ * The Git URL that names `to` as a clone takes one (`isCloneUrl`), for a
+ * person whose own config sends origin there: `to` itself, or an
+ * `ssh://user@host[:port]/path` as `user@host:path` (`[user@host:port]:path`).
+ * None for one a clone can't take, or for plain http, where Git URL would
+ * send the push in cleartext.
+ */
+const asGitUrl = (to: string): string | undefined => {
+  const remote = parseGitRemoteUrl(to)
+  if (remote === undefined || remote.scheme === "http") return undefined
+  const written =
+    remote.scpLike || remote.scheme !== "ssh" || remote.user === undefined
+      ? to
+      : `${remote.port === undefined ? `${remote.user}@${remote.hostname}` : `[${remote.user}@${remote.hostname}:${remote.port}]`}:${remote.path.replace(/^\//, "")}`
+  return isCloneUrl(written) && reachesRepository(to, written) ? written : undefined
 }
 
 /**
@@ -1407,6 +1556,225 @@ const useExisting = (
     }),
   )
 
+/** At most what a read of a clone's `.git/HEAD`, `packed-refs` or `config` takes (`emptyClone`). */
+const GIT_FILE_BYTES = 64 * 1024
+
+/**
+ * A branch name as `.git/HEAD` names it that git would take, and that can
+ * be read as a path in `.git/refs/heads`: no `..`, no leading `/`, no
+ * space, control character or `~^:?*[\`, and not `.invalid`, the name a
+ * repository whose refs are in a reftable gives.
+ */
+const isPlainBranch = (branch: string): boolean =>
+  branch !== "" &&
+  branch !== ".invalid" &&
+  !branch.includes("..") &&
+  !branch.startsWith("/") &&
+  !branch.endsWith("/") &&
+  !branch.endsWith(".lock") &&
+  !Array.from({ length: branch.length }, (_, at) => branch.charCodeAt(at)).some(
+    (code) => code <= 0x20 || code === 0x7f || "~^:?*[\\".includes(String.fromCharCode(code)),
+  )
+
+/**
+ * The branch HEAD names in `folder`, when the folder holds the clone of
+ * Git URL's repository with no commits that a clone's run keeps
+ * (`keptEmpty`): its `.git` a folder, its HEAD a branch with no ref, loose
+ * or packed, and its origin, as its config stores it, naming the
+ * repository `url` names (`sameRepository`). It reads files only, as the
+ * block's question asks it inside the session's lock, with no
+ * environment to run git with: a run that takes its answer asks git again
+ * (`seeded`). None for anything else, or anything it can't read.
+ */
+export const emptyClone = (
+  folder: string,
+  url: string,
+): Effect.Effect<Option.Option<string>, never, FileSystem> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem
+    const git = `${folder}/.git`
+    const read = (file: string) =>
+      fs.readFileUpTo(`${git}/${file}`, GIT_FILE_BYTES).pipe(
+        Effect.map((head) => (head.truncated ? undefined : head.text)),
+        Effect.orElseSucceed(() => undefined),
+      )
+    const stat = yield* Effect.option(fs.stat(git))
+    if (Option.isNone(stat) || !stat.value.isDirectory) return Option.none()
+    const branch = /^ref: refs\/heads\/(.+)\n?$/.exec((yield* read("HEAD")) ?? "")?.[1]
+    if (branch === undefined || !isPlainBranch(branch)) return Option.none()
+    if (yield* fs.exists(`${git}/refs/heads/${branch}`)) return Option.none()
+    if (yield* fs.exists(`${git}/packed-refs`)) {
+      const packed = yield* read("packed-refs")
+      if (
+        packed === undefined ||
+        packed.split("\n").some((line) => line.endsWith(` refs/heads/${branch}`))
+      )
+        return Option.none()
+    }
+    const origin = originUrlIn((yield* read("config")) ?? "")
+    return origin !== undefined && sameRepository(origin, url) ? Option.some(branch) : Option.none()
+  })
+
+/** The first `url` of `[remote "origin"]` in the text of a repository's config, as git writes it. */
+const originUrlIn = (config: string): string | undefined => {
+  let inOrigin = false
+  for (const line of config.split("\n")) {
+    const section = /^\s*\[(.*)\]\s*$/.exec(line)?.[1]
+    if (section !== undefined) inOrigin = /^remote\s+"origin"$/.test(section.trim())
+    else if (inOrigin) {
+      const url = /^\s*url\s*=\s*(.*?)\s*$/.exec(line)?.[1]
+      if (url !== undefined) return url
+    }
+  }
+  return undefined
+}
+
+/** The first commit's message on the default branch it creates (`seeded`), as GitHub's and GitLab's own. */
+const INITIAL_COMMIT_MESSAGE = "Initial commit"
+
+/**
+ * Whom the first commit is by, only on a machine whose git has no identity
+ * configured, where git would refuse it (`CommitOptions.author`).
+ */
+const FALLBACK_AUTHOR = { name: "Runbooks", email: "runbooks-noreply@gruntwork.io" }
+
+/**
+ * The empty clone of Git URL's repository that a run kept (`keptEmpty`),
+ * given its default branch, as the person chose (Create default branch,
+ * the block's one choice that pushes): it must pass a local checkout's
+ * checks but commits (`checkoutEnv`), still have none, and have an origin
+ * that names Git URL's repository, where git reaches that repository
+ * itself, as its config and the user's rewrite origin's URL
+ * (`originElsewhere`). One empty commit goes on the branch its HEAD
+ * names, the remote's default, and is pushed to origin with the token the
+ * clone sends (`tokenFor`), to Git URL's origin only (`PushAuth.url`), the
+ * branch set as its upstream; the
+ * run then ends as a clone with commits does. A push that fails, or is
+ * stopped, takes the commit back, so the clone is empty again, and the
+ * next run asks again. Its commit and push run as GitPullRequest's do
+ * (GitClient), so no hook runs.
+ */
+const seeded = (
+  input: CloneInput,
+  folder: string,
+  url: string,
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const shown = stripUrlCredentials(url)
+      const otherwise =
+        "Choose Delete & Clone to clone it again, or set Local Path to another folder."
+      const env = yield* checkoutEnv(folder, gitVariables(input.env), {
+        written: folder,
+        where: ` in the session's working folder (${namedPath(folder)})`,
+        using: "Creating a default branch",
+        notCheckout: ` ${otherwise}`,
+        notTop: otherwise,
+      })
+      if (yield* hasCommits(folder, env))
+        return yield* failed(
+          `${namedPath(folder)} has commits now, so it has a branch to check out: Runbooks created none. Choose Use existing to use it, or Delete & Clone to clone it again.`,
+        )
+      const origin = (yield* storedRemotes(folder, env)).find((remote) => remote.name === "origin")
+      if (origin === undefined || !sameRepository(origin.url, url))
+        return yield* failed(
+          `${namedPath(folder)} isn't a clone of ${shown}: ${origin === undefined ? "it has no origin" : `its origin is ${stripUrlCredentials(origin.url)}`}. Runbooks pushed nothing. ${otherwise}`,
+        )
+      const branch = yield* branchOf(folder, env)
+      if (branch === undefined || branch === "")
+        return yield* failed(
+          `git can't say which branch ${namedPath(folder)} waits for, so Runbooks pushed nothing. ${otherwise}`,
+        )
+      const named = namedPath(branch)
+      // The push, and the token it sends, go only to Git URL's repository.
+      const elsewhere = yield* originElsewhere(folder, url, env)
+      if (elsewhere !== undefined) {
+        const to = quoted(stripUrlCredentials(elsewhere.to), undefined)
+        const where = `${elsewhere.pushes ? `git would push ${named} to` : `git would fetch origin of ${namedPath(folder)} from`} ${to === "" ? "no URL" : to}, not ${shown}`
+        if (yield* folderSendsElsewhere(folder, url, origin.url, env))
+          return yield* failed(
+            `${where}: the git config of ${namedPath(folder)} sends origin there (origin's url or pushurl, or an insteadOf or pushInsteadOf). Runbooks pushed nothing. ${otherwise}`,
+          )
+        // Config outside the folder: a clone made again goes the same way.
+        // When it sends each push and the fetch to Git URL's repository, one
+        // by another transport or port, that URL is the Git URL to give.
+        const gitUrl = asGitUrl(stripUrlCredentials(elsewhere.to))
+        const instead =
+          gitUrl !== undefined &&
+          sameRepository(gitUrl, url) &&
+          elsewhere.reached.every((reached) => sameRepository(reached, url))
+            ? `Set Git URL to ${quoted(gitUrl, undefined)} to push there.`
+            : "Change that config, then run this block again."
+        return yield* failed(
+          `${where}: git config outside ${namedPath(folder)} (yours, the system's or your environment's) sends origin there (an insteadOf or pushInsteadOf, or origin's pushurl). Runbooks pushed nothing. ${instead}`,
+        )
+      }
+      const { auth, note } = yield* tokenFor(url, input)
+      const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
+      /** git's failure to `what`, its last line on standard error quoted, as a step's is (`gitStep`). */
+      const gitFailed =
+        (what: string, hint: (failure: GitFailure) => string = () => "") =>
+        (error: GitError | SpawnError) => {
+          if (error._tag === "SpawnError")
+            return failed(`Runbooks could not start git to ${what}. Install Git and try again.`)
+          const last = quoted(
+            unsecret(error.stderr)
+              .split("\n")
+              .filter((line) => line.trim() !== "")
+              .at(-1) ?? "",
+            undefined,
+          )
+          return new TaskFailed({
+            message: `git could not ${what} (exit ${error.exitCode})${last === "" ? "." : `: ${last}${/[.!?…]$/.test(last) ? "" : "."}`}${hint(gitFailureOf(error))}`,
+            exitCode: error.exitCode,
+          })
+        }
+      const git = yield* GitClient
+      // Taken back as it was made, should the push not end well.
+      const undo = Effect.ignore(
+        gitQuery(["-C", folder, "update-ref", "-d", `refs/heads/${branch}`], env),
+      )
+      yield* git
+        .commit(folder, INITIAL_COMMIT_MESSAGE, { allowEmpty: true, author: FALLBACK_AUTHOR })
+        .pipe(Effect.mapError(gitFailed(`make the first commit on ${named}`)))
+      yield* git
+        .push(folder, "origin", branch, {
+          // The token goes to Git URL's origin only, the one it was chosen for.
+          ...(auth === undefined
+            ? {}
+            : { auth: { token: auth.token, username: auth.username, url } }),
+          setUpstream: true,
+        })
+        .pipe(
+          Effect.mapError(
+            gitFailed(
+              `push ${named} to ${shown}`,
+              (failure) =>
+                hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure),
+            ),
+          ),
+          Effect.onError(() => undo),
+        )
+      const files = yield* trackedFiles(folder, env)
+      const inWorkingFolder = labelInside(input.roots.working, folder)
+      const found: CloneFindings = {
+        ...(files === undefined ? {} : { files }),
+        path: folder,
+        ...(inWorkingFolder === undefined ? {} : { inWorkingFolder }),
+      }
+      return Stream.fromIterable([
+        ...(note === undefined ? [] : [log(note)]),
+        log(
+          `Created the default branch ${named} of ${shown}: one empty commit, "${INITIAL_COMMIT_MESSAGE}", pushed to origin${auth ? ` with the token for ${auth.host}` : ""}.`,
+        ),
+        log(`Clone complete${counted(files)}.`),
+        ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
+        ...checkedOutEvents(branch),
+        { _tag: "Findings", findings: found } satisfies Event,
+      ])
+    }),
+  )
+
 /** Today's heading for a repository gone from disk (web/src/components/mdx/GitClone/GitClone.tsx). */
 const GONE_HEADING = "This block's repository is gone"
 
@@ -1416,10 +1784,14 @@ const GONE_HEADING = "This block's repository is gone"
  * a restored one (useGitClone.ts). It is gone when there is no folder
  * there, a file is, git finds no repository in it, or git finds it inside
  * another checkout: it is no longer the checkout the run registered. Each
- * says why, in today's words. The check can't tell, and so keeps the run,
- * when git can't be run, is older than a local checkout needs, or can't
- * read the folder's config, or the folder can't be read. Its git runs as a
- * local checkout's run does (`checkout`).
+ * says why, in today's words. One still there that is no longer on the
+ * branch the run checked out (`RepositoryRef.branch`), on another or on
+ * none, changed: the run stays, as the blocks after it expect that branch,
+ * and the block says so, in today's words. The check can't tell, and so
+ * keeps the run, when git can't be run, is older than a local checkout
+ * needs, or can't read the folder's config, or the folder can't be read,
+ * nor which branch it is on. Its git runs as a local checkout's run does
+ * (`checkout`).
  */
 export const checkResumed = (
   resumed: ResumedRun,
@@ -1453,9 +1825,22 @@ export const checkResumed = (
     const top = exitCode === 0 ? stdout.find((l) => l !== "") : undefined
     if (top === undefined) return gone("git finds no repository there")
     const [real, realTop] = yield* Effect.all([fs.realpath(folder), fs.realpath(top)])
-    return realTop === real
-      ? Option.none()
-      : gone(`git finds it inside the checkout at ${namedPath(top)}`)
+    if (realTop !== real) return gone(`git finds it inside the checkout at ${namedPath(top)}`)
+    const saved = Option.getOrUndefined(resumed.repository.value.branch)
+    if (saved === undefined) return Option.none()
+    const current = yield* branchOf(folder, env)
+    if (current === undefined || current === saved) return Option.none()
+    const was = namedPath(saved)
+    return Option.some<ResumedCheck>({
+      _tag: "Changed",
+      notice: {
+        heading:
+          current === ""
+            ? `This repository is no longer on ${was}`
+            : `This repository is on ${namedPath(current)}, not ${was}`,
+        message: `This session was working on ${was}, and the blocks that follow expect it. ${unsafeShellWord(saved) === undefined ? `Run git checkout ${shellWord(saved)}` : `Check out ${was}`} in the repository, or clone again.`,
+      },
+    })
   }).pipe(Effect.orElseSucceed(() => Option.none()))
 
 /** A clone, or a local checkout, as the form's source says. */

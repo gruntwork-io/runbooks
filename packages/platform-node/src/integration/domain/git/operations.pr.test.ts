@@ -44,6 +44,7 @@ const params: CreatePullRequestParams = {
   headBranch: "runbook/123",
   commitMessage: "Changes",
   repoPath: "/repo",
+  remoteUrl: "https://github.com/acme/infra.git",
 }
 
 const openedPr = (p: PullRequestParams) =>

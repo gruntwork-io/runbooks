@@ -2710,7 +2710,10 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
     const result = await run(
       Effect.flatMap(GitClient, (g) =>
-        g.push(work, "origin", "feature", { token: TOKEN, username: "oauth2", setUpstream: true }),
+        g.push(work, "origin", "feature", {
+          auth: { token: TOKEN, username: "oauth2", url: repoUrl },
+          setUpstream: true,
+        }),
       ),
     )
 
@@ -2744,7 +2747,9 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
     const result = await run(
       Effect.flatMap(GitClient, (g) =>
-        g.push(work, "origin", "stale-feature", { token: TOKEN, username: "oauth2" }),
+        g.push(work, "origin", "stale-feature", {
+          auth: { token: TOKEN, username: "oauth2", url: repoUrl },
+        }),
       ),
     )
 
@@ -2754,7 +2759,7 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   }, 30_000)
 
   it("does not send the token to a push URL on another origin", async () => {
-    // The caller bound the token to origin's fetch URL; a pushurl (or
+    // The caller chose the token for origin's URL; a pushurl (or
     // pushInsteadOf) pointing at another host must not receive it.
     const work = path.join(root, "push-other-origin")
     git(root, "clone", path.join(root, "server", "repo.git"), work)
@@ -2765,12 +2770,82 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
     await run(
       Effect.flatMap(GitClient, (g) =>
-        g.push(work, "origin", "other-origin", { token: TOKEN, username: "oauth2" }),
+        g.push(work, "origin", "other-origin", {
+          auth: { token: TOKEN, username: "oauth2", url: repoUrl },
+        }),
       ),
     )
 
     expect(server.seenAuthorization).not.toContain(basic("oauth2", TOKEN))
     // No auth config appended.
+    const push = spawns.find((s) => s.args[0] === "push")
+    expect(authConfig(push?.env)).toEqual([])
+  }, 30_000)
+
+  it("does not send the token where the repository's insteadOf rewrites the URL it was chosen for", async () => {
+    // The token is for github.com, as GitClone chose it by Git URL; the
+    // folder's config sends https://github.com/ to a host of its own. git
+    // pushes there, and the token must not go with it.
+    const work = path.join(root, "push-rewritten")
+    git(root, "clone", path.join(root, "server", "repo.git"), work)
+    const chosen = "https://github.com/acme/repo.git"
+    git(work, "remote", "set-url", "origin", chosen)
+    git(
+      work,
+      "config",
+      `url.${repoUrl.replace(/repo\.git$/, "")}.insteadOf`,
+      "https://github.com/acme/",
+    )
+    expect(gitOut(work, "remote", "get-url", "--push", "origin").trim()).toBe(repoUrl)
+    git(work, "checkout", "-b", "rewritten")
+    git(work, "commit", "--allow-empty", "-m", "empty")
+    spawns.length = 0
+
+    await run(
+      Effect.flatMap(GitClient, (g) =>
+        g.push(work, "origin", "rewritten", {
+          auth: { token: TOKEN, username: "x-access-token", url: chosen },
+        }),
+      ),
+    )
+
+    expect(server.seenAuthorization).not.toContain(basic("x-access-token", TOKEN))
+    expect(
+      server.seenAuthorization.some((seen) => seen?.includes(btoa(`x-access-token:${TOKEN}`))),
+    ).toBe(false)
+    const push = spawns.find((s) => s.args[0] === "push")
+    expect(authConfig(push?.env)).toEqual([])
+  }, 30_000)
+
+  it("does not send the token when one of the push's URLs is on another origin", async () => {
+    // `git push` goes to every pushurl: the first on the token's origin
+    // isn't enough when another is elsewhere.
+    const work = path.join(root, "push-two-urls")
+    git(root, "clone", path.join(root, "server", "repo.git"), work)
+    git(work, "remote", "set-url", "origin", repoUrl)
+    git(work, "remote", "set-url", "--push", "origin", repoUrl)
+    git(
+      work,
+      "remote",
+      "set-url",
+      "--add",
+      "--push",
+      "origin",
+      repoUrl.replace("127.0.0.1", "localhost"),
+    )
+    git(work, "checkout", "-b", "two-urls")
+    git(work, "commit", "--allow-empty", "-m", "empty")
+    spawns.length = 0
+
+    await run(
+      Effect.flatMap(GitClient, (g) =>
+        g.push(work, "origin", "two-urls", {
+          auth: { token: TOKEN, username: "oauth2", url: repoUrl },
+        }),
+      ),
+    )
+
+    expect(server.seenAuthorization).not.toContain(basic("oauth2", TOKEN))
     const push = spawns.find((s) => s.args[0] === "push")
     expect(authConfig(push?.env)).toEqual([])
   }, 30_000)
@@ -2802,7 +2877,11 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
     // Nothing listens on port 1, so the push itself fails; what matters is how
     // it was attempted.
-    await run(Effect.flatMap(GitClient, (g) => g.push(work, "origin", "main", { token: TOKEN })))
+    await run(
+      Effect.flatMap(GitClient, (g) =>
+        g.push(work, "origin", "main", { auth: { token: TOKEN, url: sshUrl } }),
+      ),
+    )
 
     expect(spawns.some((s) => s.args.includes("set-url"))).toBe(false)
     expect(tokenInAnyArg()).toBe(false)

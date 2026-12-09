@@ -1,0 +1,25 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: kept
+    steps:
+      - block: origin
+      - block: clone
+        expect: fail
+        assertions:
+          - type: file_exists
+            path: ../infra/.git/HEAD
+      - block: after
+        expect: blocked
+  - name: asks
+    steps:
+      - block: origin
+      - block: clone
+        expect: fail
+      - block: clone
+        expect: fail
+        assertions:
+          - type: file_exists
+            path: ../infra/.git/HEAD

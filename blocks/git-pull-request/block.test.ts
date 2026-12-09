@@ -562,6 +562,8 @@ const run = async (
   const steps: string[] = []
   const pushes: Array<{ branch: string; token: string | undefined; username: string | undefined }> =
     []
+  /** The URL each push's token was chosen for, which GitClient sends it to only (`PushAuth.url`). */
+  const tokenUrls: Array<string | undefined> = []
   const opened: Array<{ token: string; params: PullRequestParams; host?: string }> = []
   /** Each lookup of the request open from a branch, with its token and host. */
   const lookups: Array<{ token: string; query: OpenPullRequestQuery; host?: string }> = []
@@ -620,7 +622,11 @@ const run = async (
     push: (_path, _remote, branch, push) =>
       Effect.andThen(
         Effect.sync(
-          () => void pushes.push({ branch, token: push?.token, username: push?.username }),
+          () =>
+            void (
+              pushes.push({ branch, token: push?.auth?.token, username: push?.auth?.username }),
+              tokenUrls.push(push?.auth?.url)
+            ),
         ),
         world.push?.() ?? Effect.void,
       ),
@@ -754,6 +760,7 @@ const run = async (
     failedFor: error?.credential,
     steps,
     pushes,
+    tokenUrls,
     opened,
     lookups,
     authors,
@@ -795,6 +802,8 @@ describe("GitPullRequest's run", () => {
     expect(result.pushes).toEqual([
       { branch: "add-vpc", token: GITHUB, username: "x-access-token" },
     ])
+    // The token goes only to the origin of origin's URL, which the run bound it to.
+    expect(result.tokenUrls).toEqual(["https://github.com/acme/infra.git"])
     expect(result.opened).toEqual([
       {
         token: GITHUB,
@@ -929,6 +938,7 @@ describe("GitPullRequest's run", () => {
     expect(enterprise.pushes).toEqual([
       { branch: "b", token: ENTERPRISE, username: "x-access-token" },
     ])
+    expect(enterprise.tokenUrls).toEqual(["https://ghe.acme.dev/acme/infra.git"])
     expect(enterprise.opened).toEqual([
       expect.objectContaining({ token: ENTERPRISE, host: "ghe.acme.dev" }),
     ])

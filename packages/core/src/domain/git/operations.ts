@@ -55,6 +55,12 @@ export interface CreatePullRequestParams {
   readonly labels?: string[]
   readonly repoPath: string
   /**
+   * origin's URL as the caller read it (`GitClient.getRemoteUrl`), which it
+   * bound the token to: the push sends the token to its origin only
+   * (`PushAuth.url`).
+   */
+  readonly remoteUrl: string
+  /**
    * GitHub host whose API opens the PR (github.com, a GHES host, or a
    * `<sub>.ghe.com` tenant) — the repo's origin host, which the caller has
    * already checked the token belongs to. Defaults to github.com. Unused for
@@ -455,8 +461,7 @@ const runGitSteps = (
 
     yield* report(`Pushing ${params.headBranch} to origin…`)
     yield* gitClient.push(params.repoPath, "origin", params.headBranch, {
-      token,
-      username: gitCredentialUsername(provider),
+      auth: { token, username: gitCredentialUsername(provider), url: params.remoteUrl },
       setUpstream: true,
     })
     return changed

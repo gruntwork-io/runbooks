@@ -42,11 +42,17 @@
  *   (`run.ts`), leaving nothing in the working folder. An adopted
  *   checkout's clone has only the time limit: the person picked the
  *   checkout and can see its size.
- * - A repository with no commits fails the run: no output, no repository,
- *   and nothing left in the working folder.
+ * - A repository with no commits fails the run, with no output and no
+ *   repository. A clone from Git URL keeps its empty clone, and the next
+ *   run asks about it (`question`): Create default branch, which only the
+ *   person gives, pushes one empty commit to the branch the repository
+ *   names as its default and finishes the clone; Delete & Clone clones it
+ *   again. Create default branch is the block's one choice that pushes
+ *   (`effects`), so a test never gives it, and the trust prompt names it.
  * - A resumed session checks that a done block's repository is still a
  *   checkout there (`checkResumed`): one that is gone starts the block
- *   over, and the block says so, as today's does.
+ *   over, and the block says so, as today's does. One on another branch
+ *   than the run checked out keeps the run, and the block says so.
  */
 import { Effect, Option, Schema, type Stream } from "effect"
 import {
@@ -64,6 +70,7 @@ import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { labelInside } from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS, type GitClient } from "@runbooks/core/services/GitClient"
@@ -71,7 +78,7 @@ import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/ex
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
 import { CloneFindings } from "./findings.ts"
 import { browseLookup, type LookupServices } from "./lookup.ts"
-import { checkResumed, type CloneEvent, OUTPUTS, runGitClone } from "./run.ts"
+import { checkResumed, type CloneEvent, emptyClone, OUTPUTS, runGitClone } from "./run.ts"
 
 /** The folded section a clone's optional settings are in, as today's form folds them. */
 const SETTINGS = "Additional Settings"
@@ -419,18 +426,36 @@ const instructionOf = (p: GitCloneProps): Instruction => {
 
 /**
  * The question a clone asks when its folder is already there, about that
- * folder, in today's words: "Local path already exists". The window shows
- * the folder above the message, as `session/<folder>` in the working
- * folder (`labelInside`), the whole path on hover, or the whole path where
- * its text gives no label.
+ * folder, in today's words: "Local path already exists", offering Delete &
+ * Clone and Use existing. When the folder holds the empty clone of Git
+ * URL's repository an earlier run kept (`emptyClone`), it asks instead
+ * about that, in today's words: "This repository has no commits yet",
+ * offering Create default branch and Delete & Clone. Its message says
+ * Create default branch pushes to the repository, and names it: the
+ * window marks only a destructive choice, and a runbook trusted until it
+ * changes shows no trust prompt that names the push. The window shows the
+ * folder above the message, as `session/<folder>` in the working folder
+ * (`labelInside`), the whole path on hover, or the whole path where its
+ * text gives no label.
  */
-const folderThere = (folder: string, working: string) =>
+const folderThere = (folder: string, url: string, working: string) =>
   Effect.gen(function* () {
     if (!(yield* (yield* FileSystem).exists(folder))) return Option.none()
     const label = labelInside(working, folder)
-    return Option.some({
+    const subject = {
       subject: folder,
       ...(label === undefined ? {} : { subjectLabel: `session/${label}` }),
+    }
+    const empty = yield* emptyClone(folder, url)
+    if (Option.isSome(empty))
+      return Option.some({
+        ...subject,
+        heading: "This repository has no commits yet",
+        message: `An empty repository has no branch, so there is nothing to check out, nor for a pull request to target. Create default branch pushes a single empty commit to the repository at ${stripUrlCredentials(url)}, on ${empty.value}, the branch it names as its default, and finishes the clone. Delete & Clone deletes the empty clone and clones again.`,
+        choices: ["seed", "delete"] as const,
+      })
+    return Option.some({
+      ...subject,
       heading: "Local path already exists",
       message:
         "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
@@ -460,6 +485,8 @@ export const gitClone = defineTask({
   outsideState: true,
   question: {
     choices: [
+      // It pushes to the repository, which a test can't undo: only the person gives it, in reply.
+      { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
       { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
       {
         key: "use",
@@ -468,7 +495,9 @@ export const gitClone = defineTask({
       },
     ],
     ask: (_p, { values, paths, roots }) =>
-      sourceOf(values) === "clone" ? folderThere(paths.clone, roots.working) : Effect.succeedNone,
+      sourceOf(values) === "clone"
+        ? folderThere(paths.clone, textOf(values, FIELD.gitUrl), roots.working)
+        : Effect.succeedNone,
   },
   run: (
     _p,

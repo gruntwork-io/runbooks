@@ -489,7 +489,7 @@ tests:
 
 git takes the longest URL that matches, so `https://github.com/acme/infra` and `https://github.com/acme/infra-live` can each have a bundle of their own.
 
-A clone into a folder that is already there, such as one an earlier step cloned, fails its step unless the step says what to do with the folder, as the person chooses in the app: `answer: delete` deletes it and clones, and `answer: use` uses it as it is, when it is a checkout of the same repository. See [Where the clone goes](/authoring/blocks/gitclone/#where-the-clone-goes).
+A clone into a folder that is already there, such as one an earlier step cloned, fails its step unless the step says what to do with the folder, as the person chooses in the app: `answer: delete` deletes it and clones, and `answer: use` uses it as it is, when it is a checkout of the same repository. See [Where the clone goes](/authoring/blocks/gitclone/#where-the-clone-goes). A clone of a repository with no commits fails and keeps its empty clone, and the next step that runs the block is asked whether to create its default branch: a test answers only `answer: delete`, as creating it pushes. See [A repository with no commits](/authoring/blocks/gitclone/#a-repository-with-no-commits).
 
 ```yaml
 steps:

@@ -43,7 +43,7 @@ import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { gitClone } from "./block.ts"
 import { FIELD } from "./fields.ts"
-import { runGitClone } from "./run.ts"
+import { emptyClone, runGitClone } from "./run.ts"
 
 // GitClone through the engine, as a client drives it: the real parser,
 // engine and git helpers, over an in-memory file system and a spawner that
@@ -80,6 +80,12 @@ const blockId = Schema.decodeSync(BlockId)
 
 /** A fake token: it never leaves the test. */
 const TOKEN = "fake-token-for-tests-3c9a"
+
+/** The git on PATH, for a test that asks a real checkout (`Checkout.real`). */
+const REAL_GIT = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim()
+
+/** A real git reads no user or system config, so the test's own git can't change what it says. */
+const NO_GIT_CONFIG = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
 
 /** A remote the fake git clones from: whether it has commits, its files and its default branch. */
 interface Remote {
@@ -118,6 +124,25 @@ interface Checkout {
   readonly promisor?: ReadonlyArray<string> | "unreadable" | { readonly unreadable: string }
   /** Its remotes, by name. */
   readonly remotes?: Readonly<Record<string, string>>
+  /**
+   * Where git reaches origin, as an insteadOf, pushInsteadOf or pushurl
+   * rewrites its URL (`git remote get-url`, `--push --all`): as stored,
+   * unless given.
+   */
+  readonly reaches?: { readonly fetch?: string; readonly push?: ReadonlyArray<string> }
+  /**
+   * What its own config sets that sends origin elsewhere, origin's pushurl,
+   * an insteadOf or a pushInsteadOf, each key and value as `git config
+   * --local --get-regexp` lists them: none, unless given.
+   */
+  readonly rewrites?: ReadonlyArray<string>
+  /**
+   * A real checkout on disk whose own git, with no user or system config,
+   * says where origin is (`git remote get-url`) and what the config stores
+   * (`git config --local --get-regexp`), in place of `remotes`, `reaches`
+   * and `rewrites`.
+   */
+  readonly real?: string
   /**
    * Its top folder, from the working folder, as `git rev-parse
    * --show-toplevel` prints it, when that is not the folder: one the folder
@@ -159,6 +184,12 @@ interface World {
   /** What a clone prints on standard error when it fails, for a URL no remote has. */
   /** git's lines on standard error as the clone fails, after "Cloning into …". */
   readonly cloneError?: string | ReadonlyArray<string>
+  /** git's lines on standard error as a push fails: a push succeeds when not given. */
+  readonly pushError?: ReadonlyArray<string>
+  /** Where git reaches each clone's origin (`Checkout.reaches`): as cloned, unless given. */
+  readonly reaches?: Checkout["reaches"]
+  /** The identity git's config names (`git config user.name`, `user.email`): none, unless given. */
+  readonly identity?: { readonly name: string; readonly email: string }
 }
 
 interface GitSpawn {
@@ -201,6 +232,8 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
   /** The arguments of each git that was stopped, in the order it was. */
   const killed: Array<ReadonlyArray<string>> = []
   const cloned = new Map<string, Remote>()
+  /** The URL each clone cloned, by its folder: its origin. */
+  const clonedFrom = new Map<string, string>()
   /** The branch each clone checked out, by its folder: none on a detached HEAD. */
   const branches = new Map<string, string | undefined>()
   const answer = (
@@ -247,16 +280,32 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         for (const file of remote.files ?? [])
           yield* fs.writeFile(`${dest}/${file}`, file).pipe(Effect.orDie)
         cloned.set(dest, remote)
+        clonedFrom.set(dest, url)
         const ref = args[args.indexOf("--branch") + 1]
-        branches.set(
-          dest,
+        const branch =
           !args.includes("--branch") || ref === undefined
             ? (remote.defaultBranch ?? "main")
             : remote.tags?.includes(ref)
               ? undefined
-              : ref,
-        )
+              : ref
+        branches.set(dest, branch)
+        // As git writes them: the origin it cloned, and the branch's ref once it has a commit.
+        yield* fs
+          .writeFile(`${dest}/.git/config`, `[remote "origin"]\n\turl = ${url}\n`)
+          .pipe(Effect.orDie)
+        if (remote.commits !== false && branch !== undefined)
+          yield* fs
+            .mkdir(`${dest}/.git/refs/heads`, { recursive: true })
+            .pipe(
+              Effect.andThen(fs.writeFile(`${dest}/.git/refs/heads/${branch}`, "a".repeat(40))),
+              Effect.orDie,
+            )
         return answer([], 0, [`Cloning into '${dest}'...`])
+      }
+      // A commit asks whom git's config names, to make it by Runbooks on a machine with no one.
+      if (args[0] === "config" && (args[1] === "user.name" || args[1] === "user.email")) {
+        const value = world.identity?.[args[1] === "user.name" ? "name" : "email"]
+        return value === undefined ? answer([], 1) : answer([value])
       }
       if (args[0] === "config") {
         // `--list --show-scope -z`: `<scope>\0<key>\n<value>\0` each, read back as lines.
@@ -266,6 +315,18 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         const text = config.map(([scope, key, value]) => `${scope}\0${key}\n${value}\0`).join("")
         return answer(text === "" ? [] : text.split("\n"))
       }
+      // A commit in a clone gives it one, as a push of it needs, and taking its branch back takes it.
+      const inClone = cwd === undefined ? undefined : cloned.get(cwd)
+      if (args[0] === "commit" && cwd !== undefined && inClone !== undefined) {
+        cloned.set(cwd, { ...inClone, commits: true })
+        return answer([`[main (root-commit) ${"a".repeat(7)}] Initial commit`])
+      }
+      if (args.includes("push"))
+        return world.pushError === undefined ? answer([]) : answer([], 1, world.pushError)
+      // A push asks where it goes, to send its token there only.
+      const origin = cwd === undefined ? undefined : clonedFrom.get(cwd)
+      if (args[0] === "remote" && args[1] === "get-url" && origin !== undefined)
+        return answer(args.includes("--push") ? (world.reaches?.push ?? [origin]) : [origin])
       if (args[0] === "ls-files" && world.checkouts?.[fromWorking(cwd ?? "")]?.index !== undefined)
         return answer([], 128, ["error: bad signature 0x00000000", "fatal: index file corrupt"])
       const gitlinks = world.checkouts?.[fromWorking(cwd ?? "")]?.gitlinks
@@ -283,10 +344,19 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       const rest = args.slice(2).join(" ")
       const clone = cloned.get(folder)
       const checkout = world.checkouts?.[fromWorking(folder)]
+      const from = clonedFrom.get(folder)
       const repo: Checkout | undefined =
         clone === undefined
           ? checkout
-          : { commits: clone.commits ?? true, files: clone.files ?? [], remotes: {} }
+          : {
+              commits: clone.commits ?? true,
+              files: clone.files ?? [],
+              remotes: from === undefined ? {} : { origin: from },
+            }
+      if (clone !== undefined && rest.startsWith("update-ref -d refs/heads/")) {
+        cloned.set(folder, { ...clone, commits: false })
+        return answer([])
+      }
       if (rest === "ls-files --deleted")
         return clone?.missing === "fails"
           ? answer([], 128, ["fatal: index file corrupt"])
@@ -368,12 +438,31 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         )
         return answer(stored, stored.length === 0 ? 1 : 0)
       }
-      const named = /^remote get-url (?:-- )?(\S+)$/.exec(rest)?.[1]
+      if (
+        repo.real !== undefined &&
+        (rest.startsWith("remote get-url ") || rest.startsWith("config --local --get-regexp "))
+      ) {
+        const real = spawnSync(REAL_GIT, ["-C", repo.real, ...args.slice(2)], {
+          encoding: "utf8",
+          env: { PATH: "/usr/bin:/bin", HOME: repo.real, ...NO_GIT_CONFIG },
+        })
+        const lines = (text: string) => text.split("\n").filter((line) => line !== "")
+        return answer(lines(real.stdout), real.status ?? 128, lines(real.stderr))
+      }
+      // What the checkout's own config sends elsewhere: git exits 1 when it sets none.
+      if (
+        rest ===
+        "config --local --get-regexp ^(remote\\.origin\\.pushurl|url\\..*\\.(push)?insteadof)$"
+      )
+        return answer(repo.rewrites ?? [], (repo.rewrites ?? []).length === 0 ? 1 : 0)
+      const [, pushes, named] = /^remote get-url (--push --all )?(?:-- )?(\S+)$/.exec(rest) ?? []
       if (named !== undefined) {
         const url = repo.remotes?.[named]
-        return url === undefined
-          ? answer([], 2, [`error: No such remote '${named}'`])
-          : answer([url])
+        const reaches = clone === undefined ? checkout?.reaches : world.reaches
+        if (url === undefined) return answer([], 2, [`error: No such remote '${named}'`])
+        return named !== "origin" || reaches === undefined
+          ? answer([url])
+          : answer(pushes === undefined ? [reaches.fetch ?? url] : (reaches.push ?? [url]))
       }
       return answer([], 0)
     })
@@ -434,7 +523,7 @@ interface Session {
    */
   readonly ask: (
     block: string,
-    choice?: "delete" | "use",
+    choice?: "seed" | "delete" | "use",
     path?: string,
   ) => Effect.Effect<RunResult, unknown>
   /** The block once it has ended, or waits for nothing. */
@@ -2059,25 +2148,477 @@ describe("a clone", () => {
     expect(answer._tag).toBe("Started")
   })
 
-  it("fails a repository with no commits, and leaves nothing in the working folder", async () => {
-    const [ended, left, outputs] = await withSession(
+  it("fails a repository with no commits, with no outputs, and keeps its empty clone, which the next run asks to create the default branch of", async () => {
+    const [ended, left, outputs, asked, question, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
       (s) =>
         Effect.gen(function* () {
           const end = yield* s.run("c")
-          return [end, yield* isThere(s, "infra"), yield* s.outputs("c")] as const
+          const kept = [end, yield* isThere(s, "infra"), yield* s.outputs("c")] as const
+          const again = yield* s.ask("c")
+          return [...kept, again, (yield* s.view("c")).question, s.working] as const
         }),
       { remotes: { [REPO_URL]: { commits: false } } },
     )
+    const folder = `${working}/infra`
     expect(ended).toMatchObject({
       _tag: "Failed",
       error: {
-        message:
-          "The repository has no commits yet. Push a first commit to its default branch (main), then run this block again.",
+        message: `The repository has no commits yet, so it has no branch to check out. Its empty clone stays at ${folder}: run the block again to create its default branch (main) with one empty commit, or push a first commit to it yourself and choose Delete & Clone.`,
       },
     })
-    expect(left).toBe(false)
+    expect(left).toBe(true)
     expect(outputs).toBeUndefined()
+    expect(asked).toEqual({ _tag: "Asked", subject: folder })
+    expect(question).toEqual({
+      subject: folder,
+      subjectLabel: "session/infra",
+      heading: "This repository has no commits yet",
+      message:
+        "An empty repository has no branch, so there is nothing to check out, nor for a pull request to target. Create default branch pushes a single empty commit to the repository at https://github.com/acme/infra.git, on main, the branch it names as its default, and finishes the clone. Delete & Clone deletes the empty clone and clones again.",
+      choices: [
+        { key: "seed", label: "Create default branch", personOnly: true, effects: ["push"] },
+        { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+      ],
+      origin: "person",
+    })
+  })
+
+  it("says in its question that Create default branch pushes to the repository, naming it with no credentials: the window marks only a destructive choice, and a runbook trusted until it changes shows no trust prompt", async () => {
+    const withLogin = "https://someone:hunter2-secret@github.com/acme/infra.git"
+    const question = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${withLogin}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          return (yield* s.view("c")).question
+        }),
+      { remotes: { [withLogin]: { commits: false } } },
+    )
+    expect(question?.choices.map((choice) => choice.key)).toEqual(["seed", "delete"])
+    expect(question?.message).toContain(
+      "Create default branch pushes a single empty commit to the repository at https://github.com/acme/infra.git, on main,",
+    )
+    expect(question?.message).not.toContain("hunter2")
+  })
+
+  it("finds an empty clone of Git URL's repository from its files alone: HEAD a branch with no ref, loose or packed, and origin that repository", async () => {
+    const git = "/work/s/infra/.git"
+    const clone = {
+      [`${git}/HEAD`]: "ref: refs/heads/trunk\n",
+      [`${git}/config`]:
+        '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:acme/infra.git\n',
+    }
+    const found = (files: Record<string, string>, url = REPO_URL) =>
+      Effect.runPromise(
+        emptyClone("/work/s/infra", url).pipe(
+          Effect.provideService(FileSystem, testFileSystem(files, ["/work/s/infra", git])),
+          Effect.map(Option.getOrUndefined),
+        ),
+      )
+    expect(await found(clone)).toBe("trunk")
+    expect(await found({ ...clone, [`${git}/packed-refs`]: "# pack-refs\n" })).toBe("trunk")
+    expect(await found({ ...clone, [`${git}/refs/heads/trunk`]: "a".repeat(40) })).toBeUndefined()
+    expect(
+      await found({ ...clone, [`${git}/packed-refs`]: `${"a".repeat(40)} refs/heads/trunk\n` }),
+    ).toBeUndefined()
+    expect(await found(clone, "https://github.com/acme/other.git")).toBeUndefined()
+    expect(await found({ ...clone, [`${git}/HEAD`]: "a".repeat(40) })).toBeUndefined()
+    expect(
+      await found({ ...clone, [`${git}/HEAD`]: "ref: refs/heads/../../config\n" }),
+    ).toBeUndefined()
+    expect(await found({ [`${git}/HEAD`]: clone[`${git}/HEAD`] })).toBeUndefined()
+  })
+
+  it("asks of a folder that holds an empty clone of another repository whether to delete it, as of any folder there", async () => {
+    const question = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="infra" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.set("c", { gitUrl: "https://github.com/acme/other.git" })
+          yield* s.ask("c")
+          return (yield* s.view("c")).question
+        }),
+      { remotes: { [REPO_URL]: { commits: false } } },
+    )
+    expect(question?.heading).toBe("Local path already exists")
+    expect(question?.choices.map((c) => c.key)).toEqual(["delete", "use"])
+  })
+
+  it("creates the default branch when the person chooses Create default branch: one empty commit on the branch HEAD names, pushed to origin with the clone's token, then the clone's outputs", async () => {
+    const [ended, outputs, log, spawns, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          const folder = `${s.working}/infra`
+          yield* s.ask("c")
+          const started = yield* s.ask("c", "seed", folder)
+          expect(started._tag).toBe("Started")
+          const end = yield* s.wait("c")
+          const view = yield* s.view("c")
+          return [
+            end,
+            yield* s.outputs("c"),
+            view.log?.lines.map((l) => l.text) ?? [],
+            s.spawns,
+            s.working,
+          ] as const
+        }),
+      { remotes: { [REPO_URL]: { commits: false } } },
+    )
+    const folder = `${working}/infra`
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(outputs).toEqual(
+      shown({
+        clone_path: folder,
+        repo_owner: "acme",
+        repo_name: "infra",
+        org_id: "",
+        repo_id: "",
+      }),
+    )
+    const commit = spawns.find((g) => g.args[0] === "commit")
+    expect(commit?.args).toEqual(["commit", "-m", "Initial commit", "--allow-empty"])
+    expect(commit?.cwd).toBe(folder)
+    const push = spawns.find((g) => g.args.includes("push"))
+    expect(push?.args.slice(push.args.indexOf("push"))).toEqual([
+      "push",
+      "--recurse-submodules=no",
+      "--receive-pack=git-receive-pack",
+      "-u",
+      "--",
+      "origin",
+      "main",
+    ])
+    expect(push?.args.join(" ")).not.toContain(TOKEN)
+    expect(
+      atob(
+        (lastValue(push?.env ?? {}, "http.https://github.com/.extraHeader") ?? "").replace(
+          /^Authorization: Basic /,
+          "",
+        ),
+      ),
+    ).toBe(`x-access-token:${TOKEN}`)
+    // No second clone: the empty one is finished in place.
+    expect(spawns.filter((g) => g.args[0] === "clone")).toHaveLength(1)
+    expect(log).toContain(
+      `Created the default branch main of ${REPO_URL}: one empty commit, "Initial commit", pushed to origin with the token for github.com.`,
+    )
+  })
+
+  it("makes the first commit as Runbooks only on a machine whose git names no one, and as git's own identity otherwise", async () => {
+    const commitEnv = (identity?: { readonly name: string; readonly email: string }) =>
+      withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.run("c")
+            yield* s.ask("c")
+            yield* s.ask("c", "seed", `${s.working}/infra`)
+            expect(yield* s.wait("c")).toEqual({ _tag: "Done", outcome: "success" })
+            const env = s.spawns.find((g) => g.args[0] === "commit")?.env ?? {}
+            return [
+              env.GIT_AUTHOR_NAME,
+              env.GIT_AUTHOR_EMAIL,
+              env.GIT_COMMITTER_NAME,
+              env.GIT_COMMITTER_EMAIL,
+            ]
+          }),
+        {
+          remotes: { [REPO_URL]: { commits: false } },
+          ...(identity === undefined ? {} : { identity }),
+        },
+      )
+    expect(await commitEnv()).toEqual([
+      "Runbooks",
+      "runbooks-noreply@gruntwork.io",
+      "Runbooks",
+      "runbooks-noreply@gruntwork.io",
+    ])
+    expect(await commitEnv({ name: "Ada", email: "ada@example.com" })).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
+  it("names no token in a failed push's message, where git's words hold it", async () => {
+    const [ended] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          yield* s.ask("c")
+          yield* s.ask("c", "seed", `${s.working}/infra`)
+          return [yield* s.wait("c")] as const
+        }),
+      {
+        remotes: { [REPO_URL]: { commits: false } },
+        pushError: [
+          `fatal: unable to access 'https://x-access-token:${TOKEN}@github.com/acme/infra.git/': The requested URL returned error: 403 for ${TOKEN}`,
+        ],
+      },
+    )
+    expect(ended?._tag).toBe("Failed")
+    const message = ended?._tag === "Failed" ? ended.error.message : ""
+    expect(message).toStartWith(`git could not push main to ${REPO_URL} (exit 1): `)
+    expect(message).not.toContain(TOKEN)
+  })
+
+  it("takes the first commit back when its push fails, saying why, so the next run asks again", async () => {
+    const [ended, asked, spawns, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          const folder = `${s.working}/infra`
+          yield* s.ask("c")
+          yield* s.ask("c", "seed", folder)
+          const end = yield* s.wait("c")
+          return [end, yield* s.ask("c"), s.spawns, s.working] as const
+        }),
+      {
+        remotes: { [REPO_URL]: { commits: false } },
+        pushError: ["remote: Permission to acme/infra.git denied.", "fatal: unable to access"],
+      },
+    )
+    const folder = `${working}/infra`
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: {
+        message: `git could not push main to ${REPO_URL} (exit 1): fatal: unable to access.`,
+      },
+    })
+    expect(spawns.map((g) => g.args)).toContainEqual([
+      "-C",
+      folder,
+      "update-ref",
+      "-d",
+      "refs/heads/main",
+    ])
+    expect(asked).toEqual({ _tag: "Asked", subject: folder })
+  })
+
+  it("pushes nothing to a folder that has commits by the time it runs, or whose origin is another repository", async () => {
+    for (const [world, expected] of [
+      [
+        { checkouts: { infra: { remotes: { origin: REPO_URL } } } },
+        "has commits now, so it has a branch to check out: Runbooks created none.",
+      ],
+      [
+        {
+          checkouts: {
+            infra: { commits: false, remotes: { origin: "https://github.com/acme/other.git" } },
+          },
+        },
+        "isn't a clone of https://github.com/acme/infra.git: its origin is https://github.com/acme/other.git. Runbooks pushed nothing.",
+      ],
+    ] as const) {
+      const fs = testFileSystem({}, ["/work/s", "/work/s/infra"])
+      const git = fakeGit(fs, world)
+      const input: Parameters<typeof runGitClone>[0] = {
+        env: {},
+        cwd: "/work/s",
+        roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+        paths: { clone: "/work/s/infra" },
+        values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
+        outputs: new Map(),
+        files: new Map(),
+        fileBytes: new Map(),
+        envSources: new Map(),
+        answer: Option.some("seed"),
+      }
+      const exit = await Effect.runPromiseExit(
+        Stream.runCollect(runGitClone(input)).pipe(
+          Effect.scoped,
+          Effect.provide(withGitClient(fs, git.spawner)),
+        ),
+      )
+      expect(
+        Exit.isFailure(exit) ? Option.getOrUndefined(Exit.findErrorOption(exit))?.message : "",
+      ).toContain(expected)
+      expect(git.spawns.some((g) => g.args[0] === "commit" || g.args.includes("push"))).toBe(false)
+    }
+  })
+
+  /** The seed's failure as it runs in folder /work/s/infra, with `checkout`, for Git URL REPO_URL. */
+  const seedFails = async (checkout: Checkout) => {
+    const fs = testFileSystem({}, ["/work/s", "/work/s/infra"])
+    const git = fakeGit(fs, {
+      checkouts: { infra: { commits: false, remotes: { origin: REPO_URL }, ...checkout } },
+    })
+    const input: Parameters<typeof runGitClone>[0] = {
+      env: { GITHUB_TOKEN: Redacted.make(TOKEN) },
+      cwd: "/work/s",
+      roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+      paths: { clone: "/work/s/infra" },
+      values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
+      outputs: new Map(),
+      files: new Map(),
+      fileBytes: new Map(),
+      envSources: new Map(),
+      answer: Option.some("seed"),
+    }
+    const exit = await Effect.runPromiseExit(
+      Stream.runCollect(runGitClone(input)).pipe(
+        Effect.scoped,
+        Effect.provide(withGitClient(fs, git.spawner)),
+      ),
+    )
+    return {
+      message: Exit.isFailure(exit)
+        ? Option.getOrUndefined(Exit.findErrorOption(exit))?.message
+        : undefined,
+      pushed: git.spawns.some((g) => g.args[0] === "commit" || g.args.includes("push")),
+      sentToken: git.spawns.some((g) =>
+        Object.values(g.env).some((value) => value?.includes("Basic")),
+      ),
+    }
+  }
+  const stand = "http://127.0.0.1:8123"
+  const evil = `${stand}/evil/repo.git`
+  const ssh = "git@github.com:acme/infra.git"
+  const theFolders = (to: string, fetches = false) =>
+    `git would ${fetches ? "fetch origin of /work/s/infra from" : "push main to"} ${to}, not ${REPO_URL}: the git config of /work/s/infra sends origin there (origin's url or pushurl, or an insteadOf or pushInsteadOf). Runbooks pushed nothing. Choose Delete & Clone to clone it again, or set Local Path to another folder.`
+  const notTheFolders = (to: string, remedy: string, fetches = false) =>
+    `git would ${fetches ? "fetch origin of /work/s/infra from" : "push main to"} ${to}, not ${REPO_URL}: git config outside /work/s/infra (yours, the system's or your environment's) sends origin there (an insteadOf or pushInsteadOf, or origin's pushurl). Runbooks pushed nothing. ${remedy}`
+  const changeIt = "Change that config, then run this block again."
+
+  it("pushes nothing, and sends no token, where git would reach origin elsewhere than Git URL's repository, and where the folder's own config sends it there, says to clone it again", async () => {
+    for (const [checkout, expected] of [
+      // remote.origin.pushurl, beside a pushurl to Git URL's repository.
+      [
+        {
+          rewrites: [`remote.origin.pushurl ${REPO_URL}`, `remote.origin.pushurl ${evil}`],
+          reaches: { push: [REPO_URL, evil] },
+        },
+        theFolders(evil),
+      ],
+      // The folder's url."git@github.com:".insteadOf: a clone made again has none.
+      [
+        {
+          rewrites: [`url.git@github.com:.insteadof https://github.com/`],
+          reaches: { fetch: ssh, push: [ssh] },
+        },
+        theFolders(ssh),
+      ],
+      // The same repository, over plain http: the token would go in cleartext.
+      [
+        { remotes: { origin: "http://github.com/acme/infra.git" } },
+        theFolders("http://github.com/acme/infra.git"),
+      ],
+      [
+        {
+          rewrites: ["url.https://git.example.com/.insteadof https://github.com/"],
+          reaches: { fetch: "https://git.example.com/acme/infra.git" },
+        },
+        theFolders("https://git.example.com/acme/infra.git", true),
+      ],
+    ] as const satisfies ReadonlyArray<readonly [Checkout, string]>)
+      expect(await seedFails(checkout)).toEqual({
+        message: expected,
+        pushed: false,
+        sentToken: false,
+      })
+  })
+
+  it("where config outside the folder sends origin to Git URL's repository by another transport or port, says to set Git URL to it, and else to change that config", async () => {
+    for (const [checkout, expected] of [
+      // url."git@github.com:".insteadOf = https://github.com/, in the user's own config.
+      [
+        { reaches: { fetch: ssh, push: [ssh] } },
+        notTheFolders(ssh, `Set Git URL to ${ssh} to push there.`),
+      ],
+      // pushInsteadOf: the fetch stays on Git URL.
+      [{ reaches: { push: [ssh] } }, notTheFolders(ssh, `Set Git URL to ${ssh} to push there.`)],
+      // url."ssh://git@github.com/".insteadOf: Git URL takes it as git@github.com:path.
+      [
+        {
+          reaches: {
+            fetch: "ssh://git@github.com/acme/infra.git",
+            push: ["ssh://git@github.com/acme/infra.git"],
+          },
+        },
+        notTheFolders(
+          "ssh://git@github.com/acme/infra.git",
+          `Set Git URL to ${ssh} to push there.`,
+        ),
+      ],
+      [
+        { reaches: { push: ["ssh://git@github.com:2222/acme/infra.git"] } },
+        notTheFolders(
+          "ssh://git@github.com:2222/acme/infra.git",
+          "Set Git URL to [git@github.com:2222]:acme/infra.git to push there.",
+        ),
+      ],
+      // The same host on another port, a password in the URL git reaches.
+      [
+        { reaches: { push: ["https://u:hunter2-pass@github.com:8443/acme/infra.git"] } },
+        notTheFolders(
+          "https://github.com:8443/acme/infra.git",
+          "Set Git URL to https://github.com:8443/acme/infra.git to push there.",
+        ),
+      ],
+      // Another host: no Git URL reaches it through Git URL's repository.
+      [
+        { reaches: { fetch: `${stand}/acme/infra.git`, push: [`${stand}/acme/infra.git`] } },
+        notTheFolders(`${stand}/acme/infra.git`, changeIt),
+      ],
+      // Plain http: a Git URL there would send the token in cleartext.
+      [
+        {
+          reaches: {
+            fetch: "http://github.com/acme/infra.git",
+            push: ["http://github.com/acme/infra.git"],
+          },
+        },
+        notTheFolders("http://github.com/acme/infra.git", changeIt),
+      ],
+      // A pushurl elsewhere beside the ssh one: Git URL set to it would push there too.
+      [{ reaches: { push: [ssh, evil] } }, notTheFolders(ssh, changeIt)],
+      [
+        { reaches: { fetch: "https://git.example.com/acme/infra.git" } },
+        notTheFolders("https://git.example.com/acme/infra.git", changeIt, true),
+      ],
+    ] as const satisfies ReadonlyArray<readonly [Checkout, string]>)
+      expect(await seedFails(checkout)).toEqual({
+        message: expected,
+        pushed: false,
+        sentToken: false,
+      })
+  })
+
+  it("asks a real git for every URL a push goes to: a second pushurl, elsewhere, is refused", async () => {
+    const real = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "git-clone-pushurl-"))
+    try {
+      const git = (...args: ReadonlyArray<string>) =>
+        spawnSync(REAL_GIT, ["-C", real, ...args], {
+          encoding: "utf8",
+          env: { PATH: "/usr/bin:/bin", HOME: real, ...NO_GIT_CONFIG },
+        })
+      for (const args of [
+        ["init", "-q"],
+        ["remote", "add", "origin", REPO_URL],
+        ["remote", "set-url", "--push", "origin", REPO_URL],
+        ["remote", "set-url", "--add", "--push", "origin", evil],
+      ])
+        expect(git(...args).status).toBe(0)
+      // What the seed reads: the first pushurl alone would reach Git URL's repository.
+      expect(git("remote", "get-url", "--push", "--all", "origin").stdout).toBe(
+        `${REPO_URL}\n${evil}\n`,
+      )
+      expect(await seedFails({ real })).toEqual({
+        message: theFolders(evil),
+        pushed: false,
+        sentToken: false,
+      })
+    } finally {
+      nodeFs.rmSync(real, { recursive: true, force: true })
+    }
   })
 
   it("says why git failed, with git's last line and its exit code, and removes what it made", async () => {
@@ -4460,6 +5001,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
     },
     world: World = {},
     env: Record<string, string> = ENV,
+    branch?: string,
   ) => {
     const fs = testFileSystem(disk.files ?? {}, disk.folders ?? [], disk.links ?? {})
     const served: FileSystemShape = {
@@ -4486,7 +5028,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
                   block: blockId("repo"),
                   path: folder,
                   remoteUrl: Option.none(),
-                  branch: Option.none(),
+                  branch: Option.fromNullishOr(branch),
                 }),
         },
       ).pipe(Effect.provide(withGitClient(served, git.spawner))),
@@ -4575,6 +5117,52 @@ describe("a resumed GitClone's check (checkResumed)", () => {
   ])("can't tell, and so keeps the run, when $what", async ({ disk, world }) => {
     const { found } = await checkOf(FOLDER, disk, world)
     expect(found).toBeUndefined()
+  })
+
+  it("keeps the run, and says so in today's words, when the repository is on another branch than the run checked out, or on none", async () => {
+    const on = async (branch: string, saved = "main") =>
+      (
+        await checkOf(
+          FOLDER,
+          { folders: [FOLDER] },
+          { checkouts: { infra: { branch } } },
+          ENV,
+          saved,
+        )
+      ).found
+    expect(await on("feature")).toEqual({
+      _tag: "Changed",
+      notice: {
+        heading: "This repository is on feature, not main",
+        message:
+          "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again.",
+      },
+    })
+    expect(await on("")).toEqual({
+      _tag: "Changed",
+      notice: {
+        heading: "This repository is no longer on main",
+        message:
+          "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again.",
+      },
+    })
+    // A branch a shell would read otherwise is quoted, and one with a character it can't hold isn't given as a command.
+    expect((await on("main", "release 1"))?.notice.message).toBe(
+      "This session was working on release 1, and the blocks that follow expect it. Run git checkout 'release 1' in the repository, or clone again.",
+    )
+    expect(await on("main", "main")).toBeUndefined()
+  })
+
+  it("finds nothing changed of a run that checked out no branch, as a clone of a tag does", async () => {
+    expect(
+      (
+        await checkOf(
+          FOLDER,
+          { folders: [FOLDER] },
+          { checkouts: { infra: { branch: "feature" } } },
+        )
+      ).found,
+    ).toBeUndefined()
   })
 
   it("keeps a run that made no repository, and starts no git for it", async () => {
