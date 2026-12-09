@@ -142,6 +142,7 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
+  useEffect,
   useRef,
   useState,
 } from "react"
@@ -638,21 +639,28 @@ export function BlockFrame({
     setWasDone(doneOrMarked)
     setOpened(false)
   }
-  // Marks the step done, or takes the mark off. Marking done a task whose run finishes the
-  // session finishes it (`MarkDone`), and the frame celebrates once the engine took it.
-  const finishes =
-    block._tag === "Configured" && block.class === "task" && block.finishesSession === true
+  // Marks the step done, or takes the mark off. The click asks for what the view shows not yet;
+  // a second click before the view changes asks again, and the engine does nothing.
   const toggleMark = (marking: BlockId) => () => {
     const toMark = !marked
     Effect.runFork(
       Effect.flatMap(following.markDone(marking, toMark), (line) =>
-        Effect.sync(() => {
-          setSaid(line)
-          if (line === undefined && toMark && finishes) celebrate()
-        }),
+        Effect.sync(() => setSaid(line)),
       ),
     )
   }
+  // Marking done a task whose run finishes the session finishes it (`MarkDone`), and the frame
+  // celebrates as its run's view would: once, as the view goes from not marked to marked, which
+  // is the engine taking the mark. Not for a click, since a second click or a refusal changes
+  // nothing, and not for a block the window first draws marked, as a resumed session's.
+  const finishes =
+    block._tag === "Configured" && block.class === "task" && block.finishesSession === true
+  const markedByEngine = view === undefined ? undefined : view.markedDone === true
+  const wasMarkedByEngine = useRef<boolean | undefined>(undefined)
+  useEffect(() => {
+    if (finishes && wasMarkedByEngine.current === false && markedByEngine === true) celebrate()
+    if (markedByEngine !== undefined) wasMarkedByEngine.current = markedByEngine
+  }, [finishes, markedByEngine])
   // What it said of an answer is of the run before once the block starts over.
   const idle = status?._tag === "Idle"
   const [wasIdle, setWasIdle] = useState(idle)

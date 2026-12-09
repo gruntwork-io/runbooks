@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { readFileSync } from "node:fs"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
@@ -43,6 +43,7 @@ const { buttonVariants } = await import("@runbooks/ui/button")
 const { Markdown, useShownFrames } = await import("./markdown.tsx")
 const { act: inReact, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+const { default: confetti } = await import("canvas-confetti")
 
 /**
  * Each status region on the page, drawn empty, then, once a screen reader
@@ -5876,6 +5877,134 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     ])
     expect(screen.getByRole("status").textContent).toBe(answer)
     expect(frame.dataset["completed"]).toBe("true")
+  })
+
+  describe("celebrating a Finish marked done", () => {
+    // The library's one cannon, which the celebration makes once and fires twice for each celebration (`celebrate.ts`).
+    const bursts: unknown[] = []
+    const cannon = Object.assign(
+      (options: unknown) => {
+        bursts.push(options)
+        return Promise.resolve(null)
+      },
+      { reset: () => {} },
+    )
+    // Set while the file is read, before any test: the celebration keeps the cannon it first makes.
+    const creating = spyOn(confetti, "create").mockReturnValue(
+      cannon as unknown as ReturnType<typeof confetti.create>,
+    )
+    afterAll(() => creating.mockRestore())
+    beforeEach(() => {
+      bursts.length = 0
+    })
+    /** How many times the window has celebrated since the test began. */
+    const celebrations = () => bursts.length / 2
+
+    const FINISH_AND_DEPLOY = [
+      placed({ id: "finish", finishesSession: true }),
+      placed({ id: "deploy" }),
+    ]
+    /** The window's views of the two blocks, each marked done as the engine holds them. */
+    const viewsOf = (marked: ReadonlyArray<string>) =>
+      new Map(
+        ["finish", "deploy"].map((id) => [
+          id,
+          view(
+            id,
+            { _tag: "Idle" },
+            {
+              actions: ["run"],
+              instruction: DEPLOY,
+              ...(marked.includes(id) ? { markedDone: true } : {}),
+            },
+          ),
+        ]),
+      )
+    const draw = (
+      live: Live,
+      markDone: Following["markDone"],
+      blocks: ReadonlyArray<DocumentBlock> = FINISH_AND_DEPLOY,
+    ) =>
+      render(
+        <FollowingContext value={{ ...followingViews(), live, markDone }}>
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: blocks.map((_, index) => ({ type: "block", index, children: [] })),
+              },
+              blocks: blocks.map((block, index) => ({ ...block, index })),
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+
+    it("celebrates once as the engine takes the mark, however many times it was asked, and for nothing else: not a refusal, an unmark, another step or a draw again", async () => {
+      const user = userEvent.setup()
+      const live = makeLiveStore()
+      const asked: string[] = []
+      let answer: string | undefined
+      live.set({ blocks: viewsOf([]), instructionMode: true })
+      draw(live, (block, done) => {
+        asked.push(`${block} ${done}`)
+        return Effect.succeed(answer)
+      })
+      const engineHolds = (marked: ReadonlyArray<string>) =>
+        inReact(() => live.set({ ...live.get(), blocks: viewsOf(marked) }))
+      const marks = () => screen.getAllByRole("button", { name: /^Mark step as (not )?done$/ })
+
+      // Asked twice before the view changed: the engine does nothing the second time, and it is one celebration.
+      await user.dblClick(marks()[0]!)
+      expect(asked).toEqual(["finish true", "finish true"])
+      expect(celebrations()).toBe(0)
+      engineHolds(["finish"])
+      expect(celebrations()).toBe(1)
+      // The view drawn again, as it is when anything else about the session changes.
+      engineHolds(["finish"])
+      engineHolds(["finish"])
+      expect(celebrations()).toBe(1)
+
+      // The mark taken off.
+      await user.click(marks()[0]!)
+      expect(asked.at(-1)).toBe("finish false")
+      engineHolds([])
+      expect(celebrations()).toBe(1)
+
+      // A refusal: the view stays as it was.
+      answer = "The engine no longer has this block."
+      await user.click(marks()[0]!)
+      expect(asked.at(-1)).toBe("finish true")
+      expect(screen.getByRole("status").textContent).toBe(answer)
+      expect(celebrations()).toBe(1)
+      answer = undefined
+
+      // A step that does not finish the session.
+      await user.click(marks()[1]!)
+      expect(asked.at(-1)).toBe("deploy true")
+      engineHolds(["deploy"])
+      expect(celebrations()).toBe(1)
+
+      // Marked again, once the engine takes it.
+      await user.click(marks()[0]!)
+      engineHolds(["deploy", "finish"])
+      expect(celebrations()).toBe(2)
+    })
+
+    it("celebrates nothing for a Finish the window first draws marked, or whose view it reads already marked, as a resumed session's", () => {
+      const live = makeLiveStore()
+      live.set({ blocks: viewsOf(["finish"]), instructionMode: true })
+      draw(live, () => Effect.succeed(undefined))
+      expect(celebrations()).toBe(0)
+      cleanup()
+      // The window has no view of the block yet, then reads it marked.
+      const later = makeLiveStore()
+      later.set({ blocks: new Map(), instructionMode: true })
+      draw(later, () => Effect.succeed(undefined))
+      inReact(() => later.set({ ...later.get(), blocks: viewsOf(["finish"]) }))
+      expect(celebrations()).toBe(0)
+    })
   })
 })
 
