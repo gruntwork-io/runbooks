@@ -866,11 +866,12 @@ const fieldViewFields = {
    */
   fromEarlierRun: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
   /**
-   * Each block whose output the field's options are, while it has not run:
-   * the field lists no options (`options`, or a list's `items`) until it
-   * has, and the window says so in place of the control. `unresolved` says
-   * it in words. Absent when the options are listed, or given, or are the
-   * field's `error`.
+   * Each block whose output the field's options are, while it has not given
+   * it (it has not run, or its run failed or was reset): the field lists no
+   * options (`options`, or a list's `items`) until it does, and the window
+   * says so in place of the control. `unresolved` says it in words. Absent
+   * when the options are listed, when the runbook writes them, and when the
+   * output is the field's `error`.
    */
   optionsWaitFor: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
   /**
