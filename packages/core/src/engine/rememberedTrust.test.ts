@@ -31,6 +31,8 @@ import {
 import { trustChangesOf } from "./rememberedTrust.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
+/** The remote source a clone at `clone` was made of: one for each, as each clone is of a source of its own. */
+const sourceOf = (clone: string) => `https://git.example.com/acme${clone}`
 const blockId = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
 const contentHash = Schema.decodeSync(ContentHash)
@@ -362,7 +364,7 @@ describe("trusting a runbook until it changes", () => {
       on,
       Effect.gen(function* () {
         const engine = yield* Engine
-        const launched = yield* engine.launchRunbook({ path: RUNBOOK, remote: true })
+        const launched = yield* engine.launchRunbook({ path: RUNBOOK, remote: sourceOf(RUNBOOK) })
         if (launched._tag !== "Opened") throw new Error("The remote runbook did not open.")
         const { session } = launched.session
         const trusted = yield* trust(session, true)
@@ -399,7 +401,7 @@ describe("trusting a runbook until it changes", () => {
     const [first = "", second = ""] = clones
     const last = clones.at(-1) ?? ""
     /** Launches `clone`, remote or not, and gives whether its session says it is remote, closed again. */
-    const launch = (clone: string, remote?: true) =>
+    const launch = (clone: string, remote?: string) =>
       Effect.gen(function* () {
         const engine = yield* Engine
         const launched = yield* engine.launchRunbook({
@@ -415,7 +417,7 @@ describe("trusting a runbook until it changes", () => {
       on,
       Effect.gen(function* () {
         // Opened again later, a runbook is among those opened last.
-        for (const clone of [second, ...clones]) yield* launch(clone, true)
+        for (const clone of [second, ...clones]) yield* launch(clone, sourceOf(clone))
         return yield* Effect.forEach([first, second, last], (clone) =>
           Effect.map(launch(clone), (remote) => [clone, remote] as const),
         )
@@ -438,7 +440,7 @@ describe("trusting a runbook until it changes", () => {
         const engine = yield* Engine
         const launch = (path: string) =>
           Effect.gen(function* () {
-            const launched = yield* engine.launchRunbook({ path, remote: true })
+            const launched = yield* engine.launchRunbook({ path, remote: sourceOf(path) })
             if (launched._tag !== "Opened") throw new Error(`${path} did not open.`)
             return launched.session.session
           })
@@ -465,7 +467,7 @@ describe("trusting a runbook until it changes", () => {
       on,
       Effect.gen(function* () {
         const engine = yield* Engine
-        for (const path of clones) yield* engine.launchRunbook({ path, remote: true })
+        for (const path of clones) yield* engine.launchRunbook({ path, remote: sourceOf(path) })
         return yield* engine.listSessions
       }),
     )
