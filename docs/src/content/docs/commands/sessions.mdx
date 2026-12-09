@@ -105,9 +105,11 @@ Which session opens depends on how you launch Runbooks:
 | **File > Open Runbook…** | The runbook you pick, in its most recent session, in place of the one the window shows. |
 | The app started with no source | The session last launched from the directory it started in. Started from no directory, as from the dock, a shortcut or your home directory, the session used most recently. The welcome screen when there is none. |
 
+A runbook that is open already isn't opened again, whichever launch names it: a second `runbooks open SOURCE`, a double-click, a drop, **File > Open Runbook…** or **Open from URL…**. The window shows its session as you left it, and no other session starts. Runbooks doesn't read the runbook's file again, so a change you saved shows only in [watch mode](/commands/watch/), or once you close the runbook and open it again. A session an AI agent opened is the agent's, so the runbook opens in a session of its own beside it.
+
 A session you finished the runbook in is never what opens: its runbook opens in another session, as [Finishing a session](#finishing-a-session) describes.
 
-A [remote runbook](/commands/open/#remote-sources) is cloned again, into a new temporary directory, every time it opens, so each open of it starts a new session. Runbooks deletes its clones when it quits, so after that `runbooks` with no arguments shows the welcome screen where it would have resumed a remote runbook's session.
+A [remote runbook](/commands/open/#remote-sources) is cloned again, into a new temporary directory, every time it opens, so each open of it starts a new session, but for a source that is open already: its session is the one the window shows, and the new clone goes unused. Runbooks deletes its clones when it quits, so after that `runbooks` with no arguments shows the welcome screen where it would have resumed a remote runbook's session.
 
 If a resumed session's directory has been deleted, Runbooks makes it again, empty, when a block next runs. A cloned repository that has been deleted is dropped: its [\<GitClone\>](/authoring/blocks/gitclone/) starts over and says the repository is gone.
 
