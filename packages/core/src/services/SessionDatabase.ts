@@ -32,7 +32,7 @@ export interface SessionRow {
   /** The event sequence a later session of this id starts from. */
   readonly nextSequence: number
   /**
-   * When a run finished the session, if one did: the runbook's next open
+   * When a run or a mark finished the session, if one did: the runbook's next open
    * then starts a new session.
    */
   readonly finishedAt: Option.Option<number>

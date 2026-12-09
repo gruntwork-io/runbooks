@@ -1823,11 +1823,12 @@ export interface TaskBlock<
   /**
    * Whether a run of it finishes the session, as Finish's does: the
    * session's first run of such a task to end Done with outcome `success`
-   * does (the protocol's `SessionFinished`). A warning, a failure, a cancel
-   * or a time limit finishes nothing, and once the session is finished, no
-   * re-run or reset of any block changes that. A finished session is never
-   * resumed: the runbook's next open starts a new one. Absent: its runs
-   * finish nothing.
+   * does (the protocol's `SessionFinished`), and so does a person's mark
+   * that it is done (`MarkDone`). A warning, a failure, a cancel or a time
+   * limit finishes nothing, and once the session is finished, no re-run,
+   * reset or mark of any block changes that. A finished session is never
+   * resumed: the runbook's next open starts a new one. Absent: its runs and
+   * its mark finish nothing.
    */
   readonly finishesSession?: true
   /**

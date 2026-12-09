@@ -101,6 +101,7 @@ import {
   SessionId,
   type SetValues,
   type EnterOutputs,
+  type MarkDone,
   TrustNotForgotten,
   type TrustSession,
   UnknownSequence,
@@ -228,6 +229,8 @@ export interface EngineShape {
   readonly setValues: Command<typeof SetValues, Caller>
   /** Person only: the block then runs without the output's block, which the runbook made it wait for. */
   readonly enterOutputs: Command<typeof EnterOutputs, Caller>
+  /** Person only: the mark says the person did the block's step by hand. */
+  readonly markDone: Command<typeof MarkDone, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
   readonly confirmValues: Command<typeof ConfirmValues, Caller>
   /**
@@ -729,7 +732,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         }
         /**
          * The sessions a launch of the runbook `file` may answer, in the order
-         * listed: a person's, on the runbook, that no run finished and that is
+         * listed: a person's, on the runbook, that no run or mark finished and that is
          * not closing or being replaced. A remote launch (`source`, what its
          * clone was made of) finds the sessions on a clone of that source,
          * wherever the clone is.
@@ -1002,7 +1005,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           file: string,
           loaded: ParsedRunbook,
           saved: Option.Option<SavedSession>,
-          /** The runbook's last session, if a run finished it: this one starts in its place. */
+          /** The runbook's last session, if a run or a mark finished it: this one starts in its place. */
           previousFinished: Option.Option<{ readonly at: number; readonly name: string }>,
           id: SessionId,
           name: string,
@@ -1168,7 +1171,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
         /**
          * Opens the runbook `file` for `origin` in `watch` (`off` with none),
-         * as `OpenSession` does: its latest session, unless a run finished
+         * as `OpenSession` does: its latest session, unless a run or a mark finished
          * it. A launch passes the folder it came from (`launchedFrom`).
          */
         const openRunbook = Effect.fnUntraced(function* (
@@ -1681,6 +1684,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             if (origin !== "person")
               return yield* new Forbidden({ command: "EnterOutputs", origin, reason: "personOnly" })
             return yield* (yield* lookup(session)).enterOutputs(block, outputs)
+          }),
+
+          markDone: Effect.fn("Engine.markDone")(function* ({ session, block, done }) {
+            yield* personOnly("MarkDone")
+            return yield* (yield* lookup(session)).markDone(block, done)
           }),
 
           confirmValues: Effect.fn("Engine.confirmValues")(function* ({ session, block }) {

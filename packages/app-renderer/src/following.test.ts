@@ -193,6 +193,43 @@ describe("entering a value in place of an output a task's env reads", () => {
   })
 })
 
+describe("marking a block done, as the person", () => {
+  const DEPLOY = Schema.decodeSync(BlockId)("deploy")
+  const mark = async (answer: unknown, done: boolean) => {
+    const main = mainPicking({ _tag: "Cancelled" }, { MarkDone: answer })
+    const said = await following(main, (followed) => followed.markDone(DEPLOY, done))
+    return { said, asked: main.asked.filter(({ tag }) => tag === "MarkDone") }
+  }
+
+  it("sends the block with whether to mark it done or take the mark off, and says nothing when the engine took it", async () => {
+    expect(await mark(null, true)).toEqual({
+      said: undefined,
+      asked: [{ tag: "MarkDone", payload: { session: SESSION, block: "deploy", done: true } }],
+    })
+    expect((await mark(null, false)).asked).toEqual([
+      { tag: "MarkDone", payload: { session: SESSION, block: "deploy", done: false } },
+    ])
+  })
+
+  it("says what failed when the engine refuses the call, or fails: a block it lacks, a session it closed, a command it takes from no window, and a defect", async () => {
+    const said = async (answer: unknown) => (await mark(answer, true)).said
+    expect(await said(fails({ _tag: "UnknownBlock", session: SESSION, block: "deploy" }))).toBe(
+      "The engine has no block deploy in this runbook's session.",
+    )
+    expect(await said(fails({ _tag: "UnknownSession", session: SESSION }))).toBe(
+      "This runbook's session closed.",
+    )
+    expect(
+      await said(
+        fails({ _tag: "Forbidden", command: "MarkDone", origin: "agent", reason: "personOnly" }),
+      ),
+    ).toBe("The engine doesn't take that from this window.")
+    const died = await said(dies({ name: "Error", message: "boom" }))
+    expect(died).toStartWith("The engine failed")
+    expect(died).toContain("boom")
+  })
+})
+
 describe("entering a form's values", () => {
   it("sends no values, parts or a view's values that come to more than the values cap as JSON, and says so, naming the cap", async () => {
     const main = mainPicking({ _tag: "Cancelled" }, { SetValues: { errors: {}, sequence: 1 } })

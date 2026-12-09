@@ -1271,8 +1271,8 @@ const summaryHead = <C extends BlockClass>(blockClass: C) => ({
  * `BlockSummary` and `BlockView` spreads it, so `actions` carries an
  * identifier (`Actions`): a JSON Schema of a summary or a view holds it
  * once, in its `$defs`, and each member refers to it. The rest of what
- * every member has, its head's keys and `hidden`, is shorter than a
- * reference to it.
+ * every member has, its head's keys, `hidden` and `markedDone`, is shorter
+ * than a reference to it.
  */
 const summaryTail = {
   actions: Schema.Array(BlockAction).annotate({ identifier: "Actions" }),
@@ -1284,6 +1284,14 @@ const summaryTail = {
    * task's actions as its `BlockActionsChanged`.
    */
   hidden: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Present while a person has marked the block done (`MarkDone`), as
+   * instruction mode's Mark as done does once they did its step by hand.
+   * It is not the block's status, which it leaves as it is: a window in
+   * instruction mode counts the step done, and draws it so.
+   * `MarkedDoneChanged` says when it comes or goes.
+   */
+  markedDone: Schema.optionalKey(Schema.Literal(true)),
 }
 
 /** Where a form, task or credential block is in its lifecycle. A display block has none. */
@@ -2345,8 +2353,8 @@ export const Resumed = Schema.Struct({
   lastUsed: Schema.DateTimeUtc,
   problems: Schema.Array(ResumeProblem),
   /**
-   * When a run finished the session, if one did before it was saved: a
-   * finished session resumes only when the person picks it
+   * When the session was finished (`Finished`), if it was before it was
+   * saved: a finished session resumes only when the person picks it
    * (`ResumeSession`), and stays finished.
    */
   finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
@@ -2354,11 +2362,12 @@ export const Resumed = Schema.Struct({
 export type Resumed = typeof Resumed.Type
 
 /**
- * The run that finished the session: the first of a task that finishes it
- * (`TaskBlock.finishesSession`) to end Done with outcome `success`.
+ * What finished the session: the first of a task that finishes it
+ * (`TaskBlock.finishesSession`) to end Done with outcome `success`, or to
+ * be marked done by a person (`MarkDone`), whichever came first.
  */
 export const Finished = Schema.Struct({
-  /** When the run ended. */
+  /** When the run ended, or the person marked the task done. */
   at: Schema.DateTimeUtc,
   block: BlockId,
 })
@@ -2447,7 +2456,7 @@ export const SessionView = Schema.Struct({
   unwatched: Schema.optionalKey(Unwatched),
   /** Present while the sessions database refuses what the session saves: why. */
   notSaved: Schema.optionalKey(NotSaved),
-  /** Present once a run finished the session (`SessionFinished`): which, and when. */
+  /** Present once a run or a mark finished the session (`SessionFinished`): which block's, and when. */
   finished: Schema.optionalKey(Finished),
 })
 export type SessionView = typeof SessionView.Type
@@ -2540,8 +2549,9 @@ const configuredKeys = {
   nestedIn: Index,
   /**
    * For a task whose run finishes the session, for an alias its block's
-   * (`TaskBlock.finishesSession`): only a clean success makes it a done
-   * step, as only one finishes the session.
+   * (`TaskBlock.finishesSession`): a run makes it a done step only by a
+   * clean success, which is what finishes the session. A person's mark
+   * finishes it too (`MarkDone`).
    */
   finishesSession: Schema.optionalKey(Schema.Literal(true)),
   /**
@@ -3062,7 +3072,7 @@ export const SavedSessionSummary = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   /** When it was last opened or closed. */
   usedAt: Schema.DateTimeUtc,
-  /** When a run finished it (`Finished`), if one did. */
+  /** When a run or a mark finished it (`Finished`), if one did. */
   finishedAt: Schema.optionalKey(Schema.DateTimeUtc),
   /** Whether it is open now. */
   open: Schema.Boolean,
@@ -3560,9 +3570,20 @@ export const EngineEvent = Schema.Union([
   }),
   Schema.TaggedStruct("Warning", { warning: ConfigWarning }),
   /**
-   * A run of `block` finished the session (`Finished`), in the step that
-   * logs its `BlockStatusChanged` to Done: `SessionView.finished` says so
-   * from now on. It comes once: no later run, reset or reload finishes the
+   * A person marked the block done, or took the mark off
+   * (`BlockSummary.markedDone`, `MarkDone`): `markedDone` is what it is
+   * now, absent once the mark went, as a reset takes it too. The block's
+   * status moves with neither.
+   */
+  Schema.TaggedStruct("MarkedDoneChanged", {
+    block: BlockId,
+    markedDone: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  /**
+   * A run of `block`, or a person marking it done, finished the session
+   * (`Finished`), in the step that logs its `BlockStatusChanged` to Done,
+   * or its `MarkedDoneChanged`: `SessionView.finished` says so from now
+   * on. It comes once: no later run, mark, reset or reload finishes the
    * session again or undoes it. The session stays open, and its blocks
    * still run, but it is not resumed: the runbook's next open starts a new
    * session (`SessionView.previousFinished`).
@@ -3792,7 +3813,7 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  *   a person has open of it already, with the runbook as the file holds it
  *   now: that session answers, as it is, in `Opened`, and `ListSessions`
  *   lists it last, so the window shows it, and none opens. It is the last
- *   listed of the person's sessions on the runbook that no run finished
+ *   listed of the person's sessions on the runbook that no run or mark finished
  *   (`SessionView.finished`), that is not closing or being replaced, and
  *   whose document hash (`DocumentHash.combined`: the runbook and the files
  *   its blocks name) is the file's. A file changed since a session read it,
@@ -3809,7 +3830,7 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  *   none (the dock, a shortcut, the home folder, File > Open Runbook...).
  * - Without `path`, the session most recently used of those launched from
  *   `launchedFrom`, or of all saved sessions when there is none: resumed as
- *   it was, or, when a run finished it, its runbook opened as `OpenSession`
+ *   it was, or, when a run or a mark finished it, its runbook opened as `OpenSession`
  *   opens it. One the person has open already answers its view, as it is
  *   and where `ListSessions` lists it, unless a reset or a switch is
  *   replacing it, or another command is closing it, now; one an agent has
@@ -4728,6 +4749,26 @@ export class EnterOutputs extends Rpc.make("EnterOutputs", {
   error: Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden]),
 }) {}
 
+/**
+ * Person only. Marks a block done, or takes the mark off (`done: false`),
+ * as instruction mode's Mark as done does once the person did its step by
+ * hand (`BlockSummary.markedDone`). It runs nothing, and the block's
+ * status stays as it is. A block of any class takes it. Marking done a
+ * task that finishes the session (`TaskBlock.finishesSession`) finishes
+ * it, as a clean run does, if nothing has (`SessionFinished`); taking the
+ * mark off leaves it finished.
+ *
+ * The mark stays until `done: false` takes it off, ResetBlock resets the
+ * block, or a reload leaves its id out of the runbook. A reload that
+ * starts the block over keeps it. The session saves it, so a resumed
+ * session has it, and a new one (`ResetSession`) has none. Asking for
+ * what the block holds already changes nothing, and logs nothing.
+ */
+export class MarkDone extends Rpc.make("MarkDone", {
+  payload: { ...block, done: Schema.Boolean },
+  error: Schema.Union([UnknownSession, UnknownBlock, Forbidden]),
+}) {}
+
 /** An agent accepts a form's values as shown, defaults included. */
 export class ConfirmValues extends Rpc.make("ConfirmValues", {
   payload: block,
@@ -4828,7 +4869,8 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
 
 /**
  * Back to idle: start over, create another. Withdraws the block's outputs,
- * a run awaiting approval, and its question.
+ * a run awaiting approval, and its question, and takes off a person's
+ * mark that it is done (`MarkDone`).
  */
 export class ResetBlock extends Rpc.make("ResetBlock", {
   payload: block,
@@ -5301,6 +5343,7 @@ export const EngineProtocol = RpcGroup.make(
   PreviewMarkdown,
   SetValues,
   EnterOutputs,
+  MarkDone,
   ConfirmValues,
   RunBlock,
   CancelBlock,
@@ -5348,7 +5391,8 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * `runbooks` command, picking a path in the OS's dialog, asking a task
  * what its block lists for the person to choose from (`Lookup`), entering
  * a value in place of an output a task's `env` reads, which the block then
- * runs without waiting for (`EnterOutputs`), drawing a
+ * runs without waiting for (`EnterOutputs`), marking a block done by hand
+ * (`MarkDone`), drawing a
  * text the person is writing as markdown for a preview (`PreviewMarkdown`),
  * reading the custom CA file's certificates, whether main reads PATH again, taking
  * why the app's own launch did not open, a task's next files, and the Files panel's: the generated files and a
@@ -5376,6 +5420,7 @@ export const PERSON_ONLY = [
   "GetRepositoryFile",
   "GetNextFiles",
   "EnterOutputs",
+  "MarkDone",
   "Lookup",
   "PreviewMarkdown",
   "ResolveApproval",

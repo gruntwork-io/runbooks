@@ -6,7 +6,9 @@
  *   it reads a value (`SessionView.shown`), else as written; and at its top
  *   right, as today's, a small "ID" that opens to the id as the author
  *   wrote it and copies it (`blockIdBadge.tsx`), with the fold button
- *   beside it. Whether it is a progress step shows in Contents and the
+ *   beside it, and in instruction mode, on a progress step, the person's
+ *   mark that they did it by hand (`markDoneButton.tsx`) before them.
+ *   Whether it is a progress step shows in Contents and the
  *   title bar's count (`step.ts`), not on the block. A task's own form, written in its markdown
  *   (`nestedIn`), draws inside the task with no header and no status: the
  *   task's say what it waits for. A configured display block has neither:
@@ -103,7 +105,13 @@
  * view asks for but a form's values (`SetValues`), whatever its class. A
  * form still shows its fields, with no Submit or Reset, and a task its own
  * form's above its instruction: it is how the person gives the values an
- * instruction reads.
+ * instruction reads. Each progress step offers "Mark as done" in its corner
+ * instead (`MarkDone`, which the frame sends as the person's own, outside
+ * a view): marked, it is tinted green (`data-completed`), counts as done
+ * (`step.ts`), and folds when it asks to (`autoCollapse`); a mark on a
+ * task whose run finishes the session finishes it, and the frame celebrates
+ * as that run's view would (`@runbooks/ui/celebrate`). Out of instruction
+ * mode the frame shows no mark.
  *
  * It looks as today's blocks do (web/src/components/mdx): a card tinted by
  * the block's status, a task's or a credential block's status icon in a
@@ -137,6 +145,7 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
+  useEffect,
   useRef,
   useState,
 } from "react"
@@ -152,6 +161,7 @@ import {
   type BlockStatus,
   assetUrl,
   type BlockAction,
+  type BlockId,
   type BlockView,
   didYouMean,
   type DocumentBlock,
@@ -171,6 +181,7 @@ import {
   foldedFindings,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { celebrate } from "@runbooks/ui/celebrate"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { Announced } from "./announced.tsx"
@@ -196,6 +207,7 @@ import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
 import { stripAnsi } from "./logs/ansi.ts"
 import { LogView, type LogViewHandle } from "./logs/logView.tsx"
+import { MarkDoneButton } from "./markDoneButton.tsx"
 import { useRunLog, wholeLog } from "./logs/runLog.ts"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { NextFilesView, updateOffer } from "./nextFilesView.tsx"
@@ -204,6 +216,7 @@ import { ViewPlan } from "./plan/viewPlan.tsx"
 import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { shortenedIn } from "./sessionFolder.ts"
+import { markedIn } from "./step.ts"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -626,15 +639,43 @@ export function BlockFrame({
     view.credential !== undefined
   const bare = block._tag === "Configured" && drawsItself(block.class)
   const done = status?._tag === "Done"
+  // Instruction mode offers a progress step the person's mark that they did it by hand.
+  const marks =
+    instructionMode && block._tag === "Configured" && block.step && block.id !== undefined
+  const marked = marks && markedIn(view, instructionMode)
+  // Marked done, it folds as a block done by a run does, as today's did.
+  const doneOrMarked = done || marked
   const folds =
     block._tag === "Configured" && block.autoCollapse === true && foldsWhenDone(block.class)
   // Opened by the person since it was last done. Each time it is done, or no longer, it starts folded again.
   const [opened, setOpened] = useState(false)
-  const [wasDone, setWasDone] = useState(done)
-  if (wasDone !== done) {
-    setWasDone(done)
+  const [wasDone, setWasDone] = useState(doneOrMarked)
+  if (wasDone !== doneOrMarked) {
+    setWasDone(doneOrMarked)
     setOpened(false)
   }
+  // Marks the step done, or takes the mark off. The click asks for what the view shows not yet;
+  // a second click before the view changes asks again, and the engine does nothing.
+  const toggleMark = (marking: BlockId) => () => {
+    const toMark = !marked
+    Effect.runFork(
+      Effect.flatMap(following.markDone(marking, toMark), (line) =>
+        Effect.sync(() => setSaid(line)),
+      ),
+    )
+  }
+  // Marking done a task whose run finishes the session finishes it (`MarkDone`), and the frame
+  // celebrates as its run's view would: once, as the view goes from not marked to marked, which
+  // is the engine taking the mark. Not for a click, since a second click or a refusal changes
+  // nothing, and not for a block the window first draws marked, as a resumed session's.
+  const finishes =
+    block._tag === "Configured" && block.class === "task" && block.finishesSession === true
+  const markedByEngine = view === undefined ? undefined : view.markedDone === true
+  const wasMarkedByEngine = useRef<boolean | undefined>(undefined)
+  useEffect(() => {
+    if (finishes && wasMarkedByEngine.current === false && markedByEngine === true) celebrate()
+    if (markedByEngine !== undefined) wasMarkedByEngine.current = markedByEngine
+  }, [finishes, markedByEngine])
   // What it said of an answer is of the run before once the block starts over.
   const idle = status?._tag === "Idle"
   const [wasIdle, setWasIdle] = useState(idle)
@@ -645,9 +686,15 @@ export function BlockFrame({
   // An agent's Update waits for the person to approve the changes the block shows: they stay in sight.
   const folded =
     folds &&
-    done &&
+    doneOrMarked &&
     !opened &&
     !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
+  const saying =
+    said === undefined ? null : (
+      <p className="block-said" role="status">
+        {said}
+      </p>
+    )
   // Nothing hides in instruction mode: each block says its condition instead.
   const condition = instructionMode && block._tag === "Configured" ? showWhenOf(block) : undefined
   // For a block that reads view data: its latest read's state, or None before the engine sends one,
@@ -666,6 +713,7 @@ export function BlockFrame({
       data-class={block.class}
       data-status={status?._tag}
       data-outcome={done ? status.outcome : undefined}
+      data-completed={marked || undefined}
       data-view-data={viewDataState}
       style={FRAME_STYLE}
     >
@@ -682,8 +730,15 @@ export function BlockFrame({
             )}
           </header>
           <div className="block-corner">
+            {marks && block.id !== undefined ? (
+              <MarkDoneButton
+                marked={marked}
+                name={block.title ?? block.idAsWritten ?? block.id}
+                onToggle={toggleMark(block.id)}
+              />
+            ) : null}
             {block.id === undefined ? null : <BlockIdBadge id={block.idAsWritten ?? block.id} />}
-            {folds && done ? (
+            {folds && doneOrMarked ? (
               <button
                 type="button"
                 className="block-fold"
@@ -710,6 +765,8 @@ export function BlockFrame({
           switching={view.class === "credential" && view.credential?._tag === "Switching"}
         />
       )}
+      {/* A folded block shows only this: what the engine said of a click on its corner's mark. */}
+      {folded ? saying : null}
       {folded ? null : (
         <>
           {bare || block.description === undefined ? null : (
@@ -754,11 +811,7 @@ export function BlockFrame({
                   kept={task?.keptOutputs === true}
                 />
               )}
-              {said === undefined ? null : (
-                <p className="block-said" role="status">
-                  {said}
-                </p>
-              )}
+              {saying}
               {instructed || task?.fromEarlierRun !== true ? null : (
                 <div className="block-earlier-run">
                   <EarlierRunBadge />

@@ -343,6 +343,15 @@
   .block:has(> .block-errors) {
     @apply border-destructive/30 bg-destructive-muted;
   }
+  /*
+   * A step the person marked done in instruction mode (frame.tsx's
+   * `marked`) is green whatever its status, as today's Instruction.tsx:
+   * they did it by hand. `[data-status]`, which every step has, puts it
+   * over a warning's and a running sign-in's tint.
+   */
+  .block[data-status][data-completed="true"] {
+    @apply border-success/30 bg-success-muted;
+  }
 
   /*
    * A task's or a credential block's status icon, in a column at the
@@ -376,6 +385,9 @@
   .block[data-status="Failed"] > .block-header > .block-icon,
   .block[data-status="Misconfigured"] > .block-header > .block-icon {
     @apply text-destructive;
+  }
+  .block[data-status][data-completed="true"] > .block-header > .block-icon {
+    @apply text-success;
   }
 
   /*
@@ -425,6 +437,26 @@
   }
   .block-id-text {
     @apply max-w-96 min-w-0 truncate font-medium text-popover-foreground;
+  }
+  /*
+   * Today's Mark as done (CompletionCheckbox.tsx), first in the corner. The
+   * corner is wider with it: the title keeps clear of it, and a block with
+   * no title keeps its header's row, so what is under starts below it.
+   */
+  .block-mark {
+    @apply flex cursor-pointer items-center gap-1 rounded px-1 text-xs whitespace-nowrap text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
+  }
+  .block-mark[aria-pressed="true"] {
+    @apply font-medium text-success-muted-foreground hover:text-success-muted-foreground;
+  }
+  .block-mark > svg {
+    @apply size-3.5 shrink-0;
+  }
+  .block:has(> .block-corner > .block-mark) > .block-header {
+    @apply mr-44;
+  }
+  .block:has(> .block-corner > .block-mark) > .block-header:not(:has(> .block-title)) {
+    @apply mb-2 min-h-6;
   }
   /* Today's fold button (AutoCollapse.tsx). */
   .block-fold {

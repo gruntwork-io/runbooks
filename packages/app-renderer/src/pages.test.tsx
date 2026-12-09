@@ -175,6 +175,7 @@ function page(
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enterOutput: () => Effect.succeed(undefined),
+    markDone: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
@@ -351,6 +352,32 @@ describe("a runbook's pages", () => {
     const instructed = page(THREE, views, fourthHidden)
     act(() => instructed.set({ ...instructed.get(), instructionMode: true }))
     expect(await third()).toBe("3Three1/2")
+  })
+
+  it("counts a step the person marked done in Contents, in instruction mode only, as the title bar does", async () => {
+    const user = userEvent.setup()
+    const views = new Map([
+      ["first", viewOf("first", { markedDone: true })],
+      [
+        "third",
+        viewOf("third", {
+          status: { _tag: "Failed", error: { _tag: "TaskFailed", message: "tofu was not found" } },
+          markedDone: true,
+        }),
+      ],
+    ])
+    const contents = async (instructionMode: boolean) => {
+      const live = page(THREE, views)
+      act(() => live.set({ ...live.get(), instructionMode }))
+      await user.click(screen.getByRole("button", { name: "Contents" }))
+      const listed = within(screen.getByRole("menu", { name: "Contents" }))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent)
+      cleanup()
+      return listed
+    }
+    expect(await contents(false)).toEqual(["1One0/1", "2Part 20/1", "3Three0/2"])
+    expect(await contents(true)).toEqual(["One1/1", "2Part 20/1", "3Three1/2"])
   })
 
   it("counts a step whose run finishes the session done only after a clean success, as its frame does", async () => {

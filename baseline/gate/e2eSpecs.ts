@@ -67,11 +67,6 @@ export interface Counterpart {
   readonly uncovered?: ReadonlyArray<Uncovered>
 }
 
-/** The work still owed that the map names, each in a sentence. */
-export const OWED = {
-  markDone: "instruction mode has no Mark as done",
-} as const
-
 /** e2e/script-env.spec.ts's test of an output entered by hand in place of the chip. */
 const ENTERED_BY_HAND = "runs with an output entered by hand, then goes back to the output"
 
@@ -140,6 +135,9 @@ const THEME_DARK =
   "Dark draws dark, is kept in the settings file and main's native theme across a reload, and Light draws light"
 const CHAPTERS =
   "chapters: one chapter at a time, with the chapter bar, Contents and links, whose blocks use each other's outputs"
+/** e2e/block-frame.spec.ts's test of Mark as done. */
+const MARK_DONE =
+  "marks a step done in instruction mode from its corner: the block turns green and counts as done, until the mark comes off"
 const INSTRUCTION_MODE =
   "shows a Command's command to copy in instruction mode, says the mode is on, and offers no Run"
 const PREREQUISITES_END_TO_END =
@@ -1240,8 +1238,30 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "turns instruction mode on from the Menu: no banner while it is off, then the banner and a Command's command to copy in place of its Run",
         asserts: "await expect(run).toHaveCount(0)",
       },
+      {
+        file: "e2e/block-frame.spec.ts",
+        test: MARK_DONE,
+        asserts: 'await expect(block).toHaveAttribute("data-completed", "true")',
+      },
+      {
+        file: "e2e/block-frame.spec.ts",
+        test: MARK_DONE,
+        asserts: 'await expect(progress).toHaveAttribute("aria-valuetext", "1 of 1 step done")',
+      },
     ],
-    uncovered: [{ what: "Mark step as done, and data-completed (:38-41)", owed: OWED.markDone }],
+    uncovered: [
+      {
+        what: "a mark kept for the runbook across its sessions, in localStorage (:38-41): the rebuilt session holds it, and a new session starts with none",
+        change: "markedDonePerSession",
+        cites: [
+          {
+            file: "e2e/finish.spec.ts",
+            test: "in instruction mode, keeps a step's mark when the runbook opens again; a Finish marked done finishes the session, with confetti, so the next open is a new one, with no marks",
+            asserts: 'await expect(setupAgain).not.toHaveAttribute("data-completed")',
+          },
+        ],
+      },
+    ],
   },
   "web/e2e/prerequisites.spec.ts": {
     covers: [
