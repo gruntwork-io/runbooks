@@ -4,6 +4,7 @@ import { BlockId, type BlockOutputs } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { bigOverSmall } from "../test-utils/linear.ts"
 import { allStrings } from "../test-utils/allStrings.ts"
+import { fill } from "./fill.ts"
 import {
   type ActionSpan,
   actionSpans,
@@ -23,7 +24,6 @@ const outputs = (byBlock: Record<string, Record<string, string>>): BlockOutputs 
     ]),
   )
 
-/** The sources a task reads, each value redacted as the engine hands it over. */
 const sources = (
   values: Readonly<Record<string, FieldValue>> = {},
   given: BlockOutputs = new Map(),
@@ -70,6 +70,22 @@ describe("a value template", () => {
         sources({ v: "x" }),
       ),
     ).toBe("--format {{.Names}} {{ }}\naxb")
+  })
+
+  it("reads a comment, a string constant and a trim as a fill does", () => {
+    const from = sources({ v: "x" }, outputs({ build: { path: "/out" } }))
+    const filling = {
+      input: (path: ReadonlyArray<string>) => (path.join(".") === "v" ? "x" : undefined),
+      output: (block: string, key: string) =>
+        `${block}.${key}` === "build.path" ? "/out" : undefined,
+    }
+    for (const template of [
+      "{{/* gone */}}a  {{- .inputs.v -}}  b",
+      '{{ "{{" }} {{`{{.Names}}`}} {{ "}}" }} {{ .outputs.build.path }}',
+      "x {{- /* trimmed */ -}} y {{ .inputs.v }}",
+      "plain } { text",
+    ])
+      expect(fill(template, filling).value, template).toBe(rendered(template, from))
   })
 
   it("leaves text with no `{{` as written", () => {
@@ -137,14 +153,12 @@ describe("a value template refused, where its problem starts", () => {
 
 describe("the actions of a template", () => {
   it("are found with one pass over a text where no `}}` follows a `{{`, as a title is read at open", () => {
-    // 160 KB of `{{`: each one scanned the rest of the text for a `}}`, about 40 s.
     const text = "{{".repeat(80_000)
     const began = performance.now()
     const found = [...actionSpans(text)]
     const millis = performance.now() - began
     expect(found).toHaveLength(80_000)
     expect(found.every((span) => span._tag === "Unclosed")).toBe(true)
-    // Far above what it takes, and far below what it took.
     expect(millis).toBeLessThan(2_000)
   })
 
@@ -158,11 +172,7 @@ describe("the actions of a template", () => {
   })
 })
 
-/**
- * Texts of `{{` that nothing closes, which a scan from each `{{` read in time
- * that grew with the square of their length: each `{{` met a quote or a
- * comment it could not end, as the one before it had. `make(n)` has n units.
- */
+/** Texts of `{{` that nothing closes, each meeting a quote or comment it could not end, as the one before it had. */
 const LONG_TEXTS: Record<string, { make: (units: number) => string; unitLength: number }> = {
   "a stray quote": { make: (n) => "{{ ".repeat(n) + '"}}', unitLength: 3 },
   "a trim marker and a stray quote": { make: (n) => "{{- ".repeat(n) + '"}}', unitLength: 4 },
@@ -185,22 +195,16 @@ describe("the actions of a template, in one pass over a long text", () => {
       const millis = performance.now() - began
       expect(found.length).toBeGreaterThanOrEqual(units)
       expect(found.every((span) => span._tag === "Unclosed")).toBe(true)
-      // Far above what it takes, and far below what it took.
       expect(millis).toBeLessThan(2_000)
     }, 300_000)
 
     it(`takes time in proportion to the length of ${name}`, () => {
       const run = (text: string) => [...actionSpans(text)].length
-      // About 1 when it is linear in the text, and about 16 when it is quadratic.
       expect(bigOverSmall(run, make, 1_000, 1)).toBeLessThan(4)
     }, 300_000)
   }
 })
 
-/**
- * The actions of a text as `actionSpans` found them when it scanned for a
- * `}}` from each `{{`, which no text may be read differently from.
- */
 function* actionSpansByScanning(text: string): Generator<ActionSpan | UnclosedAction> {
   const space = (char: string | undefined) =>
     char === " " || char === "\t" || char === "\r" || char === "\n"
@@ -267,7 +271,6 @@ describe("the actions of a template, where a scan from each `{{` found them", ()
         : `${span.start} ${span.codeStart}-${span.codeEnd} ${span.end} ${span.trimBefore} ${span.trimAfter}`,
     ).join("; ")
 
-  /** The texts among `texts` whose actions are not the ones a scan from each `{{` finds. */
   const readDifferently = (texts: Iterable<string>) =>
     [...texts].filter((text) => written(actionSpans(text)) !== written(actionSpansByScanning(text)))
 

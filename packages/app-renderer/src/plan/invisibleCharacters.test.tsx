@@ -1,16 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { SchemaAST } from "effect"
 import {
   codePointName,
   INVISIBLE_CHARACTER,
-  type PlanSummary,
+  PlanSummary,
   type PlanUnit,
 } from "@runbooks/core/protocol"
-import { installDom } from "../testDom.ts"
-
-// A plan is text the runbook's scripts and the infrastructure wrote, so a
-// person reads it as it is drawn: a character that draws as nothing, or that
-// reorders the text around it, must be drawn as a mark that names it, in
-// every place the plan's text goes, a label and a tooltip included.
+import { installClipboard, installDom } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -20,36 +16,16 @@ const { ViewPlan } = await import("./viewPlan.tsx")
 const { nameOf } = await import("../test-utils/domText.ts")
 afterEach(cleanup)
 
-/** The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`). */
-beforeEach(() => {
-  let held = ""
-  Object.defineProperty(navigator, "clipboard", {
-    value: {
-      writeText: (text: string) => {
-        held = text
-        return Promise.resolve()
-      },
-      readText: () => Promise.resolve(held),
-    },
-    configurable: true,
-  })
-})
-afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+beforeEach(() => void installClipboard())
 
-/** A right-to-left override, a zero-width space, NUL and a line break: each draws as nothing, or reorders. */
 const HIDING = "\u202e\u200b\u0000\n"
-/** Marks for them, as a label writes them. */
 const HIDING_MARKED = "[U+202E][U+200B][U+0000][U+000A]"
 
-/** `text` with the four characters in the middle of it. */
 const hides = (text: string): string => `${text.slice(0, 3)}${HIDING}${text.slice(3)}`
 
-/** A line break, a tab and a carriage return a line of text passes for a space with. */
 const LINE_BREAKS = /[\t\n\r]/u
-/** A character no reader can see, or a break in a text meant as one line. */
 const HIDDEN = new RegExp(`${INVISIBLE_CHARACTER.source}|${LINE_BREAKS.source}`, "u")
 
-/** `text` with each hidden character written as its code point, so a failure can be read. */
 const readable = (text: string): string =>
   Array.from(text)
     .map((character) =>
@@ -57,10 +33,8 @@ const readable = (text: string): string =>
     )
     .join("")
 
-/** Where under `root` a hidden character is drawn raw: in a text, or in an attribute such as a label. A box of lines keeps its breaks. */
 function drawnRaw(root: Node): string[] {
   const found: string[] = []
-  // 4 is NodeFilter.SHOW_TEXT.
   const walker = document.createTreeWalker(root, 4)
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const text = (node as Text).data
@@ -94,7 +68,6 @@ const counts = (fields: Partial<PlanUnit["counts"]> = {}): PlanUnit["counts"] =>
   ...fields,
 })
 
-/** A unit that planned and changes nothing, with what is given. */
 const unit = (name: string, fields: Partial<PlanUnit> = {}): PlanUnit => ({
   name,
   planned: true,
@@ -104,15 +77,12 @@ const unit = (name: string, fields: Partial<PlanUnit> = {}): PlanUnit => ({
   ...fields,
 })
 
-/** A unit's path with the four characters in both its parent and its leaf. */
 const path = (leaf: string): string => `${hides("live")}/${hides(leaf)}`
 
 const CHANGED = path("app")
-/** Its name as a label writes it. */
 const CHANGED_MARKED = CHANGED.replaceAll(HIDING, HIDING_MARKED)
 const FAILED = path("failed")
 
-/** A plan whose every text holds the four characters. */
 function hostile(): PlanSummary {
   return {
     units: [
@@ -122,7 +92,7 @@ function hostile(): PlanSummary {
           {
             address: `aws_old.gone[${JSON.stringify(HIDING)}]`,
             action: "delete",
-            actionReason: "delete_because_each_key",
+            actionReason: hides("delete_because_each_key"),
             attributes: [],
           },
           {
@@ -135,7 +105,6 @@ function hostile(): PlanSummary {
                 before: JSON.stringify(hides("old")),
                 after: JSON.stringify(hides("new")),
               },
-              // A value that isn't JSON, as one cut short isn't.
               { path: hides("raw"), before: hides("raw old"), after: hides("raw new") },
             ],
           },
@@ -143,7 +112,6 @@ function hostile(): PlanSummary {
         ],
         outputs: [
           { name: hides("output_name"), action: "create" },
-          // A hyphenated word is kept whole by a nowrap span.
           { name: `output-${HIDING}name`, action: "create" },
         ],
       }),
@@ -181,18 +149,43 @@ function hostile(): PlanSummary {
   }
 }
 
+const textFields = (ast: SchemaAST.AST, at: string): ReadonlyArray<string> => {
+  if (ast._tag === "String") return [at]
+  if (ast._tag === "Objects")
+    return ast.propertySignatures.flatMap((field) =>
+      textFields(field.type, at === "" ? String(field.name) : `${at}.${String(field.name)}`),
+    )
+  if (ast._tag === "Arrays") return ast.rest.flatMap((item) => textFields(item, `${at}[]`))
+  return []
+}
+
+const hostileFields = (value: unknown, at: string): ReadonlyArray<string> => {
+  if (typeof value === "string") return HIDDEN.test(value) ? [at] : []
+  if (Array.isArray(value)) return value.flatMap((item) => hostileFields(item, `${at}[]`))
+  if (typeof value === "object" && value !== null)
+    return Object.entries(value).flatMap(([key, item]) =>
+      hostileFields(item, at === "" ? key : `${at}.${key}`),
+    )
+  return []
+}
+
 function renderHostile() {
   const user = userEvent.setup()
   render(<ViewPlan plan={{ summary: hostile() }} logHas={() => true} onShowInLogs={() => {}} />)
   return user
 }
 
-/** The unit rows, in the order they are drawn, once the folded units are shown. */
 const rows = (): HTMLElement[] => [
   ...document.querySelectorAll<HTMLElement>("button[aria-expanded][aria-label]"),
 ]
 
 describe("a plan whose text hides characters", () => {
+  it("holds a hostile string in each text field of a plan summary", () => {
+    expect([...new Set(hostileFields(hostile(), ""))].sort()).toEqual(
+      [...new Set(textFields(PlanSummary.ast, ""))].sort(),
+    )
+  })
+
   it("draws the overview with none of them raw, and names each in a row's label", async () => {
     const user = renderHostile()
     await user.click(screen.getByRole("button", { name: /^1 unit has no changes/ }))
@@ -229,7 +222,6 @@ describe("a plan whose text hides characters", () => {
     const detail = document.getElementById(rows()[0]!.getAttribute("aria-controls") ?? "")!
     const names = (root: Element) =>
       [...root.querySelectorAll("mark.next-run-invisible")].map((mark) => mark.textContent)
-    // The unit's own name, which the crumb draws too.
     const four = ["U+202E", "U+200B", "U+0000", "U+000A"]
     expect(names(rows()[0]!)).toEqual([...four, ...four])
     await user.click(within(detail).getByRole("tab", { name: "1 to change" }))

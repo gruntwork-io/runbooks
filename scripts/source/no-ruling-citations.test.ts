@@ -1,98 +1,46 @@
-/**
- * A comment, doc, test title or script says why the code does what it
- * does, in its own words. A citation points at a page a reader of the
- * repository can't open, so none is written: a ruling or a numbered
- * decision ("ruling 10 (2026-12-02)", "decision 12", "(H1)"), a review or
- * its round ("Review of #1772, round 2, finding 3"), an audit ("Audit
- * 2026-11-19"), a finding's number ("(finding 2, 2026-11-29)"), or the
- * lead's numbered choice ("(the lead's R1)"). A PR's number alone, "#1772",
- * is a link GitHub opens, and cites nothing.
- */
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { trackedText } from "./tracked-text.ts"
 
 const REPO = path.resolve(import.meta.dirname, "../..")
 
-/**
- * The forms a citation takes, case ignored but where a form says
- * `(?-i:...)`. Every gap is bounded, so no line makes a form backtrack
- * more than a few characters.
- */
 const FORMS = [
-  // "ruling 10", "ruling-10", "ruling10", "rulingNotes"; not "ruling-free" or "overruling".
   String.raw`\bruling(?:-[0-9]|(?!-))`,
-  // "Ruled on 2026-12-02", "as the human ruled"; not "ruled out".
   String.raw`\bruled\b(?![\s-]{1,3}out\b)`,
-  // "decision 12", "#12", "(12)", "-12", "no. 12"; not "a decision 3 times".
   String.raw`(?<!\ban?\s{1,3})\bdecisions?[\s#(-]{0,3}(?:no\.?\s{0,2}|number\s{1,2})?[0-9]`,
-  // "item 4 of the second form"; not "item 3 of the list".
   String.raw`\bitem\s{1,3}[0-9]{1,3}[a-z]?\s{1,3}of\s{1,3}the\s{1,3}(?:\w{1,20}\s{1,3})?(?:form|page)\b`,
-  // "the decisions page", "the decision form's item".
   String.raw`\bdecisions?\s{1,3}(?:page|form)`,
-  // "the choices page".
   String.raw`\bchoices\s{1,3}page\b`,
-  // "as the human asked", "the human's answer"; not "the human-readable".
   String.raw`\bthe\s{1,3}human\b(?!-)`,
-  // "(H1)", "(H10)".
   String.raw`\(H[0-9]{1,3}[a-z]?\)`,
-  // "the form of 2026-12-02"; not "a form of 20 fields".
   String.raw`\bform\s{1,3}of\s{1,3}20[0-9]{2}-[0-9]{2}-[0-9]{2}\b`,
-  // "(the lead's R1)", "the lead's choice".
   String.raw`\bthe\s{1,3}lead's\b`,
-  // "(R2)", "(the contract suite's doc, R4)"; not "zip(r1, r2)".
   String.raw`[(,]\s{0,3}(?-i:R)[0-9]{1,3}[a-z]?\)`,
-  // "Review of #1772", "review of rebuild/main at ea085423".
   String.raw`\breview\s{1,3}of\s{1,3}(?:#[0-9]|rebuild/)`,
-  // "#770's review", "(#1783 review)".
   String.raw`#[0-9]{1,6}(?:'s)?\s{1,3}review\b`,
-  // "runbooks-reviewer on #831", "the reviewer's probe"; not "a reviewer reads".
   String.raw`\brunbooks-reviewer\b|\bthe\s{1,3}reviewer's\b`,
-  // "round 2, finding 3", "round 3:"; not "the round trip".
   String.raw`\bround\s{1,3}[0-9]{1,2}\b(?=\s{0,3}[,:;.)])`,
-  // "finding 3:", "(finding 2, 2026-11-29)", "findings 2 and 3"; not "finding 3 files".
   String.raw`\bfindings?\s{1,3}#?[0-9]{1,3}[a-z]?(?=\s{0,3}(?:[,:;.)(]|and\b|$))`,
-  // "Audit 2026-11-19", "API audit B7", "the platform audit's 3b", "the audit's 4";
-  // not "--no-audit 2>&1" or "audit logs".
   String.raw`\baudit(?:'s)?\s{1,3}(?:20[0-9]{2}-[0-9]{2}-[0-9]{2}|[a-z]{1,2}[0-9]{1,3}[a-z]?\b)|\baudit's\s{1,3}[0-9]`,
-  // A mutant a review's run left alive: "survivor m13b", "survivor r-4"; not "the survivor".
   String.raw`\bsurvivor\s{1,3}[a-z]{1,2}-?[0-9]`,
 ]
 const CITATION = new RegExp(FORMS.join("|"), "i")
 
-/** This file, which names the forms it looks for. */
 const LEFT_OUT = (file: string): boolean => file === "scripts/source/no-ruling-citations.test.ts"
 
-/** A comment's leader at a line's start (`//`, `/*`, `{/*`, `*`, `#`, `<!--`, `>`), with the space around it. */
 const LEADER = /^\s*(\/\/+|\{?\/\*+|\*+|#+|<!--|>)?\s*/
 
-/** A line's leader, as one kind for a comment's every line: `/**`, `{/*` and `*` are `*`, `///` is `/`. */
 const leaderOf = (line: string): string =>
   (LEADER.exec(line)?.[1] ?? "").replace(/^\{?\/(?=\*)/, "").replace(/(.)\1+/g, "$1")
 
-/** A list item's, a heading's or a quote's start: no sentence wraps into one. */
 const ITEM = /^[-*+#>]\s/
 
-/**
- * What of `next` carries on `line`'s sentence: `next`, its leader taken
- * off when `line`'s comment has the same, or nothing when it starts a
- * list item, a heading or a quote. A `*` or `#` is a leader only where
- * the line before has it too, so "The decision" before "* 12" is two
- * items, not "The decision 12".
- */
 const continuation = (line: string, next: string | undefined): string | undefined => {
   if (next === undefined) return undefined
   const rest = leaderOf(next) === leaderOf(line) ? next.replace(LEADER, "") : next.trimStart()
   return ITEM.test(rest) ? undefined : rest
 }
 
-/**
- * Each line of `text` that holds a citation, as `line: text`, once. Each
- * line is read joined with what of the next carries it on, so a citation
- * wrapped across the two ("decision" ending one line and "12" starting
- * the next) is found, on the line it starts on. Only two lines are
- * joined, so the read stays as bounded as the forms.
- */
 const citationsIn = (text: string): string[] => {
   const lines = text.split("\n")
   return lines.flatMap((line, at) => {
@@ -103,7 +51,6 @@ const citationsIn = (text: string): string[] => {
   })
 }
 
-/** A line in each form a citation takes. */
 const CITED = [
   "// The human's ruling 10 (2026-12-02): refuse http://",
   "// Ruling 7c's note says so.",
@@ -142,7 +89,6 @@ const CITED = [
   "// runbooks-reviewer on #831: a cloned repository is no one's.",
   "// The reviewer's probe: 70 variables of one value each.",
   "// survivor m13b: the block a client links to.",
-  // One line for each branch and gap of a form that no line above holds alone.
   "// From the review of rebuild/main at ea085423.",
   "// Pinned by the review of  #1716.",
   "// From #770's  review.",
@@ -174,7 +120,6 @@ const CITED = [
   "// survivor r-4: a check of scheme and host alone.",
 ]
 
-/** Plain English and plain records, which cite nothing. */
 const PLAIN = [
   "// Merged on 2026-12-03 (row 4u).",
   "// Fixed in #1772: a value with braces filled in.",
@@ -215,7 +160,6 @@ describe("citations of rulings, decisions, reviews and audits", () => {
     ])
   })
 
-  // A case for each leader the next line's may be.
   it.each([
     ["/**\n * Kept as decision\n * 12 says.\n */", "2: * Kept as decision"],
     ["// The setting, from the\n// lead's choice.", "1: // The setting, from the"],
@@ -243,9 +187,6 @@ describe("citations of rulings, decisions, reviews and audits", () => {
     expect(citationsIn(text)).toEqual([])
   })
 
-  // A form split by a long run of spaces cites nothing, and each gap is
-  // bounded, so the pattern reads such a line in linear time, alone or
-  // joined with the next.
   it.each([
     ["decision", "12"],
     ["decisions", "page"],

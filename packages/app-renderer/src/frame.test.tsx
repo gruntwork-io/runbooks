@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { readFileSync } from "node:fs"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
+import postcss from "postcss"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View, ViewRequest } from "@runbooks/blocks/viewMap"
@@ -31,11 +32,9 @@ import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
-import { installDom } from "./testDom.ts"
+import { installClipboard, installDom } from "./testDom.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// The window's modules load in a page, as in the app: some of what they
-// import decides as it loads whether there is one (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { buttonsFor, ViewsContext } = await import("./frame.tsx")
@@ -45,6 +44,9 @@ const { act: inReact, cleanup, fireEvent, render, screen } = await import("@test
 const { userEvent } = await import("@testing-library/user-event")
 const { default: confetti } = await import("canvas-confetti")
 
+const ANNOUNCED_AFTER_MILLIS = 150
+const REST_MILLIS = 400
+
 /**
  * Each status region on the page, drawn empty, then, once a screen reader
  * would have them, the same regions with their words: each region's lines.
@@ -52,14 +54,11 @@ const { default: confetti } = await import("canvas-confetti")
 const announced = async (): Promise<ReadonlyArray<ReadonlyArray<string | null>>> => {
   const regions = screen.getAllByRole("status")
   expect(regions.map((region) => region.textContent)).toEqual(regions.map(() => ""))
-  await inReact(() => Effect.runPromise(Effect.sleep(150)))
+  await inReact(() => Effect.runPromise(Effect.sleep(ANNOUNCED_AFTER_MILLIS)))
   expect(screen.getAllByRole("status")).toEqual(regions)
   return regions.map((region) => Array.from(region.querySelectorAll("p"), (p) => p.textContent))
 }
 afterEach(cleanup)
-
-// The frame the walk draws each block in, over document blocks as the
-// engine sends them, rendered to the markup the page would hold.
 
 type TreeNode = DocumentView["tree"]
 
@@ -67,7 +66,6 @@ const RUNBOOK = "/work/demo/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
-/** The settings as the engine sends them, instruction mode off. */
 const SETTINGS = {
   theme: "system",
   instructionMode: false,
@@ -80,7 +78,6 @@ const SETTINGS = {
   hiddenInRunbooks: [],
 }
 
-/** The runbook the window opened, for a follower, as `GetDocument` gives it: the hash each session below has. */
 const OPENED_JSON = {
   hash: `sha256:${"0".repeat(64)}`,
   tree: { type: "root", children: [] },
@@ -108,7 +105,6 @@ const text = (value: string): TreeNode => ({
   children: [{ type: "text", value }],
 })
 
-/** The page with `block` alone in it, `children` as its markdown. */
 const framed = (block: DocumentBlock, ...children: TreeNode[]) =>
   renderToStaticMarkup(
     <Markdown
@@ -165,13 +161,9 @@ describe("a block's frame", () => {
   })
 
   describe("its author's text", () => {
-    /** `word`, then a U+202E, a U+200B, a tab and a line break. */
     const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
-    /** As one line draws it: each of those a mark, its code point's name. */
     const line = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
-    /** As prose draws it: the U+202E and the U+200B marks, its tab and line break kept. */
     const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
-    /** What `markup` draws in `selector`, and how many marks. */
     const drawn = (markup: string, selector: string) => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = markup
@@ -224,8 +216,7 @@ describe("a block's frame", () => {
     })
 
     it("draws at most 1,000 marks of each, then says the rest isn't drawn", () => {
-      // 100,000 characters, every other one invisible: 50,000 marks, were each drawn.
-      const long = "a\u200B".repeat(50_000)
+      const long = "a\u200B".repeat(50 * MAX_MARKS)
       const shown = deploy(
         { _tag: "Failed", error: { _tag: "TaskFailed", message: long } },
         { title: long, description: long },
@@ -241,9 +232,9 @@ describe("a block's frame", () => {
           ]
         }),
       ).toEqual([
-        [1_000, true],
-        [1_000, true],
-        [1_000, true],
+        [MAX_MARKS, true],
+        [MAX_MARKS, true],
+        [MAX_MARKS, true],
       ])
     })
 
@@ -261,7 +252,6 @@ describe("a block's frame", () => {
               _tag: "ConfigError",
               code: "badProp",
               message: hostile,
-              // Another file than the runbook, so the error says whose line it is.
               location: { file: `/work/demo/vars/${hostile}.yml`, span: SPAN },
             },
           ],
@@ -339,7 +329,6 @@ describe("a block's frame", () => {
       const attributes = Array.from(box.querySelectorAll("*"), (element) =>
         Array.from(element.attributes, (attribute) => `${attribute.name}=${attribute.value}`),
       ).flat()
-      // Each surface drew the text, so the scan looks where it is.
       expect(box.querySelectorAll("mark.next-run-invisible").length).toBeGreaterThan(30)
       expect([...texts, ...attributes].filter((said) => INVISIBLE_CHARACTER.test(said))).toEqual([])
     })
@@ -361,7 +350,6 @@ describe("a block's frame", () => {
     )
   })
 
-  /** A credential block "cloud" whose view the engine sends with `fields`, drawn under "Sign in first." */
   const credentialShown = (fields: Record<string, unknown>) =>
     renderToStaticMarkup(
       <FollowingContext
@@ -394,12 +382,9 @@ describe("a block's frame", () => {
     })
     expect(ready).toMatch(/Sign in first\..*Signed in\..*dev@example\.com.*eu-west-1/)
     expect(ready).not.toContain('<p class="block-status">Done</p>')
-    // With no state yet, the frame says the status.
     expect(credentialShown({})).toContain('<p class="block-status">Done</p>')
   })
 
-  // The engine lists the actions a block's state takes in its view (`credentialActions`), and the auth
-  // view draws Check again only for a listed CheckAgain. Fails if the frame hands the auth view none.
   it("draws a credential block's Check again only while its view lists CheckAgain", () => {
     const unavailable = {
       _tag: "Unavailable",
@@ -414,7 +399,7 @@ describe("a block's frame", () => {
     ).not.toContain("Check again")
   })
 
-  it("draws a closed source view at a task's foot for each script file it names, as today's, and none for a block that names none", () => {
+  it("draws a closed source view at a task's foot for each script file it names, and none for a block that names none", () => {
     const shown = framed(
       placed({ id: "greet", scriptFiles: ["greet.sh", "lib/util.sh"] }),
       text("Greets."),
@@ -425,7 +410,6 @@ describe("a block's frame", () => {
     expect(shown).toContain('<section class="source-view" aria-label="Source of lib/util.sh">')
     expect(shown.match(/class="source-view"/g)).toHaveLength(2)
     expect(shown.match(/<\/svg>View Source Code<\/button>/g)).toHaveLength(2)
-    // An inline script is in the block's props, and has no source view.
     const inline = framed(placed({ id: "greet", props: { command: "echo hi" } }))
     expect(inline).not.toContain("source-view")
   })
@@ -458,7 +442,6 @@ describe("a block's frame", () => {
     expect(named.match(/<mark class="next-run-invisible"/g)).toHaveLength(3)
   })
 
-  /** The page with one display block drawn by a view that shows its props, or nothing. */
   const displayed = (block: DocumentBlock) => {
     const Note: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children }) =>
       props === "gone" ? null : (
@@ -501,7 +484,6 @@ describe("a block's frame", () => {
     )
     expect(shown).not.toContain("block-header")
     expect(shown).not.toContain("Read this.")
-    // A view that draws nothing leaves only the bare frame: `block-bare` has no box (app.css styles `block`), so it takes no room.
     const gone = displayed(
       placed({ class: "display", step: false, title: "Careful", props: "gone" }),
     )
@@ -535,7 +517,6 @@ describe("a block's frame", () => {
     const shown = drawnWith(placed({ class: "display", step: false, props: { a: 1 } }))
     expect(shown).toContain('<div class="variant">{&quot;a&quot;:1}</div>')
     expect(shown).not.toContain('class="own"')
-    // A block of a class the map has no key for is drawn by the view under its name.
     expect(drawnWith(placed({ props: { a: 1 } }))).toContain('<div class="own">')
   })
 
@@ -560,7 +541,6 @@ describe("a block's frame", () => {
     expect(shown).toContain('<span class="block-title">Careful</span>')
     expect(shown).toContain('<p class="block-description">Read this.</p>')
     expect(shown).toContain("Line 3: the `type` prop of &lt;Example&gt;: unknown")
-    // Only its props are wrong: what is written inside it shows, as today's chapter's does.
     expect(shown).toContain("</ul><p>Its markdown.</p></section>")
     expect(shown).not.toContain('class="note"')
   })
@@ -604,24 +584,6 @@ describe("a block's frame", () => {
 })
 
 describe("a block's id", () => {
-  /** The clipboard the window writes to: jsdom has none. Each write takes `answer`. */
-  const clipboardOf = (answer: () => Promise<void> = () => Promise.resolve()) => {
-    const written: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: (copied: string) => {
-          written.push(copied)
-          return answer()
-        },
-      },
-      configurable: true,
-    })
-    return written
-  }
-  afterEach(() => {
-    Reflect.deleteProperty(navigator, "clipboard")
-  })
-  /** `block` framed in the page, the window following no views. */
   const shown = (block: DocumentBlock) =>
     render(
       <FollowingContext value={followingViews()}>
@@ -637,10 +599,9 @@ describe("a block's id", () => {
     )
   const CHECK_GIT = placed({ id: "check_git", idAsWritten: "check-git", title: "Check Git" })
   const badge = () => screen.getByRole("button", { name: "Copy block ID" })
-  /** Waits past the time a pointer must rest on the badge before it opens. */
   const rest = () =>
     new Promise<void>((resolve) => {
-      setTimeout(resolve, 400)
+      setTimeout(resolve, REST_MILLIS)
     })
 
   it("shows a small ID at the block's top right, which names the id as written, and no step mark or tag", () => {
@@ -685,7 +646,7 @@ describe("a block's id", () => {
 
   it("copies the id as written on a click, and says so with a check mark", async () => {
     const user = userEvent.setup()
-    const written = clipboardOf()
+    const written = installClipboard()
     shown(CHECK_GIT)
     await user.click(badge())
     expect(written).toEqual(["check-git"])
@@ -696,7 +657,7 @@ describe("a block's id", () => {
 
   it("says the id was not copied when the clipboard refuses it", async () => {
     const user = userEvent.setup()
-    clipboardOf(() => Promise.reject(new Error("Clipboard is busy.")))
+    installClipboard(() => Promise.reject(new Error("Clipboard is busy.")))
     shown(CHECK_GIT)
     await user.click(badge())
     expect(
@@ -705,15 +666,12 @@ describe("a block's id", () => {
   })
 })
 
-/** View data that waits for `by`, as the engine sends it. */
 const waitingOn = (by: ReadonlyArray<unknown>) => {
   const viewData = Schema.decodeUnknownSync(ViewDataView)({ _tag: "Waiting", by })
   if (viewData._tag !== "Waiting") throw new Error("not waiting view data")
   return viewData
 }
 
-/** A block's view as the engine sends it, for `following`. */
-/** When a log's lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
 const view = (
@@ -731,10 +689,6 @@ const view = (
     ...fields,
   })
 
-/**
- * GitClone's question about its folder, as the engine shows it, but for its
- * subject, the subject's label and its asker.
- */
 const FOLDER_QUESTION = {
   heading: "Local path already exists",
   message:
@@ -749,7 +703,6 @@ const FOLDER_QUESTION = {
   ],
 } as const
 
-/** A form's field, as the engine sends it. */
 const REGION = {
   name: "region",
   type: "string",
@@ -762,7 +715,6 @@ const REGION = {
   unresolved: [],
 }
 
-/** The utilities the rules of app.css for `selector` apply, each rule's body in turn. */
 const appliedBy = (selector: string): string => {
   const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
   const bodies = css
@@ -773,7 +725,6 @@ const appliedBy = (selector: string): string => {
   return bodies.join("")
 }
 
-/** The window following a session the engine holds `views` of, as `follow` would show it. */
 const followingViews = (...views: BlockView[]): Following => {
   const live = makeLiveStore()
   live.set({ blocks: new Map(views.map((shown) => [shown.block, shown])) })
@@ -803,7 +754,6 @@ const followingViews = (...views: BlockView[]): Following => {
   }
 }
 
-/** The page with `blocks` in it, in order, the window following `following`. */
 const page = (following: Following, ...blocks: DocumentBlock[]) =>
   renderToStaticMarkup(
     <FollowingContext value={following}>
@@ -822,7 +772,113 @@ const page = (following: Following, ...blocks: DocumentBlock[]) =>
   )
 
 describe("a block's frame, as the engine has the block", () => {
-  it("says nothing of its status while it is ready, or while a field it needs is empty, as today's: the field says that", () => {
+  describe("the text it draws with, against the styles around it", () => {
+    const INHERITED = new Set([
+      "border-collapse",
+      "border-spacing",
+      "color",
+      "cursor",
+      "direction",
+      "fill",
+      "font",
+      "font-family",
+      "font-size",
+      "font-style",
+      "font-variant",
+      "font-weight",
+      "letter-spacing",
+      "line-height",
+      "list-style",
+      "list-style-type",
+      "overflow-wrap",
+      "pointer-events",
+      "text-align",
+      "text-indent",
+      "text-transform",
+      "visibility",
+      "white-space",
+      "word-break",
+      "word-spacing",
+      "writing-mode",
+    ])
+    const LONGHANDS: Record<string, ReadonlyArray<string>> = {
+      font: ["font-family", "font-size", "font-style", "font-weight", "line-height"],
+      "word-wrap": ["overflow-wrap"],
+    }
+    const KEPT_OFF = [
+      "border-collapse",
+      "border-spacing",
+      "cursor",
+      "fill",
+      "font-variant",
+      "list-style",
+      "list-style-type",
+      "pointer-events",
+      "visibility",
+      "word-break",
+    ]
+    const GARBLING = [
+      "letter-spacing",
+      "word-spacing",
+      "text-transform",
+      "direction",
+      "writing-mode",
+      "unicode-bidi",
+    ]
+    const GARBLING_CLASSES =
+      /(?:^|\s)(?:uppercase|lowercase|capitalize|normal-case|tracking-\S+|rtl|ltr)(?:\s|$)/u
+    const stylesheet = (file: string) =>
+      postcss.parse(readFileSync(new URL(file, import.meta.url), "utf8"))
+    const underMarkdown = (file: string) => {
+      const found: postcss.Declaration[] = []
+      const applied: postcss.AtRule[] = []
+      stylesheet(file).walkRules((rule) => {
+        if (!rule.selectors.every((selector) => /^\.markdown-body\s+\S/u.test(selector))) return
+        rule.walkDecls((declaration) => void found.push(declaration))
+        rule.walkAtRules("apply", (atRule) => void applied.push(atRule))
+      })
+      return { found, applied }
+    }
+    const styleNames = (): ReadonlySet<string> => {
+      const style = /<section[^>]*style="([^"]*)"/.exec(
+        page(followingViews(), placed({ id: "deploy" })),
+      )?.[1]
+      return new Set((style ?? "").split(";").map((declaration) => declaration.split(":")[0]!))
+    }
+
+    it("sets each inherited property github-markdown.css sets on an element, but those that don't hide or garble a block's text", () => {
+      const set = new Set(
+        underMarkdown("./github-markdown.css").found.flatMap(
+          ({ prop }) => LONGHANDS[prop] ?? [prop],
+        ),
+      )
+      const inherited = [...set].filter((prop) => INHERITED.has(prop))
+      expect(inherited.length).toBeGreaterThan(KEPT_OFF.length)
+      const frame = styleNames()
+      expect(inherited.filter((prop) => !frame.has(prop) && !KEPT_OFF.includes(prop))).toEqual([])
+    })
+
+    it("has no element under .markdown-body in github-markdown.css or app.css that sets the letter or word spacing, a text transform, the direction or the writing mode", () => {
+      for (const file of ["./github-markdown.css", "./app.css"]) {
+        const { found, applied } = underMarkdown(file)
+        expect(found.length + applied.length).toBeGreaterThan(0)
+        expect(found.filter(({ prop }) => GARBLING.includes(prop)).map(String)).toEqual([])
+        expect(applied.filter(({ params }) => GARBLING_CLASSES.test(params)).map(String)).toEqual(
+          [],
+        )
+      }
+    })
+  })
+
+  it("is under the page bar: the bar's z-index in app.css is above the frame's", () => {
+    const frame = /<section[^>]*style="[^"]*z-index:(\d+)/.exec(
+      page(followingViews(), placed({ id: "deploy" })),
+    )?.[1]
+    const bar = /\bz-(\d+)\b/.exec(appliedBy(".page-bar"))?.[1]
+    expect(Number(bar)).toBeGreaterThan(Number(frame))
+  })
+
+  it("says nothing of its status while it is ready, or while a field it needs is empty: the field says that", () => {
     for (const status of [
       { _tag: "Idle" },
       { _tag: "NeedsInput", fields: ["aws_region", "apiToken"] },
@@ -903,9 +959,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect([said("success"), said("warning")]).toEqual(["Up to date", "Done, with warnings"])
   })
 
-  // A cancelled rerun of a done block is no longer done, and nothing is known
-  // of what it changed.
-  it("says a block cancelled after a done run still gives that run's outputs to the blocks that read it, and may have changed things", () => {
+  it("says a block cancelled after a done run gives that run's outputs to the blocks that read it, and may have changed things", () => {
     const cancelled = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
     const shown = (fields: Record<string, unknown>) =>
       /<p class="block-status">(.*?)<\/p>/.exec(
@@ -938,7 +992,7 @@ describe("a block's frame, as the engine has the block", () => {
         page(followingViews(view("deploy", status)), block),
       )?.[1]
 
-    it("says its message for its status in place of the frame's words, as today's Command and Check do", () => {
+    it("says its message for its status in place of the frame's words", () => {
       expect(
         [
           { _tag: "Running" },
@@ -1037,7 +1091,6 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("tints its frame by the status, and heads it with the status's icon: its kind's, a spinner, a tick, a warning or a cross", () => {
-    // The icons the head may draw, by the class lucide gives each (as frame.tsx imports it).
     const icons = [
       "square-terminal",
       "key-round",
@@ -1046,7 +1099,6 @@ describe("a block's frame, as the engine has the block", () => {
       "alert-triangle",
       "x-circle",
     ]
-    // The stylesheet tints a frame and its icon by `data-status` and `data-outcome` (app.css).
     const marked = (kind: "task" | "credential", status?: Record<string, unknown>) => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = page(
@@ -1116,7 +1168,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(names.map(pictured)).toEqual(names.map((name) => `lucide-${name}`))
   })
 
-  it("draws no picture column for a task whose block names no picture, whatever its status, as today's Template", () => {
+  it("draws no picture column for a task whose block names no picture, whatever its status", () => {
     for (const status of [
       { _tag: "Idle" },
       { _tag: "Running" },
@@ -1155,14 +1207,13 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain(
       '<a href="#runbook-block-build" class="block-link">build</a> to run successfully',
     )
-    // A form it waits on that says no field it needs: the form, linked.
     expect(shown).toContain("Waiting for input values:")
     expect(shown).toContain(
       '<li><a href="#runbook-block-config" class="block-link">config</a></li>',
     )
   })
 
-  it("draws a task's log bar at its foot, under its icon column, before any run, as today's, and none for a task that runs no process, as today's Template, unless its run wrote lines", () => {
+  it("draws a task's log bar at its foot, under its icon column, before any run, and none for a task that runs no process, unless its run wrote lines", () => {
     const foot = (block: DocumentBlock, status: Record<string, unknown>, fields = {}) => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = page(followingViews(view(block.id ?? "", status, fields)), block)
@@ -1189,7 +1240,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(foot(template, done, { log: warned })?.querySelector(".block-logs")).not.toBeNull()
   })
 
-  it("says what a task waits for at its buttons, under its body, as today's", () => {
+  it("says what a task waits for at its buttons, under its body", () => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = page(
       followingViews(
@@ -1207,7 +1258,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(waiting?.nextElementSibling?.className).toBe("block-actions")
   })
 
-  it("names the fields a task waits for by their labels, in the form that holds them, and says to fill them in, as today's", () => {
+  it("names the fields a task waits for by their labels, in the form that holds them, and says to fill them in", () => {
     const shown = page(
       followingViews(
         view("deploy", {
@@ -1236,7 +1287,6 @@ describe("a block's frame, as the engine has the block", () => {
     ).toEqual([
       "Waiting for input values:",
       "Project Name, Author in project",
-      // An empty field a template reads, by its label too, a map's key after it.
       "ID in config",
       "Tags.env in config",
       "Fill them in to run this block.",
@@ -1278,7 +1328,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("draws at most 1,000 marks of a field it waits for, then says the rest isn't drawn", () => {
-    const long = "a\u200B".repeat(50_000)
+    const long = "a\u200B".repeat(50 * MAX_MARKS)
     const box = globalThis.document.createElement("div")
     box.innerHTML = page(
       followingViews(
@@ -1307,8 +1357,8 @@ describe("a block's frame, as the engine has the block", () => {
       ],
     )
     expect(names).toEqual([
-      [1_000, true],
-      [1_000, true],
+      [MAX_MARKS, true],
+      [MAX_MARKS, true],
     ])
   })
 
@@ -1381,7 +1431,6 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain(
       `${link} to reach the denied tenant, which the sign-in has no access to`,
     )
-    // A role its row no longer lists is named alone.
     expect(shown).toContain(`${link} to reach the nowhere tenant`)
   })
 
@@ -1440,7 +1489,6 @@ describe("a block's frame, as the engine has the block", () => {
       li.querySelector(".block-link")?.textContent,
       li.querySelector("button")?.textContent,
     ])
-    // The values it waits for first, as today's "Waiting for input values".
     expect(waiting).toEqual([
       ["config", undefined],
       ["producer", "Cancel producer"],
@@ -1512,7 +1560,6 @@ describe("a block's frame, as the engine has the block", () => {
       ],
     ])
     expect(document.querySelector(".block-said")).toBeNull()
-    // A listed one's answer the frame says, as before.
     await user.click(screen.getByRole("button", { name: "gitlab.com (https://gitlab.com)" }))
     expect(document.querySelector(".block-said")?.textContent).toBe(refusal)
   })
@@ -1666,15 +1713,11 @@ describe("a block's frame, as the engine has the block", () => {
 
   it("focuses the frame a link asked to focus goes to, which takes focus from a script alone until focus leaves it", async () => {
     const user = userEvent.setup()
-    const element = globalThis.window.Element.prototype
-    const ownScroll = element.scrollIntoView
-    element.scrollIntoView = () => {}
     const frame = globalThis.document.createElement("section")
     frame.id = "runbook-block-producer"
     const inside = globalThis.document.createElement("p")
     inside.textContent = "Produces it."
     frame.append(inside)
-    // A frame of a block whose view makes it focusable keeps that.
     const own = globalThis.document.createElement("section")
     own.id = "runbook-block-own"
     own.tabIndex = 0
@@ -1689,11 +1732,9 @@ describe("a block's frame, as the engine has the block", () => {
       )
       await user.click(screen.getByRole("link", { name: "producer" }))
       expect(globalThis.document.activeElement).toBe(frame)
-      // A Tab passes it by.
       expect(frame.getAttribute("tabindex")).toBe("-1")
       await user.click(screen.getByRole("button", { name: "Elsewhere" }))
       expect(frame.hasAttribute("tabindex")).toBe(false)
-      // A click inside it now focuses nothing of it.
       await user.click(inside)
       expect(globalThis.document.activeElement).not.toBe(frame)
       screen.getByRole("link", { name: "producer" }).focus()
@@ -1704,7 +1745,6 @@ describe("a block's frame, as the engine has the block", () => {
       await user.click(screen.getByRole("button", { name: "Elsewhere" }))
       expect(own.getAttribute("tabindex")).toBe("0")
     } finally {
-      element.scrollIntoView = ownScroll
       frame.remove()
       own.remove()
     }
@@ -1743,8 +1783,6 @@ describe("a block's frame, as the engine has the block", () => {
     }
   })
 
-  // The fold button's
-  // click failed no test.
   it("opens a folded block on Open, folds it on Fold, and folds it again each time it is done", async () => {
     const user = userEvent.setup()
     const done = view("setup", { _tag: "Done", outcome: "success" })
@@ -1777,7 +1815,6 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual({ folded: "false", button: "Fold", described: true })
     await user.click(screen.getByRole("button", { name: "Fold" }))
     expect(shown()).toEqual(folded)
-    // Opened, then run again: it folds when it is done again.
     await user.click(screen.getByRole("button", { name: "Open" }))
     inReact(() => live.set({ blocks: new Map([["setup", view("setup", { _tag: "Running" })]]) }))
     expect(shown()).toEqual({ folded: "false", button: undefined, described: true })
@@ -1811,10 +1848,8 @@ describe("a block's frame, as the engine has the block", () => {
     const said = () => globalThis.document.querySelector(".block-said")?.textContent
     await user.click(screen.getByRole("button", { name: "Reset" }))
     expect(said()).toBe(refusal)
-    // A reload starts the block over: what it said of the run before is no longer so.
     set({ _tag: "Idle" }, ["run"])
     expect(said()).toBeUndefined()
-    // A refusal said while the block is idle stays while it does.
     await user.click(screen.getByRole("button", { name: "Run" }))
     expect(said()).toBe(refusal)
     set({ _tag: "Idle" }, ["run"])
@@ -1859,13 +1894,11 @@ describe("a block's frame, as the engine has the block", () => {
         notice.message,
       ])
     }
-    // Under the block's description, oldest first, over its status.
     const frame = screen.getByRole("region", { name: "<Example> block" })
     const said = frame.textContent ?? ""
     expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(notices[0].heading))
     expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
     expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Cancelled"))
-    // A status region of its own, drawn empty, then given the notice's words, so a reader announces them.
     expect(await announced()).toEqual(notices.map(({ heading, message }) => [heading, message]))
   })
 
@@ -1982,7 +2015,6 @@ describe("a block's frame, as the engine has the block", () => {
     expect(withShown(undefined, written)).toContain(
       '<p class="block-description"><strong>Bold</strong> and <code>code</code></p>',
     )
-    // The filled description is the one drawn; one with no tree of its own is its text, never the written tree.
     expect(
       withShown({ description: "**Ada** and `x`", descriptionTree: tree("Ada") }, written),
     ).toContain('<p class="block-description"><strong>Ada</strong> and <code>code</code></p>')
@@ -2164,7 +2196,6 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none, and Cancel for one the engine offers a cancel", () => {
-    // As view data that waits gives them (`ViewDataView`).
     const { by } = waitingOn([
       { _tag: "EmptyInput", block: "config", input: "id" },
       { _tag: "WaitingFor", block: "build", capability: "run" },
@@ -2200,7 +2231,6 @@ describe("a block's frame, as the engine has the block", () => {
         </FollowingContext>
       </ViewsContext>,
     )
-    // Each view draws them once; the frame draws no list of its own for an idle task.
     const times = (drawn: string) => shown.split(drawn).length - 1
     expect(times('<div class="toy">none</div>')).toBe(0)
     expect(times("Waiting for:")).toBe(2)
@@ -2302,15 +2332,12 @@ describe("a block's frame, as the engine has the block", () => {
         </FollowingContext>
       </ViewsContext>,
     )
-    // The engine's tree: a value is text, however it reads as markdown.
     expect(shown).toContain(
       '<div class="toy"><span data-prop="kind"><strong>Hi</strong> [Ada](https://evil)</span></div>',
     )
-    // As written, the author's links links, a reference one too, each paragraph unwrapped.
     expect(shown).toContain(
       '<div class="toy"><span data-prop="kind"><em>As</em> <a href="https://example.com/">written</a><a href="https://example.com/ref">Twice</a></span></div>',
     )
-    // Props shown without a tree: the view draws the prop's text itself.
     expect(shown).toContain('<div class="toy"></div>')
     expect(shown).not.toContain("<p>")
     expect(shown).not.toContain(".inputs")
@@ -2377,7 +2404,6 @@ describe("a block's frame, as the engine has the block", () => {
   })
 })
 
-/** Today's Button (`@runbooks/ui/button`) as the frame draws it with `look`: its markup, escaped as React escapes it. */
 const button = (label: string, look: Parameters<typeof buttonVariants>[0]) =>
   renderToStaticMarkup(
     <button data-slot="button" className={cn(buttonVariants(look))} type="button">
@@ -2385,7 +2411,6 @@ const button = (label: string, look: Parameters<typeof buttonVariants>[0]) =>
     </button>,
   )
 
-/** A task's buttons: today's small outline ones, and its red Stop for Cancel (ScriptBlock.tsx). */
 const OUTLINE = { variant: "outline", size: "sm" } as const
 const STOP = {
   ...OUTLINE,
@@ -2393,17 +2418,14 @@ const STOP = {
     "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent",
 }
 
-/** The words of a task whose block names a Reset, as Command's and Check's do. */
 const RESETTABLE = { run: "Run", running: "Running", reset: "Reset" }
 
-/** A quiet text button, a task's Reset once it has ended. */
 const QUIET = {
   variant: "ghost",
   size: "sm",
   className: "text-muted-foreground hover:text-foreground",
 } as const
 
-/** Each button of a page's action rows: its words, whether it is off, and its look's classes. */
 const rowOf = (markup: string) => {
   const box = globalThis.document.createElement("div")
   box.innerHTML = markup
@@ -2416,24 +2438,9 @@ const rowOf = (markup: string) => {
 }
 
 describe("a task's default view", () => {
-  // The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`): Bun's
-  // navigator has none, and keeps the one a test gives it, as user-event replaces jsdom's.
-  beforeEach(() => {
-    let held = ""
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: (written: string) => {
-          held = written
-          return Promise.resolve()
-        },
-        readText: () => Promise.resolve(held),
-      },
-      configurable: true,
-    })
-  })
-  afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+  beforeEach(() => void installClipboard())
 
-  it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act, as today's", () => {
+  it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
         page(
@@ -2487,17 +2494,14 @@ describe("a task's default view", () => {
       expect(row[2]?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
       expect(row[2]?.off).toBe(false)
     }
-    // Its words are the block's own.
     expect(labelsOf(shown(passed, ["reset"], { ...RESETTABLE, reset: "Start over" }))).toEqual([
       "Run",
       "Stop",
       "Start over",
     ])
-    // The engine offers it while a run goes on; the window draws it only after, and only if the engine does.
     expect(labelsOf(shown({ _tag: "Running" }, ["cancel", "reset"]))).toEqual(["Run", "Stop"])
     expect(labelsOf(shown({ _tag: "Idle" }, ["run"]))).toEqual(["Run", "Stop"])
     expect(labelsOf(shown(passed, ["run"]))).toEqual(["Run", "Stop"])
-    // A block that names none has none, whatever its run did and whatever holds its Run now.
     const plain = { run: "Run", running: "Running" }
     for (const ended of [passed, warned, failed])
       for (const labels of [plain, null])
@@ -2532,7 +2536,7 @@ describe("a task's default view", () => {
     expect(asked).toEqual(["ResetBlock"])
   })
 
-  it("draws the button a task with a form of its own names for starting over in place of its run once it is done, as today's Clone again, and a press asks the engine for a reset", async () => {
+  it("draws the button a task with a form of its own names for starting over in place of its run once it is done, and a press asks the engine for a reset", async () => {
     const words = { run: "Clone", running: "Cloning", reset: "Clone again" }
     const shown = (
       status: Record<string, unknown>,
@@ -2553,7 +2557,6 @@ describe("a task's default view", () => {
     expect(again?.look).toBe(cn(buttonVariants(OUTLINE)))
     expect(labelsOf(shown(passed, ["run", "reset", "setValues"]))).toEqual(["Clone again"])
     expect(labelsOf(shown(warned, ["reset", "setValues"]))).toEqual(["Clone again"])
-    // Its run is there before it has run, while it runs, and once a run failed.
     const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 128" } }
     expect(labelsOf(shown({ _tag: "Idle" }, ["run", "setValues"]))).toEqual(["Clone"])
     expect(labelsOf(shown({ _tag: "Running" }, ["cancel", "reset", "setValues"]))).toEqual([
@@ -2561,7 +2564,6 @@ describe("a task's default view", () => {
       "Cancel",
     ])
     expect(labelsOf(shown(failed, ["run", "reset", "setValues"]))).toEqual(["Clone"])
-    // A block that names none keeps its run, and has no Reset.
     const plain = { run: "Clone", running: "Cloning" }
     expect(labelsOf(shown(passed, ["run", "reset", "setValues"], plain))).toEqual(["Clone"])
 
@@ -2609,7 +2611,7 @@ describe("a task's default view", () => {
     ])
   })
 
-  it("draws a filled run button for a task with a form of its own, as today's Clone, and Cancel only while it runs", () => {
+  it("draws a filled run button for a task with a form of its own, and Cancel only while it runs", () => {
     const clone = placed({ id: "clone", effects: ["process", "network"] })
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
@@ -2635,7 +2637,7 @@ describe("a task's default view", () => {
     ])
   })
 
-  it("draws a run button at the size its block declares: small, as today's Clone, unless it says the default, as today's Generate", () => {
+  it("draws a run button at the size its block declares: small unless its labels say the default, with or without a form of its own", () => {
     const run = (labels: Record<string, unknown>, own: Record<string, unknown>) =>
       rowOf(
         page(
@@ -2646,10 +2648,8 @@ describe("a task's default view", () => {
     const form = { fields: [REGION] }
     const clone = { run: "Clone", running: "Cloning" }
     const generate = { run: "Generate", running: "Generating", size: "default" }
-    // With a form of its own it is filled.
     expect(run(clone, form)).toBe(cn(buttonVariants({ variant: "default", size: "sm" })))
     expect(run(generate, form)).toBe(cn(buttonVariants({ variant: "default", size: "default" })))
-    // Without one it is outlined.
     const probe = { run: "Probe", running: "Probing" }
     expect(run(probe, {})).toBe(cn(buttonVariants(OUTLINE)))
     expect(run({ ...probe, size: "default" }, {})).toBe(
@@ -2668,12 +2668,10 @@ describe("a task's default view", () => {
     const running = shown({ _tag: "Running" }, ["cancel", "reset"])
     expect(running).toContain('<p class="block-status">Probing...</p>')
     expect(running).not.toContain(">Running")
-    // Its other actions keep the frame's words.
     expect(rowOf(running).map(({ label, off }) => [label, off])).toEqual([
       ["Probe", true],
       ["Stop", false],
     ])
-    // A block without its own words says Run and Running.
     expect(
       page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
     ).toContain('<p class="block-status">Running...</p>')
@@ -2695,7 +2693,6 @@ describe("a task's default view", () => {
       expect(shown(ended)).toContain(button("Probe again", OUTLINE))
     for (const before of [{ _tag: "Idle" }, { _tag: "NeedsInput", fields: ["region"] }])
       expect(shown(before)).toContain(button("Probe", OUTLINE))
-    // Without a word for another, its run word; without words of its own, Run.
     const { again: _, ...twoWords } = words
     expect(shown({ _tag: "Done", outcome: "success" }, twoWords)).toContain(
       button("Probe", OUTLINE),
@@ -2743,11 +2740,9 @@ describe("a task's default view", () => {
           placed({ id: "config", class: "form" }),
         ),
       ).map(({ label, off }) => [label, off])
-    // Submit is on while only its fields hold it, as today's Generate: a press shows their errors.
     expect(submitOf({ _tag: "NeedsInput", fields: ["region"] }, { runNeedsInput: true })).toEqual([
       ["Submit", false],
     ])
-    // Drawn, and off, while a block it waits for holds it too.
     expect(
       submitOf(
         { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "producer", capability: "run" }] },
@@ -2831,7 +2826,6 @@ describe("a task's default view", () => {
     expect(shown).toContain(
       '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region <p>Its markdown.</p></div>',
     )
-    // In this order: the view, the markdown in it, the field, Submit.
     const order = [
       '<div class="picks">',
       "<p>Its markdown.</p>",
@@ -2842,7 +2836,6 @@ describe("a task's default view", () => {
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
-    // A form that writes none of the props it shows still draws its view, with none.
     expect(configured({})).toContain('<div class="picks">{} region <p>Its markdown.</p></div>')
   })
 
@@ -2889,13 +2882,6 @@ describe("a task's default view", () => {
     expect(shown).not.toContain(">Submit<")
   })
 
-  /**
-   * The window of one GitClone block that asks its question about
-   * /work/s/infra, for `origin`, with each request it sends. `answer` is
-   * what the engine answers each: by default, that it took it.
-   * `asked.again` has the block ask about `path` instead, for `origin` if
-   * given.
-   */
   const askingAbout = (
     origin: "person" | "agent",
     answer: (request: ViewRequest) => Effect.Effect<string | undefined> = () =>
@@ -2911,8 +2897,6 @@ describe("a task's default view", () => {
           question: {
             ...FOLDER_QUESTION,
             subject: path,
-            // GitClone labels its folder in the working folder, /work/s here. A \\ in a folder's
-            // name there gives no label.
             ...(path.includes("\\") ? {} : { subjectLabel: path.replace("/work/s/", "session/") }),
             origin: by,
           },
@@ -2955,7 +2939,6 @@ describe("a task's default view", () => {
 
   const region = () => screen.getByRole("region", { name: "Local path already exists" })
 
-  /** The question's buttons, as the person reaches them. */
   const answers = () => {
     const named = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
     return [named("Delete & Clone"), named("Use existing"), named("Cancel")] as const
@@ -2969,8 +2952,6 @@ describe("a task's default view", () => {
     ] as const) {
       const asked = askingAbout("person")
       const question = region()
-      // Today's warning icon, the heading, the subject's label on its own line, then the block's
-      // message.
       expect(question.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
       expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
         "Local path already exists",
@@ -2978,10 +2959,8 @@ describe("a task's default view", () => {
         FOLDER_QUESTION.message,
       ])
       expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
-      // The whole subject on hover.
       expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
       expect(question.textContent).not.toContain("AI agent")
-      // Its buttons stand in for the block's own: no Clone again or Reset beside them.
       const buttons = screen.getAllByRole("button").filter((b) => b.className !== "block-id")
       expect(buttons.map((b) => b.textContent)).toEqual([
         "Delete & Clone",
@@ -3014,7 +2993,6 @@ describe("a task's default view", () => {
     expect(offs()).toEqual([false, false, false])
     await user.click(screen.getByRole("button", { name: "Delete & Clone" }))
     expect(offs()).toEqual([true, true, true])
-    // Neither another press nor Escape sends a second answer meanwhile.
     await user.click(screen.getByRole("button", { name: "Use existing" }))
     await user.keyboard("{Escape}")
     expect(asked).toHaveLength(1)
@@ -3022,10 +3000,8 @@ describe("a task's default view", () => {
     expect(offs()).toEqual([false, false, false])
     await user.click(screen.getByRole("button", { name: "Use existing" }))
     await inReact(async () => pending[1]?.(undefined))
-    // Taken: the engine withdraws the question, and until then its buttons stay off.
     expect(offs()).toEqual([true, true, true])
     await user.click(screen.getByRole("button", { name: "Delete & Clone" }))
-    // A question about another subject is open again.
     await asked.again("/work/s/other")
     expect(region().querySelector("code")?.textContent).toBe("session/other")
     expect(offs()).toEqual([false, false, false])
@@ -3037,7 +3013,6 @@ describe("a task's default view", () => {
 
   it("shows the subject's label and, on hover, the whole subject as the engine marked them, each mark as its text", async () => {
     const asked = askingAbout("person")
-    // As the engine sends a folder named with U+202E, a tab and a line break (`shownQuestion`).
     await asked.again("/work/s/in[U+202E]fra[U+0009]x[U+000A]y")
     const code = region().querySelector("code")
     expect(code?.textContent).toBe("session/in[U+202E]fra[U+0009]x[U+000A]y")
@@ -3074,7 +3049,6 @@ describe("a task's default view", () => {
       const asked = askingAbout("person")
       const pressed = answers()[at]
       pressed.focus()
-      // fireEvent's false: the question took the key, and nothing past it acts on it.
       expect(fireEvent.keyDown(pressed, { key: "Escape" })).toBe(false)
       expect(fireEvent.keyDown(pressed, { key: "Enter" })).toBe(true)
       cleanup()
@@ -3108,7 +3082,6 @@ describe("a task's default view", () => {
       FOLDER_QUESTION.message,
     ]
     expect(Array.from(region().querySelectorAll("p"), (p) => p.textContent)).toEqual(words)
-    // A status region of its own, drawn empty, then given the question's words, so a reader announces them.
     expect(await announced()).toEqual([words])
   })
 
@@ -3200,12 +3173,10 @@ describe("a task's default view", () => {
         ),
         placed({ id: "setup", effects: ["process"] }),
       )
-    // The log view (logs/logView.tsx) draws it: its own tests hold the rest.
     const drawn = (markup: string) => {
       const host = document.createElement("div")
       host.innerHTML = markup
       const body = host.querySelector('pre[aria-label="Log output"]')
-      // Its lines, without the Running... under them while the run goes on.
       const lines = [...(body?.querySelectorAll("[data-log-line]") ?? [])]
       return {
         lines: lines.map((line) => line.textContent).join(""),
@@ -3261,33 +3232,27 @@ describe("a task's default view", () => {
       )
       return {
         logOpen: screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded"),
-        // Out of sight, and its buttons out of the tab order.
         reserved:
           reserved !== null &&
           reserved.style.visibility === "hidden" &&
           reserved.hasAttribute("inert"),
         bars: screen.queryAllByRole("button", { name: /^View Outputs/ }).length,
-        // Each element of the bar, whose height is the room: the held bar can't differ from the real one.
         bar: Array.from(globalThis.document.querySelectorAll(".block-outputs-bar *"), (element) =>
           [element.localName, element.getAttribute("class")].join("."),
         ),
       }
     }
     const shown = { region: { _tag: "Shown", value: "eu" } }
-    // A running run opens its log, and a block with no outputs has no bar.
     expect(drawn({ _tag: "Running" }, {})).toEqual({
       logOpen: "true",
       reserved: false,
       bars: 0,
       bar: [],
     })
-    // One that folds its log keeps it closed through the run, and holds the bar's room.
     const held = drawn({ _tag: "Running" }, {}, ["log"])
     expect(held).toMatchObject({ logOpen: "false", reserved: true, bars: 0 })
-    // Its outputs, once it has them, take that room: the bar is real, and nothing is held.
     const real = drawn({ _tag: "Done", outcome: "success" }, shown, ["log"])
     expect(real).toMatchObject({ logOpen: "false", reserved: false, bars: 1 })
-    // The held bar draws every part the real one does, Copy JSON among them, so it takes the same room.
     expect(held.bar).toEqual(real.bar)
     expect(held.bar.length).toBeGreaterThan(0)
   })
@@ -3307,8 +3272,6 @@ describe("a task's default view", () => {
           />
         </FollowingContext>,
       )
-      // Each status line of the frame: its words, or "held" for the one drawn only for its room:
-      // unseen, and holding a no-break space, since a plain space alone collapses to no height.
       return Array.from(
         globalThis.document.querySelectorAll<HTMLElement>(".block > .block-status"),
         (line) =>
@@ -3324,16 +3287,13 @@ describe("a task's default view", () => {
       _tag: "Blocked",
       by: [{ _tag: "WaitingFor", block: "build", capability: "run" }],
     }
-    // A block that holds its size has a line's room in every state that draws none.
     expect(drawn(idle, ["log"])).toEqual(["held"])
     expect(drawn(blocked, ["log"])).toEqual(["held"])
     expect(drawn({ _tag: "NeedsInput", fields: ["region"] }, ["log"])).toEqual(["held"])
-    // Its run draws the line itself, in the room: one line, not two.
     expect(drawn({ _tag: "Running" }, ["log"])).toEqual(["Running..."])
     expect(drawn({ _tag: "Done", outcome: "success" }, ["log"])).toEqual(["Done"])
     const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "Install jq." } }
     expect(drawn(failed, ["log"])).toEqual([expect.stringContaining("Install jq.")])
-    // A block that folds no log, or no part, draws no line before a run, as today's.
     expect(drawn(idle)).toEqual([])
     expect(drawn(idle, ["outputs"])).toEqual([])
     expect(drawn(blocked)).toEqual([])
@@ -3355,7 +3315,6 @@ describe("a task's default view", () => {
         />
       </FollowingContext>,
     )
-    // Before any run its bar is there, as today's, closed.
     expect(screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded")).toBe(
       "false",
     )
@@ -3404,8 +3363,6 @@ describe("a task's default view", () => {
       </FollowingContext>,
     )
     const maximize = screen.getByRole("button", { name: "Maximize logs" })
-    // The frame clips what is drawn past its sides and bottom, a fixed child
-    // of it included (frame.tsx's FRAME_LAYER).
     const frame = maximize.closest("section")
     expect(frame?.getAttribute("style")).toContain("clip-path")
     await userEvent.setup().click(maximize)
@@ -3413,7 +3370,6 @@ describe("a task's default view", () => {
     const backdrop = screen.getByTestId("maximized-log-backdrop")
     expect(frame?.contains(backdrop)).toBe(false)
     expect(frame?.contains(dialog)).toBe(false)
-    // In Radix's portal: children of the page's body, the backdrop under the dialog.
     expect(backdrop.parentElement).toBe(document.body)
     expect(dialog.parentElement).toBe(document.body)
     expect(backdrop.compareDocumentPosition(dialog) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
@@ -3459,7 +3415,6 @@ describe("a task's default view", () => {
       move: 0,
       ...fields,
     })
-    /** A unit that creates one resource. */
     const creates = (name: string) => ({
       name,
       planned: true,
@@ -3467,7 +3422,6 @@ describe("a task's default view", () => {
       resources: [{ address: "terraform_data.this", action: "create", attributes: [] }],
       outputs: [],
     })
-    /** live/app's lines, one in color, then live/db's; live/web has none. */
     const log = {
       run: "run-1",
       offset: 0,
@@ -3484,7 +3438,6 @@ describe("a task's default view", () => {
         totals: counts({ add: 2 }),
       },
     }
-    /** The task as its run left it, with what its view has of the run: its log, and its plan unless it wrote none. */
     const drawnWith = (left: { readonly log: typeof log; readonly plan?: typeof plan }) => {
       const live = makeLiveStore()
       live.set({
@@ -3512,15 +3465,13 @@ describe("a task's default view", () => {
       expect(foot?.querySelector(".block-logs")).not.toBeNull()
     })
 
-    it("has no View Plan for a run that wrote no plan, and still draws its log", () => {
+    it("has no View Plan for a run that wrote no plan, and draws its log", () => {
       drawnWith({ log })
       expect(document.querySelector(".block-logs")).not.toBeNull()
       expect(screen.queryByTestId("view-plan")).toBeNull()
       expect(screen.queryByText("View Plan")).toBeNull()
     })
 
-    // app.css styles a mark for an invisible character inside the block's card
-    // (`.block .next-run-invisible`), so the plan's has to be drawn in it.
     it("draws the marks of a unit's invisible characters inside the block's card", async () => {
       const hostile = { ...creates("live/a\u202eb"), counts: counts({ add: 1 }) }
       drawnWith({ log, plan: { summary: { units: [hostile], totals: counts({ add: 1 }) } } })
@@ -3559,8 +3510,6 @@ describe("a task's default view", () => {
     })
   })
 
-  // Today's ScriptBlock sets `data-panel-tone` on its panels' wrapper, and
-  // View Plan, View Outputs and View Source Code read it (bg-panel).
   it("tints its foot's panels by how its latest run ended, and not while it runs or before it has run", () => {
     const toneOf = (status: Record<string, unknown>) => {
       const markup = page(
@@ -3569,7 +3518,6 @@ describe("a task's default view", () => {
         ),
         placed({ id: "setup", effects: ["process"] }),
       )
-      // The foot's tone, or "none": its class and no tone.
       const foot = /class="block-foot"(?: data-panel-tone="([a-z]+)")?/.exec(markup)
       return foot === null ? "no foot" : (foot[1] ?? "none")
     }
@@ -3584,7 +3532,7 @@ describe("a task's default view", () => {
     expect(appliedBy(".block a.block-link")).toContain(" bg-warning-muted")
   })
 
-  it("draws a task's buttons under a rule, as today's script blocks do", () => {
+  it("draws a task's buttons under a rule", () => {
     expect(appliedBy('.block[data-class="task"] > .block-body > .block-actions')).toContain(
       " border-t ",
     )
@@ -3592,7 +3540,6 @@ describe("a task's default view", () => {
 
   it("draws its outputs and its source's text on the panel's tint, in the panel's gray", () => {
     const applied = appliedBy
-    // The outputs' list and its sticky head, which must match it, and the source's text.
     for (const body of [
       ".block .block-outputs-list",
       ".block .block-outputs-head",
@@ -3622,7 +3569,6 @@ describe("a task's default view", () => {
       banner: { _tag: "Shown", value: "<b>bold</b>" },
       token: { _tag: "Hidden" },
     })
-    // Each value as text, escaped, then its copy button; a hidden one masked.
     for (const part of [
       '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd><span class="block-output-value">us-east-1</span><button',
       '<dt>banner</dt><dd><span class="block-output-value">&lt;b&gt;bold&lt;/b&gt;</span><button',
@@ -3632,11 +3578,6 @@ describe("a task's default view", () => {
     expect(shown({})).not.toContain("Outputs")
   })
 
-  /**
-   * Draws `block` with `view`, its requests recorded in `asked` and none
-   * answered, and reads the errors its fields show and the count under its
-   * buttons.
-   */
   const heldBy = (block: DocumentBlock, shown: BlockView) => {
     const asked: string[] = []
     render(
@@ -3673,7 +3614,7 @@ describe("a task's default view", () => {
   }
   const ZONE = { ...REGION, name: "zone", error: "Zone is required" }
 
-  it("shows a form's field errors on a press of Submit while only they hold it, says how many, and asks the engine nothing, as today's Generate", async () => {
+  it("shows a form's field errors on a press of Submit while only they hold it, says how many, and asks the engine nothing", async () => {
     const config = view(
       "config",
       { _tag: "NeedsInput", fields: ["region", "zone"] },
@@ -3761,7 +3702,6 @@ describe("a task's default view", () => {
               dialogs.push(browse)
               return { _tag: "Picked", text: "infra-live" }
             }),
-          // The engine takes the values and has not answered yet, so the box shows them as entered.
           enterOutput: () => Effect.succeed(undefined),
           markDone: () => Effect.succeed(undefined),
           enter: (_, values) =>
@@ -3788,7 +3728,7 @@ describe("a task's default view", () => {
     expect(entered).toEqual([{ localCheckout: "infra-live" }])
   })
 
-  it("folds its form away once a run is done with a pass and findings, when its block folds the form, as today's GitClone gives way to its summary, and draws it otherwise", () => {
+  it("folds its form away once a run is done with a pass and findings, when its block folds the form, and draws it otherwise", () => {
     const FOUND = { path: "/work/s1/infra" }
     const form = (
       folds: ReadonlyArray<string> | undefined,
@@ -3804,9 +3744,7 @@ describe("a task's default view", () => {
     const PASS = { _tag: "Done", outcome: "success" }
     expect(form(["form"], PASS, { findings: FOUND })).toBe(false)
     expect(form(["form", "outputs"], PASS, { findings: FOUND })).toBe(false)
-    // Nothing found to draw in its place, as a local checkout's run: the form stays.
     expect(form(["form"], PASS)).toBe(true)
-    // Not a pass, a run that started from no folded form, or a block that folds no form: the form stays.
     expect(form(["form"], { _tag: "Done", outcome: "warning" }, { findings: FOUND })).toBe(true)
     expect(form(["form"], { _tag: "Running" })).toBe(true)
     expect(form(["form"], { _tag: "Idle" })).toBe(true)
@@ -3859,33 +3797,26 @@ describe("a task's default view", () => {
       cancel: screen.queryByRole("button", { name: "Cancel" }) !== null,
       given: given.at(-1),
     })
-    // Done with a pass and findings: the view draws in the form's place, and nothing runs the hidden form.
     expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: FOUND })
-    // A run started from there, which the engine sends no findings for while it goes.
     show({ _tag: "Running" })
     expect(drawn()).toEqual({ form: false, run: false, cancel: true, given: FOUND })
-    // It ends with them again: still folded, the view given the new run's.
     const AGAIN = { path: "/work/s1/infra-2" }
     show({ _tag: "Done", outcome: "success" }, { findings: AGAIN })
     expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: AGAIN })
-    // One that ends with a warning gives the form and its run back, whatever it found, which the
-    // view is given as any run's.
     const WARNED = { path: "/work/s1/infra-3" }
     show({ _tag: "Running" })
     show({ _tag: "Done", outcome: "warning" }, { findings: WARNED })
     expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: WARNED })
-    // Folded again by a pass, one that fails does the same.
     show({ _tag: "Done", outcome: "success" }, { findings: AGAIN })
     expect(drawn()).toEqual({ form: false, run: false, cancel: false, given: AGAIN })
     show({ _tag: "Running" })
     show({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })
     expect(drawn()).toEqual({ form: true, run: true, cancel: false, given: undefined })
-    // A run started from the form keeps it: nothing was folded for it.
     show({ _tag: "Running" })
     expect(drawn()).toEqual({ form: true, run: true, cancel: true, given: undefined })
   })
 
-  it("starts its outputs folded when its block folds them, as today's GitClone's, and opens them from the bar", async () => {
+  it("starts its outputs folded when its block folds them, and opens them from the bar", async () => {
     const done = (folds?: ReadonlyArray<string>) => {
       cleanup()
       render(
@@ -3925,9 +3856,8 @@ describe("a task's default view", () => {
     }
   })
 
-  it("draws today's Name and Value over its outputs, and a value in the session's folder from `session`, its whole on hover and copied whole", async () => {
+  it("draws Name and Value over its outputs, and a value in the session's folder from `session`, its whole on hover and copied whole", async () => {
     const FOLDER = "/work/sessions/s1"
-    // The session's folder, as the window has read it.
     const folder = { get: () => FOLDER, subscribe: () => () => undefined }
     render(
       <FollowingContext
@@ -3961,7 +3891,6 @@ describe("a task's default view", () => {
     const box = document.querySelector<HTMLElement>(".block-outputs-box")
     const head = box?.querySelector<HTMLElement>(".block-outputs-head")
     expect([...(head?.children ?? [])].map((cell) => cell.textContent)).toEqual(["Name", "Value"])
-    // A screen reader reads each name and value as the list says them, without the head.
     expect(head?.getAttribute("aria-hidden")).toBe("true")
     const values = [...document.querySelectorAll<HTMLElement>(".block-output-value")]
     expect(values.map((value) => [value.textContent, value.title])).toEqual([
@@ -3971,12 +3900,11 @@ describe("a task's default view", () => {
     ])
     await userEvent.setup().click(screen.getByRole("button", { name: "Copy value of clone_path" }))
     expect(await navigator.clipboard.readText()).toBe(`${FOLDER}/infra`)
-    // The head folds with the list.
     await userEvent.setup().click(screen.getByRole("button", { name: "View Outputs (3)" }))
     expect(head?.hidden).toBe(true)
   })
 
-  it("lists what a block's own view set in a footer of outputs, as today's Iframe does, in place of its read-only fields and Submit", () => {
+  it("lists what a block's own view set in a footer of outputs, in place of its read-only fields and Submit", () => {
     const set = (name: string, value?: Record<string, unknown>) => ({
       ...REGION,
       name,
@@ -4017,20 +3945,17 @@ describe("a task's default view", () => {
     const waiting = drawn(needs, some)
     expect([waiting.outputs, waiting.submit, waiting.boxes]).toEqual(["View Outputs (2)", false, 0])
     expect(waiting.text).toContain("eu-west-1")
-    // Until the page sets one, nothing shows, and no empty field in its place.
     expect(drawn(needs, [set("region")])).toMatchObject({
       outputs: undefined,
       submit: false,
       boxes: 0,
     })
-    // After a reload the block keeps its values but withdraws its outputs: the page set none of them since.
     expect(drawn({ _tag: "Idle" }, some)).toMatchObject({
       outputs: undefined,
       submit: false,
       boxes: 0,
     })
     expect(drawn({ _tag: "Done", outcome: "success" }, some).outputs).toBe("View Outputs (2)")
-    // A form with a field a person types keeps its fields and its Submit.
     const typed = drawn(needs, [
       set("region", { _tag: "Shown", value: "eu" }),
       { ...REGION, name: "zone" },
@@ -4038,7 +3963,7 @@ describe("a task's default view", () => {
     expect([typed.outputs, typed.submit]).toEqual([undefined, true])
   })
 
-  it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
+  it("draws its outputs under View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
     const done = view(
       "setup",
       { _tag: "Done", outcome: "success" },
@@ -4064,27 +3989,22 @@ describe("a task's default view", () => {
     )
     const user = userEvent.setup()
     const bar = screen.getByRole("button", { name: "View Outputs (3)" })
-    // Open from the start, as today's are once a run gave some.
     expect(bar.getAttribute("aria-expanded")).toBe("true")
     const outputs = document.querySelector<HTMLElement>('[aria-label="Outputs"]')
-    // A long value has the whole of it on hover; its text stays whole, which the stylesheet cuts.
     const long = screen.getByTitle("x".repeat(120))
     expect([long.className, long.textContent]).toEqual(["block-output-value", "x".repeat(120)])
     expect(screen.getByText("us-east-1").title).toBe("")
-    // A copy button for each value the window has: none for the hidden one.
     expect(
       screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
     ).toEqual(["Copy value of region", "Copy value of long"])
     await user.click(screen.getByRole("button", { name: "Copy value of long" }))
     expect(await navigator.clipboard.readText()).toBe("x".repeat(120))
-    // Copy JSON: every output, a hidden one redacted, as today's.
     await user.click(screen.getByRole("button", { name: "Copy JSON" }))
     expect(JSON.parse(await navigator.clipboard.readText())).toEqual({
       region: "us-east-1",
       long: "x".repeat(120),
       token: "<redacted>",
     })
-    // The bar folds them, and opens them again.
     await user.click(bar)
     expect(bar.getAttribute("aria-expanded")).toBe("false")
     expect(outputs?.hidden).toBe(true)
@@ -4129,10 +4049,8 @@ describe("a task's default view", () => {
     expect(values.map((value) => value.querySelectorAll("mark.next-run-invisible").length)).toEqual(
       [1, 2, 1],
     )
-    // The hover of the long one says its marks too, never its characters.
     expect(values.map((value) => value.title)).toEqual(["", "", `c[U+2066]${"y".repeat(120)}`])
     expect(document.body.innerHTML).not.toMatch(/[\u202E\u200B\u2066]/u)
-    // A copy puts the characters themselves on the clipboard: it is the value a script takes.
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: "Copy value of short" }))
     expect(await navigator.clipboard.readText()).toBe(short)
@@ -4142,7 +4060,6 @@ describe("a task's default view", () => {
 
   describe("outputs from an earlier run (BlockView.fromEarlierRun)", () => {
     const WORDS = "From an earlier run: run again to refresh"
-    // What hovering the badge says, as today's has it.
     const TITLE = "This was restored from an earlier run. What it describes may have changed since."
     const DONE = { _tag: "Done", outcome: "success" }
     const OUTPUTS = { subscription: { _tag: "Shown", value: "sub-old" } }
@@ -4157,11 +4074,9 @@ describe("a task's default view", () => {
       const html = drawn({ fromEarlierRun: true })
       expect(times(html, WORDS)).toBe(2)
       expect(times(html, `title="${TITLE}"`)).toBe(2)
-      // Under the status line, in a place of its own.
       expect(html).toMatch(
         /<p class="block-status">Done<\/p><div class="block-earlier-run"><span class="earlier-run-badge"[^>]*>.*?From an earlier run/,
       )
-      // On the bar that folds the outputs, beside their count.
       expect(html).toMatch(/View Outputs \(1\) <span class="earlier-run-badge"/)
     })
 
@@ -4244,17 +4159,13 @@ describe("a task's default view", () => {
       '<div class="toy">{&quot;command&quot;:&quot;echo hi&quot;} Done <p>Its markdown.</p></div>',
     )
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
-    // The task's default, below the view: its status, Run, Reset and log.
     expect(shown).toContain('<p class="block-status">Done</p>')
     const order = ['<div class="toy">', ">Run<", ">Reset<", ">View Logs<"]
     const at = order.map((part) => shown.indexOf(part))
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
-    // A task that writes none of the props it shows still draws its view, with none.
     expect(drawn(Toy)).toContain('<div class="toy">{} Done <p>Its markdown.</p></div>')
-    // A view that draws no children hides them.
     expect(drawn(() => <div className="quiet" />)).not.toContain("Its markdown.")
-    // A task's own form's fields are the frame's to draw, below the view, which gets them to read.
     const Fields: View<Schema.Json, Schema.Json, Schema.Json> = ({ fields }) => (
       <div className="fields">{String(fields?.length)}</div>
     )
@@ -4262,7 +4173,6 @@ describe("a task's default view", () => {
     expect(withForm).toContain('<div class="fields">1</div>')
     expect(withForm).toContain('data-testid="field-region"')
     expect(drawn(Fields)).toContain('<div class="fields">undefined</div>')
-    // What its latest run found, as the engine sent it, and none where it sent none.
     const Found: View<Schema.Json, Schema.Json, Schema.Json> = ({ findings }) => (
       <div className="found">{JSON.stringify(findings) ?? "none"}</div>
     )
@@ -4283,7 +4193,6 @@ describe("a block's show condition", () => {
     negate: false,
     whenUnknown: "show",
   }
-  /** `following`, with the engine's `shown` for each place. */
   const showing = (following: Following, shown: ReadonlyArray<ShownView>): Following => {
     const live = makeLiveStore()
     live.set({
@@ -4314,9 +4223,7 @@ describe("a block's show condition", () => {
       { label: "&lt;Example&gt; block", hidden: true },
       { label: "&lt;Other&gt; block", hidden: false },
     ])
-    // Its state stays drawn, inside the hidden frame, for when it shows again.
     expect(shown).toContain('<p class="block-status">Done</p>')
-    // Outside instruction mode, no block says its condition.
     expect(shown).not.toContain("block-condition")
   })
 
@@ -4353,7 +4260,6 @@ describe("a block's show condition", () => {
         placed({ id: "inner", index: 2 }),
       ],
     }
-    // What a link to a block goes to, as the frames and the page's notes have it.
     const Linked = () => <output>{[...useShownFrames(document)].join(" ")}</output>
     const drawn = (following: Following) => (
       <FollowingContext value={following}>
@@ -4375,7 +4281,6 @@ describe("a block's show condition", () => {
     expect(linked()).toBe("config producer inner")
     inReact(() => hiding(true))
     expect(named()).toEqual(["code producer", "code inner"])
-    // Instruction mode shows each block, so a link goes to each.
     rerender(drawn(inInstructionMode({ ...views, live })))
     expect(linked()).toBe("config producer inner")
   })
@@ -4483,13 +4388,11 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It is already running.",
     ],
-    // It passed, as a Finish with no final check, so a run would do nothing more.
     [
       { _tag: "Refused", reason: { _tag: "AlreadyDone" } },
       { _tag: "RunBlock" },
       "It is done already: reset it to run it again.",
     ],
-    // Each field by its label, as the form shows it.
     [
       { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["aws_region", "apiToken"] } },
       { _tag: "RunBlock" },
@@ -4503,7 +4406,6 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It didn't run: AWS Region in config are not reviewed.",
     ],
-    // A field's name with its invisible characters marked, as the frame marks author text.
     [
       { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["region\u202Ename"] } },
       { _tag: "RunBlock" },
@@ -4517,31 +4419,26 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It didn't run: Tags[U+200B] in config are not reviewed.",
     ],
-    // It hid between the click and the run: its frame is hidden, until it shows again.
     [
       { _tag: "Refused", reason: { _tag: "Hidden" } },
       { _tag: "RunBlock" },
       "It didn't run: it was hidden by then.",
     ],
-    // Its next run was renewed between what the person read and the run, changed or not.
     [
       { _tag: "Refused", reason: { _tag: "NextRunChanged" } },
       { _tag: "RunBlock" },
       "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again.",
     ],
-    // The question the person answered stopped holding before the answer reached it.
     [
       { _tag: "Refused", reason: { _tag: "QuestionGone" } },
       { _tag: "RunBlock" },
       "It didn't run: the question it asked doesn't hold any more. Run it again.",
     ],
-    // The block changed since the window drew its question.
     [
       { _tag: "Refused", reason: { _tag: "NotOffered", offered: ["use"] } },
       { _tag: "RunBlock", answer: { choice: "delete", subject: "/work/s/infra" } },
       "It didn't run: its question doesn't offer that answer any more. Run it again.",
     ],
-    // The window replies to the question it shows: the engine took the answer for one sent ahead.
     [
       { _tag: "Refused", reason: { _tag: "ReplyOnly" } },
       { _tag: "RunBlock", answer: { choice: "seed", subject: "/work/s/infra" } },
@@ -4552,29 +4449,24 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It runs once you approve it.",
     ],
-    // The block couldn't say in time whether the question the reply names still holds.
     [
       { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } },
       { _tag: "RunBlock", answer: { choice: "use", subject: "/work/s/infra" } },
       "It didn't run: Runbooks couldn't tell in time whether its question still holds. Answer again.",
     ],
-    // The block asks its question, in place of its buttons.
     [{ _tag: "Asked", subject: "/work/s/infra" }, { _tag: "RunBlock" }, undefined],
-    // An answer about a subject the block no longer asked about: it asks again.
     [
       { _tag: "Asked", subject: "/work/s/infra" },
       { _tag: "RunBlock", answer: { choice: "delete", subject: "/work/s/infra" } },
       "It didn't run: the question you answered had changed or gone by then, so it asks again.",
     ],
     ["notRunning", { _tag: "CancelBlock" }, "It wasn't running, so nothing was cancelled."],
-    // The question's Cancel came after another answer took the question.
     [
       "notAsked",
       { _tag: "CancelBlock", subject: "/work/s/infra" },
       "It no longer asked that question, so nothing was cancelled.",
     ],
     ["cancelled", { _tag: "CancelBlock", subject: "/work/s/infra" }, undefined],
-    // A field's error shows on the field; a value not entered, here.
     [
       { errors: { region: "Region is required." }, rejected: {}, unreviewed: [] },
       { _tag: "SetValues", values: { region: "" } },
@@ -4595,7 +4487,6 @@ describe("the window asking the engine for a block", () => {
       { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "role", id: "Nope" } },
       "It doesn't offer Nope for its id. It offers: Admin, ReadOnly.",
     ],
-    // A change of a Ready block's target waits for each run that uses its login: the block says which.
     [
       { _tag: "InUse", by: ["deploy"] },
       { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "tenant" } },
@@ -4606,7 +4497,6 @@ describe("the window asking the engine for a block", () => {
       { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "tenant" } },
       "It can't change this login while plan, apply are running with it. Try again once they end.",
     ],
-    // Typed at a level that takes it: the provider's words, which the auth view shows at its field.
     [
       {
         _tag: "NotOffered",
@@ -4665,7 +4555,6 @@ describe("the window asking the engine for a block", () => {
       if (tag === "RunBlock") return { _tag: "Submitted" }
       if (tag === "ResolveApproval") return null
       const values = JSON.stringify(payload)
-      // The first values wait until the test answers them.
       return answered.length > 0
         ? (answered.push(values), { errors: {}, rejected: {}, unreviewed: [] })
         : new Promise((done) => {
@@ -4684,7 +4573,6 @@ describe("the window asking the engine for a block", () => {
             settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
           })
           const block = blockId("config")
-          // A form's values (`enter`), and an answer to an agent's request, wait their turn with a view's requests.
           const asks = [
             following.act(block, { _tag: "SetValues", values: { region: "e" } }),
             following.enter(block, { region: "eu" }),
@@ -4708,7 +4596,7 @@ describe("the window asking the engine for a block", () => {
     expect(answered.map((values) => JSON.parse(values).values.region)).toEqual(["e", "eu"])
   })
 
-  it("answers an agent's request as the person, and says when the engine no longer holds it", async () => {
+  it("answers an agent's request as the person, and says \"The engine no longer holds the agent's request\" when it does not", async () => {
     const resolving = async (answer: unknown, approve: boolean) => {
       const main = fakeMain((tag) => (tag === "ResolveApproval" ? answer : undefined))
       const said = await Effect.runPromise(
@@ -4774,14 +4662,6 @@ describe("the window asking the engine for a block", () => {
 })
 
 describe("a block's frame, following the engine", () => {
-  /**
-   * The form `config`, its one required field empty, drawn over an engine a
-   * fake main serves. The person pastes a value into the field and presses
-   * Submit before the engine answers the value. Then the engine answers it,
-   * and has the form as `answered` from then, and a RunBlock answered `ran`.
-   * Gives the commands main was asked before and after that answer, and
-   * the field's errors and the frame's said line once the window has it.
-   */
   const pressedBeforeTheAnswer = async (answered: Record<string, unknown>, ran: unknown) => {
     let config: Record<string, unknown> = {
       block: "config",
@@ -4812,7 +4692,6 @@ describe("a block's frame, following the engine", () => {
           return config
         case "GetDocument":
           return OPENED_JSON
-        // The value waits until the test answers it.
         case "SetValues":
           return new Promise((done) => {
             answerValues = () => done({ errors: {}, rejected: {}, unreviewed: [], sequence: 3 })
@@ -4859,7 +4738,6 @@ describe("a block's frame, following the engine", () => {
             await user.click(screen.getByRole("button", { name: "Submit" }))
           })
           const before = asked()
-          // The answer, and what the window does with it, as React takes them.
           yield* Effect.promise(() =>
             inReact(async () => {
               config = { ...config, ...answered, sequence: 3 }
@@ -4873,7 +4751,6 @@ describe("a block's frame, following the engine", () => {
                 },
               ])
               await Effect.runPromise(viewAt(3))
-              // What the press does once the window has the answer.
               await Effect.runPromise(Effect.sleep("50 millis"))
             }),
           )
@@ -4901,12 +4778,11 @@ describe("a block's frame, following the engine", () => {
       },
       { _tag: "Submitted" },
     )
-    // The press goes after the value, and only once the engine answered it.
     expect([before, after]).toEqual([["SetValues"], ["SetValues", "RunBlock"]])
     expect(errors).toEqual([])
   })
 
-  it("shows the errors that still hold once the engine answers a value typed just before Submit, and submits nothing", async () => {
+  it("shows the errors that hold once the engine answers a value typed just before Submit, and submits nothing", async () => {
     const { after, errors } = await pressedBeforeTheAnswer(
       {
         fields: [
@@ -4936,7 +4812,6 @@ describe("a block's frame, following the engine", () => {
       fields: [{ ...REGION, error: "Region is required" }],
       sequence: 2,
     }
-    // Each value waits until the test answers it, with the event it logs: 3, then 4.
     const answers: Array<() => void> = []
     let logged = 2
     const main = fakeMain((tag) => {
@@ -5001,7 +4876,6 @@ describe("a block's frame, following the engine", () => {
               />
             </FollowingContext>,
           )
-          /** Types `more` after the field's value, and has the engine answer it. */
           const typed = (more: string) =>
             Effect.promise(async () => {
               await user.click(screen.getByRole("textbox", { name: /^region/i }))
@@ -5011,7 +4885,6 @@ describe("a block's frame, following the engine", () => {
                 await Effect.runPromise(Effect.sleep("50 millis"))
               })
             })
-          /** The view of the field holding `value`, still invalid, at the latest answer's event. */
           const viewed = (value: string) =>
             Effect.promise(() =>
               inReact(async () => {
@@ -5039,7 +4912,6 @@ describe("a block's frame, following the engine", () => {
           })
           yield* typed("eu")
           yield* viewed("eu")
-          // The engine answered "eu-west" at 4; the window's view is still the one at 3.
           yield* typed("-west")
           const behind = yield* pressed
           yield* viewed("eu-west")
@@ -5175,7 +5047,6 @@ describe("a block's frame, following the engine", () => {
   })
 
   it("says the words a task's own field picks for its run once the engine says the field changed, reading the block again", async () => {
-    // A task whose own field picks its words, as GitClone's source does: the engine sends them in its view.
     let ship: Record<string, unknown> = {
       block: "ship",
       tag: "Example",
@@ -5224,7 +5095,6 @@ describe("a block's frame, following the engine", () => {
             ),
           )
           seen.push(shownAfter(yield* Queue.take(shown)))
-          // The person set the field: the engine logs the block's own FieldsChanged, and its view has new words.
           ship = { ...ship, labels: { run: "Use This One", running: "Using it" } }
           main.stream("Events", [
             {
@@ -5246,7 +5116,6 @@ describe("a block's frame, following the engine", () => {
   })
 })
 
-/** `following`, with instruction mode `on`. */
 const inInstructionMode = (following: Following, on = true): Following => ({
   ...following,
   settings: makeSettingsStore(
@@ -5400,7 +5269,6 @@ describe("instruction mode", () => {
     expect(shown).toContain('<a href="https://console.example.com/">The cloud&#x27;s console</a>')
     expect(shown).toContain("A local file (file:///etc/passwd)")
     expect(shown).not.toContain("this sign-in yet")
-    // A form's fields, which the person fills in for the instructions, and nothing to run.
     expect(shown).toContain('data-testid="field-region"')
     expect(shown).not.toContain(">Submit</button>")
   })
@@ -5479,7 +5347,6 @@ describe("instruction mode", () => {
     expect(asked).toEqual(["SetValues deploy"])
   })
 
-  /** The task `gen` in instruction mode, its own view `Own`, the engine having sent `shown` of it. */
   const instructedTask = (
     Own: View<Schema.Json, Schema.Json, Schema.Json>,
     shown: Omit<ShownView, "index"> | undefined,
@@ -5519,7 +5386,6 @@ describe("instruction mode", () => {
     )
   }
 
-  /** A task's own view that draws its view data, a file's text, and what it waits for. */
   const Previews: View<Schema.Json, Schema.Json, Schema.Json> = ({ viewData, blockers }) =>
     viewData === undefined ? (
       <p>No view data.</p>
@@ -5530,7 +5396,7 @@ describe("instruction mode", () => {
       </div>
     )
 
-  it("draws a task's own view with its view data above its instruction, as today's TemplateInline draws its file", () => {
+  it("draws a task's own view with its view data above its instruction", () => {
     const shown = instructedTask(Previews, {
       viewData: { _tag: "Read", data: "name = edge" },
     })
@@ -5543,7 +5409,7 @@ describe("instruction mode", () => {
     expect(waiting).toContain('<code class="block-link">gone</code> to run successfully')
   })
 
-  it("sends nothing the view of a task with view data asks for but a form's values: no run, which is its Generate", () => {
+  it("sends nothing the view of a task with view data asks for but a form's values: no run, reset or cancel", () => {
     const asked: string[] = []
     const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "RunBlock" })
@@ -5609,7 +5475,6 @@ describe("instruction mode", () => {
     expect(task).toContain('<p class="toy">not instruction mode</p>')
   })
 
-  /** A view that says the session's folder it is told, or that it is told none. */
   const SaysFolder: View<Schema.Json, Schema.Json, Schema.Json> = ({ sessionFolder }) => (
     <p className="toy">{sessionFolder ?? "no folder yet"}</p>
   )
@@ -5619,7 +5484,6 @@ describe("instruction mode", () => {
     subscribe: () => () => undefined,
   })
   const toy = (said: string) => `<p class="toy">${said}</p>`
-  /** `block`, drawn by `SaysFolder` as the `Own` view of its tag, in a window whose session folder is `folder`. */
   const drawnIn = (block: ReturnType<typeof placed>, tag: string, folder: string | undefined) =>
     renderToStaticMarkup(
       <ViewsContext value={{ [tag]: SaysFolder }}>
@@ -5666,7 +5530,6 @@ describe("instruction mode", () => {
       act({ _tag: "ActOnCredential", action: { _tag: "Confirm" } })
       return <p>A view that asks.</p>
     }
-    // A display block's view draws in instruction mode, so it asks then too.
     const drawn = (on: boolean) =>
       renderToStaticMarkup(
         <ViewsContext value={{ Example: Asks }}>
@@ -5737,14 +5600,12 @@ describe("instruction mode", () => {
           following.live.subscribe(() => Queue.offerUnsafe(changes, undefined))
           yield* Effect.acquireRelease(Effect.sync(following.start), (stop) => Effect.sync(stop))
           yield* Queue.take(changes)
-          // deploy is a task's view, which has a status.
           const statusNow = () => {
             const now = following.live.get().blocks.get("deploy")
             return now?.class === "task" ? now.status._tag : undefined
           }
           statuses.push(statusNow())
           main.end("WatchSettings", dies({ name: "Error", message: "the settings file vanished" }))
-          // The watch's defect arrives before the run starts.
           yield* Effect.sleep("50 millis")
           deploy = { ...deploy, status: { _tag: "Running" }, actions: ["cancel"] }
           main.stream("Events", [
@@ -5835,7 +5696,6 @@ describe("a person's mark that a step is done, in instruction mode", () => {
   const deploy = (fields: Record<string, unknown> = {}, status: Record<string, unknown> = IDLE) =>
     view("deploy", status, { actions: ["run"], instruction: DEPLOY, ...fields })
   const IDLE = { _tag: "Idle" }
-  /** How many times `shown` offers the mark. */
   const offers = (shown: string) => shown.split('aria-label="Mark as done: ').length - 1
 
   it("offers each progress step Mark as done first in its corner, a task, a sign-in and a form alike, and none out of instruction mode, on a misconfigured block, which is no step, or on a block with no id", () => {
@@ -5852,7 +5712,6 @@ describe("a person's mark that a step is done, in instruction mode", () => {
         placed({ id: "deploy" }),
         placed({ id: "cloud", class: "credential" }),
         placed({ id: "config", class: "form" }),
-        // Its errors in its place: no step.
         placed({
           _tag: "Misconfigured",
           id: "broken",
@@ -5891,11 +5750,9 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     const off = shown(false)
     expect(off).not.toContain("data-completed")
     expect(off).not.toContain("block-mark")
-    // Green over its status's own tint, a failure's or a warning's.
     expect(appliedBy('.block[data-status][data-completed="true"]')).toContain(
       "border-success/30 bg-success-muted",
     )
-    // Its words on that tint read at 4.5:1 in success-muted-foreground, and at 3.05:1 in success (theme.test.ts).
     const words = appliedBy('.block-mark[aria-pressed="true"]')
     expect(words).toContain("text-success-muted-foreground hover:text-success-muted-foreground")
     expect(words).not.toMatch(/(^|\s)(hover:)?text-success(\s|;|$)/)
@@ -5910,7 +5767,6 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       return /class="block-mark"[^>]* aria-label="([^"]*)"/.exec(shown)?.[1]
     }
     expect(labelOf("Deploy the app")).toBe("Mark as done: Deploy the app")
-    // Each step's name is its own, and it holds what the button shows, which a checkbox's name must: the pressed state says whether it is done.
     expect(labelOf("Deploy the app", { markedDone: true })).toBe("Mark as done: Deploy the app")
     expect(labelOf(undefined)).toBe("Mark as done: deploy")
     expect(labelOf("Deploy\u202E the\tapp")).toBe("Mark as done: Deploy[U+202E] the[U+0009]app")
@@ -5964,7 +5820,6 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     )
     await user.click(screen.getByRole("button", { name: "Mark as done: deploy", pressed: false }))
     expect(asked).toEqual([["deploy", true]])
-    // The engine's MarkedDoneChanged, as the window reads the block again.
     inReact(() =>
       live.set({ ...live.get(), blocks: new Map([["deploy", deploy({ markedDone: true })]]) }),
     )
@@ -6004,13 +5859,11 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     expect(screen.queryByRole("status")).toBeNull()
     await user.click(screen.getByRole("button", { name: "Mark as done: deploy", pressed: true }))
     expect(screen.getByRole("status").textContent).toBe(answer)
-    // Still folded, and still marked: the engine refused.
     expect(frame.dataset["folded"]).toBe("true")
     expect(frame.dataset["completed"]).toBe("true")
   })
 
   describe("celebrating a Finish marked done", () => {
-    // The library's one cannon, which the celebration makes once and fires twice for each celebration (`celebrate.ts`).
     const bursts: unknown[] = []
     const cannon = Object.assign(
       (options: unknown) => {
@@ -6027,14 +5880,12 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     beforeEach(() => {
       bursts.length = 0
     })
-    /** How many times the window has celebrated since the test began. */
     const celebrations = () => bursts.length / 2
 
     const FINISH_AND_DEPLOY = [
       placed({ id: "finish", finishesSession: true }),
       placed({ id: "deploy" }),
     ]
-    /** The window's views of the two blocks, each marked done as the engine holds them. */
     const viewsOf = (marked: ReadonlyArray<string>) =>
       new Map(
         ["finish", "deploy"].map((id) => [
@@ -6085,24 +5936,20 @@ describe("a person's mark that a step is done, in instruction mode", () => {
         inReact(() => live.set({ ...live.get(), blocks: viewsOf(marked) }))
       const marks = () => screen.getAllByRole("button", { name: /^Mark as done: / })
 
-      // Asked twice before the view changed: the engine does nothing the second time, and it is one celebration.
       await user.dblClick(marks()[0]!)
       expect(asked).toEqual(["finish true", "finish true"])
       expect(celebrations()).toBe(0)
       engineHolds(["finish"])
       expect(celebrations()).toBe(1)
-      // The view drawn again, as it is when anything else about the session changes.
       engineHolds(["finish"])
       engineHolds(["finish"])
       expect(celebrations()).toBe(1)
 
-      // The mark taken off.
       await user.click(marks()[0]!)
       expect(asked.at(-1)).toBe("finish false")
       engineHolds([])
       expect(celebrations()).toBe(1)
 
-      // A refusal: the view stays as it was.
       answer = "The engine no longer has this block."
       await user.click(marks()[0]!)
       expect(asked.at(-1)).toBe("finish true")
@@ -6110,13 +5957,11 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       expect(celebrations()).toBe(1)
       answer = undefined
 
-      // A step that does not finish the session.
       await user.click(marks()[1]!)
       expect(asked.at(-1)).toBe("deploy true")
       engineHolds(["deploy"])
       expect(celebrations()).toBe(1)
 
-      // Marked again, once the engine takes it.
       await user.click(marks()[0]!)
       engineHolds(["deploy", "finish"])
       expect(celebrations()).toBe(2)
@@ -6128,7 +5973,6 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       draw(live, () => Effect.succeed(undefined))
       expect(celebrations()).toBe(0)
       cleanup()
-      // The window has no view of the block yet, then reads it marked.
       const later = makeLiveStore()
       later.set({ blocks: new Map(), instructionMode: true })
       draw(later, () => Effect.succeed(undefined))
@@ -6139,12 +5983,9 @@ describe("a person's mark that a step is done, in instruction mode", () => {
 })
 
 describe("instruction mode's script", () => {
-  // A script as a prop can make it: a right-to-left override and an isolate, and two
-  // zero-width spaces, among a path, with a line after it.
   const SCRIPT =
     "gcloud auth login --client-id-file=./creds\u202E/\u2066json.json\u200B\u200B\necho done\n"
 
-  /** The window in instruction mode, a task's instruction one code step of `code`. */
   const instructed = (code: string) =>
     render(
       <FollowingContext
@@ -6177,7 +6018,6 @@ describe("instruction mode's script", () => {
     return { pre, code }
   }
 
-  /** Selects from `[node, offset]` to `[node, offset]`, as a person's drag does. */
   const select = (from: readonly [Node, number], to: readonly [Node, number]) => {
     const range = globalThis.document.createRange()
     range.setStart(...from)
@@ -6187,11 +6027,6 @@ describe("instruction mode's script", () => {
     selection?.addRange(range)
   }
 
-  /**
-   * A copy of the selection, fired at `from`, the element the selection starts in, as the
-   * browser fires it: what the page put on the clipboard, and whether it left the browser to
-   * copy the selection itself.
-   */
   const copying = (from: Element) => {
     const held = new Map<string, string>()
     const clipboardData = {
@@ -6236,8 +6071,6 @@ describe("instruction mode's script", () => {
   it("copies the part of the script a drag covers, a mark it reaches into whole", () => {
     const { container } = instructed(SCRIPT)
     const { code } = box(container)
-    // The text before the override, the override, "/", the isolate, "json.json", the zero-width
-    // spaces, and the line after.
     const parts = Array.from(code.childNodes)
     expect(parts.map((part) => part.textContent)).toEqual([
       "gcloud auth login --client-id-file=./creds",
@@ -6256,13 +6089,10 @@ describe("instruction mode's script", () => {
     const [override, , zeroWidth] = Array.from(code.querySelectorAll("mark"))
     if (override?.firstChild == null || zeroWidth?.firstChild == null)
       throw new Error("no marks drawn")
-    // From the "s" before the override, into "json": the override and the isolate come whole.
     select([part(0), 41], [part(4), 4])
     expect(copying(code).text).toBe("s\u202E/\u2066json")
-    // From inside the override's mark to inside the zero-width spaces' mark: both whole.
     select([override.firstChild, 2], [zeroWidth.firstChild, 3])
     expect(copying(override).text).toBe("\u202E/\u2066json.json\u200B\u200B")
-    // A tail of the text, after every mark.
     select([part(6), 1], [part(6), 11])
     expect(copying(code).text).toBe("echo done\n")
   })

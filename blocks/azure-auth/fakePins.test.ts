@@ -10,9 +10,6 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { AZURE_FAKE, FABRIKAM, MANAGEMENT } from "./fake.ts"
 
-// The fake Azure provider asked to sign in directly, with the pins a block
-// sends, to see which text it takes as a tenant or a subscription.
-
 const STATE = "/state/s1/azure"
 
 const config: ProviderConfig = {
@@ -23,11 +20,6 @@ const config: ProviderConfig = {
   settings: {},
 }
 
-/**
- * What signing in with `method`, with no fields and `pins`, ends in: the
- * tenant and the subscription the login chose, or the kind of error that
- * refused it.
- */
 const signInWith = (method: string, pins: Constraints["pins"]) => {
   const fs = testFileSystem({}, [])
   Effect.runSync(fs.mkdir(STATE, { recursive: true, mode: 0o700 }))

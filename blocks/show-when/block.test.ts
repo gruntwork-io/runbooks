@@ -9,16 +9,12 @@ import { bigOverSmall } from "@runbooks/core/test-utils/linear"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { showWhen } from "./block.ts"
 
-// ShowWhen's props through the real parser, with the toy blocks for the
-// block it reads: what an author meets for each prop they get wrong.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, ShowWhen: showWhen }
 
 const parsed = (runbook: string): ParseResult =>
   parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" })
 
-/** The runbook with one ShowWhen, written with `props`, after a block that outputs `PROVIDER`. */
 const withShowWhen = (props: string) =>
   [
     '<Run id="pick-provider" command="pick" outputs={["PROVIDER"]} />',
@@ -30,7 +26,6 @@ const withShowWhen = (props: string) =>
     "</ShowWhen>",
   ].join("\n")
 
-/** Each configuration error's code, line, prop and message. */
 const errorsOf = (runbook: string) =>
   configErrors(parsed(runbook)).map((e) => [
     e.code,
@@ -80,7 +75,6 @@ describe("ShowWhen's props", () => {
     expect(conditionOf('output="pick_provider.PROVIDER" in={["a", "b"]}')).toEqual(
       output({ values: ["a", "b"], negate: false, whenUnknown: "show" }),
     )
-    // A misconfigured one has none: what is written inside it shows.
     expect(conditionOf('output="pick_provider.PROVIDER"')).toBeUndefined()
   })
 
@@ -198,8 +192,6 @@ describe("ShowWhen's props", () => {
     expect(errorsOf(runbook("account"))).toEqual([])
   })
 
-  // A runbook's props are read before it is trusted, so finding the prop
-  // that names the block stays linear in text an author controls.
   it("parses in time linear in a long value before output", () => {
     const runbook = (n: number) =>
       withShowWhen(`id="sw" equals="${"a".repeat(n)}" output="pick-provider.PROVIDER"`)
@@ -218,11 +210,9 @@ describe("ShowWhen's props", () => {
       "output",
       '`output` on <ShowWhen id="sw"> reads pick-provider.REGION, and <Run id="pick-provider"> doesn\'t declare `REGION`. It declares: `PROVIDER`.',
     ])
-    // A value naming the same block with another key is not what it reads.
     expect(at('id="sw" equals="pick-provider.PROVIDER" output="pick-provider.REGION"')[1]).toBe(
       "output",
     )
-    // Nor at its own id, when it names itself.
     expect(at('id="sw" equals="sw" output="sw.K"')).toEqual([
       "badProp",
       "output",

@@ -1,9 +1,3 @@
-/**
- * `runbooks validate`: each runbook opened as the app opens it, and its
- * configuration errors and warnings printed with their lines
- * (`openingProblems.ts`). Nothing runs and nothing is trusted: it reads each
- * runbook and the files its blocks name, and nothing else.
- */
 import { Console, Deferred, Effect, type Scope, Schema } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import { loadRunbook } from "@runbooks/core/document/load"
@@ -19,15 +13,10 @@ import { findRunbooks } from "./runbookPaths.ts"
 
 export interface ValidateOptions<R extends Registry> {
   readonly registry: R
-  /** Checked against each runbook's `runbooks:` requirement. */
   readonly appVersion: string
-  /** Where relative paths resolve, and what printed paths are relative to. */
   readonly cwd: string
-  /** The environment the engine opens each runbook with. */
   readonly env: Readonly<Record<string, string>>
-  /** Completes on the first Ctrl-C or SIGTERM. No runbook is checked after it does. */
   readonly stop: Deferred.Deferred<void>
-  /** Where a second Ctrl-C or SIGTERM finds the folder the runbooks open in. */
   readonly atOnce?: AtOnce
 }
 
@@ -37,7 +26,6 @@ type Services<R extends Registry> =
   | GitClient
   | Exclude<ServicesOf<R>, Scope.Scope>
 
-/** A runbook checked: its place in the report, and how many errors it has, which its `errors` may count more of. */
 interface Checked {
   readonly runbook: ValidateReport["runbooks"][number]
   readonly errors: number
@@ -65,7 +53,6 @@ const check = <R extends Registry>(
     })),
   )
 
-/** The report as a person reads it. */
 function text(checked: ReadonlyArray<Checked>, cwd: string): string {
   const lines: string[] = []
   for (const { runbook } of checked) {
@@ -84,13 +71,6 @@ function text(checked: ReadonlyArray<Checked>, cwd: string): string {
 
 const encode = Schema.encodeSync(ValidateReport)
 
-/**
- * Validates the runbooks `args` names and writes the report: the data to
- * stdout, a failure's message to stderr. True when every runbook is valid.
- * The first path that names nothing, a runbook that cannot be read, a
- * temporary folder that cannot be made, or a Ctrl-C or SIGTERM (`stop`)
- * stops the command; the report holds the runbooks checked before it.
- */
 export const validate = <R extends Registry>(
   args: ValidateArgs,
   options: ValidateOptions<R>,

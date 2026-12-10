@@ -20,7 +20,6 @@ describe("where a problem is, as the window says it", () => {
     )
   })
 
-  // A block's path prop names the file, so its name is the runbook's own text.
   it("marks each invisible character, tab and line break in a file's name, so the name can't read as another", () => {
     expect(place(at("/work/demo/vars/v\u202E.yml"), RUNBOOK)).toBe("vars/v[U+202E].yml, line 2")
     expect(place(at("/other/a\u200Bb\tc.yml"), RUNBOOK)).toBe(

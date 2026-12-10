@@ -13,7 +13,6 @@ const { AdmonitionView } = await import("./View.tsx")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 afterEach(cleanup)
 
-/** Nothing hidden in the runbook, and hiding asks nothing. */
 const NOTHING_HIDDEN: Parameters<typeof AdmonitionView>[0]["hidden"] = {
   has: () => false,
   hide: () => {},
@@ -58,7 +57,6 @@ describe("Admonition's view", () => {
     expect(drawn(both)).toContain(
       '<div class="mb-2 font-bold">**Careful**</div><div>_It costs._</div>',
     )
-    // An empty title, filled or written, is the type's name, whatever its tree.
     expect(drawn({ type: "warning", title: "" }, undefined, NOTHING_HIDDEN, formatted)).toContain(
       '<div class="mb-2 font-bold">Warning</div>',
     )
@@ -69,7 +67,6 @@ describe("Admonition's view", () => {
     expect(drawn({ type: "info" })).toContain("border-info/40 bg-info-muted")
     expect(drawn({ type: "warning" })).toContain("border-warning/30 bg-warning-muted")
     expect(drawn({ type: "danger" })).toContain("border-destructive/30 bg-destructive-muted")
-    // Today's icons, which name nothing: the box's label names its type.
     const icon = (type: AdmonitionProps["type"]) =>
       /<svg [^>]*class="lucide (lucide-[a-z-]+)[^"]*"[^>]*aria-hidden="true"/.exec(
         drawn({ type }),
@@ -82,15 +79,13 @@ describe("Admonition's view", () => {
     ])
   })
 
-  it("shows its description in place of the markdown written inside it, as today's app, and the markdown without one", () => {
+  it("shows its description in place of the markdown written inside it, and the markdown without one", () => {
     const both = drawn({ type: "info", description: "It costs money." }, "Read the pricing page.")
     expect(both).toContain("<div>It costs money.</div>")
     expect(both).not.toContain("pricing")
-    // The markdown sits in a box of its own, which spaces its parts as today's.
     const markdown =
       /<div class="mb-2 font-bold">Info<\/div><div class="[^"]*"><p>Read the pricing page.<\/p><\/div>/
     expect(drawn({ type: "info" }, "Read the pricing page.")).toMatch(markdown)
-    // An empty description, filled or written, shows the markdown.
     expect(drawn({ type: "info", description: "" }, "Read the pricing page.")).toMatch(markdown)
   })
 
@@ -109,7 +104,6 @@ describe("Admonition's view", () => {
     expect(button("info")).toContain("bg-info ")
     expect(button("warning")).toContain("bg-destructive ")
     expect(button("danger")).toContain("bg-destructive ")
-    // Confirmed, it is disabled, as today's, and looks it.
     expect(button("note")).toContain("disabled:cursor-not-allowed disabled:opacity-50")
   })
 
@@ -168,12 +162,10 @@ describe("Admonition's view as a confirmed note fades", () => {
   beforeEach(() => jest.useFakeTimers())
   afterEach(() => jest.useRealTimers())
 
-  /** Lets `ms` milliseconds pass: each timer due by then runs. */
   const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))
   const note = () => screen.queryByRole("note")
   const faded = () => note()?.classList.contains("opacity-0")
 
-  /** Draws the note with `hidden`, ticks "Don't show me this again", and confirms it. */
   const confirmed = (hidden: Parameters<typeof AdmonitionView>[0]["hidden"]) => {
     render(
       <AdmonitionView props={WELCOME} markdown={{}} hidden={hidden}>

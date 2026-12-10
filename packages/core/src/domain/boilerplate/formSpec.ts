@@ -1,22 +1,3 @@
-/**
- * The form a boilerplate config gives: the variables of a `boilerplate.yml`
- * as a `FormSpec`, read from the data its YAML holds. A form block reads its
- * fields through it, from a file its `path` names or from the YAML inside
- * it, and a Template's variables will be read through it too.
- *
- * Each setting is read here, once, except the ones Boilerplate reads, which
- * every reader of a config reads alike (`config.ts`): a variable's `name`,
- * `type`, `order`, `description` and where `options` may be. Each way a
- * setting can be malformed is a problem at the path of what is wrong in the
- * data, so that whoever holds the YAML can give the line, and each problem
- * names the field it is on. A problem is a configuration error, and the form
- * is not made: today's app warned about some of these and ignored the
- * setting, and passed others through.
- *
- * What the docs say the form takes leniently, it still takes: an unknown
- * validation is `custom`, never checked. A config with no `variables` is a
- * form with no fields, as a template's may be.
- */
 import { Array as Arr, Option, Result, Schema } from "effect"
 import type { IgnoredSetting, RunbookTexts } from "@runbooks/blocks-core/contract"
 import {
@@ -54,26 +35,14 @@ import { parseRuleText } from "./ruleText.ts"
 import { said, saidInCode } from "./said.ts"
 import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
 
-/**
- * A config's form, each problem in it, and each setting it ignores. With a
- * problem, the form is not one to make.
- */
 export interface ConfigRead {
   readonly spec: FormSpec
   readonly problems: ReadonlyArray<ConfigProblem>
-  /** A setting that does nothing where it is written (`IGNORED_SETTING`), which the form is read without. */
   readonly warnings: ReadonlyArray<ConfigProblem>
 }
 
-/**
- * What a setting that does nothing where it is written is, such as an
- * `x-schema` on a string: a warning, and the form is read without it, as
- * earlier versions ignored it; or, as "problems", a configuration error.
- * This is the one place that says which.
- */
 const IGNORED_SETTING: IgnoredAs = "warnings"
 
-/** Which of a read's lists a setting that does nothing goes to (`IGNORED_SETTING`). */
 type IgnoredAs = keyof Pick<ConfigRead, "problems" | "warnings">
 
 type Path = ReadonlyArray<PropertyKey>
@@ -89,10 +58,8 @@ const ELEMENT_TYPES: ReadonlySet<string> = new Set(ElementType.literals)
 const VALIDATION_KINDS: ReadonlySet<string> = new Set(ValidationKind.literals)
 const decodeValue = Schema.decodeUnknownResult(FieldValue)
 
-/** Notes a problem at a path. */
 type Report = (path: Path, message: string) => void
 
-/** A setting that is text: a number or true/false is taken as its text; a list or map is a problem. */
 function textOf(raw: unknown, at: Path, what: string, report: Report): string | undefined {
   if (isAbsent(raw)) return undefined
   if (typeof raw === "string") return raw
@@ -101,7 +68,6 @@ function textOf(raw: unknown, at: Path, what: string, report: Report): string | 
   return undefined
 }
 
-/** A yes/no setting: absent is no; anything but true or false is a problem. */
 function flagOf(raw: unknown, at: Path, what: string, report: Report): boolean {
   if (isAbsent(raw) || raw === false) return false
   if (raw === true) return true
@@ -109,13 +75,6 @@ function flagOf(raw: unknown, at: Path, what: string, report: Report): boolean {
   return false
 }
 
-/**
- * The form a boilerplate config's data gives, and each problem in it. The
- * fields are in the form's order: by `order`, lowest first, the fields of
- * one order in the config's order. The sections are in the order of their
- * first field, each folded as `x-sections` says. A setting that does
- * nothing goes where `ignoredAs` says, which only a test sets.
- */
 export function readBoilerplateForm(
   data: unknown,
   ignoredAs: IgnoredAs = IGNORED_SETTING,
@@ -139,7 +98,6 @@ export function readBoilerplateForm(
   variables.forEach((raw, index) => {
     const name = isMap(raw) ? nameOf(raw["name"]) : undefined
     if (!isMap(raw) || name === undefined) {
-      // A name that is no text is a problem at the name; none, or an empty one, at the variable.
       const problem = isMap(raw) ? nameProblem(raw["name"]) : undefined
       report(
         ["variables", index, ...(problem?.path ?? [])],
@@ -155,7 +113,6 @@ export function readBoilerplateForm(
     else indexOf.set(name, index)
     read.push(fieldOf(raw, name, ["variables", index], report, ignored))
   })
-  // A stable sort: the fields of one order keep the config's order.
   const fields = [...read].sort((a, b) => a.order - b.order).map(({ field }) => field)
   for (const { variable, condition, message } of showWhenProblems(fields))
     report(
@@ -175,13 +132,6 @@ export function readBoilerplateForm(
   return { spec: { fields, sections }, ...found }
 }
 
-/**
- * One variable's field, and its `order`. Its settings are read in the order
- * below, so its problems are in that order too. A setting that does nothing
- * where it is written goes to `ignored`. A `type` that is none Boilerplate
- * reads is a problem, and the settings that depend on the type are not read:
- * the field stands in as text.
- */
 function fieldOf(
   raw: Raw,
   name: string,
@@ -190,13 +140,11 @@ function fieldOf(
   ignored: Report,
 ): { readonly field: Field; readonly order: number } {
   const of = (key: string) => [...at, key]
-  // Each message, and each helper below, which uses it only in messages, quotes the name.
   const shown = said(name)
   const text = (key: string) =>
     textOf(raw[key], of(key), `the \`${key}\` of the field "${shown}"`, report)
   const flag = (key: string) =>
     flagOf(raw[key], of(key), `\`${key}\` on the field "${shown}"`, report)
-  // The settings Boilerplate reads (`config.ts`): a problem in one leaves the rest of the variable to be read.
   const typed = readVariable(raw)
   if (Result.isFailure(typed))
     for (const { path, message } of typed.failure) report([...at, ...path], message)
@@ -204,7 +152,6 @@ function fieldOf(
   const order = Result.isSuccess(typed) ? (typed.success.order ?? 0) : 0
   const description = Result.isSuccess(typed) ? typed.success.description : undefined
   const value = defaultOf(raw["default"], of("default"), shown, report)
-  // An enum's `options`; a list's `x-options`, which makes it a multi-select.
   const options =
     type === "enum"
       ? optionsOf(raw["options"], of("options"), shown, true, report)
@@ -253,8 +200,6 @@ function fieldOf(
       case "bool":
         return { ...common, type }
       case "enum":
-        // With no options, a problem is reported and the form is not made:
-        // the field stands in as text.
         return options === undefined ? { ...common, type: "string" } : { ...common, type, options }
       case "list":
         return {
@@ -278,11 +223,6 @@ function fieldOf(
   return { field, order }
 }
 
-/**
- * Options only where the type takes them: an enum needs at least one, and
- * `x-options` are on a list. Elsewhere they would do nothing. `options` where
- * Boilerplate refuses them is a problem of the variable (`config.ts`).
- */
 function optionsPlaced(
   raw: Raw,
   type: FieldType,
@@ -300,13 +240,6 @@ function optionsPlaced(
     )
 }
 
-/**
- * Each `x-schema` and label that does nothing where it is written, which
- * the field is read without: the schema does something on a map, or on a
- * list with no choices, when it names an element, which makes the list a
- * tuple; the label on a map, naming its entries. Each says which key to
- * remove, and names the type.
- */
 function schemaPlaced(
   raw: Raw,
   type: FieldType,
@@ -356,12 +289,6 @@ function defaultOf(
   return {}
 }
 
-/**
- * The options of an enum (`scalars`: a number or true/false is taken as its
- * text) or a list: written in the YAML, or a block's output that holds them.
- * A list of none is no options: an enum's is a problem (`optionsPlaced`),
- * and a list stays a list, not a multi-select.
- */
 function optionsOf(
   raw: unknown,
   at: Path,
@@ -383,22 +310,10 @@ function optionsOf(
   const reference = typeof raw === "string" ? parseOptionsReference(raw) : undefined
   if (reference !== undefined)
     return { _tag: "FromOutput", block: reference.blockId, output: reference.outputName }
-  // An enum's `options` that is neither is read with the variable (`config.ts`); a list's `x-options` here.
   if (!scalars) report(at, notAListOrOutput(key, `the field "${shown}"`))
   return undefined
 }
 
-/**
- * Each validation: a name (`- required`) or a map with a `type`, in any
- * case, its message its `description` or `message`, its arguments its
- * `args`, or else its `regex`, `min` and `max`. A rule Boilerplate writes
- * with arguments, `length(1, 64)` or `regex("^[a-z]+$")`, is read as it
- * reads it, as a string or as the `type` (`parseRuleText`), its name in
- * lowercase. Any other name it doesn't know is `custom`: never checked.
- * A length takes two finite numbers, its least and greatest, each a number
- * or the text of one; a regex takes the text of a pattern, in Go's syntax
- * (`goRegexRule`). Arguments a rule can't be made from are a problem.
- */
 function validationsOf(
   raw: unknown,
   at: Path,
@@ -495,7 +410,6 @@ function validationsOf(
   return { validations, required: validations.some(({ kind }) => kind === "required") }
 }
 
-/** A map's or a tuple's entry schema: each key's type, a type it doesn't know being text. */
 function schemaOf(raw: unknown, at: Path, shown: string, report: Report): ElementTypes | undefined {
   if (isAbsent(raw)) return undefined
   if (!isMap(raw)) {
@@ -511,17 +425,11 @@ function schemaOf(raw: unknown, at: Path, shown: string, report: Report): Elemen
     : Object.fromEntries(entries.map(([key, type]) => [key, elementTypeOf(type)]))
 }
 
-/** An element's type as an `x-schema` spells it, in any case: a field's type or `number`, else text. */
 function elementTypeOf(raw: unknown): ElementType {
   const lower = typeof raw === "string" ? raw.toLowerCase() : ""
   return ELEMENT_TYPES.has(lower) ? (lower as ElementType) : "string"
 }
 
-/**
- * Whether each section `x-sections` names starts folded. Naming a section
- * no field is in is a problem; a section named twice takes its last
- * settings, as today.
- */
 function foldedOf(
   raw: unknown,
   fields: ReadonlyArray<Field>,
@@ -558,11 +466,6 @@ function foldedOf(
   return folded
 }
 
-/**
- * `spec` with each prefilled value as its field's default: what the field
- * starts with, what its Reset puts back, and the value of a locked or hidden
- * field.
- */
 export function withPrefilled(
   spec: FormSpec,
   prefilled: Readonly<Record<string, FieldValue>> | undefined,
@@ -576,7 +479,6 @@ export function withPrefilled(
   }
 }
 
-/** Each prefilled value for a field `spec` lacks, with the name it is nearest, if one is near. */
 export function prefilledProblems(
   spec: FormSpec,
   prefilled: Readonly<Record<string, FieldValue>> | undefined,
@@ -594,12 +496,6 @@ export function prefilledProblems(
   })
 }
 
-/**
- * `name` in the folder `folder`, as `path.posix.join` gives it, which keys
- * each file of a folder a block names (`RunbookTexts`). Written out, as
- * every client loads a block, and no client but the main process has
- * `node:path`.
- */
 export function joinedPath(folder: string, name: string): string {
   const absolute = folder.startsWith("/")
   const parts: string[] = []
@@ -607,21 +503,14 @@ export function joinedPath(folder: string, name: string): string {
     if (part === "" || part === ".") continue
     if (part !== "..") parts.push(part)
     else if (parts.length > 0 && parts.at(-1) !== "..") parts.pop()
-    // Above the root of an absolute path is the root.
     else if (!absolute) parts.push(part)
   }
   const joined = parts.join("/")
   return absolute ? `/${joined}` : joined === "" ? "." : joined
 }
 
-/** The names a folder's boilerplate config may have, in the order they are looked for. */
 export const BOILERPLATE_FILES = ["boilerplate.yml", "boilerplate.yaml"] as const
 
-/**
- * The boilerplate config a block's `path` names, among the files the block
- * read when the runbook opened: the file itself, or else the folder's
- * `boilerplate.yml`, then its `boilerplate.yaml`. None when it has neither.
- */
 export function boilerplateFileIn(
   files: RunbookTexts,
   named: string,
@@ -636,22 +525,13 @@ export function boilerplateFileIn(
   return undefined
 }
 
-/** The form a boilerplate file gives, and each setting in it the form is read without. */
 export interface FileRead {
   readonly spec: FormSpec
   readonly warnings: ReadonlyArray<FileProblem>
 }
 
-/** `why`, a clause about the config in `file`, as a problem in it is worded. */
 const invalidIn = (file: string, why: string) => `The YAML in ${file} isn't valid: ${why}`
 
-/**
- * The form a boilerplate file gives and each setting it ignores, or every
- * problem in it, each at its place in the file and saying which file,
- * quoting no value or default: a sensitive field's default may be beside
- * the mistake. A setting that does nothing goes where `ignoredAs` says,
- * as in `readBoilerplateForm`.
- */
 export function readBoilerplateFile(
   file: string,
   text: string,
@@ -675,13 +555,6 @@ export function readBoilerplateFile(
     : Result.succeed({ spec: read.spec, warnings: placed(read.warnings, ignored) })
 }
 
-/**
- * Each problem Boilerplate has with the settings of the config in `file`, a
- * template's own or a dependency's (`of`), as `readConfigFile` reads them,
- * each at its place in the file and worded as `readBoilerplateFile`'s are:
- * a problem both find is the same one, so a caller that reads both lists it
- * once.
- */
 export function readConfigProblems(
   file: string,
   text: string,
@@ -693,12 +566,6 @@ export function readConfigProblems(
     : []
 }
 
-/**
- * Each setting the boilerplate config of `named`, in `files`, ignores, at
- * its place there (`readBoilerplateFile`), as a block whose `prop` names it
- * gives them (`ignoredSettings`). None when there is no config, or it has
- * a problem: its block then has an error, at session open.
- */
 export function ignoredInFile(
   files: RunbookTexts,
   named: string,

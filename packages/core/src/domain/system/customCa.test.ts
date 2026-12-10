@@ -23,7 +23,6 @@ import {
   trustedCustomCaView,
 } from "./customCa.ts"
 
-// The committed TLS fixtures: a root CA, and a localhost server certificate it issued.
 const FIXTURES = path.resolve(import.meta.dir, "../../../../../testdata/test-fixtures/tls")
 const read = (name: string) => readFileSync(path.join(FIXTURES, name))
 const CA = read("ca.pem")
@@ -101,7 +100,7 @@ describe("readCustomCa", () => {
     expect(parsed.ok && parsed.certificates.map((c) => c.subject)).toEqual([CA_NAME])
   })
 
-  it("says the file is gone, a folder, too big or unreadable, as today's app does", async () => {
+  it("says the file is gone, a folder, too big or unreadable", async () => {
     expect(await reading("/certs/gone.pem")).toEqual({
       ok: false,
       error: "The file isn't there anymore.",
@@ -117,7 +116,6 @@ describe("readCustomCa", () => {
       ok: false,
       error: "The file is too big to be a certificate file.",
     })
-    // A FIFO or a device such as /dev/zero: neither a folder nor a regular file.
     const special = {
       ...big,
       stat: () =>
@@ -184,12 +182,6 @@ describe("trustedCustomCaView", () => {
   const B: CustomCaView = { path: "/certs/b.pem", certificates: [], error: "No certificates." }
   const C: CustomCaView = { path: "/certs/c.pem", certificates: [] }
 
-  /**
-   * The wait for the file `setting()` names, on what `trusted` holds,
-   * forked, once it has compared what was trusted as it asked with the
-   * setting. `released` is done once it lets go of `trusted`'s changes. The
-   * clock is the test's, which moves only when a test moves it.
-   */
   const waiting = (
     trusted: SubscriptionRef.SubscriptionRef<CustomCaView>,
     setting: () => string | null,
@@ -227,7 +219,6 @@ describe("trustedCustomCaView", () => {
         const trusted = yield* SubscriptionRef.make(A)
         let setting = "/certs/b.pem"
         const { fiber } = yield* waiting(trusted, () => setting)
-        // The setting moved on to c.pem before main read b.pem, and main read c.pem only.
         setting = "/certs/c.pem"
         yield* SubscriptionRef.set(trusted, C)
         expect(yield* Fiber.join(fiber)).toEqual(C)
@@ -239,7 +230,6 @@ describe("trustedCustomCaView", () => {
       Effect.gen(function* () {
         const trusted = yield* SubscriptionRef.make(A)
         const { fiber, released } = yield* waiting(trusted, () => "/certs/b.pem")
-        // The contract's 5 seconds.
         yield* TestClock.adjust(4_999)
         expect(fiber.pollUnsafe()).toBeUndefined()
         yield* TestClock.adjust(1)

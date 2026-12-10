@@ -1,33 +1,3 @@
-/**
- * Prerequisites' view: the tools the block checks, each with its version
- * constraint, whether it is optional, its description and install hint,
- * and, for a tool whose version it reads, the command it runs to read it,
- * as it runs it (`versionCommand`). An `anyOf` list's tools are under
- * "Any one of these". It draws them before the session is trusted, so the
- * person sees what the block will run before they trust it.
- *
- * Once a check has ended, failed too, it marks each tool from what the
- * check found (`CheckFindings`, the block's findings): found, missing,
- * the wrong version, a version it couldn't read, or broken, with a line
- * that says where and which version, and a broken tool's error. A tool
- * the check found another of its `anyOf` list in place of is marked not
- * needed. A tool's install hint shows only when it has a problem, in room
- * kept for it, so the tools stay where they are as checks run and end. In
- * instruction mode, which checks nothing, it shows every install hint and
- * no marks. Descriptions and install hints are markdown, drawn from the
- * trees the engine sends (`ShownProps.nestedMarkdown`).
- *
- * Above them, a line says how the check stands, in the words of the
- * message props, or today's: running, passed, warned or failed. The line
- * is there in every status, empty before a run, so the list never moves.
- * The frame's task view below draws the button, the log and the outputs.
- * When PATH couldn't be read again before a check, the frame says so
- * under the block's description (`BlockView.notices`).
- *
- * It looks as today's (Prerequisites.tsx, ToolList.tsx): the line in small
- * bold type, blue while it runs, then green, amber or red, and the list in
- * the theme's colours, so the view follows dark mode.
- */
 import { Check as Tick, Dot, Minus, X } from "lucide-react"
 import type { ReactNode } from "react"
 import { type NestedMarkdownKey, nestedMarkdownKey } from "@runbooks/blocks-core/contract"
@@ -42,10 +12,8 @@ import { type ListText, type Requirement, type Tool, textKey, versionCommand } f
 type Props = ViewPropsOf<typeof prerequisites>
 type Message = "successMessage" | "warnMessage" | "failMessage" | "runningMessage"
 
-/** The markdown the view draws, where the window has a tree: its messages', and each text in the list's, by key. */
 type Markdown = { readonly [K in Message | NestedMarkdownKey<Props>]?: ReactNode }
 
-/** Today's messages, for a block that gives none of its own. */
 export const MESSAGES: { readonly [M in Message]: string } = {
   successMessage: "The tools this runbook needs are installed.",
   warnMessage: "The required tools are installed. Some optional ones are missing or out of date.",
@@ -53,7 +21,6 @@ export const MESSAGES: { readonly [M in Message]: string } = {
   runningMessage: "Checking the tools...",
 }
 
-/** The message `status` says, if any: none before a run. */
 export function messageFor(status: BlockStatus | undefined): Message | undefined {
   switch (status?._tag) {
     case "Running":
@@ -71,7 +38,6 @@ export function messageFor(status: BlockStatus | undefined): Message | undefined
   }
 }
 
-/** Each message's colour, as today's. */
 const TONE: { readonly [M in Message]: string } = {
   successMessage: "text-success",
   warnMessage: "text-warning",
@@ -79,27 +45,14 @@ const TONE: { readonly [M in Message]: string } = {
   runningMessage: "text-info",
 }
 
-/**
- * How a tool, or an `anyOf` list, is marked: not checked yet, found, not
- * needed (the check found another tool of its `anyOf` list), or not found,
- * which is a warning when it's optional.
- */
 type Mark = "unchecked" | "found" | "notNeeded" | "warn" | "fail"
 
-/** What the view draws from: the list's markdown, and what the latest check found of each tool. */
 interface Drawing {
   readonly markdown: Markdown
-  /**
-   * Each tool's finding by name; none for a tool the latest check didn't
-   * check, before one ends, or in instruction mode. A Map, so a tool named
-   * like an object's key (`constructor`) finds nothing it wasn't given.
-   */
   readonly found: ReadonlyMap<string, ToolFinding>
-  /** Whether a check reads the list: false in instruction mode, which shows every install hint and no result line. */
   readonly checked: boolean
 }
 
-/** A text of the list as markdown, where the window has its tree, or as written. */
 const textAt = (
   drawing: Drawing,
   place: ReadonlyArray<number>,
@@ -107,13 +60,10 @@ const textAt = (
   written: string,
 ): ReactNode => drawing.markdown[nestedMarkdownKey<Props>("yaml", textKey(place, text))] ?? written
 
-// The markup follows today's ToolList (web/src/components/mdx/Prerequisites/ToolList.tsx).
-
 function OptionalBadge() {
   return <span className="rounded-sm bg-muted px-1.5 text-xs text-muted-foreground">optional</span>
 }
 
-/** A tool's mark: a bare tick or cross, so it isn't taken for the circled icon of the whole check. */
 function MarkIcon({ mark }: { readonly mark: Mark }) {
   const className = "mt-0.5 size-4 flex-shrink-0"
   switch (mark) {
@@ -132,7 +82,6 @@ function MarkIcon({ mark }: { readonly mark: Mark }) {
   }
 }
 
-/** A finding's line, as today's: the words before the tool's path, the path, and the words after it. */
 function resultParts(tool: Tool, found: ToolFinding): readonly [string, string, string] {
   switch (found.status) {
     case "found":
@@ -148,20 +97,9 @@ function resultParts(tool: Tool, found: ToolFinding): readonly [string, string, 
   }
 }
 
-/**
- * The most characters of a tool's path the line says: Linux's PATH_MAX, so
- * every path a system opens is there whole. A folder on PATH is a name a
- * runbook's author may give, so a longer one is cut.
- */
+/** Linux's PATH_MAX, as core's MAX_SHELL_WORD and GitClone's MAX_PATH_SHOWN are. */
 const MAX_PATH_SHOWN = 4_096
 
-/**
- * What the check found of a tool, in a line that's there before it has a
- * finding too. A line too long for the block is cut short, with all of it
- * on hover, so a long path doesn't push the tools below it down. The path
- * is marked where it holds an invisible character, a tab or a line break,
- * as one line.
- */
 function ResultLine({ tool, found }: { readonly tool: Tool; readonly found?: ToolFinding }) {
   const [before, path, after] = found === undefined ? ["", "", ""] : resultParts(tool, found)
   const shown = markedOneLineWithin(path, MAX_PATH_SHOWN)
@@ -177,10 +115,6 @@ function ResultLine({ tool, found }: { readonly tool: Tool; readonly found?: Too
   )
 }
 
-/**
- * One tool and what the check found. A tool that isn't `needed`, since the
- * check found another of its `anyOf` list, shows no problem or install hint.
- */
 function ToolItem({
   tool,
   place,
@@ -189,11 +123,9 @@ function ToolItem({
   inAnyOf = false,
 }: {
   readonly tool: Tool
-  /** Where it is in the list (`textKey`). */
   readonly place: ReadonlyArray<number>
   readonly drawing: Drawing
   readonly needed: boolean
-  /** In an `anyOf` list, whose heading says whether it's optional. */
   readonly inAnyOf?: boolean
 }) {
   const command = versionCommand(tool)
@@ -234,7 +166,6 @@ function ToolItem({
         )}
         {command === undefined ? null : (
           <div className="text-xs text-muted-foreground">
-            {/* A script's line breaks stay, so a line after a `#` isn't read as part of the comment. */}
             Reads its version with{" "}
             <code className="font-mono whitespace-pre-wrap break-words">{command}</code>
           </div>
@@ -251,7 +182,6 @@ function ToolItem({
           </pre>
         ) : null}
         {install === undefined ? null : (
-          // Room kept for it while it's hidden, so the tools below don't move when a check ends.
           <div
             className={cn("text-sm text-foreground", drawing.checked && !problem && "invisible")}
             aria-hidden={drawing.checked && !problem ? true : undefined}
@@ -265,10 +195,6 @@ function ToolItem({
   )
 }
 
-/**
- * An `anyOf` list: its tools under one heading, marked found when the check
- * found any of them. Then the others aren't needed, so they aren't problems.
- */
 function AnyOfItem({
   requirement,
   at,
@@ -334,14 +260,12 @@ export function PrerequisitesView({
   readonly props: Props
   readonly markdown: Markdown
   readonly status: BlockStatus | undefined
-  /** What its latest check found, once it has ended (`CheckFindings`). */
   readonly findings?: CheckFindings
   readonly instructionMode: boolean
 }) {
   const message = messageFor(status)
   const drawing: Drawing = {
     markdown,
-    // Instruction mode checks nothing, so it marks each tool unchecked, as today's.
     found: new Map(instructionMode ? [] : Object.entries(findings?.tools ?? {})),
     checked: !instructionMode,
   }

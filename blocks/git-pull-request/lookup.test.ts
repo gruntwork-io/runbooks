@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineCredential, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
-import type { ProviderConfig, ProviderInfo } from "@runbooks/core/credential/provider"
+import { BlockId, defineTask, LookupFailed } from "@runbooks/blocks-core/contract"
 import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -11,10 +10,7 @@ import type { GitClientShape, StatusEntry } from "@runbooks/core/services/GitCli
 import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClientShape } from "@runbooks/core/services/GitLabClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
-import {
-  blockOfStateDir,
-  testCredentialProviders,
-} from "@runbooks/core/test-utils/TestCredentialProviders"
+import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -25,29 +21,24 @@ import {
   makeTestGitLabClient,
 } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import {
+  type Call,
+  COMMON_ACCOUNTS,
+  type Forges,
+  forgeLogin,
+  forgeProvider,
+} from "@runbooks/core/test-utils/forgeLogin"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asCredential, asTask } from "@runbooks/core/test-utils/views"
 import { gitHubPullRequest, gitPullRequest } from "./block.ts"
 import { MAX_LABEL_CHARS, MAX_LABELS } from "./asks.ts"
 
-// GitPullRequest's lookup, the labels its form lists, through the real
-// engine as the window's client asks it: over a fake GitHub and a fake
-// GitLab client that note the token and the host each call was sent, and a
-// fake git that says where each repository's origin is. The token comes
-// from the git credential `gitAuthId` names, goes only to the host origin
-// is on, and never reaches a reply. The dropdown in the window is
-// View.test.tsx's.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** Each account a test signs in as: the provider, the host and the token its sign-in gives. */
 const ACCOUNTS = {
-  gh: { provider: "github", host: "github.com", token: "ghp-fake-token-for-github-1" },
-  ghe: { provider: "github", host: "git.acme.dev", token: "ghp-fake-token-for-ghes-22" },
-  gl: { provider: "gitlab", host: "gitlab.com", token: "glpat-fake-token-for-gitlab-3" },
+  ...COMMON_ACCOUNTS,
   corp: { provider: "gitlab", host: "gitlab.corp.example", token: "glpat-fake-token-corp-66" },
-  // Logins whose host is written as a URL, as a self-hosted instance's sign-in may keep it.
   corpurl: {
     provider: "gitlab",
     host: "https://gitlab.corp.example/",
@@ -58,48 +49,38 @@ const ACCOUNTS = {
     host: "https://git.acme.dev/api/v3",
     token: "ghp-fake-token-ghes-url-88",
   },
-  other: { provider: "bitbucket", host: "bitbucket.org", token: "bb-fake-token-for-other-5" },
-  // Tokens of no shape the redaction knows (ghp_, glpat-): only the lookup's own check hides them.
-  ghplain: { provider: "github", host: "github.com", token: "FAKESECRET1234" },
-  glplain: { provider: "gitlab", host: "gitlab.com", token: "FAKESECRET5678" },
 } as const
 type Account = keyof typeof ACCOUNTS
 
-/**
- * Where each repository's origin is, by the name of the folder its Clone
- * makes. `noorigin` has none; `keys` names no GitHub owner.
- */
+const forge = forgeProvider(ACCOUNTS)
+
+const holdsNoToken = (text: string) => {
+  for (const { token } of Object.values(ACCOUNTS)) expect(text).not.toContain(token)
+}
+
 const REMOTES: Readonly<Record<string, string | undefined>> = {
   infra: "https://github.com/acme/infra.git",
   ghes: "https://git.acme.dev/acme/infra.git",
   lab: "https://gitlab.com/acme/platform/lab.git",
   selfhosted: "https://gitlab.corp.example/acme/infra.git",
   plain: "http://github.com/acme/plain.git",
-  // A remote that holds a token, as one cloned with it typed in does.
   embedded: "https://someone:FAKESECRET1234@github.com/acme/embedded.git",
   embeddedplain: "http://someone:FAKESECRET1234@github.com/acme/embeddedplain.git",
   keys: "git@github.com:../../user/keys.git",
   noorigin: undefined,
-  // A repository whose clone checked out the branch trunk (`RepositoryRef.branch`).
   trunk: "https://github.com/acme/trunk.git",
   late: "https://github.com/acme/late.git",
-  // Origins that name no host: a file:// URL, and a path on this computer.
   filehost: "file:///srv/git/acme/infra.git",
   pathonly: "/srv/git/acme/infra.git",
-  // An origin on plain http whose host is a megabyte long: the words that name it are the lookup's to cut.
   longhost: `http://${"a".repeat(1_000_000)}/acme/infra.git`,
-  // Origins written as ssh:// URLs, one with an SSH port: the token goes to the host alone.
   sshgh: "ssh://git@github.com/acme/infra.git",
   sshcorp: "ssh://git@gitlab.corp.example:2222/acme/infra.git",
   sshgh22: "ssh://git@github.com:22/acme/infra.git",
-  // ssh:// origins on a host no login of the page is for, one with an SSH port.
   sshevil: "ssh://git@evil.example/acme/infra.git",
   sshevil22: "ssh://git@evil.example:22/acme/infra.git",
-  // An origin written scp-like, as git takes an SSH address with no scheme.
   scpgh: "git@github.com:acme/infra.git",
 }
 
-/** Each GitPullRequest block of the page: its tag, the Clone it names, and the account whose login it names. */
 const PAGE = {
   "pr-gh": { repository: "infra", account: "gh" },
   "pr-ghe": { repository: "ghes", account: "ghe" },
@@ -109,9 +90,7 @@ const PAGE = {
   "pr-gheurl": { repository: "ghes", account: "gheurl" },
   "pr-bare": { repository: "infra" },
   "pr-other": { repository: "infra", account: "other" },
-  // A GitHub block locked to GitHub, whose login is GitLab's.
   "pr-locked": { tag: "GitHubPullRequest", repository: "infra", account: "gl" },
-  // GitHub's token for another host than origin's, and origin on plain http.
   "pr-elsewhere": { repository: "infra", account: "ghe" },
   "pr-plain": { repository: "plain", account: "gh" },
   "pr-noorigin": { repository: "noorigin", account: "gh" },
@@ -128,105 +107,21 @@ const PAGE = {
   "pr-sshgh": { repository: "sshgh", account: "gh" },
   "pr-sshcorp": { repository: "sshcorp", account: "corp" },
   "pr-sshgh22": { repository: "sshgh22", account: "gh" },
-  // ssh:// origins on another host than the login's: GitHub Enterprise's token for github.com, and github.com's for evil.example.
   "pr-sshelsewhere": { repository: "sshgh", account: "ghe" },
   "pr-sshevil": { repository: "sshevil", account: "gh" },
   "pr-sshevil22": { repository: "sshevil22", account: "gh" },
-  // An scp-like origin on github.com with GitHub Enterprise's login.
   "pr-scpelsewhere": { repository: "scpgh", account: "ghe" },
 } as const satisfies Record<string, { tag?: string; repository: string; account?: Account }>
 type Page = keyof typeof PAGE
 
-const FORGE_INFO: ProviderInfo = {
-  methods: [
-    {
-      name: "token",
-      label: "Token",
-      fields: [{ name: "token", label: "Token", required: true, secret: true }],
-    },
-  ],
-  levels: [],
-  sources: [],
-  requirements: [],
-  names: ["FORGE_PROVIDER", "FORGE_HOST", "FORGE_TOKEN"],
-}
-
-/** A credential block that gives a git credential for the account its id names. */
-const forgeLogin = defineCredential({
-  name: "ForgeLogin",
-  since: "0.1.0",
-  class: "credential",
-  props: Schema.Struct({}),
-  children: { kind: "none" },
-  references: {},
-  runbookFiles: () => [],
-  provides: ["env"],
-  effects: ["network"],
-  scope: "git",
-  provider: "forge",
-  envNames: ["FORGE_PROVIDER", "FORGE_HOST", "FORGE_TOKEN"],
-  outputs: () => ({}),
-  request: () => ({
-    detect: [],
-    pins: {},
-    requirements: [],
-    settings: {},
-    methods: Option.none(),
-    defaultMethod: Option.none(),
-    methodDefaults: {},
-  }),
-  instruction: () => [],
-  gitCredential: (values) => {
-    const provider = values.get("FORGE_PROVIDER")
-    const host = values.get("FORGE_HOST")
-    const token = values.get("FORGE_TOKEN")
-    return provider === undefined || host === undefined || token === undefined
-      ? Option.none()
-      : Option.some({ provider: Redacted.value(provider), host: Redacted.value(host), token })
-  },
-})
-
-const forge = (config: ProviderConfig) => {
-  const account = ACCOUNTS[blockOfStateDir(config.stateDir) as Account]
-  const given = (name: string, value: string, sensitive: boolean) => ({
-    name,
-    value: Redacted.make(value),
-    sensitive,
-    to: ["env" as const],
-    file: false,
-  })
-  return {
-    info: FORGE_INFO,
-    signIn: () =>
-      Stream.make({
-        _tag: "SignedIn" as const,
-        identity: { principal: "ada", kind: "user" as const, method: "token", targets: {} },
-      }),
-    env: Effect.succeed({
-      values: [
-        given("FORGE_PROVIDER", account.provider, false),
-        given("FORGE_HOST", account.host, false),
-        given("FORGE_TOKEN", account.token, true),
-      ],
-      expiresAt: Option.none(),
-    }),
-  }
-}
-
-/** What git and the disk say of a repository: what changed, the files as they are, and the commits ahead of each ref. */
 interface World {
   readonly status: ReadonlyArray<StatusEntry>
-  /** The files on disk, by their path in the repository. */
   readonly files?: Readonly<Record<string, string>>
-  /** git's line counts of the tracked files it is asked about. */
   readonly counts?: GitClientShape["diffCounts"]
-  /** git's count of the commits `HEAD` has that `ref` doesn't. */
   readonly ahead: (ref: string) => ReturnType<GitClientShape["countCommitsNotIn"]>
-  /** git can't list the changes: its failure. */
   readonly unreadable?: GitError
 }
 
-/** A clone that checked out the branch trunk, as GitClone's does of the branch it cloned. */
 const checkout = defineTask({
   name: "Checkout",
   since: "0.1.0",
@@ -247,38 +142,19 @@ const checkout = defineTask({
   instruction: () => [],
 })
 
-/** What a fake client was asked: the call, its arguments, and the token and host it was sent. */
-interface Call {
-  readonly call: string
-  readonly token: string
-  readonly host: string | undefined
-  /** The arguments between the token and the host: the owner and repository. */
-  readonly args: ReadonlyArray<unknown>
-}
-
-interface Forges {
-  readonly github?: Partial<GitHubClientShape>
-  readonly gitlab?: Partial<GitLabClientShape>
-}
-
 interface Lookups {
   readonly person: EngineClient
   readonly agent: EngineClient
   readonly session: SessionId
   readonly calls: Array<Call>
-  /** The folders git was asked for the origin of. */
   readonly asked: Array<string>
-  /** The folders git was asked for the changes of, and the refs it was asked to count commits since. */
   readonly changed: Array<string>
   readonly counted: Array<string>
-  /** Signs `account` in, and waits for `block`, which names its login, to be ready to run. */
   readonly signIn: (account: Account, block: Page) => Effect.Effect<void, unknown>
   readonly ask: (block: Page, request: unknown) => Effect.Effect<unknown, unknown>
-  /** The reply, as the one JSON string every client is sent. */
   readonly wire: (reply: unknown) => string
 }
 
-/** The runbook: each account's login, each repository's Clone, and the page's blocks. */
 const runbook = (): string =>
   [
     ...(Object.keys(ACCOUNTS) as Array<Account>).map((id) => `<ForgeLogin id="${id}" />`),
@@ -296,14 +172,11 @@ const runbook = (): string =>
     ),
   ].join("\n\n")
 
-/** A session of the page over the fake forges, with every Clone but `late` run. */
 const withLookups = <A>(
   forges: Forges,
   use: (lookups: Lookups) => Effect.Effect<A, unknown>,
   options: {
-    /** The app's reading of the system's trust store, which only the app gives (`SystemTrust`). */
     readonly appTrust?: SystemTrustShape
-    /** What git and the disk say of the repository `infra` and `trunk` hold: none unless given, and git is then asked nothing. */
     readonly world?: World
   } = {},
 ): Promise<A> => {
@@ -319,7 +192,6 @@ const withLookups = <A>(
     host: string | undefined,
     args: ReadonlyArray<unknown>,
   ) => calls.push({ call, token, host, args })
-  /** `client`'s calls, each noting the token and host it was sent as it answers. */
   const noting = (client: Readonly<Record<string, unknown>> | undefined) =>
     Object.fromEntries(
       Object.entries(client ?? {}).map(([name, call]) => [
@@ -373,9 +245,7 @@ const withLookups = <A>(
       }),
   })
   const base = testFileSystem({ [RUNBOOK]: runbook() }, ["/rb"])
-  // The repository's files, wherever the engine puts its folder: read by their path in it.
   const inRepository = /^.*\/(?:infra|trunk)\//
-  /** What the world holds of the file at `at`, a path under the repository. */
   const heldAt = (at: string) => world?.files?.[at.replace(inRepository, "")]
   const files = {
     ...base,
@@ -450,7 +320,6 @@ const withLookups = <A>(
               block: blockId(account),
               action: { _tag: "SignIn", method: "token", fields: { token: Redacted.make("x") } },
             })
-            // The block waits for its Clone too, which one of the page's never gets.
             const waits = PAGE[block].repository === "late"
             for (let attempt = 0; attempt < 200; attempt++) {
               const view = yield* person.GetBlock({ session, block: blockId(account) })
@@ -478,11 +347,20 @@ const withLookups = <A>(
           counted,
           signIn,
           ask: (block, request) =>
-            person.Lookup({
-              session,
-              block: blockId(block),
-              request: request as never,
-            }),
+            person
+              .Lookup({
+                session,
+                block: blockId(block),
+                request: request as never,
+              })
+              .pipe(
+                Effect.tap((reply) => Effect.sync(() => holdsNoToken(JSON.stringify(reply)))),
+                Effect.tapError((failure) =>
+                  Effect.sync(() =>
+                    holdsNoToken(failure instanceof LookupFailed ? failure.message : ""),
+                  ),
+                ),
+              ),
           wire: (reply) => JSON.stringify(reply),
         })
       }),
@@ -492,7 +370,6 @@ const withLookups = <A>(
 
 const LABELS = { _tag: "Labels" } as const
 
-/** Forges whose labels are `names`, wherever they are asked: all of them, unless `truncated` says the forge had more than it read. */
 const labelled = (names: ReadonlyArray<string>, truncated = false): Forges => ({
   github: { listLabels: () => Effect.succeed({ names: [...names], truncated }) },
   gitlab: { listLabels: () => Effect.succeed({ names: [...names], truncated }) },
@@ -633,7 +510,6 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
   })
 
   it("lists the labels a forge read of a list longer than it reads, sorted and cut as for any list, and says it is cut", async () => {
-    // Ten thousand names, the 100 pages of 100 a forge's client reads, in the reverse of their order.
     const name = (at: number) => `label-${String(at).padStart(5, "0")}`
     const read = Array.from({ length: 10_000 }, (_, at) => name(at)).reverse()
     for (const block of ["pr-gh", "pr-gl"] as const)
@@ -676,7 +552,6 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
       "del\u007f",
       "c1\u0085",
       "half\ud800",
-      // Characters a reader doesn't see are the window's to mark, not the lookup's to drop.
       `right${String.fromCodePoint(0x202e)}left`,
     ]
     await withLookups(labelled(names), ({ ask, signIn }) =>
@@ -708,7 +583,6 @@ describe("GitPullRequest's lookup, for the labels of a repository", () => {
 })
 
 describe("GitPullRequest's lookup, when there is no list to give", () => {
-  /** Forges that fail the test if they are asked for anything. */
   const never: Forges = {
     github: { listLabels: () => Effect.die("GitHub was asked") },
     gitlab: { listLabels: () => Effect.die("GitLab was asked") },
@@ -953,10 +827,6 @@ describe("GitPullRequest's lookup, when the forge says no", () => {
     expect(await certificateFailure()).toContain("NODE_EXTRA_CA_CERTS")
   })
 
-  /**
-   * Each way a forge's words quote the token the lookup sent: a 401, a 429
-   * rate limit, and a 403 that asks to wait.
-   */
   const QUOTING = [
     ["a 401", { status: 401 }],
     ["a rate limit", { status: 429, rateLimited: true }],
@@ -1020,7 +890,6 @@ describe("GitPullRequest's lookup, for GitLab's token", () => {
 
 const CHANGES = { _tag: "Changes" } as const
 
-/** A tracked file's line counts, as git gives them. */
 const tracked = (path: string, [additions, deletions]: [number, number]) => ({
   path,
   additions,
@@ -1054,7 +923,6 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
             _tag: "Changes",
             files: 2,
             counted: 2,
-            // added.txt +2; main.tf a, x -> a, b, c: +2 -1.
             additions: 4,
             deletions: 1,
             nested: [],
@@ -1068,7 +936,6 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
           expect(changed).toHaveLength(1)
           expect(changed[0]).toMatch(/^\/work\/.+\/infra$/)
           expect(counted).toEqual(["refs/remotes/origin/main"])
-          // No origin was read and no forge asked: nothing here needs a login.
           expect(asked).toEqual([])
           expect(calls).toEqual([])
         }),
@@ -1102,7 +969,6 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
             "refs/remotes/origin/trunk",
             "refs/remotes/origin/release",
           ])
-          // A clone that checked out no branch (a tag, a commit) leaves none to count from.
           counted.length = 0
           expect(yield* ask("pr-bare", CHANGES)).toMatchObject({ _tag: "Changes", ahead: 0 })
           expect(counted).toEqual([])
@@ -1164,7 +1030,6 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
             deletions: 0,
             nested: ["vendor", "z-lib"],
             nestedCount: 2,
-            // The first 50 files, which the reply names with how each changed.
             listed: paths.slice(0, 50).map((path) => ({ path, change: "created" })),
             ahead: 0,
           })
@@ -1178,7 +1043,6 @@ describe("GitPullRequest's lookup, for the changes a request would commit", () =
       {},
       ({ ask, changed, signIn }) =>
         Effect.gen(function* () {
-          // The engine asks the login the block names to be signed in, whatever is asked of it.
           yield* signIn("gh", "pr-late")
           expect(yield* ask("pr-late", CHANGES)).toEqual({ _tag: "NoRepository" })
           expect(changed).toEqual([])

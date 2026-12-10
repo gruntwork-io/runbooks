@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Cause, Effect, Exit } from "effect"
 import { oneReadAtATime } from "./oneReadAtATime.ts"
 
-/** Rejections no one handled while a test ran. */
 let unhandled: Array<unknown>
 const hear = (reason: unknown) => unhandled.push(reason)
 beforeEach(() => {
@@ -13,7 +12,6 @@ afterEach(() => {
   process.off("unhandledRejection", hear)
 })
 
-/** The defect an ask ended with, or its answer. */
 const endOf = async <A>(ask: () => Effect.Effect<A>) => {
   const exit = await Effect.runPromiseExit(ask())
   return Exit.isSuccess(exit) ? { answer: exit.value } : { defect: Cause.squash(exit.cause) }
@@ -29,7 +27,7 @@ describe("oneReadAtATime", () => {
     })
     expect(await endOf(ask)).toEqual({ defect: broken })
     expect(await endOf(ask)).toEqual({ answer: 2 })
-    // Let a rejection no one handled surface before looking.
+    // Bun reports an unhandled rejection only after a timer turn: wait one, or the check below sees none.
     await new Promise((resolve) => {
       setTimeout(resolve, 0)
     })

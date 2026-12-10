@@ -1,12 +1,6 @@
-/**
- * A main for the window's tests, at the bridge: it answers each command the
- * engine client sends, and sends chunks down the streams the client opened,
- * as JSON, the way main's server end does. Every answer and chunk arrives on
- * a later turn.
- */
-import type { EngineBridge } from "./engine.ts"
+import { Effect, Stream } from "effect"
+import { type EngineBridge, makeEngineClient } from "./engine.ts"
 
-/** A command the client sent, as main reads it. */
 export interface Asked {
   readonly tag: string
   readonly payload: unknown
@@ -14,7 +8,6 @@ export interface Asked {
 
 const FAILURE: unique symbol = Symbol("failure")
 
-/** A cause as main encodes it: a failure with a typed error, or a defect. */
 type EncodedCause = ReadonlyArray<
   | { readonly _tag: "Fail"; readonly error: unknown }
   | { readonly _tag: "Die"; readonly defect: unknown }
@@ -22,10 +15,8 @@ type EncodedCause = ReadonlyArray<
 
 const failing = (cause: EncodedCause) => ({ [FAILURE]: cause })
 
-/** An answer that fails its command with `error`, encoded. */
 export const fails = (error: unknown) => failing([{ _tag: "Fail", error }])
 
-/** An answer that fails its command with a defect, as main sends one: `{ name, message }`. */
 export const dies = (defect: { readonly name: string; readonly message: string }) =>
   failing([{ _tag: "Die", defect }])
 
@@ -34,7 +25,6 @@ const failureOf = (value: unknown): { readonly cause: unknown } | undefined =>
     ? { cause: value[FAILURE] }
     : undefined
 
-/** What a stream command opened: its request, to send chunks down. */
 interface Opened {
   readonly tag: string
   readonly requestId: string
@@ -42,24 +32,13 @@ interface Opened {
 
 export interface FakeMain {
   readonly bridge: EngineBridge
-  /** Every command the client sent, in order. */
   readonly asked: ReadonlyArray<Asked>
-  /** The command of each request the client interrupted, in order. */
   readonly interrupted: ReadonlyArray<string>
-  /** How many chunks the client has acked on the open streams of `tag`: one for each it has taken in. */
   readonly acked: (tag: string) => number
-  /** Sends `values`, encoded, as one chunk down each open stream of `tag`. */
   readonly stream: (tag: string, values: ReadonlyArray<unknown>) => void
-  /** Ends each open stream of `tag`: done, or failed with `failure` (`fails`, `dies`). */
   readonly end: (tag: string, failure?: unknown) => void
 }
 
-/**
- * A main whose `answer` gives each command's encoded success value, or
- * `fails(error)`. A command in `streams` is answered with chunks
- * (`stream`), and one `answer` gives `undefined` for is not answered, or a
- * promise for, once it settles to an answer.
- */
 export function fakeMain(
   answer: (tag: string, payload: unknown) => unknown,
   streams: ReadonlySet<string> = new Set(["Events", "WatchSettings"]),
@@ -145,3 +124,44 @@ export function fakeMain(
     },
   }
 }
+
+export const SETTINGS_VIEW = {
+  settings: {
+    theme: "system",
+    instructionMode: false,
+    runbookWidth: null,
+    askAboutGeneratedFiles: true,
+    caBundleFile: null,
+    proxy: null,
+    agentAccess: false,
+    confirmAgentRuns: true,
+    hiddenInRunbooks: [],
+  },
+  file: "/user data/settings.json",
+  problems: [],
+}
+
+const MOST_CHUNKS = 1_000
+const TURNS = 250
+
+const until = (done: () => boolean) =>
+  Effect.gen(function* () {
+    for (let turn = 0; turn < TURNS && !done(); turn++) yield* Effect.sleep("2 millis")
+    return done()
+  })
+
+export const streamBuffer = Effect.gen(function* () {
+  const main = fakeMain(() => undefined)
+  const client = yield* makeEngineClient(main.bridge)
+  yield* client.WatchSettings().pipe(
+    Stream.mapEffect(() => Effect.never),
+    Stream.runDrain,
+    Effect.forkScoped,
+  )
+  yield* until(() => main.asked.length > 0)
+  for (let sent = 1; sent <= MOST_CHUNKS; sent++) {
+    main.stream("WatchSettings", [SETTINGS_VIEW])
+    if (!(yield* until(() => main.acked("WatchSettings") >= sent))) return sent - 1
+  }
+  return MOST_CHUNKS
+}).pipe(Effect.scoped)

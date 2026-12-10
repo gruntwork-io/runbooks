@@ -1,10 +1,3 @@
-/**
- * The command line reference page lists what a script relies on: each
- * command's flags, the `RUNBOOKS_` variables, the exit codes, and the
- * reports' fields and failures. These tests hold the page to the contract,
- * so a flag, variable or exit code added to contract.ts is one the page
- * names, and the page names none the CLI does not have.
- */
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import { constants } from "node:os"
@@ -19,7 +12,6 @@ const PAGE = path.resolve(
 )
 const page = () => readFileSync(PAGE, "utf8")
 
-/** The page's section under `heading`, to the next heading of its level or above. */
 function section(heading: string): string {
   const lines = page().split("\n")
   const start = lines.indexOf(heading)
@@ -31,7 +23,6 @@ function section(heading: string): string {
   return lines.slice(start, end === -1 ? undefined : end).join("\n")
 }
 
-/** The flags `runbooks <command> --help` lists under `title`: each long name and its alias. */
 async function helpFlags(command: string, title: "FLAGS" | "GLOBAL FLAGS"): Promise<string[]> {
   const { stdout } = await runCliForTest([command, "--help"], {
     registry: TOY_REGISTRY,
@@ -43,10 +34,8 @@ async function helpFlags(command: string, title: "FLAGS" | "GLOBAL FLAGS"): Prom
   )
 }
 
-/** Each `--flag` the text names in code. */
 const namedFlags = (text: string) => [...text.matchAll(/`(--[\w-]+)/gu)].map(([, flag]) => flag!)
 
-/** The values of a table's first column, as code. */
 const firstColumn = (text: string) =>
   [...text.matchAll(/^\| `([^`]+)`/gmu)].map(([, value]) => value!)
 

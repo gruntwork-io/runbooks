@@ -2,14 +2,6 @@
 
 set -euo pipefail
 
-# Script to generate a GitHub Actions step summary for release uploads.
-# Usage: generate-upload-summary.sh <artifacts-directory>
-# Environment variables:
-#   VERSION: Release version/tag
-#   RELEASE_ID: GitHub release ID
-#   IS_DRAFT: Whether the release is a draft
-#   GITHUB_STEP_SUMMARY: Path to GitHub step summary file
-
 function main {
 	local -r bin_dir="${1:-artifacts}"
 
@@ -34,7 +26,6 @@ function main {
 EOF
 
 		if [[ -f "$bin_dir/SHA256SUMS" ]]; then
-			# SHA256SUMS lines are "<hash>  <filename>"; render as a table.
 			while read -r hash file; do
 				# shellcheck disable=SC2016  # %s are printf placeholders, not shell vars
 				[[ -n "$file" ]] && printf '| %s | `%s` |\n' "$file" "$hash"

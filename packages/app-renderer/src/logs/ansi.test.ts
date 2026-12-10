@@ -1,42 +1,24 @@
 import { describe, expect, it } from "bun:test"
-import { markedInvisible } from "@runbooks/core/protocol"
+import { LIMITS, markedInvisible } from "@runbooks/core/protocol"
 import { shownText, stripAnsi, stripNonColorAnsi } from "./ansi.ts"
-
-// The escape sequences in a run's log. Today's tests (web/src/lib/logs.test.ts)
-// are their specification, and today's ANSI_REGEX, as main's draft #1748
-// fixes it, the oracle the scanner must agree with.
 
 const ESC = "\u001b"
 const BEL = "\u0007"
-/** OSC's other end: ESC \. */
 const ST = `${ESC}\\`
 
-/**
- * ANSI_REGEX as main's draft #1748 has it (web/src/lib/logs.ts at a7dd3230,
- * from `gh pr diff 1748 -R gruntwork-io/runbooks`), built around its control
- * characters: an OSC ends at its first BEL or ST. A test's reference only;
- * the app strips with ansi.ts. #1748 is a draft, in no release: if its
- * regex changes before it merges, this copy and the parity target move.
- */
-const PR_1748 = new RegExp(
+const REFERENCE_ANSI = new RegExp(
   String.raw`${ESC}(?:\[[0-9;?]*[a-zA-Z]|\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)|\][^${ESC}]*|[()*/+-].|[a-zA-Z])`,
   "g",
 )
 
-/** Today's stripNonColorAnsi, from its CHARSET_REGEX and OSC_REGEX. */
-const todayNonColor = (text: string) =>
+const referenceNonColor = (text: string) =>
   text
     .replace(new RegExp(String.raw`${ESC}[()*/+-].?`, "g"), "")
     .replace(new RegExp(String.raw`${ESC}\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)?`, "g"), "")
 
-/**
- * Today's shownText, from its regexes (ANSI_REGEX as #1748 has it), but for
- * one change: a line without colour shows without its escape sequences, as
- * today's LinkifiedText draws it, where today's search matched them.
- */
-function todayShown(text: string): string {
-  const cleaned = todayNonColor(text)
-  if (!cleaned.includes(`${ESC}[`)) return cleaned.replace(PR_1748, "")
+function referenceShown(text: string): string {
+  const cleaned = referenceNonColor(text)
+  if (!cleaned.includes(`${ESC}[`)) return cleaned.replace(REFERENCE_ANSI, "")
   let erased = cleaned
   for (let before = ""; before !== erased;) {
     before = erased
@@ -55,7 +37,6 @@ function todayShown(text: string): string {
   )
 }
 
-/** `count` strings of up to `length` characters from `alphabet`, the same each run. */
 function strings(alphabet: ReadonlyArray<string>, count: number, length: number): string[] {
   let seed = 7
   const next = () => {
@@ -77,7 +58,6 @@ describe("stripAnsi", () => {
     expect(stripAnsi("\x1b(Breset")).toBe("reset")
   })
 
-  // main's draft #1748's cases.
   it("keeps the text of a link (OSC 8) ended by BEL or ST", () => {
     expect(stripAnsi("see \x1b]8;;http://a\x07docs\x1b]8;;\x07 end")).toBe("see docs end")
     expect(stripAnsi("see \x1b]8;;http://a\x1b\\docs\x1b]8;;\x1b\\ end")).toBe("see docs end")
@@ -89,8 +69,8 @@ describe("stripAnsi", () => {
   })
 
   it("keeps the text of a link whose URI runs as long as a log line may", () => {
-    // A log line holds up to 16,384 units (protocol.ts); this one is longer.
     const uri = `https://example.com/${"a".repeat(100_000)}`
+    expect(uri.length).toBeGreaterThan(LIMITS.maxLogLineLength)
     const params = "0;".repeat(10_000)
     expect(stripAnsi(`see \x1b]8;;${uri}\x1b\\docs\x1b]8;;\x1b\\ end`)).toBe("see docs end")
     expect(stripAnsi(`see \x1b]8;;${uri}\x07docs\x1b]8;;\x07 end`)).toBe("see docs end")
@@ -104,12 +84,11 @@ describe("stripAnsi", () => {
   })
 })
 
-describe("stripAnsi, against #1748's regex", () => {
+describe("stripAnsi, against a reference regex", () => {
   const agrees = (text: string) =>
-    expect([text, stripAnsi(text)]).toEqual([text, text.replace(PR_1748, "")])
+    expect([text, stripAnsi(text)]).toEqual([text, text.replace(REFERENCE_ANSI, "")])
 
   it("reads an OSC up to its first BEL or ST, else up to the next ESC", () => {
-    // A link (OSC 8) ended by STs keeps its text, as the log view shows it.
     const link = `${ESC}]8;;https://example.com${ST}link${ESC}]8;;${ST} done`
     agrees(link)
     expect(stripAnsi(link)).toBe("link done")
@@ -125,13 +104,12 @@ describe("stripAnsi, against #1748's regex", () => {
     agrees(`${ESC}1`)
   })
 
-  it("takes out what #1748's takes out, from text made of the characters sequences are made of", () => {
+  it("takes out what the reference regex takes out, from text made of the characters sequences are made of", () => {
     const alphabet = [ESC, ESC, BEL, "[", "]", "(", "B", "m", "3", ";", "\\", "\n", "a"]
     for (const text of strings(alphabet, 20_000, 16)) agrees(text)
   })
 })
 
-/** A source of 32-bit numbers, the same for a seed (mulberry32). */
 function numbers(seed: number): () => number {
   let state = seed >>> 0
   return () => {
@@ -142,16 +120,9 @@ function numbers(seed: number): () => number {
   }
 }
 
-/** Each character from `from` to `to`, as a string of one UTF-16 unit. */
 const range = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, n) => String.fromCharCode(from + n))
 
-/**
- * What the generated text is made of: ESC, BEL and ST alone; CSI and OSC
- * sequences whole, cut short and unended; character sets; invisible
- * characters (zero width, bidi controls); C0 and C1 controls; the line
- * terminators a regex's `.` does not match; lone surrogates; and text.
- */
 const PIECES: ReadonlyArray<string> = [
   ESC,
   BEL,
@@ -203,11 +174,9 @@ const PIECES: ReadonlyArray<string> = [
   "\u6f22",
 ]
 
-/** The seed of the generated text: a failure names it, and the same seed makes the same text. */
-const SEED = 1748
+const SEED = 7919
 
-describe("stripAnsi, against #1748's regex, on generated text", () => {
-  /** Text of `size` UTF-16 units or more, of pieces drawn by `next`. */
+describe("stripAnsi, against a reference regex, on generated text", () => {
   const textOf = (next: () => number, size: number) => {
     let text = ""
     while (text.length < size) text += PIECES[next() % PIECES.length] ?? ""
@@ -224,7 +193,7 @@ describe("stripAnsi, against #1748's regex, on generated text", () => {
     expect(texts.filter((text) => text.length > 10_240)).toHaveLength(129)
     expect(texts.at(-1)?.length).toBeGreaterThanOrEqual(1_048_576)
     const differ = texts.flatMap((text, n) =>
-      stripAnsi(text) === text.replace(PR_1748, "")
+      stripAnsi(text) === text.replace(REFERENCE_ANSI, "")
         ? []
         : [text.length <= 200 ? JSON.stringify(text) : `text ${n}, ${text.length} units`],
     )
@@ -240,10 +209,10 @@ describe("stripNonColorAnsi", () => {
     expect(stripNonColorAnsi(`${ESC}]0;title${ESC}\\done`)).toBe("done")
   })
 
-  it("takes out what today's takes out", () => {
+  it("takes out what a reference for character set designations and OSC sequences takes out, from random text", () => {
     const alphabet = [ESC, ESC, BEL, "[", "]", "(", "+", "B", "m", "\\", "\n", "a"]
     for (const text of strings(alphabet, 20_000, 16))
-      expect([text, stripNonColorAnsi(text)]).toEqual([text, todayNonColor(text)])
+      expect([text, stripNonColorAnsi(text)]).toEqual([text, referenceNonColor(text)])
   })
 })
 
@@ -258,7 +227,7 @@ describe("shownText", () => {
     expect(shownText(`ok${ESC}M next`)).toBe("ok next")
   })
 
-  it("is what today's shows, each character a reader doesn't see in it written as its code point, from text made of the characters lines are made of", () => {
+  it("is what a reference shows, each character a reader doesn't see in it written as its code point, from random text made of the characters lines are made of", () => {
     const alphabet = [
       ESC,
       ESC,
@@ -278,6 +247,6 @@ describe("shownText", () => {
       " ",
     ]
     for (const text of strings(alphabet, 20_000, 16))
-      expect([text, shownText(text)]).toEqual([text, markedInvisible(todayShown(text))])
+      expect([text, shownText(text)]).toEqual([text, markedInvisible(referenceShown(text))])
   })
 })

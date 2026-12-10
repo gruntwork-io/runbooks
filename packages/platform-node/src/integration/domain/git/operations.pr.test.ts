@@ -1,12 +1,3 @@
-/**
- * The PR/MR flow: the shared git half (runGitSteps, reached through
- * createPullRequest and createMergeRequest) and GitHub labeling.
- *
- * The resume tests stub GitClient to pin the step sequence; the last block
- * drives the live GitCliClient against real repositories, because the bug it
- * guards (a retry dying on "a branch named … already exists") only shows up
- * with real git state left behind by a failed attempt.
- */
 import { describe, it, expect, beforeEach, afterEach, setDefaultTimeout } from "bun:test"
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
@@ -27,13 +18,12 @@ import {
   GitLabApiError,
   PullRequestAlreadyOpen,
 } from "@runbooks/core/errors"
+import { REAL_GIT_TEST_TIMEOUT_MS } from "@runbooks/core/test-utils/realProcessTimeout"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// These tests spawn real git/ssh processes, which a loaded full-suite run can
-// stall past bun's 5 s default; 30 s matches the other real-git tests.
-setDefaultTimeout(30_000)
+setDefaultTimeout(REAL_GIT_TEST_TIMEOUT_MS)
 
 const params: CreatePullRequestParams = {
   owner: "acme",
@@ -49,10 +39,6 @@ const params: CreatePullRequestParams = {
 
 const openedPr = (p: PullRequestParams) =>
   Effect.succeed({ url: "https://github.com/acme/infra/pull/42", number: 42, branch: p.headBranch })
-
-// ---------------------------------------------------------------------------
-// runGitSteps: guard and resume
-// ---------------------------------------------------------------------------
 
 describe("runGitSteps", () => {
   it("resumes on the head branch when HEAD is already on it: no checkout -b, commits what is staged, pushes", async () => {
@@ -86,10 +72,7 @@ describe("runGitSteps", () => {
     const layer = makeTestLayer({
       git: {
         getCurrentBranch: () => Effect.succeed("runbook/123"),
-        // An embedded repo left out of staging stays untracked; it must not
-        // count as something to commit.
         status: () => Effect.succeed([{ path: "sub/", status: "??" }]),
-        // The earlier attempt's commit is still ahead of the base.
         hasCommitsNotIn: () => Effect.succeed(true),
         createBranch: () => Effect.sync(() => void steps.push("createBranch")),
         stageAll: () => Effect.sync(() => void steps.push("stageAll")),
@@ -132,7 +115,6 @@ describe("runGitSteps", () => {
       git: {
         getCurrentBranch: () => Effect.succeed("runbook/122"),
         status: () => Effect.succeed([]),
-        // No origin/main (e.g. origin was never fetched); the local main is behind HEAD.
         hasCommitsNotIn: (_repoPath, ref) =>
           Effect.suspend(() => {
             refs.push(ref)
@@ -142,7 +124,6 @@ describe("runGitSteps", () => {
                 )
               : Effect.succeed(true)
           }),
-        // A failed push's commits: not on origin.
         hasCommitsNotOnRemote: () => Effect.succeed(true),
         createBranch: () => Effect.sync(() => void steps.push("createBranch")),
         stageAll: () => Effect.sync(() => void steps.push("stageAll")),
@@ -165,7 +146,6 @@ describe("runGitSteps", () => {
     const layer = makeTestLayer({
       git: {
         getRemoteUrl: () => Effect.succeed("https://gitlab.com/acme/infra.git"),
-        // HEAD is on the branch an MR was opened from.
         getCurrentBranch: () => Effect.succeed("runbook/122"),
         status: () => Effect.succeed([]),
         hasCommitsNotIn: () => Effect.succeed(true),
@@ -210,8 +190,6 @@ describe("runGitSteps", () => {
   ])("refuses a head branch that is %s before touching git", async (_label, branches) => {
     const steps: string[] = []
 
-    // HEAD is on the requested head branch, i.e. exactly the state in which
-    // resuming would otherwise commit and push straight to it.
     const layer = makeTestLayer({
       git: {
         getCurrentBranch: () => Effect.succeed(branches.headBranch),
@@ -273,13 +251,7 @@ describe("runGitSteps", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// A PR/MR that is already open for the head branch
-// ---------------------------------------------------------------------------
-
 describe("head branch with an open PR/MR", () => {
-  // HEAD is still on the branch a PR/MR was opened from (e.g. "Create another"
-  // with the same name), so the run resumes and pushes onto that branch.
   const onOpenBranch = (steps: string[]) => ({
     getRemoteUrl: () => Effect.succeed("https://gitlab.com/acme/infra.git"),
     getCurrentBranch: () => Effect.succeed("runbook/123"),
@@ -305,8 +277,6 @@ describe("head branch with an open PR/MR", () => {
     headBranch: "runbook/123",
   }
 
-  // Since 0.34.0 (main's #1602) the app takes the request already open
-  // from the branch.
   it("gives the pull request open from the branch, found on the PR's own host, its labels as they are", async () => {
     const steps: string[] = []
     const logs: string[] = []
@@ -391,7 +361,6 @@ describe("head branch with an open PR/MR", () => {
       makeTestLayer({
         git: {
           ...onOpenBranch(steps),
-          // Nothing staged, and the branch's commits are ahead of main.
           status: () => Effect.succeed([]),
           hasCommitsNotIn: () => Effect.succeed(true),
           hasCommitsNotOnRemote: () => Effect.succeed(remoteLacks),
@@ -420,7 +389,6 @@ describe("head branch with an open PR/MR", () => {
     expect(logs).toContain(
       "A pull request from runbook/123 is already open (#20), and this run had no new changes to commit and no commits to push, so it is as it was.",
     )
-    // Commits a failed push left, which origin lacks, are a change.
     const pushed = await Effect.runPromise(
       createPullRequest("tok", params).pipe(Effect.provide(prs(true))),
     )
@@ -522,10 +490,6 @@ describe("head branch with an open PR/MR", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// createPullRequest: labels
-// ---------------------------------------------------------------------------
-
 describe("createPullRequest labels", () => {
   const gitOk = {
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
@@ -536,7 +500,6 @@ describe("createPullRequest labels", () => {
   }
 
   it("asks for the pull request with its labels, on the PR's own host (GitHub Enterprise)", async () => {
-    // Without the host, the labels' request would take the GHES token to api.github.com.
     const asked: Array<{ labels: ReadonlyArray<string> | undefined; host: string | undefined }> = []
 
     const layer = makeTestLayer({
@@ -605,40 +568,26 @@ describe("createPullRequest labels", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Real git: a retry after a failed push
-// ---------------------------------------------------------------------------
-
-/** Run git with deterministic config, independent of the machine's. */
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync(
-    "git",
-    ["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args],
-    { cwd, stdio: ["pipe", "pipe", "pipe"] },
-  ).toString()
-}
-
 describe("createPullRequest retry (real git)", () => {
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync("git", ["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], {
+      cwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: process.env,
+    }).toString()
+
   let tmp: string
   let work: string
   let remote: string
-  /** `remote` as a hosted remote: Runbooks refuses to push to one on this machine. */
   let hosted: string
-  /** Stands in for ssh to the host: runs the command git asks the remote to run, here. */
   let fakeSsh: string
 
-  // git (the helper above and the live GitCliClient alike) runs with a
-  // sandboxed HOME and no global or system config.
   const SANDBOX_VARS = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] as const
   const originalEnv: Record<string, string | undefined> = {}
 
-  // The head branch of each PR the stubbed GitHub API opened, in order.
   let opened: string[] = []
-  // Makes the next PR call fail, as a flaky API would, after the push.
   let failNextPr = false
 
-  // Live git and filesystem; only the GitHub API is stubbed. validateToken is
-  // left unconfigured, so the commit uses the repo's own identity below.
   const layer = Layer.mergeAll(
     GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
     NodeFileSystemLive,
@@ -698,8 +647,6 @@ describe("createPullRequest retry (real git)", () => {
     const retryParams = { ...params, repoPath: work }
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
 
-    // Attempt 1: origin points nowhere, so the push fails after the branch was
-    // created and the change committed on it.
     git(work, "remote", "add", "origin", `ssh://runbooks.test${path.join(tmp, "missing.git")}`)
     const first = await Effect.runPromise(
       createPullRequest("tok", retryParams).pipe(Effect.result, Effect.provide(layer)),
@@ -707,7 +654,6 @@ describe("createPullRequest retry (real git)", () => {
     expect(first._tag).toBe("Failure")
     expect(git(work, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("runbook/123")
 
-    // Attempt 2: same branch name, remote fixed, nothing new to stage.
     git(work, "remote", "set-url", "origin", hosted)
     const logs: string[] = []
     const second = await Effect.runPromise(
@@ -719,14 +665,12 @@ describe("createPullRequest retry (real git)", () => {
 
     expect(second).toMatchObject({ _tag: "Success", success: { number: 42 } })
     expect(logs).toContain("Resuming on existing branch runbook/123…")
-    // The commit from attempt 1 reached the remote.
     expect(git(remote, "show", "--name-only", "--format=", "runbook/123").trim()).toBe(
       "generated.tf",
     )
   })
 
   it("commits and pushes a repository with no commit yet whose branch already has the head branch's name", async () => {
-    // `git init`, then the branch HEAD names is the head branch: nothing to resume, nothing to create.
     const fresh = path.join(tmp, "fresh")
     fs.mkdirSync(fresh)
     git(fresh, "init")
@@ -754,7 +698,6 @@ describe("createPullRequest retry (real git)", () => {
   it("pushes the failed attempt's commit under a new branch name", async () => {
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
 
-    // Attempt 1 fails at the push, leaving the change committed on runbook/123.
     git(work, "remote", "add", "origin", `ssh://runbooks.test${path.join(tmp, "missing.git")}`)
     const first = await Effect.runPromise(
       createPullRequest("tok", { ...params, repoPath: work }).pipe(
@@ -764,7 +707,6 @@ describe("createPullRequest retry (real git)", () => {
     )
     expect(first._tag).toBe("Failure")
 
-    // Attempt 2: a new name, with nothing left to stage.
     git(work, "remote", "set-url", "origin", hosted)
     const logs: string[] = []
     const second = await Effect.runPromise(
@@ -788,8 +730,6 @@ describe("createPullRequest retry (real git)", () => {
     git(work, "-c", `core.sshCommand=${fakeSsh}`, "push", "-u", "origin", "main")
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
 
-    // Attempt 1 succeeds: runbook/123 is pushed and its PR opened. HEAD stays
-    // on runbook/123.
     const first = await Effect.runPromise(
       createPullRequest("tok", { ...params, repoPath: work }).pipe(
         Effect.result,
@@ -798,7 +738,6 @@ describe("createPullRequest retry (real git)", () => {
     )
     expect(first).toMatchObject({ _tag: "Success", success: { branch: "runbook/123" } })
 
-    // "Create another" fills in a new name; nothing changed since.
     const second = await Effect.runPromise(
       createPullRequest("tok", { ...params, headBranch: "runbook/124", repoPath: work }).pipe(
         Effect.result,
@@ -812,11 +751,9 @@ describe("createPullRequest retry (real git)", () => {
       const stderr = (second.failure as GitError).stderr
       expect(stderr).toStartWith("Nothing to commit")
       expect(stderr).toContain("already on origin")
-      // Says to run the block again with the open PR's branch.
       expect(stderr).toContain("run this block again with runbook/123 as the Branch Name")
       expect(stderr).not.toContain("Git Push")
     }
-    // No second PR, nothing pushed, and HEAD where it was.
     expect(opened).toEqual(["runbook/123"])
     expect(git(remote, "branch", "--list", "runbook/124").trim()).toBe("")
     expect(git(work, "branch", "--list", "runbook/124").trim()).toBe("")
@@ -828,7 +765,6 @@ describe("createPullRequest retry (real git)", () => {
     git(work, "-c", `core.sshCommand=${fakeSsh}`, "push", "-u", "origin", "main")
     fs.writeFileSync(path.join(work, "generated.tf"), "resource {}\n")
 
-    // Attempt 1: the push lands on origin, then opening the PR fails.
     failNextPr = true
     const first = await Effect.runPromise(
       createPullRequest("tok", { ...params, repoPath: work }).pipe(
@@ -841,8 +777,6 @@ describe("createPullRequest retry (real git)", () => {
       "generated.tf",
     )
 
-    // Attempt 2, same name: nothing to commit and nothing unpushed, yet the PR
-    // still has to be opened.
     const second = await Effect.runPromise(
       createPullRequest("tok", { ...params, repoPath: work }).pipe(
         Effect.result,
@@ -854,8 +788,6 @@ describe("createPullRequest retry (real git)", () => {
     expect(opened).toEqual(["runbook/123"])
   })
 
-  // Commits made on the head branch outside this flow (e.g. a runbook step that
-  // saves progress), with a clean working tree.
   const commitOnHeadBranch = () => {
     git(work, "checkout", "-q", "-b", "runbook/123")
     for (const name of ["a.tf", "b.tf"]) {
@@ -908,11 +840,9 @@ describe("createPullRequest retry (real git)", () => {
     const count = (base: string) =>
       Effect.runPromise(commitsAheadOfBase(work, base).pipe(Effect.provide(layer)))
 
-    // No origin/main yet: measured against the local main.
     commitOnHeadBranch()
     expect(await count("main")).toBe(2)
 
-    // origin/main ahead of the local main: origin's copy is the one measured.
     git(work, "remote", "add", "origin", remote)
     git(work, "push", "origin", "runbook/123:main")
     git(work, "fetch", "-q", "origin")
@@ -922,7 +852,6 @@ describe("createPullRequest retry (real git)", () => {
   })
 
   it("with nothing new, fails with nothing to commit before creating the branch", async () => {
-    // origin's main is the same commit as HEAD: there is nothing for a PR.
     git(work, "remote", "add", "origin", remote)
     git(work, "push", "origin", "main")
     git(work, "fetch", "origin")
@@ -938,7 +867,6 @@ describe("createPullRequest retry (real git)", () => {
     if (result._tag === "Failure") {
       expect(result.failure).toMatchObject({ stderr: expect.stringContaining("Nothing to commit") })
     }
-    // HEAD stayed put, so the next attempt starts from the same place.
     expect(git(work, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("main")
     expect(git(work, "branch", "--list", "runbook/123").trim()).toBe("")
   })

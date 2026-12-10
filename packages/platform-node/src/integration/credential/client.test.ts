@@ -1,9 +1,3 @@
-/**
- * The credential client against the fake plugin as a process, through the
- * transport owner and the real filesystem: what the in-memory tests
- * (`@runbooks/core/credential/plugin.test.ts`) cannot show. Each test has
- * its own temporary folder, bin folder and HOME.
- */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import {
   appendFileSync,
@@ -46,7 +40,6 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-/** Each process the fake started, by process id, in order. */
 const started = () =>
   readFileSync(starts, "utf8")
     .split("\n")
@@ -62,10 +55,6 @@ const isRunning = (pid: number) => {
   }
 }
 
-/**
- * Opens the fake's provider as the engine does: its state folder made
- * first, with only `environment` and the variables Bun needs.
- */
 const withFake = <A, E>(
   use: (provider: CredentialProvider) => Effect.Effect<A, E>,
   options: { readonly script?: FakeScript; readonly environment?: Record<string, string> } = {},
@@ -160,10 +149,6 @@ describe("a plugin-backed provider, as a process", () => {
     expect(result.afterwards).toBe("notSignedIn")
   })
 
-  // What the engine relies on to find a block's login again: after the
-  // process is killed, a fresh process has no login, and detecting from the
-  // values `env` gave before signs it in again. The call after the kill runs
-  // on that fresh process, not on the dead one.
   it("starts a fresh process for the call after its plugin was killed while idle, and finds its login again", async () => {
     const result = await withFake((provider) =>
       Effect.gen(function* () {
@@ -173,7 +158,6 @@ describe("a plugin-backed provider, as a process", () => {
         process.kill(first, "SIGKILL")
         while (isRunning(first)) yield* Effect.sleep(10)
         const fresh = yield* failure(provider.env)
-        // The stopped session's copy of the binary goes with it.
         const copies = readdirSync(path.join(root, "run")).length
         const values = Object.fromEntries(
           before.values.map(({ name, value, sensitive }) => [name, { value, secret: sensitive }]),
@@ -257,7 +241,6 @@ describe("a plugin-backed provider, as a process", () => {
 })
 
 describe("a plugin-backed provider whose binary is missing or not the pinned one", () => {
-  /** The fake's provider's first call's error, its binary as `change` leaves it. */
   const describeFailure = (change: (binary: string) => void) => {
     const entry = installFake(path.join(root, "bin"))
     change(path.join(root, "bin", binaryName("credential", "fake", PLATFORM)))

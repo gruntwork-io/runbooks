@@ -14,8 +14,6 @@ import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// The window's modules load in a page, as in the app: some of what they
-// import decides as it loads whether there is one (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { Markdown } = await import("./markdown.tsx")
@@ -23,9 +21,6 @@ const { buttonVariants } = await import("@runbooks/ui/button")
 const { cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
-
-// A block's "Script changed" notice, over a block whose view has files on
-// disk as the engine sends them, rendered to the markup the page would hold.
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
@@ -46,7 +41,6 @@ const SETTINGS = {
   hiddenInRunbooks: [],
 }
 
-/** The `greet` block as the document places it. */
 const placed = (fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(DocumentBlock)({
     _tag: "Configured",
@@ -61,7 +55,6 @@ const placed = (fields: Record<string, unknown> = {}) =>
     ...fields,
   })
 
-/** greet.sh as the session holds it, and as it is on disk, where a line above the change went. */
 const MODIFIED = {
   _tag: "Changed",
   path: "greet.sh",
@@ -82,9 +75,7 @@ const MODIFIED = {
 interface Shown {
   readonly status?: Record<string, unknown>
   readonly instructionMode?: boolean
-  /** The blocks after `block` on the page. */
   readonly others?: ReadonlyArray<DocumentBlock>
-  /** What came of the last ask to reload greet's files: for HASH, on the page drawn now, unless it says. */
   readonly reloaded?: {
     readonly answer: Reloading["answer"]
     readonly hash?: string
@@ -92,10 +83,6 @@ interface Shown {
   }
 }
 
-/**
- * The page with `block` first in it, its view holding `onDisk` as its files
- * on disk, whose reload does `onReload`.
- */
 const pageOf = (
   onDisk: Record<string, unknown> | undefined,
   block: DocumentBlock = placed(),
@@ -163,10 +150,8 @@ const pageOf = (
   )
 }
 
-/** `pageOf`'s page as the markup it holds. */
 const page = (...args: Parameters<typeof pageOf>) => renderToStaticMarkup(pageOf(...args))
 
-/** The text of the diff, as a test reading the page's text gets it. */
 const diffOf = (markup: string) =>
   (
     /data-testid="script-change-diff">(.*?)<\/div><div class="script-change-actions">/s.exec(
@@ -179,8 +164,6 @@ const diffOf = (markup: string) =>
     .replaceAll("&#x27;", "'")
 
 describe("a block's Script changed notice", () => {
-  // The button's click
-  // failed no test, as the trust button's did.
   it("asks the engine to reload the block's files at the hash it shows when the person clicks Reload script", async () => {
     const user = userEvent.setup()
     const asked: Array<readonly [string, string]> = []
@@ -299,7 +282,7 @@ describe("a block's Script changed notice", () => {
     expect(page(undefined)).not.toContain("Script changed")
   })
 
-  it("folds with its block, as the old app's did", () => {
+  it("folds with its block", () => {
     const shown = page({ files: [MODIFIED] }, placed({ autoCollapse: true }), {
       status: { _tag: "Done", outcome: "success" },
     })
@@ -308,11 +291,9 @@ describe("a block's Script changed notice", () => {
   })
 })
 
-/** What the notice shows under its diff: its button or why there is none, the cut note, and the last answer. */
 const actionsOf = (markup: string) =>
   /<div class="script-change-actions">.*?<\/section>/s.exec(markup)?.[0] ?? ""
 
-/** Today's small outline Button (`@runbooks/ui/button`), as ScriptChangeNotice.tsx's Reload script: its markup, escaped as React escapes it. */
 const reload = (disabled: boolean) =>
   renderToStaticMarkup(
     <button
@@ -346,7 +327,7 @@ describe("the notice's Reload script button", () => {
     )
   })
 
-  it("says the files changed again, while the diff the person reloaded still shows", () => {
+  it("says the files changed again, while the diff the person reloaded shows", () => {
     expect(
       actionsOf(
         page({ files: [MODIFIED] }, placed(), { reloaded: { answer: { _tag: "NotShown" } } }),

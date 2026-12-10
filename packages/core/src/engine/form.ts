@@ -1,15 +1,3 @@
-/**
- * A form as the session holds it: a form block's, or a task's own. It starts
- * from the runbook's defaults, and `enter` puts in what a person or agent
- * sends, as if typed. A value is checked when the form is read, not when it
- * is entered: an invalid one stays in the form, with its error, until someone
- * changes it, as it would in the window.
- *
- * A field that holds a template gives what it comes to when the form is
- * read: its linked default as written, or a value typed with `{{ }}` in it
- * (linked.ts). A field's options from an output are read then too, from
- * what the form reads beyond its own fields (`FormSources`).
- */
 import { Array as Arr, Function, Redacted, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
 import {
@@ -56,67 +44,30 @@ import {
 import { type FieldView, LIMITS, type Origin, type ValidationView } from "./protocol.ts"
 import type { SavedValues } from "./sessionStore.ts"
 
-/** What a form reads beyond its own fields, for its templates and its options from outputs. */
 export interface FormSources {
-  /**
-   * A field of the forms its block reads (`inputsId`), as a linked default
-   * of another form reads it (`linkedFieldsOf`), the last form with it
-   * winning; undefined when none has it.
-   */
   readonly field: LinkLookup["field"]
-  /** An output its block gave; `notRun` while the block is not done; undefined once it is done without it. */
   readonly output: LinkLookup["output"]
-  /** What the boilerplate renderer made of a template the fill does not render, or undefined while it renders. */
   readonly render: LinkLookup["render"]
-  /** Whether a field of the forms its block reads, or an output, is a secret (`LinkLookup.sensitive`). */
   readonly sensitive?: LinkLookup["sensitive"]
-  /**
-   * The form is a task's own that inherits (`TaskBlock.inheritsFields`):
-   * each of its fields that a form its block reads has (`field`) is that
-   * form's value, read-only (`FieldView.readOnly` `inherited`), and that
-   * form shows its error. The runbook's author fixes such a variable in
-   * the other form, where an operator can't overload it in a second place.
-   */
   readonly inherits: boolean
-  /**
-   * Whether the outputs of the block are an earlier session's run's now
-   * (`FieldView.fromEarlierRun`). Absent: none are.
-   */
   readonly fromEarlierRun?: (block: BlockId) => boolean
 }
 
 interface Entry {
   readonly field: Field
-  /** The field's description as the window walks it, parsed once, when the form is made. */
   readonly description: TreeNode
-  /** The section it is in (`Field.section`), as the form's spec lists it. */
   readonly section: Section | undefined
-  /** Absent while the field is empty. */
   readonly value: Held<FieldValue> | undefined
-  /**
-   * The values entered in place of parts of the template it holds, by the
-   * part's `key` (`FieldView.parts`): each part with that key stands for
-   * it while the field holds that template. A value for the field takes
-   * them out.
-   */
   readonly entered: ReadonlyMap<string, Held<string>>
-  /** An agent set or confirmed it, and no person has changed it since. */
   readonly reviewed: boolean
 }
 
-/** One entry per field, in the order the window draws them (`FormSpec.sections`). */
 export type Form = ReadonlyArray<Entry>
 
-/** A field nobody may change: a locked one, or a hidden one, which is locked too. */
 const isLocked = (field: Field): boolean => field.locked || field.hidden
 
-/** A field with nothing for an agent to review: one nobody may change, or one an agent may not set. */
 const needsNoReview = (field: Field): boolean => isLocked(field) || field.setBy !== undefined
 
-/**
- * Why `origin` may not put a value in `field`, or undefined when it may: an
- * `inherited` one takes the value of a form its block reads.
- */
 function refusalOf(field: Field, origin: Origin, inherited: boolean): string | undefined {
   if (inherited)
     return `"${said(field.name)}" is read-only: its value comes from a form the block reads (\`inputsId\`).`
@@ -134,7 +85,6 @@ function refusalOf(field: Field, origin: Origin, inherited: boolean): string | u
   }
 }
 
-/** Who may change a field, as the view shows it: nobody, the form it comes from, the block's view, the person, or anyone. */
 function accessOf(
   field: Field,
   inherited: boolean,
@@ -156,10 +106,6 @@ function accessOf(
   }
 }
 
-/**
- * What a field holds: `value`, or nothing for a blank number or choice, as a
- * cleared control sends `""`. A text field keeps `""`, which is a value.
- */
 function fill(field: Field, value: FieldValue | undefined): Held<FieldValue> | undefined {
   switch (field.type) {
     case "int":
@@ -176,12 +122,6 @@ function fill(field: Field, value: FieldValue | undefined): Held<FieldValue> | u
   return value === undefined ? undefined : hold(field.sensitive, value)
 }
 
-/**
- * What a field starts with: its default, else what its control shows
- * untouched, as today's form and `runbooks test` start it: an unticked
- * box, or a tuple's elements, false for a bool and "" for any other, in
- * position order (an object's whole-number keys come in that order).
- */
 const startOf = (field: Field): FieldValue | undefined =>
   field.default ??
   (field.type === "bool"
@@ -190,16 +130,11 @@ const startOf = (field: Field): FieldValue | undefined =>
       ? Object.values(field.items.schema).map((type) => (type === "bool" ? false : ""))
       : undefined)
 
-/** What a field starts with (`startOf`), held sensitive when the field is. */
 const startHeld = (field: Field): Held<FieldValue> | undefined => {
   const start = startOf(field)
   return start === undefined ? undefined : hold(field.sensitive, start)
 }
 
-/**
- * What a task reads for an empty field: `""`, as the app's templates render
- * an optional field left empty, or an empty list or map.
- */
 function emptyOf(field: Field): FieldValue {
   switch (field.type) {
     case "list":
@@ -218,11 +153,6 @@ function emptyOf(field: Field): FieldValue {
 
 const sameValue = Schema.toEquivalence(Schema.UndefinedOr(FieldValue))
 
-/**
- * `spec`'s sections in the order the window draws them: as `spec.sections`
- * lists them, each once, where it is first; then any a field names that it
- * does not list, in the order of their first field, unfolded.
- */
 function sectionsIn(spec: FormSpec): ReadonlyArray<Section> {
   const listed = new Map<string, Section>()
   for (const section of spec.sections)
@@ -232,13 +162,6 @@ function sectionsIn(spec: FormSpec): ReadonlyArray<Section> {
   return [...listed.values()]
 }
 
-/**
- * Why the form cannot hold `field` as written: its description nested too
- * deep for the window to draw (one longer than `MAX_BLOCK_MARKDOWN_CHARS` is
- * drawn as its text, and nests no more). It doesn't quote the field's
- * default, which may be a secret. A field's form is a block's code, so this
- * is the block's bug, found when its form is made.
- */
 function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyArray<string> {
   return description === undefined
     ? [
@@ -247,14 +170,6 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
     : []
 }
 
-/**
- * A form for `spec`, from its defaults, none of them reviewed, its fields
- * in the order the window draws them, or why it cannot be made: for each
- * field in `spec`'s order, a description nested too deep for the window to
- * draw (`markdownTree`), unless it is drawn as text; then each linked default that never renders as
- * written (a `{{` left open, control actions that don't pair, more parts
- * than a value may hold), or reads itself (`linkProblems`).
- */
 export function makeForm(spec: FormSpec): Result.Result<Form, ReadonlyArray<string>> {
   const parsed = spec.fields.map((field) => ({
     field,
@@ -282,15 +197,10 @@ export function makeForm(spec: FormSpec): Result.Result<Form, ReadonlyArray<stri
           },
         ],
   )
-  // Fields in no section first; the sort keeps field order within each.
   const rank = ({ section }: Entry) => (section === undefined ? -1 : sections.indexOf(section))
   return Result.succeed([...entries].sort((a, b) => rank(a) - rank(b)))
 }
 
-/**
- * The sections the form's fields are in, in order, each once: what the
- * window folds them in. A section no field is in is left out.
- */
 export function sectionsOf(form: Form): ReadonlyArray<Section> {
   const found = new Map<string, Section>()
   for (const { section } of form)
@@ -298,19 +208,13 @@ export function sectionsOf(form: Form): ReadonlyArray<Section> {
   return [...found.values()]
 }
 
-/** Options a field lists, as its view shows them. */
 const shownOf = (listed: ListedOptions): ShownOptions => ({
   options: listed.values,
   ...(listed.labels === undefined ? {} : { optionLabels: listed.labels }),
 })
 
-/** Whether a field's options come from another block's output. */
 const optionsFromOutput = (field: Field): boolean => optionsOf(field)?._tag === "FromOutput"
 
-/**
- * Why a value is not one the field's type holds, with `options` its
- * options, undefined while they are still to come.
- */
 function typeError(
   field: Field,
   options: ShownOptions | undefined,
@@ -341,11 +245,6 @@ function typeError(
   }
 }
 
-/**
- * Why a value is not among options from an output: an enum's value, or
- * one of a list's items. Unlike options written in the runbook, they bound
- * a list's items, and an enum's value though there are none.
- */
 function outsideOptions(
   field: Field,
   options: ShownOptions,
@@ -360,12 +259,7 @@ function outsideOptions(
     : `Expected one of: ${listed.join(", ")}.`
 }
 
-/**
- * The field's error for `value`, with `options` its options, undefined
- * while they are still to come: an empty field is the required check's to
- * judge. No message holds the value, so a sensitive one stays out of it. The
- * required message names the field by its label, as the window draws it.
- */
+/** No message quotes the value, so a sensitive one stays out of every field error. */
 const fieldError = (
   field: Field,
   options: ShownOptions | undefined,
@@ -377,7 +271,6 @@ const fieldError = (
     : outsideOptions(field, options, value)) ??
   validateVariableValue(field, value, fieldLabel(field.name))
 
-/** A validation rule as a client is shown it: a regex's pattern as its author wrote it, without its RegExp. */
 const ruleView = (rule: Validation): ValidationView =>
   rule.kind === "regex"
     ? {
@@ -388,31 +281,14 @@ const ruleView = (rule: Validation): ValidationView =>
     : rule
 
 interface Checked extends Entry {
-  /** Its `showWhen` holds, or it has none. A field it hides is not asked for, nor checked. */
   readonly asked: boolean
-  /** It is a task's own field that a form its block reads has (`FormSources.inherits`): it gives that form's value. */
   readonly inherited: boolean
-  /**
-   * What its readers get, when it holds a value they may read: what it
-   * holds, or what its linked default comes to; for a field not asked for,
-   * its default. Not `Ready` while that waits for a block, or can't be read.
-   */
   readonly gives: Linked<Held<FieldValue> | undefined>
-  /**
-   * The template it holds, which `gives` is what comes of: its linked
-   * default as written, or a value typed with `{{ }}` in it; undefined
-   * for one that holds none.
-   */
   readonly template: Holds | undefined
-  /** What its template, while it holds one, came to as `readTemplate` read it. */
   readonly read: TemplateRead | undefined
-  /** Its options, as its view shows them: none while they wait, or when it has none. */
   readonly options: ShownOptions | undefined
-  /** Why it is not read yet: each block its default or options wait for (`FieldView.unresolved`). */
   readonly waits: ReadonlyArray<string>
-  /** Each block whose outputs its options or template read that is from an earlier run now (`FieldView.fromEarlierRun`). */
   readonly fromEarlierRun: ReadonlyArray<BlockId>
-  /** Each block its options wait for, while it is asked for. */
   readonly optionsWaitFor: ReadonlyArray<BlockId>
   readonly error: string | undefined
 }
@@ -420,45 +296,22 @@ interface Checked extends Entry {
 const revealed = (entry: Entry): FieldValue | undefined =>
   entry.value === undefined ? undefined : reveal(entry.value)
 
-/** Whether the entry holds its field's linked default as written. */
 const followsLink = ({ field, value }: Entry): boolean =>
   field.default !== undefined &&
   isLinked(field.default) &&
   value !== undefined &&
   sameValue(reveal(value), field.default)
 
-/** Which template a field holds: its linked default as written, or a value typed with `{{ }}` in it. */
 type Holds = "default" | "typed"
 
-/**
- * The template the entry holds while it is asked for: its linked default
- * as written (`followsLink`), or a value typed with `{{ }}` in it, as
- * today's app renders one (`resolveInputTemplates`). A sensitive field's
- * typed value is taken as typed: a secret is text, and nobody sees what
- * it would come to.
- */
 function holdsOf(entry: Entry): Holds | undefined {
   if (followsLink(entry)) return "default"
   const { field, value } = entry
   return value !== undefined && !field.sensitive && isLinked(reveal(value)) ? "typed" : undefined
 }
 
-/**
- * The typed values that read themselves, each with the fields it reads on
- * the way back to itself, in order (`templatesOf`).
- */
 type SelfReads = Map<string, ReadonlyArray<string>>
 
-/**
- * What a field's template comes to in `form`, with `sources`
- * (`readTemplate`): its linked default, or the value typed in it. A field
- * it reads by name is the form's own, as `readOwn` reads it, else one of
- * the forms its block reads. `linkProblems` refused a default that reads
- * itself, so a field met again on the way closes a loop through a typed
- * value: each typed value on it is put in `found`, with the fields it
- * reads back to itself, and one in `selfReads` fails as reading itself
- * without reading a thing (`check`).
- */
 function templatesOf(
   form: Form,
   sources: FormSources,
@@ -488,7 +341,6 @@ function templatesOf(
     },
     output: sources.output,
     render: sources.render,
-    // The form's own field is the one a reference reads, as `field` has it.
     sensitive: (source) => {
       if (source._tag === "Field") {
         const own = form.find((entry) => entry.field.name === source.name)
@@ -500,7 +352,6 @@ function templatesOf(
   return (entry, holds, asked) => {
     const { field } = entry
     const key = `${holds}:${asked}:${field.name}`
-    // A field its showWhen hides gives its default, not what was entered in it.
     const entered = asked ? entry.entered : NONE_ENTERED
     const known = done.get(key)
     if (known !== undefined) return known
@@ -523,21 +374,8 @@ function templatesOf(
   }
 }
 
-/**
- * Each field of `form`, checked: whether its `showWhen` asks for it, what
- * it gives, and its error. One function decides what a field gives
- * (`givenWhen`), for the `showWhen` of another field and for a linked
- * default that reads it (`readBy`) as for its readers. `linkProblems`
- * refused a loop through defaults and `showWhen`, so each field is
- * checked once, the first time it is read. A typed value can read a field
- * whose template reads it: each typed value on such a loop fails as
- * reading itself, and its readers as reading a field with an error,
- * whichever field is checked first, so the form is checked again with
- * each one found failing until none is (`templatesOf`).
- */
 function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
   const selfReads: SelfReads = new Map()
-  // Each pass but the last finds a typed value more: there are no more than the fields.
   for (let pass = 0; ; pass++) {
     const found: SelfReads = new Map()
     const checked = checkOnce(form, sources, selfReads, found)
@@ -546,12 +384,6 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
   }
 }
 
-/**
- * The blocks, each once, whose outputs the field's options from an output
- * or the template it holds read, that are an earlier session's run's now.
- * A part with a value entered in its place reads nothing, so a block counts
- * while some part of the template that has none still reads it.
- */
 function earlierRunBlocks(
   options: ReturnType<typeof optionsOf>,
   read: TemplateRead | undefined,
@@ -567,7 +399,6 @@ function earlierRunBlocks(
   return [...new Set(blocks)].filter(sources.fromEarlierRun)
 }
 
-/** `check`, with the typed values known to read themselves failing (`selfReads`), and those it meets put in `found`. */
 function checkOnce(
   form: Form,
   sources: FormSources,
@@ -583,21 +414,8 @@ function checkOnce(
     selfReads,
     found,
   )
-  /**
-   * What the form its block reads gives of the field `entry` inherits, as a
-   * linked default reads it, or undefined when it inherits none. That form
-   * shows its error and what it waits for: here the field has neither, and
-   * gives nothing while that form's does not, as a field with an error
-   * does, and a form that reads this one gets that form's.
-   */
   const inheritedBy = (entry: Entry): Linked<Held<FieldValue>> | undefined =>
     sources.inherits ? sources.field(entry.field.name) : undefined
-  /**
-   * What `entry` gives while it is asked for: what it holds, or what the
-   * template it holds comes to (`holdsOf`); and while it is not: its
-   * start, or what its linked default comes to. An inherited one gives what
-   * the form it comes from gives, either way.
-   */
   const givenWhen = (
     entry: Entry,
     asked: boolean,
@@ -634,7 +452,6 @@ function checkOnce(
     const given = givenWhen(entry, asked)
     const { gives } = given
     const source = optionsOf(field)
-    // An inherited field's options, and what it waits for, are the form's it comes from.
     const options: Linked<ShownOptions> | undefined =
       source === undefined || (inherited && source._tag !== "Listed")
         ? undefined
@@ -649,7 +466,6 @@ function checkOnce(
         : []),
       ...(asked && options?._tag === "Waiting" ? waitMessages(options.outputs, "options") : []),
     ]
-    // Options still to come check nothing yet.
     const shown = options?._tag === "Ready" ? options.value : undefined
     const wrong =
       !asked || inherited
@@ -665,8 +481,6 @@ function checkOnce(
                   shown,
                   gives.value === undefined ? undefined : reveal(gives.value),
                 )
-    // It holds author text, a label, an option or an author's message: one line, each
-    // invisible character, tab and line break marked, for the window and an agent alike.
     const error = wrong === undefined ? undefined : markedOneLine(wrong)
     const result = {
       ...entry,
@@ -685,45 +499,19 @@ function checkOnce(
   return form.map(checkedOf)
 }
 
-/** Whether the field's default is linked: a `{{ }}` in it. */
 const isLinkedDefault = (field: Field): boolean =>
   field.default !== undefined && isLinked(field.default)
 
-/**
- * What a linked default that reads the field gets: what the field's
- * readers get (`givenOf`), or, while it waits or its own default can't be
- * filled in, that.
- */
 const readBy = (checked: Checked): Linked<Held<FieldValue>> =>
   checked.gives._tag === "Ready" ? { _tag: "Ready", value: givenOf(checked) } : checked.gives
 
-/**
- * A client is shown the field: it is asked for, and not `hidden`, or hidden
- * with an error, which it shows locked, so a block never waits on a field
- * nobody can see.
- */
 const isShown = ({ asked, error, field }: Checked): boolean =>
   asked && (!field.hidden || error !== undefined)
 
-/** Values entered in place of parts of fields' templates, by field name (`SetValues.parts`). */
 export type PartValues = Readonly<
   Record<string, ReadonlyArray<{ readonly key: string; readonly value: string | null }>>
 >
 
-/**
- * Puts `values` in the fields they name. A value an agent enters is reviewed;
- * one a person changes is not, since the agent has not seen it. A field
- * nobody may change, an inherited one among them, one only the block's view
- * sets that an agent sends, or one the form lacks, keeps its value, and is
- * rejected with the reason.
- * A value that is a field's linked default as written puts the link back,
- * as a Reset does; any other is the value, `{{ }}` and all. Either takes
- * out each value entered in place of one of its parts. Then `parts` puts
- * each in place of its part (`enterParts`). What a person or agent
- * entered, values and parts, comes to at most `LIMITS.maxValuesChars`
- * characters as a saved session keeps it (`savedValuesOf`), so one always
- * fits there: an entry past it is refused whole, naming the limit.
- */
 export function enter(
   form: Form,
   values: Readonly<Record<string, FieldValue>>,
@@ -786,23 +574,12 @@ export function enter(
   return { form: withParts.form, rejected: Object.fromEntries(refused) }
 }
 
-/** Why `field` may not hold `value`, a template with more parts than a value may hold (`tooManyParts`), if it is one. */
 function tooManyFor(field: Field, value: FieldValue): string | undefined {
   if (field.sensitive || !isLinked(value)) return undefined
   const many = tooManyParts(value)
   return many === undefined ? undefined : `"${said(field.name)}" ${many}`
 }
 
-/**
- * Puts each of `parts` in place of its part of the template its field
- * holds (`holdsOf`), or takes the value entered there out (`null`), as a
- * value is entered: reviewed for an agent, not for a person who changes
- * it. A field `enter` would reject, a sensitive one, whose parts no view
- * shows, one that holds no template, and a part its template does not
- * have, are rejected with the reason, and nothing of the field's parts is
- * entered. A part's value is text, never rendered, and a secret wherever
- * the part may read one (`readTemplate`).
- */
 function enterParts(
   form: Form,
   parts: PartValues,
@@ -834,7 +611,6 @@ function enterParts(
   return { form: form.map((entry) => entries.get(entry.field.name)!), rejected }
 }
 
-/** Why `sent`'s parts may not be entered in `entry`'s field (`enterParts`), or undefined when they may. */
 function partRefusal(
   name: string,
   entry: Entry | undefined,
@@ -865,24 +641,9 @@ function partRefusal(
     : `The template "${said(field.name)}" holds has no part "${said(missing.key)}": it has ${keys.size === 0 ? "none" : Array.from(keys, (key) => `"${said(key)}"`).join(", ")}.`
 }
 
-/**
- * Whether nobody has edited the field: it holds the value it started with
- * (`startOf`), compared by content, and none of its template's parts has a
- * value entered. A person who sets a field back to its default has left it
- * unedited, as today's app counts it. A text box with no default emptied
- * holds `""`, which is an edit there too; a number box emptied holds
- * nothing, as it started.
- */
 const isUnedited = (entry: Entry): boolean =>
   entry.entered.size === 0 && sameValue(revealed(entry), startOf(entry.field))
 
-/**
- * The values a person or agent may change, by field name, as a saved
- * session keeps them: null for a field left empty; the values entered in
- * place of parts, by field and part; and the names of the fields no one has
- * edited (`isUnedited`). A locked or hidden field holds the runbook's own,
- * so it is not kept.
- */
 export function savedValuesOf(form: Form): SavedValues {
   const kept = form.filter(({ field }) => !field.locked && !field.hidden)
   const unedited = kept.filter(isUnedited).map(({ field }) => field.name)
@@ -903,15 +664,6 @@ export function savedValuesOf(form: Form): SavedValues {
   }
 }
 
-/**
- * The form with a resumed session's values put back in the fields a person
- * or agent may change, none of them reviewed: an agent of the session
- * before has not seen them in this one. A value for a field the form no
- * longer has is dropped; one the field no longer takes stays, with its
- * error, as one typed would. A value entered in place of a part comes back
- * while the field holds a template that has that part, and is dropped
- * otherwise.
- */
 export const restoreValues = (form: Form, saved: SavedValues): Form =>
   form.map((entry) => {
     const { field } = entry
@@ -936,12 +688,6 @@ export const restoreValues = (form: Form, saved: SavedValues): Form =>
     return { ...restored, entered }
   })
 
-/**
- * The form of a resumed session: `restoreValues`, except that a field no one
- * had edited when the values were saved (`SavedValues.unedited`) starts from
- * the runbook's default now, as the form was made, not the one it had then.
- * A reload keeps the values it holds as they are (`restoreValues`).
- */
 export const resumeValues = (form: Form, saved: SavedValues): Form => {
   const unedited = new Set(saved.unedited)
   return restoreValues(form, {
@@ -961,7 +707,6 @@ function reviewedAfter(entry: Entry, origin: Origin, changed: boolean): boolean 
   }
 }
 
-/** An agent accepts every field a client is shown, as it stands. */
 export const confirm = (form: Form, sources: FormSources): Form =>
   check(form, sources).map((checked) => ({
     field: checked.field,
@@ -972,7 +717,6 @@ export const confirm = (form: Form, sources: FormSources): Form =>
     reviewed: checked.reviewed || isShown(checked),
   }))
 
-/** Each field's error, by name, in the form's order. */
 export const fieldErrors = (
   form: Form,
   sources: FormSources,
@@ -981,29 +725,17 @@ export const fieldErrors = (
     error === undefined ? [] : [[field.name, error]],
   )
 
-/**
- * Whether a block that reads the form may read it now: no field has an
- * error, none waits for a block to run (`FieldView.unresolved`), and none
- * waits for the boilerplate renderer, so each gives what it will.
- */
 export const isReadable = (form: Form, sources: FormSources): boolean =>
   check(form, sources).every(
     ({ error, waits, gives }) =>
       error === undefined && waits.length === 0 && gives._tag !== "Rendering",
   )
 
-/** The fields that wait for the boilerplate renderer (`isReadable`), by name, in the form's order. */
 export const renderingFieldsOf = (form: Form, sources: FormSources): ReadonlyArray<string> =>
   check(form, sources).flatMap(({ field, gives }) =>
     gives._tag === "Rendering" ? [field.name] : [],
   )
 
-/**
- * The fields of `form` a change to `names` makes it read again: `names`,
- * and each field that reads one, directly or through another, by its
- * linked default, a value typed with `{{ }}` in it, or its `showWhen`
- * (`namesRead`), whichever it gives now.
- */
 export function fieldsReading(form: Form, names: ReadonlySet<string>): ReadonlySet<string> {
   const reads = form.map(
     (entry) =>
@@ -1028,20 +760,9 @@ export function fieldsReading(form: Form, names: ReadonlySet<string>): ReadonlyS
   return found
 }
 
-/**
- * Each block whose output the options of a field asked for wait on: the
- * form can't be submitted until it runs, since no value can be checked
- * against them. A linked default that waits holds only the form's readers
- * (`isReadable`).
- */
 export const optionsWaitFor = (form: Form, sources: FormSources): ReadonlySet<BlockId> =>
   new Set(check(form, sources).flatMap((checked) => checked.optionsWaitFor))
 
-/**
- * Each output the form's fields read, by block: their linked defaults'
- * (`outputsReadBy`), and their options from an output, whether or not
- * the field is asked for.
- */
 export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<string>> {
   const read = new Map<BlockId, Set<string>>()
   const add = (block: BlockId, key: string) =>
@@ -1056,22 +777,6 @@ export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<str
   return read
 }
 
-/**
- * What a block that reads `{{ .inputs.<input> }}` finds in the form, by the
- * field the input names (the part before its first `.`): `absent` for a
- * form without that field; `empty` while the field is asked for, has no
- * error, and gives a task nothing at `input`, so the block waits for a
- * value (#489); otherwise `ready`. Nothing is `""`, or no entry at a map's
- * key. A default, `""` included, lets the field itself stay `""`, as
- * today's app has it, but not a key in it. A field with an error, or one
- * that waits, holds the block already, as the form's own check
- * (`isReadable`), and a field its `showWhen` hides is not asked for: it
- * gives its default.
- *
- * The form is checked once for every input asked of the function it
- * returns, as `inputReader` does: a check costs about what the form holds,
- * and a block may read as many inputs as the form has fields.
- */
 export function inputsIn(
   form: Form,
   sources: FormSources,
@@ -1088,15 +793,9 @@ export function inputsIn(
   }
 }
 
-/** Each field of `form`, checked, by its name. */
 const checkedByName = (form: Form, sources: FormSources): ReadonlyMap<string, Checked> =>
   new Map(check(form, sources).map((entry) => [entry.field.name, entry]))
 
-/**
- * Whether `value`, what a field asked for with no error gives at `keys`,
- * leaves a block that reads it waiting (`inputsIn`): nothing, or `""`
- * where the field has no default, or at a map's key.
- */
 const isEmptyInput = (
   field: Field,
   keys: ReadonlyArray<string>,
@@ -1104,27 +803,10 @@ const isEmptyInput = (
 ): boolean =>
   value === undefined || (value === "" && !(keys.length === 0 && field.default !== undefined))
 
-/**
- * What a run started now gets at `{{ .inputs.<name>.<keys> }}` from a form
- * that has the field `name`, as its values (`valuesOf`) give it, held
- * sensitive as `givenOf` holds it:
- *
- * - `Waiting` while the run cannot start for it: its linked default waits
- *   for a block, or the field is asked for and has an error, or gives
- *   nothing a block may read (`inputsIn`'s `empty`).
- * - `Missing` where the value has no `keys` a run reads: a hidden field's
- *   default without them. The run fails, naming the reference.
- * - `Value` otherwise.
- */
 export type InputRead =
   | { readonly _tag: "Value"; readonly value: FieldValue; readonly sensitive: boolean }
   | { readonly _tag: "Waiting" | "Missing"; readonly sensitive: boolean }
 
-/**
- * Reads the form's fields as a run started now gets them (`InputRead`),
- * the form checked once for every read: undefined for a field it does not
- * have.
- */
 export function inputReader(
   form: Form,
   sources: FormSources,
@@ -1146,11 +828,6 @@ export function inputReader(
   }
 }
 
-/**
- * The fields a client is shown that nobody has set or confirmed. A locked
- * field has nothing to review, and nor has one the block's view sets: the
- * person gave it there, and an agent could not change it.
- */
 export const unreviewedOf = (form: Form, sources: FormSources): ReadonlyArray<string> =>
   check(form, sources)
     .filter(
@@ -1162,11 +839,6 @@ export const unreviewedOf = (form: Form, sources: FormSources): ReadonlyArray<st
     )
     .map(({ field }) => field.name)
 
-/**
- * The fields a client is shown, sensitive values hidden. An inherited one
- * shows the value of the form it comes from (`Checked.gives`), read-only,
- * and no default of its own.
- */
 export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<FieldView> =>
   check(form, sources)
     .filter(isShown)
@@ -1211,7 +883,6 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
       return typedView(field, checked.options, common)
     })
 
-/** What a field's view has of its type: its options as shown (`options`), and what else the type uses. */
 function typedView<Common extends Omit<FieldView, "type">>(
   field: Field,
   options: ShownOptions | undefined,
@@ -1260,23 +931,12 @@ function typedView<Common extends Omit<FieldView, "type">>(
   }
 }
 
-/**
- * What a block that reads the form gets of a field: what it holds, or what
- * its linked default comes to. A field its `showWhen` hides gives its
- * default, not what was entered before it was hidden. A field with an
- * error, or one that waits, gives what an empty one does, so the form
- * publishes only valid values: a reader's run waits for a readable form
- * anyway (`isReadable`), so only a reader's instruction ever meets one. It
- * is held sensitive when its field is, or a value its linked default read is.
- */
 const givenOf = (checked: Checked): Held<FieldValue> =>
   heldBy(checked) ?? hold(checked.field.sensitive, emptyOf(checked.field))
 
-/** What `givenOf` gives of a field that holds a value, or undefined for one a reader gets empty. */
 const heldBy = ({ asked, error, gives }: Checked): Held<FieldValue> | undefined =>
   gives._tag !== "Ready" || (asked && error !== undefined) ? undefined : gives.value
 
-/** The values a block that reads the form gets (`givenOf`), each redacted, a sensitive one or not. */
 export const valuesOf = (form: Form, sources: FormSources): TaskValues =>
   new Map(
     check(form, sources).map((checked) => [
@@ -1285,14 +945,6 @@ export const valuesOf = (form: Form, sources: FormSources): TaskValues =>
     ]),
   )
 
-/**
- * Each field as a linked default of another form reads it
- * (`FormSources.field`): as one of its own form reads it (`readBy`), or,
- * while the field has an error, that error, without its value. Its own
- * form's readers wait for that error, so one of its defaults may read the
- * field as they get it, empty; the other form's readers do not, so a
- * default there must.
- */
 export const linkedFieldsOf = (
   form: Form,
   sources: FormSources,
@@ -1302,18 +954,12 @@ export const linkedFieldsOf = (
 const readAcross = (checked: Checked): Linked<Held<FieldValue>> =>
   checked.error === undefined ? readBy(checked) : { _tag: "Failed", error: checked.error }
 
-/** The values `valuesOf` gives, each held sensitive as `givenOf` holds it, for the engine's fill. */
 export const heldValuesOf = (
   form: Form,
   sources: FormSources,
 ): ReadonlyMap<string, Held<FieldValue>> =>
   new Map(check(form, sources).map((checked) => [checked.field.name, givenOf(checked)]))
 
-/**
- * What a view is sent of the form (`ShownView.values`): the value a reader
- * gets of each field that holds one, held as `givenOf` holds it. A field a
- * reader gets empty, as `givenOf` fills it, is left out.
- */
 export const viewValuesOf = (
   form: Form,
   sources: FormSources,
@@ -1325,12 +971,6 @@ export const viewValuesOf = (
     }),
   )
 
-/**
- * A submitted form's outputs: each declared output is the value of the field
- * it names, as text, as `valuesOf` gives it to a task, and held sensitive as
- * `givenOf` holds it. The session refuses a form whose output names a field
- * it does not have when it opens, so each declared output is here.
- */
 export function outputsOf(
   form: Form,
   declared: FormOutputDecls,
@@ -1346,13 +986,6 @@ export function outputsOf(
   )
 }
 
-/**
- * Whether the form's fields read other blocks, or the boilerplate
- * renderer: a linked default, a template typed in a field, options from an
- * output, or a field it inherits from a form its block reads
- * (`FormSources.inherits`). Their views can then change with no change to
- * the form.
- */
 export const readsOthers = (form: Form, sources: FormSources): boolean =>
   form.some(
     (entry) =>

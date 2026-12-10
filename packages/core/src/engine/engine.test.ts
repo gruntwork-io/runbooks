@@ -28,6 +28,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { ContentHash } from "../document/contentHash.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
+import { MAX_INLINE_MARKS } from "../document/markdownWork.ts"
 import type { CredentialAction } from "../credential/lifecycle.ts"
 import type { CredentialProviders, ProviderInfo } from "../credential/provider.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -39,6 +40,7 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
+import { settle } from "../test-utils/settle.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import * as markdownModule from "../document/markdown.ts"
@@ -82,12 +84,9 @@ const blockId = Schema.decodeSync(BlockId)
 
 type Script = (input: TaskInput) => Stream.Stream<TaskEvent<string>, TaskError>
 
-/** How many times a `<Counted>` form was asked what its view data reads, in every session. */
 const viewDataAsks = { count: 0 }
 
-/** `<Steps>`' and `<StepsForm>`'s props: a list of steps, each with an optional markdown note. */
 const StepsProps = Schema.Struct({
-  // Null as well, which its nestedMarkdown is never given.
   steps: Schema.optionalKey(
     Schema.NullOr(
       Schema.Array(Schema.Struct({ name: Schema.String, note: Schema.optionalKey(Schema.String) })),
@@ -95,7 +94,6 @@ const StepsProps = Schema.Struct({
   ),
 })
 
-/** The markdown note of each step, by its place: `<at>.note`. */
 const stepNotes = (
   steps: ReadonlyArray<{ readonly note?: string }>,
 ): { readonly [key: string]: string } =>
@@ -103,11 +101,6 @@ const stepNotes = (
     steps.flatMap((step, at) => (step.note === undefined ? [] : [[`${at}.note`, step.note]])),
   )
 
-/**
- * The toy registry, with `<Run>`, `<Solo>`, `<Quiet>`, `<Wrap>` and `<Ask>`
- * running the script their `command` names (nothing, for a command with no
- * script). An output whose key starts with `secret` is sensitive.
- */
 const registryWith = (scripts: Readonly<Record<string, Script>>) => {
   const scripted = defineTask({
     ...TOY_REGISTRY.Run,
@@ -117,7 +110,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       ),
     run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
   })
-  /** A task with a form of its own, from its YAML children, that runs commands, so it takes `env`. */
   const ask = defineTask({
     name: "Ask",
     since: "0.1.0",
@@ -136,26 +128,15 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
   return {
     ...TOY_REGISTRY,
     Run: scripted,
-    /** A `<Run>` that runs alone (`TaskBlock.exclusive`), unless its `shell` is `beside`. */
     Solo: defineTask({ ...scripted, name: "Solo", exclusive: (p) => p.shell !== "beside" }),
-    /** A `<Run>` that runs no commands: it declares no `process` effect. */
     Quiet: defineTask({ ...scripted, name: "Quiet", effects: [] }),
-    /**
-     * A `<Run>` whose run finishes the session (`TaskBlock.finishesSession`),
-     * as Finish's does. With `shell="timed"`, its time limit is 20 milliseconds.
-     */
     Wrap: defineTask({
       ...scripted,
       name: "Wrap",
       finishesSession: true,
       timeLimit: (p) => (p.shell === "timed" ? 20 : undefined),
     }),
-    /**
-     * A `<Run>` that stays done once a run passes (`TaskBlock.staysDone`),
-     * as a Finish with no final check does, unless its `shell` is `again`.
-     */
     Kept: defineTask({ ...scripted, name: "Kept", staysDone: (p) => p.shell !== "again" }),
-    /** A `<Run>` whose instruction shows the values it reads: `name=value`, in their order. */
     Show: defineTask({
       ...scripted,
       name: "Show",
@@ -170,15 +151,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       ],
     }),
     Ask: ask,
-    /**
-     * An `<Ask>` whose own form inherits (`TaskBlock.inheritsFields`), as
-     * `<Template>`'s does: the forms it names win over its own.
-     */
     Inheriting: defineTask({ ...ask, name: "Inheriting", inheritsFields: true }),
-    /**
-     * A `<Run>` that asks before each run, as GitClone asks of a folder
-     * already there, naming the folder by a shorter label.
-     */
     Asks: defineTask({
       ...scripted,
       name: "Asks",
@@ -196,16 +169,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
           ),
       },
     }),
-    /**
-     * An `<Ask>` that stays done once a run passes (`TaskBlock.staysDone`),
-     * as `<Kept>` does: a task with fields of its own that stays done.
-     */
     KeptAsk: defineTask({ ...ask, name: "KeptAsk", staysDone: () => true }),
-    /**
-     * A task that shows a list of steps, the markdown note of each by its
-     * place (`ShownProps.nestedMarkdown`), as Prerequisites shows each
-     * tool's install hint.
-     */
     Steps: defineTask({
       name: "Steps",
       since: "0.1.0",
@@ -221,7 +185,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       instruction: () => [],
       shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
     }),
-    /** A form that shows the same list of steps as `<Steps>`, with no fields. */
     StepsForm: defineForm({
       name: "StepsForm",
       since: "0.1.0",
@@ -236,11 +199,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       fields: () => Effect.succeed({ fields: [], sections: [] }),
       shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
     }),
-    /**
-     * A `<Picker>` that counts each time it is asked what its view data
-     * reads (`viewDataAsks`), which every step that derives the session's
-     * state does. It reads none, and its data is empty.
-     */
     Counted: defineForm({
       ...TOY_REGISTRY.Picker,
       name: "Counted",
@@ -254,11 +212,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
         read: () => Effect.succeed({}),
       },
     }),
-    /**
-     * A form whose fields cannot be read, as a template whose
-     * `boilerplate.yml` is missing, or holds two problems: one in the
-     * file, at its line, and one in no file.
-     */
     BadForm: defineForm({
       name: "BadForm",
       since: "0.1.0",
@@ -283,18 +236,14 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
   }
 }
 
-/** Runs `program` against an engine for a folder that holds `runbook` at `/rb/runbook.mdx`. */
 const withEngine = <A, E>(
   runbook: string,
   scripts: Readonly<Record<string, Script>>,
   program: Effect.Effect<A, E, Engine | Caller | SettingsStore>,
   origin: Origin = "person",
   database: MemorySessionDatabase = memorySessionDatabase(),
-  /** The settings as a person set them: none, so agent access is off, by default. */
   settings: SettingsChange = {},
-  /** The credential providers: none, so a sign-in block's provider fails to open, by default. */
   providers: Layer.Layer<CredentialProviders> = testCredentialProviders({}, []),
-  /** The file system: one that holds the runbook, by default. */
   fileSystem: Layer.Layer<FileSystem> = makeTestFileSystem({ [RUNBOOK]: runbook }),
 ): Promise<A> =>
   Effect.runPromise(
@@ -318,7 +267,6 @@ const withEngine = <A, E>(
     ),
   )
 
-/** Agents may drive the app, and their runs start without the person's approval. */
 const AGENTS_UNCONFIRMED: SettingsChange = { agentAccess: true, confirmAgentRuns: false }
 
 const open = Effect.gen(function* () {
@@ -328,20 +276,17 @@ const open = Effect.gen(function* () {
   return result.session
 })
 
-/** The fields of a block the test made a form or a task, which each may have. */
 const fieldsOf = (view: BlockView) => {
   if (view.class === "form" || view.class === "task") return view.fields
   throw new Error(`Expected ${view.block} to be a form or a task, not a ${view.class} block.`)
 }
 
-/** The summary of `block` in the session's `view`, which the test made hold it. */
 const summaryIn = (view: SessionView, block: string) => {
   const found = view.blocks.find((summary) => summary.block === blockId(block))
   if (found === undefined) throw new Error(`Expected ${block} in the session's blocks.`)
   return found
 }
 
-/** The commands a test sends to one session, with block ids as plain strings. */
 const commandsFor = (view: SessionView) =>
   Effect.gen(function* () {
     const engine = yield* Engine
@@ -356,29 +301,24 @@ const commandsFor = (view: SessionView) =>
         engine.actOnCredential({ ...target(block), action }),
       block: (block: string, page: { logOffset?: number; logLimit?: number } = {}) =>
         engine.getBlock({ ...target(block), ...page }),
-      /** The block's view, of a block the test made a task. */
       task: (block: string, page: { logOffset?: number; logLimit?: number } = {}) =>
         Effect.map(engine.getBlock({ ...target(block), ...page }), asTask),
-      /** The block's view, of a block the test made a form. */
       form: (block: string) => Effect.map(engine.getBlock(target(block)), asForm),
       status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
       fields: (block: string) => Effect.map(engine.getBlock(target(block)), fieldsOf),
       set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
         engine.setValues({ ...target(block), values }),
       confirm: (block: string) => engine.confirmValues(target(block)),
-      /** The block once its run ends, or as it is after `timeoutMillis`. */
       wait: (block: string, timeoutMillis = 5000) =>
         engine.waitForBlock({ ...target(block), timeoutMillis }),
       outputs: engine.getOutputs({ session }),
       view: engine.getSession({ session }),
       document: engine.getDocument({ session }),
-      /** Collects the whole event log; join it after `close`. */
       record: Effect.forkChild(Stream.runCollect(engine.events({ session }))),
       close: engine.closeSession({ session }),
     }
   })
 
-/** The statuses a block's `BlockStatusChanged` events gave it, in order. */
 const statusesOf = (events: ReadonlyArray<EventEnvelope>, block: string) =>
   events.flatMap(({ event }) =>
     event._tag === "BlockStatusChanged" && event.block === blockId(block) ? [event.status] : [],
@@ -395,7 +335,6 @@ const waitingFor = (block: string) =>
 
 const ok: Script = () => Stream.empty
 
-/** Holds a run open: `taken` completes once the run has sent its events; the run ends when `open` does. */
 interface Gate {
   readonly taken: Deferred.Deferred<void>
   readonly open: Deferred.Deferred<void>
@@ -410,21 +349,17 @@ const gated =
       Stream.concat(Stream.fromEffectDrain(Deferred.await(gate.open))),
     )
 
-/** Sends `command` as an agent, whoever the test runs as. */
 const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 
-/** The fields each of a block's `FieldsChanged` events gave it, in order. */
 const fieldsChangedOf = (events: ReadonlyArray<EventEnvelope>, block: string) =>
   events.flatMap(({ event }) =>
     event._tag === "FieldsChanged" && event.block === blockId(block) ? [event.fields] : [],
   )
 
-/** A toy `<Form>`, or another block, with its fields as YAML children. */
 const withFields = (openTag: string, lines: ReadonlyArray<string>, closeTag = "</Form>") =>
   [openTag, "```yaml", ...lines, "```", closeTag].join("\n")
 
-/** Region, with a default, and a count, with a default. */
 const CONFIG = withFields('<Form id="config">', [
   "- name: region",
   "  type: string",
@@ -434,7 +369,6 @@ const CONFIG = withFields('<Form id="config">', [
   "  default: 3",
 ])
 
-/** A script that notes the values each run gets, unwrapped, and outputs the region it got. */
 const recorder = () => {
   const seen: Array<Record<string, FieldValue>> = []
   const script: Script = (input) =>
@@ -453,7 +387,6 @@ const recorder = () => {
   return { script, seen }
 }
 
-/** A run that never ends by itself, and notes when it is interrupted. */
 const hanging = () => {
   const started = Deferred.makeUnsafe<void>()
   const state = { interrupted: false }
@@ -467,7 +400,6 @@ const hanging = () => {
   return { script, started: Deferred.await(started), state }
 }
 
-/** A run that stops only once `stopping` is released, after saying it was asked to. */
 const slowToStop =
   (stopping: Hold): Script =>
   () =>
@@ -482,7 +414,6 @@ const slowToStop =
       ),
     )
 
-/** A ladder of `length` tasks, each waiting for the two before it, and its last block's id. */
 const ladder = (length: number) => {
   const ids = Array.from({ length }, (_, k) => `b${k}`)
   const runbook = ids
@@ -494,11 +425,6 @@ const ladder = (length: number) => {
   return { runbook, last: ids[length - 1]! }
 }
 
-/**
- * Opens a ladder, trusts it, asks for the session `views` times, as a client
- * does each time it changes, and asks its last block's status, which waits:
- * how many statuses the session decided on the way (`SessionWork`).
- */
 const openAndAsk = async (length: number, views = 0) => {
   const { runbook, last } = ladder(length)
   let decided = 0
@@ -619,22 +545,13 @@ describe("Engine", () => {
     )
   })
 
-  // These count the statuses decided, not the time taken: a busy CI runner
-  // slowed one side of a timed ratio past its bound.
+  // Counts the statuses decided, not time: a busy CI runner can slow one side of a timed ratio past its bound.
   it("decides a ladder's statuses in work that grows with its length, not exponentially", async () => {
-    // Each block waits for the two before it, and none has run, so each status
-    // asks for both of theirs. Decided once a pass, the 20-block ladder
-    // decides 2.5 times as many statuses as the 8-block one; undecided twice
-    // over, about 350 times.
     expect((await openAndAsk(20)) / (await openAndAsk(8))).toBeLessThan(3)
   })
 
   it("decides each update's statuses, and the session's, once for all its blocks", async () => {
-    // One ladder of 20 blocks against 4 of 5: the same blocks, so as many
-    // statuses when each update decides each block once. Deciding each
-    // block's status in a pass of its own decides the ones it waits for
-    // again, and the long ladder decides about 3.5 times as many. Short, so
-    // that with no memo at all it still ends, and fails.
+    // Same blocks: memoized per update the ratio is about 1, a pass per block about 3.5, so the bound stays below 3.5; short so no memo still ends.
     let four = 0
     for (let i = 0; i < 4; i++) four += await openAndAsk(5, 5)
     expect((await openAndAsk(20, 5)) / four).toBeLessThan(2)
@@ -767,11 +684,6 @@ describe("Engine", () => {
   })
 
   describe("a cancelled run", () => {
-    /**
-     * `<Run id="a">`, which outputs `region`; `b`, which names it in
-     * `dependsOn`; `c`, which reads its output; `d`, which names it in
-     * `envFrom`; and `e`, which reads its output and names it in `dependsOn`.
-     */
     const READERS = [
       '<Run id="a" command="writes" outputs={["region"]} />',
       '<Run id="b" command="ok" dependsOn={["a"]} />',
@@ -786,7 +698,6 @@ describe("Engine", () => {
     } as const
     const US_EAST = { a: { region: { _tag: "Shown", value: "us-east-1" } } } as const
 
-    /** A script that runs each of `scripts` in turn, one for each run. */
     const inTurn = (...scripts: ReadonlyArray<Script>): Script => {
       let runs = 0
       return (input) =>
@@ -797,7 +708,6 @@ describe("Engine", () => {
         })
     }
 
-    /** A script that notes the region `c` read of `a`'s outputs. */
     const reader = () => {
       const read: Array<string | undefined> = []
       const script: Script = (input) =>
@@ -810,11 +720,9 @@ describe("Engine", () => {
       return { script, read }
     }
 
-    /** Each status as its tag, a failure as its error's. */
     const tagged = (statuses: ReadonlyArray<BlockStatus>) =>
       statuses.map((status) => failedWith(status) ?? status._tag)
 
-    /** `a`'s outputs as its events published and withdrew them, in order. */
     const publishedOf = (events: ReadonlyArray<EventEnvelope>) =>
       events.flatMap(({ event }) =>
         (event._tag === "OutputsPublished" || event._tag === "OutputsWithdrawn") &&
@@ -823,8 +731,6 @@ describe("Engine", () => {
           : [],
       )
 
-    // A cancelled rerun of a done block is no longer done, and the run before
-    // is not put back.
     it("of a done block is Cancelled, and keeps that run's outputs: a block that reads them runs with them, and one that names it in dependsOn or envFrom waits", async () => {
       const again = makeGate()
       const reads = reader()
@@ -1056,8 +962,6 @@ describe("Engine", () => {
       })
     })
 
-    // A reset's stop must not publish
-    // again, for a moment, the outputs the reset withdraws.
     it("that a reset stopped keeps nothing, and a reset after a cancel withdraws what it kept", async () => {
       const second = makeGate()
       const third = makeGate()
@@ -1079,7 +983,6 @@ describe("Engine", () => {
             if (sequence === undefined) throw new Error("The session has logged no event.")
             return sequence
           })
-          /** Runs `a` to done and again, resets it once `ready` holds, and gives the reset's events' bounds. */
           const resetWhen = Effect.fnUntraced(function* (ready: Effect.Effect<unknown>) {
             yield* rb.run("a")
             yield* rb.wait("a")
@@ -1102,7 +1005,6 @@ describe("Engine", () => {
           )
           yield* rb.close
           const events = yield* Fiber.join(recording)
-          /** The events between `from` and `to`, each as "block status" or "Tag block". */
           const between = ([from, to]: readonly [number, number]) =>
             events
               .filter(({ sequence }) => sequence > from && sequence <= to)
@@ -1111,10 +1013,7 @@ describe("Engine", () => {
                   ? `${event.block} ${failedWith(event.status) ?? event.status._tag}`
                   : `${event._tag} ${"block" in event ? event.block : ""}`,
               )
-          // Mid-run: Cancelled, then Idle, with nothing published between,
-          // and no reader moves: they waited while `a` ran, and wait on.
           expect(between(midRun)).toEqual(["a TaskCancelled", "a Idle"])
-          // After a cancel: what it kept, withdrawn, and `c` waits again.
           expect(between(afterCancel)).toEqual(["OutputsWithdrawn a", "a Idle", "c Blocked"])
         }),
       )
@@ -1183,7 +1082,6 @@ describe("Engine", () => {
     const stopping = makeHold()
     await withEngine(
       '<Run id="a" command="slow" />',
-      // The close waits for the run to stop.
       { slow: slowToStop(stopping) },
       Effect.gen(function* () {
         const engine = yield* Engine
@@ -1207,6 +1105,35 @@ describe("Engine", () => {
     )
   })
 
+  it("holds the session's lock through a stop that waits on a run: a command that changes values waits for it, and a read does not", async () => {
+    const stopping = makeHold()
+    await withEngine(
+      `${CONFIG}\n\n<Run id="a" command="slow" />`,
+      { slow: slowToStop(stopping) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        const cancelling = yield* Effect.forkChild(rb.cancel("a"))
+        yield* Deferred.await(stopping.reached)
+        const setting = yield* Effect.forkChild(rb.set("config", { count: 4 }))
+        yield* settle
+        expect(statusOf(yield* rb.block("config"))).toEqual({ _tag: "Idle" })
+        expect((yield* rb.view).blocks.length).toBe(2)
+        expect(setting.pollUnsafe()).toBeUndefined()
+        yield* Deferred.succeed(stopping.release, undefined)
+        expect(yield* Fiber.join(cancelling)).toBe("cancelled")
+        yield* Fiber.join(setting)
+        expect(fieldsOf(yield* rb.block("config"))?.find((f) => f.name === "count")?.value).toEqual(
+          {
+            _tag: "Shown",
+            value: 4,
+          },
+        )
+      }).pipe(Effect.ensuring(Deferred.succeed(stopping.release, undefined))),
+    )
+  })
+
   it("ends an event stream asked for after SessionClosed, and a page after it does not wait", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -1217,7 +1144,6 @@ describe("Engine", () => {
         const engine = yield* Engine
         const view = yield* open
         const rb = yield* commandsFor(view)
-        // The close saves the session's row last, once SessionClosed is logged: held there, the session is still found.
         database.holding.set("putSession", saving)
         const closing = yield* Effect.forkChild(rb.close)
         yield* Deferred.await(saving.reached)
@@ -1237,7 +1163,6 @@ describe("Engine", () => {
         database.holding.delete("putSession")
         yield* Deferred.succeed(saving.release, undefined)
         yield* Fiber.join(closing)
-        // Each within the second: the stream ends, and the page answers at once.
         expect({ streamed, page }).toEqual({
           streamed: Option.some([]),
           page: Option.some({ events: [], next: after }),
@@ -1248,7 +1173,6 @@ describe("Engine", () => {
     )
   })
 
-  // Closed is a state of the close.
   it("logs nothing after SessionClosed, though the session takes a trust before it is forgotten", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -1259,13 +1183,9 @@ describe("Engine", () => {
         const engine = yield* Engine
         const view = yield* open
         const rb = yield* commandsFor(view)
-        // The close saves the session's row last, once SessionClosed is logged: held there, the session is still found.
         database.holding.set("putSession", saving)
         const closing = yield* Effect.forkChild(rb.close)
         yield* Deferred.await(saving.reached)
-        // A trust changes an untrusted session's trust, which would log
-        // TrustChanged. Started at once, it takes the trust, then waits
-        // until the held save is let go.
         const trusting = yield* Effect.forkChild(rb.trust, { startImmediately: true })
         const logged = yield* engine.readEvents({
           session: view.session,
@@ -1292,7 +1212,6 @@ describe("Engine", () => {
         const engine = yield* Engine
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        // A RunBlock saving to a slow disk holds the session's lock, so the close waits for it.
         database.holding.set("putEvent", saving)
         const starting = yield* Effect.forkChild(rb.run("a"))
         yield* Deferred.await(saving.reached)
@@ -1320,7 +1239,6 @@ describe("Engine", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        // The run's start is saved on a slow disk, and the RunBlock is cancelled meanwhile.
         database.holding.set("putEvent", saving)
         const starting = yield* Effect.forkChild(rb.run("a"))
         yield* Deferred.await(saving.reached)
@@ -1350,16 +1268,13 @@ describe("Engine", () => {
         yield* rb.trust
         yield* rb.run("a")
         yield* Deferred.await(gate.taken)
-        // The run ends, and its end is saved on a slow disk.
         database.holding.set("putEvent", ending)
         yield* Deferred.succeed(gate.open, undefined)
         yield* Deferred.await(ending.reached)
         database.holding.delete("putEvent")
-        // Started at once, the reset goes as far as it can before that save ends.
         const resetting = yield* Effect.forkChild(rb.reset("a"), { startImmediately: true })
         yield* Deferred.succeed(ending.release, undefined)
         yield* Fiber.join(resetting)
-        // Before the close, which saves again whatever came before.
         return database.events().filter(({ kind }) => kind === "run")
       }),
       "person",
@@ -1444,7 +1359,6 @@ describe("Engine", () => {
         return session.session
       }),
     )
-    // Only the good block ran, in the session's working folder.
     expect(ran).toEqual([`/work/${id}`])
   })
 
@@ -1488,7 +1402,6 @@ describe("Engine", () => {
         )
         expect(logged.flatMap((e) => e.lines)).toEqual([...lines])
         expect(logged[0]?.offset).toBe(0)
-        // A page names the run its events name.
         expect(new Set(logged.map((e) => e.run))).toEqual(new Set([started.run]))
       }),
     )
@@ -1513,7 +1426,6 @@ describe("Engine", () => {
         yield* rb.wait("a")
         const after = Date.now()
         const lines = (yield* rb.task("a")).log?.lines ?? []
-        /** When a line was taken, in milliseconds. */
         const stamped = (line: LogLine) => DateTime.toEpochMillis(line.at)
         expect(lines).toHaveLength(3)
         for (const line of lines) {
@@ -1535,10 +1447,8 @@ describe("Engine", () => {
       Stream.make(
         { _tag: "Log", stream: "stdout", line: "x".repeat(100_000) },
         { _tag: "Log", stream: "stdout", line: "short" },
-        // A run that kept the start of a line and left 500 characters out.
         { _tag: "Log", stream: "stderr", line: "kept", cut: 500 },
-        // Characters of two code units, from an even place and from an odd
-        // one, so whichever place a cut is at, it splits one of them.
+        // Characters of two code units, from an even place and from an odd one, so any cut splits one of them.
         { _tag: "Log", stream: "stdout", line: grin.repeat(9_000) },
         { _tag: "Log", stream: "stdout", line: `a${grin.repeat(9_000)}` },
         { _tag: "Warning", message: "w".repeat(20_000) },
@@ -1562,7 +1472,6 @@ describe("Engine", () => {
           "stderr",
         ])
         expect(lines[1]?.text).toBe("short")
-        /** How many characters of `text` are its line's, before the note, and the note. */
         const cutAt = (text: string, of: string) => {
           const kept = text.length - text.replace(new RegExp(`^(?:${of})*`), "").length
           return { kept, note: text.slice(kept) }
@@ -1575,7 +1484,6 @@ describe("Engine", () => {
         ] as const) {
           const text = lines[index]?.text ?? ""
           expect(text.length).toBeLessThanOrEqual(16_384)
-          // Half a character, a lone surrogate, is refused here.
           expect(() => encodeURIComponent(text)).not.toThrow()
           const { kept, note } = cutAt(text, of)
           expect(kept).toBeGreaterThan(16_000)
@@ -1616,9 +1524,7 @@ describe("Engine", () => {
         expect(far).toBeInstanceOf(UnknownSequence)
         expect(far).toMatchObject({ session: id, after: 1_000 })
         const { next } = far as UnknownSequence
-        // The sequence the session logs next is not one it has logged.
         expect(yield* refusal(next)).toMatchObject({ after: next, next })
-        // The last one it logged is.
         const tail = yield* Effect.forkChild(
           Stream.runCollect(engine.events({ session: id, after: next - 1 })),
         )
@@ -1668,7 +1574,6 @@ describe("Engine", () => {
         const view = yield* rb.block("config")
         expect(view.sequence).toBeNumber()
         expect(view.sequence).toBe(answer.sequence)
-        // Events after the view start with the next change.
         const after = yield* Effect.forkChild(
           Stream.runCollect(
             engine
@@ -1700,7 +1605,6 @@ describe("Engine", () => {
         const session = yield* open
         const rb = yield* commandsFor(session)
         const recording = yield* rb.record
-        // The values are saved on a slow disk, and the session is trusted meanwhile.
         database.holding.set("putEvent", saving)
         const setting = yield* Effect.forkChild(rb.set("config", { region: "eu-west-1" }))
         yield* Deferred.await(saving.reached)
@@ -1792,8 +1696,6 @@ describe("Engine", () => {
     )
   })
 
-  // The path an open names is a client's, of any length and any characters: what the refusal says of
-  // it quotes it as a path is quoted, marked and cut at 1,024 characters.
   it("quotes the path of a runbook it can't open as a path is quoted: marked, and cut at 1,024 characters", async () => {
     const [relative, missing, unread] = [
       `${"r".repeat(2_000)}.mdx`,
@@ -1907,7 +1809,6 @@ describe("Engine exclusive runs", () => {
             reason: exclusive("migrate", "running"),
           })
         }
-        // A task that runs no commands runs beside it.
         expect(yield* rb.status("note")).toEqual(idle)
         expect((yield* rb.run("note"))._tag).toBe("Started")
         yield* rb.wait("note")
@@ -1928,9 +1829,6 @@ describe("Engine exclusive runs", () => {
     )
   })
 
-  // CI on #1573 (e2e/concurrent-runs.spec.ts:152): a cancelled task's status
-  // stayed while one that runs alone ran, so no event named it, and the
-  // window kept offering the Run its view had before.
   it("says when a task that has run can't run again while one that runs alone runs, and when it can, though its status stays", async () => {
     const gate = makeGate()
     const cancelled = makeGate()
@@ -1974,7 +1872,6 @@ describe("Engine exclusive runs", () => {
           ["build", ["run", "reset"]],
           ["lint", ["run", "reset"]],
         ])
-        // Their statuses never moved.
         expect([
           statusesOf(events, "build").at(-1),
           failedWith(statusesOf(events, "lint").at(-1)),
@@ -2012,7 +1909,6 @@ describe("Engine exclusive runs", () => {
         yield* Deferred.await(build.taken)
         expect((yield* rb.run("lint"))._tag).toBe("Started")
         yield* Deferred.await(lint.taken)
-        // Each running block that holds it, in the runbook's order.
         const both = {
           _tag: "Blocked",
           by: [
@@ -2028,7 +1924,6 @@ describe("Engine exclusive runs", () => {
         yield* rb.wait("build")
         expect(yield* rb.status("migrate")).toEqual(exclusive("lint", "waiting"))
         yield* rb.cancel("lint")
-        // A task that runs no commands does not hold it.
         yield* rb.run("note")
         yield* Deferred.await(note.taken)
         expect(yield* rb.status("migrate")).toEqual(idle)
@@ -2088,7 +1983,6 @@ describe("Engine exclusive runs", () => {
         yield* rb.wait("migrate")
         yield* rb.close
         const events = yield* Fiber.join(recording)
-        // The run's script logs nothing, so its start is the only step since.
         const step = events.filter(
           ({ sequence }) => sequence > before && sequence <= (view.sequence ?? -1),
         )
@@ -2131,7 +2025,6 @@ describe("Engine exclusive runs", () => {
         yield* rb.wait("build")
         yield* rb.close
         const events = yield* Fiber.join(recording)
-        // The run's script logs nothing, so its start is the only step since.
         const step = events.filter(
           ({ sequence }) => sequence > before && sequence <= (view.sequence ?? -1),
         )
@@ -2152,12 +2045,7 @@ describe("Engine exclusive runs", () => {
     )
   })
 
-  // Each update decides every task's status, and each status asks which
-  // running tasks its task may not run beside. No count of the session's work
-  // (`SessionWork`) sees what that reads, so the clock bounds it: well above
-  // a read of the running tasks once an update, well below a read of every
-  // block for each task. At 500 blocks no bound kept both apart on a loaded
-  // machine.
+  // SessionWork can't count each status's read of the running tasks, so the clock bounds it; on a loaded machine 500 blocks can't separate one read an update from one per task.
   it("resets 60 tasks of a 1000-block runbook in under 2 seconds", async () => {
     const length = 1000
     const resets = 60
@@ -2182,7 +2070,6 @@ describe("Engine exclusive runs", () => {
         const started = performance.now()
         for (const id of reset) yield* rb.reset(id)
         const ended = performance.now()
-        // Each reset took its block's run.
         expect(yield* statuses).toEqual(new Set(["Idle"]))
         return ended - started
       }),
@@ -2213,7 +2100,6 @@ describe("Engine values", () => {
         ])
 
         yield* rb.close
-        // The log alone gives a client the form.
         expect(fieldsChangedOf(yield* Fiber.join(recording), "config")).toEqual([view.fields ?? []])
       }),
     )
@@ -2384,7 +2270,6 @@ describe("Engine values", () => {
         yield* rb.wait("deploy")
         expect(seen).toEqual([{ alias: "acme-1234" }])
         yield* rb.close
-        // The output moved the fields with no change to the form: the log says so.
         expect(
           fieldsChangedOf(yield* Fiber.join(recording), "config").map(([field]) => [
             field?.resolvedValue,
@@ -2466,7 +2351,6 @@ describe("Engine values", () => {
           expect(yield* rb.status(id)).toEqual({ _tag: "Idle" })
         for (const id of ["options", "described"])
           expect(yield* rb.status(id)).toEqual({ _tag: "Blocked", by: [waitingFor("regions")] })
-        // Reading a form's values is no output read: it waits for the form it reads, as before.
         expect(yield* rb.status("alias")).toEqual({
           _tag: "Blocked",
           by: [waitingForValues("named")],
@@ -2673,7 +2557,6 @@ describe("Engine values", () => {
         expect(waiting?.unresolved).toEqual([
           "Waits for regions to run: the options are its output names.",
         ])
-        // The window says which block, as a link, in place of a drop-down with nothing to pick.
         expect(waiting?.optionsWaitFor).toEqual([blockId("regions")])
         expect(yield* rb.status("deploy")).toEqual({
           _tag: "Blocked",
@@ -2688,7 +2571,6 @@ describe("Engine values", () => {
         const set = yield* rb.set("config", { region: "mars" })
         expect(set.errors).toEqual({ region: "Expected one of: us-east-1, eu-west-1." })
         yield* rb.close
-        // The output moved the field's options with no change to the form: the log says so.
         expect(
           fieldsChangedOf(yield* Fiber.join(recording), "config").map(([field]) => [
             field?.type === "enum" ? field.options : undefined,
@@ -2741,7 +2623,6 @@ describe("Engine values", () => {
   })
 
   it("refuses a form whose description nests too deep for the window to draw, naming the field", async () => {
-    // Each `>` is a quote; the innermost holds a paragraph, which holds the text.
     const quoted = (quotes: number) => `  description: "${"> ".repeat(quotes)}x"`
     await withEngine(
       withFields('<Form id="config">', [
@@ -2825,8 +2706,6 @@ describe("Engine values", () => {
     // Parsing 60,000 quotes takes about 1.5 s here and over 5 s on a busy CI runner.
   }, 30_000)
 
-  // The toy form's fields are its block's own, as a block's hand-built
-  // form is: its rule is a RegexRule only once its pattern compiles.
   it("refuses at load a form whose regex validation's pattern doesn't compile, quoting the pattern as written", async () => {
     await withEngine(
       withFields('<Form id="config">', [
@@ -2937,12 +2816,10 @@ describe("Engine values", () => {
 
         expect((yield* rb.set("config", { count: 4 })).errors).toEqual({})
         expect(yield* rb.status("config")).toEqual({ _tag: "Idle" })
-        // Until its first Submit, a reader gets the form as it starts, which needs input.
         expect(yield* rb.status("deploy")).toEqual(blocked)
         expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
         expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
 
-        // From then on, an invalid value blocks it as it is entered.
         yield* rb.set("config", { count: "three" })
         expect(yield* rb.status("deploy")).toEqual(blocked)
         yield* rb.set("config", { count: 4 })
@@ -2992,7 +2869,6 @@ describe("Engine values", () => {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
         const held = (block: string) => Effect.map(rb.block(block), runNeedsInputOf)
-        // config's own empty field is all that holds its Submit; ask waits for config as well.
         expect(yield* held("config")).toBe(true)
         expect((yield* rb.status("ask"))?._tag).toBe("Blocked")
         expect(yield* held("ask")).toBeUndefined()
@@ -3007,7 +2883,6 @@ describe("Engine values", () => {
         yield* rb.run("ask")
         yield* rb.wait("ask")
 
-        // Done, its field emptied: its status stays the run's, and the field alone holds another run.
         yield* rb.set("ask", { target: "" })
         const done = yield* rb.task("ask")
         expect([done.status, done.actions, done.runNeedsInput]).toEqual([
@@ -3016,7 +2891,6 @@ describe("Engine values", () => {
           true,
         ])
 
-        // config emptied blocks it as well: its status and actions stay, so an event says the view moved.
         const before = done.sequence
         if (before === undefined) throw new Error("The session logged no event before the change.")
         const recording = yield* rb.record
@@ -3054,16 +2928,13 @@ describe("Engine values", () => {
           yield* rb.set(block, { target: "prod" })
           yield* rb.run(block)
           yield* rb.wait(block)
-          // Done, its field emptied.
           yield* rb.set(block, { target: "" })
         }
         const [ask, kept] = [yield* rb.task("ask"), yield* rb.task("kept")]
-        // A task that runs again: the field alone holds another run.
         expect([ask.status, ask.runNeedsInput]).toEqual([
           { _tag: "Done", outcome: "success" },
           true,
         ])
-        // One that stays done: its reset holds it, whatever its fields hold.
         expect([kept.status, kept.actions, kept.runNeedsInput]).toEqual([
           { _tag: "Done", outcome: "success" },
           ["reset", "setValues", "confirmValues"],
@@ -3090,7 +2961,6 @@ describe("Engine values", () => {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
         const held = (block: string) => Effect.map(rb.block(block), runNeedsInputOf)
-        // The nested form's empty field holds the task, which waits for it; neither has a Submit to offer.
         expect((yield* rb.status("nested"))?._tag).toBe("NeedsInput")
         expect(yield* held("nested")).toBeUndefined()
         expect(yield* rb.status("deploy")).toEqual({
@@ -3131,7 +3001,6 @@ describe("Engine values", () => {
         yield* rb.trust
         yield* rb.set("config", { count: 5 })
         yield* rb.run("config")
-        // Not submitted: the task gets the form as it starts.
         yield* rb.set("extra", { region: "ap-south-1" })
         yield* rb.run("deploy")
         yield* rb.wait("deploy")
@@ -3235,7 +3104,6 @@ describe("Engine values", () => {
         const rb = yield* commandsFor(yield* open)
         const recording = yield* rb.record
         yield* rb.trust
-        // Submitted, so its readers get its values as they are, which an agent's run waits for.
         yield* rb.run("config")
         const review = yield* asAgent(rb.run("deploy"))
         expect(review._tag === "Refused" && review.reason._tag).toBe("NeedsReview")
@@ -3248,12 +3116,10 @@ describe("Engine values", () => {
         expect(token?.value).toEqual({ _tag: "Hidden" })
         expect(token).not.toHaveProperty("default")
 
-        // The form's output carries the field, so it is sensitive as the field is.
         yield* rb.run("config")
         expect((yield* rb.outputs).config?.token).toEqual({ _tag: "Hidden" })
         yield* asAgent(rb.run("deploy"))
         yield* rb.wait("deploy")
-        // The task that reads the form gets the value itself.
         expect(seen.map((values) => values.token)).toEqual(["typed-s3cret@example.com"])
 
         const views = [yield* rb.view, yield* rb.block("config"), yield* rb.block("deploy")]
@@ -3285,7 +3151,6 @@ describe("Engine values", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        // Submitted, so its readers get its values as they are, which an agent's run waits for.
         yield* rb.run("config")
         const first = yield* asAgent(rb.run("deploy"))
         expect(first).toMatchObject({
@@ -3304,11 +3169,9 @@ describe("Engine values", () => {
           reason: { _tag: "NeedsReview", form: "config", unreviewed: ["region", "count"] },
         })
 
-        // A person sees the form in the window, so their run does not wait.
         expect((yield* rb.run("deploy"))._tag).toBe("Started")
         yield* rb.wait("deploy")
 
-        // A value a person sets is not one the agent has seen.
         const set = yield* rb.set("config", { region: "eu-west-1" })
         expect(set.unreviewed).toEqual(["region", "count"])
         expect(yield* asAgent(rb.run("deploy"))).toMatchObject({
@@ -3334,7 +3197,6 @@ describe("Engine values", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        // Submitted, so its readers get its values as they are, which an agent's run waits for.
         yield* rb.run("config")
         expect(yield* asAgent(rb.run("deploy"))).toMatchObject({
           _tag: "Refused",
@@ -3491,7 +3353,6 @@ describe("Engine values", () => {
         })
         const result = yield* rb.set("broken", { region: "eu-west-1" })
         expect(result.rejected.region).toContain("There is no boilerplate.yml at ./gone.")
-        // Each field its parts name is rejected too, for the same reason.
         const engine = yield* Engine
         const { session } = yield* rb.view
         const parts = yield* engine.setValues({
@@ -3540,8 +3401,6 @@ describe("Engine values", () => {
           reason: { _tag: "NeedsInput", fields: ["name"] },
         })
 
-        // Valid is not enough: until its first Submit, the blocks that read its
-        // values get it as it starts, and its outputs wait for the submit.
         yield* rb.set("config", { name: "ada" })
         const readsConfig = { _tag: "Blocked", by: [waitingForValues("config")] } as const
         expect(yield* rb.status("read")).toEqual(readsConfig)
@@ -3554,7 +3413,6 @@ describe("Engine values", () => {
         expect(submitted.outputs).toEqual({ region: shown("us-east-1"), name: shown("ada") })
         expect(yield* rb.status("ship")).toEqual({ _tag: "Idle" })
 
-        // A change keeps it done while it is valid, as a submitted Inputs block stays submitted.
         yield* rb.set("config", { region: "eu-west-1" })
         expect(yield* rb.status("config")).toEqual(done)
         yield* rb.set("config", { name: "" })
@@ -3567,13 +3425,11 @@ describe("Engine values", () => {
           config: { region: shown("eu-west-1"), name: shown("bob") },
         })
 
-        // A reset undoes the submit, and keeps the values.
         yield* rb.reset("config")
         const reset = yield* rb.form("config")
         expect([reset.status, reset.outputs]).toEqual([{ _tag: "Idle" }, {}])
         expect(reset.fields?.map((f) => f.value)).toEqual([shown("eu-west-1"), shown("bob")])
         expect(yield* rb.status("ship")).toEqual(waitingForConfig)
-        // It was submitted once, so its readers still get it as it is.
         expect(yield* rb.status("read")).toEqual({ _tag: "Idle" })
 
         yield* rb.close
@@ -3611,7 +3467,6 @@ describe("Engine values", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        // Submitted, so its readers get its values as they are, which an agent's run waits for.
         yield* rb.run("config")
         const reviewed = Effect.map(rb.fields("config"), (fields) =>
           fields?.map((f) => [f.name, f.reviewed]),
@@ -3624,7 +3479,6 @@ describe("Engine values", () => {
           ["region", false],
           ["count", true],
         ])
-        // A person's confirm is not the agent's review.
         yield* rb.confirm("config")
         expect(yield* asAgent(rb.run("deploy"))).toMatchObject({
           _tag: "Refused",
@@ -3674,7 +3528,6 @@ describe("Engine values", () => {
         expect(yield* values).toEqual({ suffix: shown(""), enabled: shown(false) })
         yield* rb.set("config", { port: 8080, zone: "b" })
         expect(yield* values).toMatchObject({ port: shown(8080), zone: shown("b") })
-        // A cleared number or choice sends "", which leaves it empty.
         yield* rb.set("config", { port: "", zone: "" })
         expect(yield* values).toEqual({ suffix: shown(""), enabled: shown(false) })
 
@@ -3696,7 +3549,6 @@ describe("Engine values", () => {
     )
   })
 
-  /** A script that notes the env each run gets, unwrapped. */
   const envRecorder = () => {
     const envs: Array<Record<string, string>> = []
     const script: Script = (input) =>
@@ -3714,7 +3566,7 @@ describe("Engine values", () => {
   const emptyInput = (block: string, input: string) =>
     ({ _tag: "EmptyInput", block: blockId(block), input }) as const
 
-  it("waits for each input its env reads to have a value, an empty field counting as none, unless it has a default (#489)", async () => {
+  it("waits for each input its env reads to have a value, an empty field counting as none, unless it has a default", async () => {
     const { script, envs } = envRecorder()
     const runbook = [
       withFields('<Form id="config">', [
@@ -3735,7 +3587,6 @@ describe("Engine values", () => {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
         const blocked = { _tag: "Blocked", by: [emptyInput("config", "id")] } as const
-        // The form has no errors: an optional field may be empty. Its reader waits for the one it reads.
         expect(yield* rb.status("config")).toEqual({ _tag: "Idle" })
         expect(yield* rb.status("deploy")).toEqual(blocked)
         expect(yield* rb.run("deploy")).toEqual({ _tag: "Refused", reason: blocked })
@@ -3749,7 +3600,6 @@ describe("Engine values", () => {
           { ID: "i-123", SUFFIX: "" },
         ])
 
-        // A field cleared is empty again, and its reader can't run again until it has a value.
         yield* rb.set("config", { id: "" })
         expect(yield* rb.status("deploy")).toEqual({ _tag: "Done", outcome: "success" })
         expect(yield* rb.run("deploy")).toEqual({ _tag: "Refused", reason: blocked })
@@ -3783,7 +3633,6 @@ describe("Engine values", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        // The empty required field holds it as the form's error, the map's missing key as an empty input.
         expect(yield* rb.status("deploy")).toEqual({
           _tag: "Blocked",
           by: [waitingForValues("config"), emptyInput("config", "tags.env")],
@@ -3792,13 +3641,11 @@ describe("Engine values", () => {
         yield* rb.run("config")
         const keyEmpty = { _tag: "Blocked", by: [emptyInput("config", "tags.env")] } as const
         expect(yield* rb.status("deploy")).toEqual(keyEmpty)
-        // The map's default lets the map stay empty, not a key it holds.
         yield* rb.set("config", { tags: { env: "" } })
         expect(yield* rb.status("deploy")).toEqual(keyEmpty)
         yield* rb.set("config", { tags: { env: "prod" } })
         expect((yield* rb.run("deploy"))._tag).toBe("Started")
         yield* rb.wait("deploy")
-        // `channel` is hidden while the method is email, so it gives its default: empty.
         expect(envs.map(({ ENV, CHANNEL, REGION }) => ({ ENV, CHANNEL, REGION }))).toEqual([
           { ENV: "prod", CHANNEL: "", REGION: "eu-west-1" },
         ])
@@ -3893,7 +3740,6 @@ describe("Engine values", () => {
           ["badProp", "deploy", "env", { line: 15, column: 57 }],
           ["badProp", "deploy", "env", { line: 15, column: 57 }],
         ])
-        // The reference as written, the field and its form, why, and the fix.
         expect(errors.map((e) => e.message)).toEqual([
           expect.stringMatching(
             /\{\{ \.inputs\.region\.name \}\}.*region is a string field of <Form id="config">.*only a map field has keys.*\{\{ \.inputs\.region \}\}/,
@@ -3906,9 +3752,6 @@ describe("Engine values", () => {
     )
   })
 
-  // The forms a block names are read last first: the last with the field gives it, so
-  // that is the form a read of one of its keys is checked against. A block whose own
-  // form inherits (`<Inheriting>`, as `<Template>`) is read after the forms it names.
   describe("a read of a key, in a block that names two forms that both have the field", () => {
     const owner = (id: string, type: "map" | "string") =>
       withFields(`<Form id="${id}">`, [
@@ -3916,20 +3759,16 @@ describe("Engine values", () => {
         `  type: ${type}`,
         type === "map" ? "  default: { name: ana }" : "  default: ana",
       ])
-    // `fa` has Owner as a map, and `fb` as a string.
     const FORMS = [owner("fa", "map"), owner("fb", "string")]
     const READ = 'env={{ X: "{{ .inputs.Owner.name }}" }}'
-    /** A task whose own form inherits, and has Owner as a string, naming `named`. */
     const inheriting = (named: string) =>
       withFields(
         `<Inheriting id="block" command="record" inputsId={${named}} ${READ}>`,
         ["- name: Owner", "  type: string"],
         "</Inheriting>",
       )
-    /** A block with no form of its own, naming `named`. */
     const command = (named: string) =>
       `<Run id="block" command="record" inputsId={${named}} ${READ} />`
-    /** The errors that refuse the block that follows the forms: none if it is accepted. */
     const errorsOf = (block: string) =>
       withEngine(
         [...FORMS, block].join("\n\n"),
@@ -3940,7 +3779,6 @@ describe("Engine values", () => {
           return read?._tag === "Misconfigured" ? read.errors : []
         }),
       )
-    /** What refuses each error's read, and the form it says has Owner as a string. */
     const refusals = (errors: Awaited<ReturnType<typeof errorsOf>>) =>
       errors.map((e) => [
         e.code,
@@ -3981,7 +3819,6 @@ describe("Engine values", () => {
         expect(errors.map((e) => e.code)).toEqual(["badProp"])
         const message = errors[0]?.message ?? ""
         expect(message.length).toBeLessThan(1_000)
-        // Each is cut where the reader still tells it from another, and marked as cut.
         const cut = (letter: string) => `${letter.repeat(60)}…`
         expect(message).toContain(`{{ .inputs.${cut("n")}.${cut("k")} }}`)
         expect(message).toContain(`${cut("n")} is a string field of <Form id="${cut("f")}">`)
@@ -3989,16 +3826,11 @@ describe("Engine values", () => {
         expect(message).toContain(
           `Read {{ .inputs.${cut("n")} }}, or make ${cut("n")} a map field.`,
         )
-        // And so is the id the error's location holds.
         expect(errors[0]?.location.block?.id).toBe(cut("r"))
       }),
     )
   })
 
-  // A form's check costs about what the form holds, and the status of a block
-  // is read many times as a runbook opens, before anyone has trusted it: a
-  // check for each input a block reads makes that the product of the two.
-  // `showsOf` runs once for each pass of a form's check.
   it("checks each form once for all the inputs a block reads, not once for each", async () => {
     const checksFor = async (reads: number) => {
       const names = Array.from({ length: reads }, (_, n) => `F${n}`)
@@ -4032,7 +3864,6 @@ describe("Engine values", () => {
     }
     const few = await checksFor(10)
     const many = await checksFor(100)
-    // Each empty field is still waited for.
     expect([few.emptyInputs, many.emptyInputs]).toEqual([10, 100])
     expect(many.checks).toBe(few.checks)
   })
@@ -4062,7 +3893,6 @@ describe("Engine values", () => {
     )
   })
 
-  // A title or a description is shown, not given to a run: an empty value in it is empty text.
   it("lets a form whose title reads its own field be submitted with the field empty", async () => {
     const config = withFields('<Form id="config" title="Settings for {{ .inputs.id }}">', [
       "- name: id",
@@ -4098,14 +3928,12 @@ describe("Engine values", () => {
   })
 
   it("never counts as done a form in a loop of forms that wait for each other", async () => {
-    // A form waits for an output any of its props reads: here a field's description.
     const reading = (id: string, targets: ReadonlyArray<string>) =>
       withFields(`<Form id="${id}">`, [
         "- name: x",
         "  type: string",
         `  description: "${targets.map((target) => `{{ .outputs.${target}.x }}`).join(" ")}"`,
       ])
-    // The parser reports the loop at `a`, the first; `b` and `c` still wait for each other.
     const runbook = [reading("a", ["b"]), reading("b", ["a", "c"]), reading("c", ["b"])]
     await withEngine(
       runbook.join("\n\n"),
@@ -4130,7 +3958,6 @@ describe("Engine values", () => {
         "  type: string",
         `  default: "{{ .${read} }}"`,
       ])
-    // The parser reports the loop at `a`, the first; `b` and `c` still read each other.
     const runbook = [
       reading("a", "b", ["b"]),
       reading("b", "c", ["a", "c"]),
@@ -4147,7 +3974,6 @@ describe("Engine values", () => {
           _tag: "Blocked",
           by: [waitingForValues("a"), waitingForValues("c")],
         })
-        // `c` reads `b`, which reads `c`: met again on the way, `c` reads nothing, so each has an error.
         const fields = [...((yield* rb.fields("b")) ?? []), ...((yield* rb.fields("c")) ?? [])]
         expect(
           fields.map(({ name, error, resolvedValue }) => [name, error, resolvedValue]),
@@ -4166,7 +3992,6 @@ describe("Engine values", () => {
         "  type: string",
         `  default: "${id}:${targets.map((target) => `{{ .outputs.${target}.x }}`).join(",")}"`,
       ])
-    // The parser reports the loop at `a`, the first; `b` and `c`, which only their defaults hold, run.
     const runbook = [reading("a", ["b"]), reading("b", ["a", "c"]), reading("c", ["b"])]
     await withEngine(
       runbook.join("\n\n"),
@@ -4178,21 +4003,18 @@ describe("Engine values", () => {
         expect(yield* rb.run("c")).toEqual({ _tag: "Submitted" })
         const [b] = (yield* rb.fields("b")) ?? []
         expect(b?.unresolved).toEqual(["Waits for a to run: the default reads its output x."])
-        // `c` reads `b`'s output, which reads `c`'s: met again on the way, it waits, so `b` gives "".
         const [c] = (yield* rb.fields("c")) ?? []
         expect(c?.resolvedValue).toEqual(shown("c:"))
       }),
     )
   })
 
-  /** How a chain's form reads the one before (`chain`): each of its fields is both of the form before's together. */
   const LINKS = {
     fields: (i: number) => `{{ .v${i - 1}_0 }}{{ .v${i - 1}_1 }}`,
     outputs: (i: number) =>
       `{{ .outputs.f${i - 1}.v${i - 1}_0 }}{{ .outputs.f${i - 1}.v${i - 1}_1 }}`,
   } as const
 
-  /** A chain of `depth` forms, each reading the one before by its fields or its outputs (`LINKS`). */
   const chain = (depth: number, by: keyof typeof LINKS) =>
     Array.from({ length: depth }, (_, i) =>
       withFields(
@@ -4206,13 +4028,6 @@ describe("Engine values", () => {
         ]),
       ),
     ).join("\n\n")
-  /**
-   * Opens a chain (`chain`), trusts it, submits each form but the last when
-   * they read outputs, and reads its last form's first field, which it
-   * expects to be what both fields of each form before come to: how many
-   * forms' fields and blocks' outputs the session read on the way
-   * (`SessionWork`).
-   */
   const openChain = async (depth: number, by: keyof typeof LINKS) => {
     const runbook = chain(depth, by)
     let read = 0
@@ -4242,26 +4057,18 @@ describe("Engine values", () => {
     return read
   }
 
-  // These count the reads, not the time taken: a busy CI runner slowed one
-  // side of a timed ratio past its bound.
+  // These count the reads, not the time taken: a busy CI runner can slow one side of a timed ratio past its bound.
   it("reads a chain of forms whose defaults read the form before in work that grows with its length, not exponentially", async () => {
-    // Each field reads both of the form before's. Read afresh for each field
-    // that reads it, a form is read about 4 times as often as the one after:
-    // the 8-form chain reads about 270 times as much as the 4-form one, and
-    // the 12-form one runs for minutes. Read once for each read of the
-    // chain, about 5 times.
+    // Read afresh, the 8-form chain reads about 270 times the 4-form one's, and the 12-form one runs for minutes.
     expect((await openChain(8, "fields")) / (await openChain(4, "fields"))).toBeLessThan(12)
   })
 
   it("reads a chain of forms whose defaults read the form before's outputs in work that grows with its length, not exponentially", async () => {
-    // As by fields, each form submitted in turn, which reads the chain again:
-    // read once for each read, the 8-form chain reads about 6 times as much
-    // as the 4-form one; read afresh, about 250 times.
+    // Read once for each read, the 8-form chain reads about 6 times the 4-form one's; read afresh, about 250.
     expect((await openChain(8, "outputs")) / (await openChain(4, "outputs"))).toBeLessThan(12)
   })
 
   it("refuses a default that would come to more than a form's values may hold, across forms too", async () => {
-    // Each form's fields double the form before's: 2^20 characters, the most, at f19.
     await withEngine(
       chain(24, "fields"),
       {},
@@ -4275,7 +4082,6 @@ describe("Engine values", () => {
           `The default would come to more than ${LIMITS.maxValuesChars} characters, the most a form's values may hold.`,
         )
         expect(over?.resolvedValue).toBeUndefined()
-        // Each form past it reads the error of the one before, not an empty value.
         for (const i of [21, 22, 23]) {
           const [past] = (yield* rb.fields(`f${i}`)) ?? []
           expect(past?.error).toBe(`The default reads "v${i - 1}_0", which has an error.`)
@@ -4286,7 +4092,6 @@ describe("Engine values", () => {
   })
 
   describe("a form's outputs", () => {
-    /** A `<Publisher>` with its fields as YAML children and `outputs` as written. */
     const publisher = (id: string, outputs: string, fields: ReadonlyArray<string>) =>
       withFields(`<Publisher id="${id}" outputs={${outputs}}>`, fields, "</Publisher>")
 
@@ -4321,7 +4126,6 @@ describe("Engine values", () => {
           yield* rb.wait("ship")
           expect(given).toEqual(["dev/region-1"])
 
-          // A cleared path fails the required check: the form is not done, so it gives no output.
           yield* rb.set("pick", { path: "" })
           expect(yield* rb.status("pick")).toEqual({ _tag: "NeedsInput", fields: ["path"] })
           expect(yield* rb.outputs).not.toHaveProperty("pick")
@@ -4353,7 +4157,6 @@ describe("Engine values", () => {
           yield* rb.wait("ship")
           const blocked = { _tag: "Blocked", by: [waitingFor("pick")] } as const
 
-          // Undo Submit is the form's reset.
           yield* rb.reset("pick")
           expect(yield* rb.status("pick")).toEqual({ _tag: "Idle" })
           expect(yield* rb.outputs).not.toHaveProperty("pick")
@@ -4427,7 +4230,6 @@ describe("Engine values", () => {
         Effect.gen(function* () {
           const rb = yield* commandsFor(yield* open)
           yield* rb.trust
-          // One required field per output, empty until the window sets it from what the page posts.
           expect((yield* rb.fields("page"))?.map((f) => [f.name, f.required, f.value])).toEqual([
             ["region", true, undefined],
             ["zone", true, undefined],
@@ -4445,7 +4247,6 @@ describe("Engine values", () => {
             page: { region: shown("eu-west-1"), zone: shown("eu-west-1a") },
           })
 
-          // A later post replaces what the page set before, and the block stays done.
           yield* rb.set("page", { region: "us-east-1" })
           expect(yield* rb.status("page")).toEqual({ _tag: "Done", outcome: "success" })
           expect((yield* rb.outputs).page?.region).toEqual(shown("us-east-1"))
@@ -4501,7 +4302,6 @@ describe("Engine values", () => {
 })
 
 describe("an agent's run awaiting approval", () => {
-  /** Agents may drive the app, and the person approves each run an agent starts: the default. */
   const AGENTS: SettingsChange = { agentAccess: true }
 
   const RUNBOOK_TEXT = [
@@ -4511,7 +4311,6 @@ describe("an agent's run awaiting approval", () => {
     '<Run id="more" command="ok" />',
   ].join("\n\n")
 
-  /** The approval `result` waits for, failing the test if it waits for none. */
   const awaiting = (result: RunResult) => {
     if (result._tag !== "AwaitingApproval")
       throw new Error(`Not awaiting: ${JSON.stringify(result)}`)
@@ -4522,7 +4321,6 @@ describe("an agent's run awaiting approval", () => {
     | { readonly requested: Approval }
     | { readonly resolved: ApprovalId; readonly approved: boolean }
 
-  /** The session's approval events, in order. */
   const approvalsIn = (events: ReadonlyArray<EventEnvelope>): ReadonlyArray<ApprovalSeen> =>
     events.flatMap(({ event }): ReadonlyArray<ApprovalSeen> => {
       if (event._tag === "ApprovalRequested") return [{ requested: event.approval }]
@@ -4549,12 +4347,10 @@ describe("an agent's run awaiting approval", () => {
         const resolve = yield* resolving(view)
         const recording = yield* rb.record
         yield* rb.trust
-        // Refused for what refuses it, before the person is asked anything: the form not Submitted.
         const unsubmitted = yield* asAgent(rb.run("deploy"))
         expect(unsubmitted._tag === "Refused" && unsubmitted.reason._tag).toBe("Blocked")
         yield* asAgent(rb.set("config", { region: "eu-west-1" }))
         yield* asAgent(rb.confirm("config"))
-        // A form's Submit starts nothing on the machine: it does not wait.
         expect(yield* asAgent(rb.run("config"))).toEqual({ _tag: "Submitted" })
 
         const approval = awaiting(yield* asAgent(rb.run("deploy")))
@@ -4636,7 +4432,6 @@ describe("an agent's run awaiting approval", () => {
         const more = awaiting(yield* asAgent(rb.run("more")))
         expect(more).not.toBe(first)
 
-        // A person's run is the person's choice: it does not wait.
         expect((yield* rb.run("other"))._tag).toBe("Started")
         expect((yield* rb.wait("other")).block).not.toHaveProperty("approval")
         expect(yield* Effect.flip(resolve(first, true))).toEqual(
@@ -4648,7 +4443,6 @@ describe("an agent's run awaiting approval", () => {
           { requested: { approval: first, block: blockId("other"), action: "run" } },
           { requested: { approval: more, block: blockId("more"), action: "run" } },
           { resolved: first, approved: false },
-          // Closing withdraws what is still asked.
           { resolved: more, approved: false },
         ])
       }),
@@ -4700,7 +4494,6 @@ describe("an agent's run awaiting approval", () => {
         yield* rb.run("config")
         yield* asAgent(rb.confirm("config"))
         const values = awaiting(yield* asAgent(rb.run("deploy")))
-        // The agent's own change counts as a person's: the run would read other values.
         yield* asAgent(rb.set("config", { count: 4 }))
         expect((yield* rb.task("deploy")).approval).toBeUndefined()
 
@@ -4714,7 +4507,6 @@ describe("an agent's run awaiting approval", () => {
           undefined,
         ])
         expect((yield* Effect.flip(resolve(blocked, true)))._tag).toBe("UnknownApproval")
-        // Done again, it can start, but what was asked is gone.
         yield* rb.run("other")
         yield* rb.wait("other")
         expect((yield* rb.task("after")).approval).toBeUndefined()
@@ -4823,7 +4615,6 @@ describe("an agent's run awaiting approval", () => {
         const settings = yield* SettingsStore
         const engine = yield* Engine
         yield* rb.trust
-        // The engine refuses it itself, as the agent access check before it does.
         expect(yield* Effect.flip(asAgent(rb.run("other")))).toEqual(
           new Forbidden({ command: "RunBlock", origin: "agent", reason: "agentAccessOff" }),
         )
@@ -4887,10 +4678,8 @@ describe("an agent's run awaiting approval", () => {
   })
 })
 
-// A task's instruction is built for every view of the block, and its steps of text are the block's
-// words with the values it reads: a tree is many times the size of its text.
+// A task's steps of text hold the values it reads: a tree is many times the size of its text.
 describe("an instruction's text", () => {
-  /** A `<Show>`, whose instruction is `region=` and the default of the form it reads: `length` characters. */
   const showing = (value: string) =>
     [
       withFields('<Form id="config">', [
@@ -4944,7 +4733,6 @@ describe("a form's readers", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         const view = yield* rb.task("show")
-        // The second is a duplicateId error, so it gives no values.
         expect(view.instruction?.[0]).toEqual({
           kind: "text",
           markdown: "region=us-east-1 count=3",
@@ -4982,7 +4770,6 @@ describe("a form's readers", () => {
         expect(yield* shown).toEqual(says("region=ap-south-1 count=3"))
         yield* deploy
 
-        // A reset undoes the submit, not the first Submit.
         yield* rb.reset("config")
         expect(yield* rb.status("config")).toEqual({ _tag: "Idle" })
         yield* rb.set("config", { region: "sa-east-1" })
@@ -5014,7 +4801,6 @@ describe("a form's readers", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        // A required field empty to start with holds a reader of the form.
         const heldByConfig: BlockStatus = {
           _tag: "Blocked",
           by: [{ _tag: "WaitingFor", block: blockId("config"), capability: "values" }],
@@ -5025,7 +4811,6 @@ describe("a form's readers", () => {
         expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
         expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
 
-        // An input empty to start with holds its reader, unless its field may be empty (#489).
         const heldByNote: BlockStatus = {
           _tag: "Blocked",
           by: [{ _tag: "EmptyInput", block: blockId("extra"), input: "note" }],
@@ -5041,7 +4826,6 @@ describe("a form's readers", () => {
 })
 
 describe("an agent's run of a block that reads a form not yet Submitted", () => {
-  /** Waits for `form`'s values: what an agent's run is refused with until the form is Submitted. */
   const notSubmitted = (form: string): RunResult => ({
     _tag: "Refused",
     reason: {
@@ -5061,7 +4845,6 @@ describe("an agent's run of a block that reads a form not yet Submitted", () => 
         yield* asAgent(rb.set("config", { region: "eu-west-1" }))
         yield* asAgent(rb.confirm("config"))
         expect(yield* asAgent(rb.run("deploy"))).toEqual(notSubmitted("config"))
-        // The block's status is a person's: nothing waits for the form.
         expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
         expect((yield* rb.run("deploy"))._tag).toBe("Started")
         yield* rb.wait("deploy")
@@ -5097,7 +4880,6 @@ describe("an agent's run of a block that reads a form not yet Submitted", () => 
         yield* rb.run("other")
         expect(yield* asAgent(rb.run("deploy"))).toEqual(notSubmitted("config"))
         yield* rb.run("config")
-        // Reset after its Submit, a form's readers still get its values as they are.
         yield* rb.reset("config")
         expect((yield* asAgent(rb.run("deploy")))._tag).toBe("Started")
       }),
@@ -5192,7 +4974,6 @@ describe("a runbook's pages", () => {
 })
 
 describe("a task's own form", () => {
-  /** A `<Run>` with a form in its markdown children: the form is its own. */
   const withOwnForm = (lines: ReadonlyArray<string>) =>
     [
       '<Run id="deploy" command="ok">',
@@ -5234,7 +5015,6 @@ describe("a task's own form", () => {
         yield* rb.set("opts", { region: "eu-west-1" })
         expect(yield* rb.status("opts")).toEqual({ _tag: "Done", outcome: "success" })
         expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
-        // Nothing undoes a submit it never needed.
         yield* rb.reset("opts")
         expect(yield* rb.status("opts")).toEqual({ _tag: "Done", outcome: "success" })
         expect((yield* rb.block("opts")).actions).toEqual(["setValues", "confirmValues"])
@@ -5301,7 +5081,6 @@ describe("a task's own form", () => {
 describe("a run's resources", () => {
   it("are released when the run ends, not when the engine does", async () => {
     const released: string[] = []
-    /** A task whose run holds a resource in the scope it is given. */
     const hold = defineTask({
       ...TOY_REGISTRY.Run,
       run: () =>
@@ -5348,14 +5127,12 @@ describe("what a block shows, filled", () => {
     "  type: string",
     "  sensitive: true",
   ])
-  /** Outputs a path, and a sensitive key: its name starts with `secret`. */
   const BUILD = '<Run id="build" command="build" outputs={["path", "secretKey"]} />'
   const build: Script = () =>
     Stream.make(
       { _tag: "Output", key: "path", value: "/out" },
       { _tag: "Output", key: "secretKey", value: "sk-FAKE-OUT-31a" },
     )
-  // A display block written without an id, and a task whose title reads an output.
   const NOTE =
     '<Note title="**Hi** {{ .inputs.name }}" description="Token {{ .inputs.token }}, key {{ .outputs.build.secretKey }} at {{ .outputs.build.path }}" confirmationText=\'{{ if eq .outputs.build.path "/out" }}Built{{ else }}Not built{{ end }}\' inputsId="config" />'
   const SHIP = '<Run id="ship" title="Ship {{ .outputs.build.path }}" command="none" />'
@@ -5394,9 +5171,8 @@ describe("what a block shows, filled", () => {
   })
 
   it("gives a description of more than 1,000 characters no tree, written or filled, so the window draws its text and the event stays the size of the text", async () => {
-    // 5,600 characters of emphasis, 2,800 marks, under the 3,000 a runbook may hold: its tree
-    // would come to over 100 KB.
     const long = `${"*a* ".repeat(1_400)}{{ .inputs.name }}`
+    expect(long.split("*").length - 1).toBeLessThan(MAX_INLINE_MARKS)
     await withEngine(
       withFields(`<Form id="config" description="${long}">`, ["- name: name", "  type: string"]),
       {},
@@ -5437,7 +5213,6 @@ describe("what a block shows, filled", () => {
         yield* rb.trust
         const { blocks } = yield* rb.document
         const view = yield* rb.view
-        // At 1,000 the tree is there, in the document and filled; at 1,001, neither is.
         expect(blocks.map((block) => block.descriptionTree !== undefined)).toEqual([true, false])
         expect(view.shown.map((one) => one.descriptionTree !== undefined)).toEqual([true, false])
         expect(view.shown.map((one) => one.description?.length)).toEqual([
@@ -5459,7 +5234,6 @@ describe("what a block shows, filled", () => {
         yield* rb.trust
         const { blocks } = yield* rb.document
         const [shown] = (yield* rb.view).shown
-        // The title, as short as it is, keeps its tree.
         expect(
           Object.keys(blocks[1]?._tag === "Configured" ? (blocks[1].markdown ?? {}) : {}),
         ).toEqual(["title"])
@@ -5490,8 +5264,7 @@ describe("what a block shows, filled", () => {
     )
   })
 
-  // Every step looks at what each block shows. A description parsed each time costs a step as many
-  // parses as there are blocks that read a value, 1,000 of them 100 ms.
+  // Parsing a description each time costs a step one parse per block that reads a value: 1,000 take 100 ms.
   it("parses a description again only when what it fills to changes, however many blocks read a value", async () => {
     const parsesFor = async (blocks: number) => {
       const runbook = [
@@ -5515,14 +5288,12 @@ describe("what a block shows, filled", () => {
           Effect.gen(function* () {
             const rb = yield* commandsFor(yield* open)
             yield* rb.trust
-            // The step changes the one description that reads the value.
             yield* rb.set("f0", { name: "Grace" })
             parses.mockClear()
             expect(yield* rb.run("f0")).toEqual({ _tag: "Submitted" })
             const values = parses.mock.calls.length
             const shown = (yield* rb.view).shown.find(({ index }) => index === 0)
             expect(shown?.description).toBe("**Hi** Grace")
-            // And this one, whose conditional chooses the other text.
             yield* rb.set("flip", { mode: "b" })
             parses.mockClear()
             expect(yield* rb.run("flip")).toEqual({ _tag: "Submitted" })
@@ -5545,7 +5316,6 @@ describe("what a block shows, filled", () => {
       type: "root",
       children: [{ type: "paragraph", children }],
     })
-    // Its markdown props come as trees too, each value text in them.
     const note = (name: string, token: string, key: string, path: string, built: string) => {
       const description = `Token ${token}, key ${key} at ${path}`
       return {
@@ -5589,7 +5359,6 @@ describe("what a block shows, filled", () => {
           before,
           { index: 3, title: "Ship {{ .outputs.build.path }}" },
         ])
-        // The runbook holds the Note's markdown props as written, as trees; a task has none.
         const { blocks } = yield* rb.document
         expect(blocks[2]).toMatchObject({
           markdown: {
@@ -5602,10 +5371,8 @@ describe("what a block shows, filled", () => {
           },
         })
         expect(blocks[3]).not.toHaveProperty("markdown")
-        // A display block's frame draws no description, its view the markdown prop: no tree of the shared one.
         expect(blocks[2]).not.toHaveProperty("descriptionTree")
 
-        // Until its first Submit, a form's readers get it as it starts.
         yield* rb.set("config", { name: "[Grace](https://evil)", token: "tok-FAKE-IN-77c" })
         expect((yield* rb.view).shown[0]).toEqual(before)
         expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
@@ -5631,7 +5398,6 @@ describe("what a block shows, filled", () => {
           { index: 3, title: "Ship {{ .outputs.build.path }}" },
           { index: 3, title: "Ship /out" },
         ])
-        // No secret reaches a client through what a block shows, or anything else.
         for (const said of [JSON.stringify(views), JSON.stringify(events)]) {
           expect(said).not.toContain("tok-FAKE-IN-77c")
           expect(said).not.toContain("sk-FAKE-OUT-31a")
@@ -5697,7 +5463,6 @@ describe("what a block shows, filled", () => {
         expect(yield* title).toBe("off none masked")
         yield* rb.set("opts", { flag: true, count: 7 })
         expect(yield* rb.run("opts")).toEqual({ _tag: "Submitted" })
-        // The branch, never the value: `eq` compares <redacted>.
         expect(yield* title).toBe("on some masked")
       }),
     )
@@ -5716,7 +5481,6 @@ describe("what a block shows, filled", () => {
       ["- name: path", "  type: string", "  default: here"],
       "</Publisher>",
     )
-    /** The task's: all its props, as it is a task with no form of its own, its message filled. */
     const task = (path: string, token: string): ShownView => ({
       index: 2,
       props: { command: "none", doneMessage: `Shipped to **${path}**, token ${token}` },
@@ -5728,7 +5492,6 @@ describe("what a block shows, filled", () => {
         ),
       },
     })
-    /** The form's: its shown props alone. */
     const form = (token: string, key: string): ShownView => ({
       index: 3,
       props: { label: `In Ada, ${token}`, levels: [key] },
@@ -5748,13 +5511,11 @@ describe("what a block shows, filled", () => {
           props: { label: "In {{ .inputs.name }}, {{ .inputs.token }}" },
           markdown: { label: paragraph(text("In {{ .inputs.name }}, {{ .inputs.token }}")) },
         })
-        // The form's fields, its outputs and its children are not what its view shows.
         expect(blocks[3]?._tag === "Configured" && blocks[3].props).toEqual({
           label: "In {{ .inputs.name }}, {{ .inputs.token }}",
           levels: ["{{ .outputs.build.secretKey }}"],
         })
         expect((yield* rb.view).shown).toEqual([task(PATH, ""), form("", KEY)])
-        // An empty field and an output not given yet hold neither block.
         expect([yield* rb.status("ship"), yield* rb.status("pick")]).toEqual([
           { _tag: "Idle" },
           { _tag: "Idle" },
@@ -5805,18 +5566,15 @@ describe("what a block shows, filled", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         const { blocks } = yield* rb.document
-        // As written in the document, under the prop's name, a dot and its key.
         expect(blocks[1]).toMatchObject({
           markdown: { "steps.0.note": install("{{ .inputs.name }}"), "steps.2.note": read },
         })
         expect(Object.keys((blocks[1]?._tag === "Configured" && blocks[1].markdown) || {})).toEqual(
           ["steps.0.note", "steps.2.note"],
         )
-        // A prop the props leave out, or give as null, has none.
         expect(blocks[2]).not.toHaveProperty("markdown")
         expect(blocks[3]).toMatchObject({ _tag: "Configured", props: { steps: null } })
         expect(blocks[3]).not.toHaveProperty("markdown")
-        // Filled, the value in it text: a name written as a link stays text.
         expect((yield* rb.view).shown).toContainEqual(
           expect.objectContaining({
             index: 1,
@@ -5873,7 +5631,6 @@ describe("what a block shows, filled", () => {
       {},
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
-        // Its label may not be empty, and the field is: both show as written, its tree too.
         expect((yield* rb.view).shown).toEqual([
           {
             index: 1,
@@ -5906,7 +5663,6 @@ describe("what a block shows, filled", () => {
       {},
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
-        // Its confirmation may not be empty, and the label is. Its title's tree is as written too.
         expect((yield* rb.view).shown).toEqual([
           {
             index: 1,
@@ -5955,7 +5711,6 @@ describe("what a block shows, filled", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        // Each form holds env, and the two it reads hold zone: its own env wins, and the later zone.
         expect((yield* rb.view).shown).toEqual([{ index: 2, title: "To own in b" }])
         yield* rb.run("deploy")
         yield* rb.wait("deploy")
@@ -5982,7 +5737,6 @@ describe("what a block shows, filled", () => {
 
 describe("a run's lines", () => {
   const FIRST = { _tag: "Log", stream: "stdout", line: "first" } as const
-  /** A line; then, with `more`, a wait past two of the log's flushes and `more` lines, each its own batch. */
   const lines =
     (more: number): Script =>
     () =>
@@ -6043,7 +5797,6 @@ describe("a run's lines", () => {
           ...(after === undefined ? {} : { after }),
           timeoutMillis: 5_000,
         })
-        // The first flush, as the run waits: its one line out, the next not yet written.
         expect((yield* rb.task("slow")).log?.total).toBe(1)
         expect(
           page.events.map(({ event }) =>
@@ -6055,7 +5808,6 @@ describe("a run's lines", () => {
     )
   })
 
-  /** `count` lines at once, each `${n} ` padded with x to `chars` characters. */
   const written =
     (count: number, chars: number): Script =>
     () =>
@@ -6102,7 +5854,6 @@ describe("a run's lines", () => {
         yield* rb.wait("a")
         const log = (yield* rb.task("a", { logOffset: 0, logLimit: LIMITS.maxLogLimit })).log
         if (log === undefined) throw new Error("the run has no log")
-        // As many as fit, and the last line written the last kept.
         const fit = Math.floor(MAX_RUN_LOG_CHARS / 16_000)
         expect([log.offset, log.total, log.lines.length]).toEqual([count - fit, count, fit])
         expect(log.lines[0]?.text.startsWith(`${count - fit} x`)).toBe(true)
@@ -6113,7 +5864,6 @@ describe("a run's lines", () => {
 })
 
 describe("a session's events, bounded", () => {
-  /** 20 lines of 16,000 characters, which arrive together: more than one batch holds. */
   const LOUD = Array.from({ length: 20 }, (_, i) => `${i} `.padEnd(16_000, "x"))
   const loud: Script = () =>
     Stream.fromIterable(LOUD.map((line) => ({ _tag: "Log", stream: "stdout", line }) as const))
@@ -6293,8 +6043,7 @@ describe("a session's events, bounded", () => {
   })
 
   it("keeps events within LIMITS.keptEventChars characters as JSON, the oldest going first", async () => {
-    // Each run's log keeps MAX_RUN_LOG_CHARS of its lines, which go out as LogLines:
-    // enough runs to log more than LIMITS.keptEventChars, in far fewer events than keptEvents.
+    // Enough runs to log more than LIMITS.keptEventChars, in far fewer events than keptEvents.
     const WIDE = Array.from({ length: 300 }, (_, i) => `${i} `.padEnd(16_000, "x"))
     const runs = Math.ceil(LIMITS.keptEventChars / MAX_RUN_LOG_CHARS) + 1
     await withEngine(
@@ -6329,13 +6078,10 @@ describe("a session's events, bounded", () => {
           jsonChars([Schema.encodeSync(Schema.toCodecJson(EventEnvelope))(e)]),
         )
         const chars = sizes.reduce((total, size) => total + size, 0)
-        // Some went, though far fewer than keptEvents were logged, and the rest fit.
         expect(kept[0]?.sequence).toBeGreaterThan(0)
         expect(kept.length).toBeLessThan(LIMITS.keptEvents)
         expect(chars).toBeLessThanOrEqual(LIMITS.keptEventChars)
-        // As many as fit: the last to go, no bigger than the biggest kept, would not.
         expect(chars + Math.max(...sizes)).toBeGreaterThan(LIMITS.keptEventChars)
-        // The newest are kept: the last run's last line, and its end.
         const lines = kept.flatMap(({ event }) =>
           event._tag === "LogLines" ? event.lines.map((line) => line.text) : [],
         )
@@ -6355,7 +6101,6 @@ describe("a task that finishes the session", () => {
   const fails: Script = () => Stream.fail(new TaskFailed({ message: "the final check failed" }))
   const never: Script = () => Stream.never
 
-  /** The session's `SessionFinished` events, and the step each came in. */
   const finishedEvents = (events: ReadonlyArray<EventEnvelope>) =>
     events.flatMap((envelope) => (envelope.event._tag === "SessionFinished" ? [envelope] : []))
 
@@ -6397,7 +6142,6 @@ describe("a task that finishes the session", () => {
         yield* rb.run("timed")
         expect(failedWith(statusOf((yield* rb.wait("timed")).block))).toBe("TaskTimedOut")
         yield* unfinished()
-        // A task that does not finish the session.
         yield* rb.run("plain")
         expect(statusOf((yield* rb.wait("plain")).block)).toEqual({
           _tag: "Done",
@@ -6412,7 +6156,6 @@ describe("a task that finishes the session", () => {
         })
         const finished = (yield* rb.view).finished
         expect(finished?.block).toBe(blockId("done"))
-        // Neither a re-run, another one's success nor a reset moves it.
         yield* rb.run("done")
         yield* rb.wait("done")
         yield* rb.run("later")
@@ -6429,7 +6172,6 @@ describe("a task that finishes the session", () => {
         const [once, ...again] = finishedEvents(events)
         expect(again).toEqual([])
         expect(once?.event).toEqual({ _tag: "SessionFinished", block: blockId("done") })
-        // Logged at the run's end, in its step, after the status it ended with.
         expect(once?.at).toEqual(finished?.at)
         const done = events.findIndex(
           ({ event }) =>
@@ -6531,11 +6273,9 @@ describe("a task that stays done once a run passes", () => {
 })
 
 describe("show conditions", () => {
-  /** The places of the blocks hidden now. */
   const hiddenIn = (view: SessionView) =>
     view.shown.flatMap((shown) => (shown.hidden === true ? [shown.index] : []))
 
-  /** The actions a block offers now. */
   const actionsOf = (view: SessionView, block: string) =>
     view.blocks.find((summary) => summary.block === blockId(block))?.actions
 
@@ -6544,14 +6284,12 @@ describe("show conditions", () => {
       event._tag === "ShownChanged" && event.shown.index === index ? [event.shown] : [],
     )
 
-  /** check-plan, then a fix shown after it fails and an apply after it passes or warns. */
   const AFTER_A_CHECK = [
     '<Run id="check-plan" command="check" />',
     '<Run id="fix" command="fix" showWhenBlock={{ id: "check-plan", status: "fail" }} />',
     '<Run id="apply" command="ok" showWhenBlock={{ id: "check-plan", status: ["success", "warn"] }} />',
   ].join("\n\n")
 
-  /** A check that ends as `next.ending` says, each run. */
   const checking = () => {
     const next: { ending: "success" | "warn" | "fail" } = { ending: "fail" }
     const script: Script = () => {
@@ -6575,7 +6313,6 @@ describe("show conditions", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         const recording = yield* rb.record
-        // Before trust, and before the block it names has run, it is hidden.
         expect(hiddenIn(yield* rb.view)).toEqual([1, 2])
         expect((yield* rb.document).blocks[1]).toMatchObject({
           showWhen: { _tag: "Result", block: "check_plan", endings: ["fail"] },
@@ -6593,7 +6330,6 @@ describe("show conditions", () => {
         yield* rb.wait("check-plan")
         expect(hiddenIn(yield* rb.view)).toEqual([1])
         yield* rb.close
-        // Each flip is logged once; while check-plan runs, no run of it has ended, so both hide.
         const events = yield* Fiber.join(recording)
         expect(shownChangedAt(events, 1)).toEqual([
           { index: 1, hidden: true },
@@ -6620,13 +6356,11 @@ describe("show conditions", () => {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
         expect(yield* rb.run("fix")).toEqual({ _tag: "Refused", reason: { _tag: "Hidden" } })
-        // An agent can't start it either.
         expect(yield* asAgent(rb.run("fix"))).toEqual({
           _tag: "Refused",
           reason: { _tag: "Hidden" },
         })
         expect(actionsOf(yield* rb.view, "fix")).toEqual([])
-        // Its summary says so by its id, as its ShownView does by its place.
         expect(yield* rb.block("fix")).toMatchObject({ actions: [], hidden: true })
         expect(
           (yield* rb.view).blocks.find((summary) => summary.block === blockId("fix"))?.hidden,
@@ -6637,7 +6371,6 @@ describe("show conditions", () => {
         expect(yield* rb.block("fix")).not.toHaveProperty("hidden")
         yield* rb.run("fix")
         yield* Deferred.await(fixing.taken)
-        // check-plan passes while fix runs: fix stays in view, by its own condition, until it ends.
         check.next.ending = "success"
         yield* rb.run("check-plan")
         yield* rb.wait("check-plan")
@@ -6682,7 +6415,6 @@ describe("show conditions", () => {
     )
   })
 
-  /** A ShowWhen-like block holding another, holding a task: shown for "a" or "b", then only "b". */
   const NESTED = [
     '<Run id="pick" command="pick" outputs={["P"]} />',
     '<When of="pick" key="P" is={["a", "b"]} whenUnknown="hide">',
@@ -6692,7 +6424,6 @@ describe("show conditions", () => {
     "</When>",
   ].join("\n\n")
 
-  /** A pick that outputs `next.value` as P. */
   const picking = () => {
     const next = { value: "a" }
     const script: Script = () => Stream.make({ _tag: "Output", key: "P", value: next.value })
@@ -6707,7 +6438,6 @@ describe("show conditions", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        // Until pick runs, the outer hides (whenUnknown="hide"); the inner would show, but is inside it.
         expect(hiddenIn(yield* rb.view)).toEqual([1, 2, 3])
         expect(yield* rb.run("inner")).toEqual({ _tag: "Refused", reason: { _tag: "Hidden" } })
         yield* rb.run("pick")
@@ -6722,7 +6452,6 @@ describe("show conditions", () => {
         pick.next.value = "c"
         yield* rb.run("pick")
         yield* rb.wait("pick")
-        // Hiding changes nothing else: inner is still done.
         expect(hiddenIn(yield* rb.view)).toEqual([1, 2, 3])
         expect(yield* rb.status("inner")).toEqual({ _tag: "Done", outcome: "success" })
         yield* rb.close
@@ -6742,7 +6471,6 @@ describe("show conditions", () => {
           view.blocks.find((each) => each.block === blockId(block))
         expect(yield* rb.block("inner")).toMatchObject({ hidden: true })
         expect(summary(yield* rb.view, "inner")).toMatchObject({ hidden: true })
-        // A block with no condition, and in none, never has the key.
         expect(yield* rb.block("pick")).not.toHaveProperty("hidden")
         expect(summary(yield* rb.view, "pick")).not.toHaveProperty("hidden")
         pick.next.value = "b"
@@ -6880,7 +6608,6 @@ describe("show conditions", () => {
 })
 
 describe("what the engine sends of each class", () => {
-  /** A git provider for GitLogin: one token sign-in, which an agent's SignIn waits on the person for. */
   const GIT: ProviderInfo = {
     methods: [{ name: "token", label: "Token", fields: [] }],
     levels: [],
@@ -6890,8 +6617,7 @@ describe("what the engine sends of each class", () => {
   }
 
   it("encodes each class's summary, view and place in the document through the strict protocol, with only the keys its class has, configured or not", async () => {
-    // The compiler is the only other guard: a block built by spreading or
-    // casting, as a display's view with `outputs`, would pass every test.
+    // The compiler is the only other guard: a block built by spreading or casting would pass every test.
     const strict = { onExcessProperty: "error" } as const
     const keysOf = (schema: Schema.Top, value: unknown) =>
       Object.keys(
@@ -6902,21 +6628,17 @@ describe("what the engine sends of each class", () => {
       ).sort()
     const head = ["actions", "block", "class", "tag"]
     const lifecycle = [...head, "status"]
-    // A form's or a task's own fields, empty and required, are all that hold its run.
     const held = [...lifecycle, "runNeedsInput"]
-    // A run's or a sign-in's approval, which an agent's request waits on.
     const waiting = [...lifecycle, "approval"]
     const placed = ["_tag", "block", "class", "id", "index", "span", "tag"]
     const configured = [...placed, "effects", "step"]
     const misconfigured = [...placed, "errors"]
-    /** A block of the runbook, by id, and the keys of its summary, view and place in the document. */
     interface Row {
       readonly id: string
       readonly summary: ReadonlyArray<string>
       readonly view: ReadonlyArray<string>
       readonly document: ReadonlyArray<string>
     }
-    // Each class's blocks, and one misconfigured: a new class fails the typecheck here until it has its rows.
     const table: Record<
       BlockClass,
       { readonly configured: ReadonlyArray<Row>; readonly misconfigured: Row }
@@ -7105,7 +6827,6 @@ describe("what the engine sends of each class", () => {
               [...documentKeys].sort(),
             ])
           }
-        // What waits on the person, each with only its own keys: a run's approval, a sign-in's, a question.
         expect(keysOf(RunApproval, asTask(yield* rb.block("deploy")).approval)).toEqual([
           "action",
           "approval",
@@ -7114,7 +6835,6 @@ describe("what the engine sends of each class", () => {
         expect(
           keysOf(CredentialApproval, asCredential(yield* rb.block("signin")).approval),
         ).toEqual(["action", "approval", "block"])
-        // A question names its subject by a shorter label where its block gives one.
         expect(keysOf(QuestionView, asTask(yield* rb.block("asks")).question)).toEqual([
           "choices",
           "heading",
@@ -7123,7 +6843,6 @@ describe("what the engine sends of each class", () => {
           "subject",
           "subjectLabel",
         ])
-        // Another class's key fails the encode, not only a client's decode.
         const note = yield* rb.block("note")
         expect(() => keysOf(BlockView, { ...note, outputs: {} })).toThrow(
           /Expected no excess property\n {2}at \["outputs"\]/,

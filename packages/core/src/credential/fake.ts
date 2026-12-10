@@ -1,45 +1,3 @@
-/**
- * The fake credential plugin: the credential protocol
- * (`plugin/credential.schema.json`) answered from a script, by a
- * `PluginHandler`. It runs in memory (`memoryPluginProcess`) for the
- * engine's tests and a dev mode with no binaries, and as a process
- * (`packages/platform-node/src/fixtures/credentialFake.ts`) for the
- * credential client's tests through the transport owner. The contract
- * suite holds it to what the real plugins do.
- *
- * It answers as the real plugins do: nothing but `notConfigured` before
- * `configure`; `invalidParams` for a setting's value its script doesn't
- * list (a setting it doesn't name is ignored, unless `settingChecks` says
- * what a plugin refuses of them), and for a bad method, field, pin, source
- * prefix or requirement before it does anything else; `notSignedIn` for `env`, `targets` and
- * `select` before a sign-in; `pinMismatch` for a login, or a `select`, that
- * leaves a pin of the sign-in, which the engine takes a provider's word on;
- * a credential that expires by `Clock`, so a
- * test moves it with `TestClock`, and that `env` refreshes within 5 minutes
- * of its expiry when it can be; a sign-in that waits for the person
- * answers `timedOut` a second before its method's limit; and `signOut`
- * deletes the file it wrote. A script can make any method answer any
- * error kind, one the app does not know included, and `faults` break the
- * secret rules on purpose, for the client's tests. A script may also read
- * what its machine holds from the environment (`machine`): the choices a
- * field lists, and what a sign-in's fields are refused for.
- *
- * Each fake still differs from its plugin, in the plugin's favour. The
- * differences all three share:
- * - An unknown sign-in method: the plugin lists its methods, the fake says
- *   it has no method.
- * - Params that fail the schema are refused in the words the plugin gives
- *   params it can't read. The plugin reads them with serde, which checks a
- *   reach id's length (256) and `targets.typed`'s (1024), and no other
- *   length or count the schema sets, so it answers some such calls in other
- *   words, or takes them.
- * - A requirement the login does not meet: the plugin names the scopes or
- *   roles it lacks, the fake says it lacks what the block requires.
- * - A value a refusal quotes is escaped as Rust's `{:?}` does, by the
- *   JavaScript runtime's Unicode tables, so a character Unicode added after
- *   the version they hold is escaped where Rust prints it (`rustDebug.ts`).
- * Each fake's own file lists the rest.
- */
 import path from "node:path"
 import { Clock, Effect, Layer, Option, Result, Schema } from "effect"
 import * as Wire from "../plugin/generated/credential.ts"
@@ -56,139 +14,53 @@ import { pluginCredentialProviders } from "./plugin.ts"
 import { CredentialProviders, type ReachStatus } from "./provider.ts"
 import { trimLikeRust } from "./trimLikeRust.ts"
 
-/** A login the fake knows, by the token that signs in as it. */
 export interface FakeLogin {
-  /**
-   * Typed into a method's token field, or found by a detection source
-   * under the token's name: an `env` source in the variable, or else in
-   * the file the variable with `_FILE` after its name names.
-   */
   readonly token: string
   readonly principal: string
   readonly kind: Wire.Identity["kind"]
-  /** The target ids it may select at each level, by level name. At a level not listed, any. */
   readonly access?: { readonly [level: string]: ReadonlyArray<string> }
   readonly scopes?: ReadonlyArray<string>
   readonly roles?: ReadonlyArray<string>
-  /** How long its credential lasts after a sign-in or a refresh. It never expires without one. */
   readonly lifetimeMillis?: number
-  /**
-   * Whether `env` gets a new credential once the last expires within
-   * `EXPIRY_WARNING_MILLIS`, as the contract asks. Otherwise `env` gives the
-   * last one until it has expired, then answers `expired`.
-   */
   readonly refreshable?: boolean
-  /** Its credential has expired already: signing in or detecting it answers `expired`. */
   readonly expired?: boolean
-  /**
-   * The target it comes with at each level, by level name, as an access key
-   * comes with its account and role: selected when it signs in or is
-   * detected. A pin that names another answers `pinMismatch`. Null: it has
-   * no target at that level, as an IAM user has no role, and a pin at that
-   * level answers `pinMismatch` too.
-   */
   readonly targets?: { readonly [level: string]: string | null }
-  /**
-   * Every target it comes with is fixed, as an access key's account and
-   * role are: `targets` and `select` answer `invalidParams` for it, as the
-   * AWS plugin does for keys. A login that chooses its targets after it
-   * signs in, as an SSO login does, is not fixed.
-   */
   readonly fixedTargets?: true
-  /** The type of credential it is, which `names.authType` gives a run as an output: `service_account`. */
   readonly authType?: string
-  /**
-   * What a run gets of each part `FakeScript.parts` lists when it signed in
-   * by a method: the access key id and session token of keys. A login found
-   * in a source gets the source's own.
-   */
   readonly values?: { readonly [part: string]: string }
-  /**
-   * Its credential is a bearer token, not a credentials document: a run gets
-   * the token under `names.accessToken`, and no credentials file.
-   */
   readonly bearer?: true
 }
 
-/** What a run gets under a field's names when no sign-in typed a value in the field (`FakeScript.fieldDefaults`). */
 export interface FakeFieldDefault {
-  /** What it gets when the setting names none, as AWS gives us-east-1. Absent: nothing. */
   readonly otherwise?: string
-  /**
-   * A sign-in that gave the field empty asks for none from the block, as
-   * the Google plugin reads an empty Default Region: it gets nothing, not the
-   * setting's. Absent, an empty field is as one left out.
-   */
   readonly emptyAsksForNone?: true
 }
 
-/** A value beside the token that a run gets, and a detection source may hold (`FakeScript.parts`). */
 export interface FakePart {
-  /** A source that lacks it, or holds it empty, holds no login: detection finds nothing there. */
   readonly required?: true
-  /** `env` marks it sensitive. */
   readonly sensitive?: true
-  /** Where `env` sends it. Absent: the run's environment and the block's outputs. */
   readonly to?: ReadonlyArray<"env" | "output">
-  /**
-   * The sign-in field whose typed value a run gets as the part, as keys typed
-   * in are what a run gets: for a method that has the field, the value typed
-   * in it, or none when it was left out or empty; any other method's login has
-   * its own (`FakeLogin.values`).
-   */
   readonly typedIn?: string
-  /** A setting of the part's own name, when the block gives one, is the part's value in place of what a source holds. */
   readonly settingWins?: true
-  /** A run whose credential has none of it gets it empty, to these only: an output the variable lacks. */
   readonly emptyTo?: ReadonlyArray<"env" | "output">
 }
 
-/** The region a detection source holds in variables (`FakeScript.sourceRegion`). */
 export interface FakeSourceRegion {
-  /** The sign-in field it stands for: a run gets it under that field's names. */
   readonly field: string
-  /** The variables an `env` source holds it in, under its prefix: the first one set is read. */
   readonly env: ReadonlyArray<string>
-  /** The variables a `values` source holds it in: the first one set is read. */
   readonly values: ReadonlyArray<string>
-  /**
-   * What the plugin refuses of a value, in the words of its refusal, which
-   * names `variable`, prefix included. None for one it takes. A source that
-   * holds a login with a region it refuses is skipped, and answers this if
-   * no other source finds one.
-   */
   readonly refusal: (variable: string, value: string) => string | undefined
-  /**
-   * The block's own region (the setting of the field's name) is used in place
-   * of the one a source holds, as the Google plugin does. Absent: the source's
-   * region is used, as the AWS plugin does.
-   */
   readonly settingWins?: true
 }
 
-/** Why a path a sign-in names can't be read: no `~` to expand, not absolute, absent, no file, over its limit. */
 export type FileProblem = "noHome" | "relative" | "missing" | "notAFile" | "tooLarge"
 
 export interface FakeMethod {
   readonly name: string
   readonly label: string
-  /** The field `tokenField` names holds the token it signs in with. */
   readonly fields: ReadonlyArray<Wire.Field>
-  /**
-   * The field that holds the token, `token` unless it says otherwise; or
-   * the fields of a `oneOf` group, of which the one filled holds it, as a
-   * service principal signs in with a secret or a federated token.
-   */
   readonly tokenField?: string | ReadonlyArray<string>
   readonly oneOf?: ReadonlyArray<ReadonlyArray<string>>
-  /**
-   * A field that names a file holding what the field `into` would: a key
-   * file in place of a key. The plugin reads it, expanding a leading `~` to
-   * the home directory (HOME, else USERPROFILE, when not blank), and the
-   * sign-in goes on with the file's text, trimmed, as `into`'s value. Its
-   * refusals are `refusal`'s words and kind, for each `FileProblem`, with the
-   * path it shows.
-   */
   readonly fileFields?: {
     readonly [field: string]: {
       readonly into: string
@@ -199,39 +71,13 @@ export interface FakeMethod {
       }
     }
   }
-  /**
-   * The words of the plugin's refusal of a sign-in that fills none or more
-   * than one field of a `oneOf` group, with the names of those it fills. Absent:
-   * "Give exactly one of <the group>."
-   */
   readonly oneOfWords?: (group: ReadonlyArray<string>, filled: ReadonlyArray<string>) => string
-  /** Why it cannot be used: signing in with it answers this. */
   readonly unavailable?: { readonly kind: Wire.ErrorKind; readonly message: string }
-  /**
-   * What the real plugin refuses of a sign-in with it, from its fields and
-   * its environment together, as the words of its `invalidParams`: no OAuth
-   * client, or half of one. None for a sign-in it takes. Checked after the
-   * fields one by one.
-   */
   readonly refusal?: (
     fields: { readonly [name: string]: string },
     environment: { readonly [name: string]: string },
   ) => string | undefined
-  /**
-   * `configure` marks it unavailable, `notConfigured` with the words of
-   * `refusal` of no fields, while the environment alone makes the plugin
-   * refuse it, so its tab says why before the person clicks it. A sign-in
-   * with it still answers `refusal`'s.
-   */
   readonly unavailableWithoutEnvironment?: true
-  /**
-   * A setting the machine's environment holds that names what the machine
-   * lacks, as gcloud's active configuration can: when the environment's
-   * `variable`, trimmed as a plugin trims it (`trimLikeRust`), names a value
-   * `exists` does not list, and the sign-in names none itself in `field`, the
-   * sign-in goes on without it, as `signsInAs`, and the identity warns with
-   * `warning`, naming the value.
-   */
   readonly staleSetting?: {
     readonly variable: string
     readonly field: string
@@ -239,81 +85,42 @@ export interface FakeMethod {
     readonly signsInAs: string
     readonly warning: (stale: string) => string
   }
-  /**
-   * What a sign-in with it chooses beyond what its fields say, by part
-   * (`FakeScript.parts`): from its fields, trimmed as `trimmedFields` says, and
-   * the machine's environment, as the gcloud method chooses the
-   * configuration a run's gcloud uses. A run gets each as the part's value.
-   */
   readonly chooses?: (
     fields: { readonly [name: string]: string },
     environment: { readonly [name: string]: string },
   ) => { readonly [part: string]: string }
-  /** What it shows the person, in order, before it signs in. */
   readonly prompts?: ReadonlyArray<"openUrl" | "showCode" | "waiting">
-  /** How long it then waits for the person: none, a time, or until it runs out of time. */
   readonly waitMillis?: number | "untilLimit"
-  /** The token it signs in with when it has no `token` field: a browser sign-in. */
   readonly signsInAs?: string
 }
 
-/** A target, under its parent at the level before when it has one. */
 export interface FakeTarget {
   readonly id: string
-  /** Its display name: what `reach` and `interactionRequired` call it, and a list, with `domain`, as `optionName` says. */
   readonly name: string
   readonly parent?: string
-  /**
-   * What else names it, as a tenant's domain: `reach` and `signInTo` take it as they take
-   * the id, and a list and an identity name it "<name> · <domain>".
-   */
   readonly domain?: string
-  /**
-   * A listing leaves it out, though a pin or a choice by its id reaches it: a
-   * project the account can't see in Google's list but can be told to use.
-   */
   readonly unlisted?: true
-  /**
-   * What the plugin's read of it answers: `refused`, a 403, or
-   * `unavailable`, a 503. Unpinned, it selects the target either way: a
-   * refused one adds the script's `refusedRead.warning` to the identity's
-   * warnings while it is selected, an unavailable one nothing. A pin that
-   * names a refused one answers `pinMismatch` with `refusedRead.pinned`.
-   */
   readonly read?: "refused" | "unavailable"
 }
 
-/** A target whose read was refused, and who it was refused. */
 interface RefusedRead {
   readonly principal: string
   readonly level: string
   readonly id: string
 }
 
-/**
- * What a plugin finds on the machine it runs on, which a script reads from
- * the plugin's environment: as the Google plugin lists gcloud's
- * configurations as the gcloud method's field's choices, and refuses a
- * configuration the machine lacks.
- */
 export interface FakeMachine {
-  /** By method, then field: the choices `configure` lists in place of the field's own. */
   readonly choices?: {
     readonly [method: string]: {
       readonly [field: string]: NonNullable<Wire.Field["choices"]>
     }
   }
-  /**
-   * What a sign-in's fields are refused for, before the field's own
-   * checks: the machine's words, or none when it takes them.
-   */
   readonly refuses?: (
     method: string,
     fields: { readonly [name: string]: string },
   ) => PluginRefusal | undefined
 }
 
-/** A source's login the plugin refused: its refusal, and the variable the credential was read from. */
 export interface DetectFailure {
   readonly refusal: PluginRefusal
   readonly variable: string | undefined
@@ -321,136 +128,34 @@ export interface DetectFailure {
 
 const notSignedInWords = (script: FakeScript): string => script.notSignedInWords ?? "Sign in first."
 
-/** The most ids a `reach` takes, as the plugin counts them. */
 const MAX_REACH_IDS = 100
 
-/** A way to break the secret rules or the declared names, for the credential client's tests. */
 export type FakeFault =
-  /** `env` returns a name `configure` did not list. */
   | "undeclaredName"
-  /** `env` returns the token as not sensitive. */
   | "secretNotSensitive"
-  /** A sign-in prompt's code is the token typed in. */
   | "secretInPrompt"
-  /** Signing in with an unknown token answers an error that quotes it. */
   | "secretInError"
-  /** The identity's principal is the token typed in. */
   | "secretInIdentity"
-  /** The credentials file is written next to the state directory, not in it. */
   | "fileOutsideStateDir"
-  /** The credentials file is written readable by everyone. */
   | "fileReadableByOthers"
 
 export interface FakeScript {
-  /** What every name it sets starts with: `FAKE` gives FAKE_TOKEN and FAKE_ACCOUNT. */
   readonly prefix: string
-  /**
-   * The name or names of each value `env` gives, by part: `token`, a
-   * level's name, a setting's name, `credentialsFile`, `principal` (the
-   * login's), `authType` (its type, as an output only). Given, it is every
-   * name: a part it leaves out gives no value. Absent, each part is named
-   * from `prefix`.
-   */
   readonly names?: { readonly [part: string]: string | ReadonlyArray<string> }
-  /**
-   * The variable an `env` source reads the token from, and a `values`
-   * source holds it under, where `env` gives it under none or another name:
-   * the Google plugin reads GOOGLE_CREDENTIALS and never sets it. A
-   * `values` source that lacks it holds the credentials file `env` wrote,
-   * which holds the token. Absent, the name `names.token` gives.
-   */
   readonly tokenVariable?: string
-  /** Where `env` sends the token. Absent: the run's environment only. */
   readonly tokenTo?: ReadonlyArray<"env" | "output">
-  /**
-   * Other variables a source may hold the token in, read after
-   * `tokenVariable` when it is unset or empty, as the Google plugin reads
-   * a bearer token in GOOGLE_OAUTH_ACCESS_TOKEN or CLOUDSDK_AUTH_ACCESS_TOKEN.
-   */
   readonly moreTokenVariables?: ReadonlyArray<string>
-  /**
-   * By part, the values beside the token that `env` gives a run, under the
-   * names `names` gives the part: a login found in a source gets what the
-   * source holds in the variable of that name (under the source's prefix),
-   * and one that signed in by a method gets its `FakeLogin.values`. Needs
-   * `names`.
-   */
   readonly parts?: { readonly [part: string]: FakePart }
-  /**
-   * A source holds when the credential expires in the variable `names.expiresAt`
-   * names, as an RFC 3339 date and time, which the plugin reads and ignores
-   * when it is none; a login found there expires then, and not by its
-   * lifetime.
-   */
   readonly readsExpiry?: true
-  /**
-   * By level: the variables an `env` source holds a target's id in beside a
-   * login, under its prefix, and a `values` source under the same names: the
-   * first one set is read. The login found there comes with that target in
-   * place of its own, behind a pin; one the script doesn't list is used under
-   * its id as its name, as the Google plugin uses a project it can't read.
-   */
   readonly sourceTargets?: { readonly [level: string]: ReadonlyArray<string> }
-  /**
-   * The region a source holds beside a login, which the login found there
-   * gets as its sign-in field of `field`: its run gets it where a sign-in's
-   * Default Region would give it.
-   */
   readonly sourceRegion?: FakeSourceRegion
-  /**
-   * The settings `configure` takes, each with the values it may have, as
-   * the Azure plugin's `cloud` is `public` or `usgovernment`. Another value
-   * answers `invalidParams`, as a plugin's does. `env` gives the value
-   * under the setting's name (`names`). A setting it doesn't list is
-   * ignored.
-   */
   readonly settings?: { readonly [setting: string]: ReadonlyArray<string> }
-  /**
-   * The plugin trims each sign-in field as Rust's `str::trim` does
-   * (`trimLikeRust`), as the Google plugin does: a field that trims to
-   * nothing is empty, and any other is used without the white space at its
-   * ends, as a required field, a one-of group, a refusal, a token and the
-   * value a run gets read it, and so does each variable a detection source
-   * holds. Absent, a field is read as written, as the AWS plugin reads it.
-   */
   readonly trimmedFields?: true
-  /**
-   * By the name of a sign-in field that is not secret: the name or names
-   * `env` gives what the sign-in held in it, as the AWS plugin gives a run
-   * its Default Region as AWS_REGION and the Google plugin gives its as
-   * three. A sign-in that left the field out, or gave it empty, gives
-   * nothing under them, unless `fieldDefaults` says what the plugin gives
-   * instead.
-   */
   readonly fieldNames?: { readonly [field: string]: string | ReadonlyArray<string> }
-  /**
-   * By the name of a field `fieldNames` lists: what `env` gives under its
-   * names when no sign-in typed a value in it, as the plugins give a run the
-   * block's Default Region (the setting `configure` got under the field's
-   * own name) when the sign-in names none, and to a login that was found,
-   * which signed in with no field.
-   */
   readonly fieldDefaults?: { readonly [field: string]: FakeFieldDefault }
-  /**
-   * By the name of a sign-in field: what the real plugin checks of its
-   * value, as the words of the refusal for a value it refuses, none for a
-   * value it takes. A sign-in that gives the field such a value answers
-   * `invalidParams` with them. A field left out or empty is not checked, as
-   * the plugin takes it as unset.
-   */
   readonly fieldChecks?: {
     readonly [field: string]: (value: string) => string | undefined
   }
-  /**
-   * The words of the plugin's refusal of a sign-in's fields that aren't about
-   * one field's value: names its method lacks, fields it needs and doesn't
-   * get, a choice among fields (`FakeMethod.oneOf`) it answers in its own
-   * words. Checked before the value of any field, with the fields as the
-   * plugin reads them (`trimmedFields`), the names its method lacks as the
-   * plugin shows them and sorted, and the method's field names in order.
-   * None for a sign-in it takes. Absent: a name the method lacks is refused
-   * by itself, and the first field it needs by its label.
-   */
   readonly fieldProblems?: (found: {
     readonly method: string
     readonly fields: { readonly [name: string]: string }
@@ -458,80 +163,27 @@ export interface FakeScript {
     readonly known: ReadonlyArray<string>
     readonly missing: ReadonlyArray<string>
   }) => string | undefined
-  /**
-   * The words of the plugin's refusal of a value in a field that lists
-   * choices and takes no other, which the person typed: `choices` are the
-   * values it lists. Checked after the value of every other field. Absent:
-   * "<label> is not one of its choices."
-   */
   readonly notAChoice?: (found: {
     readonly method: string
     readonly field: string
     readonly value: string
     readonly choices: ReadonlyArray<string>
   }) => string
-  /**
-   * What the real plugin checks of every setting `configure` gets, as the
-   * words of its refusal: a setting it doesn't have, or a value that is no
-   * name. None for settings it takes. Answers `invalidParams` with them,
-   * before `settings`' lists are checked.
-   */
   readonly settingChecks?: (settings: { readonly [setting: string]: string }) => string | undefined
-  /**
-   * What the real plugin checks of a call's pins and requirements, as the
-   * words of its refusal: a pin on a level it lacks or with a value it
-   * refuses, a requirement of a kind it doesn't check. A `detect` or `signIn`
-   * that gives such answers `invalidParams` with them, before anything else
-   * it checks. Pins come in level order, as a plugin that reads a map has no
-   * order to give. Absent: a pin on a level the script lacks and a requirement
-   * of a kind it doesn't list are refused in the fake's own words.
-   */
   readonly constraintsCheck?: (
     call: "detect" | "signIn",
     pins: Wire.Pins,
     requirements: ReadonlyArray<Wire.Requirement>,
   ) => string | undefined
-  /**
-   * What the real plugin checks of the sources a `detect` names, before it
-   * reads any, as the words of its refusal: an `env` prefix it won't read, a
-   * named source it lacks. A `detect` with a source it refuses answers
-   * `invalidParams` with them. Absent: a named source the script lacks is
-   * refused in the fake's own words, and every prefix is read.
-   */
-  /**
-   * The words of the plugin's refusal of a `detect` whose every source that
-   * held a login was refused, from the refusals in the order the sources gave
-   * them: a plugin that names them all, as the Google plugin does. Absent: the
-   * first, as it was given, as the AWS plugin answers.
-   */
   readonly detectFailure?: (failures: ReadonlyArray<DetectFailure>) => PluginRefusal
-  /** The words of the plugin's `notSignedIn`, for a call that needs a sign-in. Absent: "Sign in first." */
   readonly notSignedInWords?: string
   readonly sourcesCheck?: (sources: ReadonlyArray<Wire.Source>) => string | undefined
-  /**
-   * What the plugin finds on its machine, from its process's environment
-   * (`FakeMachine`). A script that has none lists its fields' own choices
-   * and refuses nothing for a value the machine lacks.
-   */
   readonly machine?: (environment: { readonly [name: string]: string }) => FakeMachine
   readonly methods: ReadonlyArray<FakeMethod>
   readonly levels: ReadonlyArray<Wire.Level>
-  /** The targets at each level, by level name. */
   readonly targets: { readonly [level: string]: ReadonlyArray<FakeTarget> }
-  /**
-   * The levels whose pin may be a target's name as well as its id, without
-   * regard to case, as an Azure subscription's is. At any other level a name
-   * is no target, as a tenant's pin is its id or its domain.
-   */
   readonly pinnedByName?: ReadonlyArray<string>
-  /** The detection sources it names itself, each with the token of the login it finds there. */
   readonly named?: { readonly [source: string]: string }
-  /**
-   * By named source: what a login found there is given beside its token, by
-   * part, from the machine's environment (`FakeMethod.chooses`); none when the
-   * machine holds no login there, as the gcloud source holds none for an
-   * active configuration that is gone.
-   */
   readonly namedChooses?: {
     readonly [source: string]: (environment: { readonly [name: string]: string }) =>
       | {
@@ -539,106 +191,32 @@ export interface FakeScript {
         }
       | undefined
   }
-  /**
-   * What the machine refuses of what a sign-in or a named source chose
-   * (`FakeMethod.chooses`, `namedChooses`), as the plugin refuses a gcloud
-   * configuration set up for another account than the credentials': a refusal
-   * of its own kind, before the pins and requirements are checked. A `detect`
-   * goes on to its next source, and answers the refusal, led by "Credentials
-   * were found but can't be used: ", only if none finds a login.
-   */
   readonly choiceRefusal?: (
     chosen: { readonly [part: string]: string },
     environment: { readonly [name: string]: string },
   ) => { readonly kind: Wire.ErrorKind; readonly message: string } | undefined
-  /**
-   * What the plugin says of a target whose `read` was refused: the words of
-   * the identity's `warning` while it is selected, and of the `pinned`
-   * refusal a pin that names it gets. Absent: a read is never refused.
-   */
   readonly refusedRead?: {
     readonly warning: (refused: RefusedRead) => string
     readonly pinned: (refused: RefusedRead) => string
   }
   readonly requirements: ReadonlyArray<Wire.RequirementKind>
-  /**
-   * Each scope a block requires is split on white space (Unicode's, as Rust's
-   * `split_whitespace`), as the Google plugin does: an entry can name several
-   * scopes, and one of only white space names none.
-   */
   readonly splitsScopes?: true
   readonly logins: ReadonlyArray<FakeLogin>
-  /** Whether `env` names a credentials file it writes in the state directory, owner-only. */
   readonly file?: boolean
-  /**
-   * A level whose targets the plugin checks one by one (`reach`) and signs
-   * in to (`signInTo`), as the Azure plugin does its tenants. `refused`
-   * holds the targets a check answers with a status other than reachable,
-   * until `signInTo` signs in to them in this process, and which `select`,
-   * a pin and a login's own target answer `interactionRequired` for while
-   * they are refused as `needsMfa` or `needsSignIn`. A login whose `access`
-   * at the level names one target has no other to refuse. A check reads
-   * `refused` as it is then, so a test may refuse a target later, as a
-   * login elsewhere can. Ids are compared without regard to case, and
-   * answered as they were asked. A target may be asked by its `domain`; it
-   * has its name in the answer only when it was reachable, as the plugin
-   * has the tenant's only once az gave a token for it.
-   *
-   * What it answers for what is not listed or refused, as the plugin does:
-   * an id or a domain the level does not list is `noAccess` (az says it has
-   * never heard of the tenant), and a service principal's refusal is
-   * `noAccess`, for it has no person to sign in again. Params the schema
-   * refuses, such as an id of more than 256 characters, refuse the whole
-   * check with `invalidParams`.
-   *
-   * Unlike the plugin, it answers at once: no concurrency limit, no
-   * overall deadline, and no `az` to ask, so it sorts no text az gives.
-   */
   readonly reach?: {
     readonly level: string
     readonly refused: { readonly [id: string]: Exclude<ReachStatus, "reachable"> }
-    /** `signInTo` shows its prompts, then waits for the person until it is stopped, as a browser sign-in nobody finishes does. */
     readonly waits?: true
-    /**
-     * `signInTo` signs in, then az's default can't be put back, and `env`
-     * answers `notSignedIn` until a `select`: `fails` answers the error the
-     * restore gave, `succeeds` is a sign-in that had no default to restore,
-     * which answers as it does when it has. Absent: the chosen target is
-     * the default after, and the block stays Ready.
-     */
     readonly dropsDefault?: "succeeds" | "fails"
-    /**
-     * Targets a check hears nothing of before its deadline, as the plugin's
-     * 30 seconds run out: each is answered `unknown`, with the target's
-     * name when it has one, and "no answer within 30s", whoever signed in,
-     * a service principal included.
-     */
     readonly silent?: ReadonlyArray<string>
-    /**
-     * A regular expression, as source, that an id of the level matches: a
-     * tenant's GUID, or its domain. `reach` answers `unknown` for an id that
-     * does not, "neither an id nor a domain", and `signInTo` refuses it with
-     * `invalidParams`. Absent: any text is an id.
-     */
     readonly idPattern?: string
-    /** What a `signInTo` says of an id that doesn't match `idPattern`, after "id is <the id>, ": the plugin's words. */
     readonly badId?: string
-    /**
-     * The sign-in field that names a target at the level, as the plugin's
-     * Tenant ID names a tenant. A sign-in whose field names another target
-     * than the level's pin answers `pinMismatch`, "The block pins tenant
-     * <pin>, but the Tenant ID field says <field>.": the two are compared as
-     * written, without regard to case, so a domain is not its tenant's id.
-     * A blank field names none. Absent: no field is compared with the pin.
-     */
     readonly field?: string
   }
-  /** Errors to answer instead of a result, by method name: any kind, one the app does not know included. */
   readonly refuse?: { readonly [method: string]: PluginRefusal }
   readonly faults?: ReadonlyArray<FakeFault>
 }
 
-/** A script with every part a provider has: three methods, two levels, a named source, expiry. */
 export const FAKE_SCRIPT: FakeScript = {
   prefix: "FAKE",
   methods: [
@@ -720,7 +298,6 @@ export const FAKE_SCRIPT: FakeScript = {
       expired: true,
     },
     {
-      // A second past the refresh window, so the contract suite's refresh case waits a second.
       token: "fake-refresh-token-0001",
       principal: "fake-refresh@example.com",
       kind: "user",
@@ -731,7 +308,6 @@ export const FAKE_SCRIPT: FakeScript = {
   file: true,
 }
 
-/** The names `env` gives a part's value under: `FAKE_TOKEN`, `FAKE_ACCOUNT`; none for a part `names` leaves out. */
 export const fakeName = (
   script: Pick<FakeScript, "prefix" | "names">,
   part: string,
@@ -741,7 +317,6 @@ export const fakeName = (
   return named === undefined ? [] : typeof named === "string" ? [named] : named
 }
 
-/** Every name the fake may set: its `configure`'s `names`. */
 export const fakeNames = (
   script: Pick<
     FakeScript,
@@ -760,40 +335,27 @@ export const fakeNames = (
   ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
 ]
 
-/** The file `env` names, in the state directory. */
 const CREDENTIALS_FILE = "credentials.json"
-/** Owner only: what the real plugins write a credential file with. */
+/** Owner only, as the credential client requires of a plugin's credential file. */
 const FILE_MODE = 0o600
-/** A plugin answers `timedOut` this long before its method's limit, as the contract asks. */
+/** The margin before a method's limit that the plugin contract asks of every plugin. */
 const ANSWER_BEFORE_LIMIT_MILLIS = 1_000
 
 interface SignedIn {
   readonly login: FakeLogin
   readonly method: string
   readonly selected: Map<string, Wire.Target | null>
-  /** What the sign-in held in each field `fieldNames` names, by field, empty ones too: none for a detected login. */
   readonly fields: ReadonlyMap<string, string>
-  /** The warnings the sign-in itself gave, as a setting that is gone (`FakeMethod.staleSetting`). */
   readonly notes: ReadonlyArray<string>
-  /**
-   * What the source a login was found in held: each of the script's `parts`,
-   * and when its credential expires, if the script `readsExpiry`. None for a
-   * sign-in.
-   */
   readonly read?: {
     readonly parts: ReadonlyMap<string, string>
     readonly expiresAt?: number
-    /** The expiry as the plugin writes it: the source's own offset and fraction. */
     readonly expiresText?: string
-    /** The fields it held that the block's own setting is used in place of (`FakeSourceRegion.settingWins`). */
     readonly yielding: ReadonlyMap<string, string>
   }
-  /** What the sign-in method, or the named source the login was found in, chose: by part. */
   readonly chosen?: { readonly [part: string]: string }
-  /** The pins the sign-in or detection was given, which a later `select` is held to. */
   readonly pins: Wire.Pins
   issuedAt: number
-  /** A `signInTo` left no target chosen as the default: `env` waits for a `select`. */
   lost: boolean
 }
 
@@ -801,15 +363,11 @@ interface Configured {
   readonly script: FakeScript
   readonly stateDir: string
   readonly limits: { readonly [method: string]: number }
-  /** Each setting the script lists that `configure` gave, with its value. */
   readonly settings: ReadonlyArray<readonly [setting: string, value: string]>
-  /** Every setting `configure` gave, by name, as it gave it. */
   readonly given: { readonly [setting: string]: string }
-  /** What the script found on its machine, as `configure` read it. */
   readonly machine: FakeMachine | undefined
 }
 
-/** What `configure` says of why `method` cannot be used: its own reason, or the environment's. */
 const unavailabilityOf = (method: FakeMethod, environment: { readonly [name: string]: string }) => {
   if (method.unavailable !== undefined) return { unavailable: method.unavailable }
   const why =
@@ -824,18 +382,12 @@ const refusal = (kind: Wire.ErrorKind, message: string, data?: PluginRefusal["da
 
 const invalid = (message: string) => refusal("invalidParams", message)
 
-/** Decodes `params`, or answers `invalidParams` naming no value: one could be a secret. */
 const decodeParams = <T>(schema: Schema.Codec<T, unknown>, params: unknown, method: string) =>
   Effect.mapError(Schema.decodeUnknownEffect(schema)(params), () => ({
     kind: "invalidParams",
     message: `the params of ${method} do not match credential.schema.json#/$defs/${method}Params`,
   }))
 
-/**
- * The fake plugin. `scriptOf` reads the script from `configure`'s
- * settings, or ignores them; it returns a message when they name none.
- * `environment` is its process's, where an `env` source finds a token.
- */
 export const fakeCredentialPlugin =
   (
     scriptOf: (settings: { readonly [name: string]: string }) => FakeScript | string,
@@ -844,11 +396,6 @@ export const fakeCredentialPlugin =
     Effect.sync((): PluginHandler<FileSystem> => {
       let configured: Configured | undefined
       let signedIn: SignedIn | undefined
-      /**
-       * The targets of `reach`'s level the person signed in to since this
-       * process started, by lower-case id: a refusal of them no longer
-       * holds. Lost with the process, as the plugin's az folder copy is.
-       */
       const signedInTo = new Set<string>()
 
       const faulty = (fault: FakeFault) => configured?.script.faults?.includes(fault) === true
@@ -908,7 +455,6 @@ export const fakeCredentialPlugin =
           } satisfies Wire.ConfigureResult
         })
 
-      /** What the plugin refuses of the pins and requirements: `invalidParams` with its words. */
       const checkConstraints = (
         script: FakeScript,
         call: "detect" | "signIn",
@@ -929,7 +475,6 @@ export const fakeCredentialPlugin =
               return yield* invalid(`The fake checks no ${requirement.kind}.`)
         })
 
-      /** What `reach` says of `id` for `login` now: undefined when it is reachable. */
       const refusalOf = (script: FakeScript, login: FakeLogin, level: string, id: string) => {
         const checks = script.reach
         if (checks === undefined || level !== checks.level || signedInTo.has(lowerCase(id)))
@@ -941,15 +486,6 @@ export const fakeCredentialPlugin =
         return key === undefined ? undefined : checks.refused[key]
       }
 
-      /**
-       * `interactionRequired` for a target the person has to sign in to first,
-       * naming it by its display name in the plugin's words. A pin that named
-       * the target by its domain, `written`, is answered by that domain as
-       * written, with no name, as the plugin does; one that named it by its id
-       * in either case is answered by the id, as the plugin parses it, and the name.
-       * `mfaWords`, when given, are said in place of that sentence for a target
-       * that wants multi-factor authentication.
-       */
       const needsInteraction = (
         script: FakeScript,
         login: FakeLogin,
@@ -976,7 +512,6 @@ export const fakeCredentialPlugin =
         )
       }
 
-      /** Shows the person a prompt, as a sign-in does. */
       const prompt = (
         notify: Parameters<PluginHandler["answer"]>[2],
         kind: "openUrl" | "showCode" | "waiting",
@@ -991,7 +526,6 @@ export const fakeCredentialPlugin =
               : { kind },
         )
 
-      /** The login's access against the pins and requirements: `pinMismatch`, `requirementNotMet`. */
       const accept = (
         script: FakeScript,
         login: FakeLogin,
@@ -1002,15 +536,11 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           if (login.expired === true)
             return yield* refusal("expired", "The login has expired: sign in again.")
-          // The plugin takes the sign-in's token in its own tenant before it reads a pin, so a login
-          // whose own tenant wants the person is answered for that tenant, whatever the pin names.
           for (const [level, id] of Object.entries(login.targets ?? {})) {
-            // A login with no target at a level has no own target there to answer for.
             const own = id === null ? undefined : targetOf(script, level, id)
             if (own !== undefined)
               yield* needsInteraction(script, login, level, own, undefined, OWN_TENANT_WANTS_MFA)
           }
-          // A pin may name a target by its domain, as written: the checks take its id.
           const ids = Object.fromEntries(
             Object.entries(pins).map(([level, id]) => [
               level,
@@ -1026,7 +556,6 @@ export const fakeCredentialPlugin =
             if (comes !== undefined && comes !== id)
               return yield* refusal(
                 "pinMismatch",
-                // The target a login comes with is the only one it reads: another is one the plugin can't read.
                 script.refusedRead?.pinned({ principal: login.principal, level, id }) ??
                   `The login comes with ${level} ${comes}.`,
               )
@@ -1097,7 +626,6 @@ export const fakeCredentialPlugin =
           return signedIn
         })
 
-      /** The warning for each selected target the plugin's read of was refused. */
       const warningsOf = (state: SignedIn) => {
         const script = configured?.script
         const refused = script?.refusedRead
@@ -1139,12 +667,6 @@ export const fakeCredentialPlugin =
       const loginOf = (script: FakeScript, token: string) =>
         script.logins.find((login) => login.token === token)
 
-      /**
-       * The token an `env` source finds: in the variable named for it, or
-       * in the file `<that name>_FILE` names, as a web identity token file
-       * is, its last newline dropped. A variable naming no file it can read
-       * is refused.
-       */
       const fromEnv = (name: string, trim: boolean) =>
         Effect.gen(function* () {
           const held = environment[name]
@@ -1162,11 +684,6 @@ export const fakeCredentialPlugin =
           return { token: text.replace(/\r?\n$/, ""), method: "tokenFile" }
         })
 
-      /**
-       * The token a `values` source holds: under the token's name, or else in
-       * the credentials file `env` wrote, whose path it holds, as the plugin
-       * finds its own login again. A file it can't read holds none.
-       */
       const tokenInValues = (
         script: FakeScript,
         tokenName: string | undefined,
@@ -1201,7 +718,6 @@ export const fakeCredentialPlugin =
           yield* checkConstraints(script, "detect", wire.pins, wire.requirements)
           const unreadable = script.sourcesCheck?.(wire.sources)
           if (unreadable !== undefined) return yield* invalid(unreadable)
-          // A script that names no token value has none to find.
           const tokenNames = [
             script.tokenVariable ?? fakeName(script, "token")[0],
             ...(script.moreTokenVariables ?? []),
@@ -1213,7 +729,6 @@ export const fakeCredentialPlugin =
             const named = script.named ?? {}
             if (source.kind === "named" && !Object.hasOwn(named, source.name))
               return yield* invalid(`The fake names no source ${source.name}.`)
-            // The first variable that holds a login the fake knows, else the first set.
             const held =
               source.kind === "env"
                 ? yield* Effect.forEach(tokenNames, (name) =>
@@ -1226,7 +741,6 @@ export const fakeCredentialPlugin =
                 : source.kind === "values"
                   ? yield* Effect.forEach(tokenNames, (name) =>
                       Effect.map(tokenInValues(script, name, source.values), (token) => {
-                        // A login the person signed in to a browser as is found as that method's again, as the plugin keeps the method in its values.
                         const signedInWith = script.methods.find(
                           (method) => method.signsInAs !== undefined && method.signsInAs === token,
                         )
@@ -1431,8 +945,6 @@ export const fakeCredentialPlugin =
                 ? `The token ${token} is not one the fake knows.`
                 : "The token is not one the fake knows.",
             )
-          // A browser sign-in pinned to a target signs in to it, as `az login --tenant` does,
-          // and the target is then signed in to by its id, whether the pin names it by that or by its domain.
           const pinned = script.reach === undefined ? undefined : wire.pins[script.reach.level]
           if (script.reach !== undefined && method.prompts !== undefined && pinned !== undefined)
             signedInTo.add(lowerCase(namedTarget(script, script.reach.level, pinned)?.id ?? pinned))
@@ -1480,7 +992,6 @@ export const fakeCredentialPlugin =
             return yield* invalid(
               `There is no ${level.label} to choose for these credentials: their targets are fixed.`,
             )
-          // The listing of a level under the one `reach` checks needs a sign-in to the parent the login holds no account in.
           const above = script.levels[script.levels.indexOf(level) - 1]
           const parent =
             above === undefined || wire.parent === undefined
@@ -1534,7 +1045,6 @@ export const fakeCredentialPlugin =
           return identityOf(state)
         })
 
-      /** The level `reach` and `signInTo` take, or `invalidParams`. */
       const reachLevel = (script: FakeScript, method: string, level: string) =>
         script.reach !== undefined && script.reach.level === level
           ? Effect.succeed(script.reach)
@@ -1573,13 +1083,10 @@ export const fakeCredentialPlugin =
                   message: `ids[${at}] is neither a ${wire.level} id nor a domain`,
                 }
               const target = namedTarget(script, wire.level, id)
-              // An id or a domain az has never heard of, as AADSTS90002 says: the sign-in has no access to it.
               if (target === undefined)
                 return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
-              // An id asked by its domain maps to a tenant, and so to a name, only once az gave a token.
               const named = (reachable: boolean) =>
                 reachable || lowerCase(id) === lowerCase(target.id) ? { name: target.name } : {}
-              // A token that never comes says nothing of access, whoever asked.
               if (
                 checks.silent?.some((silent) => lowerCase(silent) === lowerCase(target.id)) === true
               )
@@ -1588,7 +1095,6 @@ export const fakeCredentialPlugin =
                 return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
               const status = refusalOf(script, state.login, wire.level, target.id)
               if (status === undefined) return { id, status: "reachable", ...named(true) }
-              // A service principal has no person to sign in again: what refuses it is no access.
               const shown = state.login.kind === "servicePrincipal" ? "noAccess" : status
               return { id, status: shown, ...named(false), message: REFUSED_WORDS[shown] }
             }),
@@ -1640,7 +1146,6 @@ export const fakeCredentialPlugin =
             return yield* refusal("notSignedIn", "Choose a tenant and subscription first.")
           const now = yield* Clock.currentTimeMillis
           const expiry = expiryOf(state)
-          // The contract refreshes a credential that expires within the engine's warning window.
           if (Option.isSome(expiry) && expiry.value - now <= EXPIRY_WARNING_MILLIS) {
             if (state.login.refreshable === true) state.issuedAt = now
             else if (now >= expiry.value)
@@ -1677,7 +1182,6 @@ export const fakeCredentialPlugin =
           for (const [setting, value] of config.settings)
             for (const name of fakeName(script, setting))
               values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
-          // As the plugin gives the account, and the type of credential, only when the script names them.
           if (script.names !== undefined) {
             for (const name of fakeName(script, "principal"))
               values.push({
@@ -1841,11 +1345,6 @@ export const fakeCredentialPlugin =
 
 const WHITE_SPACE_RUN = /\p{White_Space}+/u
 
-/**
- * `path` with a leading `~` as the home directory the environment names:
- * HOME, else USERPROFILE, whichever is not blank. None when it has one and the
- * environment names no home. Only `~` alone or `~/` leads to one.
- */
 const expandHome = (
   named: string,
   environment: { readonly [name: string]: string },
@@ -1858,12 +1357,6 @@ const expandHome = (
   return home === undefined ? undefined : home.endsWith("/") ? `${home}${rest}` : `${home}/${rest}`
 }
 
-/**
- * What a source holds beside a login's token, as the plugin reads it: none when it lacks a
- * required part (it holds no login); else the parts it holds, the region it
- * holds as the sign-in field it stands for, and why the plugin refuses that
- * region, if it does. A `named` source holds nothing beside its login.
- */
 const readSource = (
   script: FakeScript,
   source: Wire.Source,
@@ -1875,9 +1368,7 @@ const readSource = (
       readonly expiresAt?: number
       readonly expiresText?: string
       readonly unreadable?: string
-      /** The targets it holds by level, as ids. */
       readonly targets: { readonly [level: string]: string }
-      /** The fields it holds that the block's own setting is used in place of. */
       readonly yielding: ReadonlyMap<string, string>
     }
   | undefined => {
@@ -1928,7 +1419,6 @@ const readSource = (
   }
 }
 
-/** The targets a choice came with: its parts named for a level of the script, by level. */
 const targetsOf = (
   script: FakeScript,
   chosen: { readonly [part: string]: string } | undefined,
@@ -1939,24 +1429,15 @@ const targetsOf = (
     ),
   )
 
-/** `millis` as the plugins write a date and time: UTC, and only the fraction of a second it needs. */
 const rfc3339 = (millis: number): string =>
   new Date(millis)
     .toISOString()
     .replace(/\.000Z$/, "Z")
     .replace(/(\.\d*[1-9])0+Z$/, "$1Z")
 
-/** A date and time as the `time` crate's RFC 3339 reads it: `T`, `t` or a space, seconds, a fraction, `Z` or an offset. */
 const RFC_3339 =
   /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/
 
-/**
- * `text` as the plugin reads and writes an RFC 3339 date and time: the
- * instant in epoch milliseconds, and the text with its offset kept (`Z` for
- * none), its fraction cut to nine digits and without trailing zeros. None for
- * what the plugin ignores: a date or time that doesn't exist, an offset of 24
- * hours or more, a second of 60.
- */
 const parseRfc3339 = (
   text: string,
 ): { readonly millis: number; readonly text: string } | undefined => {
@@ -1998,19 +1479,12 @@ const parseRfc3339 = (
   }
 }
 
-/**
- * What a run gets under the names of sign-in field `field`: what the sign-in
- * typed in it, or else what `FakeScript.fieldDefaults` gives: the setting of
- * the field's own name, read as `trimmedFields` says, else the default's
- * `otherwise`.
- */
 const fieldValueOf = (config: Configured, state: SignedIn, field: string): string | undefined => {
   const typed = state.fields.get(field)
   if (typed !== undefined && typed !== "") return typed
   const defaults = config.script.fieldDefaults
   const fallback =
     defaults !== undefined && Object.hasOwn(defaults, field) ? defaults[field] : undefined
-  // What the credential came with beside it, which the block's own setting beats: a source's, or a configuration's.
   const came = state.read?.yielding.get(field) ?? state.chosen?.[field]
   if (fallback === undefined) return undefined
   if (typed === "" && fallback.emptyAsksForNone === true) return came
@@ -2020,24 +1494,12 @@ const fieldValueOf = (config: Configured, state: SignedIn, field: string): strin
   return setting === undefined || setting === "" ? (came ?? fallback.otherwise) : setting
 }
 
-/**
- * `name` as the plugins' `shown_name` lets an error show it: a name of at most
- * 64 bytes made of letters, digits and underscores, which the empty name is,
- * and any other as a placeholder, as it could be pasted material.
- */
 export const shownName = (name: string): string =>
   /^\w{0,64}$/.test(name) ? name : "(a name that is not an identifier)"
 
-/** A sign-in's fields as a plugin that trims them reads them (`FakeScript.trimmedFields`). */
 const trimmedFieldsOf = (fields: { readonly [name: string]: string }) =>
   Object.fromEntries(Object.entries(fields).map(([name, text]) => [name, trimLikeRust(text)]))
 
-/**
- * What a setting the machine holds that names what it lacks gives the
- * sign-in (`FakeMethod.staleSetting`): the login it signs in as instead, and
- * the warning, or none when the setting is absent, names what exists, or the
- * sign-in names its own in the field.
- */
 const staleOf = (
   method: FakeMethod,
   fields: { readonly [name: string]: string },
@@ -2054,7 +1516,6 @@ const staleOf = (
     : { signsInAs: stale.signsInAs, warning: stale.warning(named) }
 }
 
-/** A method's fields, with the choices its machine lists in place of the script's. */
 const listedFields = (
   method: FakeMethod,
   machine: FakeMachine | undefined,
@@ -2070,11 +1531,6 @@ const listedFields = (
   })
 }
 
-/**
- * The token a sign-in with `method` gives: the one its token field holds,
- * or the one of its token fields that is filled, else the one it signs in
- * as. An empty field holds none.
- */
 const tokenOf = (method: FakeMethod, fields: { readonly [name: string]: string }): string => {
   const names =
     typeof method.tokenField === "string" ? [method.tokenField] : (method.tokenField ?? ["token"])
@@ -2083,11 +1539,6 @@ const tokenOf = (method: FakeMethod, fields: { readonly [name: string]: string }
   )
 }
 
-/**
- * `pinMismatch` for a sign-in whose `reach.field` names another target than
- * the pin of the level, as the plugin refuses a Tenant ID that is not the
- * pinned tenant; none for a field left blank.
- */
 const fieldUnlikePin = (
   script: FakeScript,
   method: FakeMethod,
@@ -2107,14 +1558,9 @@ const fieldUnlikePin = (
       }
 }
 
-/**
- * When the credential expires, in epoch milliseconds: when its source says it
- * does, else by its login's lifetime, never without one.
- */
 const expiryOf = (state: SignedIn): Option.Option<number> =>
   state.read?.expiresAt !== undefined ? Option.some(state.read.expiresAt) : lifetimeExpiryOf(state)
 
-/** The expiry as the plugin writes it: a source's own text, else the instant in UTC to the millisecond. */
 const expiryTextOf = (state: SignedIn, millis: number): string =>
   state.read?.expiresText ?? new Date(millis).toISOString()
 
@@ -2123,11 +1569,6 @@ const lifetimeExpiryOf = (state: SignedIn): Option.Option<number> =>
     ? Option.none()
     : Option.some(state.issuedAt + state.login.lifetimeMillis)
 
-/**
- * A target's name in a list and in the identity that chose it: its display
- * name and domain, "Contoso · contoso.com", when it has both, as the Azure
- * plugin names a tenant. The fake's targets all have a display name.
- */
 const optionName = (target: FakeTarget): string =>
   target.domain === undefined ? target.name : `${target.name} · ${target.domain}`
 
@@ -2136,20 +1577,14 @@ const targetOf = (script: FakeScript, level: string, id: string): Wire.Target | 
   return found === undefined ? undefined : { id: found.id, name: optionName(found) }
 }
 
-/** Whether the plugin's read of target `id` at `level` is refused. */
 const isRefused = (script: FakeScript, level: string, id: string): boolean =>
   script.targets[level]?.some((target) => target.id === id && target.read === "refused") === true
 
-/** Whether `login` may select target `id` at `level`: one the level lists, and the login's access allows. */
 const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: string) =>
   targetOf(script, level, id) !== undefined && (login.access?.[level]?.includes(id) ?? true)
 
 const lowerCase = (id: string): string => id.toLowerCase()
 
-/**
- * The target `text` names at `level`, by its id, its domain, or at a level
- * `pinnedByName` lists its name, without regard to case.
- */
 const namedTarget = (script: FakeScript, level: string, text: string): FakeTarget | undefined =>
   script.targets[level]?.find(
     (listed) =>
@@ -2158,23 +1593,12 @@ const namedTarget = (script: FakeScript, level: string, text: string): FakeTarge
       (script.pinnedByName?.includes(level) === true && lowerCase(listed.name) === lowerCase(text)),
   )
 
-/**
- * Whether `level` holds only the target `login` came with, as a guest's or a
- * service principal's tenant: a sign-in that reaches one target has no other
- * to be refused.
- */
 const holdsOnly = (login: FakeLogin, level: string): boolean =>
   (login.access?.[level]?.length ?? Number.POSITIVE_INFINITY) <= 1
 
-/**
- * What the plugin says when the token of the sign-in's own tenant is refused
- * for multi-factor authentication: what `az account get-access-token` said, as
- * it passes it on.
- */
 const OWN_TENANT_WANTS_MFA =
   "az account get-access-token failed: AADSTS50076: Due to a configuration change made by your administrator, you must use multi-factor authentication."
 
-/** What a check says of a target that is not reachable, by status, in the words a provider gives. */
 const REFUSED_WORDS: { readonly [status in Exclude<ReachStatus, "reachable">]: string } = {
   needsMfa: "The tenant wants multi-factor authentication: sign in to it.",
   needsSignIn: "The sign-in has no token for the tenant: sign in to it.",
@@ -2182,12 +1606,6 @@ const REFUSED_WORDS: { readonly [status in Exclude<ReachStatus, "reachable">]: s
   unknown: "The fake could not tell.",
 }
 
-/**
- * `CredentialProviders` whose providers are the fake, run in memory behind
- * the credential client: each provider name in `scripts` answers from its
- * script, and any other name is not installed. The engine's tests use it,
- * and so can a dev mode with no binaries.
- */
 export const fakeCredentialProviders = (scripts: {
   readonly [provider: string]: FakeScript
 }): Layer.Layer<CredentialProviders, never, FileSystem> =>

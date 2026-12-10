@@ -33,11 +33,6 @@ import { testSettingsStore } from "../../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../../test-utils/toyRegistry.ts"
 import { ACTIVE_FOR, AgentListener, NOT_LISTENING } from "./listener.ts"
 
-// Agent access: the store the app's listener sets and the engine's agent
-// access check tells of each agent command, and a person's client of the
-// engine following it (WatchAgentListener), with the store and without
-// one, as the CLI's engine is.
-
 const LISTENING: AgentListenerView = {
   _tag: "Listening",
   url: "http://127.0.0.1:47821/mcp",
@@ -48,7 +43,6 @@ const CANNOT_LISTEN: AgentListenerView = {
   reason: "listen EADDRINUSE: address already in use 127.0.0.1:47821",
 }
 
-/** Agent access with the listener at `listener`, and no agent acting. */
 const quiet = (listener: AgentListenerView): AgentAccessState => ({ listener, agent: null })
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -64,11 +58,6 @@ const RUNBOOK_TEXT = [
 const blockId = Schema.decodeSync(BlockId)
 const RAN_GREET: AgentAction = { command: "RunBlock", block: blockId("greet") }
 
-/**
- * The engine, served by `EngineHandlers` as an entry point serves it, with
- * no listener of its own, for a folder that holds the runbook above, with
- * the settings a person set.
- */
 const servedWith = (settings: SettingsChange) =>
   EngineHandlers.pipe(
     Layer.provideMerge(
@@ -101,11 +90,9 @@ describe("the agent listener's store", () => {
         const views: AgentAccessState[] = [...(yield* pull)]
         yield* listener.set(LISTENING)
         views.push(...(yield* pull))
-        // Two changes before the watcher reads again: it gets the latest once.
         yield* listener.set(NOT_LISTENING)
         yield* listener.set(CANNOT_LISTEN)
         views.push(...(yield* pull))
-        // And no more until the next change: it holds one wake, not one for each.
         expect(Option.isNone(yield* Effect.timeoutOption(pull, "50 millis"))).toBe(true)
         return views
       }),
@@ -124,17 +111,14 @@ describe("the agent listener's store", () => {
         states.push(yield* next)
         yield* store.seen(RAN_GREET)
         states.push(yield* next)
-        // A moment before two minutes pass, it is still acting.
         yield* TestClock.adjust(Duration.toMillis(ACTIVE_FOR) - 1)
         yield* store.set(LISTENING)
         states.push(yield* next)
         yield* TestClock.adjust(1)
         states.push(yield* next)
-        // A later command: acting again, with what it last did kept.
         yield* TestClock.adjust(Duration.minutes(1))
         yield* store.seen(undefined)
         states.push(yield* next)
-        // Each command starts the two minutes again.
         yield* TestClock.adjust(Duration.minutes(1))
         yield* store.seen(undefined)
         states.push(yield* next)
@@ -212,13 +196,11 @@ describe("following where agents reach the app through the engine", () => {
       ).pipe(Effect.provide(served)),
     )
     expect(seen.first).toEqual(quiet(NOT_LISTENING))
-    // Neither a second view nor the stream's end.
     expect(Option.isNone(seen.next)).toBe(true)
   })
 })
 
 describe("an agent's commands, as the engine tells the store", () => {
-  /** Agent access as the store has it now. */
   const now = Effect.gen(function* () {
     const { watch } = yield* AgentListener
     return Option.getOrThrow(yield* Stream.runHead(watch))
@@ -233,13 +215,11 @@ describe("an agent's commands, as the engine tells the store", () => {
         const opened = yield* person.OpenSession({ path: RUNBOOK })
         if (opened._tag !== "Opened") throw new Error("the runbook did not open")
         const session = opened.session.session
-        // A person's commands are not an agent's.
         const taken = [yield* now]
         yield* agent.ListSessions()
         taken.push(yield* now)
         yield* agent.SetValues({ session, block: blockId("config"), values: { region: SECRET } })
         taken.push(yield* now)
-        // A command the engine does not take is not what the agent did.
         const unknown = yield* Effect.flip(
           agent.RunBlock({ session, block: blockId("not-a-block-7f3") }),
         )
@@ -261,7 +241,6 @@ describe("an agent's commands, as the engine tells the store", () => {
       filledIn,
       { lastAction: { command: "OpenSession", block: null } },
     ])
-    // Not the value, the block it doesn't have, or the path.
     const said = JSON.stringify(states)
     for (const sent of [SECRET, "not-a-block-7f3", RUNBOOK]) expect(said).not.toContain(sent)
   })

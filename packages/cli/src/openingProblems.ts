@@ -1,16 +1,3 @@
-/**
- * A runbook's configuration errors and warnings as opening it finds them,
- * for `runbooks validate` and the report of `runbooks test`. Parsing finds
- * most; the engine finds more when a session opens, reading the files a
- * block names with the block's `fields`: a form that can't be read, an
- * output that names a field its form doesn't have, a key of a field that
- * isn't a map. The window shows them all.
- *
- * Opening trusts nothing: no script runs, no credential block signs in, no
- * session is saved and nothing is watched. The engine's folders are paths
- * under a temporary folder that opening makes nothing in, and that is
- * removed when the scope ends.
- */
 import { Effect, Layer } from "effect"
 import type { RpcClientError } from "effect/rpc"
 import type { Registry } from "@runbooks/blocks-core/registry"
@@ -30,21 +17,16 @@ import { NoCredentialProviders } from "./testIsolation.ts"
 export interface OpeningOptions<R extends Registry> {
   readonly registry: R
   readonly appVersion: string
-  /** The environment the engine starts from: the process's. */
   readonly env: Readonly<Record<string, string>>
-  /** Where a second Ctrl-C or SIGTERM finds the folder the runbooks open in. */
   readonly atOnce?: AtOnce
 }
 
 export interface OpeningProblems {
-  /** Each error once, in file order, the one that counts the rest among them. */
   readonly errors: ReadonlyArray<ConfigError>
   readonly warnings: ReadonlyArray<ConfigWarning>
-  /** How many errors the runbook has: those listed, and those counted by the one that counts the rest. */
   readonly total: number
 }
 
-/** How a runbook's problems are found: from `parsed`, the runbook as `loadRunbook` read it. */
 export type ProblemsOf = (parsed: ParseResult) => Effect.Effect<OpeningProblems, CliFailure>
 
 const refused = (
@@ -52,11 +34,6 @@ const refused = (
   warnings: ReadonlyArray<ConfigWarning>,
 ): OpeningProblems => ({ errors, warnings, total: countErrors(errors) })
 
-/**
- * What the in-process engine can't do to its one caller, a person: refuse a
- * command, or fail to carry one over a transport that is in process. Each is
- * a bug in Runbooks.
- */
 const cannotHappen = {
   Forbidden: ({ command }: Forbidden) =>
     bugInRunbooks(`the in-process engine refused a person's ${command}`),
@@ -64,15 +41,7 @@ const cannotHappen = {
     bugInRunbooks(`the in-process transport failed: ${message}`),
 }
 
-/**
- * One engine for every runbook the scope opens, and what finds a runbook's
- * problems in it: `parsed`, the runbook as `loadRunbook` read it. A
- * runbook the parse refuses opens no session and has the errors of its
- * refusal. Any other is opened in a session, as the person who ran the
- * command, and closed once its document is read. Fails with `NoTempFolder`
- * when the temporary folder can't be made; `ProblemsOf` fails with
- * `Unreadable` when the runbook can't be read after it was.
- */
+// Opening trusts nothing: no script runs, no credential block signs in, no session is saved and nothing is watched.
 export const openingProblems = <R extends Registry>(options: OpeningOptions<R>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem

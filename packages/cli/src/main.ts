@@ -1,9 +1,4 @@
 #!/usr/bin/env bun
-/**
- * The `runbooks` binary. It reads the process's arguments, environment and
- * working directory, runs the command over the Node layers, and sets the
- * process's exit code. Nothing else here reads the process.
- */
 import { rmSync, writeSync } from "node:fs"
 import { constants, tmpdir } from "node:os"
 import path from "node:path"
@@ -33,34 +28,22 @@ import { vendoredBoilerplate, vendoredWasm } from "./vendoredBoilerplate.ts"
 const env: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value
 
-/** This `runbooks`: whether it is compiled, and so where its plugins are and whether it may use the fakes. */
 const RUNBOOKS: Runbooks = { execPath: process.execPath, main: Bun.main }
 
-/** The vendored boilerplate CLI: beside a compiled `runbooks`, or this repository's. */
 const BOILERPLATE = vendoredBoilerplate(
   RUNBOOKS,
   process.platform,
   path.resolve(import.meta.dir, "../../.."),
 )
 
-/**
- * The GitHub and GitLab clients: the engine's tasks get them, and so does
- * GitAuth's provider under `runbooks mcp`, whose engine builds its own.
- */
 const HOST_CLIENTS = Layer.mergeAll(GitHubHttpClientLive, GitLabHttpClientLive)
 
-// cliCredentialProviders decides it from RUNBOOKS; this only says so.
 if (fakeCredentialsOn(RUNBOOKS, env))
   writeSync(
     2,
     `${FAKE_CREDENTIALS}=1: credential blocks sign in against the fake providers, not AWS or any other.\n`,
   )
 
-/**
- * GitAuth's provider in process, and the others the vendored plugins, each
- * start copied into a folder of its own in the temporary folder
- * (`credentialProviders.ts`).
- */
 const PROVIDERS = cliCredentialProviders({
   runbooks: RUNBOOKS,
   environment: env,
@@ -76,13 +59,10 @@ const CREDENTIAL_PROVIDERS = {
   ),
 }
 
-/** The vendored boilerplate WASM, from the CLI's release, and its worker: a compiled `runbooks`'s, or this repository's. */
 const BOILERPLATE_WASM = vendoredWasm(RUNBOOKS, path.resolve(import.meta.dir, "../../.."))
 
-/** What the next Ctrl-C or SIGTERM does while `runbooks test`, `validate` or `mcp` waits for one: stop it. */
 let onStop: (() => void) | undefined
 
-/** The first Ctrl-C or SIGTERM while `runbooks test`, `validate` or `mcp` runs. */
 const interrupted = Effect.callback<void>((resume) => {
   onStop = () => resume(Effect.void)
   return Effect.sync(() => {
@@ -90,25 +70,13 @@ const interrupted = Effect.callback<void>((resume) => {
   })
 })
 
-/** The command that runs and the folders it holds: what a second Ctrl-C or SIGTERM says and removes as it ends the process. */
 const atOnce: AtOnce = { command: undefined, folders: new Set() }
 
-/** What the process says as it ends at once: `test` and `mcp` run scripts, which the spawner kills as it exits. */
 const stoppedAtOnce = (command: AtOnce["command"]): string =>
   command === "test" || command === "mcp"
     ? "Stopped at once: any script still running was killed.\n"
     : "Stopped at once.\n"
 
-/**
- * Ctrl-C (SIGINT) and SIGTERM. The first, while `runbooks test`, `validate`
- * or `mcp` runs, stops it, and a stopped script gets the spawner's grace to end. Any other
- * stops the process at once: it removes the folder the command opens
- * runbooks in and each running test case's folder, if still there, and as
- * it exits, the spawner kills every process group it has not
- * seen end. The exit code is the one the command gave, if it has ended;
- * otherwise 128 plus the signal's number, as a shell reports a process the
- * signal killed.
- */
 const onSignal = (signal: "SIGINT" | "SIGTERM") => {
   const stop = onStop
   onStop = undefined

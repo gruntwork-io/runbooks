@@ -41,7 +41,6 @@ describe("what a launch opens", () => {
         defaultApp: true,
       }),
     ).toEqual({ startedIn: "/home/me/project", launchedFrom: "/home/me/project" })
-    // The dock: the last session of all.
     expect(launchOf(["Runbooks", "-psn_0_12345"], "/", context)).toEqual({ startedIn: "/" })
     expect(launchOf(["Runbooks"], undefined, context)).toEqual({ startedIn: undefined })
   })
@@ -56,12 +55,10 @@ describe("what a launch opens", () => {
       startedIn: "/home/me/project",
       launchedFrom: "/home/me/project",
     })
-    // A runbook it names opens from a folder the sessions don't record too.
     expect(laterLaunch(["Runbooks", "/rb"], "/home/me", context)).toEqual({
       argument: "/rb",
       startedIn: "/home/me",
     })
-    // A relative folder names nothing, so neither does a relative argument (`findLaunchRunbook`).
     expect(laterLaunch(["Runbooks", "./rb"], "project", context)).toEqual({
       argument: "./rb",
       startedIn: undefined,
@@ -112,7 +109,6 @@ describe("launchArgument", () => {
       undefined,
     ],
     ["nothing with no arguments", ["Runbooks"], false, undefined],
-    // The installed `runbooks` passes its arguments on, `open` included.
     ["the argument after open", ["Runbooks", "open", "./rb"], false, "./rb"],
     ["the argument after open and a flag", ["Runbooks", "open", "--watch", "./rb"], false, "./rb"],
     ["the argument after a flag and open", ["Runbooks", "--watch", "open", "./rb"], false, "./rb"],
@@ -126,7 +122,6 @@ describe("launchArgument", () => {
     ["a folder named open, written ./open", ["Runbooks", "./open"], false, "./open"],
     ["a folder named open, after open", ["Runbooks", "open", "open"], false, "open"],
     ["the source, with an open after it", ["Runbooks", "./rb", "open"], false, "./rb"],
-    // The CLI's `--runbook` flag is no flag of the app's: it is a switch, so the source is the word after it.
     ["the word after --runbook", ["Runbooks", "--runbook", "./rb"], false, "./rb"],
     ["the word after open and --runbook", ["Runbooks", "open", "--runbook", "./rb"], false, "./rb"],
     [
@@ -163,7 +158,7 @@ describe("watchModeOf", () => {
       "runbook",
     ],
     [
-      "notice for --disable-live-file-reload alone, as the old app's watched script files",
+      "notice for --disable-live-file-reload alone",
       ["Runbooks", "--disable-live-file-reload", "./rb"],
       "notice",
     ],
@@ -234,8 +229,7 @@ describe("findLaunchRunbook", () => {
     )
   })
 
-  // Any stat failure read as nothing there. A link to itself
-  // can't be followed (ELOOP), for root too.
+  // A link to itself can't be followed (ELOOP), for root too.
   it("can't read, saying why, a path that is there but can't be followed", async () => {
     symlinkSync("loop", path.join(folder, "loop"))
     expect(await find("loop/inside", folder)).toEqual(
@@ -272,7 +266,6 @@ describe("openFromUrl", () => {
   })
   afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
-  /** A clone that writes `runbooks/vpc/runbook.mdx` in its folder, and the URLs it was asked for. */
   const cloned: Array<string> = []
   beforeEach(() => {
     cloned.length = 0
@@ -299,7 +292,6 @@ describe("openFromUrl", () => {
     cliStatus: unused,
     invalidateCache: unused,
   }
-  /** What a clone runs on, with `vcs` for its credentials. */
   const servicesOf = (vcs: VcsCredentialsShape) =>
     Layer.mergeAll(
       git,
@@ -310,7 +302,6 @@ describe("openFromUrl", () => {
     )
   const services = servicesOf(credentials)
 
-  /** Opens `source` from a URL, and gives how it went and the launches that wait to open after it. */
   const open = (source: string, on: typeof services = services) =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -349,7 +340,6 @@ describe("openFromUrl", () => {
   })
 
   it("sends the source of a URL with credentials in it as remote, with its user name and password gone", async () => {
-    // Over https, which asks for a token, and finds none.
     const onHttps = servicesOf({ ...credentials, tokenForHost: () => Effect.succeed(undefined) })
     // Built at runtime so secret scanners don't flag the fixture.
     const password = ["FAKE", "SECRET1234"].join("")
@@ -386,7 +376,6 @@ describe("openFromUrl", () => {
 })
 
 describe("openDropped", () => {
-  /** The launches that wait to open after main hears each of `dropped`, and the lines it logged. */
   const drop = (...dropped: ReadonlyArray<unknown>) =>
     Effect.runSync(
       Effect.gen(function* () {
@@ -432,13 +421,8 @@ describe("openDropped", () => {
 describe("makeFileLaunches", () => {
   const file = path.join(os.tmpdir(), "double-clicked", "runbook.mdx")
   const other = path.join(os.tmpdir(), "other", "runbook.mdx")
-  /** From the dock, with nothing to name: the first launch resumes the last session. */
   const resuming: Launch = { startedIn: "/" }
 
-  /**
-   * The app's first launch and what waits to open after main hears `before`
-   * the first launch is taken and then `after`.
-   */
   const hear = (first: Launch, before: ReadonlyArray<string>, after: ReadonlyArray<string> = []) =>
     Effect.runSync(
       Effect.gen(function* () {
@@ -520,7 +504,6 @@ describe("firstLaunchNotice", () => {
 })
 
 describe("oneBoxAtATime", () => {
-  /** Once every box's promise has settled, and each next box shows. */
   const settle = () =>
     new Promise<void>((settled) => {
       setTimeout(settled, 0)
@@ -530,7 +513,6 @@ describe("oneBoxAtATime", () => {
     message: `Runbooks could not open /work/r${n}.mdx`,
     detail: "There is no file or folder there.",
   })
-  /** A window's boxes: each shown one, and a way to close the one up. */
   const boxes = (
     shows: (notice: LaunchNotice) => Promise<unknown> = () => new Promise(() => {}),
   ) => {

@@ -1,22 +1,3 @@
-/**
- * The window's commands: one list, which the command palette shows and
- * runs, and the application menu runs by id (`WindowCommands.run`). Each
- * package's commands are one entry in `COMMAND_SOURCES`, a function from
- * what the window has now (`CommandWindow`) to its commands, so a package
- * adds its own with one line here and a module of its own.
- *
- * A command is one of three:
- *
- * - an action (`Action`), which the palette closes to run; one the menus
- *   run and the palette doesn't list is `unlisted`, and one the Header
- *   menu lists too names its section there (`headerMenu`);
- * - a list (`Choices`), which the palette opens in its place, as Jump to
- *   section… lists the sections; with something typed, each choice that
- *   matches shows in the palette's own list too, as "Jump to section ›
- *   Verify";
- * - a search (`Search`), the palette's last row while something is typed,
- *   which runs on the text: Find in page's, "findText".
- */
 import {
   BookMarked,
   BookOpen,
@@ -51,7 +32,6 @@ import { type SessionTrust, trustCommands } from "../trustCommands.ts"
 import type { Section } from "./sections.ts"
 import { shortcutOf } from "./shortcut.ts"
 
-/** The palette's groups, in the order it shows them with nothing typed. */
 export const COMMAND_GROUPS = [
   "Runbook",
   "Navigate",
@@ -63,46 +43,31 @@ export const COMMAND_GROUPS = [
 ] as const
 export type CommandGroup = (typeof COMMAND_GROUPS)[number]
 
-/**
- * The Header menu's sections, in its order, which is today's
- * (web/src/components/layout/Header.tsx): the logs, then the session's
- * items, then the dialogs for what reaches the app and what it trusts.
- * Today's palette orders its groups otherwise, Runbook before Logs.
- */
 export const HEADER_MENU_SECTIONS = ["Logs", "Session", "Connections"] as const
 export type HeaderMenuSection = (typeof HEADER_MENU_SECTIONS)[number]
 
 interface Listed {
-  /** Unique among the window's commands, and stable: what a menu item runs. */
   readonly id: string
   readonly group: CommandGroup
   readonly label: string
   readonly icon: LucideIcon
-  /** Words a search matches besides the label. */
   readonly keywords?: ReadonlyArray<string>
 }
 
 export interface Action extends Listed {
   readonly _tag: "Action"
-  /** Its shortcut, as the platform shows it (`shortcutOf`). */
   readonly shortcut?: string
-  /** The choice in force, of a set of them, as the theme is: the palette marks it. */
   readonly current?: boolean
-  /** What Enter does with it, as "Copy", which the palette's row ends with when it has no shortcut. */
   readonly hint?: string
   readonly disabled?: boolean
-  /** The menus run it, and the palette doesn't list it. */
   readonly unlisted?: boolean
-  /** The Header menu's section that lists it too, which runs it once the menu has closed. */
   readonly headerMenu?: HeaderMenuSection
   readonly run: () => void
 }
 
 export interface Choice {
-  /** Unique among its list's choices. */
   readonly key: string
   readonly label: string
-  /** How far in the palette sets it: 0 for none. */
   readonly depth: number
   readonly current?: boolean
   readonly run: () => void
@@ -110,15 +75,10 @@ export interface Choice {
 
 export interface Choices extends Listed {
   readonly _tag: "Choices"
-  /** What a choice is, as "section": a typed search's row says it. */
   readonly noun: string
-  /** The heading of the choices, as "Sections". */
   readonly heading: string
-  /** How many there are, as "3 sections": the palette's row shows it. */
   readonly count: string
-  /** What the palette says when none matches, as "No matching sections.". */
   readonly empty: string
-  /** The word for Enter in the list, as "Jump". */
   readonly verb: string
   readonly choices: ReadonlyArray<Choice>
 }
@@ -127,7 +87,6 @@ export interface Search {
   readonly _tag: "Search"
   readonly id: string
   readonly icon: LucideIcon
-  /** The row's words before and after the text, in quotes: `Find "text" in page`. */
   readonly before: string
   readonly after: string
   readonly run: (text: string) => void
@@ -135,32 +94,13 @@ export interface Search {
 
 export type PaletteCommand = Action | Choices | Search
 
-/** The runbook's places, as the palette moves to them: published by the runbook (`navigation.ts`). */
 export interface Navigation {
-  /**
-   * The sections on screen now: outside every page and on the page shown,
-   * and drawn, as an author's closed `<details>` leaves a heading not.
-   * Asked each time the palette lists them, as the page lays them out.
-   */
   readonly sections: () => ReadonlyArray<Section>
-  /** Scrolls the runbook to the heading of `section`. */
   readonly jump: (section: Section) => void
-  /** The runbook's pages, when it has two or more. */
   readonly pages: PageMoves | undefined
-  /**
-   * Shows the hidden page that holds the element `id` names, as a link to
-   * it does (`Pages.show`), for the title bar's step count, which no page
-   * holds: false, with nothing done, for an element on no hidden page.
-   */
   readonly showHidden: Pages["show"]
 }
 
-/**
- * What the shown runbook's parts publish to the window's commands, each
- * while it is drawn and absent otherwise (`usePublished`): the runbook's
- * places (`navigation`), the session's logs (`logs`), its generated files
- * (`files`), and its trust (`trust`).
- */
 export interface Published {
   readonly navigation: Navigation | undefined
   readonly logs: SessionLogs | undefined
@@ -168,30 +108,20 @@ export interface Published {
   readonly trust: SessionTrust | undefined
 }
 
-/** What the window has now, for its commands. */
 export interface CommandWindow extends Published {
   readonly engine: EngineClient
-  /** As the engine streams them (`WatchSettings`). Absent until it has. */
   readonly settings: Settings | undefined
-  /** Asks the engine to change the settings `changes` names (`ChangeSettings`). */
   readonly changeSettings: (changes: SettingsChange) => void
   readonly setPalette: (open: boolean) => void
-  /** Opens the palette when it is closed, and closes it when it is open. */
   readonly togglePalette: () => void
-  /** Opens the Header menu. */
   readonly openMenu: () => void
-  /** Opens or closes the Open from URL dialog. */
   readonly setOpenFromUrl: (open: boolean) => void
-  /** Opens `url`, an http or https URL, in the browser. */
   readonly openInBrowser: (url: string) => void
-  /** What the window's menus ask of its sessions (sessions/requests.ts). */
   readonly sessions: SessionRequests
 }
 
-/** A package's commands, as the window has them now. */
 export type CommandSource = (window: CommandWindow) => ReadonlyArray<PaletteCommand>
 
-/** The themes, as the palette and the Header menu offer them. Keywords are each theme's: a shared "dark mode" would make "dark" match all three. */
 export const THEMES: ReadonlyArray<{
   readonly value: Settings["theme"]
   readonly name: string
@@ -207,7 +137,6 @@ export const INSTRUCTION_MODE_NAME = "Instruction mode"
 
 const capitalized = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1)
 
-/** The palette's own: opening it, and the Header menu, which the Preferences… menu item opens. */
 const windowCommands: CommandSource = (window) => [
   {
     _tag: "Action",
@@ -230,12 +159,6 @@ const windowCommands: CommandSource = (window) => [
   },
 ]
 
-/**
- * Each section's label: its text, each character a reader doesn't see
- * written as its code point (no mark can be drawn in a palette's row, and
- * a search matches what the row says), with " (2)", " (3)"… when an
- * earlier one reads the same.
- */
 function sectionLabels(sections: ReadonlyArray<Section>): ReadonlyArray<string> {
   const seen = new Map<string, number>()
   return sections.map(({ text }) => {
@@ -246,13 +169,6 @@ function sectionLabels(sections: ReadonlyArray<Section>): ReadonlyArray<string> 
   })
 }
 
-/**
- * Go to a page, when the runbook has two or more, and Jump to section,
- * when it has any. Each choice brings the runbook back into view first,
- * where the narrow layout shows its files in its place
- * (`GeneratedFilesShown.revealRunbook`), as today's palette does
- * (`onRevealRunbook`, CommandPalette.tsx).
- */
 const navigationCommands: CommandSource = ({ navigation, files }) => {
   if (navigation === undefined) return []
   const { pages, jump } = navigation
@@ -312,14 +228,6 @@ const navigationCommands: CommandSource = ({ navigation, files }) => {
   return commands
 }
 
-/**
- * Find in page: Find in page…, which opens the find bar as Cmd/Ctrl+F
- * does (`find`), and the last row, which finds what is typed
- * (`findInPage`), listed while a runbook is open, as today's; a runbook is
- * open while it publishes its places. Edit > Find…, Find Next and Find
- * Previous run "find", "findNext" and "findPrevious" whatever is open, as
- * the shortcuts do; the palette doesn't list the last two.
- */
 const findCommands: CommandSource = ({ navigation }) => {
   const runbookOpen = navigation !== undefined
   const moves = (["next", "previous"] as const).map((action): Action => ({
@@ -353,7 +261,6 @@ const findCommands: CommandSource = ({ navigation }) => {
   return runbookOpen ? [open, ...moves, typed] : [open, ...moves]
 }
 
-/** The theme, and instruction mode, which are settings. */
 const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
   ...THEMES.map(({ value, name, icon, keywords }): Action => ({
     _tag: "Action",
@@ -372,7 +279,6 @@ const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
     label: `${settings?.instructionMode === true ? "Turn off" : "Turn on"} ${INSTRUCTION_MODE_NAME}`,
     icon: ListChecks,
     keywords: ["mode", "interactive", "copy"],
-    // Until the settings are read, which way it turns is unknown.
     disabled: settings === undefined,
     run: () => changeSettings({ instructionMode: settings?.instructionMode !== true }),
   },
@@ -399,10 +305,6 @@ const helpCommands: CommandSource = ({ openInBrowser }) => [
   },
 ]
 
-/**
- * The window's commands, by package, in the order the palette lists each
- * group's. A package adds its commands here, with one entry.
- */
 export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   windowCommands,
   systemCommands,
@@ -416,7 +318,6 @@ export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   trustCommands,
 ]
 
-/** Every command the window has now, from `sources`. */
 export const commandsOf = (
   window: CommandWindow,
   sources: ReadonlyArray<CommandSource> = COMMAND_SOURCES,

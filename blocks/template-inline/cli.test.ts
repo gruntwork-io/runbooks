@@ -4,12 +4,6 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// TemplateInline with the vendored boilerplate WASM (`just fetch-boilerplate`),
-// the real file system and the real engine, through the `runbooks test`
-// entry point, as an author runs it: no window. Each run has only PATH from
-// this process's environment, and a home and a temporary folder of its
-// own, so the test sees whether a run wrote there.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const TESTDATA = nodePath.resolve(import.meta.dirname, "testdata")
 const folder = nodeFs.realpathSync(
@@ -17,7 +11,6 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on `runbook`, a path, or a folder made of `files` under the test's folder. */
 const runbooksTest = (runbook: string | Record<string, string>, name = "runbook") => {
   const at = typeof runbook === "string" ? runbook : nodePath.join(folder, name)
   if (typeof runbook !== "string")
@@ -45,8 +38,6 @@ const runbooksTest = (runbook: string | Record<string, string>, name = "runbook"
 }
 
 describe("runbooks test, on a runbook with an inline template", () => {
-  // testdata/values: a value holding `{{ }}` is written as it is, never
-  // rendered as a template of its own.
   it("generates the testdata's files with the values each test gives, and passes its misconfigured runbook", () => {
     const { code, out, home } = runbooksTest(`${TESTDATA}/...`)
     expect(out).toContain("✓ generate")
@@ -58,8 +49,6 @@ describe("runbooks test, on a runbook with an inline template", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   }, 60_000)
 
-  // The render runs in the worker the runtime owns, which an interrupt ends,
-  // so a template that never ends stops at the test's time limit.
   it("stops a Generate whose template never ends at the test's time limit, and writes nothing", () => {
     const { code, out, took } = runbooksTest(
       {

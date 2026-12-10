@@ -5,10 +5,8 @@ import { PickPathError } from "@runbooks/core/errors"
 import { LIMITS } from "@runbooks/core/protocol"
 import { dialogPathPicker } from "./pathPicker.ts"
 
-/** The app's window, as the dialog's parent: the picker only passes it on. */
 const WINDOW = { title: "the app's window" } as unknown as BrowserWindow
 
-/** A picker over a dialog that answers `answer`, and what it was shown, with which parent. */
 const pickerAnswering = (answer: () => Promise<OpenDialogReturnValue>) => {
   const shown: Array<{ readonly parent: BrowserWindow; readonly options: OpenDialogOptions }> = []
   const picker = dialogPathPicker({
@@ -56,7 +54,6 @@ describe("main's dialog to pick a path (PickPath)", () => {
     }
     for (const answer of [
       { canceled: true, filePaths: [] },
-      // A cancel wins over a path given with it.
       { canceled: true, filePaths: ["/Users/me"] },
       { canceled: false, filePaths: [] },
     ]) {
@@ -87,7 +84,6 @@ describe("main's dialog to pick a path (PickPath)", () => {
   })
 
   it("refuses a path with a control character in it, marking where, as a box would strip or hide it and show another path than the one entered, and takes the other characters a name may hold", async () => {
-    // A line break, a tab, a carriage return, NUL, ESC, DEL and a C1 character.
     for (const [name, mark] of [
       ["\n", "[U+000A]"],
       ["\t", "[U+0009]"],
@@ -104,7 +100,6 @@ describe("main's dialog to pick a path (PickPath)", () => {
         }),
       )
     }
-    // Spaces, accents, a right-to-left name and a bidi override are no control characters: a name may hold them.
     for (const path of [
       "/Users/me/my infra",
       "/Users/me/caf\u00E9",
@@ -169,7 +164,6 @@ describe("main's dialog to pick a path (PickPath)", () => {
     const second = Effect.runFork(picker.pick({ kind: "folder" }))
     await Effect.runPromise(Effect.yieldNow)
     expect(shown).toHaveLength(2)
-    // Forked, so a dialog it opens shows as a third in `shown` instead of hanging the test.
     const third = Effect.runFork(Effect.flip(picker.pick({ kind: "file" })))
     await Effect.runPromise(Effect.yieldNow)
     expect(shown).toHaveLength(2)
@@ -194,7 +188,6 @@ describe("main's dialog to pick a path (PickPath)", () => {
     await Effect.runPromise(Effect.yieldNow)
     expect(shown).toHaveLength(1)
     await Effect.runPromise(Fiber.interrupt(first))
-    // The person has not closed the dialog: asking again must not stack another on it.
     const again = Effect.runFork(Effect.flip(picker.pick({ kind: "folder" })))
     await Effect.runPromise(Effect.yieldNow)
     expect(shown).toHaveLength(1)

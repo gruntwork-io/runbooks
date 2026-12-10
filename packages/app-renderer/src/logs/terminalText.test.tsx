@@ -2,11 +2,6 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { installDom } from "../testDom.ts"
 import { shownText } from "./ansi.ts"
 
-// A line of output as the log draws it (terminalText.tsx), in a jsdom page
-// (testDom.ts), with the real ansi-to-react. Today's tests
-// (web/src/components/shared/TerminalText/__tests__/TerminalText.test.tsx)
-// are its specification.
-
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render, screen } = await import("@testing-library/react")
@@ -43,9 +38,6 @@ describe("a line of output", () => {
     ])
   })
 
-  // Only http, https and www. become links: a log line is the script's
-  // output, and a javascript:, file: or data: link would run or open
-  // whatever it wrote.
   for (const [what, text] of [
     ["a javascript: URL", "javascript:alert(1)"],
     ["a file: URL", "file:///etc/hosts"],
@@ -80,15 +72,12 @@ describe("a line of output", () => {
     expect(coloured.container.querySelector(".ansi-red-fg")?.textContent).toBe("red[U+202E]")
     expect(coloured.container.innerHTML).not.toMatch(/[\u202E\u{E0041}]/u)
     coloured.unmount()
-    // An escape that starts no colour sequence, in a line that has colour, is marked too.
     const stray = render(<TerminalText text={"\x1b[31mred\x1b1x\x1b[0m"} />)
     expect(stray.container.textContent).toBe("red[U+001B]1x")
     expect(stray.container.querySelector(".ansi-red-fg")?.textContent).toBe("red[U+001B]1x")
     expect(stray.container.innerHTML).not.toContain("\u001b")
   })
 
-  // A log search matches shownText and paints the matches on the drawn line
-  // by offset, so the two must agree, through ansi-to-react's quirks too.
   for (const [what, text] of [
     ["plain text", "Apply complete! Resources: 3 added"],
     ["a plain line's backspace, shown as it is", "Draft\b!"],

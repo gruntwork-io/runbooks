@@ -1,8 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { hintLines, pastedCode } from "./hints.ts"
 
-// GoogleAuth never gives an empty value, so its tests left
-// the helper's own contract for one untested.
 describe("a sign-in hint's values", () => {
   it("gives a line for each value given, as inline code, and none for one not given or empty", () => {
     expect(

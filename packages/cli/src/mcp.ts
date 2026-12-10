@@ -1,26 +1,3 @@
-/**
- * `runbooks mcp [<runbook>...]`, headless: an engine of its own, and the
- * MCP tools served on stdio, each call sent as an agent. With `--app`, the
- * same tools, each call forwarded to the running app (`serveAppOnStdio`),
- * found by its user data folder: `--user-data-dir`, or the folder the app
- * keeps when started without one.
- *
- * Headless:
- *
- * - The runbooks named are opened and trusted as the person who ran the
- *   command: the command line is their approval, so the agent may run their
- *   scripts. A runbook the agent opens itself is not trusted, and runs
- *   nothing.
- * - Agent access is on and `confirmAgentRuns` off: no window is there to
- *   ask.
- * - Each session's working folder is under a new temporary folder, named
- *   on stderr and kept, as today's is. Credential state is removed when the
- *   command ends.
- * - Nothing but the protocol goes to stdout.
- * - It ends when the agent closes stdin, or at the first Ctrl-C or SIGTERM,
- *   which stops what still runs. A message over 4 MiB closes the
- *   connection, and it ends with `messageTooLarge`.
- */
 import path from "node:path"
 import { Cause, Console, Data, Effect, Layer, type Scope } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
@@ -42,15 +19,10 @@ import { DefaultSettings } from "./testIsolation.ts"
 export interface McpOptions<R extends Registry> {
   readonly registry: R
   readonly appVersion: string
-  /** Where relative paths resolve. */
   readonly cwd: string
-  /** The environment every run starts from. */
   readonly env: Readonly<Record<string, string>>
-  /** Completes on the first Ctrl-C or SIGTERM. */
   readonly interrupted: Effect.Effect<void>
-  /** What credential blocks sign in with. */
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
-  /** The agent's requests and the tools' answers: the process's stdin and stdout. */
   readonly stdio: StdioStreams
 }
 
@@ -60,22 +32,14 @@ type Services<R extends Registry> =
   | GitClient
   | Exclude<ServicesOf<R>, Scope.Scope>
 
-/** Why the command could not start: the lines it writes to stderr. */
 class NotStarted extends Data.TaggedError("NotStarted")<{
   readonly lines: ReadonlyArray<string>
 }> {}
 
 const notStarted = (...lines: ReadonlyArray<string>) => Effect.fail(new NotStarted({ lines }))
 
-/**
- * How `runbooks mcp` ended: `served` until the agent closed stdin or
- * Ctrl-C; `messageTooLarge`, its connection closed on a message over
- * 4 MiB; `failed`, with why on stderr, when it could not start or the
- * engine failed.
- */
 export type McpEnd = "served" | "messageTooLarge" | "failed"
 
-/** Serves until `serving` ends or the first Ctrl-C, and gives how it ended. */
 const servedUntil = (
   serving: Effect.Effect<StdioEnd>,
   interrupted: Effect.Effect<void>,
@@ -85,7 +49,6 @@ const servedUntil = (
     Effect.as(interrupted, "served" as const),
   )
 
-/** The engine, over `folder`, with no settings file and no saved sessions. */
 const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =>
   serveEngine({
     registry: options.registry,
@@ -93,7 +56,6 @@ const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =
     workingFolders: path.join(folder, "working"),
     stateFolders: path.join(folder, "state"),
     processEnvironment: options.env,
-    // As today's runner: a service principal's tenants are not checked.
     servicePrincipalTenants: "ignore",
   }).pipe(
     Layer.provideMerge(DefaultSettings),
@@ -101,7 +63,6 @@ const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =
     Layer.provide(NoSavedSessions),
   )
 
-/** Opens each runbook and trusts it at the hash it opened with, as the person. */
 const openTrusted = <R extends Registry>(runbooks: ReadonlyArray<string>, options: McpOptions<R>) =>
   Effect.gen(function* () {
     const person = yield* makeInProcessClient("person")
@@ -132,11 +93,6 @@ const openTrusted = <R extends Registry>(runbooks: ReadonlyArray<string>, option
     }
   })
 
-/**
- * `runbooks mcp --app`: forwards to the app until the agent closes stdin
- * or Ctrl-C. With the app not running, or agent access off, it serves all
- * the same, and each call says so.
- */
 const forwardToApp = <R extends Registry>(args: McpArgs, options: McpOptions<R>) =>
   Effect.gen(function* () {
     const userData =
@@ -150,7 +106,6 @@ const forwardToApp = <R extends Registry>(args: McpArgs, options: McpOptions<R>)
     )
   })
 
-/** Runs `runbooks mcp`, and gives how it ended. */
 export const mcp = <R extends Registry>(
   args: McpArgs,
   options: McpOptions<R>,
@@ -174,7 +129,6 @@ export const mcp = <R extends Registry>(
           )
     const fs = yield* FileSystem
     const folder = yield* fs.mkdtemp("runbooks-mcp-")
-    // Until it serves, nothing has run: a runbook that does not open leaves no folder.
     let serving = false
     yield* Effect.addFinalizer(() =>
       Effect.ignore(

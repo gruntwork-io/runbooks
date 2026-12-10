@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { type DropEvent, type Dropped, type DropTarget, followDrops } from "./dropped.ts"
 
-/** A page's window that hands each event to the listeners for its type, as the DOM does. */
 function fakeWindow() {
   const listeners = new Map<string, Array<(event: DropEvent) => void>>()
   const target: DropTarget = {
@@ -9,7 +8,6 @@ function fakeWindow() {
       listeners.set(type, [...(listeners.get(type) ?? []), listener])
     },
   }
-  /** Fires an event of `type` holding `files`, or text only, and gives what became of it. */
   const fire = (
     type: "dragover" | "drop",
     { files = [], prevented = false }: { files?: ReadonlyArray<File>; prevented?: boolean } = {},
@@ -32,7 +30,6 @@ function fakeWindow() {
   return { target, fire }
 }
 
-/** Follows drops over a fake window, with each file's path its name, and gives what it sent. */
 function following() {
   const window = fakeWindow()
   const sent: Array<Dropped> = []

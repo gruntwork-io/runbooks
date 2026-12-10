@@ -1,13 +1,3 @@
-/**
- * How the files a block names differ on disk from the text the session
- * holds (`FilesOnDisk`): a line diff of each file, in hunks with a few lines
- * of context, bounded by `LIMITS.maxDiffChars`. Pure: the watcher reads the
- * files, and the session decides when a block shows them.
- *
- * The line diff is Myers' algorithm, ported from the app's
- * `web/src/lib/unifiedDiff.ts`, with the same bound on the edits it
- * searches for.
- */
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
@@ -27,7 +17,6 @@ import {
 const toPath = Schema.decodeSync(RunbookPath)
 const toHash = Schema.decodeSync(ContentHash)
 
-/** Whether two facts about one path are the same: the same bytes, or the same reason they were not read. */
 export function sameFact(a: FileFact | undefined, b: FileFact | undefined): boolean {
   if (a === undefined || b === undefined) return a === b
   if (a._tag === "Found" || b._tag === "Found")
@@ -35,18 +24,15 @@ export function sameFact(a: FileFact | undefined, b: FileFact | undefined): bool
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
-/** Whether two sets of facts name the same paths, each with the same fact. */
 export const sameFiles = (
   a: ReadonlyMap<RunbookPath, FileFact>,
   b: ReadonlyMap<RunbookPath, FileFact>,
 ): boolean =>
   a.size === b.size && Array.from(a).every(([named, fact]) => sameFact(fact, b.get(named)))
 
-/** Each file's text in what is at a path, by its path. None for a path with no file. */
 const textsOf = (fact: FileFact | undefined): ReadonlyMap<string, string> =>
   new Map(fact?._tag === "Found" ? fact.texts.map(({ path, text }) => [path, text]) : [])
 
-/** How `named` differs on disk (`disk`) from what the session holds there (`held`). */
 function changesAt(
   named: RunbookPath,
   held: FileFact | undefined,
@@ -71,7 +57,6 @@ function changesAt(
           },
         ]
       })
-      // The bytes differ but no file's text does: an executable bit in a folder it names.
       return changes.length === 0 && disk._tag === "Found"
         ? [{ _tag: "Changed", path: named, change: "modified", hunks: [] }]
         : changes
@@ -91,10 +76,6 @@ function changesAt(
   }
 }
 
-/**
- * `files`, less the lines and files past `LIMITS.maxDiffChars` as the
- * protocol counts them, and whether any were left out.
- */
 function bounded(files: ReadonlyArray<FileOnDisk>): {
   readonly files: ReadonlyArray<FileOnDisk>
   readonly truncated: boolean
@@ -130,12 +111,6 @@ function bounded(files: ReadonlyArray<FileOnDisk>): {
   return { files: kept, truncated: false }
 }
 
-/**
- * What a block that names `paths` shows of its files on disk: each that
- * differs from what the session holds (`held`), as the watcher last read it
- * (`disk`). None while every path is as held. Its hash is over what is on
- * disk at each path, so it changes exactly when one of them does.
- */
 export function filesOnDiskOf(
   paths: ReadonlyArray<RunbookPath>,
   held: ReadonlyMap<RunbookPath, FileFact>,
@@ -149,7 +124,6 @@ export function filesOnDiskOf(
   const sorted = [...changes].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const { files, truncated } = bounded(sorted)
   const [first, ...rest] = files
-  // Only a path longer than `maxDiffChars`, which no file system allows, leaves none.
   if (first === undefined) return undefined
   const onDisk = paths.map((path) => {
     const fact = disk.get(path) ?? held.get(path)

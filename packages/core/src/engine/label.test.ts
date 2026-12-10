@@ -1,8 +1,6 @@
 import { expect, it } from "bun:test"
 import { fieldLabel } from "./label.ts"
 
-// Today's cases (web/src/components/mdx/_shared/lib/formatVariableLabel.test.ts), and the
-// names today's e2e finds fields by.
 it.each([
   ["accountName", "Account Name"],
   ["emailAddress", "Email Address"],
@@ -42,7 +40,6 @@ it.each([
   ["AddAdditionalCommonVariables", "Add Additional Common Variables"],
   ["dbUrl", "DB URL"],
   ["DbPassword", "DB Password"],
-  // A capital, a lower-case letter and a number, split by an underscore, make one acronym.
   ["E_c2", "EC2"],
 ])("labels %s as %s", (name, label) => {
   expect(fieldLabel(name)).toBe(label)

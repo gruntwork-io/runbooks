@@ -20,7 +20,7 @@ import {
   Stream,
 } from "effect"
 import { TestClock } from "effect/testing"
-import { CredentialError } from "@runbooks/blocks-core/contract"
+import { CredentialError, MAX_REACH_ID } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import { memoryPluginProcess, type PluginHandler, type PluginRefusal } from "../plugin/memory.ts"
 import {
@@ -32,7 +32,9 @@ import {
   type PluginTransportError,
   PROTOCOL_VERSION,
 } from "../plugin/transport.ts"
+import { MIN_SECRET_LENGTH } from "../domain/vcs/redact.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
+import { ERROR_TEXT_BOUNDS } from "../services/ProcessSpawner.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   CREDENTIAL_LIMITS,
@@ -45,7 +47,6 @@ import {
 import { type CredentialProvider, CredentialProviders, type ProviderConfig } from "./provider.ts"
 
 const STATE = "/state/s1/cloud"
-/** Long enough to be looked for: the client ignores a secret under 8 characters. */
 const SECRET = "typed-secret-0001"
 const RETURNED_SECRET = "returned-secret-0001"
 
@@ -95,18 +96,12 @@ type Answer = (
   notify: Parameters<PluginHandler["answer"]>[2],
 ) => Effect.Effect<unknown, PluginRefusal, FileSystem>
 
-/** What each process of the plugin got and did, in the order they started. */
 interface Processes {
   readonly envs: Array<{ readonly [name: string]: string }>
   readonly configures: Array<unknown>
-  /** For each process, whether a call to it was given up and interrupted. */
   readonly interrupted: Array<boolean>
 }
 
-/**
- * A plugin whose `configure` answers `configured` (by process, from the
- * second on when it is a list) and whose other methods answer `answers`.
- */
 const scripted = (
   answers: { readonly [method: string]: Answer },
   processes: Processes,
@@ -150,17 +145,14 @@ const config = (more: Partial<ProviderConfig> = {}): ProviderConfig => ({
   ...more,
 })
 
-/** A link in the state folder to itself, which can't be followed. */
 const LOOP = `${STATE}/loop.json`
 
-/** An in-memory filesystem with the block's state folder made owner-only, as the engine makes it. */
 const stateFolder = () => {
   const fs = testFileSystem({}, [], { [LOOP]: LOOP })
   Effect.runSync(fs.mkdir(STATE, { recursive: true, mode: 0o700 }))
   return fs
 }
 
-/** Runs `use` on a provider of the scripted plugin; `processes` notes each process it started. */
 const withProvider = <A, E>(
   answers: { readonly [method: string]: Answer },
   use: (
@@ -171,7 +163,6 @@ const withProvider = <A, E>(
   options: {
     readonly configured?: ReadonlyArray<Wire.ConfigureResult>
     readonly config?: ProviderConfig
-    /** The transport's own failure for a call of `method`, in place of the plugin's answer. */
     readonly transportFails?: { readonly method: string; readonly error: PluginTransportError }
   } = {},
 ): Promise<A> => {
@@ -229,7 +220,6 @@ const answers =
   () =>
     Effect.succeed(result)
 
-/** A sign-in that answers `IDENTITY` after `prompts`. */
 const signingIn =
   (prompts: ReadonlyArray<{ readonly [field: string]: unknown }> = []): Answer =>
   (_params, notify) =>
@@ -246,10 +236,6 @@ const signIn = (provider: CredentialProvider, fields: Record<string, string> = {
       { pins: {}, requirements: [] },
     ),
   )
-
-// ---------------------------------------------------------------------------
-// The process
-// ---------------------------------------------------------------------------
 
 describe("the plugin's process", () => {
   it("starts on the provider's first call, not when it is opened, and serves every call after", async () => {
@@ -413,8 +399,6 @@ describe("the plugin's process", () => {
     )
   })
 
-  // A size is in KiB or MiB, as a person reads one, and each message says
-  // what to do: a session that ended starts again at the next call.
   it("says which limit a plugin passed: one line, its prompts, or the bytes of prompts it sent before Runbooks took them, and what to do", async () => {
     const tooLarge = (limit: PluginTooLarge["limit"], max: number) =>
       withProvider(
@@ -443,7 +427,6 @@ describe("the plugin's process", () => {
     )
   })
 
-  // What a plugin offers as its version may be anything.
   it("says the plugin speaks another protocol version, quoting only a short version number", async () => {
     const said = (offered: string) =>
       withProvider({}, (provider) => failureOf(provider.describe), {
@@ -501,10 +484,6 @@ describe("plugin credential providers", () => {
     expect(processes.envs).toHaveLength(1)
   })
 })
-
-// ---------------------------------------------------------------------------
-// What the engine gets
-// ---------------------------------------------------------------------------
 
 describe("what the engine gets", () => {
   it("describes the methods, levels and names configure answered, an unavailable method's reason as an error", async () => {
@@ -669,10 +648,6 @@ describe("what the engine gets", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The secret rules
-// ---------------------------------------------------------------------------
-
 describe("the strings a secret scan reads", () => {
   it("are every string and object key, through arrays and objects, each object once", () => {
     const nested: Record<string, unknown> = { a: ["x", { k: "y" }, 1, null], b: true }
@@ -682,7 +657,11 @@ describe("the strings a secret scan reads", () => {
 })
 
 describe("the secret rules", () => {
-  /** The error, after checking its message quotes neither secret. */
+  it("uses secrets long enough for the client to look for", () => {
+    expect(SECRET.length).toBeGreaterThanOrEqual(MIN_SECRET_LENGTH)
+    expect(RETURNED_SECRET.length).toBeGreaterThanOrEqual(MIN_SECRET_LENGTH)
+  })
+
   const quotesNoSecret = (error: CredentialError) => {
     expect(error.message).not.toContain(SECRET)
     expect(error.message).not.toContain(RETURNED_SECRET)
@@ -785,8 +764,10 @@ describe("the secret rules", () => {
     })
   })
 
-  // quoteLines cuts a line at 1,000 characters, which could cut a secret in two.
   it("does not show what a plugin that stopped wrote, when a line's cut splits a secret it knows", async () => {
+    const padding = ERROR_TEXT_BOUNDS.lineChars - 10
+    expect(padding).toBeLessThan(ERROR_TEXT_BOUNDS.lineChars)
+    expect(padding + RETURNED_SECRET.length).toBeGreaterThan(ERROR_TEXT_BOUNDS.lineChars)
     const error = await withProvider(
       { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
       (provider) =>
@@ -800,7 +781,7 @@ describe("the secret rules", () => {
           error: new PluginExited({
             plugin: "test",
             code: 1,
-            stderr: `${"x".repeat(990)}${RETURNED_SECRET} was refused\n`,
+            stderr: `${"x".repeat(padding)}${RETURNED_SECRET} was refused\n`,
           }),
         },
       },
@@ -812,7 +793,6 @@ describe("the secret rules", () => {
     })
   })
 
-  // The transport keeps the last 64 KiB, which may start partway through a secret.
   it("quotes no first line of standard error the transport cut, which may hold part of a secret", async () => {
     const stopped = (
       stderrCut: boolean,
@@ -840,9 +820,7 @@ describe("the secret rules", () => {
     expect((await stopped(true)).message).toBe(
       "The cloud credential plugin stopped with exit code 1. It last wrote to standard error:\nsigning in failed",
     )
-    // Not cut, its first line is whole, and quoted.
     expect((await stopped(false)).message).toContain(`${RETURNED_SECRET.slice(10)} was refused`)
-    // Cut with no line break, all of it is the cut line: nothing is quoted.
     expect((await stopped(true, `${RETURNED_SECRET.slice(10)} was refused`)).message).toBe(
       "The cloud credential plugin stopped with exit code 1.",
     )
@@ -863,7 +841,6 @@ describe("the secret rules", () => {
     expect(quotesNoSecret(error).kind).toBe("providerFailed")
   })
 
-  // An unknown kind is quoted in the message.
   it("does not show an error whose kind, one this app does not know, quotes a secret env returned", async () => {
     const error = await withProvider(
       {
@@ -905,7 +882,6 @@ describe("the secret rules", () => {
   })
 
   it("finds a secret JSON escapes, in an identity and in an error's data", async () => {
-    /** A quote, a backslash and a tab: JSON text holds each escaped. */
     const escaped = 'typed-"quoted"\\secret\t0001'
     const [selected, targets] = await withProvider(
       {
@@ -1028,7 +1004,6 @@ describe("the secret rules", () => {
 })
 
 describe("a file credential", () => {
-  /** An env answer naming `file` as CLOUD_FILE, after writing it with `mode` when given. */
   const naming =
     (file: string, mode?: number): Answer =>
     () =>
@@ -1070,7 +1045,6 @@ describe("the plugin's own time", () => {
       detect: 120_000,
       targets: 120_000,
       select: 120_000,
-      // The plugin's own deadline for it is 30 seconds, so its answer for the targets it did not reach in time arrives first.
       reach: 45_000,
       env: 120_000,
       signOut: 60_000,
@@ -1105,11 +1079,6 @@ describe("the plugin's own time", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Targets beyond the chosen one
-// ---------------------------------------------------------------------------
-
-/** A plugin whose `tenant` level checks targets and signs in to them. */
 const REACHING: Wire.ConfigureResult = {
   ...CONFIGURED,
   levels: [{ name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true }],
@@ -1207,6 +1176,12 @@ describe("reach and signInTo", () => {
       reaching,
     )
     expect(result).toEqual({ kind: "notSignedIn", started: 1 })
+  })
+
+  it("takes an id of the most code points the wire takes, and no more", () => {
+    const reach = (id: string) => Schema.is(Wire.ReachParams)({ level: "tenant", ids: [id] })
+    expect(reach("\u{1F600}".repeat(MAX_REACH_ID))).toBe(true)
+    expect(reach("\u{1F600}".repeat(MAX_REACH_ID + 1))).toBe(false)
   })
 
   it("takes the most ids the wire takes, and refuses more before it starts the plugin", async () => {
@@ -1349,7 +1324,6 @@ describe("interactionRequired", () => {
     })
   })
 
-  /** What `select` refused with `data` gives the client as the target to sign in to. */
   const interactionOf = (data: Record<string, unknown>) =>
     withProvider(
       { select: refuse("interactionRequired", "It wants MFA.", data) },
@@ -1385,7 +1359,6 @@ describe("interactionRequired", () => {
       expect(await interactionOf({ ...needs, id })).toBeUndefined()
   })
 
-  // Built with fromCodePoint, so no file holds a joiner as the character itself, which the scan of the repo's files finds.
   it("names the target of an id with a family in it, which is one emoji, and none for an id with U+200D between two letters, which is invisible", async () => {
     const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
     const id = `fam-${family}`

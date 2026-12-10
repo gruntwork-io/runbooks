@@ -36,7 +36,6 @@ afterAll(() => rmSync(work, { recursive: true, force: true }))
 let folders = 0
 const userDataFolder = () => mkdtempSync(path.join(work, `${folders++}-`))
 
-/** An agent's client that answers GetSettings, and waits in WaitForBlock until interrupted. */
 function stubClient() {
   const state = { stopped: false }
   const client = {
@@ -47,7 +46,6 @@ function stubClient() {
   return { client, state }
 }
 
-/** Listens in a scope of the test's own, which `stop` closes. */
 async function started(options: Partial<ListenOptions> = {}) {
   const scope = Effect.runSync(Scope.make())
   const userData = options.userData ?? userDataFolder()
@@ -74,7 +72,6 @@ function request(
     readonly path?: string
     readonly headers?: Record<string, string>
     readonly body?: string
-    /** Sends only the headers, saying the body is this long, and ends once answered. */
     readonly declaring?: number
   },
 ): Promise<{
@@ -123,7 +120,6 @@ const connected = async (endpoint: AgentEndpoint, era: "legacy" | "auto" = "lega
   return mcp
 }
 
-/** The listener's own answer to a body over the cap. */
 const refusedAsTooLarge = {
   status: 413,
   type: "text/plain",
@@ -153,7 +149,6 @@ describe("the app's MCP listener", () => {
             .map((tool) => tool.name)
             .sort(),
         )
-        // Beside the app's window: the person answers there.
         const runBlock = tools.find((tool) => tool.name === "run_block")?.description
         expect(runBlock).toMatch(/in the window/)
         expect(runBlock).not.toMatch(/no window is open/i)
@@ -174,13 +169,11 @@ describe("the app's MCP listener", () => {
       const none = await request(app.port, {})
       expect(none.status).toBe(401)
       expect(none.headers["www-authenticate"]).toBe("Bearer")
-      // Another token, a strict prefix of this one, and this one with a character changed.
       for (const wrong of ["nope", TOKEN.slice(0, -1), `${TOKEN.slice(0, -1)}x`])
         expect(
           (await request(app.port, { headers: { authorization: `Bearer ${wrong}` } })).status,
         ).toBe(401)
       expect((await request(app.port, { headers: { authorization: TOKEN } })).status).toBe(401)
-      // A page that reached the port through DNS rebinding names its own host.
       for (const host of [`evil.example:${app.port}`, `127.0.0.1:${app.port + 1}`, "127.0.0.1"])
         expect((await request(app.port, { headers: { ...bearer, host } })).status).toBe(403)
       const fromPage = { ...bearer, origin: "https://evil.example" }
@@ -192,7 +185,6 @@ describe("the app's MCP listener", () => {
         declaring: MCP_LIMITS.maxRequestBytes + 1,
       })
       expect(large.status).toBe(413)
-      // A body that does not say its length is read until it grows past the cap.
       const growing = await request(app.port, {
         headers: { ...bearer, "transfer-encoding": "chunked" },
         body: "x".repeat(MCP_LIMITS.maxRequestBytes + 1),
@@ -205,16 +197,12 @@ describe("the app's MCP listener", () => {
         }),
         () => "reset",
       )
-      // Refused by the listener, or reset while the client still writes what is
-      // not read. The MCP handler's own 413, a JSON-RPC error, would mean the
-      // listener had read all of it.
       const allowed: ReadonlyArray<unknown> = [
         "reset",
         { ...refusedAsTooLarge, connection: "close" },
       ]
       expect(allowed).toContainEqual(growing)
 
-      // Still serving, by either loopback name.
       for (const host of [`127.0.0.1:${app.port}`, `localhost:${app.port}`])
         expect((await request(app.port, { headers: { ...bearer, host } })).status).toBe(200)
     } finally {
@@ -250,7 +238,6 @@ describe("the app's MCP listener", () => {
   it("stops a call's command when its client cancels it on the 2026 protocol, or goes away", async () => {
     const app = await started()
     try {
-      // The 2026 protocol cancels by ending the call's request.
       const modern = await connected(app.endpoint, "auto")
       const cancel = new AbortController()
       const waiting = modern
@@ -266,7 +253,6 @@ describe("the app's MCP listener", () => {
       expect(app.state.stopped).toBe(true)
       await modern.close()
 
-      // The 2025 protocol's cancel is a request of its own; the client going away ends the call.
       app.state.stopped = false
       const legacy = await connected(app.endpoint)
       const left = legacy
@@ -301,8 +287,6 @@ describe("the app's MCP listener", () => {
     }
   })
 
-  // `runbooks mcp --app`
-  // reads ENDPOINT_FILE on each call, so it may read while the app writes.
   it("shows a reader each of its files whole or not at all while it writes them", async () => {
     const partial: Array<{ readonly earlier: boolean; readonly text: string }> = []
     let reads = 0
@@ -311,8 +295,6 @@ describe("the app's MCP listener", () => {
       if (earlier)
         for (const file of [HEADERS_FILE, ENDPOINT_FILE])
           writeFileSync(path.join(userData, file), '{"Authorization":"Bearer stale"}\n')
-      // writeFile in its two steps, as fs takes them: the file made, then
-      // filled. Between them, a reader reads each endpoint file there is.
       const writeFile = spyOn(fs, "writeFile").mockImplementation((async (
         file: string,
         data: string,
@@ -356,14 +338,12 @@ describe("the app's MCP listener", () => {
       free.close(() => resolve())
     })
     const userData = userDataFolder()
-    // Where the endpoint file goes, a folder: the headers file is written first.
     mkdirSync(path.join(userData, ENDPOINT_FILE))
     const { client } = stubClient()
     const exit = await Effect.runPromiseExit(
       Effect.scoped(listen({ port, token: TOKEN, client, version: "0.31.0", userData })),
     )
     expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toContain("could not be written")
-    // Nothing else is left: not the headers file, nor the file it wrote to go where the folder is.
     expect(readdirSync(userData)).toEqual([ENDPOINT_FILE])
     expect(await request(port, {}).catch((error: NodeJS.ErrnoException) => error.code)).toBe(
       "ECONNREFUSED",

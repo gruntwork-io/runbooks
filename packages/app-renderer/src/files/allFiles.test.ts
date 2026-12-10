@@ -22,10 +22,6 @@ import {
   treeOfFolders,
 } from "./allFiles.ts"
 
-// The window reading a repository's folders and files for the All files
-// tab, against a main that answers `GetRepositoryFolder` and
-// `GetRepositoryFile` as a test says. Each value is the JSON main sends.
-
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const FOLDER = "/work/3fa85f64/infra"
 const BLOCK = Schema.decodeUnknownSync(Repository)({ block: "repo", folder: FOLDER }).block
@@ -40,7 +36,6 @@ const folder = (name: string, ignored = false) => ({
   kind: "folder",
   ...(ignored ? { ignored: true } : {}),
 })
-/** A folder's listing, decoded as the window decodes main's answer. */
 const listing = (path: string | undefined, entries: ReadonlyArray<unknown>) =>
   Schema.decodeUnknownSync(RepositoryFolder)({
     folder: FOLDER,
@@ -54,7 +49,6 @@ const text = (path: string, body: string) =>
     content: { _tag: "Text", text: body },
   })
 
-/** The checkout the e2e spec takes, as the engine lists it: code unit order. */
 const TOP = listing(undefined, [
   file("README.md"),
   file("main.tf"),
@@ -157,7 +151,7 @@ describe("the tree of the folders listed", () => {
     { _tag: "Read", folder: listing(path === "" ? undefined : path, entries) },
   ]
 
-  it("puts each folder's folders first, then its files, each by name as today's panel", () => {
+  it("puts each folder's folders first, then its files, each by name", () => {
     const folders = new Map([
       read("", TOP.entries),
       read("modules", [file("main.tf"), folder("vpc")]),
@@ -222,7 +216,6 @@ describe("what the tab reads again for", () => {
 })
 
 describe("the window following a repository's All files tab", () => {
-  /** A store on a main answering `answer`, started, with the queue its changes go to. */
   const started = (main: ReturnType<typeof fakeMain>, key = "k0") =>
     Effect.gen(function* () {
       const engine = yield* makeEngineClient(main.bridge)
@@ -234,7 +227,6 @@ describe("the window following a repository's All files tab", () => {
     })
   const asked = (main: ReturnType<typeof fakeMain>) =>
     main.asked.map(({ tag, payload }) => `${tag}:${(payload as { path?: string }).path ?? ""}`)
-  /** The changes the store goes through until `done` holds of one. */
   const until = (changes: Queue.Queue<AllFiles>, done: (files: AllFiles) => boolean) =>
     Effect.gen(function* () {
       for (;;) {
@@ -259,7 +251,6 @@ describe("the window following a repository's All files tab", () => {
           store.open("modules")
           expect(store.get().folders.get("modules")).toEqual({ _tag: "Reading" })
           yield* until(changes, (files) => files.folders.get("modules")?._tag === "Read")
-          // Listed once: opening it again reads nothing.
           store.open("modules")
 
           store.pick("main.tf")
@@ -296,16 +287,13 @@ describe("the window following a repository's All files tab", () => {
           yield* until(changes, (files) => files.picked?._tag === "Read")
           const before = main.asked.length
 
-          // The same changes as when it was made: nothing is read.
           store.follow("k0")
           yield* Effect.sleep("30 millis")
           expect(main.asked).toHaveLength(before)
 
           edited = true
           store.follow("k1")
-          // The same new changes again: read once.
           store.follow("k1")
-          // Shown as they were until the answers.
           expect(store.get().picked?._tag).toBe("Read")
           expect(store.get().folders.get("")?._tag).toBe("Read")
           const after = yield* until(
@@ -330,8 +318,6 @@ describe("the window following a repository's All files tab", () => {
   })
 
   it("lists again only the folders shown, as many at once as the pool holds, and a closed one as it opens again", async () => {
-    // Ten folders at the top, each holding one, all open; each listing
-    // answers when the test says, once the repository has changed.
     const names = Array.from({ length: 10 }, (_, i) => `d${i}`)
     let changed = false
     let out = 0
@@ -366,7 +352,6 @@ describe("the window following a repository's All files tab", () => {
           yield* until(changes, (files) =>
             [...names, "d0/in"].every((name) => files.folders.get(name)?._tag === "Read"),
           )
-          // d1 closed; d0 closed with d0/in open inside it, so not shown.
           store.close("d1")
           store.close("d0")
           expect(store.get().open).toEqual(new Set([...names.slice(2), "d0/in"]))
@@ -385,10 +370,8 @@ describe("the window following a repository's All files tab", () => {
           expect(most).toBe(4)
           expect(listedAgain).toEqual(new Set(["", ...names.slice(2)]))
 
-          // Opened again, d0 is listed again, and d0/in inside it, shown again.
           const sent = main.asked.length
           store.open("d0")
-          // Shown as it was until the answer.
           expect(store.get().folders.get("d0")?._tag).toBe("Read")
           for (let i = 0; i < 20 && main.asked.length < sent + 2; i++) {
             yield* Effect.sleep("5 millis")
@@ -397,13 +380,11 @@ describe("the window following a repository's All files tab", () => {
           expect(
             main.asked.slice(sent).map(({ payload }) => (payload as { path?: string }).path),
           ).toEqual(["d0", "d0/in"])
-          // d1, closed as the repository changed, is listed again as it opens.
           store.open("d1")
           for (let i = 0; i < 20 && main.asked.length < sent + 3; i++) {
             yield* Effect.sleep("5 millis")
             held.splice(0).forEach((answer) => answer())
           }
-          // d5 was listed since the change: closed and opened, it reads nothing.
           store.close("d5")
           store.open("d5")
           yield* Effect.sleep("20 millis")
@@ -416,7 +397,6 @@ describe("the window following a repository's All files tab", () => {
   })
 
   it("shows another file as read for the first time, and the answer to the last pick only, telling main to drop the others", async () => {
-    // main.tf and README.md answer only when the test says: by then old.txt is picked.
     const later = new Map<string, () => void>()
     const main = fakeMain((tag, payload) => {
       const { path = "" } = payload as { path?: string }

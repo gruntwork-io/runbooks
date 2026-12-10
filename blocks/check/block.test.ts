@@ -11,7 +11,12 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
-import { type BashDoes, type BashSpawn, testBash } from "@runbooks/core/test-utils/TestBash"
+import {
+  type BashDoes,
+  type BashSpawn,
+  testBash,
+  writtenScript,
+} from "@runbooks/core/test-utils/TestBash"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -20,13 +25,6 @@ import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-util
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { check } from "./block.ts"
-
-// Check through the engine, as a client drives it: the real parser, engine,
-// exec domain and run files, over an in-memory file system and a spawner
-// that stands in for bash (`testBash`). How a script task runs its script
-// is Command's tests' (blocks/command/block.test.ts), on the same code
-// (`scriptTask.ts`); these test what a Check declares. Its real-bash run is
-// in cli.test.ts.
 
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, Check: check }
@@ -42,7 +40,6 @@ interface Session {
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
 }
 
-/** A trusted session of `runbook`, its scripts doing what `does` says. */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
@@ -99,10 +96,6 @@ const withSession = <A>(
   )
 }
 
-/** The script a spawn ran, without the log helpers it starts with. */
-const written = (spawn: BashSpawn | undefined) => spawn?.script.split("; ").at(-1)
-
-/** Waits until `count` scripts have started. */
 const spawned = (s: Session, count: number) =>
   Effect.gen(function* () {
     while (s.spawns.length < count) yield* Effect.sleep(5)
@@ -171,7 +164,7 @@ describe("a check", () => {
       Effect.gen(function* () {
         const before = yield* s.status("c")
         yield* s.run("c")
-        return [before, written(s.spawns[0])] as const
+        return [before, writtenScript(s.spawns[0])] as const
       }),
     )
     expect(ready).toEqual({ _tag: "Idle" })
@@ -272,7 +265,7 @@ describe("its messages", () => {
 })
 
 describe("a check that cannot run", () => {
-  it("says a script file it names that doesn't exist is not found, in today's words, which a test's error_contains may hold", async () => {
+  it("says a script file it names that doesn't exist is not found, in words a test's error_contains may hold", async () => {
     const loaded = await Effect.runPromise(
       Effect.provideService(
         loadRunbook(RUNBOOK, REGISTRY, { appVersion: "0.31.0" }),
@@ -335,10 +328,7 @@ describe("in instruction mode", () => {
 })
 
 describe("its script file", () => {
-  // It names its file in `scripts` alone, so only the parser adding script
-  // files to a block's files puts it under the document's hash. Its change
-  // must move the hash: else a session trusted before the change would run
-  // the new text without asking again.
+  // It names its file in `scripts` alone, so only the parser puts the file under the hash; a change must move it.
   const hashOf = async (script: string) => {
     const loaded = await Effect.runPromise(
       loadRunbook(RUNBOOK, REGISTRY, { appVersion: "0.31.0" }).pipe(

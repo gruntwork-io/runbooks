@@ -1,27 +1,3 @@
-/**
- * The in-process `git` credential provider, GitAuth's: TypeScript in the
- * app, not a plugin, so the engine runs the same lifecycle for it as for
- * the clouds. It reads the request's vocabulary (`./request.ts`).
- *
- * - Levels: the provider, then the host, both chosen before signing in. A
- *   sign-in is made at the provider and host it is pinned to, so a login
- *   always meets its pins.
- * - Methods: GitHub's device flow (`oauth`), and a personal access token
- *   (`pat`). GitLab has no OAuth sign-in.
- * - Detection: the environment (with gh's and glab's own variables and
- *   host binding: an environment token goes to the one host its variables
- *   name, and a GitLab one only over https), the CLI's login (`cli`: gh or
- *   glab, read for one host at a time), and a block's values. Offered
- *   providers are tried in order within each source, and each host the
- *   source has a token for: a token its host refuses doesn't hide the
- *   next host's. It asks at most MAX_HOSTS_PER_SOURCE hosts for each, and
- *   stops at CREDENTIAL_LIMITS.detect; the error names every host
- *   refused, and each left unchecked with the limit that stopped it.
- * - A token is checked by `check` before it is held: over the network for
- *   the app, at face value for `runbooks test`, which sends it nowhere.
- *
- * It writes no file: the token lives in memory, and signOut drops it.
- */
 import { Clock, Context, DateTime, Duration, Effect, Option, Redacted, Ref, Stream } from "effect"
 import {
   CredentialError,
@@ -85,16 +61,12 @@ import {
   typedHost,
 } from "./request.ts"
 
-/** What checking a token at a host learned of it. */
 export interface TokenCheck {
-  /** The account's login, or none for a token taken at face value. */
   readonly user: Option.Option<string>
-  /** Its scopes, when the host says. */
   readonly scopes: Option.Option<ReadonlyArray<string>>
   readonly expiresAt: Option.Option<DateTime.Utc>
 }
 
-/** GitHub's device flow, against one host. */
 export interface DeviceFlow {
   readonly start: (
     clientId: string,
@@ -108,130 +80,71 @@ export interface DeviceFlow {
   ) => Effect.Effect<OAuthPollResult, CredentialError>
 }
 
-/** The hosts a CLI is logged into, and the one it uses when none is named. */
 export interface CliHosts {
   readonly hosts: ReadonlyArray<string>
   readonly defaultHost: Option.Option<string>
 }
 
-/** What the provider reaches outside itself through. Each entry point gives its own. */
 export interface GitAuthServices {
-  /** Checks a token at `provider`'s `host`: over the network, or at face value. */
   readonly check: (
     provider: GitProvider,
     host: string,
     token: Redacted.Redacted<string>,
   ) => Effect.Effect<TokenCheck, CredentialError>
-  /** The device flow, or none where nobody can enter a code (`runbooks test`). */
   readonly deviceFlow: Option.Option<DeviceFlow>
-  /**
-   * The CLI's token for one host (gh's for a GitHub host, glab's for a
-   * GitLab one, bare), run with `environment`, the provider's, or none.
-   */
   readonly cliToken: (
     provider: GitProvider,
     host: string,
     environment: Readonly<Record<string, string>>,
   ) => Effect.Effect<Option.Option<Redacted.Redacted<string>>>
-  /**
-   * Whether glab's token for `host` may go to `target`, an instance URL:
-   * only to that host, and over plain http only where glab itself talks
-   * http to it (`mayAutoSendGlabToken`, as today's app gates glab's token).
-   * The target can come from a runbook, so `http://gitlab.com` never gets
-   * glab's gitlab.com token in cleartext.
-   */
   readonly glabMaySend: (
     target: string,
     host: string,
     environment: Readonly<Record<string, string>>,
   ) => Effect.Effect<boolean>
-  /**
-   * The hosts the CLI is logged into, and the one it uses when none is
-   * named (glab's), its config found by `environment`.
-   */
   readonly cliHosts: (
     provider: GitProvider,
     environment: Readonly<Record<string, string>>,
   ) => Effect.Effect<CliHosts>
-  /**
-   * `runbooks test`'s rule: RUNBOOKS_GITHUB_TOKEN comes first for
-   * github.com when an environment source has no prefix, as today's test
-   * runner reads it. The app reads no such variable.
-   */
   readonly runbooksGithubToken: boolean
 }
 
-/** A login the provider holds. */
 interface Login {
   readonly provider: GitProvider
   readonly host: string
   readonly token: Redacted.Redacted<string>
-  /** The account's login, when the check named one. */
   readonly user: Option.Option<string>
   readonly identity: Identity
 }
 
-/** A token found in a source, before it is checked. */
 interface Candidate {
   readonly provider: GitProvider
   readonly host: string
   readonly token: Redacted.Redacted<string>
-  /** The identity's method: the source's, or the sign-in's. */
   readonly method: string
-  /**
-   * Who the identity is when the host names nobody, as at face value:
-   * where the token came from, such as "the token in GITHUB_TOKEN".
-   */
   readonly unnamed: string
 }
 
-/**
- * The least time between two polls of the device flow, in seconds, whatever
- * the host asks: GitHub's own (RFC 8628's default), 5, as today's app floors
- * it. A host that answered 0 was polled hundreds of thousands of times a
- * second. Only a test over a stand-in that answers at once lowers it, so
- * that it runs on the wall clock without waiting.
- */
+/** At least RFC 8628's default interval, 5 seconds, whatever the host asks. */
 export const MinPollSeconds = Context.Reference<number>("runbooks/gitAuth/MinPollSeconds", {
   defaultValue: () => 5,
 })
 
-/**
- * The longest a sign-in waits for its code to be entered, whatever expiry
- * the host gives: GitHub's own, 15 minutes. The host sets it, so it is
- * capped as the pace is floored.
- */
+/** GitHub's device codes expire in 15 minutes; a longer expiry a host gives is capped to it. */
 const MAX_CODE_SECONDS = 900
 
-/**
- * A host's number of seconds when it is a finite one, else `otherwise`.
- * GitHub's client parses them, but the provider bounds its loop whatever
- * a DeviceFlow gives: NaN would make every wait 0, and every deadline
- * never.
- */
 const finiteOr = (seconds: number | undefined, otherwise: number): number =>
   seconds !== undefined && Number.isFinite(seconds) ? seconds : otherwise
 
-/**
- * The most hosts detection asks one source for one provider's token at:
- * the public host and four others, such as gitlab.com and four
- * self-hosted instances glab is logged into. Each costs a CLI run, up to
- * 5 seconds, and a check with its host, up to 30. The hosts past it are
- * left unchecked, and the error names them: a block reaches one by pinning
- * it, and then asks for that host only.
- */
 export const MAX_HOSTS_PER_SOURCE = 5
 
-/** One host a source may hold a provider's token for, and the read that gives it, run in its turn. */
 interface Lookup {
   readonly source: ResolvedSource
   readonly host: string
   readonly read: Effect.Effect<Option.Option<Candidate>>
-  /** Past MAX_HOSTS_PER_SOURCE for its source and provider: never read. */
   readonly pastLimit: boolean
 }
 
-/** A host whose token was refused, and why. */
 interface Refusal {
   readonly host: string
   readonly error: CredentialError
@@ -239,38 +152,23 @@ interface Refusal {
 
 type Limit = NonNullable<CredentialError["checked"]>["unchecked"][number]["limit"]
 
-/** A host left unchecked, and the limit that stopped it. */
 interface Unchecked {
   readonly host: string
   readonly limit: Limit
 }
 
-/** The hosts `lookups` left unchecked, `next` the first not done: each past the limit, and each from `next` on. */
 const uncheckedOf = (lookups: ReadonlyArray<Lookup>, next: number): ReadonlyArray<Unchecked> =>
   lookups.flatMap((lookup, index): ReadonlyArray<Unchecked> => {
     if (lookup.pastLimit) return [{ host: lookup.host, limit: "count" }]
     return index >= next ? [{ host: lookup.host, limit: "time" }] : []
   })
 
-/** `hosts`, each cut, then how many more were left out, when `more` is any. */
 const listed = (hosts: ReadonlyArray<string>, more: number): string => {
   const names = hosts.map(cutHost).join(", ")
   if (more <= 0) return names
   return names === "" ? `${more} host${more === 1 ? "" : "s"}` : `${names}, and ${more} more`
 }
 
-/**
- * Why detection found no token it could use, when a host refused one or a
- * limit left hosts unchecked: the first refusal's own words, then the
- * other hosts refused, in the order checked, then the hosts it didn't
- * check, for each limit, and how to reach one. Only the first refusal is
- * quoted: each quotes its host's words, up to 200 characters, and a
- * source can be refused at MAX_HOSTS_PER_SOURCE hosts for each provider.
- * `checked` and the message name at most MAX_CHECKED_TARGETS hosts in
- * each list, each cut by `cutHost`, and count the rest. Its kind is
- * `timedOut` at the deadline, else the first refusal's, else
- * `notSignedIn`.
- */
 const notDetected = (
   refused: ReadonlyArray<Refusal>,
   unchecked: ReadonlyArray<Unchecked>,
@@ -278,7 +176,6 @@ const notDetected = (
 ): CredentialError => {
   const refusedNamed = refused.slice(0, MAX_CHECKED_TARGETS)
   const uncheckedNamed = unchecked.slice(0, MAX_CHECKED_TARGETS)
-  /** The hosts `limit` stopped, as `checked` names them, and a count of the others it stopped. */
   const left = (limit: Limit) => {
     const all = unchecked.filter((each) => each.limit === limit).length
     const named = uncheckedNamed.flatMap((each) => (each.limit === limit ? [each.host] : []))
@@ -326,7 +223,6 @@ const notDetected = (
   })
 }
 
-/** The variable RUNBOOKS_GITHUB_TOKEN `runbooks test` reads first, for github.com. */
 const RUNBOOKS_GITHUB_TOKEN = "RUNBOOKS_GITHUB_TOKEN"
 
 const refuse = (kind: CredentialError["kind"], message: string) =>
@@ -334,11 +230,10 @@ const refuse = (kind: CredentialError["kind"], message: string) =>
 
 const invalid = (message: string) => refuse("invalidParams", message)
 
-/** Text with something in it, else undefined: a blank variable counts as unset, as gh and glab read it. */
+/** As gh and glab do, an empty variable counts as unset. */
 const given = (text: string | undefined): string | undefined =>
   text === undefined || text.trim() === "" ? undefined : text
 
-/** The host as a person reads it: a GitLab instance URL without https. */
 const shownHost = (host: string) => host.replace(/^https:\/\//, "")
 
 const providerTarget = (provider: GitProvider): Target => ({
@@ -346,12 +241,6 @@ const providerTarget = (provider: GitProvider): Target => ({
   name: PROVIDER_LABELS[provider],
 })
 
-/**
- * A host as a target, with where it was found (`Target.foundIn`): `env`,
- * or the provider's CLI by its binary's name, as today's host picker
- * badges it. None for a host found nowhere, such as the public one. Its
- * `default` says a form starts on it.
- */
 const hostTarget = (
   host: string,
   foundIn: ReadonlyArray<string> = [],
@@ -363,32 +252,14 @@ const hostTarget = (
   ...(isDefault ? { default: true as const } : {}),
 })
 
-/** A provider's CLI, by the name its binary has, as `Target.foundIn` names it. */
 const CLI_BINARIES: Record<GitProvider, string> = { github: "gh", gitlab: "glab" }
 
-/**
- * Whether a source's GitLab host is an instance over plain http://, in any
- * case of the scheme. A token sent there goes unencrypted, so a source
- * gives no token for one: a block's values only at the instance the block
- * pins, which it can over http:// only with `allowPlainHttp`; the
- * environment's never, as it goes only over https. Neither is upgraded to
- * https://: that reaches a server the source didn't name.
- */
 const overPlainHttp = (host: string | undefined): boolean =>
   host !== undefined && normalizeHost("gitlab", host)?.startsWith("http://") === true
 
-/** How a runbook reaches an instance over http://, after a refusal to send a token there. */
 const PIN_PLAIN_HTTP =
   "The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp."
 
-/**
- * The host the person typed at the host level, normalized as a `host` pin
- * is, or why it is no host to send their token to: it must be no token
- * (`redactSecrets` leaves it as it is), have a dot in its name unless it
- * is localhost or an IPv6 literal, and be reached over https. A pasted
- * token, as a GitLab `glpat-` one without a `_`, is otherwise a host
- * name. No reason quotes the text.
- */
 const typedHostOf = (
   provider: GitProvider,
   text: string,
@@ -411,10 +282,6 @@ const typedHostOf = (
   return { host }
 }
 
-/**
- * The provider as `config` asks for it: the offered providers, the scopes
- * the device flow asks for, and the OAuth app each host signs in with.
- */
 export const makeGitProvider =
   (services: GitAuthServices): InProcessProvider =>
   (config: ProviderConfig) =>
@@ -434,7 +301,6 @@ export const makeGitProvider =
       const pinnedHost = settings[SETTINGS.host]
       const login = yield* Ref.make(Option.none<Login>())
 
-      /** Why OAuth can't sign in at `host`, or undefined when it can. */
       const oauthRefusal = (host: string): string | undefined => {
         if (Option.isNone(services.deviceFlow))
           return "tokens are taken at face value here, with no browser. Use a personal access token."
@@ -443,11 +309,6 @@ export const makeGitProvider =
           : undefined
       }
 
-      /**
-       * Why Sign in with GitHub can't start before any host is chosen, or
-       * undefined while it may: never without a device flow, and at a pinned
-       * host only with an OAuth app there.
-       */
       const oauthUnavailable = (): string | undefined => {
         if (Option.isNone(services.deviceFlow)) return oauthRefusal(DEFAULT_GITHUB_HOST)
         const host = offered.length === 1 ? pinnedHost : undefined
@@ -488,7 +349,6 @@ export const makeGitProvider =
         names: [...GITHUB_NAMES, ...GITLAB_NAMES, GIT_PROVIDER_OUTPUT],
       }
 
-      /** The provider and host the pins name, each checked; a host pin names its provider's host. */
       const pinned = (constraints: Constraints) =>
         Effect.gen(function* () {
           const unknown = Object.keys(constraints.pins).filter(
@@ -518,7 +378,6 @@ export const makeGitProvider =
           return { provider: owner, host }
         })
 
-      /** The identity a checked candidate has. */
       const identityOf = (candidate: Candidate, check: TokenCheck): Identity => {
         const asked =
           candidate.provider === "github" && scopes.length === 0 ? DEFAULT_OAUTH_SCOPES : scopes
@@ -550,7 +409,6 @@ export const makeGitProvider =
         }
       }
 
-      /** Checks a candidate and holds it: refused when its host refuses it or it has expired. */
       const take = (candidate: Candidate) =>
         Effect.gen(function* () {
           const check = yield* services.check(candidate.provider, candidate.host, candidate.token)
@@ -574,7 +432,6 @@ export const makeGitProvider =
           return identity
         })
 
-      /** The environment's tokens for `provider`, under `prefix`, each at the host its variables bind it to: GitHub's for github.com, then an enterprise server; GitLab's for one instance. */
       const fromEnv = (
         provider: GitProvider,
         prefix: string,
@@ -627,9 +484,6 @@ export const makeGitProvider =
         const name = names.find((each) => given(environment[each]) !== undefined)
         const bound = envTokenHost(environment, prefix)
         if (name === undefined || bound === undefined) return []
-        // A host variable that names an instance over http:// gives no
-        // token: the environment's goes only over https, and is not sent to
-        // an https:// the variable didn't name. See `overPlainHttp`.
         if (overPlainHttp(configuredEnvHost(environment, prefix))) return []
         const target = host ?? hostToBaseUrl(bound)
         if (!mayAutoSendEnvToken(target, environment, prefix)) return []
@@ -644,7 +498,6 @@ export const makeGitProvider =
         ]
       }
 
-      /** The hosts the CLI is asked for `provider`'s token at: the pinned host, else the default host, then each host it is logged into. */
       const cliHostsAt = (provider: GitProvider, host: string | undefined) =>
         Effect.gen(function* () {
           if (host !== undefined) return [host]
@@ -655,7 +508,6 @@ export const makeGitProvider =
           return [...new Set(hosts)]
         })
 
-      /** The CLI's token for `provider` at `host`: gh's, or glab's for the bare host, when glab's token may go to `host`. */
       const fromCli = (provider: GitProvider, host: string) =>
         Effect.gen(function* () {
           const cliHost = provider === "github" ? host : tryNormalizeGitLabHost(host)
@@ -672,19 +524,9 @@ export const makeGitProvider =
           }))
         })
 
-      /** `host` as `provider`'s hosts are named, if it is one. */
       const hostOf = (provider: GitProvider, host: string | undefined) =>
         host === undefined ? undefined : normalizeHost(provider, host)
 
-      /**
-       * A block's values: GitHub's token and host, or GitLab's; refused at a
-       * host the pin doesn't name, and at a GitLab instance over http://
-       * unless it is the one the block pins (`overPlainHttp`). A token whose
-       * values name no host goes to the host the block pins, where the
-       * runbook's author sent it, else only to the provider's public host:
-       * a host the person picked in the form is not one the author bound it
-       * to.
-       */
       const fromValues = (
         provider: GitProvider,
         values: { readonly [name: string]: { readonly value: Redacted.Redacted<string> } },
@@ -722,7 +564,6 @@ export const makeGitProvider =
         })
       }
 
-      /** The hosts `source` may hold `provider`'s token for, in order, each read only in its turn. */
       const lookupsAt = (source: ResolvedSource, provider: GitProvider, host: string | undefined) =>
         Effect.gen(function* () {
           const found = (candidate: Candidate) => ({
@@ -758,11 +599,8 @@ export const makeGitProvider =
               return yield* invalid(`GitAuth names no source ${source.name}: it has cli.`)
           const lookups: Array<Lookup> = []
           const refused: Array<Refusal> = []
-          // The first lookup not done: the one being read or checked when the deadline comes.
           let next = 0
           const search = Effect.gen(function* () {
-            // A source's hosts for a provider are listed only once the search
-            // reaches them: a login found before asks no CLI for the rest.
             for (const source of sources)
               for (const provider of providers) {
                 lookups.push(
@@ -805,14 +643,12 @@ export const makeGitProvider =
           return yield* notDetected(refused, unchecked, false)
         })
 
-      /** The provider and host a sign-in is made at: the pinned ones, else the first offered at its default host. */
       const signInAt = (constraints: Constraints) =>
         Effect.map(pinned(constraints), (pins) => {
           const provider = pins.provider ?? offered[0] ?? "github"
           return { provider, host: pins.host ?? DEFAULT_HOSTS[provider] }
         })
 
-      /** Polls until the person enters the code, declines it, or it expires. */
       const awaitGrant = (
         flow: DeviceFlow,
         clientId: string,
@@ -824,7 +660,6 @@ export const makeGitProvider =
           deadline: number,
         ): Effect.Effect<Redacted.Redacted<string>, CredentialError> =>
           Effect.gen(function* () {
-            // Never past the deadline, however long the host asks to wait.
             const left = deadline - (yield* Clock.currentTimeMillis)
             yield* Effect.sleep(Duration.millis(Math.max(0, Math.min(seconds * 1000, left))))
             if ((yield* Clock.currentTimeMillis) >= deadline)
@@ -837,7 +672,7 @@ export const makeGitProvider =
               case "Pending":
                 return yield* poll(seconds, deadline)
               case "SlowDown":
-                // RFC 8628 §3.5: 5 seconds slower, or the host's new interval if that is longer.
+                // RFC 8628 §3.5: slow_down adds 5 seconds, or takes the host's longer interval.
                 return yield* poll(Math.max(seconds + 5, finiteOr(answer.interval, 0)), deadline)
               case "Granted":
                 return answer.token
@@ -881,9 +716,6 @@ export const makeGitProvider =
             if (extra.length > 0)
               return yield* invalid(`The ${known.label} sign-in has no field ${extra.join(", ")}.`)
             const { provider, host } = yield* signInAt(constraints)
-            // A token typed in goes over http:// only to the instance the block pins, as a
-            // typed host's does not (`typedHostOf`): the CLI may list one, a hand-edited
-            // glab configuration's key.
             if (
               host.startsWith("http://") &&
               host !== (pinnedHost === undefined ? undefined : normalizeHost(provider, pinnedHost))
@@ -951,17 +783,6 @@ export const makeGitProvider =
         }),
       )
 
-      /**
-       * The targets at `level`: the providers offered, or the hosts it
-       * knows under one. With `typed`, the one host it names, normalized
-       * and refused as a `host` pin is, and as `typedHostOf` says: a
-       * token the person types goes to a host they typed only over https.
-       * An author reaches an http:// GitLab instance by pinning it with
-       * `instanceUrl` and setting `allowPlainHttp`. A GitHub host is
-       * always reached over https. The host is checked here and nowhere
-       * else: no token goes to it, and no CLI is asked about it, until the
-       * person signs in there with one of their own.
-       */
       const targets = (
         level: string,
         parent: Option.Option<string>,
@@ -1001,8 +822,6 @@ export const makeGitProvider =
             ...cliListed,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
           const hostIds = [...new Set(known)]
-          // The host the environment names (GH_HOST, GITLAB_HOST), as today's picker lists it:
-          // a GitLab one is signed in at over https whatever scheme the variable gives.
           const envHost = (() => {
             const named =
               provider === "github" ? configuredGhHost(environment) : configuredEnvHost(environment)
@@ -1012,8 +831,6 @@ export const makeGitProvider =
             return bare === undefined ? undefined : hostToBaseUrl(bare)
           })()
           const cliNamed = new Set(cliListed.flatMap((each) => normalizeHost(provider, each) ?? []))
-          // Where a form starts, as today's picker does: the environment's host, else the host the
-          // CLI uses by default, else the public host.
           const starts = [
             envHost,
             Option.flatMap(cliDefault, (host) =>

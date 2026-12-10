@@ -2,7 +2,6 @@ import { describe, expect, it } from "bun:test"
 import { RE2JS } from "re2js"
 import { programBound } from "./programBound.ts"
 
-/** What RE2 compiles `pattern` to, in instructions. */
 const compiled = (pattern: string): number => RE2JS.compile(pattern).programSize()
 
 const PATTERNS = [
@@ -57,8 +56,7 @@ describe("programBound", () => {
       const size = compiled(pattern)
       const bound = programBound(pattern)
       expect({ pattern, enough: bound >= size }).toEqual({ pattern, enough: true })
-      // Loose by a fixed number of instructions and a factor, not by a repeat's count: most
-      // are within twice, and an alternation of characters, which RE2 makes one class, within five.
+      // Most are within twice, and an alternation of characters, which RE2 makes one class, within five.
       expect({ pattern, near: bound <= 5 * size + 16 }).toEqual({ pattern, near: true })
     }
   })
@@ -80,7 +78,6 @@ describe("programBound", () => {
       "$",
     ]
     const repeats = ["", "*", "+", "?", "*?", "{2}", "{0,3}", "{2,}", "{1,10}", "{0,40}", "{20}"]
-    // A fixed generator, so the same patterns are made each time.
     let seed = 20_261_205
     const next = (upTo: number) => {
       seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
@@ -105,7 +102,6 @@ describe("programBound", () => {
       try {
         size = compiled(pattern)
       } catch {
-        // RE2 refuses it: nothing is compiled, and nothing to bound.
         continue
       }
       compared++

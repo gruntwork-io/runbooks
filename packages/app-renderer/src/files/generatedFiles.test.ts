@@ -7,10 +7,6 @@ import { makeLiveStore } from "../live.ts"
 import { type GeneratedRead, makeGeneratedStore, readGenerated } from "./generatedFiles.ts"
 import { writesKey } from "./reread.ts"
 
-// The window reading the session's generated files for the Files panel,
-// against a main that answers `GetGeneratedFiles` as a test says. Each
-// value is the JSON main sends.
-
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const FOLDER = "/work/3fa85f64/generated"
 
@@ -33,7 +29,6 @@ const view = (block: string, fields: Record<string, unknown> = {}) =>
 const blocksOf = (...views: ReadonlyArray<BlockView>) =>
   new Map(views.map((one) => [one.block, one] as const))
 
-/** Long enough for an ask the window sent to reach main. */
 const settle = Effect.sleep("30 millis")
 
 describe("what changes when a block may have written the generated folder", () => {
@@ -42,7 +37,6 @@ describe("what changes when a block may have written the generated folder", () =
     const created = [{ path: `${FOLDER}/a.txt`, change: "created" }]
     expect(writesKey(blocksOf(view("gen", { files: created })))).not.toBe(idle)
     expect(writesKey(blocksOf(view("gen", { status: { _tag: "Running" } })))).not.toBe(idle)
-    // The same block view read again after a log line.
     expect(writesKey(blocksOf(view("gen")))).toBe(idle)
   })
 })
@@ -123,8 +117,6 @@ describe("the window following the generated folder", () => {
           yield* settle
           expect(asked()).toEqual([{ tag: "GetGeneratedFiles", payload: { session: SESSION } }])
 
-          // A log line read again changes nothing; a run's files do. Two
-          // changes while the first read is out cost one read after it.
           live.set({ blocks: blocksOf(view("gen")) })
           live.set({ blocks: blocksOf(view("gen", { status: { _tag: "Running" } })) })
           live.set({
@@ -168,7 +160,6 @@ describe("the window following the generated folder", () => {
           const store = makeGeneratedStore(engine, SESSION, live)
           const stop = store.start()
           yield* settle
-          // A change while the read is out, which would read once more.
           live.set({ blocks: blocksOf(view("gen", { files: [] })) })
           stop()
           answers[0]?.(read(["late.txt"]))

@@ -49,16 +49,9 @@ import {
 } from "./check.ts"
 import { ToolListYaml } from "./toolList.ts"
 
-// Prerequisites through the engine, as a client drives it: the real parser,
-// engine and run, over an in-memory file system and a computer that stands
-// in for bash (`computer`), whose lookup finds a tool when its folder is on
-// the run's PATH. Its time limits are tested on the run itself, under a
-// test clock. Its real-bash run is in cli.test.ts.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** A task that runs commands alone until it is stopped, as an exclusive Check does. */
 const solo = defineTask({
   name: "Solo",
   since: "0.1.0",
@@ -75,7 +68,6 @@ const solo = defineTask({
   exclusive: () => true,
 })
 
-/** A task that installs tools in /opt/tools/bin, and puts that folder first on PATH for the blocks that name it in `envFrom`. */
 const installer = defineTask({
   name: "Installer",
   since: "0.1.0",
@@ -108,12 +100,10 @@ const REGISTRY = {
   Installer: installer,
 }
 
-/** A tool on the stand-in computer: where it is, what its version command prints, and how it exits. */
 interface Installed {
   readonly path: string
   readonly prints?: string
   readonly exit?: number
-  /** Its version command never ends. */
   readonly hangs?: true
 }
 
@@ -126,17 +116,10 @@ interface Spawned {
 interface Computer {
   readonly spawner: ProcessSpawnerShape
   readonly spawns: ReadonlyArray<Spawned>
-  /** The most processes it had running at once. */
   readonly most: () => number
   readonly kills: () => number
 }
 
-/**
- * A computer with `installed` tools, by name. Bash's lookup finds a tool
- * whose folder is on the run's PATH; its version command prints `prints`
- * and exits with `exit`. Without bash, every spawn fails as a missing
- * program does, its message quoting a secret the run must not show.
- */
 function computer(
   installed: Readonly<Record<string, Installed>>,
   { delayMs = 0, bash = true }: { readonly delayMs?: number; readonly bash?: boolean } = {},
@@ -145,7 +128,6 @@ function computer(
   let running = 0
   let most = 0
   let kills = 0
-  // As the real spawner is: each process is killed when its scope closes.
   const spawner: ProcessSpawnerShape = scopedSpawner((command, args, options) =>
     Effect.suspend(() => {
       spawns.push({ argv: [command, ...args], cwd: options?.cwd, env: options?.env ?? {} })
@@ -174,8 +156,6 @@ function computer(
       const lines: OutputLine[] =
         script === LOOKUP_SCRIPT
           ? [
-              // A shell's own noise on standard error is no tool's path, whatever it says,
-              // and leaves room for every tool's line.
               {
                 line: "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)",
                 source: "stderr",
@@ -211,7 +191,6 @@ function computer(
   return { spawner, spawns, most: () => most, kills: () => kills }
 }
 
-/** Git, OpenTofu 1.8.2 and kubectl 1.29 in /usr/bin; nothing else. */
 const USUAL: Readonly<Record<string, Installed>> = {
   git: { path: "/usr/bin/git", prints: "git version 2.43.0" },
   tofu: { path: "/usr/bin/tofu", prints: "OpenTofu v1.8.2\non darwin_arm64" },
@@ -224,18 +203,12 @@ interface Session {
   readonly computer: Computer
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly start: (block: string) => Effect.Effect<unknown, unknown>
-  /** Waits for the block's run to end, and gives its status. */
   readonly wait: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly stop: (block: string) => Effect.Effect<unknown, unknown>
   readonly block: (block: string) => Effect.Effect<BlockView, unknown>
   readonly outputs: Effect.Effect<unknown, unknown>
 }
 
-/**
- * A trusted session of `runbook`, on `on`, a stand-in computer, its engine
- * given `live` as the entry point's live environment: none, as the CLI's,
- * unless given. Its credential blocks sign in through `providers`.
- */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
@@ -296,11 +269,9 @@ const withSession = <A>(
   )
 }
 
-/** A Prerequisites block with `yaml` in its fence. */
 const block = (attributes: string, yaml: string) =>
   [`<Prerequisites ${attributes}>`, "```yaml", yaml.trim(), "```", "</Prerequisites>"].join("\n")
 
-/** A log's lines as the stream and the text after its timestamp. */
 const logOf = (view: BlockView) =>
   (asTask(view).log?.lines ?? []).map(({ stream, text }) => [
     stream,
@@ -328,7 +299,6 @@ describe("a check", () => {
       ["stderr", "[WARN]  gh: not found on PATH. This tool is optional."],
       ["stderr", "The required tools are installed. Optional tools to install or update: gh."],
     ])
-    // What it found of each tool, which its view marks.
     expect(asTask(view).findings).toEqual({
       tools: {
         git: { status: "found", path: "/usr/bin/git" },
@@ -383,7 +353,6 @@ tools:
       error: { _tag: "TaskFailed", message: "Tools to install or update: tofu, terraform." },
     })
     expect(outputs).toEqual({})
-    // Its outputs are withdrawn, and what it found of each tool is still its view's.
     expect(asTask(view).findings).toEqual({
       tools: {
         git: { status: "found", path: "/usr/bin/git" },
@@ -587,7 +556,6 @@ describe("where it looks", () => {
 })
 
 describe("what its checks run with", () => {
-  /** A tool installed in /opt/tools/bin, which is on no PATH a session starts with. */
   const ELSEWHERE = {
     ...USUAL,
     "runbooks-demo-tool": { path: "/opt/tools/bin/runbooks-demo-tool", prints: "1.2.3" },
@@ -657,7 +625,6 @@ describe("what its checks run with", () => {
 describe("PATH read again before each check", () => {
   const WORDS =
     "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds."
-  /** USUAL, and gh, which an installer put in a folder only a new login shell's PATH has. A computer of its own for each test, which counts its spawns. */
   const later = () =>
     computer({
       ...USUAL,
@@ -685,7 +652,6 @@ describe("PATH read again before each check", () => {
         Effect.gen(function* () {
           yield* s.start("tools")
           yield* Deferred.await(asked)
-          // Asked, and waiting: bash hasn't looked for a tool yet.
           const lookedWhileReading = s.computer.spawns.length
           yield* Deferred.succeed(released, undefined)
           const first = yield* s.wait("tools")
@@ -733,7 +699,6 @@ describe("PATH read again before each check", () => {
     expect(asTask(passedView).findings).toEqual({
       tools: { git: { status: "found", path: "/usr/bin/git" } },
     })
-    // gh is in a folder the PATH from before doesn't have.
     const [warned, warnedView] = await withSession(
       block('id="tools" title="Tools"', TOOLS),
       (s) => Effect.all([s.run("tools"), s.block("tools")]),
@@ -837,7 +802,6 @@ tools:
         }),
       computer({ docker: { path: "/usr/bin/docker", prints: "27.1.1" } }),
     )
-    // Its install hint as markdown, by its place in the list: as written, then filled.
     const hint = (value: string) => ({
       type: "root",
       children: [{ type: "paragraph", children: [{ type: "text", value }] }],

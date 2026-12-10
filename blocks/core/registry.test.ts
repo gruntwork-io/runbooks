@@ -71,7 +71,6 @@ const bash: Alias<typeof ShellProps> = {
   locked: { shell: "bash" },
 }
 
-/** Pick without `keys`: a display block of its text. */
 const pickShown = defineDisplay({
   name: "Pick",
   since: "0.31.0",
@@ -86,7 +85,6 @@ const pickShown = defineDisplay({
 
 const PickProps = Schema.Struct({ text: Schema.String, keys: Schema.Array(Schema.String) })
 
-/** Pick with `keys`: a form with a field for each. */
 const pickAsked = defineForm({
   name: "Pick",
   since: "0.31.0",
@@ -101,7 +99,6 @@ const pickAsked = defineForm({
   fields: () => Effect.succeed({ fields: [], sections: [] }),
 })
 
-/** A non-empty `keys` array makes a Pick a form. */
 const pick = defineChooser({
   name: "Pick",
   since: "0.31.0",
@@ -113,7 +110,6 @@ const pick = defineChooser({
 const toy = { Note: note, Shell: shell, Bash: bash, Pick: pick } satisfies Registry
 type Toy = typeof toy
 
-/** Shell, showing its `command`. */
 const shows = {
   ...shell,
   name: "Shows",
@@ -127,7 +123,6 @@ class Disk extends Context.Service<
 
 const Folders = Schema.Struct({ folders: Schema.Array(Schema.String) })
 
-/** A form whose view picks from the folders its read lists, with its block's Disk. */
 const lister = defineForm({
   name: "Lister",
   since: "0.31.0",
@@ -151,7 +146,6 @@ const lister = defineForm({
   },
 })
 
-/** A display block that shows its text as its read last gave it, with no service. */
 const echo = defineDisplay({
   name: "Echo",
   since: "0.31.0",
@@ -194,7 +188,6 @@ describe("the registry's types", () => {
     expectTypeOf<ServicesOf<Toy & { Lister: typeof lister; Echo: typeof echo }>>().toEqualTypeOf<
       Clock | Disk
     >()
-    // A block that reads none for its view, or needs no service to, adds none.
     expectTypeOf<ServicesOf<{ Note: typeof note; Echo: typeof echo }>>().toBeNever()
   })
 
@@ -246,8 +239,6 @@ describe("resolveTag", () => {
   })
 
   it("asks a chooser the props as written, and nothing more, and gets one answer for one shape", () => {
-    // Pure on its input: the props it is given, frozen, are all it reads, and
-    // values of one shape, whatever they say, pick one variant.
     const asked: unknown[] = []
     const watched = defineChooser({
       ...pick,
@@ -332,14 +323,11 @@ describe("registryProblems", () => {
     expect(providesOf(clone)).toEqual(["run", "repository"])
     expect(providesOf({ ...clone, repository: undefined })).toEqual(["run"])
     expect(providesOf(shell)).toEqual(["run"])
-    // A task lists only what it gives on its own: `repository` comes from the member.
     expectTypeOf<readonly ["run", "repository"]>().not.toExtend<typeof shell.provides>()
-    // No agreement to check: a task can't list it without the member, or the reverse.
     expect(registryProblems({ Clone: clone, Shell: shell })).toEqual([])
   })
 
   it("takes a task whose run gets the blocks its props name, a required one's as a value", () => {
-    // `AnyBlock` takes any props, so it takes a run of any input, whatever its block names.
     const push = defineTask({
       name: "Push",
       since: "0.31.0",
@@ -479,7 +467,6 @@ describe("registryProblems", () => {
     }
     expect(providesOf(login)).toEqual(["env", "git-credential"])
     expect(providesOf(unmapped)).toEqual(["env"])
-    // A credential block lists only `env`: `git-credential` comes from the member.
     expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<typeof unmapped.provides>()
     expect(registryProblems({ Login: login, Unmapped: { ...unmapped, name: "Unmapped" } })).toEqual(
       [],

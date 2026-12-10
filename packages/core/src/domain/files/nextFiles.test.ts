@@ -10,13 +10,9 @@ const RENDERED = "/tmp/runbooks-next-1"
 const OUTPUT = "/work/s1/generated"
 
 interface Folders {
-  /** What the render gave, by path in its folder. */
   readonly rendered: Record<string, string | Uint8Array>
-  /** What is in the output folder, by path in it. */
   readonly output?: Record<string, string | Uint8Array>
-  /** Links, each from its path in the output folder to where it leads. */
   readonly links?: Record<string, string>
-  /** Folders in the output folder. */
   readonly folders?: ReadonlyArray<string>
 }
 
@@ -32,7 +28,6 @@ const fileSystem = (folders: Folders) =>
     ),
   )
 
-/** What a read finds, `previous` naming the files the run before wrote. */
 const readOn = (
   fs: FileSystemShape,
   previous: ReadonlyArray<string> = [],
@@ -44,14 +39,12 @@ const readOn = (
 const read = (folders: Folders, previous: ReadonlyArray<string> = []) =>
   readOn(fileSystem(folders), previous)
 
-/** Each file's path, change and diff's tag. */
 const listed = (next: NextFilesRead) =>
   next.files.map((file) => [file.path, file.change, file.diff._tag])
 
 const lines = (file: NextFile | undefined) =>
   file?.diff._tag === "Lines" ? file.diff.lines.map(({ kind, text }) => `${kind} ${text}`) : []
 
-/** The protocol takes what the read gives, at a version, in the output folder. */
 const decodes = (next: NextFilesRead) =>
   Schema.decodeUnknownSync(NextFiles)({
     version: "0123456789abcdef0123456789abcdef",
@@ -95,16 +88,13 @@ describe("a task's next files", () => {
     ])
     expect(lines(next.files[1])).toEqual(["deletion gone"])
     expect(lines(next.files[2])).toEqual(["addition output {}"])
-    // It removes only a file the run before wrote: never one it didn't, nor one not there.
     expect(next.removed).toEqual(["old.tf"])
-    // What it writes over or removes there: never a file it creates, nor one it writes as it is.
     expect(next.overwrites).toEqual(["main.tf", "old.tf"])
     expect(next.total).toBe(3)
     expect(decodes(next).files).toEqual(next.files)
   })
 
   describe("on a file system that ignores case and Unicode normalization", () => {
-    /** What a read finds with the render and the output folder on a system that folds names, or one that doesn't. */
     const readFolding = (
       rendered: Record<string, string>,
       output: Record<string, string>,
@@ -197,7 +187,6 @@ describe("a task's next files", () => {
       "deletion # mine",
       "addition region = eu",
     ])
-    // A file removed there is new again.
     await Effect.runPromise(fs.rm(`${OUTPUT}/main.tf`))
     const removed = await readOn(fs, ["main.tf"])
     expect(listed(removed)).toEqual([["main.tf", "created", "Lines"]])
@@ -258,7 +247,6 @@ describe("a task's next files", () => {
       links,
       folders: ["folder.tf", "old"],
     })
-    // The test filesystem takes a path as written for the real one: here a link leads where it says.
     const outside = new Set(Object.keys(links).map((at) => `${OUTPUT}/${at}`))
     const next = await readOn(
       {
@@ -302,7 +290,6 @@ describe("a task's next files", () => {
         diff: { _tag: "Unreadable", reason: "It leads outside its folder." },
       },
     ])
-    // A file the run before wrote that is a folder now, or leads out, stays.
     expect(next.removed).toEqual([])
   })
 
@@ -334,7 +321,6 @@ describe("a task's next files", () => {
       Effect.runPromise(
         digestFiles(folder, paths).pipe(Effect.provide(Layer.succeed(FileSystem, fs))),
       )
-    // A file the run removed is absent from the render: so it is from the output folder, until it comes back.
     const paths = ["sub/b.txt", "main.tf", "gone.tf"]
     const written = await digest(RENDERED, paths)
     expect(await digest(OUTPUT, [...paths].reverse())).toBe(written)
@@ -362,9 +348,7 @@ describe("a task's next files", () => {
       expect(all.files).toHaveLength(LIMITS.maxNextFiles)
       expect(all.files.at(-1)?.path).toBe(`f${String(LIMITS.maxNextFiles - 1).padStart(4, "0")}`)
       expect(all.total).toBe(LIMITS.maxNextFiles + 2)
-      // It creates them all, so it writes over none.
       expect(all.overwrites).toEqual([])
-      // Every file it writes over, past those listed: an agent's Update checks each.
       const over = await read({
         rendered,
         output: Object.fromEntries(Object.keys(rendered).map((at) => [at, "y"])),
@@ -379,7 +363,6 @@ describe("a task's next files", () => {
 
     it("giving lines until they reach `maxNextFilesChars`, a later smaller file's still", async () => {
       const largest = "x".repeat(LIMITS.maxNextFileBytes)
-      // Each file's one line counts its text and its ending.
       const fit = Math.floor(LIMITS.maxNextFilesChars / (LIMITS.maxNextFileBytes + 1))
       const rendered = {
         ...Object.fromEntries(Array.from({ length: fit + 1 }, (_, i) => [`big${i}`, largest])),
@@ -396,7 +379,6 @@ describe("a task's next files", () => {
     })
 
     it("cutting a file's lines at `maxNextFileLines`, saying how many more, and counting every line it adds and deletes", async () => {
-      // A file of more lines than a page, its last changed: 6,999 lines the same, a deletion and an addition.
       const text = (last: string) =>
         `${Array.from({ length: LIMITS.maxNextFileLines + 1_999 }, (_, i) => `line ${i}\n`).join("")}${last}\n`
       const next = await read({
@@ -410,7 +392,6 @@ describe("a task's next files", () => {
       ])
       expect(next.files[0]).toMatchObject({ additions: 1, deletions: 1 })
       expect(decodes(next).files).toHaveLength(1)
-      // A file of exactly a page lists every line, and says nothing more.
       const page = Array.from({ length: LIMITS.maxNextFileLines }, () => "x\n").join("")
       const whole = (await read({ rendered: { "b.txt": page } })).files[0]?.diff
       expect(whole?._tag === "Lines" && [whole.lines.length, whole.more]).toEqual([
@@ -428,7 +409,6 @@ describe("a task's next files", () => {
           a1: rows(each),
           a2: rows(each),
           a3: rows(each),
-          // Past the room that is left, within one file's limit.
           b: rows(each + 1),
           c: rows(each),
         },

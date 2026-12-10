@@ -2,8 +2,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import type { RefObject } from "react"
 import { installDom } from "./test-dom.ts"
 
-// The kit's menu, in a jsdom page (test-dom.ts), as the window's menus use
-// it: not modal, opened from its trigger, fading out as it closes.
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render, screen } = await import("@testing-library/react")
@@ -13,10 +11,7 @@ const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger
   await import("./dropdown-menu.tsx")
 afterEach(cleanup)
 
-// The kit's menus fade out (tw-animate-css's animate-out), and Radix keeps
-// a closing menu on the page until its animation ends, which jsdom never
-// runs: here the menu's content animates as a browser's would, and the
-// animation never ends.
+// Radix keeps a closing menu on the page until its animation ends, which jsdom never runs.
 const computed = getComputedStyle
 beforeEach(() =>
   Reflect.set(globalThis, "getComputedStyle", (element: Element) => {

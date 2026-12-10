@@ -2,12 +2,10 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { isValidElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { DocumentBlock, type DocumentView } from "@runbooks/core/protocol"
+import { DocumentBlock, type DocumentView, MAX_MARKS } from "@runbooks/core/protocol"
 import { copyFired } from "./test-utils/copy.ts"
-import { installDom } from "./testDom.ts"
+import { installClipboard, installDom } from "./testDom.ts"
 
-// The window's modules load in a page, as in the app: some of what they
-// import decides as it loads whether there is one (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { BlockFrame } = await import("./frame.tsx")
@@ -16,10 +14,6 @@ const { CodeMarkdown, drawMarkdown, framedIn, linkTarget, Markdown, unknownParts
 const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
-
-// The walk over trees shaped as the engine's parser makes them (mdast, with
-// `block` nodes and HTML elements as `{ name, props }`), rendered to the
-// markup the page would hold.
 
 type TreeNode = DocumentView["tree"]
 
@@ -34,7 +28,6 @@ const el = (name: string, props: Record<string, unknown>, ...children: TreeNode[
 })
 
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
-/** The style every block's frame is drawn with (frame.tsx): above what is around it, in the page's text. */
 const FRAME_STYLE =
   "position:relative;z-index:1;clip-path:inset(0 calc(-1px * infinity) -4px);" +
   "color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;" +
@@ -55,14 +48,13 @@ const block = (fields: Record<string, unknown>): DocumentBlock =>
   })
 
 const RUNBOOK = "/work/demo/runbook.mdx"
-/** The id of the session that has RUNBOOK open: the host of its assets' URLs. */
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const ASSETS = `runbook-asset://${SESSION}`
 
 const html = (tree: TreeNode, blocks: ReadonlyArray<DocumentBlock> = []) =>
   renderToStaticMarkup(<Markdown document={{ tree, blocks }} runbook={RUNBOOK} session={SESSION} />)
 
-/** `markup` less the preload hint React's server renderer adds for each image; the window's client render adds none. */
+/** Less the preload hint React's server renderer adds for each image; the client render adds none. */
 const withoutImagePreloads = (markup: string) =>
   markup.replaceAll(/<link rel="preload" as="image" href="[^"]*"\/>/g, "")
 
@@ -290,7 +282,6 @@ describe("the walk", () => {
           onClick: "alert(1)",
           onclick: "alert(1)",
           id: "root",
-          // An app class would let the author mimic the app's own UI.
           class: "block-errors",
           className: "warnings",
           popover: "manual",
@@ -301,13 +292,9 @@ describe("the walk", () => {
     expect(shown).toBe('<div style="background:red" title="kept">inside</div>')
   })
 
-  // A style inside the body
-  // could cover a block's approval request, its Run button or the page bar,
-  // or hide them.
   it("keeps only the style that changes an element's own look in its own box", () => {
     const styled = (style: Record<string, string | number>) =>
       html(el("span", { style }, text("x")))
-    // Each property it keeps, and how React writes it.
     const kept: ReadonlyArray<readonly [string, string | number, string]> = [
       ["color", "red", "color:red"],
       ["background", "white", "background:white"],
@@ -353,15 +340,19 @@ describe("the walk", () => {
     expect(kept.map(([name, value]) => styled({ [name]: value }))).toEqual(
       kept.map(([, , written]) => `<span style="${written}">x</span>`),
     )
-    // Each that moves, layers or hides an element, or paints past its box.
     const dropped = {
       position: "relative",
       top: "-200px",
+      right: 0,
+      bottom: 0,
       left: 0,
       inset: 0,
       zIndex: 10,
       margin: "-200px",
       marginTop: "-200px",
+      marginRight: "-200px",
+      marginBottom: "-200px",
+      marginLeft: "-200px",
       transform: "translateY(-200px)",
       translate: "0 -200px",
       float: "left",
@@ -371,16 +362,20 @@ describe("the walk", () => {
       visibility: "hidden",
       opacity: 0,
       overflow: "hidden",
+      overflowX: "hidden",
+      overflowY: "hidden",
       filter: "opacity(0)",
+      backdropFilter: "blur(9px)",
+      clip: "rect(0, 0, 0, 0)",
       clipPath: "inset(50%)",
       contentVisibility: "hidden",
       outline: "2000px solid white",
+      outlineWidth: "2000px",
       boxShadow: "0 0 0 2000px white",
       textShadow: "0 -200px 0 black",
       textIndent: "-9999px",
       WebkitTransform: "translateY(-200px)",
       "--primary": "transparent",
-      // Custom properties whose names, less their dashes, name kept ones.
       "--color": "transparent",
       "--padding": "0",
     }
@@ -390,11 +385,6 @@ describe("the walk", () => {
     expect(styled({ ...dropped, color: "red" })).toBe('<span style="color:red">x</span>')
   })
 
-  // A holder kept its title, so a
-  // <span title="Safe: read only"> put that tooltip over the block's Run.
-  // A list's start and a cell's colspan draw
-  // nothing over it, so they stay. A rowspan set a block beside the next
-  // row, where an Admonition's unwrapped text ran over it.
   it("keeps none of the author's style, no title and no rowspan on an element that holds a block, and its other props", () => {
     const shown = html(
       root(
@@ -440,11 +430,7 @@ describe("the walk", () => {
     expect(shown).toContain('<ol start="3"><li>no block</li></ol>')
   })
 
-  // A cell sized beside a block, or quotes
-  // around it, put it past the body's right edge. The pane scrolls to it
-  // there (runbook.tsx), unless a box that holds it clips: github-markdown.css
-  // makes a table and a pre scroll in their own box, which 60 quotes squeeze
-  // to nothing.
+  // github-markdown.css scrolls a table and a pre in their own box, which 60 quotes squeeze to nothing.
   it("draws an element or a markdown table that holds a block clipping nothing", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const gfm = (...cells: TreeNode[]): TreeNode => ({
@@ -488,10 +474,6 @@ describe("the walk", () => {
     expect(shown).toContain('<table style="width:50%"><tr><td>no block</td></tr></table>')
   })
 
-  // 60 <small>s around a block drew its words
-  // at 0.03px, 60 <sub>s at 5e-7px, and an <h1> at twice the page's size.
-  // A <sub>'s line-height 0 drew a paragraph
-  // in the block 0px tall, and a <pre> stopped it wrapping.
   it("draws a block's frame above what is around it, in the page's own text, whatever holds it", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const shown = html(
@@ -509,8 +491,6 @@ describe("the walk", () => {
     expect(shown).toContain(`<section class="block-bare" `)
   })
 
-  // A click on Run in an <a> also followed its
-  // link, and a <del>'s line ran through every word of a block in it.
   it("draws a link, a line-through or underline element, or a summary that holds a block as its children", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const holders: TreeNode[] = [
@@ -545,16 +525,12 @@ describe("the walk", () => {
     expect(shown).toContain('<span class="unlinked">Markdown <section class="block"')
     expect(shown).toContain('<span class="unlinked">Reference <section class="block"')
     expect(shown).toContain('<details style="overflow:visible" open="">More <section class="block"')
-    // One that holds no block is drawn as written.
     expect(shown).toContain('<a href="https://example.com/plain">plain</a>')
     expect(shown).toContain("<del>old</del>")
     expect(shown).toContain('<abbr title="kept">A</abbr>')
     expect(shown).toContain("<details><summary>Notes</summary><p>Just text.</p></details>")
   })
 
-  // An <hr> or a <br> takes no children, and
-  // Chromium draws none of a video's or an audio's but its <source>s, so a
-  // block in one had no frame on the page: no Run button, no approval request.
   it("draws what a void element holds after it, and a block a video or audio holds after it", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const shown = html(
@@ -580,24 +556,19 @@ describe("the walk", () => {
     )
     expect(shown).toContain('<hr style="color:red"/><section class="block"')
     expect(shown).toContain("<br/>after the break")
-    // It keeps its <source>s, so it plays as written, one with no src too.
     expect(shown).toContain(
       `<video src="${ASSETS}/demo.webm" controls=""><source src="${ASSETS}/a.webm"/></video><section class="block"`,
     )
     expect(shown).toContain(
       `<audio controls=""><source src="${ASSETS}/tone.wav"/></audio><section class="block"`,
     )
-    // A <source> that holds a block follows it too, and leaves it nothing to play.
     expect(shown).toContain(
       `<span class="media" data-media="video">Video</span><source src="${ASSETS}/c.webm"/><section class="block"`,
     )
-    // One that holds no block keeps its children inside, as its fallback.
     expect(shown).toContain(`<video controls=""><source src="${ASSETS}/b.webm"/>Fallback.</video>`)
     expect(shown.match(/<section class="block"/g)).toHaveLength(4)
   })
 
-  // Each of these draws none of what it holds, or draws it as text: the
-  // page creates none of them, so a block in one is drawn.
   it("draws a block in a <template>, <noscript>, <select>, <option> or <textarea> as its own", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const names = ["template", "noscript", "select", "option", "textarea"]
@@ -609,8 +580,6 @@ describe("the walk", () => {
     for (const id of names) expect(shown).toContain(`id="runbook-block-${id}"`)
   })
 
-  // A closed
-  // <details> hid a block inside it, its Run button and its approval request.
   it("draws a <details> that holds a block open, and one that holds none as written", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const shown = html(
@@ -694,7 +663,6 @@ describe("the walk", () => {
   })
 
   it("keys a block's frame by its id, so React keeps what the frame holds with its block when a reload moves it", () => {
-    /** The key of each frame the walk draws, in order, with its block's id. */
     const frames = (tree: TreeNode, blocks: ReadonlyArray<DocumentBlock>) => {
       const found: Array<{ readonly id: string | undefined; readonly key: string | null }> = []
       const visit = (node: ReactNode): void => {
@@ -720,7 +688,6 @@ describe("the walk", () => {
       block({ index: 0, id: "first" }),
       block({ index: 1, id: "second" }),
     ])
-    // A paragraph above them both, and the two swapped.
     const after = frames(root(p(text("New.")), at(0), at(1)), [
       block({ index: 0, id: "second" }),
       block({ index: 1, id: "first" }),
@@ -728,7 +695,6 @@ describe("the walk", () => {
     expect(keyOf(after, "first")).toBe(keyOf(before, "first"))
     expect(keyOf(after, "second")).toBe(keyOf(before, "second"))
     expect(keyOf(before, "first")).not.toBe(keyOf(before, "second"))
-    // Two blocks with one id, the later misconfigured for it, still get a frame each.
     const twice = frames(root(at(0), at(1)), [
       block({ index: 0, id: "same" }),
       block({ index: 1, id: "same" }),
@@ -769,15 +735,10 @@ describe("the walk", () => {
 })
 
 describe("the walk's marks", () => {
-  /** `word`, then a U+202E, a U+200B, a tab and a line break. */
   const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
-  /** As prose and code draw it: the U+202E and the U+200B marks, its tab and line break kept. */
   const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
-  /** As one line draws it: each of those a mark, its code point's name. */
   const line = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
-  /** As a tooltip says it: the U+202E and the U+200B written as marks, its tab and line break kept. */
   const tip = (word: string) => `${word}[U+202E]a[U+200B]b\tc\nd`
-  /** `tree`, drawn into an element. */
   const drawn = (tree: TreeNode) => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = html(tree)
@@ -826,11 +787,11 @@ describe("the walk's marks", () => {
   })
 
   it("draws at most 1,000 marks of a text, then says the rest isn't drawn", () => {
-    const box = drawn(root(p(text("a\u200B".repeat(50_000)))))
+    const box = drawn(root(p(text("a\u200B".repeat(50 * MAX_MARKS)))))
     expect([
       box.querySelectorAll("mark.next-run-invisible").length,
       box.querySelector(".next-run-cut") !== null,
-    ]).toEqual([1_000, true])
+    ]).toEqual([MAX_MARKS, true])
   })
 })
 
@@ -883,25 +844,14 @@ describe("linkTarget", () => {
 })
 
 describe("fenced code", () => {
-  // The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`).
-  const written: string[] = []
+  let written: string[] = []
   beforeEach(() => {
-    written.length = 0
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: (copied: string) => {
-          written.push(copied)
-          return Promise.resolve()
-        },
-      },
-      configurable: true,
-    })
+    written = installClipboard()
   })
-  afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
   const fence = (value: string) =>
     render(<CodeMarkdown tree={root({ type: "code", lang: "bash", meta: null, value })} />)
 
-  it("has today's Copy code button, which copies the code with the line break its last line ends in, as today's copy of a fenced block does", async () => {
+  it("has a Copy code button, which copies the code with a line break after its last line", async () => {
     fence("echo hi\nls")
     await userEvent.setup().click(screen.getByRole("button", { name: "Copy code" }))
     expect(written).toEqual(["echo hi\nls\n"])

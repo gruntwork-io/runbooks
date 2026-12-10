@@ -6,16 +6,11 @@ import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeRepositoriesStore, readRepositories } from "./repositories.ts"
 
-// The window reading the session's repositories for the Files panel,
-// against a main that answers `GetRepositories`, `GetRepositoryInfo` and
-// `GetRepositoryChanges` as a test says. Each value is the JSON main sends.
-
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const repository = Schema.decodeUnknownSync(Repository)
 const INFRA = repository({ block: "repo", folder: "/work/3fa85f64/infra" })
 const MODULES = repository({ block: "modules", folder: "/work/3fa85f64/modules" })
 
-/** What a repository has checked out: `main`, with an origin on GitHub. */
 const infoOf = ({ folder }: Repository) => ({
   folder,
   ref: "main",
@@ -24,7 +19,6 @@ const infoOf = ({ folder }: Repository) => ({
   remoteUrl: `https://github.com/acme/${folder.split("/").at(-1) ?? ""}.git`,
 })
 const BY_FOLDER = new Map([INFRA, MODULES].map((one) => [one.block as string, one]))
-/** `GetRepositoryInfo`'s answer, for the repository the payload names. */
 const infoAnswer = (payload: unknown) => {
   const named = BY_FOLDER.get((payload as { block: string }).block)
   return named === undefined ? dies({ name: "Error", message: "no such block" }) : infoOf(named)
@@ -281,11 +275,9 @@ describe("the window following the session's repositories", () => {
           expect(store.get()).toEqual({ _tag: "Reading" })
           yield* Queue.take(changes)
           expect(store.get()).toEqual({ _tag: "Read", repositories: [], infos: new Map() })
-          // No repository: the timer reads nothing.
           yield* Effect.sleep("120 millis")
           expect(asked("GetRepositories")).toBe(1)
 
-          // The block's run registers one: its change reads the list again.
           listed = [INFRA]
           live.set({
             blocks: blocksOf(view("repo", { status: { _tag: "Done", outcome: "success" } })),
@@ -293,7 +285,6 @@ describe("the window following the session's repositories", () => {
           yield* Queue.take(changes)
           expect(store.get()).toMatchObject({ repositories: [INFRA], shown: { repository: INFRA } })
 
-          // What the person changes themselves, the timer reads.
           changed = ["edited.txt"]
           yield* Effect.sleep("120 millis")
           expect(store.get()).toMatchObject({
@@ -305,7 +296,6 @@ describe("the window following the session's repositories", () => {
     )
   })
 
-  /** What the window sent main: each request and interrupt, by its tag and request id. */
   const sentBy = (main: ReturnType<typeof fakeMain>) => {
     const sent: Array<{
       readonly _tag: string
@@ -323,7 +313,6 @@ describe("the window following the session's repositories", () => {
     return { sent, bridge }
   }
 
-  /** A store started on `main`, with the queue its changes go to. */
   const started = (
     main: ReturnType<typeof fakeMain>,
     live = makeLiveStore(),
@@ -358,7 +347,6 @@ describe("the window following the session's repositories", () => {
           expect(store.get()).toMatchObject({ shown: { repository: INFRA } })
 
           store.choose(MODULES.block)
-          // Shown at once, its changes not yet read: none of INFRA's are shown for it.
           expect(store.get()).toMatchObject({
             shown: { repository: MODULES, changes: { _tag: "Reading" } },
           })
@@ -370,12 +358,10 @@ describe("the window following the session's repositories", () => {
               changes: { _tag: "Read", changes: changesOf(MODULES.folder, ["b.txt"]) },
             },
           })
-          // Chosen again, it is read again, and shown as it was meanwhile.
           store.choose(MODULES.block)
           expect(store.get()).toMatchObject({ shown: { changes: { _tag: "Read" } } })
           yield* Queue.take(changes)
 
-          // A run's change reads the one chosen again.
           live.set({ blocks: blocksOf(view("repo", { status: { _tag: "Running" } })) })
           yield* Queue.take(changes)
           expect(store.get()).toMatchObject({ shown: { repository: MODULES } })
@@ -386,7 +372,6 @@ describe("the window following the session's repositories", () => {
   })
 
   it("reads the one chosen at once, telling main to leave the read already out unanswered", async () => {
-    // INFRA's changes answer at once the first time, and the second only when the test says.
     let infraReads = 0
     let answerInfra: (() => void) | undefined
     const main = fakeMain((tag, payload) => {
@@ -417,12 +402,10 @@ describe("the window following the session's repositories", () => {
           yield* Effect.sleep("20 millis")
           expect(answerInfra).toBeDefined()
           const stale = requestOf("repo").at(-1)?.id
-          // Another change while it is out waits for it, and is read by the read chosen.
           live.set({
             blocks: blocksOf(view("repo", { status: { _tag: "Done", outcome: "success" } })),
           })
 
-          // The read out waits on INFRA: MODULES is read without waiting for it.
           store.choose(MODULES.block)
           yield* Queue.take(changes)
           yield* Queue.take(changes)
@@ -440,7 +423,6 @@ describe("the window following the session's repositories", () => {
               changes: { _tag: "Read", changes: changesOf(MODULES.folder, ["b.txt"]) },
             },
           })
-          // One read for the first, the run's change and the choice: none more.
           expect(requestOf("repo")).toHaveLength(2)
           expect(requestOf("modules")).toHaveLength(1)
         }),
@@ -449,7 +431,6 @@ describe("the window following the session's repositories", () => {
   })
 
   it("reads once more after the read for the one chosen, as a run changes during it, not beside it", async () => {
-    // INFRA's changes answer at once the first time, then never; MODULES's when the test says.
     let infraReads = 0
     const answers: Array<() => void> = []
     const main = fakeMain((tag, payload) => {
@@ -468,7 +449,6 @@ describe("the window following the session's repositories", () => {
         Effect.gen(function* () {
           const { store, changes, live } = yield* started(main)
           yield* Queue.take(changes)
-          // A read out on INFRA, which the choice supersedes.
           live.set({ blocks: blocksOf(view("repo", { status: { _tag: "Running" } })) })
           yield* Effect.sleep("20 millis")
           store.choose(MODULES.block)
@@ -477,7 +457,6 @@ describe("the window following the session's repositories", () => {
             blocks: blocksOf(view("repo", { status: { _tag: "Done", outcome: "success" } })),
           })
           yield* Effect.sleep("20 millis")
-          // One read out for MODULES: the run's change waits for it.
           expect(answers).toHaveLength(1)
           answers[0]?.()
           yield* Effect.sleep("30 millis")
@@ -527,7 +506,6 @@ describe("the window following the session's repositories", () => {
           yield* Effect.sleep("100 millis")
           stop()
           const asked = main.asked.length
-          // Nor does a refresh, or a choice, once stopped.
           store.refresh()
           store.choose(INFRA.block)
           yield* Effect.sleep("100 millis")

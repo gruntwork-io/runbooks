@@ -1,29 +1,3 @@
-/**
- * testdata/sample-runbooks in the window, end to end: the old app's
- * web/e2e/test-sample-runbooks.spec.ts. Each sample opens clean, with no
- * console error (the fixture's teardown), and shows its title, its
- * sections and its blocks as written; each that generates files shows them
- * in the Files panel: demo2's mise config and large form, demo3's template,
- * my-first-runbook's project, and next-app's welcome card, in the
- * repository its GitClone clones.
- *
- * demo1, demo3, markdown-only-full and my-first-runbook open in place: the
- * app writes nothing in a runbook's folder. demo2, homepage-demo and
- * next-app open as copies with their baseline/behaviour-changes patches
- * applied (`patchedTestdata`): the runbooks as this app needs them, with
- * the behaviour changes since 0.35 and earlier.
- *
- * What needs a forge or a tool a machine may lack is shown, not run:
- * demo2's gh and mise, and its Commands that create the repository and the
- * pull request; next-app's bun check, create-repo, create-next-app and pull
- * request. next-app's sign-in and clone run in the app's dev mode
- * (RUNBOOKS_FAKE_CREDENTIALS=1), where the git provider takes GITHUB_TOKEN
- * at face value, with git's url.insteadOf sending the prefilled GitHub URL
- * to a local bare repository: no network, and git reads no config of the
- * person's.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
@@ -37,63 +11,40 @@ import {
   runbookHeading,
   test,
   trust,
+  WIDE_WINDOW,
+  panelText,
 } from "./fixtures.ts"
 
-/** A sample, in place. */
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "testdata", "sample-runbooks", name))
 
-/** A sample with its patch applied, in the test's output folder. */
 const patched = (testInfo: TestInfo, name: string) =>
   patchedTestdata(testInfo.outputPath("copy"), `sample-runbooks/${name}`, [`${name}.patch`])
 
-/**
- * A block's id as the app keeps it and names its frame: each `-` read as
- * `_`, as `BlockId` decodes one (blocks/core/contract.ts's `sameIdAs`). The
- * specs import nothing of the packages' (no-relative-import-across-packages),
- * so this is that rule's copy.
- */
 const blockId = (written: string): string => written.replaceAll("-", "_")
 
-/** The frame of the block the runbook writes as `id`. */
 const block = (page: Page, id: string) => page.locator(`#runbook-block-${blockId(id)}`)
 
-/** Widens the window to the app's default size, which shows the Files panel beside the runbook (from 1250px wide). */
 async function wide({ app, page }: Launched): Promise<void> {
-  await resizeMainWindow(app, 1280, 900)
-  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
+  await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WIDE_WINDOW.width)
 }
 
-/**
- * Text in the Files panel. The narrow layout's copy of the panel stays in the
- * page, hidden, so text matches are limited to what is on screen.
- */
-const panelText = (page: Page, text: string) =>
-  page.getByText(text, { exact: true }).filter({ visible: true })
-
-/** A generated file's card in the Files panel, by its path. */
 const generatedFile = (page: Page, filePath: string) =>
   page
     .getByTestId("filetree-generated")
     .filter({ visible: true })
     .getByTestId(`code-file-${filePath}`)
 
-/** The name of each item the Files panel's tree `tree` shows: its accessible name, its review mark aside. */
 const shownIn = (page: Page, tree: string) =>
   page
     .getByRole("tree", { name: tree, exact: true })
     .getByRole("treeitem")
     .evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")))
 
-/** Whether an image has loaded, by its width as loaded: 0 until it has. */
 const loadedWidth = (image: Locator) =>
   image.evaluate((element: HTMLImageElement) => (element.complete ? element.naturalWidth : 0))
 
-/**
- * Fills infra-live-elements' three fields that have no default, as the
- * old spec did: an AWS account, by Add, its name and fields, and Save
- * Entry; a tag, by Key and Value; and a catalog repository.
- */
 async function fillAccountsTagsAndCatalog(form: Locator): Promise<void> {
   const accounts = form.getByTestId("field-AWSAccounts")
   await accounts.getByRole("button", { name: "Add", exact: true }).click()
@@ -113,14 +64,11 @@ async function fillAccountsTagsAndCatalog(form: Locator): Promise<void> {
   await catalog.getByRole("button", { name: "Add", exact: true }).click()
 }
 
-/** The app's dev mode: credential blocks sign in against fake providers (packages/app-main/src/engine.ts). */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1", GITHUB_TOKEN: "fake-github-token-0001" }
 
-/** What the window warns of next-app's create-repo, which names its credentials by gitAuthId. */
 const GIT_AUTH_ID_WARNING =
   /^Line \d+: `gitAuthId` still works, and `envFrom` replaces it: envFrom=\{\["gh-auth"\]\} passes the same variables\.$/
 
-/** The URL next-app's GitClone holds, which the clone test sends to a local repository. */
 const EMPTY_REPO = "https://github.com/gruntwork-test/empty-repo"
 
 test.describe("the sample runbooks in the window", () => {
@@ -152,7 +100,6 @@ test.describe("the sample runbooks in the window", () => {
     )
     await trust(page)
 
-    // gh and mise are listed, not checked: a machine may lack either.
     const tools = block(page, "check-tools")
     await expect(tools.locator('[data-testid="tool-gh"]')).toHaveAttribute(
       "data-status",
@@ -164,9 +111,7 @@ test.describe("the sample runbooks in the window", () => {
     )
     await expect(tools.getByRole("button", { name: "Check the tools", exact: true })).toBeVisible()
 
-    // The repo Command's own form: once it has an org, the Command can run, and the CI preview renders it.
     const repo = block(page, "create-infrastructure-live-root-repo")
-    // It names the empty field by its label, at its buttons.
     await expect(repo.locator(".block-blockers")).toContainText("Waiting for input values:")
     await expect(repo.locator(".block-blockers")).toContainText("GitHub Org Name in")
     await expect(repo.getByRole("textbox", { name: "GitHub Repo Name" })).toHaveValue(
@@ -187,7 +132,6 @@ test.describe("the sample runbooks in the window", () => {
     await mise.getByRole("button", { name: "Generate", exact: true }).click()
     await expect(mise).toHaveAttribute("data-status", "Done")
     await expect(mise).toHaveAttribute("data-outcome", "success")
-    // The CI preview writes no file: generateFile={false}.
     await expect(panelText(page, "1 file generated")).toBeVisible()
     await expect(generatedFile(page, ".mise.toml")).toContainText('opentofu = "1"')
     await expect(generatedFile(page, ".mise.toml")).toContainText('terragrunt = "2"')
@@ -423,7 +367,6 @@ test.describe("the sample runbooks in the window", () => {
     const project = block(page, "project")
     await project.getByRole("textbox", { name: "Project Name" }).fill("test-project")
     await project.getByRole("textbox", { name: "Author" }).fill("Alice")
-    // run-setup waits for the project's Author: it is Ready once the engine has it.
     await expect(block(page, "run-setup")).toHaveAttribute("data-status", "Idle")
     await project.getByRole("button", { name: "Generate", exact: true }).click()
     await expect(project).toHaveAttribute("data-status", "Done")
@@ -524,7 +467,6 @@ test.describe("the sample runbooks in the window", () => {
   test("next-app: signed in by GITHUB_TOKEN, it clones the prefilled URL from a local repository, and welcome-card's Generate shows WelcomeCard.tsx, with its Title, in the repository's Changed files", async ({
     launch,
   }, testInfo) => {
-    // A bare repository with one commit, which git clones in place of the prefilled URL.
     const work = testInfo.outputPath("work")
     const home = path.join(work, "home")
     const seed = path.join(work, "seed")
@@ -558,7 +500,7 @@ test.describe("the sample runbooks in the window", () => {
         GIT_CONFIG_COUNT: "1",
         GIT_CONFIG_KEY_0: `url.file://${bare}.insteadOf`,
         GIT_CONFIG_VALUE_0: EMPTY_REPO,
-        // Skips the login shell's environment, which would set these again (shellEnvironment.ts).
+        // Skips the login shell's environment, which would set these again.
         TERM_PROGRAM: "runbooks-e2e",
       },
     })
@@ -581,7 +523,6 @@ test.describe("the sample runbooks in the window", () => {
     await expect(card).toHaveAttribute("data-status", "Done")
     await expect(card).toHaveAttribute("data-outcome", "success")
 
-    // target="worktree": the file goes into the clone, so the panel shows it among the repository's changes.
     await page.getByRole("button", { name: "Changed files 1" }).click()
     await expect(
       page.getByRole("tree", { name: "Changed files", exact: true }).getByRole("treeitem"),

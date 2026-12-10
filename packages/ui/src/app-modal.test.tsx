@@ -1,9 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { installDom } from "./test-dom.ts"
 
-// The window's kind of dialog, in a jsdom page (test-dom.ts), opened from
-// state as the window opens each: a button gives focus to its opener, then
-// the dialog opens.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
@@ -64,7 +61,6 @@ const settle = () =>
       }),
   )
 
-/** Opens the dialog from its button, which has focus, and gives the user. */
 async function opened(page = <Page />) {
   render(page)
   const user = userEvent.setup()
@@ -80,8 +76,6 @@ describe("the window's dialog", () => {
     expect(screen.queryByTestId(BACKDROP)).toBeNull()
     await userEvent.setup().click(button("Open"))
     expect(dialog()?.getAttribute("aria-modal")).toBe("true")
-    // A child of the page's body, as the dialog's content is, so no box
-    // the opener sits in clips it.
     const backdrop = screen.getByTestId(BACKDROP)
     expect(backdrop.parentElement).toBe(document.body)
     expect(dialog()?.parentElement).toBe(document.body)

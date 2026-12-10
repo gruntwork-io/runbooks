@@ -1,23 +1,3 @@
-/**
- * What the page says above the runbook's box of the session's saving and
- * of the runbook on disk: that the session is not saved, and why
- * (`SessionView.notSaved`), that the session stopped watching the runbook
- * (`SessionView.unwatched`), and why the session holds back a reload of it
- * (`SessionView.reloadHeld`):
- *
- * - the blocks the reload waits for, each linked to its frame as a
- *   block's waits are (`BlockLink`);
- * - the saved runbook's errors, each with its file and line, as a
- *   misconfigured block's are (`place`);
- * - why the saved runbook could not be read.
- *
- * Each shows as the session's events say, and the held reload and the
- * unsaved session go when one clears them. None shows once the window
- * stopped following the session, since nothing reloads or saves then. The words are plain: the old app
- * held no reload back, and its watch-mode spec says nothing of either.
- * Each message is the system's or the runbook's words, so each invisible
- * character in one is marked where it is (`ScriptText`).
- */
 import { type DocumentView, didYouMean, place, type ReloadHeld } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
 import { useEnded, useNotSaved, useReloadHeld, useUnwatched } from "./following.ts"
@@ -28,9 +8,7 @@ export function WatchNotes({
   document,
   runbook,
 }: {
-  /** The runbook the page draws. */
   readonly document: DocumentView
-  /** The runbook file, which the saved runbook's errors are located in. */
   readonly runbook: string
 }) {
   const held = useReloadHeld()

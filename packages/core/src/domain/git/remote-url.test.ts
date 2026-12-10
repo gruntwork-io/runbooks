@@ -3,9 +3,7 @@ import { gitRemoteOwnerRepo, gitRemoteWebHost, parseGitRemoteUrl } from "./remot
 
 type Parsed = NonNullable<ReturnType<typeof parseGitRemoteUrl>>
 
-/** Remotes that parse, and the parts each must yield. */
 const PARSES: Array<[string, Partial<Parsed>]> = [
-  // https
   [
     "https://github.com/o/r.git",
     {
@@ -31,7 +29,6 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
     "http://gitlab.local/g/sub/p.git",
     { scheme: "http", host: "gitlab.local", path: "/g/sub/p.git" },
   ],
-  // ssh://
   [
     "ssh://git@host.example.com:2222/o/r.git",
     {
@@ -50,7 +47,6 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
   ["ssh://Git.Example.com/o/r", { hostname: "git.example.com", user: undefined }],
   ["git://git.example.com/o/r.git", { scheme: "git", host: "git.example.com" }],
   ["file:///srv/git/o/r.git", { scheme: "file", hostname: "", host: "", path: "/srv/git/o/r.git" }],
-  // scp-like
   [
     "git@github.com:o/r.git",
     {
@@ -68,23 +64,19 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
   ],
   ["github.com:o/r", { user: undefined, host: "github.com", path: "o/r" }],
   ["git@GitHub.com:o/r", { hostname: "github.com" }],
-  // A plain host's colon starts the path: 2222 is a directory, not a port.
   [
     "git@host:2222/o/r.git",
     { hostname: "host", port: undefined, host: "host", path: "2222/o/r.git" },
   ],
   ["git@host:/srv/o/r.git", { host: "host", path: "/srv/o/r.git" }],
-  // IPv6 literals, normalized as URL.hostname normalizes them
   ["git@[::1]:o/r.git", { user: "git", hostname: "[::1]", host: "[::1]", path: "o/r.git" }],
   ["[::1]:o/r.git", { user: undefined, hostname: "[::1]", path: "o/r.git" }],
   ["git@[2001:DB8:0:0::1]:o/r", { hostname: "[2001:db8::1]" }],
-  // git's bracketed host:port spelling
   [
     "git@[gitlab.corp:2222]:grp/proj.git",
     { hostname: "gitlab.corp", port: "2222", host: "gitlab.corp:2222", path: "grp/proj.git" },
   ],
   ["git@[gitlab.corp]:grp/proj.git", { hostname: "gitlab.corp", port: undefined }],
-  // ...where the user may sit inside the brackets: git runs `ssh -p 2222 git@gitlab.corp`
   [
     "[git@gitlab.corp:2222]:platform/infra.git",
     {
@@ -109,7 +101,6 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
   ["[git@::1]:o/r.git", { user: "git", hostname: "[::1]", port: undefined, path: "o/r.git" }],
 ]
 
-/** Remotes that must not parse, with the reason. */
 const REJECTS: Array<[string, string]> = [
   ["", "empty"],
   ["not-a-url", "no scheme and no colon"],
@@ -118,7 +109,6 @@ const REJECTS: Array<[string, string]> = [
   ["C:/repos/o/r", "Windows drive path"],
   ["ext::sh -c touch% /tmp/pwned", "remote helper"],
   ["fd::17/foo", "remote helper"],
-  // leading `-`: git or ssh would read an option
   ["-u@host:x", "leading -"],
   ["--upload-pack=touch /tmp/x:o/r", "leading -"],
   ["-oProxyCommand=evil:o/r", "leading -"],
@@ -130,7 +120,6 @@ const REJECTS: Array<[string, string]> = [
   ["ssh://-oProxyCommand=evil/o/r", "URL host starts with -"],
   ["ssh://-oProxyCommand=evil@host/o/r", "URL user starts with -"],
   ["https://-evil.example.com/o/r", "URL host starts with -"],
-  // `[`, `]` and `@` never belong to a plain host
   ["a@b@host:o/r", "@ inside the host"],
   ["git@ho[st:o/r", "[ inside the host"],
   ["git@host]:o/r", "] inside the host"],
@@ -142,14 +131,11 @@ const REJECTS: Array<[string, string]> = [
   ["[git@gitlab.corp:2222:x]:o/r", "neither IPv6 nor host:port"],
   ["git@[git@gitlab.corp]:o/r", "a user both outside and inside the brackets"],
   ["[a@b@gitlab.corp]:o/r", "@ inside the bracketed user"],
-  // IPv6 zone ids: git hands them to ssh, but no URL can carry one, so there is
-  // no web host to name (see gitRemoteWebHost)
   ["git@[fe80::1%eth0]:g/p.git", "IPv6 zone id"],
   ["[git@fe80::1%eth0]:g/p.git", "IPv6 zone id"],
   ["[fe80::1%eth0]:g/p.git", "IPv6 zone id"],
   ["ssh://git@[fe80::1%25eth0]/g/p.git", "IPv6 zone id"],
   ["git@host:", "no path"],
-  // characters the WHATWG parser would silently drop or rewrite
   [" git@host:o/r", "leading whitespace"],
   ["https://git\nhub.com/o/r", "newline"],
   ["https://github.com\\@evil.example/o/r", "backslash"],
@@ -161,7 +147,6 @@ describe("parseGitRemoteUrl", () => {
   it.each(PARSES)("parses %s", (raw, expected) => {
     const parsed = parseGitRemoteUrl(raw)
     expect(parsed).toBeDefined()
-    // A key expected to be undefined must be absent from the result.
     const present = Object.entries(expected).filter(([, value]) => value !== undefined)
     expect(parsed).toMatchObject(Object.fromEntries(present))
     for (const [key, value] of Object.entries(expected)) {
@@ -181,17 +166,14 @@ describe("parseGitRemoteUrl", () => {
 
 describe("gitRemoteWebHost", () => {
   it.each([
-    // http(s): URL.host, port included, the origin withGitHttpAuth sends a token to
     ["https://github.com/o/r.git", "github.com"],
     ["https://gitlab.example.com:8443/g/p.git", "gitlab.example.com:8443"],
     ["https://github.com:443/o/r", "github.com"],
     ["https://x-access-token:secret@github.com/o/r.git", "github.com"],
     ["https://[::1]:8443/o/r.git", "[::1]:8443"],
     ["http://gitlab.local/g/sub/p.git", "gitlab.local"],
-    // ...even where parseGitRemoteUrl refuses the URL: git still pushes to it
     ["http://127.0.0.1:8080/o\\r.git", "127.0.0.1:8080"],
     ["https://ghes.corp/o/r\u00a0.git", "ghes.corp"],
-    // ssh, git and scp-like: the hostname alone, since the port is not a web port
     ["ssh://git@host.example.com:2222/o/r.git", "host.example.com"],
     ["ssh://git@[::1]:2222/o/r.git", "[::1]"],
     ["git://git.example.com:9418/o/r.git", "git.example.com"],
@@ -201,7 +183,6 @@ describe("gitRemoteWebHost", () => {
     ["[git@gitlab.corp:2222]:platform/infra.git", "gitlab.corp"],
     ["[git@::1]:o/r.git", "[::1]"],
     ["git@host:2222/o/r.git", "host"],
-    // the host an https request to it reaches: an IDN name as punycode
     ["git@bücher.example:o/r.git", "xn--bcher-kva.example"],
   ])("%s → %s", (raw, host) => {
     expect(gitRemoteWebHost(raw)).toBe(host)
@@ -219,8 +200,6 @@ describe("gitRemoteWebHost", () => {
     "git@[fe80::1%eth0]:g/p.git",
     "ssh://git@[fe80::1%25eth0]/g/p.git",
     "https://[fe80::1%25eth0]/g/p.git",
-    // names the URL parser would read only part of as the host, or none of:
-    // a client handed `https://ho%st` could fall back to a default instance
     "git@ho%st:g/p.git",
     "git@exa#mple.com:g/p.git",
     "git@a?b:g/p.git",
@@ -247,7 +226,6 @@ describe("gitRemoteOwnerRepo", () => {
     ["ssh://git@[::1]:2222/o/r.git", "o", "r"],
     ["git@[gitlab.corp:2222]:grp/sub/proj.git", "grp/sub", "proj"],
     ["[git@gitlab.corp:2222]:platform/infra.git", "platform", "infra"],
-    // scp-like: the digits are a directory, so they belong to the owner
     ["git@host:2222/o/r.git", "2222/o", "r"],
   ])("%s → %s / %s", (raw, owner, repo) => {
     expect(gitRemoteOwnerRepo(raw)).toEqual({ owner, repo })

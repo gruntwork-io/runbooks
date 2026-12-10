@@ -13,18 +13,9 @@ import path from "node:path"
 import { Schema } from "effect"
 import * as blocks from "@runbooks/blocks"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
+import { STOP_GRACE_MS } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { EXIT, TestReport, ValidateReport } from "./contract.ts"
 import { tempFolder } from "./test-utils/runCliForTest.ts"
-
-// The `runbooks` binary as a person runs it, over the registry it ships
-// with and the Node layers: `runbooks test` runs a runbook's scripts with no
-// window. It gets PATH from this process's environment and nothing else, a
-// home folder of its own, and no bun cache, so the test sees what it writes.
-//
-// The fixture is Command's end-to-end runbook. Each of its steps checks
-// something Command promises (outputs, envFrom, env values, the run's
-// folder, the log helpers, a failing exit code), so a Command that breaks
-// one fails this test.
 
 const MAIN = path.join(import.meta.dirname, "main.ts")
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/end-to-end")
@@ -40,7 +31,6 @@ afterEach(() => {
 })
 
 describe("runbooks test", () => {
-  /** Runs `runbooks test` on a copy of the fixture, its test file `testFile` if given. */
   const runTest = (testFile?: string) => {
     const runbook = path.join(folder.path, "end-to-end")
     const home = path.join(folder.path, "home")
@@ -60,7 +50,6 @@ describe("runbooks test", () => {
     expect(ran.stdout).toContain("✓ end-to-end")
     expect(ran.stdout).toContain("Results: 1 passed, 0 failed, 0 skipped")
     expect(ran.status).toBe(0)
-    // The scripts ran in the run's folder: nothing was written beside the runbook.
     expect(readdirSync(runbook).sort()).toEqual(["runbook.mdx", "runbook_test.yml", "scripts"])
     expect(readdirSync(home)).toEqual([])
   })
@@ -76,9 +65,6 @@ describe("runbooks test", () => {
   })
 })
 
-// TMPDIR as a person may have left it: a file, a folder they can't write
-// to, or a folder that is gone. Each command opens its runbooks in a
-// temporary folder, so neither can run, and says what to set.
 describe("a TMPDIR runbooks can't make a folder in", () => {
   const CASES = [
     ["a file", "ENOTDIR", (at: string) => writeFileSync(at, "")],
@@ -127,9 +113,6 @@ describe("a TMPDIR runbooks can't make a folder in", () => {
       })
 })
 
-// This binary is the test runner, and 0.35.0's had no `open` either: the
-// `runbooks` the app installs starts the app (the launcher in
-// packages/app-main/src/system/cliInstall.ts) and never runs this entry.
 describe("the test binary has no open", () => {
   const runbooks = (...argv: string[]) =>
     spawnSync(process.execPath, [MAIN, ...argv], {
@@ -172,9 +155,6 @@ describe("the test binary has no open", () => {
   })
 })
 
-// A second signal while `runbooks validate` opens a runbook ends the
-// process before the command closes its temporary folder. The runbook is
-// slow to open: thousands of blocks, each reading a form file of its own.
 describe("stopping runbooks validate at once", () => {
   /** A block whose form is the boilerplate.yml in the folder its `path` names: one a test here may not name. */
   const FORM_TAG = ((registry: Registry) =>
@@ -243,21 +223,14 @@ describe("stopping runbooks validate at once", () => {
     }, 60_000)
 })
 
-// Stopping `runbooks test` with signals, as a person at a terminal and a CI
-// runner do. The fixture's one block runs a script that starts two sleeps in
-// its process group and writes its own pid and theirs to a file, so the test
-// can tell whether any of them outlived the CLI.
 describe("stopping runbooks test", () => {
   const STOP_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/command/testdata/stop")
-  /** How long a stopped script has to end before it is killed: the spawner's grace. */
-  const STOP_GRACE_MILLIS = 5_000
 
   interface Run {
     readonly cli: ChildProcess
     readonly pids: () => ReadonlyArray<number>
     readonly stdout: () => string
     readonly stderr: () => string
-    /** How the CLI ended, once it has. */
     readonly ended: () =>
       | { readonly code: number | null; readonly signal: string | null }
       | undefined
@@ -266,7 +239,6 @@ describe("stopping runbooks test", () => {
   let run: Run | undefined
 
   afterEach(() => {
-    // A failed test may leave the CLI or the script's processes running.
     if (run !== undefined) {
       if (run.ended() === undefined) run.cli.kill("SIGKILL")
       for (const pid of run.pids().filter(alive)) process.kill(pid, "SIGKILL")
@@ -274,14 +246,12 @@ describe("stopping runbooks test", () => {
     }
   })
 
-  /** Whether `pid` is a live process: a zombie waiting to be reaped has ended. */
   function alive(pid: number): boolean {
     const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" })
     const stat = ps.stdout.trim()
     return stat !== "" && !stat.startsWith("Z")
   }
 
-  /** Polls `check` until it holds, and fails the test after `millis`. */
   async function eventually(what: string, millis: number, check: () => boolean): Promise<void> {
     const deadline = Date.now() + millis
     while (!check()) {
@@ -290,11 +260,6 @@ describe("stopping runbooks test", () => {
     }
   }
 
-  /**
-   * Starts `runbooks test --output json` on the runbook, and returns once
-   * its script and the processes it starts are running. `stop` says what
-   * SIGTERM does to them, as `scripts/sleeps.sh` describes.
-   */
   async function start(stop: "ends" | "ignored" | "outlived"): Promise<Run> {
     const runbook = path.join(folder.path, "stop")
     const pidsFile = path.join(folder.path, "pids")
@@ -339,13 +304,10 @@ describe("stopping runbooks test", () => {
     return run
   }
 
-  /** Waits for the CLI to exit, then for every process its script started to end. */
   async function finish(r: Run) {
     await eventually("runbooks test to exit", 30_000, () => r.ended() !== undefined)
     const exitedAt = Date.now()
-    // Each was sent SIGKILL by the time the CLI exited, if not before, so
-    // this only waits for the kernel to finish them. One left running is
-    // asleep for minutes.
+    // Each was sent SIGKILL by the time the CLI exited, so this only waits for the kernel to finish them.
     await eventually("the script's processes to end", 5_000, () => !r.pids().some(alive)).catch(
       () => undefined,
     )
@@ -354,7 +316,6 @@ describe("stopping runbooks test", () => {
 
   const reportOf = (r: Run) => Schema.decodeUnknownSync(TestReport)(JSON.parse(r.stdout()))
 
-  /** Whether the report has been written in full. */
   const reported = (r: Run) => {
     try {
       reportOf(r)
@@ -398,7 +359,6 @@ describe("stopping runbooks test", () => {
     const cleanedFile = path.join(folder.path, "cleaned")
     r.cli.kill("SIGINT")
     await eventually("runbooks test to exit", 30_000, () => r.ended() !== undefined)
-    // The one that cleans up on SIGTERM had the time to before the CLI exited.
     expect(existsSync(cleanedFile) ? readFileSync(cleanedFile, "utf8") : "").toBe("cleaned\n")
     const { code, survivors } = await finish(r)
     expect(survivors).toEqual([])
@@ -413,9 +373,8 @@ describe("stopping runbooks test", () => {
     await eventually("the script to end", 10_000, () => !alive(script))
     r.cli.kill("SIGINT")
     const { code, exitedAt, survivors } = await finish(r)
-    expect(exitedAt - stopped).toBeLessThan(STOP_GRACE_MILLIS)
+    expect(exitedAt - stopped).toBeLessThan(STOP_GRACE_MS)
     expect(survivors).toEqual([])
-    // The report comes once the stop has ended, so there is none.
     expect(reported(r)).toBe(false)
     expect(code).toBe(130)
   }, 60_000)
@@ -428,12 +387,11 @@ describe("stopping runbooks test", () => {
       const r = await start("ignored")
       const stopped = Date.now()
       r.cli.kill("SIGINT")
-      // The CLI waits out the grace of a script that ignores the stop.
       await eventually("the stop", 30_000, () => r.stderr().includes("Stopping:"))
       r.cli.kill(second)
       const ended = await finish(r)
       expect(ended.survivors).toEqual([])
-      expect(ended.exitedAt - stopped).toBeLessThan(STOP_GRACE_MILLIS)
+      expect(ended.exitedAt - stopped).toBeLessThan(STOP_GRACE_MS)
       expect(r.stderr()).toContain("Stopped at once")
       expect(r.stdout()).toBe("")
       expect(ended.code).toBe(code)

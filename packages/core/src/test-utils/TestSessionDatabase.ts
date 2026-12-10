@@ -1,9 +1,3 @@
-/**
- * An in-memory `SessionDatabase` for tests. `sessionDatabaseContract.ts`
- * holds it to the same contract as the SQLite one. A test reads back every
- * row as saved, writes rows as another version would, can make any call
- * fail, or wait, as the disk would, and counts each call.
- */
 import { Deferred, Effect, Layer, Option } from "effect"
 import { SessionDatabaseError } from "../errors/index.ts"
 import {
@@ -17,39 +11,24 @@ import {
 
 export interface MemorySessionDatabase {
   readonly layer: Layer.Layer<SessionDatabase>
-  /** Every session's row, in the order first saved. */
   readonly sessions: () => ReadonlyArray<SessionRow>
-  /** Every session's events, in the order first saved. */
   readonly events: () => ReadonlyArray<EventRow>
-  /** Every runbook's remembered trust, in the order saved. */
   readonly rememberedTrust: () => ReadonlyArray<RememberedTrustRow>
-  /** Saves a runbook's remembered trust as another version, or another program, would have. */
   readonly putRememberedTrust: (row: RememberedTrustRow) => void
-  /** Saves an event as another version of the app would have. False when its session does not exist. */
   readonly put: (row: EventRow) => boolean
-  /** The calls that fail from now on, as a disk error would. */
   readonly failing: Set<keyof SessionDatabaseShape>
-  /** The calls that wait from now on, as a slow disk would, until the test lets them go. */
   readonly holding: Map<keyof SessionDatabaseShape, Hold>
-  /**
-   * Refuses the next save of a session row `matches` picks, once, as a disk
-   * error would, saying `cause` ("disk error" unless a test says). What it
-   * gives is done once it has.
-   */
   readonly refuseSession: (
     matches: (row: SessionRow) => boolean,
     cause?: string,
   ) => Deferred.Deferred<void>
-  /** As `refuseSession`, for an event. */
   readonly refuseEvent: (
     matches: (row: EventRow) => boolean,
     cause?: string,
   ) => Deferred.Deferred<void>
-  /** How many times `name` was called so far, refused or not. */
   readonly calls: (name: keyof SessionDatabaseShape) => number
 }
 
-/** A held call: `reached` once one is waiting, and each waits until `release`. */
 export interface Hold {
   readonly reached: Deferred.Deferred<void>
   readonly release: Deferred.Deferred<void>
@@ -63,24 +42,20 @@ export const makeHold = (): Hold => ({
 const eventKey = (session: string, block: string, kind: string) =>
   JSON.stringify([session, block, kind])
 
-/** A save to refuse once, saying `cause`: the first whose row `matches`, after which `refused` is done. */
 interface Refusal<Row> {
   readonly matches: (row: Row) => boolean
   readonly cause: string
   readonly refused: Deferred.Deferred<void>
 }
 
-/** Takes from `refusals` the first that refuses `row`, if any. */
 const refusalOf = <Row>(refusals: Array<Refusal<Row>>, row: Row): Refusal<Row> | undefined => {
   const at = refusals.findIndex(({ matches }) => matches(row))
   return at === -1 ? undefined : refusals.splice(at, 1)[0]
 }
 
 export function memorySessionDatabase(): MemorySessionDatabase {
-  // A Map keeps each key in the place it was first set, as SQLite keeps a replaced row's rowid.
   const sessions = new Map<string, SessionRow>()
   const events = new Map<string, EventRow>()
-  // Deleted and set again on each save, so the order is the order saved, as SQLite's rowid.
   const remembered = new Map<string, RememberedTrustRow>()
   const remember = (row: RememberedTrustRow) => {
     remembered.delete(row.runbook)
@@ -92,7 +67,6 @@ export function memorySessionDatabase(): MemorySessionDatabase {
   const eventRefusals: Array<Refusal<EventRow>> = []
   const counts = new Map<keyof SessionDatabaseShape, number>()
 
-  /** Runs `run` as the call `name`, unless it is failing, or `refusal` refuses it. */
   const call = <A>(
     name: keyof SessionDatabaseShape,
     run: () => A,
@@ -121,13 +95,11 @@ export function memorySessionDatabase(): MemorySessionDatabase {
       )
     })
 
-  /** Most recently used first; a later session first among those used at once. */
   const byUse = () =>
     Array.from(sessions.values())
       .map((row, place) => ({ row, place }))
       .sort((a, b) => b.row.usedAt - a.row.usedAt || b.place - a.place)
 
-  /** Whether the event was saved: its session must exist, as a foreign key requires. */
   const put = (row: EventRow): boolean => {
     if (!sessions.has(row.session)) return false
     events.set(eventKey(row.session, row.block, row.kind), row)

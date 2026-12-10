@@ -1,8 +1,3 @@
-/**
- * Every fixture's `runbook_test.yml` against the `runbook_test.yml` schema,
- * bound to its runbook through the registry with
- * today's 22 tags (`standIns.ts`), the tags `props.json` lists.
- */
 import { afterAll, describe, expect, it } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -24,7 +19,6 @@ const PROPS: Record<string, ReadonlyArray<string>> = JSON.parse(
   readFileSync(path.join(import.meta.dir, "props.json"), "utf8"),
 )
 
-/** The problems in one fixture: its runbook's that refuse it, or its test file's. */
 function problems(fixture: string): string | undefined {
   const folder = path.join(ROOT, path.dirname(fixture))
   const runbook = path.join(folder, "runbook.mdx")
@@ -43,14 +37,9 @@ function problems(fixture: string): string | undefined {
   return result._tag === "Failure" ? result.failure.message : undefined
 }
 
-/** Where `runbookAsRun` patches its copies. */
 const PATCHED = mkdtempSync(path.join(tmpdir(), "runbooks-fixture-runbooks-"))
 afterAll(() => rmSync(PATCHED, { recursive: true, force: true }))
 
-/**
- * `fixture`'s runbook as the gate runs it: with each behaviour-change patch
- * that changes it applied, to a copy of that one file.
- */
 function runbookAsRun(fixture: string): string {
   const relative = path.join(path.dirname(fixture), "runbook.mdx")
   const original = readFileSync(path.join(ROOT, relative), "utf8")
@@ -78,19 +67,12 @@ function runbookAsRun(fixture: string): string {
   return patched
 }
 
-/**
- * Each output an assertion in `fixture` reads from a block the real registry
- * has, and that the block does not declare in the runbook as the gate runs
- * it, its patches applied. The new tree keeps only a block's declared
- * outputs, so the assertion would fail.
- */
 function undeclaredAssertedOutputs(fixture: string): string[] {
   const runbook = path.join(ROOT, path.dirname(fixture), "runbook.mdx")
   const parsed = parseRunbook(runbookAsRun(fixture), BLOCKS, {
     file: runbook,
     appVersion: appVersion(),
   })
-  // A runbook that does not parse is the decode test's to report.
   if (parsed._tag === "Invalid") return []
   const targets = targetsOf(parsed.document)
   const file = Effect.runSync(
@@ -112,7 +94,7 @@ function undeclaredAssertedOutputs(fixture: string): string[] {
 }
 
 describe("the runbook_test.yml schema, against the fixtures", () => {
-  it("stands in a block or alias for each of today's 22 tags", () => {
+  it("stands in a block or alias for each of 0.35's 22 tags", () => {
     expect(Object.keys(STAND_IN).sort()).toEqual(Object.keys(PROPS).sort())
     const blocks = Object.values(STAND_IN).filter((e): e is AnyBlock => "class" in e)
     expect(blocks).toHaveLength(18)
@@ -128,13 +110,11 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
       appVersion: appVersion(),
     })
     expect(configErrors(parsed).map((e) => `${e.code}: ${e.message}`)).toEqual([])
-    // It names the path it makes the repository in, as the registry asks of a block that does.
     expect(registryProblems(BLOCKS)).toEqual([])
   })
 
   it("warns of no prop a fixture sets on a DirPicker: the four it only shows are props", () => {
     const runbooks = FIXTURES.map((fixture) => path.join(path.dirname(fixture), "runbook.mdx"))
-    // block-outputs and kitchen-sink set all four.
     expect(runbooks).toContain("testdata/feature-demos/block-outputs/runbook.mdx")
     const warned = runbooks.flatMap((runbook) => {
       const file = path.join(ROOT, runbook)

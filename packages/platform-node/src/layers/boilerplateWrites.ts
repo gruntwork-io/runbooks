@@ -1,33 +1,3 @@
-/**
- * Where the boilerplate CLI writes, checked before it runs: a dependency's
- * `output-folder: ../x` escapes the output folder. The CLI
- * renders each dependency's `output-folder`, and each file's and folder's
- * path in a template, as a template, joins it to the output folder and
- * writes there, so a dependency, or a value that is a `../` path in a name,
- * could write anywhere the person can.
- *
- * Everything the CLI writes, for the template and each local dependency of
- * it (for each `for_each` item), must stay inside the output folder the
- * render was given, as written and through any symbolic link on the way.
- * The output folder must be empty or not there yet
- * (`OutputFolderNotEmptyError`): a link already in it, which no name in the
- * template says, could lead a plain name out (`link/f.txt` through `link`,
- * or `file.txt` onto the file a link of that name points to). In an empty
- * one, only a name that holds an action can leave it. A check cannot run
- * the CLI's templates, so each `output-folder` and `template-url`, and each
- * name that holds an action, is filled in exactly, with the values the CLI
- * renders that template with (`valuesOf`), from what it may use: a value by name
- * (`{{ .Name }}`, `{{ .inputs.Name }}`, `{{ .__each__ }}`), and in a config
- * `{{ outputFolder }}` and `{{ templateFolder }}`. A name in a folder the
- * template's `skip_files` skips is not written, so not checked. Anything
- * else is refused, with the reason, and so is a value the check cannot know,
- * a template-url the CLI may fetch, whose own dependencies cannot be read
- * before it is fetched, and one outside the template's folder, which
- * Runbooks did not read: the `<Template>` block renders from a copy of that
- * folder's files alone. A refusal quotes what the template says, never a
- * value, which may be sensitive, and a template-url with its userinfo and
- * each query value redacted (`redactedUrl`), where a credential may be.
- */
 import path from "node:path"
 import { Effect, Predicate, Result, Stream } from "effect"
 import type { FieldType } from "@runbooks/blocks-core/form"
@@ -40,82 +10,42 @@ import {
 import { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
 import type { FileSystemShape } from "@runbooks/core/services/FileSystem"
 
-/** How deep dependencies of dependencies go before the check stops: a cycle, most likely. */
 const MAX_DEPTH = 16
 
-/** How many templates one check reads, a dependency once for each `for_each` item, before it stops. */
 const MAX_TEMPLATES = 1_000
 
-/** How many files and folders one check reads the names of, in all its templates, before it stops. */
 const MAX_ENTRIES = 10_000
 
-/** One template action, `{{ ... }}`, and its code. As in Go, it ends at the first `}}`. */
 const ACTION = /\{\{([^{}]*?)\}\}/g
 
-/** A value by name, or a map's entry in one: `.Name`, `.inputs.Name`. */
 const LOOKUP = /^(?:\.[A-Za-z_]\w*)+$/
 
-/**
- * A folder name in a template-url that no go-getter detector reads as
- * remote: `.`, `..`, or a name with no `.` or `:`. The CLI (v0.17.1,
- * go-getter v1.8.10) fetches more than `x::`, `scheme://` and `git@host:`:
- * `github.com/x/y`, `x.s3.amazonaws.com/y`, `../x.s3.amazonaws.com/y`, and a
- * path holding `www.googleapis.com/storage/` anywhere, absolute ones too.
- * Each detector needs a `.` or a `:` in a folder name.
- */
+/** go-getter v1.8.10 (boilerplate v0.17.1) may read a folder name with a . or : as remote. */
 const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 
-/**
- * A `skip_files` path that skips a folder: its literal name, then `/**`, as
- * `parts/**` or `./parts/**`. Probed: the CLI writes no file under it, at any
- * depth, nor renders its name. The check reads no other form (`parts`,
- * `parts/*`, `parts/`, which the CLI does not skip by), and no entry with an
- * `if` or a `not_path`: their files are checked as if not skipped.
- */
+/** boilerplate v0.17.1 skips a folder only for skip_files' name/**, not name, name/* or name/. */
 const SKIPPED_FOLDER = /^(?:\.\/)?((?:[\w-]+\/)*[\w-]+)\/\*\*$/
 
-/** The variable types whose text the CLI renders as given; it converts a text for any other. */
 const TEXT_TYPES: ReadonlySet<FieldType> = new Set<FieldType>(["string", "enum"])
 
-/** A value the CLI renders a template with that the check cannot know before it runs. */
 const UNKNOWN = Symbol("unknown")
 
-/**
- * The values a template is rendered with, by name, or undefined when the
- * check can know none: a dependency's with var_files, which it does not
- * read, and those of what inherits them.
- */
 type Values = Readonly<Record<string, unknown>> | undefined
 
-/** A variable a template's config or a dependency entry declares, as far as the check reads it. */
 interface Variable {
   readonly name: string
-  /** Its `type`, `string` when it has none. */
   readonly type: FieldType
-  /** Its default, undefined when it has none. */
   readonly default: unknown
 }
 
-/** A template the CLI renders, and what it is given. */
 interface Scope {
   readonly templateFolder: string
   readonly outputFolder: string
-  /**
-   * The values it is given before its variables' defaults: the render's at
-   * the top, its parent's in a dependency that inherits them.
-   */
   readonly given: Values
-  /** The variables its dependency entry declares, which come before its own. */
   readonly declared: ReadonlyArray<Variable>
 }
 
-/**
- * `text` with each action filled in by `fills`, or undefined if any is
- * left: one `fills` cannot fill, or a value that holds an action, which
- * only the CLI can render. A trim marker, `{{- ` or ` -}}`, stays in the
- * code, so no fill reads it: it drops white space beside the action, which
- * can make `.. {{- .Name }}` a `..`.
- */
+/** A trim marker drops the white space beside its action: `.. {{- .Name }}` can render as `..`. */
 function fill(text: string, fills: (code: string) => string | undefined): string | undefined {
   const filled = text.replace(
     ACTION,
@@ -124,7 +54,6 @@ function fill(text: string, fills: (code: string) => string | undefined): string
   return filled.includes("{{") ? undefined : filled
 }
 
-/** The text `code`, a value by name or a map's entry, reads in `values`, if the check knows it. */
 function textAt(values: Values, code: string): string | undefined {
   if (values === undefined || !LOOKUP.test(code)) return undefined
   let at: unknown = values
@@ -135,12 +64,7 @@ function textAt(values: Values, code: string): string | undefined {
   return typeof at === "string" ? at : undefined
 }
 
-/**
- * The values the CLI renders a template with (v0.17.1, probed): those it is
- * given, then for each variable its dependency entry or its config declares
- * that it is not given, the entry's default, else its own. A variable with
- * no default, and a text the variable's type converts, is UNKNOWN.
- */
+/** boilerplate v0.17.1 takes a value given, else the dependency's default, else the config's. */
 function valuesOf(given: Readonly<Record<string, unknown>>, declared: ReadonlyArray<Variable>) {
   const values: Record<string, unknown> = { ...given }
   for (const variable of declared)
@@ -152,11 +76,6 @@ function valuesOf(given: Readonly<Record<string, unknown>>, declared: ReadonlyAr
   return values
 }
 
-/**
- * What a dependency named `name` that inherits is given: its parent's
- * values, its `for_each` item, and UNKNOWN for each variable a value named
- * `<name>.<variable>` sets in it, which the CLI takes from the var file only.
- */
 function inherited(
   values: Readonly<Record<string, unknown>>,
   name: string | undefined,
@@ -171,11 +90,6 @@ function inherited(
   return given
 }
 
-/**
- * Whether the CLI reads `url`, filled in, as a local folder. The template's
- * own folder, which Runbooks chose, may hold any name; each folder name the
- * config adds may not hold a `.` or a `:`.
- */
 function isLocal(url: string, templateFolder: string): boolean {
   const added =
     url === templateFolder
@@ -188,10 +102,8 @@ function isLocal(url: string, templateFolder: string): boolean {
 
 const refused = (message: string) => new RenderError({ message })
 
-/** A forced getter (`git::`) and a scheme (`https://`), which a quoted url keeps. */
 const URL_LEAD = /^(?:[A-Za-z0-9]+::)?(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)?/
 
-/** `query`'s parameters, each value `<redacted>`: a part with no `=` is all value. */
 const redactedQuery = (query: string): string =>
   query
     .split("&")
@@ -200,14 +112,7 @@ const redactedQuery = (query: string): string =>
     )
     .join("&")
 
-/**
- * `url`, a template-url as written, as a refusal quotes it: everything
- * before its last `@` is `<redacted>@`, and after its first `?` each
- * parameter's value is `<redacted>`. A token may be the userinfo
- * (`x-access-token:…@`), and go-getter reads credentials from the query
- * (`sshkey`, `aws_access_key_secret`, a signed URL's signature). Where a `?`
- * comes before that `@`, all after the `@` is the query.
- */
+/** go-getter reads credentials in a URL's userinfo and query: sshkey, aws_access_key_secret. */
 function redactedUrl(url: string): string {
   const lead = URL_LEAD.exec(url)?.[0] ?? ""
   const rest = url.slice(lead.length)
@@ -221,7 +126,6 @@ function redactedUrl(url: string): string {
   return `${lead}${at < 0 ? "" : "<redacted>@"}${after.slice(0, queryAt)}${redactedQuery(after.slice(queryAt))}`
 }
 
-/** The variables `list`, a config's or a dependency entry's `variables`, declares. */
 function variablesOf(
   list: ReadonlyArray<BoilerplateVariable> | null | undefined,
 ): ReadonlyArray<Variable> {
@@ -232,7 +136,6 @@ function variablesOf(
   }))
 }
 
-/** The folders a template's `skip_files` skips, as far as the check reads them. */
 function skippedFolders(list: BoilerplateConfig["skip_files"]): ReadonlyArray<string> {
   return (list ?? []).flatMap((entry) => {
     if (Object.keys(entry).some((key) => key !== "path")) return []
@@ -241,7 +144,6 @@ function skippedFolders(list: BoilerplateConfig["skip_files"]): ReadonlyArray<st
   })
 }
 
-/** The items a dependency's `for_each` or `for_each_reference` gives, or none for one without. */
 function itemsOf(
   dependency: BoilerplateDependency,
   values: Values,
@@ -264,7 +166,6 @@ function itemsOf(
   return items as ReadonlyArray<string | undefined>
 }
 
-/** Fails unless `outputDir` is not there yet or is an empty folder. */
 const checkEmpty = (
   fs: FileSystemShape,
   outputDir: string,
@@ -283,13 +184,6 @@ const checkEmpty = (
       })
   })
 
-/**
- * Fails, before anything is written, if `outputDir` holds anything, or if
- * the boilerplate CLI, rendering the template at `templateDir` with
- * `variables` into `outputDir`, would write outside `outputDir`, fetch a
- * template, or render a dependency outside `readRoot` (the template's own
- * folder, unless given) or not there.
- */
 export const checkWrites = (
   fs: FileSystemShape,
   templateDir: string,
@@ -299,15 +193,12 @@ export const checkWrites = (
 ): Effect.Effect<void, RenderError | OutputFolderNotEmptyError> => {
   const root = path.resolve(outputDir)
   const template = path.resolve(templateDir)
-  /** The folder Runbooks read: no dependency renders from outside it. */
   const top = path.resolve(readRoot ?? templateDir)
   let templates = 0
   let entries = 0
 
-  /** The names in each template folder that hold an action, by the folder, each walked once. */
   const templated = new Map<string, ReadonlyArray<string>>()
 
-  /** The names in `folder` that hold an action: each file's and folder's path in it. */
   const namesIn = (folder: string): Effect.Effect<ReadonlyArray<string>, RenderError> =>
     Effect.gen(function* () {
       const known = templated.get(folder)
@@ -331,11 +222,6 @@ export const checkWrites = (
       return names
     })
 
-  /**
-   * Fails if a file's or folder's name in the template, filled in with
-   * `values`, leaves the output folder. A name under one of `skipped` is not
-   * written.
-   */
   const checkNames = (
     scope: Scope,
     values: Values,
@@ -354,7 +240,6 @@ export const checkWrites = (
           return yield* refused(
             `${of} is filled in to an absolute path. A file's or folder's name must stay inside the output folder.`,
           )
-        // The CLI joins the name to the output folder, `..` and all.
         if (!(yield* fs.isContainedInReal(path.join(scope.outputFolder, name), root)))
           return yield* refused(
             `${of} is filled in to a path outside the output folder ${root}. A file's or folder's name must stay inside it.`,
@@ -365,7 +250,6 @@ export const checkWrites = (
   const check = (scope: Scope, depth: number): Effect.Effect<void, RenderError> =>
     Effect.gen(function* () {
       const config = path.join(scope.templateFolder, "boilerplate.yml")
-      // A template with no config: the CLI renders nothing, and says why.
       if (!(yield* fs.exists(config))) return
       if (depth > MAX_DEPTH)
         return yield* refused(
@@ -417,7 +301,6 @@ export const checkWrites = (
             return yield* refused(
               `${of} writes to "${folder}", which Runbooks cannot check before rendering. A dependency's output-folder may use only {{ outputFolder }}, {{ templateFolder }}, a value by name and {{ .__each__ }}.`,
             )
-          // Contained as written (`..` applied first) and through every link on the way.
           const written = path.resolve(scope.outputFolder, into)
           if (!(yield* fs.isContainedInReal(written, root)))
             return yield* refused(
@@ -433,8 +316,6 @@ export const checkWrites = (
             return yield* refused(
               `${of} renders "${redactedUrl(url)}", which the boilerplate CLI may fetch from elsewhere. Runbooks renders only local templates, whose dependencies it can check before rendering: write the template-url from {{ templateFolder }}, as "{{ templateFolder }}/shared", or as a relative path whose folder names hold no "." or ":", as "./shared".`,
             )
-          // Inside the folder Runbooks read, with `..` read as the CLI joins it and
-          // as the kernel does, and through every link on the way.
           const at = path.isAbsolute(from) ? from : `${scope.templateFolder}/${from}`
           if (!(yield* fs.isContainedInReal(at, top)))
             return yield* refused(
@@ -442,7 +323,6 @@ export const checkWrites = (
                 ? `${of} renders "${redactedUrl(url)}", a folder outside the template's folder, which Runbooks didn't read, so the template can't render it. Keep the dependency inside the template's folder, as "{{ templateFolder }}/shared" or "./shared".`
                 : `${of} renders "${redactedUrl(url)}", a folder outside the runbook's folder, which Runbooks didn't read, so the template can't render it. Keep the dependency in the runbook's folder, as "../shared" or "{{ templateFolder }}/../shared".`,
             )
-          // The <Template> block's copy holds only the folders it named.
           if (readRoot !== undefined && !(yield* fs.exists(at)))
             return yield* refused(
               `${of} renders "${redactedUrl(url)}", a folder Runbooks didn't read, so the template can't render it. Runbooks reads a dependency's folder when its template-url is a relative path, or one from {{ templateFolder }}, with no other value in it, as "../shared" or "{{ templateFolder }}/../shared".`,

@@ -25,22 +25,17 @@ import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { azureTenantsNeeds, azureTenantsProp } from "@runbooks/core/domain/exec/scriptTask"
 import { memoryPluginProcess } from "@runbooks/core/plugin/memory"
-import type {
-  BlockView,
-  DocumentView,
-  EngineClient,
-  EventEnvelope,
-  SessionId,
-} from "@runbooks/core/protocol"
+import type { BlockView, EngineClient } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
+import { once, openTrusted, type TrustedSession } from "@runbooks/core/test-utils/credentialSession"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
+import { asCredential, asTask, statusOf, viewWhen } from "@runbooks/core/test-utils/views"
 import { type AzureAuthProps, azureAuth, instruction, request, tenantIdProblem } from "./block.ts"
 import {
   AZURE_FAKE,
@@ -55,21 +50,13 @@ import {
   WORKLOAD,
 } from "./fake.ts"
 
-// AzureAuth's request and instruction from its props, and the props the
-// parser refuses; then the block through the engine against the fake
-// Azure provider, as a window drives it: the real parser and session,
-// over an in-memory file system, with each call the engine makes of the
-// provider recorded.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, AzureAuth: azureAuth }
 
 const blockId = Schema.decodeSync(BlockId)
-/** A tenant's name in a list, as the plugin writes it with Azure's display name and domain: both, with a dot between. */
 const CONTOSO_NAME = "Fake Contoso · fakecontoso.onmicrosoft.com"
 const FABRIKAM_NAME = "Fake Fabrikam · fakefabrikam.onmicrosoft.com"
 const TITLE = { title: "Sign in to Azure" }
-/** Its props, decoded, with the title every AzureAuth must have. */
 const props = (p: object) => Schema.decodeUnknownSync(azureAuth.props)({ ...TITLE, ...p })
 
 const TENANT = "00000000-0000-0000-0000-00000000000a"
@@ -94,7 +81,7 @@ describe("AzureAuth's request", () => {
     })
   })
 
-  it("names each method's button in today's words, Authenticate where it gives none", () => {
+  it("names each method's button, Authenticate where it gives none", () => {
     const looks = request(props({})).methodLooks ?? {}
     expect(
       Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
@@ -105,7 +92,7 @@ describe("AzureAuth's request", () => {
     })
   })
 
-  it("draws each tab with today's icon, and the two that sign in in a browser with a line saying how", () => {
+  it("draws the az login tab with a terminal icon, the device code tab with a smartphone and the service principal with a key, and the two that sign in in a browser with a line saying how", () => {
     const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(
         Object.entries(looks ?? {}).map(([method, look]) => [
@@ -126,7 +113,7 @@ describe("AzureAuth's request", () => {
     })
   })
 
-  it("gives each tab's Tenant ID, and the service principal's fields, today's placeholders and help", () => {
+  it("gives each tab's Tenant ID an example ID or domain and help for a guest, and the service principal an example client ID and an example certificate path with a file picker and help", () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const tenant = {
@@ -371,7 +358,6 @@ describe("AzureAuth's request", () => {
 })
 
 describe("AzureAuth's props, as the parser reports them", () => {
-  /** Each configuration error in `runbook`, with its code, line, prop and message. */
   const errorsIn = (...blocks: ReadonlyArray<string>) =>
     configErrors(
       parseRunbook(blocks.join("\n\n"), REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }),
@@ -624,7 +610,6 @@ describe("AzureAuth's tenants", () => {
     expect(errors[0]?.message).toContain("64")
     expect(errors[1]?.message).toContain("billing")
     expect(errors[2]?.message).toContain("billing")
-    // What the author wrote is not echoed whole.
     expect(errors.every(({ message }) => message.length < 600)).toBe(true)
   })
 
@@ -653,6 +638,10 @@ describe("AzureAuth's tenants", () => {
 })
 
 describe("a task's azureTenants, checked against the AzureAuth in its envFrom", () => {
+  it("looks for the scope AzureAuth declares", () => {
+    expect(azureTenantsNeeds.scope).toBe(azureAuth.scope)
+  })
+
   const errorsIn = (...blocks: ReadonlyArray<string>) =>
     configErrors(
       parseRunbook(
@@ -756,10 +745,8 @@ describe("AzureAuth's tenants against the fake", () => {
           }
         }),
     )
-    // Idle, waiting for the person: not Blocked on the probe its tenants read.
     expect(seen.signedOut.status).toEqual({ _tag: "Idle" })
     expect(seen.probe.status._tag).toBe("Done")
-    // The probe's output moved what tenants reads, and the sign-in was not started over.
     expect(seen.after.credential?._tag).toBe("Ready")
     expect(seen.configures).toBe(1)
   })
@@ -774,7 +761,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     `<Pick id="pick" value="${FABRIKAM}" />`,
   ].join("\n")
 
-  /** Signs in with the browser, as a user who reaches both tenants, and keeps Fake Contoso with no subscription. */
   const signInAtContoso = (s: Opened) =>
     Effect.gen(function* () {
       yield* once(s, "azure", "SignedOut")
@@ -784,7 +770,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       yield* once(s, "azure", "Ready")
     })
 
-  /** The block's rows once none is unchecked and `until` holds of them. */
   const rowsWhen = (s: Opened, until: (rows: ReadonlyArray<ReachRow>) => boolean) =>
     Effect.map(
       viewWhen(
@@ -828,7 +813,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
         return { first, firstChecks, second, checks: reaches(s).map((call) => call.params) }
       }),
     )
-    // Its own tenant is checked at once; billing waits for the step that gives its id, which it names.
     expect(seen.first).toEqual([
       { role: "landing zone", id: CONTOSO, name: "Fake Contoso", status: "reachable" },
       {
@@ -840,7 +824,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       },
     ])
     expect(seen.firstChecks).toEqual([{ level: "tenant", ids: [CONTOSO] }])
-    // Then that one tenant alone, which wants multi-factor authentication.
     expect(seen.second?.[1]).toEqual({
       role: "billing",
       label: "Billing",
@@ -856,7 +839,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     ])
   })
 
-  /** The block's credential state, as its view has it. */
   const stateOf = (s: Opened) =>
     Effect.map(s.view("azure"), (view) => asCredential(view).credential)
 
@@ -960,7 +942,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
         yield* signInAtContoso(s)
         yield* ran(s, "pick")
         yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
-        // Only a tenant it can fix is offered: the landing zone's is reachable, "nobody" is no role.
         const refused = [
           yield* act(s, "azure", { _tag: "SignInTo", role: "landing zone" }),
           yield* act(s, "azure", { _tag: "SignInTo", role: "nobody" }),
@@ -986,14 +967,12 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       ["landing zone", "reachable"],
       ["billing", "reachable"],
     ])
-    // Signed in to the one tenant, then each tenant asked about again, in one check.
     expect(seen.calls.map(({ method, params }) => [method, params])).toEqual([
       ["reach", { level: "tenant", ids: [CONTOSO] }],
       ["reach", { level: "tenant", ids: [FABRIKAM] }],
       ["signInTo", { level: "tenant", id: FABRIKAM }],
       ["reach", { level: "tenant", ids: [CONTOSO, FABRIKAM] }],
     ])
-    // Not Ready while it signed in, and the tenant it chose is the one it has after.
     const states = seen.sent.flatMap(({ event }) =>
       event._tag === "CredentialChanged" ? [event.state] : [],
     )
@@ -1036,12 +1015,10 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     })
     expect(seen.cancelled).toEqual({ _tag: "Accepted" })
     expect(seen.after.credential).toMatchObject({ _tag: "Ready", reach: seen.before })
-    // The two checks before it, and none after.
     expect(seen.checks).toBe(2)
   })
 
   it("offers no sign-in to a tenant for a service principal, which has no user to sign in", async () => {
-    // A service principal that reaches both tenants, with Fake Fabrikam asking for MFA.
     const reaching: FakeScript = {
       ...AZURE_FAKE,
       logins: AZURE_FAKE.logins.map((login) =>
@@ -1139,7 +1116,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.taken).toEqual({ _tag: "Accepted" })
   })
 
-  /** What a run of `needy` got of the roles' variables, as it reported them. */
   const envOf = (runbook: string, steps: ReadonlyArray<string>) =>
     trusted(runbook, (s) =>
       Effect.gen(function* () {
@@ -1156,12 +1132,10 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(known).toEqual(
       shown({ TENANTS: `AZURE_TENANT_BILLING=${FABRIKAM} AZURE_TENANT_LANDING_ZONE=${CONTOSO}` }),
     )
-    // The step that gives billing's id has not run: its variable is empty, and the run goes on.
     const pending = await envOf(`${ROWS}\n\n${needy}`, [])
     expect(pending).toEqual(
       shown({ TENANTS: `AZURE_TENANT_BILLING= AZURE_TENANT_LANDING_ZONE=${CONTOSO}` }),
     )
-    // An optional role whose id comes to nothing is not needed.
     const empty = await envOf(`${ROWS.replace(`value="${FABRIKAM}"`, 'value=""')}\n\n${needy}`, [
       "pick",
     ])
@@ -1217,7 +1191,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
   })
 
   it("checks the roles a run needs as it is asked to run, and does not start it, or fail it, for a tenant the sign-in lost", async () => {
-    // Fake Contoso answers reachable until a later login elsewhere makes it refuse.
     const refused: Record<string, "needsSignIn"> = {}
     const script: FakeScript = { ...AZURE_FAKE, reach: { level: "tenant", refused } }
     const seen = await trusted(
@@ -1246,13 +1219,11 @@ describe("AzureAuth's tenant rows, against the fake", () => {
         by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
       },
     })
-    // Not run: no run failed, and its status says what it waits for.
     expect(seen.view.status).toEqual({
       _tag: "Blocked",
       by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
     })
     expect(seen.view.outputs).toEqual({})
-    // The check was of the role it needs alone, the one the run asked for.
     expect(seen.after.slice(seen.before)).toEqual([{ level: "tenant", ids: [CONTOSO] }])
   })
 
@@ -1267,7 +1238,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
           yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
           const asked = yield* s.agent.RunBlock({ session: s.session, block: blockId("own_step") })
           if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
-          // A login elsewhere made the tenant refuse while the approval waited.
           refused[CONTOSO] = "needsSignIn"
           const before = reaches(s).length
           yield* Effect.result(
@@ -1290,19 +1260,15 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       undefined,
       script,
     )
-    // The run did not start, and no failed run is recorded: the block says what it waits for.
     expect(seen.view.status).toEqual({
       _tag: "Blocked",
       by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
     })
     expect(seen.view.outputs).toEqual({})
-    // The approval is used up: it asks for nothing now.
     expect(seen.view.approval).toBeUndefined()
-    // The tenant the run needs was asked about as the person approved.
     expect(seen.checked).toEqual([{ level: "tenant", ids: [CONTOSO] }])
   })
 
-  /** A provider whose tenant checks never answer once `armed`, as a plugin that hangs. */
   const hangs =
     (armed: () => boolean) =>
     (provider: CredentialProvider): CredentialProvider => ({
@@ -1444,12 +1410,10 @@ describe("AzureAuth's tenant rows, against the fake", () => {
             by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
           },
         })
-        // The provider was asked about the landing zone's tenant alone, and the run's variable for the role is empty.
         expect(seen.asked.every((id) => id === CONTOSO)).toBe(true)
         expect(JSON.stringify(seen.otherOutputs)).toContain(
           "AZURE_TENANT_BILLING= AZURE_TENANT_LANDING_ZONE=",
         )
-        // No state carries the id: a row is a line, not the text the runbook gave.
         expect(seen.largestState).toBeLessThan(3_000)
       })
     }
@@ -1637,7 +1601,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
             s.client.RunBlock({ session: s.session, block: blockId("own_step") }),
           )
           yield* viewWhen(s, "azure", asCredential, () => late)
-          // The login ends, and another takes its place, while the provider has not answered.
           yield* act(s, "azure", { _tag: "SignOut" })
           yield* once(s, "azure", "SignedOut")
           yield* signInAtContoso(s)
@@ -1660,7 +1623,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       AZURE_FAKE,
       stale,
     )
-    // No state ever showed the answer the old login's check gave late.
     expect(seen).not.toContain("needsMfa")
     expect(seen.at(-1)).toBe("reachable")
   })
@@ -1690,7 +1652,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
             act(s, "azure", { _tag: "ChangeTarget", level: "tenant" }),
           )
           yield* viewWhen(s, "azure", asCredential, () => asked)
-          // The id of billing's tenant becomes known meanwhile: its row changes, the login does not.
           yield* ran(s, "pick")
           yield* rowsWhen(s, (rows) => rows[1]?.id !== undefined)
           yield* Deferred.succeed(listing, undefined)
@@ -1768,13 +1729,12 @@ describe("AzureAuth's tenant rows, against the fake", () => {
         )
       }),
     )
-    // From the first answer for billing on, no row goes back to unchecked: none had been asked before.
     const asked = seen.findIndex((rows) => rows[1] === "needsMfa")
     expect(asked).toBeGreaterThan(-1)
     expect(seen.slice(asked).flat()).not.toContain("unchecked")
   })
 
-  it("is Unavailable, saying to update the app, when the provider does not check tenants and the block lists roles, and works as before when it lists none", async () => {
+  it("is Unavailable, saying to update the app, when the provider does not check tenants and the block lists roles, and is SignedOut when it lists none", async () => {
     const { reach, ...plain } = AZURE_FAKE
     expect(reach).toBeDefined()
     const listing = await trusted(
@@ -1825,7 +1785,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       }),
     )
     expect(seen.asked._tag).toBe("AwaitingApproval")
-    // The card names the tenant the sign-in is for.
     expect(seen.card).toEqual({
       approval: expect.any(String),
       block: blockId("azure"),
@@ -1908,7 +1867,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       { level: "tenant", ids: [CONTOSO, FABRIKAM] },
     ])
     expect(seen.rows?.[1]?.status).toBe("needsMfa")
-    // From billing's first answer on, no row was unchecked.
     const first = seen.statuses.findIndex((rows) => rows[1] === "needsMfa")
     expect(seen.statuses.slice(first).flat()).not.toContain("unchecked")
   })
@@ -2052,7 +2010,6 @@ describe("AzureAuth's instruction", () => {
   })
 })
 
-/** A task that publishes the fake's client secret as ARM_CLIENT_SECRET, as a script that makes a service principal does, or fails with `exitCode`. */
 const createSp = defineTask({
   name: "CreateSp",
   since: "0.1.0",
@@ -2071,7 +2028,6 @@ const createSp = defineTask({
   instruction: () => [],
 })
 
-/** A task that runs until it is cancelled, and takes the sign-in's login while it does. */
 const hold = defineTask({
   name: "Hold",
   since: "0.1.0",
@@ -2087,7 +2043,6 @@ const hold = defineTask({
   instruction: () => [],
 })
 
-/** A task that gives the tenant ID of the one tenant `value` names, for a role's id to read. */
 const pick = defineTask({
   name: "Pick",
   since: "0.1.0",
@@ -2103,7 +2058,6 @@ const pick = defineTask({
   instruction: () => [],
 })
 
-/** A task that names the roles of the tenants it acts in, as Command and Check do, and reports the variables it got for them. */
 const needy = defineTask({
   name: "Needy",
   since: "0.1.0",
@@ -2129,7 +2083,6 @@ const needy = defineTask({
   reaches: azureTenantsNeeds,
 })
 
-/** The Azure names a run of it gets, the tenant and subscription it gets, and whether its secret is the fake's. */
 const probe = defineTask({
   name: "Probe",
   since: "0.1.0",
@@ -2169,7 +2122,6 @@ const probe = defineTask({
   instruction: () => [],
 })
 
-/** Outputs as a view shows them: none here is sensitive. */
 const shown = (outputs: { readonly [key: string]: string }) =>
   Object.fromEntries(
     Object.entries(outputs).map(([key, value]) => [key, { _tag: "Shown", value }] as const),
@@ -2180,41 +2132,23 @@ const WAITING_FOR_CREATE_SP: BlockStatus = {
   by: [{ _tag: "WaitingFor", block: blockId("create_sp"), capability: "run" }],
 }
 
-/** A call the engine made of the Azure provider. */
 interface Call {
   readonly method: string
   readonly params: { readonly [name: string]: unknown }
 }
 
-interface Opened {
-  readonly client: EngineClient
-  /** The same session, as an agent drives it. */
+interface Opened extends TrustedSession {
   readonly agent: EngineClient
-  readonly session: SessionId
-  readonly document: () => Effect.Effect<DocumentView, unknown>
-  readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** Every event the session has sent since it was trusted, as it would cross to a window. */
-  readonly sent: () => Effect.Effect<ReadonlyArray<EventEnvelope>>
-  /** Each call the engine has made of the Azure provider so far, in order. */
   readonly calls: () => ReadonlyArray<Call>
-  /** The environment each Azure provider started with, in order. */
   readonly started: () => ReadonlyArray<{ readonly [name: string]: string }>
 }
 
-/**
- * A trusted session of `runbook` against the fake Azure provider, with
- * `environment` as the process's. The provider is the fake, its calls
- * recorded on their way to it.
- */
 const trusted = <A>(
   runbook: string,
   use: (s: Opened) => Effect.Effect<A, unknown>,
   environment: Record<string, string> = {},
-  /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
   systemTrust?: SystemTrustShape,
-  /** The fake Azure provider's script. */
   script: FakeScript = AZURE_FAKE,
-  /** Makes one of the provider's calls late, or never answered, as each provider opens. */
   wrap: (provider: CredentialProvider) => CredentialProvider = (provider) => provider,
   /** When a form's readers get its values: after its first Submit, the app's default, unless "live". */
   formValues?: "live",
@@ -2228,7 +2162,6 @@ const trusted = <A>(
           started.push(env)
           return Effect.map(fakeCredentialPlugin(() => script)(env), (fake) => ({
             answer: (method, params, notify) => {
-              // reach and signInTo are recorded where the provider is asked, below.
               if (method !== "reach" && method !== "signInTo")
                 calls.push({ method, params: params as Call["params"] })
               return fake.answer(method, params, notify)
@@ -2238,7 +2171,6 @@ const trusted = <A>(
       }),
     ),
   )
-  // The provider's reach and signInTo are recorded as they are asked, before `wrap` makes them late or never answered.
   const providers = Layer.effect(
     CredentialProviders,
     Effect.gen(function* () {
@@ -2274,26 +2206,11 @@ const trusted = <A>(
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* makeInProcessClient("person")
         const agent = yield* makeInProcessClient("agent")
-        const open = yield* client.OpenSession({ path: RUNBOOK })
-        if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
-        const { session } = open.session
-        yield* client.TrustSession({ session, hash: open.session.trust.hash })
-        const { sequence } = yield* client.GetSession({ session })
+        const s = yield* openTrusted(RUNBOOK)
         return yield* use({
-          client,
+          ...s,
           agent,
-          session,
-          document: () => client.GetDocument({ session }),
-          view: (block) => client.GetBlock({ session, block: blockId(block) }),
-          // Each event since the trust, replayed from the session's log.
-          sent: () =>
-            Stream.runCollect(
-              client
-                .Events({ session, ...(sequence === undefined ? {} : { after: sequence }) })
-                .pipe(Stream.interruptWhen(Effect.sleep("200 millis"))),
-            ).pipe(Effect.orDie),
           calls: () => [...calls],
           started: () => [...started],
         })
@@ -2332,36 +2249,6 @@ const trusted = <A>(
   )
 }
 
-/** The sign-in block's view once its credential is in state `tag`. */
-const once = (s: Opened, block: string, tag: string) =>
-  Effect.gen(function* () {
-    for (;;) {
-      const view = asCredential(yield* s.view(block))
-      if (view.credential?._tag === tag) return view
-      yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
-    }
-  })
-
-/**
- * The block's view, of the class `as` takes, once `done` holds of it, or as
- * it is after 500 looks. A look returns as soon as the block changes, or is
- * not running.
- */
-const viewWhen = <V extends BlockView>(
-  s: Opened,
-  block: string,
-  as: (view: BlockView) => V,
-  done: (view: V) => boolean,
-) =>
-  Effect.gen(function* () {
-    for (let tries = 1; ; tries++) {
-      const view = as(yield* s.view(block))
-      if (done(view) || tries === 500) return view
-      yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
-    }
-  })
-
-/** The task's view once it is done or failed. */
 const ran = (s: Opened, block: string) =>
   Effect.gen(function* () {
     yield* s.client.RunBlock({ session: s.session, block: blockId(block) })
@@ -2382,7 +2269,6 @@ const act = (
 const redacted = (fields: { readonly [name: string]: string }) =>
   Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, Redacted.make(value)]))
 
-/** Signs in as the fake's service principal with its client secret, in Fake Contoso. */
 const signInWithSecret = (s: Opened, block: string) =>
   act(s, block, {
     _tag: "SignIn",
@@ -2390,7 +2276,6 @@ const signInWithSecret = (s: Opened, block: string) =>
     fields: redacted({ clientId: CLIENT_ID, tenantId: CONTOSO, clientSecret: SECRET }),
   })
 
-/** Chooses `id` at `level`, once the block offers that level. */
 const choose = (s: Opened, block: string, level: string, id: string | null) =>
   Effect.gen(function* () {
     const choosing = yield* viewWhen(
@@ -2403,7 +2288,6 @@ const choose = (s: Opened, block: string, level: string, id: string | null) =>
     return choosing
   })
 
-/** A provider whose sign-in to one more target never ends once `armed`, as for a person who never finishes it. */
 const neverSignsIn =
   (armed: () => boolean) =>
   (provider: CredentialProvider): CredentialProvider => ({
@@ -2449,7 +2333,6 @@ describe("AzureAuth against the fake", () => {
         },
       ],
     })
-    // The tenant came with the secret: only the subscription is asked, and it may be none.
     expect(choosing.credential).toMatchObject({
       _tag: "ChoosingTarget",
       level: { name: "subscription", optional: true },
@@ -2471,11 +2354,9 @@ describe("AzureAuth against the fake", () => {
       },
     })
     expect(ready.status).toEqual({ _tag: "Done", outcome: "success" })
-    // Identity only: the tenant and subscription, not the secret.
     expect(ready.outputs).toEqual(
       shown({ AZURE_TENANT_ID: CONTOSO, AZURE_SUBSCRIPTION_ID: WORKLOAD }),
     )
-    // Its own title heads it.
     expect(document.blocks[0]).toMatchObject({
       _tag: "Configured",
       class: "credential",
@@ -2523,7 +2404,6 @@ describe("AzureAuth against the fake", () => {
       },
     })
     expect(ready.outputs).toEqual(shown({ AZURE_TENANT_ID: CONTOSO }))
-    // The provider gets the token the person typed, and the field it typed it in.
     expect(signIn?.params).toMatchObject({
       method: "service_principal",
       fields: { clientId: CI_CLIENT_ID, tenantId: CONTOSO, federatedToken: FEDERATED_TOKEN },
@@ -2617,7 +2497,6 @@ describe("AzureAuth against the fake", () => {
     expect(without.outputs).toEqual(
       shown({ NAMES: "", TENANT: "", SUBSCRIPTION: "", THE_FAKE_SECRET: "false" }),
     )
-    // The provider starts with the machine's own Azure names, which detection reads.
     expect(started).toHaveLength(1)
     expect(started[0]).toMatchObject(machine)
   })
@@ -2686,16 +2565,13 @@ describe("AzureAuth against the fake", () => {
               .map((call) => call.params),
           }
         }),
-      // The secret in the environment is the service principal's, in Fake Contoso.
       { ARM_CLIENT_SECRET: SECRET },
     )
-    // The az login holds Reader only: the service principal in the environment holds Owner.
     expect(states.owner.credential).toMatchObject({
       _tag: "Found",
       source: "env",
       identity: { principal: CLIENT_ID },
     })
-    // Neither login reaches Fake Fabrikam, so it waits for the person, the tenant filled in.
     expect(states.fabrikam.credential).toMatchObject({
       _tag: "SignedOut",
       methods: [
@@ -2704,7 +2580,6 @@ describe("AzureAuth against the fake", () => {
         { name: "service_principal", defaults: { tenantId: FABRIKAM } },
       ],
     })
-    // The engine asks of one source at a time, with the block's roles and pin.
     const owner = [{ kind: "roles", roles: [{ role: "Owner", scope: "/" }] }]
     const fabrikam = { tenant: FABRIKAM }
     expect(states.detects).toHaveLength(4)
@@ -2837,7 +2712,6 @@ describe("AzureAuth against the fake", () => {
         const after = defaultsOf(
           yield* viewWhen(s, "azure", asCredential, (view) => defaultsOf(view)?.[0] === CONTOSO),
         )
-        // Typed again, after a Submit, not yet submitted.
         yield* s.client.SetValues({ ...where, values: { Tenant: FABRIKAM } })
         const edited = defaultsOf(yield* s.view("azure"))
         yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
@@ -2847,11 +2721,9 @@ describe("AzureAuth against the fake", () => {
       }),
     )
     expect(seen.before).toEqual([FABRIKAM, FABRIKAM, FABRIKAM])
-    // Typed, not yet submitted: it has the form as it starts, then as its latest Submit took it.
     expect(seen.typed).toEqual(seen.before)
     expect(seen.after).toEqual([CONTOSO, CONTOSO, CONTOSO])
     expect(seen.edited).toEqual(seen.after)
-    // The tenant and subscription the form gives are pinned: Azure CLI selects them without asking.
     expect(seen.ready.credential).toMatchObject({
       _tag: "Ready",
       identity: {
@@ -2912,7 +2784,6 @@ describe("AzureAuth against the fake", () => {
           'is refused once filled: it is "public" or "usgovernment": the Azure cloud the block signs in to',
       },
     })
-    // Refused before the provider was asked anything.
     expect(seen.configuredBefore).toBe(0)
     expect(seen.configures).toEqual([{ cloud: "usgovernment" }])
     expect(seen.ready.outputs["ARM_ENVIRONMENT"]).toEqual({ _tag: "Shown", value: "usgovernment" })
@@ -2943,7 +2814,6 @@ describe("AzureAuth against the fake", () => {
         { id: FABRIKAM, name: FABRIKAM_NAME },
       ],
     })
-    // Only the subscriptions in the tenant it chose.
     expect(chosen.subscription.credential).toMatchObject({
       level: { name: "subscription" },
       options: [
@@ -2971,7 +2841,6 @@ describe("AzureAuth against the fake", () => {
           const tenant = yield* choose(s, "azure", "tenant", FABRIKAM)
           yield* choose(s, "azure", "subscription", null)
           const ready = yield* once(s, "azure", "Ready")
-          // The states it moved through, from the session's log: the fake prompts at once.
           const states = (yield* s.sent()).flatMap(({ event }) =>
             event._tag === "CredentialChanged" ? [event.state] : [],
           )
@@ -3000,7 +2869,6 @@ describe("AzureAuth against the fake", () => {
 
 describe("AzureAuth's Change tenant, against the fake", () => {
   const CLI = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />'
-  /** Signs in with the Azure CLI's browser sign-in in Fake Contoso's Management subscription. */
   const signedIn = (s: Opened) =>
     Effect.gen(function* () {
       yield* once(s, "azure", "SignedOut")
@@ -3028,7 +2896,7 @@ describe("AzureAuth's Change tenant, against the fake", () => {
     })
   })
 
-  it("offers no change of tenant where the subscription is pinned and the tenant is not, as today's app doesn't, since the pair may not exist", async () => {
+  it("offers no change of tenant where the subscription is pinned and the tenant is not, since the pair may not exist", async () => {
     expect(request(props({ subscriptionId: MANAGEMENT })).changeFixedFor).toEqual({
       tenant: IdentityKind.literals,
     })
@@ -3086,7 +2954,6 @@ describe("AzureAuth's Change tenant, against the fake", () => {
         act(s, "azure", { _tag: "ChangeTarget", level: "tenant" }),
         act(s, "azure", { _tag: "ChooseTarget", level: "tenant", id: CONTOSO }),
       ])
-    // A subscription pinned with no tenant: another tenant may not hold it.
     const subscription = await trusted(PINNED_SUBSCRIPTION, (s) =>
       Effect.gen(function* () {
         yield* once(s, "azure", "SignedOut")
@@ -3097,7 +2964,6 @@ describe("AzureAuth's Change tenant, against the fake", () => {
       }),
     )
     expect(subscription).toEqual([notOffered([]), notOffered([])])
-    // A service principal with no tenant pin: it is in the one tenant it signed in to.
     const principal = await trusted(SP, (s) =>
       Effect.gen(function* () {
         yield* once(s, "azure", "SignedOut")
@@ -3137,7 +3003,6 @@ describe("AzureAuth's Change tenant, against the fake", () => {
     expect(seen.cancelled.credential).toEqual(seen.before.credential)
     expect(seen.cancelled.outputs).toEqual(seen.before.outputs)
     expect(seen.cancelled.status).toEqual(seen.before.status)
-    // The subscription chosen in the tenant it left is not marked in the new one.
     expect(seen.subscriptions.credential).toMatchObject({
       level: { name: "subscription" },
       options: [
@@ -3198,7 +3063,6 @@ describe("AzureAuth's Change tenant, against the fake", () => {
 })
 
 describe("AzureAuth, when the login it detects is in a tenant that wants the person", () => {
-  /** A user whose az login is in Fake Fabrikam, which wants multi-factor authentication. */
   const MFA = "fake-azure-mfa-0001"
   const DETECTING = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} />'
 
@@ -3233,7 +3097,6 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
   })
 
   it("names the domain, and no tenant, when the block pins by domain a tenant the login is not in", async () => {
-    // A user whose az login is in another tenant: the fake knows it by this token.
     const view = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="fakefabrikam.onmicrosoft.com" />`,
       (s) => once(s, "azure", "SignedOut"),
@@ -3285,7 +3148,6 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
         (s) =>
           Effect.gen(function* () {
             const asked = yield* once(s, "azure", "SignedOut")
-            // The window sends the fields as its form shows them, the tab's defaults as the view gives them.
             const form =
               asked.credential?._tag === "SignedOut"
                 ? asked.credential.methods.find((method) => method.name === "cli")?.defaults
@@ -3385,7 +3247,6 @@ describe("AzureAuth, signing in to the tenant it pins by its domain, which wants
 })
 
 describe("AzureAuth, refusing a Tenant ID typed in capitals that names another tenant than the pin", () => {
-  /** Signs in with the Azure CLI tab's Tenant ID as `typed`, and gives the block's view once it is refused or chooses. */
   const typing = (pinned: string, typed: string) =>
     trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenantId="${pinned}" />`,
@@ -3444,7 +3305,6 @@ describe("AzureAuth, refusing a Tenant ID typed in capitals that names another t
 })
 
 describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals", () => {
-  /** Each way the plugin takes a pin of Fake Fabrikam: its domain, in either case, and its id in capitals. */
   const PINS = [
     "fakefabrikam.onmicrosoft.com",
     "FakeFabrikam.OnMicrosoft.com",
@@ -3454,7 +3314,6 @@ describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals",
     `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${pinned}" />`
   const MFA = "fake-azure-mfa-0001"
 
-  /** The block's view once it is Ready, or signed out with a reason. */
   const readyOrRefused = (s: Opened) =>
     viewWhen(
       s,
@@ -3539,7 +3398,6 @@ describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals",
 })
 
 describe("AzureAuth, pinned to a subscription by its name", () => {
-  /** The name of a subscription the plugin matches, as it matches its id, without regard to case. */
   const NAMES = ["Fake Workload", "fake WORKLOAD"]
 
   const readyOrRefused = (s: Opened) =>
@@ -3601,13 +3459,11 @@ describe("AzureAuth, pinned to a subscription by its name", () => {
 
 describe("AzureAuth's picker, when the tenant it chose wants the person", () => {
   const CLI = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />'
-  /** The fake's script with the sign-in to a tenant waiting for the person, who never finishes it. */
   const WAITING: FakeScript = {
     ...AZURE_FAKE,
     reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, waits: true },
   }
 
-  /** Signs in with the browser and chooses Fabrikam, whose subscriptions the plugin lists only once the person signs in to it. */
   const chooseFabrikam = (s: Opened) =>
     Effect.gen(function* () {
       yield* once(s, "azure", "SignedOut")
@@ -3615,7 +3471,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       yield* choose(s, "azure", "tenant", FABRIKAM)
     })
 
-  /** A block that lists billing's tenant, which a step names and the fake refuses until the person signs in to it. */
   const ROWS_NEEDING_BILLING = [
     '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[',
     '  { role: "landing zone" },',
@@ -3624,7 +3479,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     `<Pick id="pick" value="${FABRIKAM}" />`,
   ].join("\n")
 
-  /** The block's view once it is choosing a target that wants the person. */
   const needing = (s: Opened) =>
     viewWhen(
       s,
@@ -3634,7 +3488,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
         view.credential?._tag === "ChoosingTarget" && view.credential.needsSignIn !== undefined,
     )
 
-  /** Signs in and changes to Fabrikam from Contoso, as far as the plugin refuses it. */
   const changeToFabrikam = (s: Opened) =>
     Effect.gen(function* () {
       yield* once(s, "azure", "SignedOut")
@@ -3673,9 +3526,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
         message: "Sign in to Fake Fabrikam to use it: this sign-in holds no account there.",
       },
     })
-    // Not Ready, so nothing that needs the login runs on a tenant it was not given.
     expect(seen.view.status).toEqual({ _tag: "Idle" })
-    // The plugin refused to list its subscriptions, so nothing was committed.
     expect(seen.selects).toEqual([])
     expect(seen.listed.map((call) => call.params)).toContainEqual({
       level: "subscription",
@@ -3683,7 +3534,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     })
   })
 
-  /** The fake's script with Fabrikam named `name` in the list the picker shows. */
   const fabrikamNamed = (name: string): FakeScript => ({
     ...AZURE_FAKE,
     targets: {
@@ -3770,7 +3620,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       undefined,
       huge,
     )
-    // A sign-in the app can't ask for is an error the block shows, as any refusal is.
     expect(seen.view.credential).toMatchObject({
       _tag: "SignedOut",
       lastError: { kind: "interactionRequired", message: "Sign in to it to use it." },
@@ -3853,7 +3702,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(Option.getOrUndefined(seen)).toEqual({ started: "Started", cancelled: "cancelled" })
   })
 
-  /** The fake's script with a select of Fabrikam that always asks for a sign-in to it, as a plugin that never takes the person's. */
   const STUBBORN: FakeScript = {
     ...AZURE_FAKE,
     refuse: {
@@ -3942,7 +3790,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(seen.ready.outputs).toEqual(
       shown({ AZURE_TENANT_ID: FABRIKAM, AZURE_SUBSCRIPTION_ID: FABRIKAM_PROD }),
     )
-    // Refused once, then taken once the person signed in.
     expect(seen.selects).toHaveLength(2)
   })
 
@@ -3967,7 +3814,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       purpose: { _tag: "Choice", level: "tenant", target: { id: FABRIKAM, name: FABRIKAM_NAME } },
       waiting: true,
     })
-    // The subscriptions of the tenant it signed in to, and the choice goes on to commit.
     expect(seen.subscriptions.credential).toMatchObject({
       level: { name: "subscription" },
       chosen: { tenant: { id: FABRIKAM } },
@@ -4190,7 +4036,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     const dropping: FakeScript = {
       ...AZURE_FAKE,
       reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: "succeeds" },
-      // Its own saved values find no login either, so nothing can put the choice back.
       refuse: { detect: { kind: "accessDenied", message: "No login in those values." } },
     }
     const seen = await trusted(
@@ -4286,13 +4131,11 @@ describe("AzureAuth's title", () => {
           }
         }),
     )
-    // Waiting on nothing the title reads: the probe runs only once it is signed in.
     expect(seen.signedOut.status).toEqual({ _tag: "Idle" })
     const written = "Signed in for {{ .outputs.probe.SUBSCRIPTION }}"
     expect(seen.document.blocks[0]).toMatchObject({ class: "credential", title: written })
     expect(seen.before).toEqual([{ index: 0, title: written }])
     expect(seen.shown).toEqual([{ index: 0, title: `Signed in for ${MANAGEMENT}` }])
-    // Still signed in, by the one provider it opened.
     expect(seen.after.credential?._tag).toBe("Ready")
     expect(seen.configures).toBe(1)
   })
@@ -4302,7 +4145,6 @@ describe("AzureAuth after the system's trust store is read again", () => {
   it("opens its plugin again on each Check again, with main's CA bundle once a read found a CA, with no custom CA set", async () => {
     let file: string | undefined
     const systemTrust: SystemTrustShape = {
-      // The first read finds a CA the store lacked at start.
       reread: Effect.sync(() => {
         file = "/data/plugins-ca-bundle-1.pem"
         return Option.none()
@@ -4310,7 +4152,6 @@ describe("AzureAuth after the system's trust store is read again", () => {
       caBundleFile: Effect.sync(() => Option.fromUndefinedOr(file)),
     }
     const seen = await trusted(
-      // Detection in the environment alone, which holds no login: it is SignedOut.
       '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} />',
       (s) =>
         Effect.gen(function* () {

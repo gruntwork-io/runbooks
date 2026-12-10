@@ -15,7 +15,6 @@ const saved = (session: string, name: string, path: string) =>
     runbookFound: true,
   })
 
-// As the engine lists them: the most recently used first.
 const LISTED = [
   saved("s1", "calm-cedar", "/work/network/runbook.mdx"),
   saved("s2", "brave-badger", "/work/deploy/runbook.mdx"),

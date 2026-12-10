@@ -1,10 +1,3 @@
-/**
- * The cold read of the OS trust store with a real child, pipe and spawner:
- * coldReadSystemPems' own script, run by this test's Bun, which runs an
- * `-e` script as the app's binary does with ELECTRON_RUN_AS_NODE. The store
- * is the one stand-in: a preload (BUN_OPTIONS) makes the child's
- * getCACertificates("system") answer with a synthetic one.
- */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import fs from "node:fs"
 import os from "node:os"
@@ -20,7 +13,6 @@ beforeEach(() => {
 })
 afterEach(() => fs.rmSync(folder, { recursive: true, force: true }))
 
-/** What a cold read of a child whose store is `store` gives. */
 const readOf = (store: ReadonlyArray<string>) => {
   const storeFile = path.join(folder, "store.json")
   const preload = path.join(folder, "fake-system-store.cjs")

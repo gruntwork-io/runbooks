@@ -1,41 +1,16 @@
-/**
- * Finish in the window, end to end: Finish's test runbooks
- * (blocks/finish/testdata) opened in place and trusted through the trust
- * prompt, then run in the window as their runbook_test.yml runs them,
- * block by block, with the Finish button: each block's status, log and
- * outputs as the window shows them, and "Running the final check..." while
- * one runs. Then Finish's view: its next steps and success message only
- * once it passes, and the confetti as it does. Then the session: a warning
- * leaves it to resume, and a clean pass finishes it, so the runbook's next
- * open is a new one. In instruction mode, a Finish the person marks done
- * finishes it the same way, with the confetti, and a step's mark is kept
- * until then.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust, INSECURE_SESSION_KEY } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "finish", "testdata", name)
 
-/** Lets Linux's hardcoded key encrypt, where there is no secret service (saved-sessions.spec.ts). */
-const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
-
-/** The trust prompt, which a new session shows and a resumed trusted one does not. */
 const prompt = (page: Page) => page.getByRole("region", { name: "Trust this runbook" })
 
-/** The confetti's canvas, which the library puts in the page's body while it falls (packages/ui/src/celebrate.ts). */
 const confetti = (page: Page) => page.locator("body > canvas")
 
-/**
- * Waits two of the page's frames: what the view does as it draws, the
- * confetti's canvas among it, is done by then, so a canvas not there is
- * one that did not come. A check after it counts once: one that waited
- * would pass once the confetti fell on its own, in about 3 seconds.
- */
+/** Two frames, not longer: a longer wait would pass once the confetti fell on its own, after about 3 seconds. */
 const drawn = (page: Page) =>
   page.evaluate(
     () =>
@@ -59,10 +34,8 @@ test.describe("Finish in the window", () => {
 
     await expect(done).toHaveAttribute("data-status", "Idle")
     await expect(done.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
-    // checked reads setup's variables.
     await expect(checked.getByText("Waiting for:")).toBeVisible()
 
-    // No final check: nothing runs, so its run's log is empty.
     await done.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(done).toHaveAttribute("data-status", "Done")
     await expect(done).toHaveAttribute("data-outcome", "success")
@@ -83,9 +56,7 @@ test.describe("Finish in the window", () => {
 
     await warned.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(warned).toHaveAttribute("data-outcome", "warning")
-    // Its warnMessage, in place of "Done, with warnings".
     await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
-    // The log_warn line alone: the log holds only what the script printed.
     await expect(warned.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[WARN\] +one service is still starting\n$/,
     )
@@ -94,14 +65,12 @@ test.describe("Finish in the window", () => {
     await expect(failed.locator(".block-status")).toHaveText(
       "Failed: The script exited with code 1.",
     )
-    // A failed final check can run again.
     await expect(failed.getByRole("button", { name: "Finish", exact: true })).toBeVisible()
   })
 
   test("says Running the final check... while one runs, and offers Stop, with Finish off", async ({
     launch,
   }, testInfo) => {
-    // The final check waits for this file (blocks/finish/testdata/waits).
     const go = testInfo.outputPath("go")
     fs.mkdirSync(path.dirname(go), { recursive: true })
     const { page } = await launch({ args: [testdata("waits")], env: { FINISH_GO_FILE: go } })
@@ -122,15 +91,14 @@ test.describe("Finish in the window", () => {
   test("a warning leaves the session to resume when the runbook opens again; a clean pass finishes it, so the next open is a new session", async ({
     launch,
   }) => {
-    const first = await launch({ args: [testdata("end-to-end")], env: INSECURE_KEY })
+    const first = await launch({ args: [testdata("end-to-end")], env: INSECURE_SESSION_KEY })
     await trust(first.page)
     const warned = first.page.locator("#runbook-block-warned")
     await warned.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
     await first.app.close()
 
-    // Resumed: trusted as it was left, the warning still there.
-    const second = await launch({ args: [testdata("end-to-end")], env: INSECURE_KEY })
+    const second = await launch({ args: [testdata("end-to-end")], env: INSECURE_SESSION_KEY })
     await expect(second.page.locator("#runbook-block-warned .block-status")).toHaveText(
       "Finished, with something to look at",
     )
@@ -141,8 +109,7 @@ test.describe("Finish in the window", () => {
     await expect(done).toHaveAttribute("data-outcome", "success")
     await second.app.close()
 
-    // Finished, so not resumed: a new session, which asks for trust again and has run nothing.
-    const third = await launch({ args: [testdata("end-to-end")], env: INSECURE_KEY })
+    const third = await launch({ args: [testdata("end-to-end")], env: INSECURE_SESSION_KEY })
     await expect(prompt(third.page)).toBeVisible()
     await trust(third.page)
     await expect(third.page.locator("#runbook-block-done")).toHaveAttribute("data-status", "Idle")
@@ -154,7 +121,7 @@ test.describe("Finish in the window", () => {
   }) => {
     const instructed = {
       args: [testdata("end-to-end")],
-      env: INSECURE_KEY,
+      env: INSECURE_SESSION_KEY,
       settings: { instructionMode: true },
     }
     const first = await launch(instructed)
@@ -163,21 +130,18 @@ test.describe("Finish in the window", () => {
     await expect(setup).toHaveAttribute("data-completed", "true")
     await first.app.close()
 
-    // Resumed, the mark kept: nothing ran, and nothing was trusted.
     const second = await launch(instructed)
     await expect(second.page.locator("#runbook-block-setup")).toHaveAttribute(
       "data-completed",
       "true",
     )
     const done = second.page.locator("#runbook-block-done")
-    // Untrusted, it waits for trust, which a mark doesn't need.
     await expect(done).toHaveAttribute("data-status", "Blocked")
     await done.getByRole("button", { name: "Mark as done", pressed: false }).click()
     await expect(done).toHaveAttribute("data-completed", "true")
     await expect(confetti(second.page)).toHaveCount(1)
     await second.app.close()
 
-    // Finished, so not resumed: a new session, its blocks drawn with no mark.
     const third = await launch(instructed)
     const setupAgain = third.page.locator("#runbook-block-setup")
     await expect(setupAgain).toHaveAttribute("data-status", "Blocked")
@@ -203,7 +167,6 @@ test.describe("Finish in the window", () => {
     await expect(done.getByText("You finished this runbook!")).toBeVisible()
     await expect(done.getByText("Next: tell your team.")).toBeVisible()
     await expect(confetti(page)).toHaveCount(1)
-    // Cleared at once, well before it would fall on its own.
     await page.keyboard.press("Escape")
     await expect(confetti(page)).toHaveCount(0, { timeout: 1000 })
 
@@ -252,7 +215,6 @@ test.describe("Finish in the window", () => {
     expect(await confetti(page).count()).toBe(0)
     await page.emulateMedia({ reducedMotion: "no-preference" })
 
-    // Folded as it finishes, it is drawn again, passed, when opened.
     await folds.getByRole("button", { name: "Finish", exact: true }).click()
     await folds.getByRole("button", { name: "Open" }).click()
     await expect(folds.getByText("You finished this runbook!")).toBeVisible()

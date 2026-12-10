@@ -5,7 +5,6 @@ import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
 import { installDom } from "../testDom.ts"
 
-// The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { Sessions } = await import("./sessionsDialog.tsx")
@@ -14,9 +13,6 @@ const { makeSessionRequests } = await import("./requests.ts")
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { flushSync } = await import("react-dom")
-
-// The Sessions dialog and Reset Session, over a main that answers the
-// engine's commands as JSON.
 
 const id = Schema.decodeSync(SessionId)
 const SHOWN = id("0199a5c2-7e3b-7c4d-9a1f-000000000001")
@@ -39,7 +35,6 @@ const current = Schema.decodeUnknownSync(SessionSummary)({
 
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
 
-/** A saved session as `ListSavedSessions` sends it. */
 const saved = (
   session: string,
   name: string,
@@ -56,7 +51,6 @@ const saved = (
   ...fields,
 })
 
-/** The engine lists these, the most recently used first. */
 const LISTED = {
   sessions: [
     saved(SHOWN, "brave-badger", DEPLOY, { open: true, usedAt: hoursAgo(0) }),
@@ -71,7 +65,6 @@ const LISTED = {
   more: false,
 }
 
-/** The session view `GetSession` sends: one block, running when `running`. */
 const viewWith = (running: boolean) => ({
   session: SHOWN,
   name: "brave-badger",
@@ -91,7 +84,6 @@ const viewWith = (running: boolean) => ({
   warnings: [],
 })
 
-/** An answer that opened `session`. */
 const openedAs = (session: string) => ({ _tag: "Opened", session: { ...viewWith(false), session } })
 
 type Answers = Readonly<Record<string, (payload: unknown) => unknown>>
@@ -104,13 +96,7 @@ const DEFAULTS: Answers = {
   DeleteSavedSession: () => ({ _tag: "Deleted" }),
 }
 
-// As Chromium does for a click the person makes, the page commits what a
-// click's handler changed before `document` hears the click: it runs the
-// microtasks, where React commits, after each listener, and React's
-// listener is on `body`, under `html`. jsdom runs every listener of a click
-// a test dispatches first, which hides a dialog that reads, as `document`
-// hears the click, state the click changed (Radix decides there whether a
-// press began outside it).
+// Chromium commits React's state after each click listener; jsdom commits after all, hiding what Radix reads.
 const commitClick = () => flushSync(() => {})
 beforeEach(() => document.documentElement.addEventListener("click", commitClick))
 
@@ -127,7 +113,6 @@ const clientOf = async (main: FakeMain): Promise<EngineClient> => {
   return Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
 }
 
-/** The dialog over a main that answers as `answers` say, `DEFAULTS` otherwise, the window showing `shown`. */
 const sessionsOf = async (answers: Answers = {}, shown: SessionSummary | null = current) => {
   const all = { ...DEFAULTS, ...answers }
   const main = fakeMain((tag, payload) => all[tag]?.(payload))
@@ -143,12 +128,10 @@ const sessionsOf = async (answers: Answers = {}, shown: SessionSummary | null = 
     />
   )
   const { rerender } = render(showing(shown ?? undefined))
-  /** Opens the dialog, as File > Switch Session… does, and waits for its list. */
   const open = async () => {
     act(() => requests.switchSession())
     await within(dialog()).findByText("brave-badger")
   }
-  /** Has the window show `session`, as it does once it asks again after a switch or a reset. */
   const show = (session: SessionSummary) => rerender(showing(session))
   return { main, opened, requests, open, show }
 }
@@ -156,11 +139,6 @@ const sessionsOf = async (answers: Answers = {}, shown: SessionSummary | null = 
 const asked = (main: FakeMain, tag: string) =>
   main.asked.filter((sent) => sent.tag === tag).map(({ payload }) => payload)
 
-/**
- * Gives the window a moment to do what it must not: a test of something
- * that happens waits for it instead (`waitFor`, `find*`), however long the
- * page takes to draw.
- */
 const nothingFollows = () =>
   act(async () => {
     await new Promise((resolve) => {
@@ -190,9 +168,7 @@ describe("the Sessions dialog", () => {
     ).toEqual(["brave-badgerOpenUsed just now", "quiet-otterFinishedUsed 3 hours ago"])
     expect(row("calm-cedar").textContent).toBe("calm-cedarUsed 2 hours ago")
     expect(row("swift-heron").textContent).toContain("Its runbook is gone, so it can't be opened.")
-    // Find in page leaves the dialog out, as the window's other dialogs.
     expect(findTextRanges(document.body, "calm-cedar")).toEqual([])
-    // The shown one, one an agent has open, and one with no runbook can't be opened from here.
     for (const name of ["brave-badger", "lucky-comet", "swift-heron"])
       expect(row(name)).toHaveProperty("disabled", true)
     for (const name of ["calm-cedar", "quiet-otter"])
@@ -200,7 +176,7 @@ describe("the Sessions dialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filter sessions" }))
   })
 
-  it("is as wide as today's: the kit dialog's 32rem from a small window up", async () => {
+  it("is as wide as the kit dialog's 32rem from a small window up", async () => {
     const { open } = await sessionsOf()
     await open()
     const classes = dialog().className.split(" ")
@@ -261,7 +237,6 @@ describe("the Sessions dialog", () => {
     expect(confirm.textContent).toContain(
       "A script is still running. Switching to calm-cedar stops it.",
     )
-    // Its two answers, and no Close beside them, as today's AlertDialog.
     expect(
       within(confirm)
         .getAllByRole("button")
@@ -276,9 +251,7 @@ describe("the Sessions dialog", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull()
     expect(asked(main, "ResumeSession")).toEqual([])
     expect(row("calm-cedar")).toHaveProperty("disabled", false)
-    // The Sessions dialog stays, and its row has the focus back.
     await waitFor(() => expect(document.activeElement).toBe(row("calm-cedar")))
-    // Escape and a click beside the ask keep the script running too, and only close the ask.
     for (const keeping of [
       () => user.keyboard("{Escape}"),
       () => user.click(screen.getByTestId("sessions-confirm-backdrop")),
@@ -353,7 +326,6 @@ describe("the Sessions dialog", () => {
     let answerRunning: (() => void) | undefined
     let checks = 0
     const { main, opened, open } = await sessionsOf({
-      // No script running at the first switch; the second waits to say one is.
       GetSession: () =>
         ++checks === 1
           ? viewWith(false)
@@ -365,7 +337,6 @@ describe("the Sessions dialog", () => {
           answerResume = () => resolve(fails({ _tag: "UnknownSession", session: OLDER }))
         }),
     })
-    // Why it did not open, said once the list closed and opened again: the new list shows none.
     await open()
     await user.click(row("quiet-otter"))
     await waitFor(() => expect(answerResume).toBeDefined())
@@ -375,7 +346,6 @@ describe("the Sessions dialog", () => {
     act(() => answerResume?.())
     await nothingFollows()
     expect(within(dialog()).queryByRole("alert")).toBeNull()
-    // A script running, said once the list closed: the person left the switch, so nothing asks.
     await user.click(row("calm-cedar"))
     await waitFor(() => expect(answerRunning).toBeDefined())
     await user.keyboard("{Escape}")
@@ -465,9 +435,7 @@ describe("the Sessions dialog", () => {
         warnings: [],
       },
       [OLDER]: fails({ _tag: "UnknownSession", session: OLDER }),
-      // The shown session closed meanwhile.
       [OTHER2]: fails({ _tag: "UnknownSession", session: SHOWN }),
-      // An agent opened it since the dialog listed it.
       [TAKEN]: { _tag: "SessionOpen" },
     }
     const { opened, open } = await sessionsOf({
@@ -486,7 +454,6 @@ describe("the Sessions dialog", () => {
     expect((await within(dialog()).findByRole("alert")).textContent).toBe(
       "The runbook has errors, so calm-cedar can't be opened: Unexpected end of file.",
     )
-    // Each answer replaces the one before it.
     const says = (sentence: string) =>
       waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toBe(sentence))
     await user.click(row("quiet-otter"))
@@ -501,9 +468,7 @@ describe("the Sessions dialog", () => {
   it("says which session is being opened or closed elsewhere when a switch finds one busy, and keeps the shown one", async () => {
     const user = userEvent.setup()
     const answers: Record<string, unknown> = {
-      // Another window is opening it.
       [OLDER]: fails({ _tag: "SessionBusy", session: OLDER }),
-      // Another window is resetting the shown session.
       [OTHER]: fails({ _tag: "SessionBusy", session: SHOWN }),
     }
     const { opened, open } = await sessionsOf({
@@ -523,7 +488,6 @@ describe("the Sessions dialog", () => {
     const user = userEvent.setup()
     const results: Record<string, unknown> = {
       [OTHER]: { _tag: "NotTrashed", message: "The session was kept: the trash is full." },
-      // Already gone from the engine: gone from the list too.
       [GONE]: fails({ _tag: "UnknownSession", session: GONE }),
     }
     const { main, open } = await sessionsOf({
@@ -531,7 +495,6 @@ describe("the Sessions dialog", () => {
         results[(payload as { session: string }).session] ?? { _tag: "Deleted" },
     })
     await open()
-    // An open session can't be deleted.
     for (const name of ["brave-badger", "lucky-comet"])
       expect(within(dialog()).getByRole("button", { name: `Delete ${name}` })).toHaveProperty(
         "disabled",
@@ -641,7 +604,6 @@ describe("the Sessions dialog", () => {
     const { main, open } = await sessionsOf()
     const styles = document.querySelectorAll("style").length
     await open()
-    // Modal to the person and to assistive technology, with no <style>, which the CSP refuses.
     expect(dialog().getAttribute("aria-modal")).toBe("true")
     expect(document.querySelectorAll("style").length).toBe(styles)
     await user.keyboard("{Escape}")
@@ -686,7 +648,6 @@ describe("the Sessions dialog", () => {
     try {
       act(() => opener.focus())
       await open()
-      // As Shift+Tab from the dialog itself sends it: a click there lands on the backdrop.
       act(() => elsewhere.focus())
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
       await nothingFollows()
@@ -710,11 +671,7 @@ describe("the Sessions dialog", () => {
   })
 })
 
-/**
- * Closes the window, and the engine under it, with a call it made still
- * unanswered, as a window does when it closes mid-call. A promise that
- * rejects with nothing to catch it fails the test it rejects in.
- */
+/** A promise that rejects with nothing to catch it fails the test it rejects in. */
 const closeMidCall = async () => {
   cleanup()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
@@ -823,8 +780,6 @@ describe("Reset Session", () => {
     const fresh = [FRESH, OTHER2]
     let answer: (() => void) | undefined
     const { main, opened, requests, show } = await sessionsOf({
-      // As the engine does, it refuses a reset of a session that is not open, or that
-      // another reset is replacing.
       ResetSession: (payload) => {
         const { session } = payload as { session: string }
         if (session !== open) return fails({ _tag: "UnknownSession", session })
@@ -838,21 +793,17 @@ describe("Reset Session", () => {
         })
       },
     })
-    // A double click on Start new session.
     act(() => requests.resetSession())
     act(() => requests.resetSession())
     await waitFor(() => expect(answer).toBeDefined())
-    // Again while the engine starts the new session.
     act(() => requests.resetSession())
     await nothingFollows()
     act(() => answer?.())
     await waitFor(() => expect(opened).toEqual([FRESH]))
-    // Again before the window has asked what is shown now.
     act(() => requests.resetSession())
     await nothingFollows()
     expect(screen.queryByRole("alert")?.textContent).toBeUndefined()
     expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
-    // Once the window shows the new session, Reset Session starts that one over.
     show({ ...current, session: FRESH })
     act(() => requests.resetSession())
     await waitFor(() => expect(answer).toBeDefined())
@@ -870,7 +821,6 @@ describe("Reset Session", () => {
         new Promise((resolve) => {
           answer = () => resolve(openedAs((payload as { session: string }).session))
         }),
-      // As the engine does, it refuses a reset of the session a switch is replacing.
       ResetSession: () => fails({ _tag: "SessionBusy", session: SHOWN }),
     })
     await open()
@@ -880,7 +830,6 @@ describe("Reset Session", () => {
     await nothingFollows()
     act(() => answer?.())
     await waitFor(() => expect(opened).toEqual([OTHER]))
-    // Again before the window shows the session the switch opened.
     act(() => requests.resetSession())
     await nothingFollows()
     expect(screen.queryByRole("alert")?.textContent).toBeUndefined()
@@ -895,7 +844,6 @@ describe("Reset Session", () => {
         new Promise((resolve) => {
           answer = () => resolve(openedAs(FRESH))
         }),
-      // As the engine does, it refuses a switch from the session a reset is replacing.
       ResumeSession: () => fails({ _tag: "SessionBusy", session: SHOWN }),
     })
     await open()
@@ -930,8 +878,6 @@ describe("Reset Session", () => {
     const { main, opened, requests, show } = await sessionsOf()
     act(() => requests.resetSession())
     await waitFor(() => expect(opened).toEqual([FRESH]))
-    // The window shows the new session, then the old one again, as opening the runbook
-    // resumes it once the new one is closed and deleted.
     show({ ...current, session: FRESH })
     show(current)
     act(() => requests.resetSession())
@@ -945,7 +891,6 @@ describe("Reset Session", () => {
     act(() => requests.resetSession())
     await nothingFollows()
     expect(main.asked).toEqual([])
-    // Nor does it say anything: there was nothing to reset.
     expect(screen.queryByRole("alert")).toBeNull()
   })
 })

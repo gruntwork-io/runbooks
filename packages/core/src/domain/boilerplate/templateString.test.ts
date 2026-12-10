@@ -2,10 +2,8 @@ import { describe, expect, it } from "bun:test"
 import { allStrings } from "../../test-utils/allStrings.ts"
 import { isTemplateString, templateExpressionAt } from "./templateString.ts"
 
-/** What a template string is: a `{{`, and a `}}` after it, across lines too. */
 const READING = /\{\{.*?\}\}/s
 
-/** The two alphabets the tests below read every short text of. */
 const BRACES_AND_QUOTES = ["{", "}", '"', "`", " ", "\n", "-"]
 const BRACES = ["{", "}", "\n"]
 
@@ -64,13 +62,11 @@ describe("isTemplateString", () => {
   })
 
   it("reads 128 KB of `{{`, no `}}` after any, in one pass over it", () => {
-    // Each `{{` was matched to a `}}` by a scan of the rest of the text, about 5 s.
     const text = "{{".repeat(65_536)
     const began = performance.now()
     const template = isTemplateString(text)
     const millis = performance.now() - began
     expect(template).toBe(false)
-    // Far above what it takes, and far below what it took.
     expect(millis).toBeLessThan(2_000)
   })
 })

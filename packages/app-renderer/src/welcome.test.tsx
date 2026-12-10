@@ -4,8 +4,6 @@ import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
 import { installDom } from "./testDom.ts"
 
-// What the welcome screen shows, as today's WelcomeScreen.tsx, in a jsdom
-// page (testDom.ts). What its buttons ask of main is welcomeWays.test.tsx's.
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render, screen, within } = await import("@testing-library/react")
@@ -35,7 +33,7 @@ describe("the welcome screen", () => {
     expect(logo.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it("offers today's ways to open a runbook, with no card for the command line beside Install command line tool", () => {
+  it("offers Open Runbook, Open from URL and Install command line tool, with no card for the command line beside Install command line tool", () => {
     const region = welcome()
     expect(region.textContent).not.toContain("on the command line")
     expect(within(region).queryByText("runbooks path/to/runbook")).toBeNull()

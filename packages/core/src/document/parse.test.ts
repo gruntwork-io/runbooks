@@ -41,10 +41,6 @@ const id = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
 const toHash = Schema.decodeSync(ContentHash)
 
-/**
- * The toy registry, with a credential block of each scope an *AuthId names
- * that it has none of. CloudLogin's scope is "aws", GitLogin's "git".
- */
 const SCOPED = {
   ...TOY_REGISTRY,
   GoogleLogin: defineCredential({
@@ -55,16 +51,9 @@ const SCOPED = {
   AzureLogin: defineCredential({ ...TOY_REGISTRY.CloudLogin, name: "AzureLogin", scope: "azure" }),
 }
 
-/**
- * Longer than any warning's words with each name it quotes cut to 60
- * characters, and far shorter than one that quotes a long name whole.
- */
+/** Longer than any warning with each quoted name cut to 60 characters, far shorter than one quoting a name whole. */
 const MAX_QUOTING_MESSAGE = 1_000
 
-/**
- * What `run` returns, and how many warnings it built. The spy builds the
- * real one: a class can't be called without `new`, so it can't just wrap it.
- */
 const warningsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
   const Original = configErrorModule.ConfigWarning
   const spy = spyOn(configErrorModule, "ConfigWarning").mockImplementation(((
@@ -78,10 +67,6 @@ const warningsBuilt = <A>(run: () => A): { readonly result: A; readonly count: n
   }
 }
 
-/**
- * What `run` returns, and how many errors it built. The spy builds the real
- * one: a class can't be called without `new`, so it can't just wrap it.
- */
 const errorsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
   const Original = configErrorModule.ConfigError
   const spy = spyOn(configErrorModule, "ConfigError").mockImplementation(((
@@ -104,21 +89,16 @@ const parsed = (source: string): RunbookDocument => {
   return result.document
 }
 
-/** Every error, whether it refuses the runbook or stops one block. */
 const errors = (source: string): ReadonlyArray<ConfigError> => {
   const found = configErrors(parse(source))
   if (found.length === 0) throw new Error("no errors")
   return found
 }
 
-/** Code, line and message of each error or warning, for compact assertions. */
 const brief = (problems: ReadonlyArray<ConfigError | ConfigWarning>) =>
   problems.map((p) => [p.code, p.location.span.start.line, p.message] as const)
 
 describe("parseRunbook", () => {
-  // GitAuth's allowPlainHttp beside a literal https://
-  // instance allows nothing, but beside a value it allows one that fills
-  // to http://. Only the props as written tell the two apart.
   describe("a block's checks of its props as written (`writtenChecks`)", () => {
     const Props = Schema.Struct({ url: Schema.String, loose: Schema.optionalKey(Schema.Boolean) })
     const pin = defineDisplay({
@@ -196,7 +176,6 @@ describe("parseRunbook", () => {
         file: "a.txt",
         text: 'third {{ .inputs.x | default "y" }}',
       })
-      // A fence inside its markdown counts, as today's took one at any depth.
       const quoted = parsed("<Snippet>\n> ```\n> quoted\n> ```\n</Snippet>")
       expect(propsOf(quoted.blocks[0])).toEqual({ text: "quoted" })
     })
@@ -265,7 +244,6 @@ describe("parseRunbook", () => {
         ["region"],
         [],
       ])
-      // A reference a block only shows is checked, but makes no edge.
       expect(doc.edges.map((edge) => [edge.from, edge.to, edge.source._tag])).toEqual([
         [1, 0, "Output"],
       ])
@@ -311,7 +289,6 @@ describe("parseRunbook", () => {
         ],
         ["badProp", 3, "the `question` prop of <Ask>: Expected string"],
       ])
-      // An answers prop of another shape picks the display block, which has none.
       expect(brief(parsed('<Ask question="Shown?" answers="region" />').warnings)).toEqual([
         ["unknownProp", 1, "<Ask> has no `answers` prop, so it is ignored."],
       ])
@@ -378,7 +355,6 @@ describe("parseRunbook", () => {
       expect(form?.block).toBe(SCOPED.Form)
       expect(run?.block).toBe(SCOPED.Run)
       expect(login?.block).toBe(SCOPED.CloudLogin)
-      // An alias's node holds the block it names, and its props hold what it locks.
       expect(alias?.block).toBe(SCOPED.GitLogin)
       expect(doc.blocks.map(propsOf)).toEqual([
         { type: "info" },
@@ -405,7 +381,6 @@ describe("parseRunbook", () => {
       expect(bad?._tag === "Misconfigured" ? bad.errors.map((e) => e.code) : []).toEqual([
         "badProp",
       ])
-      // Its props decoded, but a block with any error has none to read.
       expect(lost?._tag === "Misconfigured" ? lost.errors.map((e) => e.code) : []).toEqual([
         "missingReference",
       ])
@@ -520,7 +495,6 @@ describe("parseRunbook", () => {
       ])
       expect(doc.blocks[0]?.shared.inputsId).toBeUndefined()
       expect(doc.edges.filter((edge) => edge.from === 0)).toEqual([])
-      // Still drawn where it is written: inside the task's children.
       expect(doc.tree.children?.[0]).toMatchObject({
         type: "block",
         index: 0,
@@ -637,8 +611,6 @@ describe("parseRunbook", () => {
       expect(bad?.received).toBe("text")
     })
 
-    // An id names its block's credential state folder, so it may not reach
-    // outside that folder or share another block's.
     it("refuses an id, a reference or an *AuthId that is not letters, digits, `-` and `_`", () => {
       for (const written of ["../x", "x/.", "a b", "a.b"]) {
         const ids = errors(`<Run id=${JSON.stringify(written)} command="ls" />`)
@@ -653,8 +625,6 @@ describe("parseRunbook", () => {
       }
     })
 
-    // The next two are today's src/domain/exec/blockEnv.test.ts guards, by
-    // name: the parser checks the `env` prop's names, as parseBlockEnv did.
     it("refuses a name a shell can't export", () => {
       for (const name of ["1ST", "MY-VAR", "A B", "X=Y", ""]) {
         const found = errors(`<Run id="a" env={{ ${JSON.stringify(name)}: "x", OK: "y" }} />`)
@@ -678,14 +648,11 @@ describe("parseRunbook", () => {
         expect(found[0]?.message).toContain("a variable Runbooks sets for every script")
         expect(found[0]?.message).toEndWith(`(at ${name})`)
       }
-      // A name that only contains a reserved one is the author's.
       expect(
         configErrors(parse('<Run id="a" env={{ MY_RUNBOOK_OUTPUT: "x", REPO_FILES_DIR: "y" }} />')),
       ).toEqual([])
     })
 
-    // Today's blockEnv.test.ts guard for values, by name: parseBlockEnv took
-    // a number or a boolean as its text.
     it("takes a number or boolean in env as its text, as a template prints it", () => {
       const doc = parsed(
         '<Run id="a" env={{ PORT: 8080, RATIO: 0.5, DOWN: -1, DEBUG: true, QUIET: false, NAME: "x" }} />',
@@ -755,7 +722,6 @@ describe("parseRunbook", () => {
           'the `type` prop of <Note>: Expected "note" | "info" | "warning" | "danger"',
         ],
       ])
-      // A block without its own reports it from the shared props.
       expect(brief(errors('<Run id="a" command="ls" title={42} />'))).toEqual([
         ["badProp", 1, "the `title` prop of <Run>: Expected string"],
       ])
@@ -825,7 +791,6 @@ describe("parseRunbook", () => {
         )
 
       it("is the alias's fault, not the author's: the error names the alias, at its element", () => {
-        // `3` is `count` decoded, and the parser decodes a lock as written.
         const found = lockedErrors({ count: 3 })
         expect(found[0]?.message).toStartWith(
           "<CountThree> sets `count` itself, to a value <Count> refuses: ",
@@ -880,8 +845,6 @@ describe("parseRunbook", () => {
           "</Form>",
         ].join("\n"),
       )
-      // A field's members are by its type, so a type none has is its item's
-      // problem, and a setting's of a type it has is that setting's.
       expect(found.map((e) => [e.code, e.location.span.start, e.location.prop])).toEqual([
         ["badChildren", { line: 3, column: 3 }, "variables"],
         ["badChildren", { line: 7, column: 3 }, "variables"],
@@ -893,7 +856,6 @@ describe("parseRunbook", () => {
     })
 
     describe("a string field with markdown", () => {
-      /** A form whose one field is the string field `rest` sets, written as YAML lines. */
       const markdownForm = (...rest: ReadonlyArray<string>) =>
         ['<Form id="f">', "```yaml", "- name: a", "  type: string", ...rest, "```", "</Form>"].join(
           "\n",
@@ -1130,36 +1092,29 @@ describe("parseRunbook", () => {
 
   describe("nesting", () => {
     const TOO_DEEP = `Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`
-    /** A runbook whose `bottom` is inside `quotes` blockquotes, on line 3. */
     const quoted = (quotes: number) => `# Deep\n\n${"> ".repeat(quotes)}bottom\n`
-    /** A runbook whose `bottom` is inside `elements` divs, on line 3. */
     const inElements = (elements: number) =>
       `# Deep\n\n${"<div>".repeat(elements)}bottom${"</div>".repeat(elements)}\n`
-    /** A runbook whose last item is inside `lists` lists, from line 3. */
     const listed = (lists: number) =>
       `# Deep\n\n${Array.from({ length: lists }, (_, i) => `${"  ".repeat(i)}- item`).join("\n")}\n`
 
     it("reads a runbook nested as deep as a runbook may be", () => {
-      // The quotes, then the paragraph, then its text, MAX_NESTING levels down.
       expect(parse(quoted(MAX_NESTING - 2))._tag).toBe("Parsed")
     })
 
     it("refuses a runbook nested deeper, at the first part too deep, with that error alone", () => {
       const found = errors(`${quoted(MAX_NESTING - 1)}\n<Unknown />\n`)
       expect(brief(found)).toEqual([["tooDeep", 3, TOO_DEEP]])
-      // The text `bottom`, after the quotes' markers.
       expect(found[0]?.location.span.start.column).toBe(2 * (MAX_NESTING - 1) + 1)
       expect(found[0]?.expected).toStartWith(`at most ${MAX_NESTING} levels of nesting`)
     })
 
     it("ends the span of the error where the part too deep ends, or where the line that opens too many levels is refused", () => {
-      // The text `bottom`: six characters from its start.
       const column = 2 * (MAX_NESTING - 1) + 1
       expect(errors(quoted(MAX_NESTING - 1))[0]?.location.span).toEqual({
         start: { line: 3, column },
         end: { line: 3, column: column + "bottom".length },
       })
-      // A line of more quotes than a runbook may nest is refused before it is read: no part spans it, so the error is at the 101st quote.
       const at = { line: 3, column: 2 * MAX_NESTING + 1 }
       expect(errors(quoted(MAX_NESTING + 1))[0]?.location.span).toEqual({ start: at, end: at })
     })
@@ -1171,14 +1126,11 @@ describe("parseRunbook", () => {
 
     it("refuses elements and lists nested too deep", () => {
       expect(brief(errors(inElements(MAX_NESTING)))).toEqual([["tooDeep", 3, TOO_DEEP]])
-      // Each list and its item are a level each.
       expect(errors(listed(MAX_NESTING / 2)).map((error) => error.code)).toEqual(["tooDeep"])
     })
 
     it("reads a link GFM makes from a character reference at the limit, one level past it, and refuses it a level deeper where it is", () => {
-      // micromark reads `&#104;ttps://x.y` as text, and GFM's transform
-      // makes it a link after the nesting check, a level below the text.
-      // So a runbook at the limit with one is read, MAX_NESTING + 1 deep.
+      // micromark reads `&#104;ttps://x.y` as text, and GFM's transform makes it a link after the nesting check.
       const linked = (quotes: number) => `# Deep\n\n${"> ".repeat(quotes)}&#104;ttps://x.y/z\n`
       expect(parse(linked(MAX_NESTING - 2))._tag).toBe("Parsed")
       const found = errors(linked(MAX_NESTING - 1))
@@ -1187,17 +1139,12 @@ describe("parseRunbook", () => {
     })
 
     it("refuses a runbook nested deeper than any walk of its tree could go, without running out of stack", () => {
-      // A walk that takes a stack frame a level runs out of stack about
-      // 5,600 levels down under Node and Electron, and 11,000 to 22,000
-      // under Bun, by how far its JIT has compiled the walk. This is past
-      // all of them.
+      // A walk taking a stack frame a level runs out about 5,600 levels down under Node, 11,000 to 22,000 under Bun.
       expect(brief(errors(inElements(30_000)))).toEqual([["tooDeep", 3, TOO_DEEP]])
     })
   })
 
-  // acorn reads a nested `[`, `{` or `(` by calling itself. In a new process it ran out of stack at
-  // 581 `(` and 632 `[` under Node 24, and at 3,988 and about 4,300 under Bun 1.4, which MDX reported as
-  // a syntax error.
+  // In a new process acorn ran out of stack at 581 `(` and 632 `[` under Node 24, and at 3,988 and about 4,300 under Bun 1.4.
   describe("the `[`, `{` and `(` an expression nests", () => {
     const shapes: ReadonlyArray<readonly [string, (depth: number) => string, number]> = [
       [
@@ -1242,17 +1189,12 @@ describe("parseRunbook", () => {
       expect(found[0]?.location.span.start).toEqual({ line: 3, column })
     })
 
-    // More than acorn reads under Node (632 `[` in a new process, 1,171 after many reads), and
-    // fewer than it reads under Bun (about 4,300). More than 3,000 `[` are refused by the markdown pass
-    // as too slow (MAX_INLINE_MARKS), before an expression is read.
     it("refuses 2,000 levels, past where acorn's stack runs out under Node, as too deep", () => {
       for (const [, shape] of shapes) {
         expect(codesOf(shape(2_000))).toEqual(["tooDeep"])
       }
     })
 
-    // A chain of arrow functions or conditions nests with no bracket to count, and runs acorn out of
-    // stack all the same: at 544 arrows in a new process under Node 24, and 3,511 under Bun 1.4.
     it.each([
       ["arrow functions", (depth: number) => `${"a=>".repeat(depth)}c`],
       ["conditions", (depth: number) => `${"a?b:".repeat(depth)}c`],
@@ -1262,9 +1204,6 @@ describe("parseRunbook", () => {
       expect(found[0]?.location.span.start).toEqual({ line: 3, column: 18 })
     })
 
-    // The tree of a flat expression is looked at node by node, and a node holds as many parts as an
-    // author writes: 248 KB of `1,` is an array of 124,000. Node 24 spreads about 124,000 values into
-    // one call and Bun 1.4 about 638,000, past which it throws the `RangeError` a stack that ran out does.
     it.each([
       ["elements of an array", (count: number) => `[${"1,".repeat(count)}1]`],
       ["holes of an array", (count: number) => `[${",".repeat(count)}]`],
@@ -1288,7 +1227,6 @@ describe("parseRunbook", () => {
 
     it("counts the deepest place, as a pair that is closed no longer nests", () => {
       const down = (levels: number) => `${"[".repeat(levels)}${"]".repeat(levels)}`
-      // Two of MAX_NESTING - 1 side by side in one are MAX_NESTING deep, and two of MAX_NESTING one more.
       const side = (levels: number) =>
         codesOf(`<Run id="a" args={[${down(levels)}, ${down(levels)}]} />`)
       expect(side(MAX_NESTING - 1)).not.toContain("tooDeep")
@@ -1297,9 +1235,7 @@ describe("parseRunbook", () => {
   })
 
   describe("the time its expressions take to read", () => {
-    /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes, far below what it took. */
     const MOST_MILLIS = 3_000
-    /** `source` parsed, and the codes of its errors, with how long that took. */
     const timed = (source: string) => {
       const began = performance.now()
       const found = configErrors(parse(source))
@@ -1307,21 +1243,18 @@ describe("parseRunbook", () => {
     }
 
     it("refuses a chain of template literals that reads minutes, at the expression, within a moment", () => {
-      // MDX reads the expression so far at each `}`: 80 KB of this took 40 s.
       const chain = '<Run id="a" env={{ A: ' + "`${x}`+".repeat(12_000) + "`x` }} />\n"
       expect(chain.length).toBeGreaterThan(80_000)
       const { codes, millis } = timed(`# Deploy\n\n${chain}`)
       expect(codes).toEqual(["tooSlow"])
       expect(millis).toBeLessThan(MOST_MILLIS)
       const [error] = errors(`# Deploy\n\n${chain}`)
-      // At the `{` of the expression, in the prop `env`.
       expect(error?.location.span.start).toEqual({ line: 3, column: 17 })
     }, 90_000)
 
     it("refuses an env of thousands of references, 130 KB, and braces nested thousands deep, each within a moment", () => {
       const keys = Array.from({ length: 4_000 }, (_, i) => `K${i}: "{{ .outputs.b.v${i} }}"`)
       expect(timed(`<Run id="a" env={{ ${keys.join(", ")} }} />\n`).codes).toEqual(["tooSlow"])
-      // Nested deeper than an expression may be, it is refused for that and not for its time.
       const nested = `<Run id="a" env={{ A: ${"{a:".repeat(8_000)}1${"}".repeat(8_000)} }} />\n`
       const { codes, millis } = timed(nested)
       expect(codes).toEqual(["tooDeep"])
@@ -1350,7 +1283,6 @@ describe("parseRunbook", () => {
   })
 
   describe("the time its markdown takes to read", () => {
-    /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes, far below what it took. */
     const MOST_MILLIS = 1_000
     const timed = (source: string) => {
       const began = performance.now()
@@ -1387,7 +1319,6 @@ describe("parseRunbook", () => {
     })
 
     it.each([
-      // micromark took 18.5 s to read these and refuse them, and more than twice that at 256 KiB.
       ["16,000 `- `", "- ".repeat(16_000)],
       ["120,000 `>`", ">".repeat(120_000)],
     ])(
@@ -1404,17 +1335,14 @@ describe("parseRunbook", () => {
       ["a fence in a list item, which ends with the item", "- a\n  ```\n"],
       ["a fence in a quote in a list item", "- a\n  > ```\n> "],
     ])("counts what follows %s", (_what, before) => {
-      // micromark reads the emphasis after the fence, which ended with the item before it.
       expect(timed(`# Deploy\n\n${before}${"*a_".repeat(6_000)}\n`).codes).toEqual(["tooSlow"])
     })
 
     it("names the item or mark where a runbook passed the limit, and what the limit is", () => {
       const [item] = errors(`# Deploy\n\n${"- x\n".repeat(6_000)}`)
       expect(item?.code).toBe("tooSlow")
-      // The 5,001st item.
       expect(item?.location.span.start).toEqual({ line: 5_003, column: 1 })
       expect(item?.message).toContain("5,000 list items")
-      // Three characters for each, the 3,001st `*` the first of its three.
       const [mark] = errors(`# Deploy\n\n${"*a ".repeat(3_001)}`)
       expect(mark?.code).toBe("tooSlow")
       expect(mark?.location.span.start).toEqual({ line: 3, column: 9_001 })
@@ -1424,7 +1352,6 @@ describe("parseRunbook", () => {
     it("reads a runbook of 4,000 list items, and of 2,400 links and emphases, as one may be written", () => {
       expect(timed(`# Deploy\n\n${"- x\n".repeat(4_000)}`).codes).not.toContain("tooSlow")
       expect(timed(`# Deploy\n\n${"[a](b) *c* ".repeat(800)}\n`).codes).not.toContain("tooSlow")
-      // A word with underscores marks no emphasis, nor does a fenced block hold any.
       expect(timed(`# Deploy\n\n${"AWS_ACCESS_KEY_ID ".repeat(2_000)}\n`).codes).not.toContain(
         "tooSlow",
       )
@@ -1435,7 +1362,6 @@ describe("parseRunbook", () => {
   })
 
   describe("scripts", () => {
-    /** A task whose `command` prop or `path` file is its script, as Command's is. */
     const SCRIPT_REGISTRY = {
       ...TOY_REGISTRY,
       Sh: defineTask({
@@ -1473,7 +1399,6 @@ describe("parseRunbook", () => {
         ].join("\n\n"),
       )
       expect(configErrors(result)).toEqual([])
-      // A block that does not name its scripts, the toy Run here, still reads its props' references.
       expect(edgesFrom(result)).toEqual([2])
     })
 
@@ -1499,7 +1424,6 @@ describe("parseRunbook", () => {
     })
 
     it("keeps an input two props read at the first place that gives it, the prop and the span of that one", () => {
-      // A block's own props come before its shared ones, as `inputs` lists them.
       const result = withScripts(
         `<Sh id="gen" shell="{{ .inputs.region }}" env={{ A: "{{ .inputs.region }}" }} command='ls' />`,
       )
@@ -1540,7 +1464,6 @@ describe("parseRunbook", () => {
     const warningsOf = (result: ReturnType<typeof parseRunbook>) =>
       result._tag === "Parsed" ? result.document.warnings : result.warnings
 
-    // Earlier versions filled these in; now the script gets the text, and the run misbehaves.
     it("warns at each `{{ .inputs }}` and `{{ .outputs }}` reference in a script, and the block still runs", () => {
       const result = withScripts(
         [
@@ -1570,13 +1493,10 @@ describe("parseRunbook", () => {
         ["referenceInScript", "demo/runbook.mdx", 3, 12, "b", "command"],
         ["referenceInScript", "demo/scripts/use.sh", 3, 18, "c", "path"],
       ])
-      // What the author acts on: the `env` entry that passes the value instead.
       expect(warnings[0]?.message).toContain('env={{ bucket: "{{ .inputs.bucket }}" }}')
       expect(warnings[1]?.message).toContain('env={{ k: "{{ .outputs.a.k }}" }}')
     })
 
-    // The rule tells another tool's `{{ }}` by what it holds, not by where it
-    // is: a heredoc in an earlier version's script was filled in as well.
     it("warns at a reference in a heredoc, once per reference an inline script holds", () => {
       const result = withScripts(
         `<Sh id="b" command={\`cat > app.env <<'EOF'\nNAME={{ .inputs.name }}\nALSO={{ .inputs.name }}\nEOF\`} />`,
@@ -1597,7 +1517,6 @@ describe("parseRunbook", () => {
             "env: {{ .Values.inputs.env }}",
             "EOF",
             "cat > deploy.yml <<'EOF'",
-            // Escaped as a template literal in MDX needs: the script holds `${{ ... }}`.
             "run: echo \\${{ github.event.inputs.env }} \\${{ steps.a.outputs.b }}",
             "EOF`} />",
           ].join("\n"),
@@ -1608,7 +1527,6 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toEqual([])
     })
 
-    // In each, `.inputs` or `.outputs` goes on from what is before it: another tool's value.
     it("gives no warning for a `.inputs` or `.outputs` after `)`, `]` or `.`", () => {
       const result = withScripts(
         `<Sh id="b" command={\`echo {{ (index .x "a").inputs.y }} \\\${{ needs['b'].outputs.c.d }} {{ ..inputs.e }}\`} />`,
@@ -1617,7 +1535,6 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toEqual([])
     })
 
-    // A field of another value, not the values whole: the name goes on past `inputs` or `outputs`.
     it("gives no warning for a name that only starts with inputs or outputs, and warns at the two themselves", () => {
       const named = withScripts(
         "<Sh id=\"b\" command='echo {{ .inputsfoo }} {{ .outputsDir }} {{ .inputs_x }} {{ .outputs2.k }}' />",
@@ -1636,7 +1553,6 @@ describe("parseRunbook", () => {
       ).toEqual(["`{{ .inputs.x }}`", "`{{ .inputs.y }}`"])
     })
 
-    // Each is a value of its own to move into `env`, though both end in the same name.
     it("warns once per reference an inline script holds, not once per variable it suggests, each as written", () => {
       const result = withScripts(
         "<Sh id=\"b\" command='echo {{ .inputs.name }} {{ .outputs.a-b.name }} {{ .inputs.name }}' />",
@@ -1654,7 +1570,6 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toHaveLength(4)
     })
 
-    // The author acts on the words: a read of the values whole has no one value to pass.
     it("words a read of the values whole as each value it reads, and a reference as the value it holds", () => {
       const [whole] = warningsOf(withScripts("<Sh id=\"c\" command='echo {{ .inputs }}' />"))
       expect(whole?.message).toContain("script reads `.inputs` in a `{{ }}`")
@@ -1680,7 +1595,6 @@ describe("parseRunbook", () => {
       expect(messages[2]).toContain('env={{ VALUE: "{{ .inputs.RUNBOOK_X }}" }}')
     })
 
-    // There the author finds each one to move.
     it("warns at every reference in a script file, each at its own line", () => {
       const result = withScripts(
         '<Sh id="c" path="scripts/use.sh" />',
@@ -1695,7 +1609,6 @@ describe("parseRunbook", () => {
       ])
     })
 
-    // Earlier versions filled these in too: each reads the values whole, or by a key a function takes.
     it("warns at a `.inputs` or `.outputs` a script reads whole", () => {
       const result = withScripts(
         '<Sh id="c" path="scripts/use.sh" />',
@@ -1712,14 +1625,12 @@ describe("parseRunbook", () => {
       expect(warnings.map(({ code, location: { span } }) => [code, span.start.line])).toEqual(
         [1, 2, 3, 4, 5, 6].map((line) => ["referenceInScript", line]),
       )
-      // What the author acts on: the value to move, and an `env` entry to write for each.
       expect(warnings[0]?.message).toContain("`.inputs`")
       expect(warnings[0]?.message).toContain('env={{ NAME: "{{ .inputs.NAME }}" }}')
       expect(warnings[4]?.message).toContain("`.outputs`")
       expect(warnings[4]?.message).toContain('env={{ NAME: "{{ .outputs.BLOCK.NAME }}" }}')
     })
 
-    // Each is another tool's: its `inputs` or `outputs` goes on from a name, or has no dot.
     it("gives no warning for another tool's template that names inputs or outputs", () => {
       const result = withScripts(
         '<Sh id="c" path="scripts/use.sh" />',
@@ -1738,8 +1649,7 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toEqual([])
     })
 
-    // A script that writes a template for a later fill means its reference: the shell's quotes split it.
-    it("gives no warning for a reference whose braces the shell's quotes split, or in an earlier version's escape", () => {
+    it("gives no warning for a reference whose braces the shell's quotes split, or one escaped in a backquoted template string, as {{`{{ .inputs.name }}`}}", () => {
       const result = withScripts(
         '<Sh id="c" path="scripts/use.sh" />',
         [
@@ -1754,8 +1664,6 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toEqual([])
     })
 
-    // A file a block names may hold a MiB, so a message quoting it whole, four
-    // times, could fill what lists the warnings.
     it("quotes at most 60 characters of each name the script warning holds", () => {
       const result = withScripts(
         [
@@ -1780,11 +1688,9 @@ describe("parseRunbook", () => {
       expect(messages).toHaveLength(1)
       expect(messages[0]?.length).toBeLessThan(MAX_QUOTING_MESSAGE)
       expect(messages[0]).toContain(`{{ .outputs.${"b".repeat(60)}….${"k".repeat(60)}… }}`)
-      // A cut name makes no entry to copy.
       expect(messages[0]).not.toContain("env={{")
     })
 
-    // A name cut at 60 characters ends in `…`, which no variable or template holds: an entry with one would not paste.
     it("shows the `env` entry to copy only when no name in it is cut", () => {
       const long = "n".repeat(100)
       const result = withScripts(
@@ -1817,15 +1723,11 @@ describe("parseRunbook", () => {
       )
     })
 
-    // A file a block names may hold a MiB, and the parse runs when a runbook
-    // opens, before it is trusted: a warning built for each reference holds
-    // about 1.6 KB of a reference's 16 bytes.
     it("builds no more warnings for a script file of 62,500 references than it lists, and counts the rest", () => {
       const references = 62_500
       const built = warningsBuilt(() =>
         withScripts('<Sh id="c" path="scripts/use.sh" />', "{{ .inputs.a }}\n".repeat(references)),
       )
-      // Those it lists, the one past them that places the count, and the count itself.
       expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
       const warnings = warningsOf(built.result)
       expect(warnings).toHaveLength(MAX_WARNINGS + 1)
@@ -1834,7 +1736,6 @@ describe("parseRunbook", () => {
       )
     })
 
-    // Each block that names a file warns at its own references, but the file is the same text.
     it("reads a script file once, however many blocks name it, and counts each block's references", () => {
       const read = spyOn(templateReferencesModule, "rootReads")
       try {
@@ -1853,21 +1754,16 @@ describe("parseRunbook", () => {
       }
     })
 
-    /** `count` blocks that name `scripts/use.sh`, one per paragraph. */
     const namingTheFile = (count: number) =>
       Array.from({ length: count }, (_, n) => `<Sh id="b${n}" path="scripts/use.sh" />`).join(
         "\n\n",
       )
 
-    // What a file costs must not grow with the blocks that name it: 6,000
-    // blocks naming a MiB of references built 606,000 warnings, about 1.3 GB,
-    // that the document never lists.
     it("builds no more warnings for a script file than it lists, however many blocks name it, and counts the rest", () => {
       const blocks = 40
       const built = warningsBuilt(() =>
         withScripts(namingTheFile(blocks), "{{ .inputs.a }}\n".repeat(150)),
       )
-      // Those it lists, the one past them that places the count, and the count itself.
       expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
       const warnings = warningsOf(built.result)
       expect(warnings).toHaveLength(MAX_WARNINGS + 1)
@@ -1876,11 +1772,6 @@ describe("parseRunbook", () => {
       )
     })
 
-    /**
-     * A runbook of `files` blocks, each naming a script file of its own, of
-     * `references` references each. The files are `scripts/f00000.sh` and
-     * on, so they sort as the blocks that name them are written.
-     */
     const namingFiles = (files: number, references: number) => {
       const text = "{{ .inputs.a }}\n".repeat(references)
       const paths = Array.from(
@@ -1895,19 +1786,15 @@ describe("parseRunbook", () => {
       )
     }
 
-    // The files a runbook names are as many as it has blocks, and each holds references of its own:
-    // 1,000 files of 101 built 101,000 warnings that the document never lists.
     it("builds no more warnings for the script files of a runbook than it lists, however many files there are, and counts the rest", () => {
       const [files, references] = [1_000, 101]
       const built = warningsBuilt(() => namingFiles(files, references))
-      // Those it lists, the one past them that places the count, and the count itself.
       expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
       const warnings = warningsOf(built.result)
       expect(warnings).toHaveLength(MAX_WARNINGS + 1)
       expect(warnings.at(-1)?.message).toBe(
         `And ${files * references - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
       )
-      // The first references of the first file, in the order they are written.
       const listed = warnings.slice(0, MAX_WARNINGS)
       expect(listed.map(({ location }) => location.file)).toEqual(
         Array.from({ length: MAX_WARNINGS }, () => "demo/scripts/f00000.sh"),
@@ -1915,15 +1802,12 @@ describe("parseRunbook", () => {
       expect(listed.map(({ location }) => location.span.start.line)).toEqual(
         Array.from({ length: MAX_WARNINGS }, (_, n) => n + 1),
       )
-      // The count is placed at the first reference not listed.
       expect(warnings.at(-1)?.location).toMatchObject({
         file: "demo/scripts/f00000.sh",
         span: { start: { line: MAX_WARNINGS + 1 } },
       })
     })
 
-    // A runbook file is read before it is trusted, and each `<Sh path="…" />` in it names a file of
-    // its own: 10,000 of them, of 101 references each, are a million warnings to filter.
     it("parses a runbook that names 10,000 script files of 101 references each", () => {
       const files = 10_000
       const result = namingFiles(files, 101)
@@ -1936,7 +1820,6 @@ describe("parseRunbook", () => {
     }, 60_000)
 
     it("warns for the first blocks that name a file, and counts the references of the rest", () => {
-      // Three references a block: the 34th block holds the 101st, the last one built.
       const blocks = 40
       const warnings = warningsOf(withScripts(namingTheFile(blocks), "{{ .inputs.a }}\n".repeat(3)))
       expect(warnings).toHaveLength(MAX_WARNINGS + 1)
@@ -1947,8 +1830,6 @@ describe("parseRunbook", () => {
   })
 
   describe("which errors refuse the runbook", () => {
-    // What a reference names is written by the author, of any length: each name a message
-    // quotes is cut and marked, as a block's id is.
     it("quotes at most 60 characters of each name a reference that has no block, or no output, is refused with", () => {
       const name = "n".repeat(100_000)
       const key = "k".repeat(100_000)
@@ -1970,7 +1851,6 @@ describe("parseRunbook", () => {
           `<Run id="b" command="ls" />\n\n<Run id="a" command="echo {{ .outputs.b.${key} }}" />`,
         ),
       ).toContain(`doesn't declare \`${cut("k")}\``)
-      // A show condition names the output it reads in its own words.
       const shown = refused(
         `<Run id="a" command="ls" />\n\n<When of="a" key="${key}" is={["x"]}>shown</When>`,
       )
@@ -1980,8 +1860,6 @@ describe("parseRunbook", () => {
       )
     })
 
-    // An id, a prop's name or a tag is the author's, of any length, and each message that names one
-    // quotes the start of it, as the messages about a reference do.
     it("quotes at most 60 characters of an id, a prop's name or a tag the runbook gives, in the message that names it", () => {
       const long = "x".repeat(80_000)
       const cut = (name: string) => `${name.slice(0, 60)}…`
@@ -1992,7 +1870,6 @@ describe("parseRunbook", () => {
         return first?.message
       }
       const run = (named: string) => `<Run id="${named}" command="ls" />`
-      // The same id, and ids that differ only in a hyphen where the other has an underscore.
       expect(only(errors(`${run(long)}\n\n${run(long)}`), "duplicateId")).toBe(
         `<Run> on line 1 already has the id "${cut(long)}". Each block needs its own id.`,
       )
@@ -2048,16 +1925,14 @@ describe("parseRunbook", () => {
     })
   })
 
-  // A runbook, and each file its blocks name, is read when it opens, before
-  // it is trusted: an author's file of a MiB may hold tens of thousands of
-  // problems, and a runbook of thousands of blocks one each.
   describe("errors beyond those listed", () => {
     const bad = (count: number, first = 0) =>
       Array.from({ length: count }, (_, index) => `<Run id="b${first + index}" command={5} />`)
 
-    /** A runbook whose one block names `files/t.txt`, which holds `text`. */
-    const withFile = (text: string, source = '<Run id="t" path="files/t.txt" />') =>
-      parseRunbook(
+    const withFile = (text: string, source = '<Run id="t" path="files/t.txt" />') => {
+      const bytes = Buffer.from(text)
+      expect(bytes.length).toBeLessThanOrEqual(RUNBOOK_FILE_LIMITS.fileBytes)
+      return parseRunbook(
         source,
         TOY_REGISTRY,
         { file: "demo/runbook.mdx", appVersion: "0.31.0" },
@@ -2067,20 +1942,18 @@ describe("parseRunbook", () => {
             {
               _tag: "Found",
               hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-              texts: [{ path: "files/t.txt", text, bytes: Buffer.from(text), mode: 0o644 }],
+              texts: [{ path: "files/t.txt", text, bytes, mode: 0o644 }],
             },
           ],
         ]),
       )
+    }
 
-    /** A line of each of `count` reads of an output of `block`, a block no block has unless a test makes it, by its own key. */
     const reads = (count: number, block = "gone") =>
       Array.from({ length: count }, (_, index) => `{{ .outputs.${block}.k${index} }}`).join("\n")
 
-    // The count says how many, at the first of them, as a warning's does.
     const more = (count: number) => `And ${count} more errors from here on, not listed one by one.`
 
-    // The tests below count from it, so its value is pinned here.
     it("lists at most 100 errors and the one that counts the rest", () => {
       expect(MAX_ERRORS).toBe(100)
     })
@@ -2088,7 +1961,6 @@ describe("parseRunbook", () => {
     it("builds no more errors for a file of 20,000 reads of missing outputs than it lists, and counts the rest", () => {
       const reading = 20_000
       const built = errorsBuilt(() => withFile(reads(reading)))
-      // Those it lists, and the one that counts the rest.
       expect(built.count).toBeLessThanOrEqual(MAX_ERRORS + 2)
       const listed = configErrors(built.result)
       expect(listed).toHaveLength(MAX_ERRORS + 1)
@@ -2102,7 +1974,6 @@ describe("parseRunbook", () => {
     })
 
     it("lists the first errors in file order, whichever of the parse's steps found them", () => {
-      // Its reference is checked after every block is read, so after the others' errors.
       const result = parse(
         ['<Run id="first" command="{{ .outputs.gone.k }}" />', ...bad(MAX_ERRORS + 20)].join(
           "\n\n",
@@ -2151,7 +2022,6 @@ describe("parseRunbook", () => {
     it("cuts the id of the block an error is in as a message cuts it, so a long id is not repeated in each error listed", () => {
       const long = "a".repeat(100_000)
       const listed = configErrors(withFile(reads(150), `<Run id="${long}" path="files/t.txt" />`))
-      // Those it lists, and the one that counts the rest.
       expect(listed).toHaveLength(MAX_ERRORS + 1)
       for (const error of listed)
         expect(error.location.block?.id).toBe(`${"a".repeat(SAID_CHARS)}…`)
@@ -2169,7 +2039,6 @@ describe("parseRunbook", () => {
     })
 
     it("puts the count in the block of the first error it did not list, beside that block's listed ones", () => {
-      // The 100th error is the first of `last`'s two, so the second and `beyond`'s are not listed.
       const result = parse(
         [
           ...bad(MAX_ERRORS - 1),
@@ -2184,12 +2053,9 @@ describe("parseRunbook", () => {
         "And 2 m",
       ])
       expect(errorsOf(beyond).map((error) => error.message)).toEqual([more(2)])
-      // The same count, in both blocks, is one error in the list.
       expect(configErrors(result)).toHaveLength(MAX_ERRORS + 1)
     })
 
-    // The suggestion is a search of every block's id or output, and a
-    // reference past the errors listed gets no error to put it in.
     it("searches for a suggestion only for an error it lists", () => {
       const searches = (reading: number) => {
         const search = spyOn(nearestModule, "nearest")
@@ -2213,15 +2079,10 @@ describe("parseRunbook", () => {
           search.mockRestore()
         }
       }
-      // Each read names `gone`, a letter from `gone2`.
       expect(searches(MAX_ERRORS)).toEqual([MAX_ERRORS, MAX_ERRORS])
-      // The reads past the errors listed are counted, and searched for no more.
       expect(searches(MAX_ERRORS + 50)).toEqual([MAX_ERRORS, MAX_ERRORS])
     })
 
-    // A message says the block, the file's name and the output it names, each cut as
-    // a message cuts it (`said`), and a read past the errors listed gets no error to say them in.
-    // Each place the graph reports a reference builds its message the same way.
     it.each([
       [
         "a read of an output of a block no block has",
@@ -2299,8 +2160,6 @@ describe("parseRunbook", () => {
           ),
       ],
     ])("builds the message of %s only for an error it lists", (_what, code, source) => {
-      // Only the names the graph says: a warning, which a parse builds as it finds it, says the
-      // block's too (`awsAuthId` warns that it is the old way to name a credential).
       const saysFor = (reading: number) => {
         const said = saidModule.said
         let byTheGraph = 0
@@ -2319,17 +2178,13 @@ describe("parseRunbook", () => {
           say.mockRestore()
         }
       }
-      // One read past the errors it lists, which it counts.
       const one = saysFor(MAX_ERRORS + 1)
       expect(one.codes).toEqual([code])
       expect(one.listed).toBe(MAX_ERRORS + 1)
       expect(one.said).toBeGreaterThan(0)
-      // 49 more reads are counted, and said no more.
       expect(saysFor(MAX_ERRORS + 50)).toEqual(one)
     })
 
-    // A file of a MiB holds tens of thousands of reads, most of the same few
-    // outputs: each is read as the one it is, where it is first read.
     it("lists a read of the same output once, at its first place in the file", () => {
       const listed = configErrors(
         withFile(
@@ -2359,8 +2214,6 @@ describe("parseRunbook", () => {
       ])
     })
 
-    // An output is required if any read of it is not guarded: the one edge
-    // for the reads of a file says it as the edge for each did.
     it("makes one edge for the reads of an output in a file, required when any is not guarded", () => {
       const edgesOf = (text: string) => {
         const result = withFile(
@@ -2380,14 +2233,10 @@ describe("parseRunbook", () => {
       ])
     })
 
-    // A file holds tens of thousands of reads of an input, each its own, and
-    // a block's node holds one entry for each.
     describe("the inputs a block's files read", () => {
       const MOST = RUNBOOK_FILE_LIMITS.inputs
-      /** A line of each of `count` reads of an input, by its own name, from `first`. */
       const inputs = (count: number, first = 0) =>
         Array.from({ length: count }, (_, index) => `{{ .inputs.f${first + index} }}`).join("\n")
-      /** Each of `files` is a folder the runbook names, with a file for each of its texts. */
       const parsedWith = (
         files: Readonly<Record<string, ReadonlyArray<string>>>,
         source: string,
@@ -2416,7 +2265,6 @@ describe("parseRunbook", () => {
         if (result._tag === "Invalid") throw new Error("refused")
         return { blocks: result.document.blocks, listed: configErrors(result) }
       }
-      /** The block `t`'s node, for the one folder `files` it names, and the errors listed. */
       const nodeOf = (text: ReadonlyArray<string>, source = '<Run id="t" path="files" />') => {
         const { blocks, listed } = parsedWith({ files: text }, source)
         const [node] = blocks
@@ -2447,9 +2295,7 @@ describe("parseRunbook", () => {
         expect(listed.map((error) => error.code)).toEqual(["badFile"])
       })
 
-      // A block names each of its paths as its own, and reads them one after another.
       it("refuses it once, however many of the paths it names pass the limit", () => {
-        // Run, which also names the paths in its `args`.
         const Three = defineTask({
           ...TOY_REGISTRY.Run,
           name: "Three",
@@ -2463,14 +2309,12 @@ describe("parseRunbook", () => {
           '<Three id="t" path="a" args={["b", "c"]} />',
           { ...TOY_REGISTRY, Three },
         )
-        // Where it passes the limit, in the second path, and none after.
         expect(listed.map((error) => error.code)).toEqual(["badFile"])
         expect(listed[0]?.message).toContain("b/t0.txt")
         expect(blocks[0]?.inputs).toHaveLength(MOST)
       })
 
       it("counts the inputs of each block alone, and the inputs its props read among them", () => {
-        // `t` reads MOST inputs in its files, and `u` the same MOST and `p0` in its props.
         const source = [
           `<Run id="t" path="files" />`,
           `<Run id="u" command="{{ .inputs.p0 }}" path="files" />`,
@@ -2481,9 +2325,7 @@ describe("parseRunbook", () => {
         ])
       })
 
-      // Any number of blocks may name one folder, and each holds its own entry for each input.
       describe("between all of a runbook's blocks", () => {
-        /** The most the files of all a runbook's blocks may read between them: 10 blocks of MOST. */
         const BETWEEN = 10 * MOST
         const runBlocks = (count: number) =>
           Array.from({ length: count }, (_, at) => `<Run id="t${at}" path="files" />`).join("\n\n")
@@ -2520,8 +2362,6 @@ describe("parseRunbook", () => {
         })
 
         it("says the block's own limit, not the runbook's, where one input passes both", () => {
-          // Nine blocks read 9,000 between them, and the tenth 1,000: its 1,001st input is the 1,001st
-          // of its own, and the 10,001st of the runbook's.
           const source = [runBlocks(BETWEEN / MOST - 1), '<Run id="last" path="more" />'].join(
             "\n\n",
           )
@@ -2577,9 +2417,6 @@ describe("parseRunbook", () => {
       expect(doc.warnings[0]?.suggestion).toBe("command")
     })
 
-    // A location is what a client reads to find the block, in every warning
-    // and error the block has: a 100,000-character id a warning's location
-    // held whole would be held again in each of them.
     it("holds at most 60 characters of a block's id in the location of its warnings and errors, as its message quotes it", () => {
       const longId = "i".repeat(100_000)
       const warned = parsed(`<Run id="${longId}" command="ls" comand="pwd" />`).warnings
@@ -2597,7 +2434,6 @@ describe("parseRunbook", () => {
       expect(refused[0]?.location.block?.tag).toBe(`${"U".repeat(60)}…`)
     })
 
-    // A prop's name is the author's too, and the location of its warning carries it, apart from the message.
     it("holds a prop's name in the location of its warning as its message quotes it, at most 60 characters and each invisible one named", () => {
       const joiner = String.fromCodePoint(0x200c)
       const name = `a${joiner}${"x".repeat(100_000)}`
@@ -2630,8 +2466,6 @@ describe("parseRunbook", () => {
       expect(parsed('---\ntitle: "2024"\n---\n').warnings).toEqual([])
     })
 
-    // So many can come from one runbook, and the files its blocks name, that
-    // what lists them would be too big to show, send or read.
     it("lists the first warnings in file order, and then one that counts the rest, naming their kind when they share one", () => {
       const unknown = (count: number) =>
         Array.from(
@@ -2663,7 +2497,6 @@ describe("parseRunbook", () => {
           "And 2 more warnings from here on, not listed one by one.",
         ],
       ])
-      // A runbook it refuses lists them the same way, beside its errors.
       const refused = parse([...unknown(MAX_WARNINGS + 50), '<Runn id="x" />'].join("\n\n"))
       const refusedWarnings = refused._tag === "Invalid" ? refused.warnings : []
       expect(refused._tag).toBe("Invalid")
@@ -2671,7 +2504,6 @@ describe("parseRunbook", () => {
       expect(brief(refusedWarnings).slice(MAX_WARNINGS)).toEqual(many.slice(MAX_WARNINGS))
     })
 
-    // The tests above count from it, so its value is pinned here.
     it("lists at most 100 warnings and the one that counts the rest", () => {
       expect(MAX_WARNINGS).toBe(100)
     })
@@ -2682,15 +2514,12 @@ describe("parseRunbook", () => {
       ])
     })
 
-    // A block shows by another's result only when it has a result of its own to hide.
     it("ignores showWhenBlock on a block that is no task", () => {
       expect(warnings('<Note showWhenBlock={{ id: "a", status: "fail" }} />')).toEqual([
         ["unknownProp", 1, "<Note> has no `showWhenBlock` prop, so it is ignored."],
       ])
     })
 
-    // The frame draws a description under a block's header, and a display
-    // block draws itself, with no header: only its own description shows.
     it("ignores a description on a display block that has none of its own, and takes its title", () => {
       const rule = defineDisplay({
         name: "Rule",
@@ -2713,7 +2542,6 @@ describe("parseRunbook", () => {
         ["unknownProp", 1, "<Rule> has no `description` prop, so it is ignored."],
       ])
       expect(result.document.blocks[0]?.shared).toEqual({ title: "Named for agents" })
-      // One with its own takes it, as its own and as a shared prop.
       const note = parsed('<Note description="Shown by the note" />')
       expect(note.warnings).toEqual([])
       expect(propsOf(note.blocks[0])).toEqual({ description: "Shown by the note" })
@@ -2734,7 +2562,6 @@ describe("parseRunbook", () => {
       ])
       expect(doc.warnings[0]?.location.prop).toBe("variables")
       expect(doc.warnings[0]).not.toHaveProperty("suggestion")
-      // Without a fence, it has none.
       expect(brief(errors('<Form id="f" variables={[]} />'))).toEqual([
         ["badChildren", 1, "<Form> needs its YAML, in a ```yaml code fence inside it."],
       ])
@@ -2759,7 +2586,6 @@ describe("parseRunbook", () => {
         title: "Hello {{ .inputs.name }}",
         inputsId: [id("config")],
       })
-      // The engine fills its text as it shows it; nothing waits for `name`.
       expect(propsOf(doc.blocks[0])).toEqual({
         title: "Hello {{ .inputs.name }}",
         confirmationText: "Yes, {{ .inputs.name }}",
@@ -2798,7 +2624,6 @@ describe("parseRunbook", () => {
         [],
         ["account", "who"],
       ])
-      // They are still the block's props.
       expect(propsOf(doc.blocks[0])).toMatchObject({ doneMessage: "Shipped to {{ .inputs.zone }}" })
     })
 
@@ -2808,8 +2633,6 @@ describe("parseRunbook", () => {
       expect(doc.blocks[0]?.shared).toEqual({ title: "Careful" })
     })
 
-    // The docs give inputsId and dependsOn as string | string[], and most
-    // runbooks write inputsId="config".
     it("reads inputsId, dependsOn and envFrom written as one id as a list of it, with its reference", () => {
       const doc = parsed(
         [
@@ -2905,7 +2728,6 @@ describe("parseRunbook", () => {
       ])
       expect(found[0]?.location.prop).toBe("variables")
       expect(JSON.stringify(found)).not.toContain("fake-secret-d33p")
-      // Deeper than the yaml library can read: it stops, and says why in our words.
       expect(brief(errors(fenced(8_000)))).toEqual([
         [
           "badChildren",
@@ -2917,7 +2739,6 @@ describe("parseRunbook", () => {
 
     it("quotes none of the runbook's text in a YAML error, a secret beside the mistake included", () => {
       const secret = "fake-secret-yaml-41c7"
-      // Any piece of the secret: the yaml library's own messages quote parts of it.
       const piece = secret.slice(0, 6)
       const fence = (yaml: string) => `<Form id="config">\n\`\`\`yaml\n${yaml}\n\`\`\`\n</Form>`
       const twice = fence(
@@ -2927,15 +2748,11 @@ describe("parseRunbook", () => {
         ["badChildren", 6, "The YAML in <Form> isn't valid: a key appears twice in one map."],
       ])
       expect(errors(twice)[0]?.location.span.start).toEqual({ line: 6, column: 3 })
-      // A fence indented in its block: the column is the file's, not the YAML's.
       const indented = `<Form id="config">\n  \`\`\`yaml\n  - name: a\n    b: 1\n    b: 2\n  \`\`\`\n</Form>`
       expect(errors(indented)[0]?.location.span.start).toEqual({ line: 5, column: 5 })
       for (const yaml of [
-        // An escape YAML doesn't know: the library quotes it, and the characters after it.
         `- name: token\n  default: "\\U${secret}"`,
-        // Text after a block scalar's \`|\`: the library quotes it.
         `- name: token\n  default: |${secret}\n    x`,
-        // A quote that never closes.
         `- name: token\n  default: "${secret}\n- name: b`,
       ]) {
         const found = errors(fence(yaml))
@@ -2954,7 +2771,6 @@ describe("parseRunbook", () => {
       expect(configErrors(nested)[0]?.location.span.start).toEqual({ line: 5, column: 3 })
     })
 
-    // A later source overrides an earlier one, so a repeat leaves which place counts unsaid.
     it("refuses an envFrom that names a block more than once, naming it as written", () => {
       const found = errors(
         '<Run id="a" command="ls" envFrom={["one", "two", "one"]} />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
@@ -2970,7 +2786,6 @@ describe("parseRunbook", () => {
         ],
       )
       expect(found[0]?.expected).toBe("each block id once")
-      // The block keeps each at its first place, so the later one the warning names is the one a run would get.
       const result = parse(
         '<Run id="a" command="ls" envFrom={["one", "two", "one"]} />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
       )
@@ -2979,7 +2794,6 @@ describe("parseRunbook", () => {
       expect(doc?.warnings.map((w) => w.message)).toEqual([
         expect.stringContaining('A run gets them from <GitHubLogin id="two">, the later one.'),
       ])
-      // The one id comparison: `-` and `_` are the same.
       const spelled = errors(
         '<Run id="a" command="ls" envFrom={["git-auth", "two", "git_auth", "two"]} />\n\n<GitLogin id="git-auth" />\n\n<GitHubLogin id="two" />',
       )
@@ -3005,7 +2819,6 @@ describe("parseRunbook", () => {
           '`awsAuthId` still works, and `envFrom` replaces it: envFrom={["setup", "aws-prod"]}, in place of `envFrom` and `awsAuthId`, passes the same variables.',
         ],
       ])
-      // The message says it, so the warning has no suggestion for a window to say again.
       expect(doc.warnings[0]).not.toHaveProperty("suggestion")
     })
 
@@ -3018,7 +2831,6 @@ describe("parseRunbook", () => {
         '`awsAuthId` still works, and `envFrom` replaces it: envFrom={["cloud", "gh"]}, in place of `awsAuthId` and `githubAuthId`, passes the same variables.',
         '`githubAuthId` still works as `gitAuthId`, its generic name, and `envFrom` replaces both: envFrom={["cloud", "gh"]}, in place of `awsAuthId` and `githubAuthId`, passes the same variables.',
       ])
-      // Each id as the author wrote it, envFrom's spelling first.
       const spelled = parsed(
         '<Run id="a" command="ls" envFrom="git_auth" githubAuthId="git-auth" googleAuthId="g-cloud" />\n\n<GitLogin id="git-auth" />\n\n<GoogleLogin id="g-cloud" />',
       )
@@ -3026,7 +2838,6 @@ describe("parseRunbook", () => {
         expect.stringContaining('envFrom={["git_auth", "g-cloud"]}'),
         expect.stringContaining('envFrom={["git_auth", "g-cloud"]}'),
       ])
-      // One that is not an id is an error, and is not in the envFrom the others name.
       const bad = parse(
         '<Run id="a" command="ls" awsAuthId="a b" githubAuthId="gh" />\n\n<GitHubLogin id="gh" />',
       )
@@ -3035,7 +2846,6 @@ describe("parseRunbook", () => {
       ])
     })
 
-    // Today's Command and Check take all five (src/domain/exec/authEnv.ts).
     it("reads each of the five *AuthId props as an envFrom source, with a warning that names the envFrom to write", () => {
       const replaces = (key: string) =>
         `\`${key}\` still works, and \`envFrom\` replaces it: envFrom={["login"]} passes the same variables.`
@@ -3063,7 +2873,6 @@ describe("parseRunbook", () => {
       }
     })
 
-    // A window says ` Did you mean "..."?` after a problem's message when it has a suggestion.
     it("names the prop that replaces an *AuthId once: what a window shows is the message, with no suggestion after it", () => {
       const sources = [
         '<Run id="a" command="ls" awsAuthId="login" />\n\n<CloudLogin id="login" />',
@@ -3082,7 +2891,6 @@ describe("parseRunbook", () => {
       }
     })
 
-    // `githubAuthId` is the old name of `gitAuthId`, so it names any git sign-in.
     it("reads githubAuthId as gitAuthId, its old name, on a block that takes envFrom", () => {
       const doc = parsed(
         '<Run id="a" command="ls" githubAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',
@@ -3092,13 +2900,11 @@ describe("parseRunbook", () => {
       expect(doc.warnings.map((w) => [w.code, w.location.prop])).toEqual([
         ["deprecatedProp", "githubAuthId"],
       ])
-      // An example in its error writes the new name.
       expect(errors('<Run id="a" command="ls" githubAuthId={3} />').map((e) => e.message)).toEqual([
         '`githubAuthId` must be a block id, such as gitAuthId="git-auth".',
       ])
     })
 
-    // Like an envFrom that names a block twice: which block the run reads is unsaid.
     it("refuses a block that has both githubAuthId and gitAuthId, saying to write only gitAuthId", () => {
       const message =
         "`githubAuthId` is the old name of `gitAuthId`, and the block has both. Write only `gitAuthId`."
@@ -3116,7 +2922,6 @@ describe("parseRunbook", () => {
           (found[0]?.location.span.start.column ?? 0) - 1,
         )
       }
-      // The block reads gitAuthId alone: the old name gives no source, edge or warning.
       const run = parse(
         '<Run id="a" command="ls" githubAuthId="gh" gitAuthId="git" />\n\n<GitHubLogin id="gh" />\n\n<GitLogin id="git" />',
       )
@@ -3152,7 +2957,6 @@ describe("parseRunbook", () => {
           '`envFrom` on <Run id="a"> names <GitLogin id="one"> and <GitHubLogin id="two">, which both declare GITHUB_TOKEN, GITLAB_TOKEN. A run gets them from <GitHubLogin id="two">, the later one.',
         ],
       ])
-      // The one id comparison: `-` and `_` are the same.
       const same = parsed(
         '<Run id="a" command="ls" envFrom="git_auth" githubAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',
       )
@@ -3160,9 +2964,6 @@ describe("parseRunbook", () => {
       expect(same.warnings.map((w) => w.code)).toEqual(["deprecatedProp"])
     })
 
-    // Today's app gave a run only an *AuthId's own variables, from whatever
-    // block it named (web/src/components/mdx/_shared/hooks/useScriptExecution.ts):
-    // from a block of another kind, none. As a source, it would give them all.
     it("refuses an *AuthId that names a block of another kind, saying to name it in envFrom", () => {
       const source =
         '<Run id="a" command="ls" awsAuthId="g" githubAuthId="setup" />\n\n<GoogleLogin id="g" />\n\n<Run id="setup" command="make" />'
@@ -3178,18 +2979,15 @@ describe("parseRunbook", () => {
           '`githubAuthId` on <Run id="a"> names <Run id="setup">, and `githubAuthId` names only a block that gives git credentials: <GitHubLogin>, <GitLogin>. To give the run the variables of <Run id="setup">, name it in `envFrom` in place of `githubAuthId`.',
         ],
       ])
-      // No edge, and no warning that says it still works.
       const doc = parsed(source)
       expect(doc.edges).toEqual([])
       expect(doc.warnings).toEqual([])
-      // What it may name does not depend on envFrom naming the block too.
       const named = errors(
         '<Run id="a" command="ls" envFrom={["g"]} gitAuthId="g" />\n\n<GoogleLogin id="g" />',
       )
       expect(named.map((e) => [e.code, e.location.prop])).toEqual([
         ["missingCapability", "gitAuthId"],
       ])
-      // Read as a block's git-credential prop, one the graph refuses says it no more than one read as a source.
       const clone = parse(
         '<Clone id="c" url="https://example.com/r.git" githubAuthId="cloud" />\n\n<CloudLogin id="cloud" />',
       )
@@ -3272,7 +3070,6 @@ describe("parseRunbook", () => {
   })
 
   describe("a block that names no git credential", () => {
-    // Clone has no lookup. Browse has one, and runs a process, so it takes `envFrom`.
     const REGISTRY = {
       ...SCOPED,
       Browse: defineTask({
@@ -3303,7 +3100,6 @@ describe("parseRunbook", () => {
       expect(warning?.location.span.start.line).toBe(3)
       expect(warning?.location.block).toEqual({ tag: "Clone", id: "c" })
       expect(warning?.location.prop).toBe("gitAuthId")
-      // The message says what to write, so the window adds no "Did you mean".
       expect(warning?.suggestion).toBeUndefined()
       expect(warning?.message).toContain('<Clone id="c"> names no git credential')
       expect(warning?.message).toContain('<GitLogin id="git">')
@@ -3420,7 +3216,6 @@ describe("parseRunbook", () => {
         "</Form>",
       ].join("\n")
 
-    // Its run fails before it starts, naming the variable.
     it("warns at a field no form the block reads has, with the nearest field, and the block still runs", () => {
       const doc = parsed(
         [
@@ -3446,7 +3241,6 @@ describe("parseRunbook", () => {
         ["unknownField", 10, "deploy", "env", "region"],
         ["unknownField", 12, "alone", "env", undefined],
       ])
-      // What the author acts on: the variable, the field, and where a field comes from.
       expect(doc.warnings[0]?.message).toContain("REGION")
       expect(doc.warnings[0]?.message).toContain("regoin")
       expect(doc.warnings[1]?.message).toContain("inputsId")
@@ -3494,7 +3288,6 @@ describe("parseRunbook", () => {
       expect(doc.warnings[0]?.message).toContain("`X`")
     })
 
-    // A field it can't know of isn't one the run lacks: no guess.
     it("gives no warning when a form the block reads can't be read here, or the block has configuration errors", () => {
       const registry = {
         ...TOY_REGISTRY,
@@ -3525,8 +3318,6 @@ describe("parseRunbook", () => {
       expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
     })
 
-    // A form's `fields` is block code, and the parse runs for every client: a
-    // bug in one must not stop the parse, nor leave work running after it.
     it("reads no fields of a form whose `fields` throws or waits, and leaves none of it running", () => {
       let stopped = 0
       const registry = {
@@ -3559,11 +3350,9 @@ describe("parseRunbook", () => {
       const result = read()
       expect(configErrors(result)).toEqual([])
       expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
-      // Stopped by the time each parse returned.
       expect(stopped).toBe(2)
     })
 
-    // A form such as Inputs with `path` reads its fields from the file it names.
     it("reads a form's fields from the files it names", () => {
       const registry = {
         ...TOY_REGISTRY,
@@ -3622,7 +3411,6 @@ describe("parseRunbook", () => {
       ).toEqual([["unknownField", "deploy", "region"]])
     })
 
-    // An output is no form's field: the block that gives it is checked as it runs.
     it("gives no warning for an `env` value that reads an output", () => {
       const doc = parsed(
         [
@@ -3648,7 +3436,6 @@ describe("parseRunbook", () => {
       expect(doc.warnings[1]?.message).toContain("`T`")
     })
 
-    // A run reads the first block with an id; a later one with the same id is an error.
     it("reads the first of two forms that share an id, as a run does", () => {
       const result = parse(
         [
@@ -3666,7 +3453,6 @@ describe("parseRunbook", () => {
       ).toEqual([["unknownField", true]])
     })
 
-    // The search compares each field with the name, so a form of a MiB, with 12,000, is not searched.
     it("lists a field no form has without a suggestion when the forms hold more fields than a search compares", () => {
       const suggestionFor = (fields: number) =>
         parsed(
@@ -3679,7 +3465,6 @@ describe("parseRunbook", () => {
       expect(suggestionFor(501)).toEqual([["unknownField", undefined]])
     })
 
-    // There the author changes it, though the block starts lines above.
     it("warns at the `env` prop", () => {
       const doc = parsed(
         [
@@ -3715,8 +3500,6 @@ describe("parseRunbook", () => {
       expect(message).toContain(`{{ .inputs.${"p".repeat(60)}… }}`)
     })
 
-    // The parse runs when a runbook opens, before it is trusted, and the
-    // search compares each field with every field the forms have.
     it("searches for a suggestion only for a warning it lists", () => {
       const searches = (reads: number) => {
         const search = spyOn(nearestModule, "nearest")
@@ -3739,9 +3522,7 @@ describe("parseRunbook", () => {
           search.mockRestore()
         }
       }
-      // Each read's field is `region` and a number, so each listed warning suggests `region`.
       expect(searches(MAX_WARNINGS)).toEqual([MAX_WARNINGS, MAX_WARNINGS])
-      // The reads past the warnings listed are counted, and searched for no more.
       expect(searches(MAX_WARNINGS + 50)).toEqual([MAX_WARNINGS, MAX_WARNINGS])
     })
   })
@@ -3799,7 +3580,6 @@ describe("writtenProps", () => {
     ])
   })
 
-  /** A block of the scope each deprecated name reads, as SCOPED has them. */
   const SCOPE_BLOCK: Readonly<Record<string, string>> = {
     awsAuthId: "CloudLogin",
     googleAuthId: "GoogleLogin",
@@ -3834,8 +3614,6 @@ describe("writtenProps", () => {
   })
 })
 
-// A path inside a folder a block names is the runbook's own text, so each
-// message that says one quotes it through `saidPath`: marked, and cut.
 describe("what is wrong with a file in a folder a block names", () => {
   const folder = toPath("scripts")
   const inside = `scripts/x\u202E.sh`
@@ -3894,10 +3672,6 @@ describe("what is wrong with a file in a folder a block names", () => {
   })
 })
 
-// A name the author wrote reaches a configuration error as the place in a
-// prop where it is wrong, or as the character the MDX parser refuses. Each
-// is marked, so `runbooks validate` prints nothing a terminal would act on
-// and no one reads text that isn't there.
 describe("an author's name in a configuration error", () => {
   const messagesOf = (source: string) => errors(source).map((error) => error.message)
 

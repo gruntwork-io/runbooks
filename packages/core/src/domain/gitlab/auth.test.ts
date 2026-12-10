@@ -2,6 +2,7 @@ import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import {
   detectTokenType,
+  GLAB_ENV_OVERRIDES,
   detectEnvCredentials,
   detectCliCredentialsForHost,
   readGlabTokenForHost,
@@ -178,21 +179,16 @@ describe("envTokenHost — the binding rule", () => {
   })
 
   it("the env token is NEVER sendable to a host other than envHost", () => {
-    // The single security property of record: glab-config hosts, recents,
-    // session hosts, and authored hosts are all excluded — only envHost.
     const env = { GITLAB_HOST: "git.corp.example" }
     expect(mayAutoSendEnvToken("git.corp.example", env)).toBe(true)
     expect(mayAutoSendEnvToken("gitlab.com", env)).toBe(false)
     expect(mayAutoSendEnvToken("evil.example", env)).toBe(false)
 
-    // Default binding: gitlab.com only.
     expect(mayAutoSendEnvToken("gitlab.com", {})).toBe(true)
     expect(mayAutoSendEnvToken("git.corp.example", {})).toBe(false)
   })
 
   it("an unparseable host var yields NO binding — never a silent gitlab.com rebind", () => {
-    // A typo'd corporate host must not transmit the corporate token to
-    // gitlab.com (the cross-origin disclosure forbids).
     const env = { GITLAB_HOST: "git.corp.example:badport" }
     expect(envTokenHost(env)).toBeUndefined()
     expect(mayAutoSendEnvToken("gitlab.com", env)).toBe(false)
@@ -200,8 +196,7 @@ describe("envTokenHost — the binding rule", () => {
   })
 
   it("empty/blank host vars count as unset, not as a gitlab.com binding", () => {
-    // glab precedence with '' set must fall through to the next var, not
-    // short-circuit the chain.
+    // glab precedence with '' set must fall through to the next var, not short-circuit the chain.
     expect(envTokenHost({ GITLAB_HOST: "", GITLAB_URI: "git.corp.example" })).toBe(
       "git.corp.example",
     )
@@ -240,15 +235,12 @@ describe("envTokenHost — the binding rule", () => {
   })
 
   it("never over plain http, even to the bound host (prefixed or not)", () => {
-    // The target can come from a runbook (`instanceUrl`); a bare host means
-    // https, an explicit http:// origin never qualifies.
     expect(mayAutoSendEnvToken("http://gitlab.com", {})).toBe(false)
     expect(mayAutoSendEnvToken("http://gitlab.com", {}, "CI_")).toBe(false)
     expect(mayAutoSendEnvToken("HTTP://GitLab.com/", {})).toBe(false)
     expect(mayAutoSendEnvToken("https://gitlab.com", {})).toBe(true)
     expect(mayAutoSendEnvToken("https://gitlab.com", {}, "CI_")).toBe(true)
 
-    // Also when the host var itself names an http:// origin.
     const env = {
       GITLAB_HOST: "http://git.corp.example",
       CI_GITLAB_HOST: "http://git.corp.example",
@@ -259,7 +251,6 @@ describe("envTokenHost — the binding rule", () => {
     expect(mayAutoSendEnvToken("git.corp.example", env, "CI_")).toBe(true)
   })
 
-  // Read as gitlab.com, a target that doesn't parse was the bound host.
   it.each(["ftp://gitlab.com", "https://ho%st", "https://[fe80::1%eth0]", ""])(
     "never to a target that doesn't parse (%j), not even with a token bound to gitlab.com",
     (target) => {
@@ -267,6 +258,15 @@ describe("envTokenHost — the binding rule", () => {
       expect(mayAutoSendEnvToken(target, {}, "CI_")).toBe(false)
     },
   )
+})
+
+describe("GLAB_ENV_OVERRIDES", () => {
+  it("unsets each token variable glab reads and NO_PROMPT, and sets NO_PROMPT never", () => {
+    for (const name of ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN", "NO_PROMPT"]) {
+      expect(GLAB_ENV_OVERRIDES.unset).toContain(name)
+      expect(Object.keys(GLAB_ENV_OVERRIDES.set)).not.toContain(name)
+    }
+  })
 })
 
 describe("detectCliCredentialsForHost — the three exit contracts", () => {
@@ -293,10 +293,7 @@ describe("detectCliCredentialsForHost — the three exit contracts", () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]!.command).toBe("glab")
     expect(calls[0]!.args).toEqual(["config", "get", "token", "--host", HOST])
-    // Hygiene: ambient tokens stripped — they override per-host reads
-    // INSIDE glab — incl. OAUTH_TOKEN; kill switches set. NO_PROMPT is
-    // stripped too (ambient included): it is deprecated in glab, and setting
-    // it makes glab print a warning on STDOUT ahead of every parsed payload.
+    // NO_PROMPT is stripped too: deprecated in glab, it prints a warning on STDOUT ahead of every parsed payload.
     expect(calls[0]!.env!.GITLAB_TOKEN).toBeUndefined()
     expect(calls[0]!.env!.GITLAB_ACCESS_TOKEN).toBeUndefined()
     expect(calls[0]!.env!.OAUTH_TOKEN).toBeUndefined()
@@ -332,7 +329,6 @@ describe("detectCliCredentialsForHost — the three exit contracts", () => {
   })
 
   describe("past a flood of warnings on standard error", () => {
-    /** One more line than a reader holds of its data. */
     const flood: OutputLine[] = Array.from(
       { length: COLLECTED_OUTPUT_BOUNDS.lines + 1 },
       (_, i) => ({ line: `warning: ${i}`, source: "stderr" }),
@@ -394,8 +390,7 @@ describe("detectCliCredentialsForHost — the three exit contracts", () => {
       { delayMs: 15 },
     )
     const full = Layer.merge(layer, makeTestEnvironment())
-    // Use a host name unique to this test: the semaphore registry is keyed by
-    // host and shared module-wide.
+    // Use a host name unique to this test: the semaphore registry is keyed by host and shared module-wide.
     const host = "serialize.example.com"
     await Effect.runPromise(
       Effect.all(
@@ -407,7 +402,7 @@ describe("detectCliCredentialsForHost — the three exit contracts", () => {
       ),
     )
     expect(calls).toHaveLength(2)
-    // glab rewrites config.yml with no locking — our spawns must never overlap.
+    // glab rewrites config.yml with no locking, so our spawns must never overlap.
     expect(maxConcurrent()).toBe(1)
   })
 })
@@ -490,7 +485,6 @@ describe("parseGlabToken", () => {
       "  gitlab.example.com:\n" +
       "    token: !!null glpat-selfmanaged\n"
     expect(parseGlabToken(yaml, "gitlab.example.com")).toBe("glpat-selfmanaged")
-    // gitlab.com is still the default.
     expect(parseGlabToken(yaml)).toBe("glpat-saas")
   })
 
@@ -586,8 +580,6 @@ describe("detectConfigCredentials", () => {
   })
 })
 
-// A config like the one `glab` writes for a user logged into gitlab.com (OAuth)
-// and a self-managed instance (PAT) at the same time.
 const multiHostYml =
   "host: gitlab.com\n" +
   "hosts:\n" +
@@ -678,11 +670,6 @@ describe("detectConfigHosts", () => {
   })
 })
 
-// The credential-exfiltration guard moved to the binding rule:
-// <GitAuth host="attacker.example"/> must NOT cause the env GITLAB_TOKEN to
-// be sent there — and (tightened vs the old gate) neither must a glab-config
-// host that is not the env token's bound host. See "envTokenHost" above.
-
 describe("readGlabHostMeta", () => {
   const yaml = `hosts:
     gitlab.com:
@@ -713,6 +700,18 @@ describe("readGlabHostMeta", () => {
 
   it("reads the use_keyring marker", () => {
     expect(readGlabHostMeta(yaml, "keyringhost.example").useKeyring).toBe(true)
+  })
+
+  it("reads nothing of a host's skip_tls_verify, set or not", () => {
+    const skipping = "hosts:\n    git.corp.example:\n        token: glpat-pat\n"
+    for (const value of ["true", "false", '"true"']) {
+      expect(
+        readGlabHostMeta(`${skipping}        skip_tls_verify: ${value}\n`, "git.corp.example"),
+      ).toEqual(readGlabHostMeta(skipping, "git.corp.example"))
+    }
+    expect(Object.keys(readGlabHostMeta(skipping, "git.corp.example"))).not.toContain(
+      "skipTlsVerify",
+    )
   })
 
   it("reads api_protocol (lowercased), unset when the host has none", () => {
@@ -773,7 +772,7 @@ describe("readGlabTokenForHost — OAuth staleness (fake clock)", () => {
       lines: [{ line: "oauth-old-token", source: "stdout" }],
       exitCode: 0,
     }))
-    const now = () => new Date("2030-01-01T00:00:00Z") // well before expiry
+    const now = () => new Date("2030-01-01T00:00:00Z")
     const result = await Effect.runPromise(
       readGlabTokenForHost(HOST, now).pipe(
         Effect.provide(Layer.mergeAll(layer, envLayer, fsLayer("2030-06-01 00:00:00 +0000"))),
@@ -789,7 +788,7 @@ describe("readGlabTokenForHost — OAuth staleness (fake clock)", () => {
         ? { lines: [{ line: "✓ Logged in to stale.example.com", source: "stderr" }], exitCode: 0 }
         : { lines: [{ line: "oauth-refreshed-token", source: "stdout" }], exitCode: 0 },
     )
-    const now = () => new Date("2030-05-31T23:59:30Z") // 30s before expiry
+    const now = () => new Date("2030-05-31T23:59:30Z")
     const result = await Effect.runPromise(
       readGlabTokenForHost(HOST, now).pipe(
         Effect.provide(Layer.mergeAll(layer, envLayer, fsLayer("2030-06-01 00:00:00 +0000"))),
@@ -809,7 +808,7 @@ describe("readGlabTokenForHost — OAuth staleness (fake clock)", () => {
         ? { lines: [{ line: "API call failed: dial tcp: timeout", source: "stderr" }], exitCode: 1 }
         : { lines: [{ line: "oauth-old-token", source: "stdout" }], exitCode: 0 },
     )
-    const now = () => new Date("2030-06-01T01:00:00Z") // already expired
+    const now = () => new Date("2030-06-01T01:00:00Z")
     const result = await Effect.runPromise(
       readGlabTokenForHost(HOST, now).pipe(
         Effect.provide(Layer.mergeAll(layer, envLayer, fsLayer("2030-06-01 00:00:00 +0000"))),
@@ -820,7 +819,7 @@ describe("readGlabTokenForHost — OAuth staleness (fake clock)", () => {
 
   it("stale token + glab missing: degrades to oauth-stale", async () => {
     const { layer } = makeRecordingSpawner(() => "ENOENT")
-    const now = () => new Date("2030-06-01T01:00:00Z") // already expired
+    const now = () => new Date("2030-06-01T01:00:00Z")
     const result = await Effect.runPromise(
       readGlabTokenForHost(HOST, now).pipe(
         Effect.provide(Layer.mergeAll(layer, envLayer, fsLayer("2030-06-01 00:00:00 +0000"))),
@@ -876,7 +875,6 @@ describe("mayAutoSendGlabToken", () => {
   it("never to a host other than the one glab stored it for", async () => {
     expect(await may("https://evil.example", "gitlab.com")).toBe(false)
     expect(await may("https://gitlab.com:8443", "gitlab.com")).toBe(false)
-    // The http allowance is the stored host's, not the target's.
     expect(await may("http://git.corp.example", "gitlab.com")).toBe(false)
   })
 

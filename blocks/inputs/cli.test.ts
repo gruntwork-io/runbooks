@@ -4,17 +4,12 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// Inputs with the real file system and the real engine, through the
-// `runbooks test` entry point, as an author runs it: a runbook whose form
-// file has an error, which the report lists with the file's name.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-inputs-cli-"),
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on a runbook folder holding `files`. */
 const runbooksTest = (name: string, files: Record<string, string>) => {
   const runbook = nodePath.join(folder, name)
   for (const [file, text] of Object.entries(files)) {

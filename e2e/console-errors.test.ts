@@ -3,7 +3,6 @@ import { createRequire } from "node:module"
 import { CONSOLE_ERRORS_OPTION, type LoggedError, namedIn, verdictOf } from "./console-errors.ts"
 import type { test as e2e } from "./fixtures.ts"
 
-/** Chromium's console error for an inline script the policy refuses, from Electron 45's pieces of it. */
 const refused: LoggedError = {
   kind: "console",
   text: "Executing inline script violates the following Content Security Policy directive 'script-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-...'), or a nonce ('nonce-...') is required to enable inline execution. Note that 'script-src-elem' was not explicitly set, so 'script-src' is used as a fallback. The action has been blocked.",
@@ -16,7 +15,6 @@ const thrown: LoggedError = {
   url: "runbooks-app://window/assets/index.js",
   page: "runbooks-app://window/index.html",
 }
-/** What a `<webview>` guest's page, a site's, logged. */
 const guests: LoggedError = {
   kind: "console",
   text: "Failed to load resource: the server responded with a status of 404 ()",
@@ -88,25 +86,17 @@ describe("verdictOf", () => {
   })
 })
 
-/** Where a fixture list comes from, as Playwright's loader gives it. */
 interface Location {
   readonly file: string
   readonly line: number
   readonly column: number
 }
 
-/** A fixture as Playwright's pool registers it: `fn` is a value's own value. */
 interface Registration {
   readonly fn: unknown
 }
 
-/**
- * The part of Playwright's fixture pool the tests below use, from
- * `playwright/lib/common` (in its package's exports, with no types). Its
- * loader builds one pool from test.extend's fixtures, with a project's
- * `use` from the config as `overrides`, then one for each describe's
- * test.use, on the pool above it.
- */
+/** Playwright's fixture pool, from `playwright/lib/common`, which its package exports with no types. */
 interface FixturePools {
   readonly fixtures: {
     readonly FixturePool: new (
@@ -133,7 +123,6 @@ describe("consoleErrors, as Playwright reads it", () => {
     [{ fixtures: { consoleErrors: CONSOLE_ERRORS_OPTION }, location }],
     (error) => loadErrors.push(error),
   )
-  /** What the fixture gets in a describe that does `test.use(set)`. */
   const used = (set: Readonly<Record<string, unknown>>) =>
     new fixtures.FixturePool(
       [{ fixtures: set, location }],
@@ -181,11 +170,9 @@ describe("consoleErrors, as Playwright reads it", () => {
     const two: Parameters<typeof e2e.use>[0] = { consoleErrors: [first, /^second/] }
     // @ts-expect-error: a list of one too.
     const one: Parameters<typeof e2e.use>[0] = { consoleErrors: [first] }
-    // Two: the first pattern alone, the second taken for the options. One: the list.
     expect(used(two)).toBe(first)
     expect(used(one)).toEqual([first])
     expect(loadErrors).toEqual([])
-    // And a cast past the type of a `named` that isn't a list.
     for (const reached of [used(two), used(one), { named: first }])
       expect(() => namedIn(reached)).toThrow("consoleErrors takes { named: [...] }, not a list")
   })

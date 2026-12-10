@@ -22,7 +22,6 @@ beforeEach(() => {
 })
 afterEach(() => folder.remove())
 
-/** Writes `runbook.mdx` in `dir` (relative to the test's folder) and gives its absolute path. */
 function runbook(dir: string, source: string): string {
   const at = path.join(folder.path, dir)
   mkdirSync(at, { recursive: true })
@@ -37,7 +36,6 @@ const decodeReport = (stdout: string) =>
   Schema.decodeUnknownSync(ValidateReport)(JSON.parse(stdout))
 
 const GOOD = '# Deploy\n\n<Run id="deploy" command="make deploy" />\n'
-/** Line 3: `args` is not a list of strings. */
 const BAD_PROP = '# Deploy\n\n<Run id="deploy" args="--force" />\n'
 
 describe("runbooks validate", () => {
@@ -161,8 +159,6 @@ describe("runbooks validate", () => {
   })
 
   it("quotes a name and a type from a boilerplate.yml cut short, with each control or invisible character named, in the error a type Boilerplate refuses is", async () => {
-    // A block whose form is the boilerplate.yml its `path` names, found by
-    // its hook, as a test outside the block's folder may not name it.
     const registry: Registry = blocks
     const tag = Object.keys(registry).find((name) => {
       const entry = registry[name]!
@@ -579,7 +575,6 @@ describe("the runbooks command line", () => {
       flag: "-q",
     })
     expect(await failure(["test", ...json])).toMatchObject({ _tag: "BadFlag", flag: "<paths>" })
-    // After `--`, `--output json` are paths: the output is text, so stdout has no report.
     const operands = await asked(["test", "./x", "--max-parallel", "0", "--", ...json])
     expect([operands.code, operands.stdout]).toEqual([EXIT.failure, ""])
   })
@@ -635,7 +630,6 @@ describe("the runbooks command line", () => {
   })
 
   it("names the flag, not the variable, when the flag was given the refused value", async () => {
-    // The variable holds a good value, which the flag overrides.
     for (const [argv, refused] of [
       [["test", "./x", "--output", "xml"], "xml"],
       [["test", "./x", "--output", "config"], "config"],
@@ -685,7 +679,6 @@ describe("the runbooks command line", () => {
     ])
   })
 
-  // What a terminal prints must hold nothing it acts on or a reader can't see.
   it("prints each hidden character in a runbook's words, or in the path to it, as its code point", async () => {
     runbook("syntax", '<Run id="a" a\u202Eb="1" />')
     runbook("env", '<Run id="a" env={{ "A\u202E": "x" }} />')

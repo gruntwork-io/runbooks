@@ -1,11 +1,3 @@
-/**
- * A registry with today's 22 tags. Each block the real registry has is its
- * entry here. Until it has them all, the rest stand in: each tag's class and
- * effects as the plan gives them ("The classes" and "Effects and
- * capabilities"), its props taken as written, since a stand-in lets a
- * runbook parse and checks what a step may say about a block, not the
- * block's props.
- */
 import { Effect, Option, Schema, Stream } from "effect"
 import {
   type Alias,
@@ -18,7 +10,6 @@ import {
 import type { Registry } from "@runbooks/blocks-core/registry"
 import * as registry from "@runbooks/blocks"
 
-/** Props as written: the stand-in takes any. */
 const AnyProps = Schema.Record(Schema.String, Schema.Unknown)
 type AnyProps = typeof AnyProps.Type
 
@@ -31,7 +22,6 @@ const base = (name: string) => ({
   runbookFiles: () => [],
 })
 
-/** An `outputs={["a", "b"]}` prop's names, each carrying the field of its name, as Iframe's do. */
 const outputsProp = (p: AnyProps) =>
   Object.fromEntries(
     (Array.isArray(p.outputs) ? p.outputs : [])
@@ -99,15 +89,6 @@ const alias = (name: string, of: string, locked: AnyProps): Alias<typeof AnyProp
   locked,
 })
 
-/**
- * Today's 22 tags. GitPullRequest declares `push`, for its branch. GitClone
- * declares none: the plan's push to an empty remote isn't built, and a
- * block that declares `push` is skipped in a test. GitClone makes a repository, which a
- * DirPicker's `gitCloneId` waits for; Template has a form of its own, the
- * template's variables. ShowWhen came from main after the plan (#564): it
- * shows its content by another block's output and does nothing itself, so
- * it stands in as a display block.
- */
 export const STAND_IN: Registry = {
   Admonition: display("Admonition"),
   Chapter: display("Chapter"),
@@ -138,5 +119,4 @@ export const STAND_IN: Registry = {
   GitLabMergeRequest: alias("GitLabMergeRequest", "GitPullRequest", { provider: "gitlab" }),
 }
 
-/** The real registry's entries, and stand-ins for the tags it does not have yet. */
 export const BLOCKS: Registry = { ...STAND_IN, ...registry }

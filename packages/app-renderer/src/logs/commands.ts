@@ -1,17 +1,3 @@
-/**
- * The logs package's commands, as today's Header menu and palette have
- * them (web/src/components/layout/Header.tsx, CommandPalette.tsx):
- * Download logs (Raw) and Download logs (JSON), each a zip of every
- * block's whole log (`downloadLogs`), which Electron's main asks where to
- * save.
- *
- * - The Header menu lists both in its Logs section, with or without a
- *   runbook open; the palette lists them while one is.
- * - Each is disabled while no block's latest run wrote a line, as today's
- *   are without logs.
- * - A log that couldn't be read is left out of the zip, and the console
- *   says why, as it says why a settings change failed.
- */
 import { Effect } from "effect"
 import { Download } from "lucide-react"
 import { catchUnlessInterrupted, defectText } from "../defect.ts"
@@ -21,15 +7,11 @@ import type { LogFormat } from "./download.ts"
 import type { RunLogStore } from "./runLog.ts"
 import { blocksWithLogs, downloadLogs } from "./zip.ts"
 
-/** The shown session's logs, which the window publishes while it shows the session (`usePublished`). */
 export interface SessionLogs {
-  /** Reads each block's whole log. */
   readonly store: RunLogStore
-  /** The blocks as the window has them now: whose latest run wrote a line. */
   readonly live: LiveStore
 }
 
-/** Each download, as today's names it. */
 const DOWNLOADS: ReadonlyArray<{
   readonly id: string
   readonly format: LogFormat
@@ -39,7 +21,6 @@ const DOWNLOADS: ReadonlyArray<{
   { id: "downloadLogsJson", format: "json", name: "JSON" },
 ]
 
-/** Downloads the zip of `logs` in `format`, and logs why it left out each log it did. */
 const save = (logs: SessionLogs, format: LogFormat): Effect.Effect<void> =>
   downloadLogs(logs.store, logs.live, format).pipe(
     Effect.flatMap((unread) =>

@@ -1,49 +1,3 @@
-/**
- * Sessions, end to end: the old app's electron/e2e/sessions.spec.ts as
- * baseline/behaviour-changes/e2e-sessions.patch rewrites it, for the
- * behaviour changes that a block's `cd` and `export` last only until its
- * script ends and that a script reads values from `env`, not from templates
- * (`runbookEnv`, `cd`, `scriptTemplates`), that <Finish> and <GitClone> name
- * themselves (`requiredTitle`), and that GitClone's local checkout is a
- * folder in the session's working folder, named relative to it
- * (`localCheckout`).
- *
- * The app is launched on a throwaway runbook and user data folder, quit,
- * and launched again. The session's folder and what its blocks left come
- * back. `runbooks` with no arguments resumes the session last launched from
- * that folder. File > Reset Session starts over. The runbook's next launch
- * after it was finished in its session starts over too. The Sessions dialog
- * switches between saved sessions and deletes one, to the trash
- * (RUNBOOKS_TEST_TRASH_DIR stands in for it).
- *
- * Its steps are today's, in the new window's words:
- * - a block is `#runbook-block-<id>`, its status `.block-status`, its run's
- *   log `getByLabel("Log output", { exact: true })` and its outputs `getByLabel("Outputs", { exact: true })`;
- * - a block that waits for another offers no Run, where today's disabled it,
- *   and so does a Finish with no final check once it is done
- *   (`TaskBlock.staysDone`);
- * - a submitted form is Done and offers Submit and Undo Submit, where
- *   today's hid Submit (`submitStays` in baseline/behaviour-changes.ts);
- * - a GitClone that used its checkout is Done and offers Stop using this
- *   repo, as today's does (blocks/git-clone/docs.mdx, What changed);
- * - a new session asks for trust again (finish.spec.ts), so each wait for
- *   the runbook trusts it if the app asks.
- *
- * Steps that use what other packages build (the Header menu, the
- * clipboard, the welcome screen's words) are today's. File > Open Runbook…
- * and View > Reload are clicked in the application menu, the native file
- * dialog made to pick the runbook, where today's spec sent the page
- * `file:open-runbook` and called `webContents.reload()`: this app's main
- * asks for the runbook itself (system/applicationMenu.ts), and its page
- * takes no such message.
- *
- * The user data folder has a space in its path, as macOS's "Application
- * Support" has: every session's folder, and so every script's $PWD, has
- * one. So each launch passes its own --user-data-dir, through
- * `defaultUserData`, which leaves out the fixture's.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
@@ -57,6 +11,8 @@ import {
   runbookHeading,
   test,
   trust,
+  INSECURE_SESSION_KEY,
+  dialogPicks,
 } from "./fixtures.ts"
 
 const RUNBOOK = `# Session runbook
@@ -68,14 +24,11 @@ const RUNBOOK = `# Session runbook
 <Command id="wait" path="wait.sh" />
 `
 
-// A script still running when the user switches sessions.
 const WAIT_SCRIPT = `#!/bin/bash
 echo waiting
 sleep 60
 `
 
-// What a block leaves in its session: a file in the session's directory.
-// Its `cd` lasts only until the script ends.
 const SAVE_SCRIPT = `#!/bin/bash
 mkdir -p work
 echo from-first-run > work/saved
@@ -87,8 +40,6 @@ echo "saved=$(cat work/saved 2>/dev/null || echo unset)"
 echo "pwd=$PWD"
 `
 
-// A form, a script that reads it and publishes an output, and a script that
-// reads that output.
 const HISTORY_RUNBOOK = `# History runbook
 
 <Inputs id="config">
@@ -115,19 +66,13 @@ const REPLY_SCRIPT = `#!/bin/bash
 echo "reply to $GREETING"
 `
 
-/** Lets Linux's hardcoded key encrypt, where there is no secret service (saved-sessions.spec.ts). */
-const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
-
-/** A block of the runbook the window shows. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 test.describe("Saved sessions", () => {
   let tmpDir: string
   let runbookDir: string
   let userDataDir: string
-  /** Where each session gets its own directory. */
   let sessionDirs: string
-  /** Stands in for the OS trash (RUNBOOKS_TEST_TRASH_DIR, packages/app-main/src/sessions/trash.ts). */
   let trashDir: string
 
   test.beforeEach(({}, testInfo) => {
@@ -136,6 +81,7 @@ test.describe("Saved sessions", () => {
     fs.mkdirSync(made, { recursive: true })
     tmpDir = fs.realpathSync(made)
     runbookDir = path.join(tmpDir, "runbook")
+    // A space, as macOS's "Application Support" has.
     userDataDir = path.join(tmpDir, "user data")
     sessionDirs = path.join(userDataDir, "v1", "sessions", "dirs")
     trashDir = path.join(tmpDir, "trash")
@@ -151,32 +97,23 @@ test.describe("Saved sessions", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  /** A directory to run the app from, as a terminal's working directory. */
   function terminalDir(name: string): string {
     const dir = path.join(tmpDir, name)
     fs.mkdirSync(dir, { recursive: true })
     return dir
   }
 
-  /** Launches from `cwd` with `args` after the app's own, on the user data folder with a space. */
   function launcher(launch: (options: LaunchOptions) => Promise<Launched>) {
     return (cwd: string, args: string[] = [], env: Record<string, string> = {}) =>
       launch({
         defaultUserData: {
-          env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_KEY, ...env },
+          env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY, ...env },
         },
         args: [`--user-data-dir=${userDataDir}`, ...args],
         cwd,
       })
   }
 
-  /**
-   * Waits for the runbook to render, and trusts it if the app asks. The
-   * window draws the runbook before it has read its session, and the trust
-   * prompt in the same render as the blocks' statuses once it has
-   * (trustPrompt.tsx, live.ts): whether it asks is known once a block has
-   * a status.
-   */
   async function expectRunbook(page: Page, heading = "Session runbook"): Promise<void> {
     await expect(runbookHeading(page, heading)).toBeVisible({ timeout: 60_000 })
     await expect(page.locator("[data-status]").first()).toBeAttached()
@@ -194,11 +131,7 @@ test.describe("Saved sessions", () => {
     return block
   }
 
-  /**
-   * The directory a script's `pwd=` line in `log` names, once the line is
-   * there: the log view reads the run's log apart from the block's status
-   * (logs/runLog.ts), so a block can show Done before its last lines.
-   */
+  /** The log is read apart from the block's status, so a block can show Done before its last lines. */
   async function pwdIn(log: Locator): Promise<string> {
     await expect(log).toHaveText(/^pwd=.+$/m)
     const pwd = /^pwd=(.*)$/m.exec(await log.innerText())?.[1]
@@ -206,7 +139,6 @@ test.describe("Saved sessions", () => {
     return pwd
   }
 
-  /** Runs the `show` block and gives the directory its script ran in. */
   async function showSession(page: Page, saved: string): Promise<string> {
     const block = await run(page, "show")
     const log = block.getByLabel("Log output", { exact: true })
@@ -214,14 +146,12 @@ test.describe("Saved sessions", () => {
     return pwdIn(log)
   }
 
-  /** The session name the window shows. */
   async function sessionName(page: Page): Promise<string> {
     const name = page.getByTestId("session-name")
     await expect(name).toHaveText(/^[a-z]+-[a-z]+$/)
     return name.innerText()
   }
 
-  /** Opens the Sessions dialog from the header's menu. */
   async function openSessions(page: Page) {
     await page.getByRole("button", { name: "Menu" }).click()
     await page.getByRole("menuitem", { name: "Switch Session…" }).click()
@@ -230,12 +160,10 @@ test.describe("Saved sessions", () => {
     return dialog
   }
 
-  /** A session's row in the Sessions dialog, which switches to it. */
   function sessionButton(dialog: Locator, name: string) {
     return dialog.getByRole("button", { name: new RegExp(`^${name}`) })
   }
 
-  /** File > Reset Session, the application menu's item. */
   async function resetFromMenu(launched: Launched) {
     await runInMain(
       launched.app,
@@ -258,16 +186,13 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page)
       name = await sessionName(first.page)
-      // The session's name, the runbook's (its folder's: it has no title) and the app's.
       await expect(first.page).toHaveTitle(`${name} - runbook - Gruntwork Runbooks`)
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
-      // The folder button next to the name copies that directory.
       await first.page.getByRole("button", { name: "Copy session directory" }).click()
       await expect(first.page.getByRole("tooltip")).toHaveText("Session directory copied")
       expect(await first.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(sessionDir)
-      // The directory is named after the session's id, a version 7 UUID.
       expect(path.basename(sessionDir)).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
       )
@@ -282,13 +207,10 @@ test.describe("Saved sessions", () => {
       expect(await sessionName(second.page)).toBe(name)
       await expect(second.page.getByText(`Resumed session ${name}`)).toBeVisible()
       await second.page.getByRole("button", { name: "Dismiss" }).click()
-      // What the first run's block wrote is back, and scripts still start in
-      // the session's directory: its `cd` did not carry over.
       expect(await showSession(second.page, "from-first-run")).toBe(sessionDir)
     } finally {
       await second.app.close()
     }
-    // The runbook's folder got nothing but what the test put there.
     expect(fs.readdirSync(runbookDir).sort()).toEqual([
       "runbook.mdx",
       "save.sh",
@@ -318,7 +240,6 @@ test.describe("Saved sessions", () => {
       await resumed.app.close()
     }
 
-    // No session was launched from this directory.
     const elsewhere = await launchApp(terminalDir("elsewhere"))
     try {
       await expect(elsewhere.page.getByText("Open a runbook to get started.")).toBeVisible({
@@ -328,8 +249,6 @@ test.describe("Saved sessions", () => {
       await elsewhere.app.close()
     }
 
-    // The home directory is where a desktop launcher starts the app: a launch
-    // from there has no directory of its own and resumes the latest session.
     const home = terminalDir("home")
     const fromDesktop = await launchApp(home, [], { HOME: home, USERPROFILE: home })
     try {
@@ -353,7 +272,6 @@ test.describe("Saved sessions", () => {
 
       await first.page.getByTestId("session-name").click()
       await expect(field).toBeFocused()
-      // Typed over the selected name, and lowercased as it is typed.
       await first.page.keyboard.type("Prod Deploy")
       await expect(field).toHaveValue("prod deploy")
       await first.page.keyboard.press("Enter")
@@ -366,8 +284,6 @@ test.describe("Saved sessions", () => {
       await expect(first.page.getByTestId("session-name")).toHaveText("prod-deploy")
       await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")
 
-      // The header menu's item opens the field too, and the field gets the
-      // focus the closing menu would otherwise take back.
       await first.page.getByText("Menu", { exact: true }).click()
       await first.page.getByRole("menuitem", { name: "Rename Session" }).click()
       await expect(field).toBeFocused()
@@ -381,7 +297,6 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(second.page)
       await expect(second.page.getByTestId("session-name")).toHaveText("prod-deploy")
-      // A rename changes what the session is called, not where it lives.
       expect(await showSession(second.page, "unset")).toBe(sessionDir)
     } finally {
       await second.app.close()
@@ -405,12 +320,10 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page, "History runbook")
       const reply = blockOf(first.page, "reply")
-      // Nothing has published the output the second script reads.
       await expect(reply.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
       await greetingField(first.page).fill("bonjour")
       await blockOf(first.page, "config").getByRole("button", { name: "Submit" }).click()
-      // The Submit renews greet's next run: a Run of the one drawn before it is refused.
       await expect(blockOf(first.page, "config").locator(".block-status")).toHaveText("Done")
       const greet = await run(first.page, "greet")
       await expect(greet.getByLabel("Log output", { exact: true })).toContainText(
@@ -423,15 +336,12 @@ test.describe("Saved sessions", () => {
     const second = await launchApp(terminalDir("project"), [historyDir])
     try {
       await expectRunbook(second.page, "History runbook")
-      // The form has what was typed, and is still submitted.
       await expect(greetingField(second.page)).toHaveValue("bonjour")
       const config = blockOf(second.page, "config")
       await expect(config.locator(".block-status")).toHaveText("Done")
       await expect(config.getByRole("button", { name: "Undo Submit" })).toBeVisible()
       await expect(config.getByRole("button", { name: "Submit", exact: true })).toBeVisible()
 
-      // The script shows as run, with its log and its output. A log the
-      // window finds already written stays closed until opened, as today's.
       const greet = blockOf(second.page, "greet")
       await expect(greet.locator(".block-status")).toHaveText("Done")
       const viewLogs = greet.getByRole("button", { name: "View Logs", exact: true })
@@ -444,7 +354,6 @@ test.describe("Saved sessions", () => {
         "greeting",
       ])
 
-      // The script that reads the output runs without the first running again.
       const reply = await run(second.page, "reply")
       await expect(reply.getByLabel("Log output", { exact: true })).toContainText(
         "reply to bonjour",
@@ -452,8 +361,6 @@ test.describe("Saved sessions", () => {
 
       await resetFromMenu(second)
 
-      // A reset session has no history: the form and the scripts start over. It is a new
-      // session, so it has no trust either, as today's trust banner starts over with one.
       await expect(greetingField(second.page)).toHaveValue("hello")
       const replyAgain = blockOf(second.page, "reply")
       await expect(second.page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
@@ -469,9 +376,6 @@ test.describe("Saved sessions", () => {
         "greet to run successfully",
       ])
 
-      // Trusted again, greet is ready, not done (today's spec checks it shows no success):
-      // a person's run takes the form's starting values, as today's does. reply still
-      // waits for greet's output.
       await trust(second.page)
       await expect(greet).toHaveAttribute("data-status", "Idle")
       await expect(greet).toHaveAttribute("data-status", "Idle")
@@ -492,9 +396,6 @@ test.describe("Saved sessions", () => {
     launch,
   }) => {
     const launchApp = launcher(launch)
-    // A repository outside the session, with one commit, which a Command
-    // checks out in the session's working folder: a local checkout is a
-    // folder there, named relative to it.
     const repo = path.join(tmpDir, "origin")
     fs.mkdirSync(repo)
     const git = (...args: string[]) =>
@@ -502,6 +403,8 @@ test.describe("Saved sessions", () => {
         cwd: repo,
         env: {
           ...process.env,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
           GIT_AUTHOR_NAME: "t",
           GIT_AUTHOR_EMAIL: "t@example.com",
           GIT_COMMITTER_NAME: "t",
@@ -527,7 +430,6 @@ test.describe("Saved sessions", () => {
 `,
     )
 
-    /** The checkout, in the session's working folder. */
     let checkout = ""
     const first = await launchApp(terminalDir("project"), [cloneDir])
     try {
@@ -549,7 +451,6 @@ test.describe("Saved sessions", () => {
     const second = await launchApp(terminalDir("project"), [cloneDir])
     try {
       await expectRunbook(second.page, "Clone runbook")
-      // The checkout is still in use, and its outputs are there for the next block.
       const block = blockOf(second.page, "repo")
       await expect(block.locator(".block-status")).toHaveText("Done")
       await expect(
@@ -576,7 +477,6 @@ test.describe("Saved sessions", () => {
       await expect(
         block.getByRole("button", { name: "Stop using this repo", exact: true }),
       ).toHaveCount(0)
-      // Its outputs went with it.
       await expect(
         blockOf(third.page, "where").getByRole("button", { name: "Run", exact: true }),
       ).toBeDisabled()
@@ -596,6 +496,8 @@ test.describe("Saved sessions", () => {
         cwd,
         env: {
           ...process.env,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
           GIT_AUTHOR_NAME: "t",
           GIT_AUTHOR_EMAIL: "t@example.com",
           GIT_COMMITTER_NAME: "t",
@@ -646,7 +548,6 @@ test.describe("Saved sessions", () => {
       await expect(notice).toContainText(
         "This session was working on main, and the blocks that follow expect it. Run git checkout main in the repository, or clone again.",
       )
-      // The run stays: the block is done, and its outputs are there for the next block.
       await expect(block.locator(".block-status")).toHaveText("Done")
       await expect(
         block.getByRole("button", { name: "Stop using this repo", exact: true }),
@@ -677,17 +578,14 @@ test.describe("Saved sessions", () => {
 
       await resetFromMenu(first)
 
-      // The title bar shows the session that replaced the first one.
       await expect(first.page.getByTestId("session-name")).not.toHaveText(firstName)
       secondName = await sessionName(first.page)
 
-      // The blocks start over: the earlier run's output is gone.
       await expect(blockOf(first.page, "show").getByText("saved=from-first-run")).toHaveCount(0)
       await expectRunbook(first.page)
       secondDir = await showSession(first.page, "unset")
       expect(path.dirname(secondDir)).toBe(sessionDirs)
       expect(secondDir).not.toBe(firstDir)
-      // The session it replaced keeps its directory.
       expect(fs.existsSync(path.join(firstDir, "work"))).toBe(true)
     } finally {
       await first.app.close()
@@ -721,14 +619,12 @@ test.describe("Saved sessions", () => {
       await expectRunbook(page)
       const secondDir = await showSession(page, "unset")
 
-      // Back to the first session: its directory and what was written there come back.
       let dialog = await openSessions(page)
       await expect(sessionButton(dialog, secondName)).toBeDisabled()
       await sessionButton(dialog, firstName).click()
       await expect(page.getByTestId("session-name")).toHaveText(firstName)
       expect(await showSession(page, "from-first-run")).toBe(firstDir)
 
-      // A running script makes the switch ask first.
       const wait = blockOf(page, "wait")
       await wait.getByRole("button", { name: "Run", exact: true }).click()
       await expect(wait.getByLabel("Log output", { exact: true })).toContainText("waiting", {
@@ -742,7 +638,6 @@ test.describe("Saved sessions", () => {
       await expect(page.getByTestId("session-name")).toHaveText(secondName)
       expect(await showSession(page, "unset")).toBe(secondDir)
 
-      // Delete the first session: it leaves the list, and its directory goes to the trash.
       dialog = await openSessions(page)
       await dialog.getByRole("button", { name: `Delete ${firstName}` }).click()
       await dialog.getByRole("button", { name: "Delete", exact: true }).click()
@@ -779,7 +674,6 @@ test.describe("Saved sessions", () => {
       await expect(finish.locator(".block-status")).toHaveText("Done")
       await expect(finish.getByText("Next: tell your team.")).toBeVisible()
 
-      // The Sessions dialog has the session as finished.
       const dialog = await openSessions(first.page)
       await expect(sessionButton(dialog, finishedName)).toContainText("Finished")
     } finally {
@@ -796,11 +690,9 @@ test.describe("Saved sessions", () => {
       await expect(
         second.page.getByText(`You finished this runbook in session ${finishedName} (`),
       ).toBeVisible()
-      // The blocks start over, in the new session's own directory: the Finish is ready to run again.
       await expect(finishBlock(second.page)).toHaveAttribute("data-status", "Idle")
       expect(await showSession(second.page, "unset")).not.toBe(finishedDir)
 
-      // Back to the finished session from the notice: its blocks are as they were left.
       await second.page.getByRole("button", { name: "Switch session…", exact: true }).click()
       const dialog = second.page.getByRole("dialog", { name: "Sessions" })
       await expect(sessionButton(dialog, finishedName)).toContainText("Finished")
@@ -811,15 +703,12 @@ test.describe("Saved sessions", () => {
       const finish = finishBlock(second.page)
       await expect(finish.locator(".block-status")).toHaveText("Done")
       await expect(finish.getByText("Next: tell your team.")).toBeVisible()
-      // It offers what it can do: a reset, and no Finish, which would do nothing.
       await expect(finish.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
       await expect(finish.getByRole("button", { name: "Finish", exact: true })).toBeDisabled()
     } finally {
       await second.app.close()
     }
 
-    // Going back to look at the finished session doesn't make it what the
-    // next launch replaces: that launch continues the session started since.
     const third = await launchApp(terminalDir("project"), [runbookDir])
     try {
       await expectRunbook(third.page)
@@ -844,22 +733,13 @@ test.describe("Saved sessions", () => {
     const { app, page } = await launchApp(terminalDir("project"), [runbookDir])
     try {
       await expectRunbook(page)
-      // File > Open Runbook… of another runbook. The native file dialog can't
-      // be driven: make it pick that runbook.
-      await runInMain(
-        app,
-        ({ dialog }, dir) => {
-          dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as never
-        },
-        historyDir,
-      )
+      await dialogPicks(app, historyDir)
       await clickMenuItem(app, ["File", "Open Runbook…"])
       await expect(historyHeading(page)).toBeVisible({ timeout: 60_000 })
       await expectRunbook(page, "History runbook")
       const name = await sessionName(page)
       await run(page, "greet")
 
-      // The page loads again, so what it shows next is the reloaded page's.
       const reloaded = page.waitForEvent("domcontentloaded")
       await clickMenuItem(app, ["View", "Reload"])
       await reloaded
@@ -867,7 +747,6 @@ test.describe("Saved sessions", () => {
       await expect(historyHeading(page)).toBeVisible({ timeout: 60_000 })
       await expect(page.getByRole("heading", { name: "Session runbook" })).toHaveCount(0)
       expect(await sessionName(page)).toBe(name)
-      // The session's history is back: the script that ran shows its run.
       await expect(blockOf(page, "greet").locator(".block-status")).toHaveText("Done")
     } finally {
       await app.close()

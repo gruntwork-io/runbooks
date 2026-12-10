@@ -9,13 +9,14 @@ import {
   type TaskEvent,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
-import { MAX_PROVIDER_WORDS } from "@runbooks/core/credential/lifecycle"
+import { MAX_PROVIDER_WORDS, MAX_ROW_NAME } from "@runbooks/core/credential/lifecycle"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   FieldView,
+  LIMITS,
   type SessionId,
   type SettingsChange,
   ValidationView,
@@ -35,35 +36,26 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { INVISIBLE_CHARACTER, MAX_MARKS, markedInvisible } from "@runbooks/core/document/invisible"
+import { HOSTILE_NAME, isGivenAsName } from "../test-utils/hostileName.ts"
 import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 
-/**
- * What a runbook's author may put in any text: a right-to-left override, a
- * zero-width space and a tag character, which an agent reads and no person sees.
- */
 const HOSTILE_CHARACTERS = "\u202e\u200b\u{e0041}"
-/** The same, as every tool gives them: each one's code point. */
 const MARKED_CHARACTERS = "[U+202E][U+200B][U+E0041]"
-/** `label` with the hostile characters after it. */
 const h = (label: string) => `${label}${HOSTILE_CHARACTERS}`
-/** `label` as an agent reads it from a tool. */
 const marked = (label: string) => `${label}${MARKED_CHARACTERS}`
 const SECRET_FIELD = "s3cr3t-field-value"
 const SECRET_OUTPUT = "s3cr3t-output-value"
 const SECRET_TYPED = "s3cr3t-typed-in-a-wrong-place"
-/** What `again`'s cancelled rerun writes, which no read shows. */
 const SECRET_RERUN = "s3cr3t-of-a-cancelled-run"
 
 type Script = () => Stream.Stream<TaskEvent<string>, TaskError>
 
-/** 200 lines of 16,000 characters: a log page of all of them is over MCP_LIMITS.maxResultChars. */
 const LOUD = Array.from({ length: 200 }, (_, i) => `${i} `.padEnd(16_000, "x"))
 
-/** `again`'s runs so far. */
 let againRuns = 0
 
 const greeting: Script = () =>
@@ -75,7 +67,6 @@ const greeting: Script = () =>
 
 const SCRIPTS: Readonly<Record<string, Script>> = {
   greet: greeting,
-  /** Greets, then on each later run writes other outputs and runs until it is cancelled. */
   again: () =>
     againRuns++ === 0
       ? greeting()
@@ -93,7 +84,6 @@ const SCRIPTS: Readonly<Record<string, Script>> = {
     ),
 }
 
-/** A plan that creates the resources `after` gives by address. */
 const planCreating = (resources: ReadonlyArray<readonly [address: string, after: object]>) =>
   JSON.stringify({
     format_version: "1.2",
@@ -103,17 +93,11 @@ const planCreating = (resources: ReadonlyArray<readonly [address: string, after:
     })),
   })
 
-/** An address, a value and a unit folder, each with a character a reader doesn't see, or four. */
 const HOSTILE_ADDRESS = "aws_instance.web\u202e[evil]\u0000"
 const HOSTILE_VALUE = "x\u200b\u200b\u200by"
 const HOSTILE_UNIT = "live\u202e"
 
-/**
- * What `<Plan command=...>` writes to `$RUNBOOK_PLAN_DIR`, as each file's path and text: `hostile`, one
- * unit of a resource with a hidden character in its address, its value and its unit's name; `marked`,
- * 200 resources of a 2,000 character address of a hidden character between each pair, as many of
- * its 1,000 marks as the marking allows, which is 1.8 MB with them and 0.4 MB without.
- */
+/** `marked` is 200 resources of a 2,000-character address: 1.8 MB with its marks and 0.4 MB without. */
 const PLAN_FILES: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
   hostile: [
     [`${HOSTILE_UNIT}/tfplan.json`, planCreating([[HOSTILE_ADDRESS, { name: HOSTILE_VALUE }]])],
@@ -131,7 +115,6 @@ const PLAN_FILES: Readonly<Record<string, ReadonlyArray<readonly [string, string
   ],
 }
 
-/** The toy registry, with `<Run>` running the script its `command` names; an output named `secret…` is sensitive. */
 const REGISTRY = {
   ...TOY_REGISTRY,
   Run: defineTask({
@@ -143,15 +126,12 @@ const REGISTRY = {
     scripts: (p) => (p.path === undefined ? [] : [{ _tag: "File", path: p.path }]),
     run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
   }),
-  /** A toy script task, which runs the script its `command` names. */
   Script: defineTask({
     ...TOY_REGISTRY.Script,
     outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
     run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
   }),
-  /** A toy `<Run>` whose clean success finishes the session (`TaskBlock.finishesSession`). */
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
-  /** A toy `<Run>` that leaves in `$RUNBOOK_PLAN_DIR` the plan files `PLAN_FILES` has for its `command`. */
   Plan: defineTask({
     ...TOY_REGISTRY.Run,
     name: "Plan",
@@ -170,10 +150,6 @@ const REGISTRY = {
         }).pipe(Effect.mapError(() => new TaskFailed({ message: "The plan was not written." }))),
       ),
   }),
-  /**
-   * A block that renders its output, as Template does: `region.txt`, holding
-   * the region it reads, which its run writes as the engine rendered it.
-   */
   Notes: defineTask({
     name: "Notes",
     since: "0.1.0",
@@ -224,7 +200,6 @@ const RUNBOOK_TEXT = [
   '<Run id="loud" command="loud" />',
 ].join("\n\n")
 
-/** A block that runs again until cancelled, one that names it in `dependsOn`, and one that reads its output. */
 const AGAIN = "/rb/again.mdx"
 const AGAIN_TEXT = [
   '<Run id="again" command="again" outputs={["greeting", "secret_token"]} />',
@@ -232,14 +207,8 @@ const AGAIN_TEXT = [
   '<Run id="reply" command="reply {{ .outputs.again.greeting }}" />',
 ].join("\n\n")
 
-/** A form, and a block that renders its region into a file, as Template does. */
 const NOTES = "/rb/notes.mdx"
 
-/**
- * A runbook whose author hid characters in each text a tool gives: the
- * runbook's title, a block's title, description and props, a field's name,
- * description, default, options and rule, a script, and what its run wrote.
- */
 const HOSTILE = "/rb/hostile.mdx"
 const HOSTILE_SCRIPT = "/rb/scripts/hostile.sh"
 const HOSTILE_TEXT = [
@@ -266,23 +235,15 @@ const HOSTILE_TEXT = [
   `Paragraph ${h("markdown_text")}`,
 ].join("\n\n")
 
-/** A runbook with configuration errors that quote the author's text: a variable's name and a path. */
 const HOSTILE_CONFIG = "/rb/hostile-config.mdx"
 const HOSTILE_CONFIG_TEXT = [
   `<Run id="bad" env={{ "A${HOSTILE_CHARACTERS}": "x" }} />`,
   `<Run id="missing" dependsOn={["no${HOSTILE_CHARACTERS}such"]} path="scripts/${h("absent")}.sh" />`,
 ].join("\n\n")
 
-/** A runbook that doesn't parse, its error quoting the author's character. */
 const HOSTILE_SYNTAX = "/rb/hostile-syntax.mdx"
 const HOSTILE_SYNTAX_TEXT = `<Run id="bad" a${HOSTILE_CHARACTERS}b="1" />`
 
-/**
- * A runbook whose author wrote characters that real text holds and no
- * reader sees: a soft hyphen in a word, the zero-width non-joiner Persian
- * writes, the joiners of a family emoji, which join emoji and are no mark,
- * a joiner in a field's name, and one in an option, which join nothing.
- */
 const LEGIT = "/rb/legit.mdx"
 const LEGIT_TEXT = [
   '<Form id="config">',
@@ -308,7 +269,6 @@ const LEGIT_TEXT = [
   '<Run id="greet" command="greet" outputs={["greeting"]} />',
 ].join("\n")
 
-/** A runbook whose script works in a repository a block cloned, so that a resumed session marks its outputs, and a form whose fields read them. */
 const EARLIER = "/rb/earlier.mdx"
 const EARLIER_TEXT = [
   '<Clone id="clone" url="https://example.com/acme/repo.git" />',
@@ -327,27 +287,21 @@ const EARLIER_TEXT = [
   ].join("\n"),
 ].join("\n\n")
 
-/** A runbook whose one block finishes the session. */
 const FINISHING = "/rb/finishing.mdx"
 
 /**
  * Two display blocks that read view data, each text `fill` `size` times
- * over: one whose marks fit, and one whose marks take it past the bound:
- * 521,000 characters with 1,000 marks of 9, which fit `MAX_MARKS` and so
- * are all written, for 528,000.
+ * over: one whose marks fit, and one whose marks take it past the bound.
  */
 const GAUGES = "/rb/gauges.mdx"
-/** The large block's `fill`: one invisible character, then plain text. */
 const LARGE_FILL = `a\u200b${"x".repeat(519)}`
 const GAUGES_TEXT = [
   '<Gauge id="small" value="1" size={2} fill={"a\\u202e"} />',
-  `<Gauge id="large" value="2" size={1000} fill={"a\\u200b${"x".repeat(519)}"} />`,
+  `<Gauge id="large" value="2" size={${MAX_MARKS}} fill={"a\\u200b${"x".repeat(519)}"} />`,
 ].join("\n\n")
 
-/** A runbook whose one block is a form with a field only its view sets (`Field.setBy`). */
 const ASKING = "/rb/asking.mdx"
 
-/** A form with a field only the person sets (`Field.setBy`), whose default reads another field. */
 const PERSONS = "/rb/persons.mdx"
 const PERSONS_TEXT = [
   '<Form id="pick">',
@@ -363,7 +317,6 @@ const PERSONS_TEXT = [
   "</Form>",
 ].join("\n")
 
-/** A form with a pull request's description: several lines, which the window offers Write and Preview of (`Field.markdown`). */
 const DESCRIBED = "/rb/described.mdx"
 const DESCRIBED_TEXT = [
   '<Form id="pr">',
@@ -376,7 +329,6 @@ const DESCRIBED_TEXT = [
   "</Form>",
 ].join("\n")
 
-/** A form whose defaults read its other fields, a sensitive one too, and whose dropdown's options are an output. */
 const LINKED = "/rb/linked.mdx"
 const LINKED_TEXT = [
   '<Run id="regions" command="regions" outputs={["names"]} />',
@@ -405,16 +357,12 @@ const LINKED_TEXT = [
   ].join("\n"),
 ].join("\n\n")
 
-/** A runbook whose blocks leave plans in `$RUNBOOK_PLAN_DIR` (`PLAN_FILES`). */
 const PLANNING = "/rb/planning.mdx"
 
-/** A runbook whose one block signs in to a git host, which a person may type. */
 const SIGNIN = "/rb/signin.mdx"
 
-/** A runbook whose one block asks its git host in its form, so a signed-in block may switch it. */
 const SWITCHING = "/rb/switching.mdx"
 
-/** `<GitLogin>`'s provider: a token sign-in, at a host it lists or one the person types. */
 const gitProvider = (): ScriptedProvider => ({
   info: {
     methods: [
@@ -439,7 +387,6 @@ const gitProvider = (): ScriptedProvider => ({
   targets: (_level, _parent, typed) =>
     Option.match(typed, {
       onNone: () => Effect.succeed([{ id: "github.com", name: "github.com" }]),
-      // Only the person types a host: an agent's never reaches the provider.
       onSome: (host) => Effect.die(new Error(`An agent's host ${host} reached the provider.`)),
     }),
   signIn: (_method, _fields, { pins }) =>
@@ -455,7 +402,6 @@ const gitProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
-/** A runbook whose one block is signed in, at an account it pins and a role it may change. */
 const CHANGING = "/rb/changing.mdx"
 
 const ROLES = [
@@ -470,7 +416,6 @@ const roleIdentity = (role: string) => ({
   targets: { account: { id: "111", name: "acct-111" }, role: { id: role, name: role } },
 })
 
-/** `<CloudLogin account="111">`'s provider: finds a login as Admin, lists two roles and selects the one it is given. */
 const changingProvider = (): ScriptedProvider => ({
   info: {
     methods: [{ name: "sso", label: "SSO", fields: [] }],
@@ -488,24 +433,19 @@ const changingProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
-/** A runbook whose one block is signed in as `swap` is, but whose provider can't list the roles. */
 const OFFLINE = "/rb/offline.mdx"
 
-/** `changingProvider`, that fails to list a level: the provider is offline. */
 const offlineProvider = (): ScriptedProvider => ({
   ...changingProvider(),
   targets: () => Effect.fail(new CredentialError({ kind: "network", message: "Offline." })),
 })
 
-/** A runbook whose one block's provider refuses each login it finds as lacking a scope, in a megabyte of words. */
 const REFUSING = "/rb/refusing.mdx"
 
-/** A megabyte of words, as a plugin's line may hold, and the page of them every client gets. */
 const MEGABYTE = "x".repeat(1_048_000)
 const NOTE = "… cut here: the provider's text is 1,048,000 characters long."
 const PAGE = `${"x".repeat(MAX_PROVIDER_WORDS - NOTE.length)}${NOTE}`
 
-/** `<CloudLogin>`'s provider, whose detection finds a login it says lacks the repo scope. */
 const refusingProvider = (): ScriptedProvider => ({
   info: {
     methods: [{ name: "sso", label: "SSO", fields: [] }],
@@ -525,13 +465,10 @@ const refusingProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
-/** A runbook whose two blocks are signed in as a login whose names hold characters a reader can't see. */
 const HOSTILE_RUNBOOK = "/rb/hostile-signin.mdx"
 
-/** A U+202E, a zero-width space and a BEL: what reorders, hides and rings in a name. */
 const INVISIBLE = "\u202e\u200b\u0007"
 
-/** An identity whose principal, tenant, subscription and warning each hold the three characters. */
 const HOSTILE_IDENTITY = {
   principal: `user${INVISIBLE}@fabrikam.example`,
   kind: "user" as const,
@@ -543,7 +480,6 @@ const HOSTILE_IDENTITY = {
   warnings: [{ message: `Verify${INVISIBLE} the roles.` }],
 }
 
-/** What an agent gets of `HOSTILE_IDENTITY`: each of the three characters written by its code point. */
 const MARKED = "[U+202E][U+200B][U+0007]"
 const HOSTILE_IDENTITY_MARKED = {
   ...HOSTILE_IDENTITY,
@@ -555,23 +491,6 @@ const HOSTILE_IDENTITY_MARKED = {
   warnings: [{ message: `Verify${MARKED} the roles.` }],
 }
 
-/**
- * A name a provider sends that holds what a reader can't see: a right-to-left
- * override, a joiner, ESC, a line break and a lone surrogate, then a thousand
- * characters. As an agent gets it, each is written by its code point, on one
- * line, and the name is cut to 200 characters.
- */
-const HOSTILE_NAME = `Fa\u{202E}k\u{200D}e\u001B[2J\nx\uD800${"n".repeat(1_000)}`
-const MARKED_NAME_START = "Fa[U+202E]k[U+200D]e[U+001B][2J[U+000A]x[U+D800]"
-
-/** Whether `name` is a name as an agent is given one: that start, 199 characters and an ellipsis. */
-const isNameGiven = (name: unknown): boolean =>
-  typeof name === "string" &&
-  name.startsWith(MARKED_NAME_START) &&
-  name.length === 200 &&
-  name.endsWith("n…")
-
-/** `<CloudLogin>`'s provider, whose detection finds a login as `identity`, and lists two tenants to change to, by names that hold the same. */
 const hostileProvider = (identity: typeof HOSTILE_IDENTITY): ScriptedProvider => ({
   info: {
     methods: [{ name: "sso", label: "SSO", fields: [] }],
@@ -616,7 +535,6 @@ const served = (
       testCredentialProviders(
         {
           git: gitProvider,
-          // The block `swap` is signed in; any other CloudLogin is refused.
           cloud: (config) => {
             const block = blockOfStateDir(config.stateDir)
             return block === "swap"
@@ -640,7 +558,6 @@ const served = (
     Layer.provide(Layer.succeed(FileSystem, fs)),
   )
 
-/** The files the runbooks are, by path. */
 const FILES = () =>
   testFileSystem(
     {
@@ -672,14 +589,11 @@ const FILES = () =>
         "\n\n",
       ),
     },
-    // The folders a block's script path is read from.
     ["/rb", "/rb/scripts"],
   )
 
-/** Agents may drive the app; their runs wait for the person's approval, as the setting's default has it. */
 const AGENTS: SettingsChange = { agentAccess: true }
 
-/** Every key a JSON Schema's objects name, however deep. */
 const propertyNames = (schema: unknown): ReadonlyArray<string> => {
   if (Array.isArray(schema)) return schema.flatMap(propertyNames)
   if (typeof schema !== "object" || schema === null) return []
@@ -692,17 +606,10 @@ const propertyNames = (schema: unknown): ReadonlyArray<string> => {
 
 interface Harness {
   readonly mcp: Client
-  /** The person's own client, for what only a person does: open, trust, type a secret. */
   readonly person: <A, E>(command: (client: EngineClient) => Effect.Effect<A, E>) => Promise<A>
-  /** The files, as the person edits them. */
   readonly fs: FileSystemShape
 }
 
-/**
- * Runs `use` with an MCP client of the tools over an agent's engine client,
- * served beside a window unless `where` says otherwise, and a person's client,
- * the sessions saved in `database`.
- */
 const withTools = (
   settings: SettingsChange,
   use: (harness: Harness) => Promise<void>,
@@ -728,7 +635,6 @@ const withTools = (
   )
 }
 
-/** Opens the runbook as the person and trusts it: what the CLI does with the runbooks it is given. */
 const openTrusted = (client: EngineClient, path = RUNBOOK) =>
   Effect.gen(function* () {
     const result = yield* client.OpenSession({ path })
@@ -761,13 +667,11 @@ describe("the MCP tools", () => {
         expect(tool.title).toBe(descriptor?.title)
         expect(tool.description).toBe(descriptor?.description)
         expect(tool.inputSchema.additionalProperties).toBe(false)
-        // No struct, however deep, takes a key it does not name.
         expect(JSON.stringify(tool.inputSchema)).not.toContain('"additionalProperties":true')
         expect(tool.outputSchema?.required).toEqual(["result"])
         expect(tool.annotations?.readOnlyHint).toBe(descriptor?.hints.readOnlyHint)
         expect(tool.annotations?.destructiveHint).toBe(descriptor?.hints.destructiveHint)
       }
-      // A command that answers nothing answers null.
       const reset = tools.find((tool) => tool.name === "reset_block")
       expect(reset?.outputSchema?.properties).toEqual({ result: { type: "null" } })
     })
@@ -788,14 +692,12 @@ describe("the MCP tools", () => {
             defs[id] === undefined ? 0 : times(JSON.stringify(defs[id])),
           ]),
         ).toEqual(["ValueLine", "ValidationView", "FieldValueView"].map((id) => [name, id, 1]))
-        // Each member of a field's view refers to its parts' schema.
         expect(times(`"$ref":"#/$defs/ValueLine"`)).toBe(FieldView.members.length)
       }
     })
   })
 
   it("takes no key of a field's view, or of its rules, in any tool's input, but the value and parts a field is set with", async () => {
-    // A field's shape, and its rules', change what a tool answers, never what it takes.
     const rules = Schema.toStandardJSONSchemaV1(Schema.toCodecJson(ValidationView))["~standard"]
     const shown = new Set([
       ...FieldView.members.flatMap((member) => Object.keys(member.fields)),
@@ -814,8 +716,6 @@ describe("the MCP tools", () => {
     })
   })
 
-  // Beside the window, the person's answer to a block's question approves the agent's run.
-  // Headless, no person is there to confirm, so the agent answers it itself.
   it("says where no window is open that nothing awaits approval and the agent answers a block's question itself, and beside the window that the person answers there, with the same tools either way", async () => {
     const listed = async (where: ToolsServed) => {
       let said = {
@@ -833,7 +733,6 @@ describe("the MCP tools", () => {
       return { ...said, of }
     }
     const [headless, window] = [await listed("headless"), await listed("window")]
-    // The same tools and schemas wherever served: only the words differ.
     expect(headless.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema])).toEqual(
       window.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema]),
     )
@@ -841,8 +740,6 @@ describe("the MCP tools", () => {
     const NO_APPROVAL = /nothing awaits the person's approval/i
     const ANSWER_IT = "`answer: { choice, subject }`"
 
-    // Headless: no window, nothing awaits approval, and the agent answers
-    // a block's question itself, the answer bound to its subject first.
     for (const text of [
       headless.instructions,
       headless.of("run_block"),
@@ -860,36 +757,27 @@ describe("the MCP tools", () => {
     expect(run.indexOf(ANSWER_IT)).toBeLessThan(run.indexOf("ahead: true"))
     expect(headless.of("wait_for_block")).toMatch(NO_WINDOW)
     expect(headless.of("wait_for_block")).toMatch(/don't wait/i)
-    // What each sentence must still say.
-    // Headless, no one but the agent answers the block's question.
     expect(run).toMatch(/no window is open to answer, so you do/i)
-    // `ahead: true` only as the agent's own answer, to any question the block may ask.
     expect(run).toMatch(
       /`ahead: true`[^]*only as your own explicit answer to any question the block may ask/,
     )
-    // An Update refused for a change a person made: where no window is open the agent can only put the files back, and beside it the person can Update there.
     expect(run).toContain("OutputChanged means nothing was written")
     expect(run).toMatch(/No window is open for the person to Update in: put the files back/)
     expect(window.of("run_block")).toContain("OutputChanged means nothing was written")
     expect(window.of("run_block")).toMatch(/they can Update in the window/)
     expect(window.of("run_block")).not.toMatch(/put the files back/)
-    // The two refusals of an Update while the block shows none rendered: it is still checking, or the check failed.
     for (const said of [headless, window])
       expect(said.of("run_block")).toMatch(
         /While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged/,
       )
-    // Headless, a credential action awaits no approval.
     expect(headless.of("act_on_block")).not.toMatch(/may await/i)
-    // Beside the window, the person may answer the block's question there: the agent waits.
     expect(window.of("run_block")).toMatch(
       /The person may answer in the window: follow with wait_for_block\./,
     )
-    // Beside the window, the agent may still answer, with a choice the person alone doesn't give, or withdraw it.
     expect(window.of("run_block")).toContain(
       "Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     )
 
-    // Beside the window, none of that: the person answers there, and the agent waits.
     for (const text of [
       window.instructions,
       window.of("run_block"),
@@ -904,16 +792,13 @@ describe("the MCP tools", () => {
       expect(text).toMatch(/window/)
       expect(text).toContain("wait_for_block")
     }
-    // Wherever served, an agent never gives a choice only the person gives, and the words name no block.
     for (const said of [headless, window]) {
       expect(said.of("run_block")).toContain(
         "Only the person gives a `personOnly` choice: yours is Forbidden. A choice the block, or in a reply the question, doesn't offer is Refused NotOffered.",
       )
-      // What Asked means, and where the question's words and choices are.
       expect(said.of("run_block")).toContain(
         "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly` with any `effects` it has beyond the block's.",
       )
-      // With a subject, cancel_block withdraws that question alone, and says when it's no longer asked.
       expect(said.of("cancel_block")).toContain(
         "With `subject`, what that question is about, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
       )
@@ -963,7 +848,6 @@ describe("the MCP tools", () => {
         block: "greet",
         action: "run",
       })
-      // No argument chooses who calls.
       const claimed = await call(mcp, "run_block", { session, block: "greet", origin: "person" })
       expect(claimed.isError).toBe(true)
       expect(claimed.text).toContain("origin")
@@ -1009,7 +893,6 @@ describe("the MCP tools", () => {
           })
         | undefined
       expect(answer?.description).toContain("get_block's question")
-      // A reply, with the question's subject, or an answer ahead, saying so: each needs its key.
       const [reply, ahead] = answer?.anyOf ?? []
       expect([reply?.required, ahead?.required]).toEqual([
         ["choice", "subject"],
@@ -1048,7 +931,6 @@ describe("the MCP tools", () => {
             id,
             1,
           ])
-          // The list's first element and the rest each refer to it.
           expect([name, id, times(`"$ref":"#/$defs/${id}"`)]).toEqual([name, id, 2])
         }
       }
@@ -1079,7 +961,6 @@ describe("the MCP tools", () => {
   it("holds in its `$defs`, once, each part a block's summary, view or place in the document repeats, and refers to it from each class that has it", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
-      // By how many classes carry it: a status the three with a lifecycle, fields, sections and whether only they hold a run a form and a task, actions, files on disk and a sequence all four.
       const summary = { BlockStatus: 3, Actions: 4, RunNeedsInput: 2 }
       const view = {
         ...summary,
@@ -1096,7 +977,6 @@ describe("the MCP tools", () => {
         wait_for_block: view,
         get_session: summary,
         open_session: summary,
-        // Every variant of a document's block has a span and an index, five configured and three misconfigured, and a nested form its task's index too.
         get_document: {
           Span: 8,
           Index: 9,
@@ -1171,7 +1051,6 @@ describe("the MCP tools", () => {
         expect(scan.structured?.result.outputs).toEqual({
           greeting: { _tag: "Shown", value: "hi" },
         })
-        // The block that made the repository is no script that read it.
         const clone = await call(mcp, "get_block", { session, block: "clone" })
         expect(clone.structured?.result.fromEarlierRun).toBeUndefined()
         const outputs = await call(mcp, "get_outputs", { session })
@@ -1223,7 +1102,6 @@ describe("the MCP tools", () => {
           parts: { title: [{ key: "outputs.scan.greeting", value: "mine" }] },
         })
         expect(replaced.structured?.result.rejected).toEqual({})
-        // The field whose chip it replaced reads nothing of the block now; the other field still does.
         expect(await marks()).toEqual({ title: undefined, subtitle: ["scan"] })
       },
       "window",
@@ -1242,7 +1120,6 @@ describe("the MCP tools", () => {
       expect(run.structured).toEqual({
         result: { _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } },
       })
-      // An answer that left out its subject is no answer ahead: it doesn't decode.
       const subjectless = await call(mcp, "run_block", {
         session,
         block: "greet",
@@ -1263,7 +1140,6 @@ describe("the MCP tools", () => {
       await person((client) => client.RunBlock({ session, block: blockId("config") }))
       const notes = { session, block: "notes" }
       const written = `/work/${session}/generated/region.txt`
-      /** Sets the region as the agent, waits for what Update would write, and runs it. */
       const update = async (region: string) => {
         await call(mcp, "set_inputs", { session, block: "config", values: { region } })
         await call(mcp, "wait_for_block", notes)
@@ -1317,7 +1193,6 @@ describe("the MCP tools", () => {
       })
       expect(tooMany.isError).toBe(true)
       expect(tooMany.text).toContain("Expected at most 256 values, got 257.")
-      // A value of more elements than MCP_LIMITS.maxArgumentElements is refused before it is decoded.
       const wide = await call(mcp, "set_inputs", {
         session,
         block: "config",
@@ -1432,7 +1307,6 @@ describe("the MCP tools", () => {
   it("says, through get_block's schema, the exit code that made a run a warning, on a Done status", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
-      /** Every object schema in `schema` whose `_tag` is `tag`. */
       const tagged = (schema: unknown, tag: string): ReadonlyArray<Record<string, unknown>> => {
         if (typeof schema !== "object" || schema === null) return []
         const parts = Object.values(schema).flatMap((part) => tagged(part, tag))
@@ -1495,11 +1369,9 @@ describe("the MCP tools", () => {
           "TookTooLong",
         ])
           expect(schema).toContain(`"${state}"`)
-        // A form's folders and a block's preview are view data now, with no key of their own.
         expect(schema).not.toContain('"folders"')
         expect(schema).not.toContain('"preview"')
       }
-      // Each block's data has its own shape, which its docs page gives.
       const getBlock = tools.find((tool) => tool.name === "get_block")?.description
       expect(getBlock).toContain("has `viewData` once the session is trusted")
       expect(getBlock).toContain(
@@ -1510,7 +1382,6 @@ describe("the MCP tools", () => {
 
   it("opens an agent's session trusted on a runbook the person trusts until it changes, and says so, as open_session's words do", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
-      // The person's session stays open, so the agent's open starts a new one.
       await person((client) =>
         Effect.gen(function* () {
           const result = yield* client.OpenSession({ path: RUNBOOK })
@@ -1580,6 +1451,10 @@ describe("the MCP tools", () => {
   it("marks each string of a block's view data in get_block and wait_for_block, and gives TooLarge once marks take it past the bound, where a window gets it as read", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, GAUGES))
+      expect(LARGE_FILL.length * MAX_MARKS).toBeLessThanOrEqual(LIMITS.maxViewDataChars)
+      expect(markedInvisible(LARGE_FILL).length * MAX_MARKS).toBeGreaterThan(
+        LIMITS.maxViewDataChars,
+      )
       const read = async (block: string) => {
         for (let tries = 0; tries < 500; tries++) {
           const viewData = (await call(mcp, "get_block", { session, block })).structured?.result
@@ -1594,7 +1469,6 @@ describe("the MCP tools", () => {
         data: { value: 1, text: "a[U+202E]a[U+202E]" },
       })
       expect(await read("large")).toEqual({ _tag: "TooLarge" })
-      // wait_for_block gives the block as get_block does, marks and all.
       const waited = await call(mcp, "wait_for_block", { session, block: "small" })
       expect(waited.structured?.result.timedOut).toBe(false)
       expect(waited.structured?.result.block.viewData).toEqual({
@@ -1606,7 +1480,7 @@ describe("the MCP tools", () => {
       const { shown } = await person((client) => client.GetSession({ session }))
       expect(shown.map(({ viewData }) => viewData)).toEqual([
         { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
-        { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(1_000) } },
+        { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(MAX_MARKS) } },
       ])
     })
   })
@@ -1649,7 +1523,6 @@ describe("the MCP tools", () => {
       await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
         const session = await person((client) => openTrusted(client, PLANNING))
         await runPlan(mcp, session, "marked")
-        // As the engine holds it, a window's, it fits with room to spare.
         const live = await person((client) =>
           client.GetBlock({ session, block: blockId("marked") }),
         )
@@ -1697,7 +1570,6 @@ describe("the MCP tools", () => {
         ])
         expect([name, text.split(def).length - 1]).toEqual([name, 1])
         for (const state of STATES) expect(def).toContain(`"${state}"`)
-        // Why a block waits, as its status and its view data say it: once.
         expect([name, defs["Blocker"] === undefined]).toEqual([name, false])
         expect([name, def.includes('"data"')]).toEqual([name, id === "ViewDataView"])
       }
@@ -1732,7 +1604,6 @@ describe("the MCP tools", () => {
         readonly description?: unknown
         readonly $ref?: string
       }
-      /** The `runNeedsInput` property of each object schema in `schema`, however deep, through its `$ref` in `defs`. */
       const found = (
         schema: unknown,
         defs: Record<string, Described>,
@@ -1796,7 +1667,6 @@ describe("the MCP tools", () => {
       expect(JSON.stringify(act?.inputSchema)).toContain('"SignInTo"')
       expect(act?.description).toContain("SignInTo")
       expect(act?.description).toContain("needsSignIn")
-      // The paragraph that says what a row is, which the action list alone does not.
       expect(act?.description).toContain(
         "has a row for each: its tenant, and whether the sign-in reaches it",
       )
@@ -1826,7 +1696,6 @@ describe("the MCP tools", () => {
       expect(tools.find((tool) => tool.name === "act_on_block")?.description).toContain(
         "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`",
       )
-      // And what it may not: type a target of its own.
       for (const said of [
         "only the person types one it does not list",
         "an agent's SignIn `typed` is NotOffered",
@@ -1840,7 +1709,6 @@ describe("the MCP tools", () => {
       const stateOf = async () =>
         (await call(mcp, "get_block", { session, block: "git" })).structured?.result.credential
       for (let i = 0; i < 100 && (await stateOf())?._tag !== "SignedOut"; i++) await Bun.sleep(10)
-      // A secret is typed by a person.
       await person((client) =>
         client.ActOnCredential({
           session,
@@ -1897,7 +1765,6 @@ describe("the MCP tools", () => {
         _tag: "Ready",
         identity: { targets: { role: { id: "Admin" } } },
       })
-      // The tool's input schema lists the action, which takes a level, and its description what it answers.
       const act = (await mcp.listTools()).tools.find((tool) => tool.name === "act_on_block")
       expect(JSON.stringify(act?.inputSchema)).toContain('"ChangeTarget"')
       expect(act?.description).toContain("`InUse`")
@@ -1907,7 +1774,6 @@ describe("the MCP tools", () => {
         action: { _tag: "ChangeTarget", level: "role" },
       })
       expect(asked.structured?.result._tag).toBe("AwaitingApproval")
-      // Until the person approves it, the block is as it was.
       expect(await stateOf()).toEqual(ready)
       await person((client) =>
         client.ResolveApproval({
@@ -1924,7 +1790,6 @@ describe("the MCP tools", () => {
         options: ROLES,
         current: "Admin",
       })
-      // Cancel waits for no approval, and goes back to the Ready block.
       const cancelled = await call(mcp, "act_on_block", {
         session,
         block: "swap",
@@ -1943,7 +1808,6 @@ describe("the MCP tools", () => {
       const stateOf = async () =>
         (await call(mcp, "get_block", { session, block: "git" })).structured?.result.credential
       for (let i = 0; i < 100 && (await stateOf())?._tag !== "SignedOut"; i++) await Bun.sleep(10)
-      // A secret is typed by a person.
       await person((client) =>
         client.ActOnCredential({
           session,
@@ -1968,7 +1832,6 @@ describe("the MCP tools", () => {
         action: { _tag: "Switch", level: "host" },
       })
       expect(asked.structured?.result._tag).toBe("AwaitingApproval")
-      // Until the person approves it, the block is as it was.
       expect(await stateOf()).toEqual(ready)
       await person((client) =>
         client.ResolveApproval({
@@ -1984,7 +1847,6 @@ describe("the MCP tools", () => {
         methods: [{ name: "token" }],
         choices: [{ level: { name: "host" }, options: [{ id: "github.com", default: true }] }],
       })
-      // Cancel waits for no approval, and goes back to the login the block had.
       const cancelled = await call(mcp, "act_on_block", {
         session,
         block: "git",
@@ -2014,7 +1876,6 @@ describe("the MCP tools", () => {
           action: { _tag: "ChangeTarget", level: "role" },
         })
         expect(asked.structured?.result._tag).toBe("AwaitingApproval")
-        // Answered, so the action is taken: ResolveApproval returns once it has been.
         await person((client) =>
           client.ResolveApproval({
             session,
@@ -2046,7 +1907,6 @@ describe("the MCP tools", () => {
     expect(offline.resolved).toMatchObject({ approved: true })
     expect(offline.events).not.toContain("CredentialChanged")
     expect(offline.block).toMatchObject({ credential: { _tag: "Ready" } })
-    // The provider's words are in no answer an agent reads: only the person's window has them, if any.
     expect(offline.text).not.toContain("Offline.")
   })
 
@@ -2069,7 +1929,6 @@ describe("the MCP tools", () => {
       expect(block.structured?.result.status.error.message).toBe(
         `The signed-in identity does not hold what the block requires. The provider said: ${PAGE}`,
       )
-      // The page is in the state and the status: a block's result is a few pages, not two megabytes.
       expect(block.text.length).toBeLessThan(4 * MAX_PROVIDER_WORDS)
       expect((await call(mcp, "get_session", { session })).text.length).toBeLessThan(
         4 * MAX_PROVIDER_WORDS,
@@ -2100,18 +1959,18 @@ describe("the MCP tools", () => {
       )
       const ready = await found("hostile", "Ready")
       expect(ready.structured?.result.credential.identity).toEqual(HOSTILE_IDENTITY_MARKED)
-      // No character reaches the agent raw: every one is written by its code point.
       expect(ready.text).toContain("[U+202E]")
       expect(ready.text).not.toContain("\u202e")
       expect(ready.text).not.toContain("\u200b")
-      // A principal as long as a result may be is cut as a name is, to a line: 199 characters and an ellipsis.
       const huge = await found("huge", "Found")
       expect(huge.isError).toBe(false)
-      expect(huge.structured?.result.credential.identity.principal).toBe(`${"p".repeat(199)}…`)
+      expect(huge.structured?.result.credential.identity.principal).toBe(
+        `${"p".repeat(MAX_ROW_NAME - 1)}…`,
+      )
     })
   })
 
-  it("gives an agent the targets a choice lists, and what its own choice asks to act on, as lines cut to 200 characters, in every tool that gives them", async () => {
+  it("gives an agent the targets a choice lists, and what its own choice asks to act on, as lines cut to the length of a row's name, in every tool that gives them", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, HOSTILE_RUNBOOK))
       const read = () => call(mcp, "get_block", { session, block: "hostile" })
@@ -2141,15 +2000,13 @@ describe("the MCP tools", () => {
         }),
       )
       const choosing = await reach("ChoosingTarget")
-      // The targets it lists, each name a line, and the identity it has now, as any state gives it.
       const { options, identity } = choosing.structured?.result.credential ?? {}
-      expect(options.map((option: { name: string }) => isNameGiven(option.name))).toEqual([
+      expect(options.map((option: { name: string }) => isGivenAsName(option.name))).toEqual([
         true,
         true,
       ])
       expect(options.map((option: { id: string }) => option.id)).toEqual(["t-1", "t-2"])
       expect(identity.targets.tenant.name).toBe(`Fake${MARKED}Fabrikam`)
-      // Its choice waits for the person: what it asks to act on is the target, by its id and its name.
       const asked = await call(mcp, "act_on_block", {
         session,
         block: "hostile",
@@ -2158,10 +2015,9 @@ describe("the MCP tools", () => {
       expect(asked.structured?.result._tag).toBe("AwaitingApproval")
       const approvalOf = (approval: { target: { id: string; name: string } }) => {
         expect(approval.target.id).toBe("t-2")
-        expect(isNameGiven(approval.target.name)).toBe(true)
+        expect(isGivenAsName(approval.target.name)).toBe(true)
         return approval
       }
-      // A tool whose result holds a name that marks to more than the schema allows answers an error, not the result.
       const result = (view: Awaited<ReturnType<typeof call>>) => {
         if (view.isError) throw new Error(`the tool answered an error: ${view.text.slice(0, 300)}`)
         return view.structured?.result
@@ -2173,7 +2029,6 @@ describe("the MCP tools", () => {
       )
       const { blocks } = result(await call(mcp, "get_session", { session }))
       approvalOf(blocks.find((block: { block: string }) => block.block === "hostile").approval)
-      // A page holds as many events as fit its size: read on from where each ends.
       const events: Array<{ event: { _tag: string; state?: any; approval?: any } }> = []
       for (let after: number | undefined; ;) {
         const page = result(
@@ -2192,7 +2047,6 @@ describe("the MCP tools", () => {
       )
       expect(requested).toHaveLength(2)
       approvalOf(requested[1]?.event.approval)
-      // Each state the block was in, as its events say it, gave its names as lines too.
       const changed = events.flatMap((envelope: { event: any }) =>
         envelope.event._tag === "CredentialChanged" &&
         envelope.event.state._tag === "ChoosingTarget"
@@ -2201,10 +2055,9 @@ describe("the MCP tools", () => {
       )
       expect(changed.length).toBeGreaterThan(0)
       for (const state of changed)
-        expect(state.options.map((option: { name: string }) => isNameGiven(option.name))).toEqual([
-          true,
-          true,
-        ])
+        expect(state.options.map((option: { name: string }) => isGivenAsName(option.name))).toEqual(
+          [true, true],
+        )
     })
   })
 
@@ -2225,7 +2078,6 @@ describe("the MCP tools", () => {
       expect(whole.structured?.error.chars).toBeGreaterThan(MCP_LIMITS.maxResultChars)
       const page = await call(mcp, "get_block", { session, block: "loud", logLimit: 10 })
       expect(page.structured?.result.log.lines).toHaveLength(10)
-      // An agent reads when each line was taken, as ISO text.
       expect(page.structured?.result.log.lines[0]?.at).toMatch(
         /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
       )
@@ -2233,8 +2085,7 @@ describe("the MCP tools", () => {
   })
 
   it("gives an agent each block's description as text, never as the tree a window draws, so a runbook of long descriptions that read a value still opens", async () => {
-    // 120 forms, each with 978 characters of inline code and a reference in its description:
-    // code spans, as no mark a runbook may hold only 3,000 of, and a tree of each over 10 KB.
+    // 120 forms, each with 978 characters of inline code and a reference in its description, over 10 KB as a tree.
     const forms = Array.from({ length: 120 }, (_, at) =>
       [
         `<Form id="f${at}" description="${"`a` ".repeat(240)}{{ .inputs.name }}">`,
@@ -2322,8 +2173,6 @@ describe("the MCP tools", () => {
     })
   })
 
-  // A cancelled rerun of a done block is no longer done, but a block that
-  // reads its outputs still can.
   it("shows a cancelled rerun as Cancelled, with the outputs of the done run before it, a sensitive one Hidden, which only a block that reads them runs with", async () => {
     againRuns = 0
     await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
@@ -2383,7 +2232,6 @@ describe("the MCP tools", () => {
       expect(before["region"]?.unresolved).toEqual([
         "Waits for regions to run: the options are its output names.",
       ])
-      // The agent gets the block itself, as the window does for its link.
       expect(before["region"]?.optionsWaitFor).toEqual(["regions"])
 
       await call(mcp, "set_inputs", { session, block: "config", values: { project: "shop" } })
@@ -2395,13 +2243,11 @@ describe("the MCP tools", () => {
       expect(after["region"]?.unresolved).toEqual([])
       expect(after["region"]).not.toHaveProperty("optionsWaitFor")
 
-      // A value it types with `{{ }}` in it renders as a default does: it sees both.
       const typed = "{{ .project }}-logs"
       await call(mcp, "set_inputs", { session, block: "config", values: { bucket: typed } })
       const own = await fields()
       expect(own["bucket"]?.value).toEqual({ _tag: "Shown", value: typed })
       expect(own["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "shop-logs" })
-      // It sees the template's parts, and enters a value in place of one.
       expect(own["bucket"]?.parts?.[0]?.value[0]).toMatchObject({
         _tag: "Part",
         key: "inputs.project",
@@ -2423,7 +2269,6 @@ describe("the MCP tools", () => {
 
   it("stops a command when the agent cancels its call, and answers a defect as a tool error", async () => {
     let stopped = false
-    // Only the two commands this test sends; the tools reach no other.
     const client = {
       WaitForBlock: () =>
         Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (stopped = true)))),
@@ -2458,24 +2303,16 @@ describe("the MCP tools", () => {
   })
 })
 
-/** Each character in `text` that a reader doesn't see, by code point. */
 const unseen = (text: string): ReadonlyArray<string> =>
   [...text.matchAll(new RegExp(INVISIBLE_CHARACTER.source, "gu"))].map(
     (found) => `U+${found[0].codePointAt(0)?.toString(16).toUpperCase()}`,
   )
 
-/** What an agent reads of one call: its text and its structured content, which carry the same result. */
 const readOf = ({ text, structured }: Awaited<ReturnType<typeof call>>): string =>
   `${text}\n${JSON.stringify(structured ?? {})}`
 
-/**
- * Each tool, the call that gives an agent the hostile runbook's text, and
- * the labels of the text it gives: an agent reads a tag character that no
- * person sees, so each is written as its code point.
- */
 const GIVING: ReadonlyArray<{
   readonly tool: string
-  /** What it is called on, where a tool is called on two kinds of block. */
   readonly of?: string
   readonly args: (session: string) => Record<string, unknown>
   readonly marks: ReadonlyArray<string>
@@ -2591,7 +2428,6 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
       const session = configured.structured?.result.session.session
       const document = readOf(await call(mcp, "get_document", { session }))
       expect(unseen(document)).toEqual([])
-      // The engine quotes the variable's name as `said` does, which the walk leaves as it is.
       expect(document).toContain("A<U+202E><U+200B><U+E0041>")
       const syntax = await call(mcp, "open_session", { path: HOSTILE_SYNTAX })
       expect(syntax.structured?.result._tag).toBe("Invalid")
@@ -2651,17 +2487,14 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
   })
 })
 
-/** The legitimate text each field of LEGIT holds that no reader sees, as the person's window has it. */
 const LEGIT_VALUES = {
   city: "Caf\u00ADe",
   persian: "می\u200Cخواهم",
 } as const
 
-/** The family field of LEGIT: its joiners join three emoji, which a window draws as one, so no tool marks them. */
 const FAMILY = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
 
 describe("the MCP tools, given a value an agent copied from a result, marks and all", () => {
-  /** What the person's own view holds of each field of `config`: its value, and whether it was reviewed. */
   const held = (person: Harness["person"], session: SessionId) =>
     person((client) => client.GetBlock({ session, block: blockId("config") })).then((view) =>
       Object.fromEntries(
@@ -2694,7 +2527,6 @@ describe("the MCP tools, given a value an agent copied from a result, marks and 
         const code = mark?.slice(1, -1)
         expect(sent.text).toContain(`send ${code} itself, not the text ${mark}`)
         expect(sent.text).toContain(`values.${name}`)
-        // Nothing was entered: the person's view holds the default as it was written, unreviewed.
         expect((await held(person, session))[name]).toEqual({ value: real, reviewed: false })
       })
     },
@@ -2816,7 +2648,6 @@ describe("the MCP tools, given a value an agent copied from a result, marks and 
         expect(sent.text).toMatch(/itself, (\d+ times, )?not the text/u)
         expect(sent.text).not.toContain(SECRET_TYPED)
       }
-      // A counted mark names its count.
       const counted = await call(mcp, "set_inputs", {
         session,
         block: "config",

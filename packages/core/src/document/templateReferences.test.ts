@@ -28,7 +28,6 @@ const patterns = JSON.parse(
 const outputs = (template: string) =>
   templateReferences(template).filter((ref): ref is OutputReference => ref._tag === "Output")
 
-/** Whether every read of clone_repo.org_id in `template` runs behind a guard for it. */
 function readsGuarded(template: string): boolean {
   const reads = outputs(template).filter(
     (ref) => ref.block === "clone_repo" && ref.key === "org_id",
@@ -94,9 +93,6 @@ describe("templateReferences", () => {
     ).toEqual(["region", "deploy.result", "env", "region"])
   })
 
-  // Before the fix, this scanner ended an
-  // action at its first `}}`, where Go and valueTemplate.ts read on past a
-  // string constant.
   it("reads a `}}` in a string constant as the constant's, and no reference inside one", () => {
     expect(templateReferences('{{ "}}{{ .outputs.a.b }}" }}')).toEqual([])
     expect(
@@ -205,8 +201,6 @@ describe("templateReferences", () => {
   })
 })
 
-// A runbook's templates are read when it opens, before it is trusted, so the
-// scan must stay linear in text an author controls.
 describe("templateReferences on a long template", () => {
   it("is linear in `{{` never closed", () => {
     expect(templateReferences("{{ ".repeat(20_000))).toEqual([])
@@ -256,8 +250,6 @@ describe("outputsRead", () => {
   })
 
   it("does not carry a guard from one template into the next", () => {
-    // The `if` opens in the first template; the second reads the output with
-    // no guard of its own.
     expect(
       outputsRead(
         '{{ if hasKey .outputs.clone_repo "org_id" }}',

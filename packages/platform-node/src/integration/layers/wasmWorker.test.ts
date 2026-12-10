@@ -1,10 +1,3 @@
-/**
- * A single template's render in the boilerplate WASM's worker thread
- * (`nodeWasmRuntime`), against the vendored WASM itself: only the real
- * build holds its thread while it renders, so only it shows that ending the
- * thread stops a render. Each worker the runtime starts is the real one,
- * counted as it starts and ends.
- */
 import { afterAll, describe, expect, it, mock } from "bun:test"
 import * as threads from "node:worker_threads"
 import fs from "node:fs"
@@ -25,13 +18,9 @@ const REPOSITORY = path.resolve(import.meta.dir, "../../../../..")
 const VENDORED = path.join(REPOSITORY, "resources/wasm")
 const FETCH = "Run `just fetch-boilerplate` before these tests."
 const WORKER = path.resolve(import.meta.dir, "../../layers/wasmWorker.ts")
+const PAST_WORKER_BYTES = 1_500_000_000
 
-/**
- * Each worker started, in order: whether the runtime has ended it, and
- * whether it has ended. A test asks whether the runtime ended a worker,
- * which it records as it calls `terminate`: a thread's `exit` event can
- * come seconds late, or not at all, when every core is busy.
- */
+/** A thread's `exit` event can come seconds late, or never, when every core is busy, so `terminate` is recorded. */
 const workers: Array<{ terminated: boolean; ended: boolean }> = []
 class CountedWorker extends threads.Worker {
   readonly #counted: (typeof workers)[number]
@@ -51,10 +40,8 @@ class CountedWorker extends threads.Worker {
 }
 void mock.module("node:worker_threads", () => ({ ...threads, Worker: CountedWorker }))
 
-/** The workers the runtimes have not ended: the shared runtime's alone, once a test has rendered in it. */
 const unended = () => workers.filter((worker) => !worker.terminated && !worker.ended)
 
-/** The renderer over the vendored WASM, in a runtime of its own; the CLI is never run here. */
 const runtimeOver = (worker = WORKER) =>
   ManagedRuntime.make(
     wasmBoilerplate({ path: path.join(VENDORED, "no-cli"), whenMissing: FETCH }).pipe(
@@ -68,16 +55,8 @@ const runtimeOver = (worker = WORKER) =>
     ),
   )
 
-/**
- * The bounds TemplateInline renders its file within: the engine's time
- * for a render a block shows, and the most characters it shows.
- */
 const PREVIEW = { timeLimitMillis: LIMITS.previewTimeLimitMillis, maxChars: 262_144 }
 
-/**
- * What a render of `template` within `bounds` gave: its text, cut, and
- * the whole text's length; that it took too long; or its failure.
- */
 const previewOf = (
   template: string,
   bounds: { readonly timeLimitMillis: number; readonly maxChars: number } = PREVIEW,
@@ -96,27 +75,20 @@ const previewOf = (
     )
   })
 
-/** The strict render of `template` with `variables`, as a run's is. */
 const renderWith = (template: string, variables: Record<string, unknown> = {}) =>
   Effect.gen(function* () {
     const renderer = yield* BoilerplateRenderer
     return yield* renderer.renderFileStrict(template, variables)
   })
 
-/** A million characters: past a preview's bound, and quick to render. */
 const MILLION = '{{ repeat 1000000 "x" }}'
 
 /** Ten billion characters, asked for ten million at a time: past what Go's heap can hold in the WASM's memory. */
 const OUT_OF_MEMORY = '{{ range until 1000000 }}{{ repeat 10000000 "x" }}{{ end }}'
 
-/**
- * The time limit OUT_OF_MEMORY's render is given: far past the 0.3 to 0.5 s
- * it takes on a laptop, 1.0 to 1.7 s at background priority, and the over
- * 2 s a CI runner took, so it fails for its memory, not its time.
- */
+/** Far past a laptop's 0.3 to 0.5 s, 1.0 to 1.7 s at background priority and CI's 2 s plus, so memory fails it. */
 const OUT_OF_MEMORY_LIMIT_MILLIS = 12_000
 
-/** Four hundred million iterations: far past the engine's limit on any machine. */
 const ENDLESS = "{{ range until 20000 }}{{ range until 20000 }}x{{ end }}{{ end }}"
 
 const shared = runtimeOver()
@@ -137,19 +109,13 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(view).toEqual({ _tag: "TookTooLong" })
     expect(took).toBeGreaterThanOrEqual(LIMITS.previewTimeLimitMillis)
     expect(took).toBeLessThan(LIMITS.previewTimeLimitMillis + 1_000)
-    // A 10 ms timer, had the render held this thread, would not have ticked at all.
     expect(ticks).toBeGreaterThan(LIMITS.previewTimeLimitMillis / 10 / 2)
-    // The cut render's worker is ended: only that stops Go's render.
     expect(running[0]?.terminated).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
   }, 20_000)
 
-  // Each block keeps only its latest read, so one waits behind at most one
-  // render of each other block: a render queued behind an endless one is
-  // not cut for that wait.
   it("times a render from when it has the worker, so one queued behind a render cut at its limit renders", async () => {
-    // A worker that has loaded, whatever the tests before left.
     await shared.runPromise(renderWith("warm"))
     const before = workers.length
     const views = await shared.runPromise(
@@ -161,14 +127,12 @@ describe("a template's render, in a worker thread of its own", () => {
       { _tag: "TookTooLong" },
       { _tag: "Rendered", text: "still renders", length: 13 },
     ])
-    // The cut render's worker ended, and the queued one rendered in a fresh one.
     expect(workers.length).toBe(before + 1)
   }, 20_000)
 
   it("times a render from when its worker has loaded, not while the worker loads", async () => {
     const folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "runbooks-slow-worker-"))
     const slow = path.join(folder, "slowWorker.ts")
-    // A worker that takes longer than the limit to load: it blocks its thread, then loads as the real one.
     fs.writeFileSync(
       slow,
       [
@@ -187,8 +151,7 @@ describe("a template's render, in a worker thread of its own", () => {
     }
   }, 20_000)
 
-  // Go's os/user reads the user and group ids as its program starts, and Node and Bun define
-  // them on POSIX alone: with none, Go panics before the WASM registers its render.
+  // Go's os/user reads user and group ids at start, which Node and Bun define on POSIX alone: else Go panics.
   it("renders in a worker whose process has none of the POSIX ids, as on Windows", async () => {
     const folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "runbooks-windows-"))
     const windows = path.join(folder, "windowsWorker.ts")
@@ -211,7 +174,6 @@ describe("a template's render, in a worker thread of its own", () => {
     }
   }, 20_000)
 
-  // The whole text stays in the worker: only what a block shows crosses to this thread.
   it("posts back at most the characters asked for, with the whole text's length", async () => {
     const worker = new threads.Worker(WORKER, {
       workerData: { folder: VENDORED, whenMissing: FETCH, maxMemoryBytes: 1024 * 1024 * 1024 },
@@ -231,7 +193,6 @@ describe("a template's render, in a worker thread of its own", () => {
         length: 1_000_000,
         memoryBytes: expect.any(Number),
       })
-      // Never half of a character past U+FFFF: one across the cut is left out whole.
       const astral = next()
       worker.postMessage({ template: `${"x".repeat(9)}\u{1f600}`, varsJSON: "{}", maxChars: 10 })
       expect(await astral).toEqual({
@@ -268,9 +229,7 @@ describe("a template's render, in a worker thread of its own", () => {
     )
     expect(stopped).toMatchObject({ tookTooLong: true, millis: 400 })
     expect(queued.text).toBe("quick")
-    // It waited 400 ms behind the endless one, and a fresh worker's load: none of it counted.
     expect(queued.millis).toBeLessThan(200)
-    // One that renders for a while says so, within the time it took.
     expect(working.millis).toBeGreaterThan(0)
     expect(working.millis).toBeLessThanOrEqual(Math.ceil(working.wall))
   }, 20_000)
@@ -287,9 +246,6 @@ describe("a template's render, in a worker thread of its own", () => {
     })
   }, 20_000)
 
-  // Go stops on running out of memory, and its call then returns no text.
-  // A slow CI runner took past the preview's two seconds to get there, so
-  // this render has OUT_OF_MEMORY_LIMIT_MILLIS, through the renderer's bounds.
   it("fails a render that runs the WASM out of memory, and renders the next in a fresh worker", async () => {
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "warm" }))).toBe("warm")
     const before = workers.length
@@ -300,7 +256,6 @@ describe("a template's render, in a worker thread of its own", () => {
       _tag: "Failed",
       message: expect.stringContaining("as Go does when it runs out of memory"),
     })
-    // The runtime ends the worker as it fails the render, and does not wait for its end.
     expect(workers.at(-1)?.terminated).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
@@ -314,8 +269,7 @@ describe("a template's render, in a worker thread of its own", () => {
     const rendered = await shared.runPromise(
       Effect.gen(function* () {
         const renderer = yield* BoilerplateRenderer
-        // A 100 KiB body over 1,500 items: 612 MiB on a laptop, in 70 ms,
-        // given far longer, so a slow runner can fail it only for its memory.
+        // A 100 KiB body over 1,500 items: 612 MiB on a laptop in 70 ms, given far longer so only memory can fail it.
         return yield* renderer.renderPreview(
           `{{ range until 1500 }}${"x".repeat(100 * 1024)}{{ end }}`,
           {},
@@ -328,23 +282,18 @@ describe("a template's render, in a worker thread of its own", () => {
       length: 1_500 * 100 * 1024,
       millis: expect.any(Number),
     })
-    // Past the 256 MB a worker is kept to: the next render starts a fresh one.
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
   }, 20_000)
 
   it("stops a render that would grow the WASM's memory past a worker's 1 GiB, as Go does out of memory", async () => {
-    // 1.5 GB of text: under the 4 GiB a WASM module may take, past a worker's bound.
     const failed = await shared.runPromise(
-      Effect.flip(renderWith('{{ len (repeat 1500000000 "x") }}')),
+      Effect.flip(renderWith(`{{ len (repeat ${PAST_WORKER_BYTES} "x") }}`)),
     )
     expect(failed.message).toContain("as Go does when it runs out of memory")
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
   }, 20_000)
 
-  // A worker that answers a render as one that stopped did before this
-  // reply was decoded (Rendered, with no text), and one that starts with a
-  // message no worker sends.
   it.each([
     [
       "a render",
@@ -380,7 +329,6 @@ describe("a template's render, in a worker thread of its own", () => {
   )
 
   it("stops a render when a newer one starts in its place, as the engine's previews do", async () => {
-    // A loaded worker, so the older render is rendering when the newer one starts.
     await shared.runPromise(renderWith("warm"))
     const running = unended()
     expect(running).toHaveLength(1)
@@ -397,7 +345,6 @@ describe("a template's render, in a worker thread of its own", () => {
     )
     expect(Exit.isFailure(olderExit) && Cause.hasInterruptsOnly(olderExit.cause)).toBe(true)
     expect(newer).toBe("newer")
-    // The older render's worker is ended: only that stops Go's render.
     expect(running[0]?.terminated).toBe(true)
   }, 20_000)
 
@@ -473,7 +420,6 @@ describe("a template's render, in a worker thread of its own", () => {
 
   it("fails a render, and ends its worker, when the worker has not started in 30 seconds, and says how to render with a new one", async () => {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-wasm-start-"))
-    // A worker that runs and never says it loaded the WASM.
     const never = path.join(folder, "never-starts.js")
     fs.writeFileSync(never, "setInterval(() => {}, 60_000)\n")
     const runtime = runtimeOver(never)
@@ -488,7 +434,6 @@ describe("a template's render, in a worker thread of its own", () => {
           expect(render.pollUnsafe()).toBeUndefined()
           yield* TestClock.adjust(1)
           yield* Effect.yieldNow
-          // Not joined while it waits: a render that never ends would hang the test.
           const failed = render.pollUnsafe() === undefined ? undefined : yield* Fiber.join(render)
           yield* Effect.forkChild(Effect.result(wasm.renderTemplate("y", "{}")))
           yield* Effect.yieldNow
@@ -506,7 +451,6 @@ describe("a template's render, in a worker thread of its own", () => {
       expect(Result.isFailure(result) ? result.failure.kind : "rendered").toBe("load")
       if (Result.isFailure(result)) expect(result.failure.message).toContain("30 seconds")
       expect(workers[before]?.terminated).toBe(true)
-      // The next render waits on a worker of its own: what the message tells a person to do.
       expect(afterNext).toEqual({ workers: 2, newestEnded: false })
       if (Result.isFailure(result))
         expect(result.failure.message).toContain("open the runbook again")
@@ -517,8 +461,6 @@ describe("a template's render, in a worker thread of its own", () => {
   }, 20_000)
 
   it("holds its process open while a render waits on the worker, and not while the worker idles", async () => {
-    // A process that renders once and never ends the runtime: it prints the
-    // render, then ends on its own.
     const script = `
       import { Effect, ManagedRuntime } from "effect"
       import { WasmRuntime } from ${JSON.stringify(path.join(REPOSITORY, "packages/core/src/services/WasmRuntime.ts"))}

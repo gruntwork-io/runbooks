@@ -3,11 +3,7 @@ import { Schema } from "effect"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import { RenderedFile } from "./block.ts"
 
-// TemplateInline's two copy buttons, today's (CodeFileHeader.tsx), in a
-// jsdom page (@runbooks/ui/test-dom): what a click puts on the clipboard,
-// and what the button says of it. The clipboard is the test's own
-// (`installClipboard`), which writes what the buttons copy to a list; the
-// timers are fake, so the check mark's two seconds hold under any load.
+// The timers are fake, so the check mark's two seconds hold under any load.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
@@ -18,20 +14,16 @@ afterEach(() => jest.useRealTimers())
 
 const decode = Schema.decodeUnknownSync(RenderedFile)
 
-/** The view of the file the engine rendered, `file`, as its view data. */
 const draw = (file: unknown) =>
   render(<TemplateInlineView viewData={{ _tag: "Read", data: decode(file) }} />)
 
-/** The view while the engine reads the file. */
 const drawReading = () => render(<TemplateInlineView viewData={{ _tag: "Reading" }} />)
 
 const button = (name: string) => screen.getByRole("button", { name })
 const checked = (name: string) => button(name).querySelector(".lucide-check") !== null
 
-/** Clicks `name`, and lets the copy it makes end. */
 const click = (name: string) => act(async () => void fireEvent.click(button(name)))
 
-/** Lets `ms` milliseconds pass: each timer due by then runs. */
 const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))
 
 describe("TemplateInline's copy buttons", () => {
@@ -44,7 +36,6 @@ describe("TemplateInline's copy buttons", () => {
     expect(checked("Copy raw file")).toBe(true)
     expect(button("Copy raw file").title).toBe("Copied!")
     expect(screen.getByRole("status", { name: "Copy raw file" }).textContent).toBe("Copied!")
-    // The other button says nothing of it.
     expect(checked("Copy local path")).toBe(false)
     expect(button("Copy local path").title).toBe("Copy local path")
 
@@ -65,7 +56,7 @@ describe("TemplateInline's copy buttons", () => {
     expect(written).toEqual(["name:\u200B edge\n"])
   })
 
-  it("show the check mark for two seconds, as today's", async () => {
+  it("show the check mark for two seconds", async () => {
     installClipboard()
     draw({ _tag: "Rendered", file: "app.yaml", text: "a" })
     await click("Copy local path")

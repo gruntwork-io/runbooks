@@ -1,4 +1,3 @@
-/** `prepareStateDir` against the real filesystem, where the modes are the OS's. */
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"

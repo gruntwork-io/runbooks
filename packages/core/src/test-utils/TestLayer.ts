@@ -17,10 +17,6 @@ import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import type { BoilerplateRendererShape } from "../services/BoilerplateRenderer.ts"
 import { GitHubApiError, GitLabApiError, GitError, SpawnError } from "../errors/index.ts"
 
-// ---------------------------------------------------------------------------
-// Stub helpers
-// ---------------------------------------------------------------------------
-
 const notConfigured = (service: string, method: string) =>
   `TestLayer: ${service}.${method} not configured`
 
@@ -293,10 +289,6 @@ const makeStubBoilerplate = (
   ...overrides,
 })
 
-// ---------------------------------------------------------------------------
-// Public layer factories
-// ---------------------------------------------------------------------------
-
 export const makeTestGitHubClient = (overrides: Partial<GitHubClientShape> = {}) =>
   Layer.succeed(GitHubClient, makeStubGitHubClient(overrides))
 
@@ -308,10 +300,6 @@ export const makeTestGitClient = (overrides: Partial<GitClientShape> = {}) =>
 
 export const makeTestBoilerplate = (overrides: Partial<BoilerplateRendererShape> = {}) =>
   Layer.succeed(BoilerplateRenderer, makeStubBoilerplate(overrides))
-
-// ---------------------------------------------------------------------------
-// Combined test layer
-// ---------------------------------------------------------------------------
 
 export interface TestLayerOptions {
   readonly files?: Record<string, string>
@@ -326,7 +314,6 @@ export interface TestLayerOptions {
 export const makeTestLayer = (options: TestLayerOptions = {}) =>
   Layer.mergeAll(
     makeTestFileSystem(options.files),
-    // A test's own commands first, so one can answer git's config read itself.
     makeTestSpawner([...(options.commands ?? []), NO_GIT_CONFIG, NO_GITLINKS]),
     makeTestEnvironment(options.env),
     makeTestGitHubClient(options.github),
@@ -335,11 +322,6 @@ export const makeTestLayer = (options: TestLayerOptions = {}) =>
     makeTestBoilerplate(options.boilerplate),
   )
 
-/**
- * The real GitClient (`gitCliClient`) over `spawner`, a test's own git, with
- * `environment` as what git inherits (none when not given) and an empty
- * in-memory file system unless `files` is given.
- */
 export const gitClientOver = (
   spawner: Layer.Layer<ProcessSpawner>,
   options: {

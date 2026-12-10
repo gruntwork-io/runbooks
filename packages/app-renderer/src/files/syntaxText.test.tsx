@@ -5,17 +5,11 @@ import { makeColourer } from "./colourer.ts"
 import type { ColourRequest } from "./syntaxMessages.ts"
 import { installDom } from "../testDom.ts"
 
-// The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { ColourerContext, SyntaxText } = await import("./syntax.tsx")
 const { act, cleanup, render } = await import("@testing-library/react")
 
-// A card's text over a colourer whose workers a test controls: what the
-// card shows while a worker is on its text, once it answers, and when the
-// card's text, language or colour changes under it, or it goes.
-
-/** A worker that says it started, and answers a request only when a test says. */
 class FakeWorker implements SyntaxWorker {
   terminated = false
   readonly requests: ColourRequest[] = []
@@ -38,12 +32,10 @@ class FakeWorker implements SyntaxWorker {
     if (type === "message") this.#message.push(listener)
   }
 
-  /** Delivers `data`, even after the colourer ended the worker, as a thread that had already sent it would. */
   say(data: unknown) {
     for (const listener of this.#message) listener(new MessageEvent("message", { data }))
   }
 
-  /** Answers request `index` with one token of its whole text, or with `tokens`. */
   answer(index: number, tokens?: ReadonlyArray<readonly [string, string]>) {
     const request = this.requests[index]
     if (request === undefined) throw new Error(`the worker has no request ${index}`)
@@ -55,7 +47,6 @@ class FakeWorker implements SyntaxWorker {
   }
 }
 
-/** A fresh colourer, and the workers it starts. */
 const fresh = () => {
   const workers: FakeWorker[] = []
   const colourer = makeColourer(() => {
@@ -68,7 +59,6 @@ const fresh = () => {
 
 const live = (workers: ReadonlyArray<FakeWorker>) => workers.filter(({ terminated }) => !terminated)
 
-/** Lets the microtasks of the colourer, the fakes and React run. */
 const tick = () =>
   act(async () => {
     await Promise.resolve()
@@ -104,7 +94,6 @@ describe("a card's text over a colourer with fake workers", () => {
       </ColourerContext>,
     )
     await tick()
-    // The worker on the old text ended, and a fresh one is on the new.
     expect(first.terminated).toBe(true)
     act(() => first.answer(0))
     await tick()
@@ -133,7 +122,6 @@ describe("a card's text over a colourer with fake workers", () => {
     act(() => live(workers)[0]!.answer(0))
     await tick()
     expect(colourOf(container)).toBe("coloured")
-    // The idle worker stays until the window goes.
     expect(live(workers)).toHaveLength(1)
   })
 

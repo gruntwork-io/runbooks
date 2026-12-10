@@ -35,7 +35,6 @@ const reportOf = (runbooks: TestReport["runbooks"]): TestReport => ({
   summary: { runbooks: runbooks.length, passed: 0, failed: 0, skipped: 0, warnings: 0 },
 })
 
-/** A test file with one test, `name`, and no steps, as `testFilesOf` would read it. */
 const testFile = (name: string) =>
   Effect.runSync(parseTestFile("runbook_test.yml", `version: 1\ntests:\n  - name: ${name}\n`))
 
@@ -118,8 +117,6 @@ describe("the fixture gate's verdict", () => {
     expect(verdictPassed(verdict)).toBe(true)
   })
 
-  // Without its test file the gate can't tell a written skip from an
-  // unwritten one, so a lookup that misses would turn that check off.
   it("fails a runbook of the report whose test file it has not read, and says so", () => {
     const verdict = verdictOf(
       expected,
@@ -230,8 +227,6 @@ describe("the fixture gate's verdict", () => {
     expect(text).toContain("2 fixtures: 0 passed every test case, 1 failed, 1 missing")
   })
 
-  // A test with no steps whose run left a DirPicker as it is: the step
-  // passed, skipped, though no step of the test file says skip.
   it("names a step a test with no steps skipped, though the test case passed", () => {
     const skipped = {
       name: "every block",
@@ -297,14 +292,8 @@ describe("the fixture gate's run", () => {
   const DEMO = "testdata/sample-runbooks/demo1"
   const LAMBDA = "testdata/sample-runbooks/lambda"
 
-  /** What a run of `runbooks test` reports: each of its runbooks with one test case that passed, or failed. */
   type Outcome = "passed" | "failed" | "no report"
 
-  /**
-   * A `runbooks test` that writes the report `outcomes` gives the nth run,
-   * exits as `exits` gives it, and records each run's fixture folders and
-   * its value of the fakes flag.
-   */
   const gate = (outcomes: ReadonlyArray<Outcome>, exits: ReadonlyArray<number> = []) => {
     const runs: Array<{ folders: ReadonlyArray<string>; flag: string | undefined }> = []
     const runCli = (run: CliRun): CliExit => {

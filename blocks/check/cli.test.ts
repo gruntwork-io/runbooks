@@ -4,12 +4,6 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// Check with a real bash, the real file system and the real engine, through
-// the `runbooks test` entry point, as an author runs it: no window. The
-// check runs with only PATH from this process's environment, a home and a
-// temporary folder of its own, and no bun cache, so the test sees whether it
-// wrote there.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const testdata = (name: string) => nodePath.join(import.meta.dirname, "testdata", name)
 const folder = nodeFs.realpathSync(
@@ -17,7 +11,6 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on the runbook folder `runbook`. */
 const runbooksTest = (runbook: string) => {
   const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
@@ -37,7 +30,6 @@ const runbooksTest = (runbook: string) => {
   return { code: ran.status, out: ran.stdout + ran.stderr, home }
 }
 
-/** A runbook folder holding `files`, under the test's folder. */
 const runbookOf = (name: string, files: Record<string, string>) => {
   const runbook = nodePath.join(folder, name)
   for (const [file, text] of Object.entries(files)) {
