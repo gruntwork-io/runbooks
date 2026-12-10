@@ -100,7 +100,7 @@ describe("readCustomCa", () => {
     expect(parsed.ok && parsed.certificates.map((c) => c.subject)).toEqual([CA_NAME])
   })
 
-  it("says the file is gone, a folder, too big or unreadable, as today's app does", async () => {
+  it("says the file is gone, a folder, too big or unreadable", async () => {
     expect(await reading("/certs/gone.pem")).toEqual({
       ok: false,
       error: "The file isn't there anymore.",

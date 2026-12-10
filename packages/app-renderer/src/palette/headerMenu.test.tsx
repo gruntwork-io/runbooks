@@ -21,7 +21,7 @@ afterEach(async () => {
 })
 
 describe("the Header menu", () => {
-  it("with no runbook open, is today's, item for item", async () => {
+  it("with no runbook open, lists each item in order, those for a runbook disabled", async () => {
     const user = userEvent.setup()
     const main = fakeMain(
       (tag) => (tag === "ListSessions" ? [] : undefined),

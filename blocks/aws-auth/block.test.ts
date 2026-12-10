@@ -53,14 +53,14 @@ describe("AwsAuth's request", () => {
     })
   })
 
-  it("names each method's button in today's words, Authenticate where it gives none", () => {
+  it("names each method's button, Authenticate where it gives none", () => {
     const looks = request(props({})).methodLooks ?? {}
     expect(
       Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
     ).toEqual({ credentials: undefined, sso: "Sign in with SSO", profile: "Use Selected Profile" })
   })
 
-  it("draws each tab with today's icon, and AWS SSO with a line saying what it does", () => {
+  it("draws each tab with its icon, and AWS SSO with a line saying what it does", () => {
     const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(
         Object.entries(looks ?? {}).map(([method, look]) => [
@@ -78,7 +78,7 @@ describe("AwsAuth's request", () => {
     })
   })
 
-  it("gives each field today's placeholder, and each tab's Default Region today's help and its picker", () => {
+  it("gives each field its placeholder, and each tab's Default Region its help and its picker", () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const region = {
@@ -204,7 +204,7 @@ describe("AwsAuth's request", () => {
     ])
   })
 
-  it("refuses two block sources, and takes any prefix, as today's block does", () => {
+  it("refuses two block sources, and takes any prefix", () => {
     const refused = (p: object) =>
       Schema.decodeUnknownResult(awsAuth.props)({ ...TITLE, ...p })._tag
     expect(refused({ detectCredentials: [{ block: "a" }, { block: "b" }] })).toBe("Failure")
@@ -1344,7 +1344,7 @@ describe("AwsAuth against the fake", () => {
     expect(status).toEqual({ _tag: "Misconfigured" })
   })
 
-  it('needs a title with text in it, as today\'s default, "AWS Authentication", is gone', async () => {
+  it("needs a title with text in it, and gives none by default", async () => {
     const errors = await trusted(
       [
         '<AwsAuth id="untitled" detectCredentials={false} />',

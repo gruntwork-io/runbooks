@@ -78,7 +78,7 @@ describe("GitAuth's request", () => {
     })
   })
 
-  it("asks its host in the sign-in form, in today's picker's words, when it pins its provider and not its host", () => {
+  it("asks its host in the sign-in form as GitLab host or GitHub host, when it pins its provider and not its host", () => {
     const looks = (written: Partial<GitAuthProps>) => request(props(written)).levelLooks
     const instanceUrl = {
       label: "GitLab Instance URL",
@@ -124,7 +124,7 @@ describe("GitAuth's request", () => {
     expect(hint({ provider: "gitlab", detectCredentials: false })).toBeUndefined()
   })
 
-  it("tells a block that asks its host to click Reload by it, as today's GitLab block did, and any other to click Check again", () => {
+  it("tells a block that asks its host to click Reload, and any other to click Check again", () => {
     const last = (written: Partial<GitAuthProps>, method = "pat") =>
       request(props(written))
         .methodLooks?.[method]?.help?.find(({ question }) => question.includes("automatically"))
@@ -145,14 +145,14 @@ describe("GitAuth's request", () => {
     ]).toEqual([CHECK, CHECK, CHECK, CHECK])
   })
 
-  it("names each method's button in today's words, Authenticate where it gives none", () => {
+  it("names each method's button, Authenticate where it gives none", () => {
     const looks = request(props({})).methodLooks ?? {}
     expect(
       Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
     ).toEqual({ oauth: "Sign in with GitHub", pat: undefined })
   })
 
-  it("draws each tab with today's icon and its line, the token's naming the providers the block offers", () => {
+  it("draws each tab with its icon and its line, the token's naming the providers the block offers", () => {
     const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(
         Object.entries(looks ?? {}).map(([method, look]) => [
@@ -180,7 +180,7 @@ describe("GitAuth's request", () => {
     })
   })
 
-  it("gives the token today's GitLab placeholder and its two questions, by the provider and host the block pins", () => {
+  it("gives the token a GitLab placeholder and its two questions, by the provider and host the block pins", () => {
     const pat = (written: Partial<GitAuthProps>) => request(props(written)).methodLooks?.["pat"]
     const asked = (written: Partial<GitAuthProps>) => ({
       token: pat(written)?.fields?.["token"],
@@ -454,14 +454,14 @@ describe("GitAuth's git credential", () => {
 })
 
 describe("GitAuth's instruction", () => {
-  it("says to log into GitHub with the repo scope, as today's block words it, and names no command", () => {
+  it("says to log into GitHub with the repo scope, and names no command", () => {
     expect(instruction(props({}))).toEqual([
       { kind: "text", markdown: "Log into GitHub." },
       { kind: "text", markdown: "Make sure your login has these scopes: `repo`." },
     ])
   })
 
-  it("says to log into GitLab with today's scopes and glab's command, naming a self-hosted instance", () => {
+  it("says to log into GitLab with the read_repository and write_repository scopes and glab's command, naming a self-hosted instance", () => {
     expect(instruction(props({ provider: "gitlab" }))).toEqual([
       { kind: "text", markdown: "Log into GitLab." },
       {

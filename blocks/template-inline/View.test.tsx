@@ -37,7 +37,7 @@ describe("TemplateInline's view", () => {
     expect(drawnWith(undefined)).toContain("Trust this runbook to see this file rendered.")
   })
 
-  it("draws its bar on the panel's tint, in the panel's gray, as today's CodeFileHeader does, so a dark theme darkens it", () => {
+  it("draws its bar on the panel's tint, in the panel's gray, so a dark theme darkens it", () => {
     const html = drawn({ _tag: "Rendered", file: "a.txt", text: "a" })
     const bar = /<div class="([^"]*)"><div class="flex min-w-0/.exec(html)?.[1]?.split(" ") ?? []
     expect(bar).toContain("bg-panel")

@@ -87,7 +87,7 @@ test.describe("The theme", () => {
     await expect.poll(() => isDark(page)).toBe(false)
   })
 
-  test("today's app's theme.json, with no settings file yet: the first launch draws its theme and keeps it in the settings", async ({
+  test("0.35's theme.json, with no settings file yet: the first launch draws its theme and keeps it in the settings", async ({
     launch,
     userDataDir,
   }) => {

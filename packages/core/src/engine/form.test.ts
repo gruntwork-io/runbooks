@@ -1358,7 +1358,7 @@ describe("a value typed with `{{ }}` in it", () => {
   const typed = (values: Readonly<Record<string, FieldValue>>, form = greet()) =>
     enter(form, values, "person", NONE).form
 
-  it("renders as a template, as today's app renders one, and every reader gets what it comes to", () => {
+  it("renders as a template, and every reader gets what it comes to", () => {
     const form = typed({ Greeting: "Hello {{ .Name }}, {{ .inputs.Name | upper }}!" })
     expect(given(form)).toMatchObject({ Greeting: "Hello world, WORLD!" })
     const view = viewOf(form, "Greeting")
@@ -1439,7 +1439,7 @@ describe("a value typed with `{{ }}` in it", () => {
     }
   })
 
-  it("stays as typed when an output it reads holds a `{{ }}`, as today's does, where a default takes the output as data", () => {
+  it("stays as typed when an output it reads holds a `{{ }}`, where a default takes the output as data", () => {
     const form = formOf(
       toyFormSpec([field("Greeting"), field("Linked", { default: "{{ .outputs.make.text }}!" })]),
     )
@@ -1607,7 +1607,7 @@ describe("a field's template in parts", () => {
     expect(savedChars(less.form)).toBeLessThan(LIMITS.maxValuesChars)
   })
 
-  it("shares a value entered for a part with each part that reads the same, as today's chips do", () => {
+  it("shares a value entered for a part with each part that reads the same", () => {
     const form = formOf(
       toyFormSpec([
         field("Project", { default: "acme" }),
@@ -1649,7 +1649,7 @@ describe("a field's template in parts", () => {
     expect(given(relinked)).toMatchObject({ bucket: "acme-us-state" })
   })
 
-  it("shows a string with a function or a condition as one part, what it comes to, based on the fields it reads, as today's does", () => {
+  it("shows a string with a function or a condition as one part, what it comes to, based on the fields it reads", () => {
     const form = formOf(
       toyFormSpec([
         field("Name", { default: "world" }),
@@ -2118,7 +2118,7 @@ describe("a form's fields nobody edited", () => {
     expect(savedValuesOf(cleared).unedited).toEqual(["count", "debug", "tags", "pair", "token"])
   })
 
-  it('keep a text field typed in and cleared as edited, holding "" even once the runbook gives it a default, as today\'s app does; a number field cleared holds nothing, as it started', () => {
+  it('keep a text field typed in and cleared as edited, holding "" even once the runbook gives it a default; a number field cleared holds nothing, as it started', () => {
     const empty = toyFormSpec([
       field("note"),
       field("amount", { type: "int" }),

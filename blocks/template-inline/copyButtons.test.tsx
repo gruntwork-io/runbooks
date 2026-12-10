@@ -56,7 +56,7 @@ describe("TemplateInline's copy buttons", () => {
     expect(written).toEqual(["name:\u200B edge\n"])
   })
 
-  it("show the check mark for two seconds, as today's", async () => {
+  it("show the check mark for two seconds", async () => {
     installClipboard()
     draw({ _tag: "Rendered", file: "app.yaml", text: "a" })
     await click("Copy local path")

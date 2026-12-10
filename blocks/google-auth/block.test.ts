@@ -70,14 +70,14 @@ describe("GoogleAuth's request", () => {
     })
   })
 
-  it("names each method's button in today's words, Authenticate where it gives none", () => {
+  it("names each method's button, Authenticate where it gives none", () => {
     const looks = request(props({})).methodLooks ?? {}
     expect(
       Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
     ).toEqual({ service_account: undefined, oauth: "Sign in with Google", gcloud: "Continue" })
   })
 
-  it("draws each tab with today's icon and the line saying what its method does", () => {
+  it("draws each tab with its icon and the line saying what its method does", () => {
     const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(
         Object.entries(looks ?? {}).map(([method, look]) => [
@@ -92,7 +92,7 @@ describe("GoogleAuth's request", () => {
     })
   })
 
-  it("gives the key's fields today's placeholders and help, and asks today's \"How do I get a key?\"", () => {
+  it('gives the key\'s fields their placeholders and help, and asks "How do I get a key?"', () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const looks = request(props({})).methodLooks
@@ -154,7 +154,7 @@ describe("GoogleAuth's request", () => {
       expect(login).toContain(part)
   })
 
-  describe("the External app's steps list the scopes the block asks for, as today's did", () => {
+  describe("the External app's steps list the scopes the block asks for", () => {
     const externalOf = (written: Partial<GoogleAuthProps>) =>
       request(props(written)).methodLooks?.["oauth"]?.help?.[1]?.answer ?? ""
     const listedIn = (answer: string) =>
@@ -220,7 +220,7 @@ describe("GoogleAuth's request", () => {
     })
   })
 
-  it("picks each tab's Default Region with today's row that empties it, filled from defaultRegion", () => {
+  it("picks each tab's Default Region with a row that empties it, filled from defaultRegion", () => {
     const asked = request(props({ defaultRegion: "europe-west1" }))
     const looks = asked.methodLooks ?? {}
     const pickers = ["service_account", "oauth", "gcloud"].map(

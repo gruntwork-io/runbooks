@@ -81,7 +81,7 @@ describe("AzureAuth's request", () => {
     })
   })
 
-  it("names each method's button in today's words, Authenticate where it gives none", () => {
+  it("names each method's button, Authenticate where it gives none", () => {
     const looks = request(props({})).methodLooks ?? {}
     expect(
       Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
@@ -92,7 +92,7 @@ describe("AzureAuth's request", () => {
     })
   })
 
-  it("draws each tab with today's icon, and the two that sign in in a browser with a line saying how", () => {
+  it("draws each tab with its icon, and the two that sign in in a browser with a line saying how", () => {
     const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(
         Object.entries(looks ?? {}).map(([method, look]) => [
@@ -113,7 +113,7 @@ describe("AzureAuth's request", () => {
     })
   })
 
-  it("gives each tab's Tenant ID, and the service principal's fields, today's placeholders and help", () => {
+  it("gives each tab's Tenant ID, and the service principal's fields, their placeholders and help", () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const tenant = {
@@ -1671,7 +1671,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.slice(asked).flat()).not.toContain("unchecked")
   })
 
-  it("is Unavailable, saying to update the app, when the provider does not check tenants and the block lists roles, and works as before when it lists none", async () => {
+  it("is Unavailable, saying to update the app, when the provider does not check tenants and the block lists roles, and is SignedOut when it lists none", async () => {
     const { reach, ...plain } = AZURE_FAKE
     expect(reach).toBeDefined()
     const listing = await trusted(
@@ -2830,7 +2830,7 @@ describe("AzureAuth's Change tenant, against the fake", () => {
     })
   })
 
-  it("offers no change of tenant where the subscription is pinned and the tenant is not, as today's app doesn't, since the pair may not exist", async () => {
+  it("offers no change of tenant where the subscription is pinned and the tenant is not, since the pair may not exist", async () => {
     expect(request(props({ subscriptionId: MANAGEMENT })).changeFixedFor).toEqual({
       tenant: IdentityKind.literals,
     })

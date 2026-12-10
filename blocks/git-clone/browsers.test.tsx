@@ -266,7 +266,7 @@ describe("the GitHub browser", () => {
     expect(screen.queryByRole("button", { name: /Browse/ })).toBeNull()
   })
 
-  it("asks which forge it is for once the block can run, and draws today's collapsed button under the Git URL, with the host's URL in its box", async () => {
+  it("asks which forge it is for once the block can run, and draws a collapsed button under the Git URL, with the host's URL in its box", async () => {
     const { asked } = draw(GITHUB)
     expect(await browserButton("Browse GitHub repositories")).toBeTruthy()
     expect(asked).toEqual([{ _tag: "Source" }])

@@ -602,7 +602,7 @@ describe("a task's next run, in its frame", () => {
     expect(within(frameOf("greet")).queryByRole("alert")).toBeNull()
   })
 
-  it("draws an inline script as the runbook has it, a {{ }} as text, with only its code, as today's, and no env list for a block with none", () => {
+  it("draws an inline script as the runbook has it, a {{ }} as text, with only its code, and no env list for a block with none", () => {
     drawn(
       following([view("greet", READY)], [shownAt(0, { scripts: [inline(2)] })]),
       placed({ id: "greet", props: { command: 'echo "{{ .inputs.Name }}"\nexit 0' } }),
@@ -630,7 +630,7 @@ describe("a task's next run, in its frame", () => {
     expect(screen.getByLabelText("Script").textContent).toBe("echo hi")
   })
 
-  it("draws a file script's language, lines and path above Run, as today's metadata line, and its source view, closed, at the block's foot", () => {
+  it("draws a file script's language, lines and path above Run, and its source view, closed, at the block's foot", () => {
     drawn(
       following(
         [view("consume", READY, { actions: ["run"] })],

@@ -26,7 +26,7 @@ import {
   resolveRemoteRunbook,
 } from "./remoteRunbook.ts"
 
-describe("authHintForHost (golang parity)", () => {
+describe("authHintForHost", () => {
   it.each([
     ["github.com", "GITHUB_TOKEN", "gh auth login"],
     ["gitlab.com", "GITLAB_TOKEN", "glab auth login"],
@@ -138,7 +138,7 @@ describe("the host in the command an auth hint names", () => {
     )
 })
 
-describe("classifyCloneError (golang parity)", () => {
+describe("classifyCloneError", () => {
   it("auth error without token gives the exact auth-required hint", () => {
     const result = classifyCloneError({
       host: "github.com",
@@ -359,7 +359,7 @@ describe("classifyCloneError (golang parity)", () => {
     expect(result.kind).toBe("network")
   })
 
-  it("falls back to the golang failed-to-download wrapper for unrecognised stderr", () => {
+  it("falls back to the failed-to-download wrapper for unrecognised stderr", () => {
     const result = classifyCloneError({
       host: "github.com",
       owner: "o",

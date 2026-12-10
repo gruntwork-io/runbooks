@@ -9,8 +9,6 @@
  * as it is, with its whitespace and the characters a reader doesn't see taken
  * out (`INVISIBLE_CHARACTER`), or percent-decoded. A scrubber that takes out
  * part of a token and leaves a run of it has not hidden it.
- *
- * The tests that use it also run on an older tree, to show where they fail.
  */
 import { codePointName, INVISIBLE_CHARACTER } from "../document/invisible.ts"
 
@@ -433,7 +431,7 @@ export interface Exemption {
 }
 
 const ENCODED_NOT_COVERED =
-  "not covered yet: redact.ts never claims encoded forms, and no surface echoes an encoded token today"
+  "not covered yet: redact.ts never claims encoded forms, and no surface echoes an encoded token"
 const WHITESPACE_NOT_COVERED =
   "not covered yet: redact.ts finds a value split by a character a reader doesn't see, not one split by whitespace"
 

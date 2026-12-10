@@ -51,7 +51,7 @@ describe("GitClone's view", () => {
       expect(oneLine(text)).toBe(markedOneLine(text).replaceAll("[", "‹").replaceAll("]", "›"))
   })
 
-  it("draws its markdown, then today's green summary once a clone is done: a check, Clone complete, how many files, and the local path in the working folder, the whole of it on hover and copied by its button", () => {
+  it("draws its markdown, then a green summary once a clone is done: a check, Clone complete, how many files, and the local path in the working folder, the whole of it on hover and copied by its button", () => {
     const markup = drawn(DONE, FOUND)
     expect(markup.startsWith(MARKDOWN)).toBe(true)
     expect(markup).toContain(
@@ -68,7 +68,7 @@ describe("GitClone's view", () => {
     expect(markup.match(/<svg/g)).toHaveLength(3)
   })
 
-  it("draws today's panel for a local checkout, in the same green: a check, Using local checkout, how many files it tracks, its remote, and its path in the working folder, the whole of it on hover and copied by its button", () => {
+  it("draws a panel for a local checkout, in the same green: a check, Using local checkout, how many files it tracks, its remote, and its path in the working folder, the whole of it on hover and copied by its button", () => {
     const markup = drawn(DONE, LOCAL_FOUND)
     expect(markup.startsWith(MARKDOWN)).toBe(true)
     expect(markup).toContain(

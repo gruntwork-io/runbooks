@@ -32,7 +32,7 @@ const drawn = (open: boolean, shown: ScriptFilesShown | undefined, path = GREET_
   renderToStaticMarkup(<SourceCode path={path} open={open} shown={shown} onToggle={() => {}} />)
 
 describe("a block's source view", () => {
-  it("is closed at first: today's bar, its toggle and the file's path, and none of its text", () => {
+  it("is closed at first: a bar, its toggle and the file's path, and none of its text", () => {
     const shown = drawn(false, { _tag: "Read", files: READ.files })
     expect(shown).toContain('<section class="source-view" aria-label="Source of greet.sh">')
     expect(shown).toMatch(
@@ -71,7 +71,7 @@ describe("a block's source view", () => {
     )
   })
 
-  it("says the block no longer names the file when what the window read lacks it", () => {
+  it("says the block does not name the file when what the window read lacks it", () => {
     const shown = drawn(true, { _tag: "Read", files: [UTIL] })
     expect(shown).toContain('<p class="source-view-note">The block no longer names this file.</p>')
   })

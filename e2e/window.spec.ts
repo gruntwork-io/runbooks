@@ -359,7 +359,7 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
     expect(await second.page.evaluate(() => localStorage.getItem("probe"))).toBeNull()
   })
 
-  test("keeps its user data in runbooks, today's app's folder, in the app data folder, when no folder is named", async ({
+  test("keeps its user data in a folder named runbooks in the app data folder, when no folder is named", async ({
     launch,
     userDataDir,
   }) => {

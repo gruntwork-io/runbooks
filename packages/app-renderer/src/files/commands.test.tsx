@@ -154,7 +154,7 @@ describe("Show generated files", () => {
     expect(groupRows("Navigate")).toEqual([])
   })
 
-  it("when wide, shows the Files panel after Find in page…, and Hide generated files hides it, as today's", async () => {
+  it("when wide, shows the Files panel after Find in page…, and Hide generated files hides it", async () => {
     layout(true)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
     const split = () => container.querySelector<HTMLElement>(".files-split")!
@@ -200,7 +200,7 @@ describe("Show generated files", () => {
     expect(groupRows("Navigate").at(-1)).toBe("Hide generated files")
   })
 
-  it("when narrow and showing the files, Jump to section brings the runbook back before it scrolls to the heading, as today's", async () => {
+  it("when narrow and showing the files, Jump to section brings the runbook back before it scrolls to the heading", async () => {
     layout(false)
     const { user, container } = await windowOver(runbookMain(), "Deploy")
     const split = () => container.querySelector<HTMLElement>(".files-split")!
@@ -227,7 +227,7 @@ describe("Show generated files", () => {
     )
   })
 
-  it("when narrow, keeps the Markdown and Code toggle out of find in page, as app chrome, as today's", async () => {
+  it("when narrow, keeps the Markdown and Code toggle out of find in page, as app chrome", async () => {
     layout(false)
     const { user } = await windowOver(runbookMain(), "Deploy")
     expect(screen.getByRole("button", { name: "Markdown" })).toBeDefined()
@@ -251,7 +251,7 @@ describe("Show generated files", () => {
     expect(APP_CSS).toContain(`@media ${WIDE}`)
   })
 
-  it("says what the layout shows now, as the window crosses the breakpoint", async () => {
+  it("says what the layout shows, as the window crosses the breakpoint", async () => {
     const window = layout(true)
     const { user } = await windowOver(runbookMain(), "Deploy")
     await user.keyboard("{Control>}k{/Control}")

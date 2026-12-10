@@ -39,7 +39,7 @@ beforeEach(() => {
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
 describe("the Custom CA Certificate menu item", () => {
-  it("opens the window's dialog, from the app menu's settings on macOS and Help's elsewhere, with today's id", () => {
+  it("opens the window's dialog, from the app menu's settings on macOS and Help's elsewhere, with the id custom-ca", () => {
     const item = { id: "custom-ca", label: "Custom CA Certificate…" }
     expect(customCaMenu("darwin")).toEqual([
       { menu: "app", section: "settings", command: "customCa", item },
@@ -61,7 +61,7 @@ describe("the Custom CA Certificate menu item", () => {
 })
 
 describe("Choose File…", () => {
-  it("asks for a certificate file as today's dialog does, starting in the folder of the one set now", () => {
+  it("asks for a pem, crt, cer or cert file with a Trust button, starting in the folder of the one the setting names", () => {
     expect(chooseDialogOptions(null)).toEqual({
       title: "Choose a CA Certificate",
       buttonLabel: "Trust",
@@ -179,7 +179,7 @@ describe("Choose File…", () => {
     expect(saved).toBe(CA_FILE)
   })
 
-  it("starts in the folder of the file set now", async () => {
+  it("starts in the folder of the file the setting names", async () => {
     const { asked } = await choosing(undefined, { before: CA_FILE })
     expect(asked[0]?.defaultPath).toBe(FIXTURES)
   })

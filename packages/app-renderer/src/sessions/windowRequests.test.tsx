@@ -172,7 +172,7 @@ describe("the Header menu's session items", () => {
           : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
     )
 
-  it("are Switch Session…, Rename Session, Reset Session and Close Runbook after the logs' section, as today's, the last three disabled with no runbook open", async () => {
+  it("are Switch Session…, Rename Session, Reset Session and Close Runbook after the logs' section, the last three disabled with no runbook open", async () => {
     const user = userEvent.setup()
     const main = welcomeMain()
     render(<Window engine={await engineOf(main)} />)

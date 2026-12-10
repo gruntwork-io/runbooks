@@ -265,7 +265,7 @@ describe("its messages", () => {
 })
 
 describe("a check that cannot run", () => {
-  it("says a script file it names that doesn't exist is not found, in today's words, which a test's error_contains may hold", async () => {
+  it("says a script file it names that doesn't exist is not found, in words a test's error_contains may hold", async () => {
     const loaded = await Effect.runPromise(
       Effect.provideService(
         loadRunbook(RUNBOOK, REGISTRY, { appVersion: "0.31.0" }),

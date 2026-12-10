@@ -362,7 +362,7 @@ describe("the agent access indicator", () => {
     await waitFor(() => expect(indicator()).toBeNull())
   })
 
-  it("says an agent is connected while the engine says one is acting, with what it last did, as today's does", async () => {
+  it("says an agent is connected while the engine says one is acting, with what it last did", async () => {
     const { main } = await shown()
     await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
     const listening = { _tag: "Listening", url: URL, headersFile: HEADERS_FILE }
@@ -433,7 +433,7 @@ describe("the agent access indicator", () => {
 })
 
 describe("the Header menu's AI Agent Access… item", () => {
-  it("opens the dialog, after Custom CA Certificate… in the menu's last section, as today's, and the palette doesn't list it", async () => {
+  it("opens the dialog, after Custom CA Certificate… in the menu's last section, and the palette doesn't list it", async () => {
     const user = userEvent.setup()
     const main = fakeMain(
       (tag) => (tag === "ListSessions" ? [] : undefined),

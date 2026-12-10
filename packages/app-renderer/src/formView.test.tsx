@@ -267,7 +267,7 @@ describe("FormView", () => {
     ])
   })
 
-  it("marks a field's control invalid while the field has an error, for today's red border, and a valid one not", () => {
+  it("marks a field's control invalid while the field has an error, and a valid one not", () => {
     lateEngine([
       field("repoOrg", "string", { error: "Repo Org is required" }),
       field("notes", "string", { multiline: true, error: "Notes is required" }),
@@ -296,7 +296,7 @@ describe("FormView", () => {
     ])
   })
 
-  it("shows each field's error, a rule's too, only once the person leaves the field or presses the block's run, as today's", async () => {
+  it("shows each field's error, a rule's too, only once the person leaves the field or presses the block's run", async () => {
     const user = userEvent.setup()
     const fields = [
       field("gitUrl", "string", { required: true, error: "Git URL is required" }),
@@ -362,7 +362,7 @@ describe("FormView", () => {
     expect(box("Ref").placeholder).toBe("")
   })
 
-  it("draws today's Browse… beside the box of a field that takes a path, and none beside another", () => {
+  it("draws Browse… beside the box of a field that takes a path, and none beside another", () => {
     lateEngine([
       field("localCheckout", "string", { browse: { kind: "folder", relativeTo: "working" } }),
       field("ref", "string"),
@@ -1070,7 +1070,7 @@ describe("FormView's Write and Preview", () => {
       .map((each) => each.textContent)
   const panel = () => screen.getByRole("tabpanel")
 
-  it("draws Write and Preview over the box of a multiline markdown string, Write chosen, and the box is still named by its label", () => {
+  it("draws Write and Preview over the box of a multiline markdown string, Write chosen, and the box is named by its label", () => {
     const engine = lateEngine([description({ value: shown(TEXT) })])
     engine.page()
     expect(
@@ -1292,7 +1292,7 @@ describe("FormView's Write and Preview", () => {
     expect(tab("Write").hasAttribute("aria-controls")).toBe(false)
   })
 
-  it("draws Preview as tall as the box it takes the place of, as today's", async () => {
+  it("draws Preview as tall as the box it takes the place of", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([description({ value: shown(TEXT) })])
     engine.previews(SUMMARY)
@@ -1303,7 +1303,7 @@ describe("FormView's Write and Preview", () => {
     expect(panel().style.height).toBe("180px")
   })
 
-  it("draws a task list's boxes ticked or not, and not to be ticked, as today's preview does", async () => {
+  it("draws a task list's boxes ticked or not, and not to be ticked, in the preview", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([description({ value: shown("- [x] done\n- [ ] to do") })])
     const item = (checked: boolean, value: string): TreeNode => ({
@@ -1735,7 +1735,7 @@ describe("FormView's lists and maps", () => {
     expect(engine.sent[0]).toEqual({ Endpoint: ["d", "", false] })
   })
 
-  it("draws an element typed `number` as a number box, as today's form does, in a map's entry and a tuple", async () => {
+  it("draws an element typed `number` as a number box, in a map's entry and a tuple", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("Accounts", "map", { schema: { count: "number" } }),
@@ -1858,7 +1858,7 @@ describe("FormView's sections and resets", () => {
     expect(screen.queryByRole("spinbutton", { name: "Timeout" })).toBeNull()
   })
 
-  it("draws a section that folds but starts open (`foldable`) as today's open toggle, which folds it", async () => {
+  it("draws a section that folds but starts open (`foldable`) with an open toggle, which folds it", async () => {
     const user = userEvent.setup()
     lateEngine(
       [field("Name", "string"), field("Ref", "string", { section: "Additional Settings" })],
@@ -2239,7 +2239,7 @@ describe("FormView's labels", () => {
   })
 })
 
-describe("FormView's templates as today's chips", () => {
+describe("FormView's templates as chips", () => {
   const linked = <T extends FieldView["type"]>(
     name: string,
     type: T,

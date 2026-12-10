@@ -176,7 +176,7 @@ describe("the Sessions dialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filter sessions" }))
   })
 
-  it("is as wide as today's: the kit dialog's 32rem from a small window up", async () => {
+  it("is as wide as the kit dialog's 32rem from a small window up", async () => {
     const { open } = await sessionsOf()
     await open()
     const classes = dialog().className.split(" ")

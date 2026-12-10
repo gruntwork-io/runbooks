@@ -151,7 +151,7 @@ describe("the tree of the folders listed", () => {
     { _tag: "Read", folder: listing(path === "" ? undefined : path, entries) },
   ]
 
-  it("puts each folder's folders first, then its files, each by name as today's panel", () => {
+  it("puts each folder's folders first, then its files, each by name", () => {
     const folders = new Map([
       read("", TOP.entries),
       read("modules", [file("main.tf"), folder("vpc")]),

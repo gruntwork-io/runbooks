@@ -130,7 +130,7 @@ describe("Prerequisites' view", () => {
     )
   })
 
-  it("says how the check stands in today's words, or its own, as markdown where the window has a tree", () => {
+  it("says how the check stands in its default words, or its own, as markdown where the window has a tree", () => {
     expect(messageFor(undefined)).toBeUndefined()
     expect(messageFor({ _tag: "Idle" })).toBeUndefined()
     expect(text(drawn({ _tag: "Running" })).startsWith(MESSAGES.runningMessage)).toBe(true)
@@ -168,7 +168,7 @@ describe("Prerequisites' view", () => {
     expect(long).toContain(`${"d".repeat(4_000)}…`)
   })
 
-  it("draws the line in today's colours: info while it runs, then success, warning or destructive", () => {
+  it("draws the line's colour as info while it runs, then success, warning or destructive", () => {
     const tone = (status: BlockStatus) =>
       /<p class="m-0 min-h-lh text-sm font-semibold ([^"]*)"/.exec(drawn(status))?.[1]
     expect(tone({ _tag: "Running" })).toBe("text-info")
@@ -177,7 +177,7 @@ describe("Prerequisites' view", () => {
     expect(tone(FAILED)).toBe("text-destructive")
   })
 
-  it("marks each tool from what the check found, a failed check's too, with today's result lines", () => {
+  it("marks each tool from what the check found, a failed check's too, with a result line each", () => {
     const html = drawn(FAILED, {}, {}, { findings: FOUND })
     expect(
       ["tool-git", "tool-tofu", "tool-bash", "any-of-gh-glab", "tool-gh", "tool-glab"].map((id) =>

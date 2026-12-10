@@ -31,7 +31,7 @@ const DARK = { shouldUseDarkColors: true }
 const LIGHT = { shouldUseDarkColors: false }
 
 describe("the window's frame", () => {
-  it("is today's colors: the background before the page paints, and the controls' on Windows and Linux", () => {
+  it("is #FAF9F5 and #6B7280 in light, #1F1F1F and #9CA3AF in dark, for the background before the page paints and the controls' on Windows and Linux, with a title bar 64 high", () => {
     expect(WINDOW_COLORS).toEqual({
       light: { color: "#FAF9F5", symbolColor: "#6B7280" },
       dark: { color: "#1F1F1F", symbolColor: "#9CA3AF" },

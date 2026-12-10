@@ -72,7 +72,7 @@ describe("the sessions package's window commands", () => {
     expect(heard).toEqual(["switch"])
   })
 
-  it("are the Header menu's Session section, as today's: Switch Session… always, Rename Session, Reset Session and Close Runbook while a runbook is open", () => {
+  it("are the Header menu's Session section: Switch Session… always, Rename Session, Reset Session and Close Runbook while a runbook is open", () => {
     const listed = (commands: ReturnType<typeof windowCommands>) =>
       commands
         .commands(commands.now())

@@ -39,7 +39,7 @@ function apply(
   return { dir, status: result.exitCode, stderr: result.stderr.toString() }
 }
 
-describe("the behaviour changes, against today's tree", () => {
+describe("the behaviour changes, against the tree", () => {
   it("lists every patch on disk, and only those", () => {
     expect(patchFiles()).toEqual(sorted(Object.keys(PATCHES)))
   })
@@ -112,7 +112,7 @@ describe("the behaviour changes, against today's tree", () => {
     "testdata/sample-runbooks/next-app/runbook.mdx": "repository",
   }
 
-  it("leaves a block without its title or repository, as the tree holds the runbooks, only in those still waiting on their patches", () => {
+  it("leaves a block without its title or repository, as the tree holds the runbooks, only in those waiting on their patches", () => {
     const misconfigured = RUNBOOKS.filter((runbook) => {
       const file = path.join(ROOT, runbook)
       const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {

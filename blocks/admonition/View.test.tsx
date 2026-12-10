@@ -79,7 +79,7 @@ describe("Admonition's view", () => {
     ])
   })
 
-  it("shows its description in place of the markdown written inside it, as today's app, and the markdown without one", () => {
+  it("shows its description in place of the markdown written inside it, and the markdown without one", () => {
     const both = drawn({ type: "info", description: "It costs money." }, "Read the pricing page.")
     expect(both).toContain("<div>It costs money.</div>")
     expect(both).not.toContain("pricing")

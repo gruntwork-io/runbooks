@@ -33,7 +33,7 @@ describe("the welcome screen", () => {
     expect(logo.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it("offers today's ways to open a runbook, with no card for the command line beside Install command line tool", () => {
+  it("offers Open Runbook, Open from URL and Install command line tool, with no card for the command line beside Install command line tool", () => {
     const region = welcome()
     expect(region.textContent).not.toContain("on the command line")
     expect(within(region).queryByText("runbooks path/to/runbook")).toBeNull()

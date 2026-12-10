@@ -24,7 +24,7 @@ test.describe("Saved sessions", () => {
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
   })
 
-  test("a sessions.db the app cannot use: the runbook still opens and runs, main's output names the file, and it is left as it was", async ({
+  test("a sessions.db the app cannot use: the runbook opens and runs, main's output names the file, and it is left as it was", async ({
     launch,
     userDataDir,
   }) => {
@@ -73,7 +73,7 @@ test.describe("Saved sessions", () => {
     )
   }
 
-  test("leaves the folder today's app keeps its sessions in, v0, as it was when the app isn't packaged", async ({
+  test("leaves the folder 0.35 keeps its sessions in, v0, as it was when the app isn't packaged", async ({
     launch,
     userDataDir,
   }) => {
@@ -109,7 +109,7 @@ test.describe("Saved sessions", () => {
   })
 
   test(
-    "removes the folder today's app keeps its sessions in, v0, when it starts packaged, and nothing beside it",
+    "removes the folder 0.35 keeps its sessions in, v0, when it starts packaged, and nothing beside it",
     { tag: "@packaged-only" },
     async ({ launch, userDataDir }) => {
       const { v0, beside } = writeTodaysSessions(userDataDir)

@@ -248,7 +248,7 @@ describe("the title bar", () => {
     )
   })
 
-  it("shows no runbook name, copy button or divider for a runbook at the root with no title, as today's", async () => {
+  it("shows no runbook name, copy button or divider for a runbook at the root with no title", async () => {
     await barOf(renaming(), { name: "brave-badger" }, { path: "/runbook.mdx" })
     expect(screen.queryByTestId("runbook-name")).toBeNull()
     expect(screen.queryByRole("button", { name: "Copy runbook path" })).toBeNull()

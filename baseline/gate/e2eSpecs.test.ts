@@ -44,7 +44,7 @@ describe("the e2e specs' counterparts", () => {
       expect(runs(file), file).toBe(false)
   })
 
-  it("credit, for each old spec with a counterpart, tests that still assert what each credit says", () => {
+  it("credit, for each old spec with a counterpart, tests that assert what each credit says", () => {
     expect(verdictOf(E2E_COUNTERPARTS, textOf).stale).toEqual([])
   })
 
@@ -116,7 +116,7 @@ describe("the e2e specs' verdict", () => {
     )
   })
 
-  it("names each spec with no counterpart and each thing left, but not a change or work still owed", () => {
+  it("names each spec with no counterpart and each thing left, but not a change or work owed", () => {
     expect(
       verdictOf(
         {
@@ -140,7 +140,7 @@ describe("the e2e specs' verdict", () => {
     })
   })
 
-  it("fails a credit whose test no longer asserts it: a blanked expect, one in a comment or a template, a changed string, a renamed test, an emptied spec", () => {
+  it("fails a credit whose test doesn't assert it: a blanked expect, one in a comment or a template, a changed string, a renamed test, an emptied spec", () => {
     const map = { "a.spec.ts": { covers: [finds, other] } }
     expect(verdictOf(map, () => SPEC).stale).toEqual([])
     expect(verdictOf(map, () => SPEC.replaceAll("expect(", "")).stale).toEqual([

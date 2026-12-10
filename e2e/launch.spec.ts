@@ -134,7 +134,7 @@ function leftInClones(userDataDir: string): string[] {
 
 test.describe("launching the app", () => {
   test(
-    "with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook, Open from URL and Install buttons",
+    "with no runbook, shows a welcome screen that says how to open one, with Open Runbook, Open from URL and Install buttons",
     { tag: "@packaged" },
     async ({ launch }) => {
       const { page } = await launch()

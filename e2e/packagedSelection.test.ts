@@ -35,14 +35,14 @@ function listed(config: string): ReadonlyArray<Listed> {
 }
 
 const PACKAGED_ONLY = [
-  "saved-sessions.spec.ts: removes the folder today's app keeps its sessions in, v0, when it starts packaged, and nothing beside it",
+  "saved-sessions.spec.ts: removes the folder 0.35 keeps its sessions in, v0, when it starts packaged, and nothing beside it",
   "launch.spec.ts: hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
   "launch.spec.ts: hands a spec none of main's own writes once packaged, whose launch has no start gate to keep them: mainOutput() rejects",
   "window.spec.ts: loads its own page, never the dev server ELECTRON_RENDERER_URL names, once packaged",
 ]
 
 const PACKAGED = [
-  "launch.spec.ts: with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook, Open from URL and Install buttons",
+  "launch.spec.ts: with no runbook, shows a welcome screen that says how to open one, with Open Runbook, Open from URL and Install buttons",
   "launch.spec.ts: with a runbook file's path, opens that runbook",
   "launch.spec.ts: with a relative path, opens the runbook in the folder it names from where it started",
   "launch.spec.ts: again with a runbook's path, from another folder, shows that runbook in the first window",
@@ -59,7 +59,7 @@ const PACKAGED = [
   "window.spec.ts: opens a mailto link it follows in the mail app, and stays on its page",
   "window.spec.ts: denies the page every permission it asks for",
   "window.spec.ts: keeps nothing in localStorage across a restart",
-  "window.spec.ts: keeps its user data in runbooks, today's app's folder, in the app data folder, when no folder is named",
+  "window.spec.ts: keeps its user data in a folder named runbooks in the app data folder, when no folder is named",
   "window.spec.ts: keeps its user data in the folder --user-data-dir names",
   "window.spec.ts: refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'",
   "window.spec.ts: styles its page from its own stylesheet, and refuses an inline one",

@@ -262,7 +262,7 @@ const echoGreeting = (client: EngineClient, session: SessionId, value: string) =
   })
 
 describe("the app's engine", () => {
-  it("renders a value typed with `{{ }}`, and a default's function, with boilerplate's functions and `shell` off, as today's app does, and keeps a typed one that can't render as typed", async () => {
+  it("renders a value typed with `{{ }}`, and a default's function, with boilerplate's functions and `shell` off, and keeps a typed one that can't render as typed", async () => {
     const typed = [
       "Hello {{ .Name | upper }}",
       '{{ env "HOME" "unset" }}',
@@ -641,7 +641,7 @@ describe("the app's engine", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ settings: { theme: "dark" } })
   })
 
-  it("starts, the first time, from the theme and custom CA today's app kept in its own files, and saves them", async () => {
+  it("starts, the first time, from the theme.json and custom-ca.json 0.35 wrote, and saves them in settings.json", async () => {
     const ca = path.join(folder, "corp-ca.pem")
     mkdirSync(userData(), { recursive: true })
     writeFileSync(path.join(userData(), "theme.json"), JSON.stringify({ theme: "dark" }))
@@ -678,7 +678,7 @@ describe("the app's engine", () => {
     })
   })
 
-  it("keeps and resumes its sessions in a user data folder that holds today's app's sessions.db, and leaves that file as it was", async () => {
+  it("keeps and resumes its sessions in a user data folder that holds the sessions.db 0.35 wrote, and leaves that file as it was", async () => {
     const todays = path.join(userData(), "v0", "sessions", "db", "sessions.db")
     mkdirSync(path.dirname(todays), { recursive: true })
     const db = new DatabaseSync(todays)

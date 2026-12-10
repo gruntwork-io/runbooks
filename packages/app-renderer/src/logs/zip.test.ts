@@ -132,7 +132,7 @@ describe("every block's log as one zip", () => {
     expect(Object.keys(await filesOf(zip))).toEqual(["setup.log"])
   })
 
-  it("leaves out a block it is given whose run wrote nothing, as today's", async () => {
+  it("leaves out a block it is given whose run wrote nothing", async () => {
     const { zip, files } = await withRuns({ setup: SETUP, quiet: [] }, (store) =>
       logsZip(store, [block("setup"), block("quiet")], "raw"),
     )
@@ -146,7 +146,7 @@ describe("every block's log as one zip", () => {
     ).toEqual([])
   })
 
-  it("is offered as runbook-logs-<when>.zip, as today's", () => {
+  it("is offered as runbook-logs-<when>.zip", () => {
     expect(logsZipName(new Date("2026-01-04T12:30:00.123Z"))).toBe(
       "runbook-logs-2026-01-04T12-30-00-123Z.zip",
     )

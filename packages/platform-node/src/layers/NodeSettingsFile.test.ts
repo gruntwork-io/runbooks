@@ -169,14 +169,14 @@ describe("the settings store over the file", () => {
     })
   })
 
-  it("keeps today's settings on the first start, leaves today's files as they were, and marks them imported, so they aren't read again", async () => {
+  it("keeps 0.35's settings on the first start, leaves 0.35's files as they were, and marks them imported, so they aren't read again", async () => {
     const legacy = nodePath.join(root, "legacy")
     nodeFs.mkdirSync(legacy)
-    const today = {
+    const legacyFiles = {
       "custom-ca.json": JSON.stringify({ path: "/etc/corp/ca.pem" }),
       "theme.json": JSON.stringify({ theme: "dark" }),
     }
-    for (const [name, text] of Object.entries(today))
+    for (const [name, text] of Object.entries(legacyFiles))
       nodeFs.writeFileSync(nodePath.join(legacy, name), text)
     const before = nodeFs.readdirSync(legacy).map((name) => {
       const stat = nodeFs.statSync(nodePath.join(legacy, name))
@@ -209,7 +209,7 @@ describe("the settings store over the file", () => {
         return [name, stat.mtimeMs, stat.mode]
       }),
     ).toEqual(before)
-    for (const [name, text] of Object.entries(today))
+    for (const [name, text] of Object.entries(legacyFiles))
       expect(nodeFs.readFileSync(nodePath.join(legacy, name), "utf8")).toBe(text)
     expect(modeOf(nodePath.join(data, "settings.imported"))).toBe(0o600)
 
@@ -218,7 +218,7 @@ describe("the settings store over the file", () => {
     expect(nodeFs.existsSync(file)).toBe(false)
   })
 
-  it("writes nothing while today's files hold only the defaults, and imports them at a later start once they hold a setting", async () => {
+  it("writes nothing while 0.35's files hold only the defaults, and imports them at a later start once they hold a setting", async () => {
     const legacy = nodePath.join(root, "legacy")
     nodeFs.mkdirSync(legacy)
     nodeFs.writeFileSync(nodePath.join(legacy, "theme.json"), JSON.stringify({ theme: "system" }))

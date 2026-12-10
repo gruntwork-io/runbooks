@@ -6,19 +6,19 @@ const ESC = "\u001b"
 const BEL = "\u0007"
 const ST = `${ESC}\\`
 
-const PR_1748 = new RegExp(
+const REFERENCE_ANSI = new RegExp(
   String.raw`${ESC}(?:\[[0-9;?]*[a-zA-Z]|\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)|\][^${ESC}]*|[()*/+-].|[a-zA-Z])`,
   "g",
 )
 
-const todayNonColor = (text: string) =>
+const referenceNonColor = (text: string) =>
   text
     .replace(new RegExp(String.raw`${ESC}[()*/+-].?`, "g"), "")
     .replace(new RegExp(String.raw`${ESC}\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)?`, "g"), "")
 
-function todayShown(text: string): string {
-  const cleaned = todayNonColor(text)
-  if (!cleaned.includes(`${ESC}[`)) return cleaned.replace(PR_1748, "")
+function referenceShown(text: string): string {
+  const cleaned = referenceNonColor(text)
+  if (!cleaned.includes(`${ESC}[`)) return cleaned.replace(REFERENCE_ANSI, "")
   let erased = cleaned
   for (let before = ""; before !== erased;) {
     before = erased
@@ -84,9 +84,9 @@ describe("stripAnsi", () => {
   })
 })
 
-describe("stripAnsi, against #1748's regex", () => {
+describe("stripAnsi, against a reference regex", () => {
   const agrees = (text: string) =>
-    expect([text, stripAnsi(text)]).toEqual([text, text.replace(PR_1748, "")])
+    expect([text, stripAnsi(text)]).toEqual([text, text.replace(REFERENCE_ANSI, "")])
 
   it("reads an OSC up to its first BEL or ST, else up to the next ESC", () => {
     const link = `${ESC}]8;;https://example.com${ST}link${ESC}]8;;${ST} done`
@@ -104,7 +104,7 @@ describe("stripAnsi, against #1748's regex", () => {
     agrees(`${ESC}1`)
   })
 
-  it("takes out what #1748's takes out, from text made of the characters sequences are made of", () => {
+  it("takes out what the reference regex takes out, from text made of the characters sequences are made of", () => {
     const alphabet = [ESC, ESC, BEL, "[", "]", "(", "B", "m", "3", ";", "\\", "\n", "a"]
     for (const text of strings(alphabet, 20_000, 16)) agrees(text)
   })
@@ -176,7 +176,7 @@ const PIECES: ReadonlyArray<string> = [
 
 const SEED = 1748
 
-describe("stripAnsi, against #1748's regex, on generated text", () => {
+describe("stripAnsi, against a reference regex, on generated text", () => {
   const textOf = (next: () => number, size: number) => {
     let text = ""
     while (text.length < size) text += PIECES[next() % PIECES.length] ?? ""
@@ -193,7 +193,7 @@ describe("stripAnsi, against #1748's regex, on generated text", () => {
     expect(texts.filter((text) => text.length > 10_240)).toHaveLength(129)
     expect(texts.at(-1)?.length).toBeGreaterThanOrEqual(1_048_576)
     const differ = texts.flatMap((text, n) =>
-      stripAnsi(text) === text.replace(PR_1748, "")
+      stripAnsi(text) === text.replace(REFERENCE_ANSI, "")
         ? []
         : [text.length <= 200 ? JSON.stringify(text) : `text ${n}, ${text.length} units`],
     )
@@ -209,10 +209,10 @@ describe("stripNonColorAnsi", () => {
     expect(stripNonColorAnsi(`${ESC}]0;title${ESC}\\done`)).toBe("done")
   })
 
-  it("takes out what today's takes out", () => {
+  it("takes out what a reference for character set designations and OSC sequences takes out, from random text", () => {
     const alphabet = [ESC, ESC, BEL, "[", "]", "(", "+", "B", "m", "\\", "\n", "a"]
     for (const text of strings(alphabet, 20_000, 16))
-      expect([text, stripNonColorAnsi(text)]).toEqual([text, todayNonColor(text)])
+      expect([text, stripNonColorAnsi(text)]).toEqual([text, referenceNonColor(text)])
   })
 })
 
@@ -227,7 +227,7 @@ describe("shownText", () => {
     expect(shownText(`ok${ESC}M next`)).toBe("ok next")
   })
 
-  it("is what today's shows, each character a reader doesn't see in it written as its code point, from text made of the characters lines are made of", () => {
+  it("is what a reference shows, each character a reader doesn't see in it written as its code point, from random text made of the characters lines are made of", () => {
     const alphabet = [
       ESC,
       ESC,
@@ -247,6 +247,6 @@ describe("shownText", () => {
       " ",
     ]
     for (const text of strings(alphabet, 20_000, 16))
-      expect([text, shownText(text)]).toEqual([text, markedInvisible(todayShown(text))])
+      expect([text, shownText(text)]).toEqual([text, markedInvisible(referenceShown(text))])
   })
 })

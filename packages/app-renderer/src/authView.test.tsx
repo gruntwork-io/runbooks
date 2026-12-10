@@ -197,7 +197,7 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["Confirm", "Decline"])
   })
 
-  it("says it is confirming a login once the person uses it, still showing who it is, and offers Cancel alone", async () => {
+  it("says it is confirming a login once the person uses it, showing who it is, and offers Cancel alone", async () => {
     const { sent, move } = lived({ _tag: "Found", identity: IDENTITY, source: "env" })
     await click("Use this login")
     move({ _tag: "Confirming", identity: IDENTITY, source: "env" })
@@ -331,7 +331,7 @@ describe("the common auth view", () => {
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
   })
 
-  it("draws a field with a picker as today's region picker: its value beside its name, a search over both, a check by the one picked, and signs in with it", async () => {
+  it("draws a field with a picker as a combobox: its value beside its name, a search over both, a check by the one picked, and signs in with it", async () => {
     const user = userEvent.setup()
     const { none: _none, ...withoutNone } = PICKER
     const regions = {
@@ -986,7 +986,7 @@ describe("the common auth view", () => {
     )
   })
 
-  it("shows a secret field's text while the person asks, with today's eye button beside it, a toggle that sends nothing", async () => {
+  it("shows a secret field's text while the person asks, with an eye button beside it, a toggle that sends nothing", async () => {
     const user = userEvent.setup()
     const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
     const secret = screen.getByLabelText(/^Secret Access Key/) as HTMLInputElement
@@ -2063,7 +2063,7 @@ describe("the common auth view, signed out again", () => {
     expect(actions(block.sent)).toEqual(["SignIn", "SignOut"])
   })
 
-  it("opens on the block's default method when the one the person chose is no longer offered", async () => {
+  it("opens on the block's default method when the one the person chose is not offered", async () => {
     const block = lived({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     await userEvent.setup().click(screen.getByRole("tab", { name: "Local Profile" }))
     await click("Check again")
@@ -2288,7 +2288,7 @@ describe("a block after a sign-in to one more tenant", () => {
     ...more,
   })
 
-  it("is still Ready when the sign-in ended well: the tenant answers, and offers no sign-in", () => {
+  it("is Ready when the sign-in ended well: the tenant answers, and offers no sign-in", () => {
     drawn({
       _tag: "Ready",
       identity: IDENTITY,
@@ -2330,7 +2330,7 @@ describe("a block after a sign-in to one more tenant", () => {
     ])
   })
 
-  it("is still Ready when the sign-in failed, the row saying why and offering the sign-in again", async () => {
+  it("is Ready when the sign-in failed, the row saying why and offering the sign-in again", async () => {
     const sent = drawn({
       _tag: "Ready",
       identity: IDENTITY,
@@ -2426,7 +2426,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
         : [],
     )
 
-  it("draws today's host picker above the tabs, with the chosen host's badges, Other instance… and Reload in place of Check again, after the block's hint", async () => {
+  it("draws the host picker above the tabs, with the chosen host's badges, Other instance… and Reload in place of Check again, after the block's hint", async () => {
     const { sent } = lived(GITLAB)
     const select = picker("GitLab host:")
     expect(optionsOf(select)).toEqual(["gitlab.com", "gitlab.corp.example", "Other instance…"])
@@ -2822,7 +2822,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     })
   })
 
-  it("keeps the person's pick through a Reload that still lists it, and after one that dropped it shows no host until they pick again", async () => {
+  it("keeps the person's pick through a Reload that lists it, and after one that dropped it shows no host until they pick again", async () => {
     const block = lived(GITLAB)
     const user = userEvent.setup()
     await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
@@ -3078,7 +3078,7 @@ describe("the tenant rows of a service principal", () => {
     ])
   })
 
-  it("says nothing of it when every tenant answers, and a user's login still offers the sign-in", () => {
+  it("says nothing of it when every tenant answers, and a user's login offers the sign-in", () => {
     drawn({
       _tag: "Ready",
       identity: SERVICE_PRINCIPAL,

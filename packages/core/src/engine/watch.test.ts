@@ -284,7 +284,7 @@ const watchingByHand = (
 }
 
 describe("a session's watcher", () => {
-  it("waits the old app's 300 ms for a burst of saves to end", () => {
+  it("waits 300 ms for a burst of saves to end", () => {
     expect(Duration.toMillis(WATCH_DEBOUNCE)).toBe(DEBOUNCE)
   })
 

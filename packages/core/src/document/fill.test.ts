@@ -107,7 +107,7 @@ describe("a fill", () => {
     expect(page.includes(`title='${MERGED}'`)).toBe(true)
   })
 
-  it("chooses its text with if, else if, else and end, nested, as today's app does", () => {
+  it("chooses its text with if, else if, else and end, nested", () => {
     expect(filled(MERGED)).toBe("Check the Pull Request Is Merged")
     expect(filled(MERGED, sources({}, { "git_auth.GIT_PROVIDER": "gitlab" }))).toBe(
       "Check the Merge Request Is Merged",
@@ -131,7 +131,7 @@ describe("a fill", () => {
     })
   })
 
-  it("leaves every conditional of a text as written when one is not today's, and fills its references", () => {
+  it("leaves every conditional of a text as written when one calls a function or is unpaired, and fills its references", () => {
     const guarded =
       '{{ if hasKey .outputs.b "k" }}x{{ end }} {{ if .inputs.name }}y{{ end }} {{ .inputs.name }}'
     expect(filled(guarded, sources({ name: "Ada" }))).toBe(

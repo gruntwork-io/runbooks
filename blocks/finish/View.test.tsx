@@ -32,13 +32,13 @@ describe("Finish's view", () => {
       expect(drawn(status)).toBe("")
   })
 
-  it("once it passes, draws today's success message above its next steps", () => {
+  it("once it passes, draws its default success message above its next steps", () => {
     expect(drawn(PASSED)).toMatch(
       /^<div class="mb-3"><p class="mt-0 mb-3 text-sm font-semibold text-success">You finished this runbook!<\/p><div class="[^"]* text-foreground"><p>Next: tell your team.<\/p><\/div><\/div>$/,
     )
   })
 
-  it("says its successMessage in place of today's, as markdown where the window has a tree of it", () => {
+  it("says its successMessage in place of the default, as markdown where the window has a tree of it", () => {
     expect(drawn(PASSED, { successMessage: "Deployed **web**" })).toContain(
       '<p class="mt-0 mb-3 text-sm font-semibold text-success">Deployed **web**</p>',
     )

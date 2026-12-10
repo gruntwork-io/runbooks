@@ -237,7 +237,7 @@ const ECHOED: ReadonlyArray<
 ]
 
 const KNOWN_LIMIT: ReadonlyArray<
-  readonly [path: string, stderr: string, today: GitFailure["kind"]]
+  readonly [path: string, stderr: string, kind: GitFailure["kind"]]
 > = [
   [
     "a path with a line break, which splits git's line",
@@ -314,8 +314,8 @@ describe("gitFailureOf", () => {
 
   it.each(KNOWN_LIMIT)(
     "reads git's not-found line for %s as another kind, a known limit",
-    (_path, stderr, today) => {
-      expect(kindOf(stderr)).toBe(today)
+    (_path, stderr, kind) => {
+      expect(kindOf(stderr)).toBe(kind)
     },
   )
 

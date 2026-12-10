@@ -158,7 +158,7 @@ describe("watchModeOf", () => {
       "runbook",
     ],
     [
-      "notice for --disable-live-file-reload alone, as the old app's watched script files",
+      "notice for --disable-live-file-reload alone",
       ["Runbooks", "--disable-live-file-reload", "./rb"],
       "notice",
     ],

@@ -94,7 +94,7 @@ function undeclaredAssertedOutputs(fixture: string): string[] {
 }
 
 describe("the runbook_test.yml schema, against the fixtures", () => {
-  it("stands in a block or alias for each of today's 22 tags", () => {
+  it("stands in a block or alias for each of 0.35's 22 tags", () => {
     expect(Object.keys(STAND_IN).sort()).toEqual(Object.keys(PROPS).sort())
     const blocks = Object.values(STAND_IN).filter((e): e is AnyBlock => "class" in e)
     expect(blocks).toHaveLength(18)

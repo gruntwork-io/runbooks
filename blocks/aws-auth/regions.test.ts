@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { awsAuth, request } from "./block.ts"
 
-const TODAYS_REGIONS: ReadonlyArray<readonly [code: string, name: string]> = [
+const REGIONS: ReadonlyArray<readonly [code: string, name: string]> = [
   ["us-east-1", "US East (N. Virginia)"],
   ["us-east-2", "US East (Ohio)"],
   ["us-west-1", "US West (N. California)"],
@@ -42,7 +42,7 @@ const TODAYS_REGIONS: ReadonlyArray<readonly [code: string, name: string]> = [
 ]
 
 describe("AwsAuth's regions", () => {
-  it("are today's list: each code with its name, in today's order, on all three tabs", () => {
+  it("are the 36 regions from us-east-1 to sa-east-1: each code with its name, in that order, on all three tabs", () => {
     const looks = request(
       Schema.decodeUnknownSync(awsAuth.props)({ title: "Sign in to AWS" }),
     ).methodLooks
@@ -56,7 +56,7 @@ describe("AwsAuth's regions", () => {
     expect(lists).toEqual(
       ["credentials", "sso", "profile"].map((method) => ({
         method,
-        regions: TODAYS_REGIONS.map(([code, name]) => [code, name]),
+        regions: REGIONS.map(([code, name]) => [code, name]),
       })),
     )
   })

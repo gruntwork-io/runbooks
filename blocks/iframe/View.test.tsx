@@ -64,7 +64,7 @@ describe("Iframe's view", () => {
     expect(drawn({ src: "./assets/site/index.html" })).not.toContain("Open in browser")
   })
 
-  it("marks a site with today's globe and a page from the assets folder with its file icon", () => {
+  it("marks a site with a globe and a page from the assets folder with its file icon", () => {
     const site = drawn({ src: "https://example.com/" })
     expect(site).toContain("lucide-globe")
     expect(site).not.toContain("lucide-file-code")

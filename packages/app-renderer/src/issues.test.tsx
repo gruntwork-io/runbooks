@@ -85,7 +85,7 @@ describe("the issues bar", () => {
     expect(screen.queryByText(/This runbook has issues/)).toBeNull()
   })
 
-  it("says how many errors and warnings the runbook has, as today's", () => {
+  it("says how many errors and warnings the runbook has", () => {
     bar({ blocks: TWO_ERRORS, warnings: [warning] })
     const shown = screen.getByRole("status")
     expect(shown.textContent).toBe("This runbook has issues:2 errors1 warningCopyShow details")

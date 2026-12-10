@@ -282,7 +282,7 @@ describe("a block's Script changed notice", () => {
     expect(page(undefined)).not.toContain("Script changed")
   })
 
-  it("folds with its block, as the old app's did", () => {
+  it("folds with its block", () => {
     const shown = page({ files: [MODIFIED] }, placed({ autoCollapse: true }), {
       status: { _tag: "Done", outcome: "success" },
     })
@@ -327,7 +327,7 @@ describe("the notice's Reload script button", () => {
     )
   })
 
-  it("says the files changed again, while the diff the person reloaded still shows", () => {
+  it("says the files changed again, while the diff the person reloaded shows", () => {
     expect(
       actionsOf(
         page({ files: [MODIFIED] }, placed(), { reloaded: { answer: { _tag: "NotShown" } } }),

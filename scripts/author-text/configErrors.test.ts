@@ -253,7 +253,7 @@ describe("deprecated ids", () => {
 })
 
 describe("cases that list no message", () => {
-  it(`are no more than ${DROPPED_LIST} lists today: an entry leaves with its case, and none joins`, () => {
+  it(`are no more than ${DROPPED_LIST} lists: an entry leaves with its case, and none joins`, () => {
     shrinkOnly(LISTED_DROPPED, 296)
   })
 

@@ -1,4 +1,3 @@
-/** No run of today's blocks reaches the limit, so these tests post past it directly. */
 import { afterEach, describe, expect, it } from "bun:test"
 import type { Notice } from "@runbooks/blocks-core/contract"
 import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"

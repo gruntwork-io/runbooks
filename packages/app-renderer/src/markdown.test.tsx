@@ -851,7 +851,7 @@ describe("fenced code", () => {
   const fence = (value: string) =>
     render(<CodeMarkdown tree={root({ type: "code", lang: "bash", meta: null, value })} />)
 
-  it("has today's Copy code button, which copies the code with the line break its last line ends in, as today's copy of a fenced block does", async () => {
+  it("has a Copy code button, which copies the code with a line break after its last line", async () => {
     fence("echo hi\nls")
     await userEvent.setup().click(screen.getByRole("button", { name: "Copy code" }))
     expect(written).toEqual(["echo hi\nls\n"])

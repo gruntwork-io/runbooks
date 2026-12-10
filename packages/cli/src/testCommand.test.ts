@@ -408,7 +408,7 @@ describe("runbooks test", () => {
     },
   )
 
-  it("matches a pattern as today's CLI does: `$` ends the text, and `\\-` is a hyphen", async () => {
+  it("matches a pattern: `$` ends the text, and `\\-` is a hyphen", async () => {
     runbook(
       BUILD,
       `version: 1
@@ -512,7 +512,7 @@ ${step("{ type: output_equals, block: mint, output: name, value: dev }")}
     expect(stdout).not.toContain("s3cret-token")
   })
 
-  it("counts for files_generated only the files the named block generated, as today's CLI does", async () => {
+  it("counts for files_generated only the files the named block generated", async () => {
     runbook(
       `${BUILD}\n\n<Script id="clean" write="new.txt" removes="old.txt" />`,
       `version: 1
@@ -1295,7 +1295,7 @@ tests:
     })
   })
 
-  it("ignores a block's own time limit, as today's runner does: the timeout setting limits every step", async () => {
+  it("ignores a block's own time limit: the timeout setting limits every step", async () => {
     runbook(
       '# Slow\n\n<Script id="slow" takesMillis={200} timeLimitMillis={20} />\n',
       "version: 1\ntests:\n  - name: slow\n",
@@ -1426,7 +1426,7 @@ tests:
     expect(found!.steps[0]).toMatchObject({ block: "cloud", actual: "success", passed: true })
   })
 
-  it("has a credential block a step gives an env_prefix look in the environment under it first, then as its props say, as today's runner", async () => {
+  it("has a credential block a step gives an env_prefix look in the environment under it first, then as its props say", async () => {
     const cloud: FakeScript = {
       ...FAKE_SCRIPT,
       prefix: "CLOUD",
@@ -3320,7 +3320,7 @@ tests:
         step.passed,
       ])
 
-    it("is left as it is when it needs input, as today's runner left a DirPicker out", async () => {
+    it("is left as it is when it needs input: its step expects skip, and the message names the field", async () => {
       runbook(
         FORMS,
         "version: 1\ntests:\n  - name: every block\n    inputs:\n      pair.a: x\n      pair.b: y\n",

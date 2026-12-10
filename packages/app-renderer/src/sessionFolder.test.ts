@@ -41,7 +41,7 @@ describe("a path in the session's folder, as the window shows it", () => {
       expect(shortenedIn(FOLDER, text)).toBe(shown)
   })
 
-  it("shortens each path in a value of several, as today's, and a folder written with a slash at its end", () => {
+  it("shortens each path in a value of several, and a folder written with a slash at its end", () => {
     expect(shortenedIn(FOLDER, `cloned ${FOLDER}/a and ${FOLDER}/b`)).toBe(
       "cloned session/a and session/b",
     )

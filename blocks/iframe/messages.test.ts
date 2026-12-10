@@ -36,7 +36,7 @@ describe("pageMessageOf", () => {
       expect([data, pageMessageOf(data, DECLARED)]).toEqual([data, undefined])
   })
 
-  it("refuses a message it can't take, whole, and says why, in today's words", () => {
+  it("refuses a message it can't take, whole, and says why", () => {
     const refused = (data: unknown, declared: ReadonlyArray<string> = DECLARED) =>
       pageMessageOf(data, declared)
     const set = (outputs: unknown) => ({ type: "runbooks:set-outputs", outputs })

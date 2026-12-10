@@ -236,7 +236,7 @@ describe("the palette's dialog", () => {
     expect(screen.queryByTestId("palette-backdrop")).toBeNull()
   })
 
-  it("gives the focus back to what had it on Escape and on a click on its backdrop, as today's does", async () => {
+  it("gives the focus back to what had it on Escape and on a click on its backdrop", async () => {
     const user = userEvent.setup()
     await windowOver(welcomeMain())
     const menu = screen.getByRole("button", { name: "Menu" })
@@ -460,7 +460,7 @@ describe("the window's commands", () => {
     ])
   })
 
-  it("go to a page and jump to a section once they bring the runbook into view, as today's onRevealRunbook", () => {
+  it("go to a page and jump to a section once they bring the runbook into view", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     const calls: string[] = []
     const navigation: Navigation = {
@@ -892,7 +892,7 @@ const findBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Fin
 const findStatus = () => within(screen.getByRole("search")).getByRole("status").textContent
 
 describe("the palette in the window, over a runbook in chapters", () => {
-  it("starts afresh when opened again while it is still closing, Go to chapter… among its commands", async () => {
+  it("starts afresh when opened again while it is closing, Go to chapter… among its commands", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
     await closingAnimated(async () => {

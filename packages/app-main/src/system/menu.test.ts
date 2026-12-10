@@ -223,7 +223,7 @@ describe("the system package's menu entries", () => {
   ] as const
 
   it.each(WINDOW_ITEMS)(
-    "sends the window $command from $menu > $label on $platform, with today's id and key",
+    "sends the window $command from $menu > $label on $platform, with its id and key",
     ({ platform, menu, label, id, accelerator, registered, command }) => {
       const sent: WindowCommand[] = []
       const template = applicationMenu(systemMenu(platform, noActions), "Runbooks", (sending) =>
@@ -335,7 +335,7 @@ describe("the menu bar, from every package's entries", () => {
     "role:togglefullscreen",
   ]
 
-  it("is today's on macOS", () => {
+  it("is the Runbooks, File, Edit, View, Window and Help menus on macOS", () => {
     expect(bar("darwin")).toEqual({
       Runbooks: [
         "role:about",
@@ -362,23 +362,26 @@ describe("the menu bar, from every package's entries", () => {
     })
   })
 
-  it.each(["linux", "win32"] as const)("is today's on %s", (platform) => {
-    expect(bar(platform)).toEqual({
-      File: [...FILE, "role:quit"],
-      Edit: EDIT,
-      View: VIEW,
-      Window: ["role:minimize", "role:close"],
-      Help: [
-        "Learn More",
-        "Report Issue",
-        "-",
-        "Custom CA Certificate…",
-        "-",
-        INSTALL_CLI,
-        UNINSTALL_CLI,
-      ],
-    })
-  })
+  it.each(["linux", "win32"] as const)(
+    "is the File, Edit, View, Window and Help menus on %s",
+    (platform) => {
+      expect(bar(platform)).toEqual({
+        File: [...FILE, "role:quit"],
+        Edit: EDIT,
+        View: VIEW,
+        Window: ["role:minimize", "role:close"],
+        Help: [
+          "Learn More",
+          "Report Issue",
+          "-",
+          "Custom CA Certificate…",
+          "-",
+          INSTALL_CLI,
+          UNINSTALL_CLI,
+        ],
+      })
+    },
+  )
 })
 
 describe("an entry's window command", () => {

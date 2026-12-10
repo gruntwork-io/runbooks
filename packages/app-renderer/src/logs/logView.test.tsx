@@ -253,7 +253,7 @@ describe("a task's log", () => {
       expect(screen.getAllByRole("button", { name: /log/iu }).length).toBeGreaterThan(0)
     }))
 
-  it("starts each line with the time the engine took it, as today's, which is no text of the log's", () =>
+  it("starts each line with the time the engine took it, which is no text of the log's", () =>
     withLog(APPLY.slice(0, 2), async () => {
       const time = new Date(DateTime.toEpochMillis(LOGGED_AT)).toLocaleTimeString()
       await until(() => logBody().querySelectorAll("[data-log-line]").length === 2)
@@ -536,7 +536,7 @@ describe("a task's log and the Edit menu's Find items", () => {
 })
 
 describe("a task's maximized log", () => {
-  it("is titled as today's: a terminal icon, Logs, a dash and the block's id", () =>
+  it("is titled with a terminal icon, Logs, a dash and the block's id", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()
       await user.click(button("Maximize logs"))
@@ -921,7 +921,7 @@ describe("a task's log's View Logs bar", () => {
       { running: true },
     ))
 
-  it("is there before any run, as today's, closed, and opened says there are no logs yet", async () => {
+  it("is there before any run, closed, and opened says there are no logs yet", async () => {
     render(
       <LogView
         block={BLOCK}
@@ -1063,7 +1063,7 @@ describe("a task's log's Copy prompt for LLM", () => {
 })
 
 describe("a task's log's wrap and copy", () => {
-  it("scrolls long lines, as today's, and wraps them when asked, inline and maximized", () =>
+  it("scrolls long lines, and wraps them when asked, inline and maximized", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()
       expect(logBody().classList.contains("block-log-nowrap")).toBe(true)

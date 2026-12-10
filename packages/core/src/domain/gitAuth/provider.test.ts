@@ -1097,7 +1097,7 @@ describe("the git provider's targets and login", () => {
       )
     ).map((host) => [host.name, host.foundIn ?? [], host.default === true] as const)
 
-  it("marks the host today's picker starts on: the environment's, else the CLI's own default, else the public host", async () => {
+  it("marks the host the picker starts on: the environment's, else the CLI's own default, else the public host", async () => {
     expect(await listing("gitlab", {})).toEqual([["gitlab.com", [], true]])
     expect(await listing("github", {})).toEqual([["github.com", [], true]])
     expect(
@@ -1152,7 +1152,7 @@ describe("the git provider's targets and login", () => {
     ])
   })
 
-  it("lists the host a GITLAB_HOST over http:// names as the https one it is signed in at, badged env and the default, as today's picker lists the bare host", async () => {
+  it("lists the host a GITLAB_HOST over http:// names as the https one it is signed in at, badged env and the default", async () => {
     expect(
       await listing("gitlab", { environment: { GITLAB_HOST: "http://gitlab.plain.example" } }),
     ).toEqual([
@@ -1498,7 +1498,7 @@ describe("a host typed at the host level", () => {
 })
 
 describe("runbooks test's git provider, at face value", () => {
-  it("takes RUNBOOKS_GITHUB_TOKEN first for github.com, as today's test runner, and names no user", async () => {
+  it("takes RUNBOOKS_GITHUB_TOKEN first for github.com, and names no user", async () => {
     const { provider } = await open({
       faceValue: true,
       environment: {

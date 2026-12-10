@@ -96,7 +96,7 @@ describe("GitPullRequest's props", () => {
     expect(withProvider("bitbucket")).not.toEqual([])
   })
 
-  it("names a git credential with gitAuthId, reads githubAuthId, its old name, as it, and refuses both, GitHubPullRequest too", () => {
+  it("names a git credential with gitAuthId, reads githubAuthId as it, and refuses both, GitHubPullRequest too", () => {
     const registry = { ...REGISTRY, GitHubPullRequest: gitHubPullRequest }
     for (const tag of ["GitPullRequest", "GitHubPullRequest"]) {
       const request = (props: string) =>
@@ -194,7 +194,7 @@ describe("branchProblem", () => {
 })
 
 describe("GitPullRequest's form", () => {
-  it("names its fields for the provider's noun, as today's form labels them", () => {
+  it("names its fields for the provider's noun, PR for GitHub and MR for GitLab", () => {
     const names = (p: Partial<GitPullRequestProps>) =>
       formOf(decodeProps({ title: "Open", repository: "infra", ...p })).fields.map((f) => f.name)
     const commit = ["labels", "branchName", "commitMessage", "baseBranch", "replaceExistingBranch"]
@@ -249,7 +249,7 @@ describe("GitPullRequest's form", () => {
     }
   })
 
-  it("shows each field's help behind an (i) beside its label, as today's form does", () => {
+  it("shows each field's help behind an (i) beside its label", () => {
     const form = formOf(decodeProps({ title: "Open", repository: "infra" }))
     expect(form.fields.map((f) => [f.name, f.descriptionAsTip])).toEqual(
       form.fields.map((f) => [f.name, true]),
@@ -324,7 +324,7 @@ describe("GitPullRequest's form in a session", () => {
 })
 
 describe("GitPullRequest's words for its run", () => {
-  it("are today's button's: Create Pull Request, or Create Merge Request on GitLab", () => {
+  it("are the button's: Create Pull Request, or Create Merge Request on GitLab", () => {
     const words = (p: Partial<GitPullRequestProps>) =>
       labelsOf(gitPullRequest, decodeProps({ title: "Open", repository: "infra", ...p }), new Map())
     const pullRequest = { run: "Create Pull Request", running: "Creating Pull Request..." }
@@ -347,7 +347,7 @@ describe("GitPullRequest's words for its run", () => {
       ).not.toHaveProperty("reset")
   })
 
-  it("draw its run at the frame's small size, as today's Create Pull Request: they declare no size", () => {
+  it("draw its run at the frame's small size: they declare no size", () => {
     for (const provider of ["github", "gitlab"] as const)
       expect(
         labelsOf(

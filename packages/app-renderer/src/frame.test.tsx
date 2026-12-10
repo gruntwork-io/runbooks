@@ -399,7 +399,7 @@ describe("a block's frame", () => {
     ).not.toContain("Check again")
   })
 
-  it("draws a closed source view at a task's foot for each script file it names, as today's, and none for a block that names none", () => {
+  it("draws a closed source view at a task's foot for each script file it names, and none for a block that names none", () => {
     const shown = framed(
       placed({ id: "greet", scriptFiles: ["greet.sh", "lib/util.sh"] }),
       text("Greets."),
@@ -878,7 +878,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(Number(bar)).toBeGreaterThan(Number(frame))
   })
 
-  it("says nothing of its status while it is ready, or while a field it needs is empty, as today's: the field says that", () => {
+  it("says nothing of its status while it is ready, or while a field it needs is empty: the field says that", () => {
     for (const status of [
       { _tag: "Idle" },
       { _tag: "NeedsInput", fields: ["aws_region", "apiToken"] },
@@ -959,7 +959,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect([said("success"), said("warning")]).toEqual(["Up to date", "Done, with warnings"])
   })
 
-  it("says a block cancelled after a done run still gives that run's outputs to the blocks that read it, and may have changed things", () => {
+  it("says a block cancelled after a done run gives that run's outputs to the blocks that read it, and may have changed things", () => {
     const cancelled = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
     const shown = (fields: Record<string, unknown>) =>
       /<p class="block-status">(.*?)<\/p>/.exec(
@@ -992,7 +992,7 @@ describe("a block's frame, as the engine has the block", () => {
         page(followingViews(view("deploy", status)), block),
       )?.[1]
 
-    it("says its message for its status in place of the frame's words, as today's Command and Check do", () => {
+    it("says its message for its status in place of the frame's words", () => {
       expect(
         [
           { _tag: "Running" },
@@ -1168,7 +1168,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(names.map(pictured)).toEqual(names.map((name) => `lucide-${name}`))
   })
 
-  it("draws no picture column for a task whose block names no picture, whatever its status, as today's Template", () => {
+  it("draws no picture column for a task whose block names no picture, whatever its status", () => {
     for (const status of [
       { _tag: "Idle" },
       { _tag: "Running" },
@@ -1213,7 +1213,7 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
-  it("draws a task's log bar at its foot, under its icon column, before any run, as today's, and none for a task that runs no process, as today's Template, unless its run wrote lines", () => {
+  it("draws a task's log bar at its foot, under its icon column, before any run, and none for a task that runs no process, unless its run wrote lines", () => {
     const foot = (block: DocumentBlock, status: Record<string, unknown>, fields = {}) => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = page(followingViews(view(block.id ?? "", status, fields)), block)
@@ -1240,7 +1240,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(foot(template, done, { log: warned })?.querySelector(".block-logs")).not.toBeNull()
   })
 
-  it("says what a task waits for at its buttons, under its body, as today's", () => {
+  it("says what a task waits for at its buttons, under its body", () => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = page(
       followingViews(
@@ -1258,7 +1258,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(waiting?.nextElementSibling?.className).toBe("block-actions")
   })
 
-  it("names the fields a task waits for by their labels, in the form that holds them, and says to fill them in, as today's", () => {
+  it("names the fields a task waits for by their labels, in the form that holds them, and says to fill them in", () => {
     const shown = page(
       followingViews(
         view("deploy", {
@@ -2440,7 +2440,7 @@ const rowOf = (markup: string) => {
 describe("a task's default view", () => {
   beforeEach(() => void installClipboard())
 
-  it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act, as today's", () => {
+  it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
         page(
@@ -2536,7 +2536,7 @@ describe("a task's default view", () => {
     expect(asked).toEqual(["ResetBlock"])
   })
 
-  it("draws the button a task with a form of its own names for starting over in place of its run once it is done, as today's Clone again, and a press asks the engine for a reset", async () => {
+  it("draws the button a task with a form of its own names for starting over in place of its run once it is done, and a press asks the engine for a reset", async () => {
     const words = { run: "Clone", running: "Cloning", reset: "Clone again" }
     const shown = (
       status: Record<string, unknown>,
@@ -2611,7 +2611,7 @@ describe("a task's default view", () => {
     ])
   })
 
-  it("draws a filled run button for a task with a form of its own, as today's Clone, and Cancel only while it runs", () => {
+  it("draws a filled run button for a task with a form of its own, and Cancel only while it runs", () => {
     const clone = placed({ id: "clone", effects: ["process", "network"] })
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
@@ -2637,7 +2637,7 @@ describe("a task's default view", () => {
     ])
   })
 
-  it("draws a run button at the size its block declares: small, as today's Clone, unless it says the default, as today's Generate", () => {
+  it("draws a run button at the size its block declares: small for a task with a form of its own, the default size where its labels say so", () => {
     const run = (labels: Record<string, unknown>, own: Record<string, unknown>) =>
       rowOf(
         page(
@@ -3465,7 +3465,7 @@ describe("a task's default view", () => {
       expect(foot?.querySelector(".block-logs")).not.toBeNull()
     })
 
-    it("has no View Plan for a run that wrote no plan, and still draws its log", () => {
+    it("has no View Plan for a run that wrote no plan, and draws its log", () => {
       drawnWith({ log })
       expect(document.querySelector(".block-logs")).not.toBeNull()
       expect(screen.queryByTestId("view-plan")).toBeNull()
@@ -3532,7 +3532,7 @@ describe("a task's default view", () => {
     expect(appliedBy(".block a.block-link")).toContain(" bg-warning-muted")
   })
 
-  it("draws a task's buttons under a rule, as today's script blocks do", () => {
+  it("draws a task's buttons under a rule", () => {
     expect(appliedBy('.block[data-class="task"] > .block-body > .block-actions')).toContain(
       " border-t ",
     )
@@ -3614,7 +3614,7 @@ describe("a task's default view", () => {
   }
   const ZONE = { ...REGION, name: "zone", error: "Zone is required" }
 
-  it("shows a form's field errors on a press of Submit while only they hold it, says how many, and asks the engine nothing, as today's Generate", async () => {
+  it("shows a form's field errors on a press of Submit while only they hold it, says how many, and asks the engine nothing", async () => {
     const config = view(
       "config",
       { _tag: "NeedsInput", fields: ["region", "zone"] },
@@ -3728,7 +3728,7 @@ describe("a task's default view", () => {
     expect(entered).toEqual([{ localCheckout: "infra-live" }])
   })
 
-  it("folds its form away once a run is done with a pass and findings, when its block folds the form, as today's GitClone gives way to its summary, and draws it otherwise", () => {
+  it("folds its form away once a run is done with a pass and findings, when its block folds the form, and draws it otherwise", () => {
     const FOUND = { path: "/work/s1/infra" }
     const form = (
       folds: ReadonlyArray<string> | undefined,
@@ -3816,7 +3816,7 @@ describe("a task's default view", () => {
     expect(drawn()).toEqual({ form: true, run: true, cancel: true, given: undefined })
   })
 
-  it("starts its outputs folded when its block folds them, as today's GitClone's, and opens them from the bar", async () => {
+  it("starts its outputs folded when its block folds them, and opens them from the bar", async () => {
     const done = (folds?: ReadonlyArray<string>) => {
       cleanup()
       render(
@@ -3856,7 +3856,7 @@ describe("a task's default view", () => {
     }
   })
 
-  it("draws today's Name and Value over its outputs, and a value in the session's folder from `session`, its whole on hover and copied whole", async () => {
+  it("draws Name and Value over its outputs, and a value in the session's folder from `session`, its whole on hover and copied whole", async () => {
     const FOLDER = "/work/sessions/s1"
     const folder = { get: () => FOLDER, subscribe: () => () => undefined }
     render(
@@ -3904,7 +3904,7 @@ describe("a task's default view", () => {
     expect(head?.hidden).toBe(true)
   })
 
-  it("lists what a block's own view set in a footer of outputs, as today's Iframe does, in place of its read-only fields and Submit", () => {
+  it("lists what a block's own view set in a footer of outputs, in place of its read-only fields and Submit", () => {
     const set = (name: string, value?: Record<string, unknown>) => ({
       ...REGION,
       name,
@@ -3963,7 +3963,7 @@ describe("a task's default view", () => {
     expect([typed.outputs, typed.submit]).toEqual([undefined, true])
   })
 
-  it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
+  it("draws its outputs under View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
     const done = view(
       "setup",
       { _tag: "Done", outcome: "success" },
@@ -4596,7 +4596,7 @@ describe("the window asking the engine for a block", () => {
     expect(answered.map((values) => JSON.parse(values).values.region)).toEqual(["e", "eu"])
   })
 
-  it("answers an agent's request as the person, and says when the engine no longer holds it", async () => {
+  it("answers an agent's request as the person, and says when the engine does not hold it", async () => {
     const resolving = async (answer: unknown, approve: boolean) => {
       const main = fakeMain((tag) => (tag === "ResolveApproval" ? answer : undefined))
       const said = await Effect.runPromise(
@@ -4782,7 +4782,7 @@ describe("a block's frame, following the engine", () => {
     expect(errors).toEqual([])
   })
 
-  it("shows the errors that still hold once the engine answers a value typed just before Submit, and submits nothing", async () => {
+  it("shows the errors that hold once the engine answers a value typed just before Submit, and submits nothing", async () => {
     const { after, errors } = await pressedBeforeTheAnswer(
       {
         fields: [
@@ -5396,7 +5396,7 @@ describe("instruction mode", () => {
       </div>
     )
 
-  it("draws a task's own view with its view data above its instruction, as today's TemplateInline draws its file", () => {
+  it("draws a task's own view with its view data above its instruction", () => {
     const shown = instructedTask(Previews, {
       viewData: { _tag: "Read", data: "name = edge" },
     })
@@ -5409,7 +5409,7 @@ describe("instruction mode", () => {
     expect(waiting).toContain('<code class="block-link">gone</code> to run successfully')
   })
 
-  it("sends nothing the view of a task with view data asks for but a form's values: no run, which is its Generate", () => {
+  it("sends nothing the view of a task with view data asks for but a form's values: no run, reset or cancel", () => {
     const asked: string[] = []
     const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "RunBlock" })

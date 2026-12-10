@@ -18,7 +18,7 @@ function fileMenu(send: (command: WindowCommand) => void): MenuItemConstructorOp
 }
 
 describe("the sessions package's menu entries", () => {
-  it("go in File between Open from URL… and Close Runbook, with today's ids and no accelerator", () => {
+  it("go in File between Open from URL… and Close Runbook, with the ids switch-session, rename-session and reset-session and no accelerator", () => {
     const items = fileMenu(() => {})
     expect(items.map((item) => (item.type === "separator" ? "-" : item.label))).toEqual([
       "Open Runbook…",

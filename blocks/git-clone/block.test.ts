@@ -661,7 +661,7 @@ describe("GitClone's props", () => {
     ).toEqual([])
   })
 
-  it("names a git credential with gitAuthId, reads githubAuthId, its old name, as it, and refuses both", () => {
+  it("names a git credential with gitAuthId, reads githubAuthId as it, and refuses both", () => {
     const clone = (props: string) =>
       parse(
         `<GitLogin id="gh" />\n\n<GitLogin id="git" />\n\n<GitClone id="c" title="Clone" ${props} />`,
@@ -923,7 +923,7 @@ describe("GitClone's form", () => {
     expect(view.status).toEqual({ _tag: "Idle" })
   })
 
-  it("opens Additional Settings when a prefilled value is in it, as today's does, and folds it otherwise, its toggle there either way", async () => {
+  it("opens Additional Settings when a prefilled value is in it, and folds it otherwise, its toggle there either way", async () => {
     const sections = (props: string) =>
       withSession(`<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" ${props}/>`, (s) =>
         s.client.GetBlock({ session: s.session, block: blockId("c") }),
@@ -938,7 +938,7 @@ describe("GitClone's form", () => {
     expect(await sections('prefilledLocalPath="infra-live"')).toEqual(folded(false))
   })
 
-  it("shows today's examples in its empty boxes", async () => {
+  it("shows an example or a default in each of its empty boxes", async () => {
     const placeholders = (source: string) =>
       withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
         s.client.GetBlock({ session: s.session, block: blockId("c") }),
@@ -959,7 +959,7 @@ describe("GitClone's form", () => {
     ])
   })
 
-  it("folds its form once a clone is done, for its summary to take the form's place, and starts its outputs folded, as today's", async () => {
+  it("folds its form once a clone is done, for its summary to take the form's place, and starts its outputs folded", async () => {
     const document = await withSession(`<GitClone id="c" title="Clone" />`, (s) =>
       s.client.GetDocument({ session: s.session }),
     )
@@ -968,7 +968,7 @@ describe("GitClone's form", () => {
     ])
   })
 
-  it("offers today's Browse… beside its checkouts: Local Checkout's in the working folder, relative to it, and Adopt Checkout's anywhere, whole", async () => {
+  it("offers Browse… beside its checkouts: Local Checkout's in the working folder, relative to it, and Adopt Checkout's anywhere, whole", async () => {
     const browsing = (source: string) =>
       withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
         s.client.GetBlock({ session: s.session, block: blockId("c") }),
@@ -983,7 +983,7 @@ describe("GitClone's form", () => {
     ])
   })
 
-  it("shows each field's help behind an (i) beside its label, as today's settings do", async () => {
+  it("shows each field's help behind an (i) beside its label", async () => {
     const tips = (source: string) =>
       withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
         s.client.GetBlock({ session: s.session, block: blockId("c") }),
@@ -1158,7 +1158,7 @@ describe("GitClone's form", () => {
     }
   })
 
-  it("draws its run at the frame's small size on each source, as today's Clone and Use This Repo: its words declare no size", async () => {
+  it("draws its run at the frame's small size on each source, Clone and Use This Repo: its words declare no size", async () => {
     const labels = await withSession(
       [
         `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
@@ -5364,7 +5364,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
       folder: `${WORKING}/outer/infra`,
     },
   ])(
-    "says the repository is gone when there is $what, and why, in today's words",
+    "says the repository is gone when there is $what, and why",
     async ({ disk, world, why, folder = FOLDER }) => {
       const { found } = await checkOf(folder, disk, world)
       expect(found).toEqual(goneFor(folder, why))
@@ -5397,7 +5397,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
     expect(found).toBeUndefined()
   })
 
-  it("keeps the run, and says so in today's words, when the repository is on another branch than the run checked out, or on none", async () => {
+  it("keeps the run, and says so, when the repository is on another branch than the run checked out, or on none", async () => {
     const on = async (branch: string, saved = "main") =>
       (
         await checkOf(

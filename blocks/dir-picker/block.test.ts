@@ -443,7 +443,7 @@ describe("DirPicker", () => {
     ])
   })
 
-  it('needs a title with text in it, as today\'s default, "Select Directory", is gone', async () => {
+  it("needs a title with text in it, and gives none by default", async () => {
     expect(
       await errorsOf(
         [

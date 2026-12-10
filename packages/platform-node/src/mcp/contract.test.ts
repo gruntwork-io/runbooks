@@ -24,7 +24,7 @@ describe("the MCP tools' contract", () => {
     >().not.toExtend<AgentCommand>()
   })
 
-  it("names the ten baseline tools as today's in-app server does, and every other by its command in snake case", () => {
+  it("names the ten baseline tools as 0.35's in-app server does, and every other by its command in snake case", () => {
     const baseline = new Map<string, string>(
       Object.entries(BASELINE_MCP_TOOLS).map(([name, tag]) => [tag, name]),
     )

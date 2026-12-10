@@ -78,7 +78,7 @@ describe("detectEnvCredentials", () => {
     expect(result).toEqual({ token: "gho_fallback", envVar: "GH_TOKEN" })
   })
 
-  it("prefers GITHUB_TOKEN over GH_TOKEN (golang parity) and flags the shadowed var", async () => {
+  it("prefers GITHUB_TOKEN over GH_TOKEN and flags the shadowed var", async () => {
     const layer = makeTestEnvironment({
       GITHUB_TOKEN: "ghp_primary",
       GH_TOKEN: "gho_secondary",
@@ -250,7 +250,7 @@ describe("GH_ENV_OVERRIDES", () => {
   })
 })
 
-describe("parseGhCliScopes (golang parity matrix)", () => {
+describe("parseGhCliScopes (gh auth status output)", () => {
   const cases: Array<{ name: string; input: string; expected: string[] | undefined }> = [
     {
       name: "standard output with multiple scopes",

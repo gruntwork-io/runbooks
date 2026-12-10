@@ -69,7 +69,7 @@ async function opened(main: FakeMain) {
 }
 
 describe("the Open from URL dialog", () => {
-  it("opens on File > Open from URL…, in today's words, its field focused and empty, and Escape closes it", async () => {
+  it("opens on File > Open from URL…, saying what to paste, its field focused and empty, and Escape closes it", async () => {
     const main = mainOpening()
     const user = await opened(main)
     const shown = within(dialog() as HTMLElement)

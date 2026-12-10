@@ -133,7 +133,7 @@ describe("the palette's commands that main runs", () => {
 })
 
 describe("the palette's version row", () => {
-  it("is the app's version, last under Help, which Enter copies, as today's", async () => {
+  it("is the app's version, last under Help, which Enter copies", async () => {
     const written = installClipboard()
     const user = await paletteOver(welcomeMain(), (engine) =>
       pageSources({

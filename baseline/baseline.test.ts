@@ -14,7 +14,7 @@ const sorted = (items: Iterable<string>) => [...items].sort((a, b) => a.localeCo
 const missing = (files: ReadonlyArray<string>) =>
   files.filter((f) => !existsSync(path.join(ROOT, f)))
 
-describe("the frozen baseline, against today's tree", () => {
+describe("the frozen baseline, against the tree", () => {
   it("names 39 fixtures, every one there is, and each exists", () => {
     const found = [...new Bun.Glob("testdata/**/runbook_test.yml").scanSync(ROOT)]
     expect(FIXTURES).toHaveLength(39)
@@ -28,7 +28,7 @@ describe("the frozen baseline, against today's tree", () => {
     expect(new Set([...E2E_SPECS, ...STEP_0_E2E_SPECS]).size).toBe(27)
   })
 
-  it("freezes 22 tags, and the docs still list every frozen tag with every frozen prop; a tag they add drops nothing", () => {
+  it("freezes 22 tags, and the docs list every frozen tag with every frozen prop; a tag they add drops nothing", () => {
     const frozen = JSON.parse(read(PROPS_FILE)) as Record<string, string[]>
     const today = documentedProps()
     expect(Object.keys(frozen)).toHaveLength(22)

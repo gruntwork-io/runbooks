@@ -553,7 +553,7 @@ describe("VcsCredentialsLive — CLI read cache", () => {
   })
 })
 
-describe("VcsCredentialsLive — tokenForHost classification (golang parity)", () => {
+describe("VcsCredentialsLive — tokenForHost classification", () => {
   const harnessFor = (env: Record<string, string>, files: Record<string, string> = {}) =>
     makeHarness({
       env,
@@ -931,7 +931,7 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       ).toBe("gho_t")
     })
 
-    it("github.com: still GITHUB_TOKEN, then gh", async () => {
+    it("github.com: GITHUB_TOKEN, then gh", async () => {
       expect(
         await harnessFor({ GITHUB_TOKEN: "d" }).use((vcs) => vcs.tokenForHost("github.com")),
       ).toBe("d")

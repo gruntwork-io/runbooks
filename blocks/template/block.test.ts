@@ -511,7 +511,7 @@ describe("Template's contract", () => {
     expect(blocks.map((block) => block._tag)).toEqual(["Configured"])
   })
 
-  it("says a folder it names that doesn't exist is not found, in today's words, which a test's error_contains may hold", async () => {
+  it("says a folder it names that doesn't exist is not found, in words a test's error_contains may hold", async () => {
     const blocks = await withSession(
       '<Template id="gone" path="templates/gone" />',
       (s) => Effect.succeed(s.blocks),
@@ -917,7 +917,7 @@ describe("Template's contract", () => {
       expect(errors.map((e) => e.message)).toEqual([])
     })
 
-    it("still refuses a key of a field that is no map in the other form, which is the form that gives the value", async () => {
+    it("refuses a key of a field that is no map in the other form, which is the form that gives the value", async () => {
       const errors = await withSession(
         [team("ana"), '<Template id="vpc" path="templates/vpc" inputsId="team" />'].join("\n\n"),
         (s) =>

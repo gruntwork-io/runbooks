@@ -1728,7 +1728,7 @@ describe("a credential block the engine gives a prefix (a test step's env_prefix
     expect(sourcesOf("other")).toEqual([[ENV]])
   })
 
-  it("asks it once when the block asks it too, and asks it with detection turned off, as today's runner read it whatever the block said", async () => {
+  it("asks it once when the block asks it too, and asks it with detection turned off, whatever the block said", async () => {
     await withCloud(
       runbookOf('<CloudLogin id="cloud" prefix="CI_" />', '<CloudLogin id="off" detect={false} />'),
       { cloud: none },
@@ -4307,7 +4307,7 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     )
   })
 
-  it("lists the form's targets again at each Check again, as today's Reload reads the CLI's hosts again", async () => {
+  it("lists the form's targets again at each Check again", async () => {
     const lists = [HOSTS.slice(0, 1), HOSTS]
     let call = 0
     await withCloud(FORM_BLOCK, { git: formGit(() => lists[Math.min(call++, 1)]!) }, (rb) =>
@@ -7930,7 +7930,7 @@ describe("a run that names the block in envFrom", () => {
     )
   })
 
-  it("gives the same variables to a run that names the block in an *AuthId, as today's runbooks do", async () => {
+  it("gives the same variables to a run that names the block in an *AuthId", async () => {
     await withCloud(
       runbookOf(pinned, '<Run id="deploy" command="deploy" awsAuthId="cloud" />'),
       { cloud: ready },

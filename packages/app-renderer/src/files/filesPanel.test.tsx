@@ -213,7 +213,7 @@ describe("the Files panel", () => {
     expect(screen.getByTestId("filetree-generated").contains(card)).toBe(true)
   })
 
-  it("heads each file's card as today's: a chevron that folds it, a file icon, its path, a button that copies the path, its line count", async () => {
+  it("heads each file's card with a chevron that folds it, a file icon, its path, a button that copies the path, its line count", async () => {
     const written = installClipboard()
     await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
     const card = await screen.findByTestId("code-file-README.md")
@@ -344,7 +344,7 @@ describe("the Files panel", () => {
     ).toHaveLength(0)
   })
 
-  it("starts each card folded past 25 files, as today's, and opens the one picked in the tree", async () => {
+  it("starts each card folded past 25 files, and opens the one picked in the tree", async () => {
     const many = Array.from({ length: 26 }, (_, i) =>
       text(`f${String(i).padStart(2, "0")}.txt`, "x\n"),
     )
@@ -356,7 +356,7 @@ describe("the Files panel", () => {
     expect(screen.getByTestId("code-file-f08.txt").querySelector("pre")).toBeNull()
   })
 
-  it("says the generated folder is in the session's own, with a folder icon, as today's", async () => {
+  it("says the generated folder is in the session's own, with a folder icon", async () => {
     await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
     const folder = await screen.findByTitle(FOLDER)
     expect(folder.textContent).toBe("session/generated")
@@ -1556,7 +1556,7 @@ describe("a card's syntax colours", () => {
       (token) => token.textContent,
     )
 
-  it("colours an HCL and a YAML file by its language, as today's, and keeps its text as it is", async () => {
+  it("colours an HCL and a YAML file by its language, and keeps its text as it is", async () => {
     await shown({
       generated: {
         folder: FOLDER,
@@ -1597,7 +1597,7 @@ describe("a card's syntax colours", () => {
     ])
   })
 
-  it("colours each language runbooks generate, by the file's extension as today's reads it", async () => {
+  it("colours each language runbooks generate, by the file's extension", async () => {
     const coloured: Record<string, readonly [string, string, ReadonlyArray<string>]> = {
       "main.tf": ["terraform {}\n", "keyword", ["terraform"]],
       "prod.tfvars": ['region = "us-east-1"\n', "property", ["region"]],
@@ -2128,7 +2128,7 @@ describe("colouring a card off the window's thread", () => {
       }
     }, 10_000)
 
-  it("shows a file written again as it is now, plain, until its new colours come", async () => {
+  it("shows a file written again with its new text, plain, until its new colours come", async () => {
     const generated = { folder: FOLDER, files: [text("main.tf", MAIN_TF)] }
     const { live } = await shown({ generated })
     await waitFor(() => expect(shownText("main.tf").dataset.colour).toBe("coloured"))
