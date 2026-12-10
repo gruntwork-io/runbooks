@@ -1212,6 +1212,57 @@ describe("a call's wait for renders", () => {
     })
   }, 20_000)
 
+  it("of a run ends after LIMITS.maxRenderWaitMillis, however many renders of another field of its form end meanwhile", async () => {
+    const release = Latch.makeUnsafe(false)
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          const opened = yield* engine.getSession({ session })
+          yield* engine.trustSession({ session, hash: opened.trust.hash })
+          yield* let_
+          yield* configRendered(session)
+          for (const block of [CONFIG, OTHER]) yield* engine.runBlock({ session, block })
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({ session, block: CONFIG, values: { Agent: ["{{ slow 0 }}"] } }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
+          let typed = 0
+          const typing = yield* Effect.forkChild(
+            Effect.forever(
+              Effect.gen(function* () {
+                typed += 1
+                yield* engine.setValues({
+                  session,
+                  block: CONFIG,
+                  values: { Person: `{{ took 4 ${typed} }}` },
+                })
+                yield* Effect.sleep("500 millis")
+              }),
+            ),
+          )
+          const run = yield* Effect.forkChild(
+            engine.runBlock({ session, block: Schema.decodeSync(BlockId)("say_config") }),
+          )
+          const waited = yield* endsWithin(run)
+          const rendersMeanwhile = calls.filter(({ template }) =>
+            template.startsWith("{{ took 4 "),
+          ).length
+          yield* Fiber.interrupt(typing)
+          yield* release.open
+          yield* Fiber.join(run)
+          yield* Fiber.join(agent)
+          yield* engine.closeSession({ session })
+          return { atTheBound: atTheBound(waited), manyRenders: rendersMeanwhile >= 5 }
+        }),
+      { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n") },
+    )
+    expect(seen).toEqual({ atTheBound: true, manyRenders: true })
+  }, 20_000)
+
   it("of a run holds no lock: a person's SetValues of another form answers while the run waits", async () => {
     const release = Latch.makeUnsafe(false)
     const seen = await withRenderer(

@@ -1813,6 +1813,45 @@ tests:
       expect(text.stdout.length).toBeLessThan(10_000)
     })
 
+    it("names a found login's source cut to a page, each invisible character marked, in the JSON and the text report", async () => {
+      const escape = String.fromCodePoint(0x1b)
+      const override = String.fromCodePoint(0x202e)
+      const source = `${escape}[2J${override}${"x".repeat(1_000_000)}`
+      runbook(CLOUD, skipThenBlocked("CLOUD_TOKEN: fake-key-0001"))
+      const options = {
+        registry: REGISTRY,
+        cwd: folder.path,
+        credentialProviders: Layer.effect(
+          CredentialProviders,
+          Effect.gen(function* () {
+            const providers = yield* CredentialProviders
+            return CredentialProviders.of({
+              open: (name, config) =>
+                Effect.map(providers.open(name, config), (provider) => ({
+                  ...provider,
+                  detect: (sources, constraints) =>
+                    Effect.map(
+                      provider.detect(sources, constraints),
+                      Option.map((found) => ({ ...found, source })),
+                    ),
+                })),
+            })
+          }),
+        ).pipe(Layer.provide(fakeCredentialProviders({ cloud }))),
+      }
+      const json = await runCliForTest(["test", "rb", "--output", "json"], options)
+      const [step] = decodeReport(JSON.parse(json.stdout)).runbooks[0]!.tests[0]!.steps
+      const note = "… cut here: the provider's text is 1,000,005 characters long."
+      expect(step?.message).toEndWith(
+        `It found a login: fake-key@example.com, from [U+001B][2J[U+202E]${"x".repeat(2_000 - note.length - 5)}${note}. Empty the variables it reads in the test's env, or expect success.`,
+      )
+      const text = await runCliForTest(["test", "rb"], options)
+      expect(text.stdout).toContain("from [U+001B][2J[U+202E]xxx")
+      expect(text.stdout).not.toContain(escape)
+      expect(text.stdout).not.toContain(override)
+      expect(text.stdout.length).toBeLessThan(10_000)
+    })
+
     describe("whose provider's error quotes a value of the block's environment", () => {
       const SECRET = "fake-secret-0042"
       const signsIn = (env: Readonly<Record<string, string>>) =>

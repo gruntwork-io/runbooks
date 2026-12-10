@@ -53,6 +53,20 @@ const notifyWrong: StreamMethod<typeof Empty.Type, { readonly i: number }, { rea
     notification: { method: "count.tick", params: Schema.Struct({ i: Schema.Int }) },
   }
 
+const unwritable = method(
+  "unwritable",
+  Schema.Struct({ what: Schema.Literals(["bigint", "cycle"]) }),
+  Word,
+)
+const unwritableTick: StreamMethod<
+  typeof Empty.Type,
+  { readonly i: number },
+  { readonly n: number }
+> = {
+  ...method("unwritableTick", Empty, Schema.Struct({ n: Schema.Int })),
+  notification: { method: "count.tick", params: Schema.Struct({ i: Schema.Int }) },
+}
+
 type ContractKind = "invalidParams" | "stubbed" | "timedOut"
 
 export const CONTRACT_PROTOCOL: PluginProtocol<
@@ -71,12 +85,12 @@ export const CONTRACT_PROTOCOL: PluginProtocol<
     }),
     Configured,
   ),
-  methods: [echo, hang, remoteError, count, notifyWrong],
+  methods: [echo, hang, remoteError, count, notifyWrong, unwritable, unwritableTick],
 }
 
 type ContractSession = PluginSession<ContractKind, typeof Configured.Type>
 
-/** The plugin the contract talks to, which answers each method of CONTRACT_PROTOCOL as the transport owner's stub binary does. */
+/** The plugin the contract talks to, which answers each method of CONTRACT_PROTOCOL as the transport owner's stub binary does, bar `unwritable` and `unwritableTick`, which only a plugin in memory answers. */
 export interface PluginSubject {
   /** What `speaks` is accepted at configure, and what version its result `answers` with; both are PROTOCOL_VERSION unless given. */
   readonly using: <A, E>(
@@ -250,6 +264,40 @@ export function pluginProcessContract(name: string, make: () => PluginSubject): 
         supported: PROTOCOL_VERSION,
       })
       expect("offered" in (error as object)).toBe(false)
+    })
+  })
+}
+
+/** What only a plugin in this process can meet: no other process writes a BigInt or a cycle as JSON text. */
+export function pluginInProcessContract(name: string, make: () => PluginSubject): void {
+  describe(`${name}: the plugin transport, for a plugin in this process`, () => {
+    for (const what of ["bigint", "cycle"] as const)
+      it(`ends the session at an answer that holds a ${what}, which is not JSON`, async () => {
+        const { error, after } = succeeded(
+          await make().using({}, (session) =>
+            Effect.gen(function* () {
+              return {
+                error: yield* Effect.flip(session.call(unwritable, { what })),
+                after: yield* Effect.flip(session.call(echo, { word: "late" })),
+              }
+            }),
+          ),
+        )
+        expect(error).toMatchObject({
+          _tag: "PluginProtocolViolation",
+          message: "an answer is not JSON",
+        })
+        expect(after).toBe(error)
+      })
+
+    it("ends the session at a notification that holds a BigInt, which is not JSON", async () => {
+      const error = failed(
+        await make().using({}, (session) => Stream.runDrain(session.stream(unwritableTick, {}))),
+      )
+      expect(error).toMatchObject({
+        _tag: "PluginProtocolViolation",
+        message: "an answer is not JSON",
+      })
     })
   })
 }

@@ -3,6 +3,7 @@ import { Effect, Exit, Option, Schema, Stream } from "effect"
 import {
   CONTRACT_PROTOCOL,
   type PluginSubject,
+  pluginInProcessContract,
   pluginProcessContract,
 } from "../test-utils/pluginProcessContract.ts"
 import { memoryPluginProcess, type PluginFactory, type PluginHandler } from "./memory.ts"
@@ -258,6 +259,13 @@ const stubbed =
             )
           case "notifyWrong":
             return Effect.andThen(notify("plugin-text-4242", { i: 1 }), Effect.never)
+          case "unwritable": {
+            const answer: { [field: string]: unknown } = { word: "x" }
+            answer.extra = given.what === "bigint" ? 10n : answer
+            return Effect.succeed(answer)
+          }
+          case "unwritableTick":
+            return Effect.andThen(notify("count.tick", { i: 1, extra: 10n }), Effect.never)
           default:
             return Effect.fail({ kind: "invalidParams", message: `no method ${method}` })
         }
@@ -289,3 +297,4 @@ const inMemory: PluginSubject = {
 }
 
 pluginProcessContract("memoryPluginProcess", () => inMemory)
+pluginInProcessContract("memoryPluginProcess", () => inMemory)
