@@ -68,13 +68,17 @@ Some work waits until you turn the mode off, and then starts by itself:
 - the checks of what a resumed session's earlier runs left behind.
 
 Whatever was already going goes on. A run that started before you turned the
-mode on finishes, and **Cancel** is refused until you turn it off. A sign-in
-block that was signed in stays signed in, and its login still refreshes before
-it expires. A preview of next files that was showing stays until a value it
-reads changes, and then it goes until the mode is off. Turning the mode on
-denies the requests an AI agent has waiting.
+mode on finishes, and **Cancel** is refused until you turn it off. Closing the
+runbook, or [resetting its session](/commands/sessions/#resetting-a-session),
+still stops a run that is going. A sign-in block that was signed in stays
+signed in, and its login still refreshes before it expires. A preview of next
+files that was showing stays until a value it reads changes, and then it goes
+until the mode is off. Turning the mode on denies the requests an AI agent has
+waiting.
 
-`runbooks test` and `runbooks mcp` never run in instruction mode.
+`runbooks test`, `runbooks validate`, and `runbooks mcp` without `--app` run
+with the default settings, instruction mode off. `runbooks mcp --app` forwards
+each call to the app, whose settings apply.
 
 ## What each block becomes
 
