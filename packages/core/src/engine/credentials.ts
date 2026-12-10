@@ -1558,9 +1558,11 @@ export interface Credentials {
   /**
    * Brings the rows of each Ready block that lists roles up to date, in the
    * caller's step (`ReachRow`), and returns the targets to ask the provider
-   * about, which `check` then does.
+   * about, which `check` then does. With `ask` false it returns none and
+   * marks none as asked, so the step that next calls it with `ask` true
+   * returns them.
    */
-  readonly syncRows: (emit: (event: EngineEvent) => void) => ReadonlyArray<Asked>
+  readonly syncRows: (emit: (event: EngineEvent) => void, ask: boolean) => ReadonlyArray<Asked>
   /** Asks the provider about each target of `asked`, one check at a time, in fibers of the session's scope. */
   readonly check: (asked: ReadonlyArray<Asked>) => Effect.Effect<void>
   /**
@@ -1813,7 +1815,7 @@ export function makeCredentials(
    * has no answer yet. Returns the targets nothing is asking about yet
    * that a Ready block has no answer for, for `check` to ask the provider.
    */
-  const syncRows = (emit: (event: EngineEvent) => void): ReadonlyArray<Asked> =>
+  const syncRows = (emit: (event: EngineEvent) => void, ask: boolean): ReadonlyArray<Asked> =>
     Array.from(credentials.values()).flatMap((credential): ReadonlyArray<Asked> => {
       const { state } = credential
       if (state?._tag !== "Ready" && state?._tag !== "SigningInTo") return []
@@ -1824,7 +1826,7 @@ export function makeCredentials(
         credential.state = next
         emit({ _tag: "CredentialChanged", block: credential.slot.id, state: next })
       }
-      if (state._tag !== "Ready") return []
+      if (state._tag !== "Ready" || !ask) return []
       const again = credential.askAll
       credential.askAll = false
       const targets = rows.flatMap(({ role, id, status }) =>

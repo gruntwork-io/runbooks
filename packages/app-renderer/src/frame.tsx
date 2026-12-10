@@ -102,7 +102,9 @@
  * block shows its instruction (`BlockView.instruction`) in place of its view
  * and its status: each text step as text, each command to select and copy,
  * each link as a link the walk would make. The frame then sends nothing a
- * view asks for but a form's values (`SetValues`), whatever its class. A
+ * view asks for but what the protocol's `takenInInstructionMode` takes,
+ * which the engine enforces by the same rule: a form's values
+ * (`SetValues`), whatever its class. A
  * form still shows its fields, with no Submit or Reset, and a task its own
  * form's above its instruction: it is how the person gives the values an
  * instruction reads. Each progress step offers "Mark as done" in its corner
@@ -177,6 +179,7 @@ import {
   type QuestionView,
   type ShownView,
   describeShowCondition,
+  takenInInstructionMode,
   whyUnreached,
   foldedFindings,
 } from "@runbooks/core/protocol"
@@ -412,26 +415,6 @@ function showWhenOf(block: Configured): ShowCondition | undefined {
     default: {
       const unhandled: never = block
       throw new Error(`The frame has no show condition of ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}
-
-/**
- * Whether instruction mode sends `request`. It runs nothing, so only a
- * form's values go through: an instruction reads them.
- */
-function takenInInstructionMode(request: ViewRequest): boolean {
-  switch (request._tag) {
-    case "SetValues":
-      return true
-    case "RunBlock":
-    case "CancelBlock":
-    case "ResetBlock":
-    case "ActOnCredential":
-      return false
-    default: {
-      const unhandled: never = request
-      return unhandled
     }
   }
 }

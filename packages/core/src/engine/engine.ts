@@ -561,6 +561,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             confirm: confirmAgentRuns,
           }),
         )
+        const instructionNow = Effect.map(
+          settings.get,
+          ({ settings: { instructionMode } }) => instructionMode,
+        )
         const base = baseEnvironment(options.processEnvironment, registry)
         const leftOut = leftOutOfBase(registry)
         /** The base as a run starting now reads it, with the entry point's live variables over it. */
@@ -1059,6 +1063,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             network,
             rereadTrust,
             agents,
+            instructionMode: instructionNow,
             resume: Option.map(saved, (found) => resumeOf(document, found)),
             previousFinished: Option.map(previousFinished, (finished) => ({
               at: DateTime.makeUnsafe(finished.at),
@@ -1279,14 +1284,33 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
         )
 
-        // Turning agent access off denies, in every session, what agents asked for.
+        // Turning agent access off, or instruction mode on, denies, in every session, what agents asked for.
         yield* Effect.forkScoped(
-          Stream.runForEach(settings.watch, ({ settings: { agentAccess } }) =>
-            agentAccess
+          Stream.runForEach(settings.watch, ({ settings: { agentAccess, instructionMode } }) =>
+            agentAccess && !instructionMode
               ? Effect.void
               : Effect.forEach(openEntries(), ({ session }) => session.denyApprovals, {
                   discard: true,
                 }),
+          ),
+        )
+        // As instruction mode changes, each session runs an update step, which reads the
+        // settings: what it held back while the mode was on starts as the mode turns off. A
+        // reading that leaves the mode as it was runs none.
+        let modeSeen = yield* instructionNow
+        yield* Effect.forkScoped(
+          Stream.runForEach(settings.watch, ({ settings: { instructionMode } }) =>
+            Effect.suspend(() => {
+              if (instructionMode === modeSeen) return Effect.void
+              modeSeen = instructionMode
+              return Effect.forEach(
+                openEntries(),
+                ({ session }) => session.instructionModeChanged,
+                {
+                  discard: true,
+                },
+              )
+            }),
           ),
         )
 

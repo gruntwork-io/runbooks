@@ -197,6 +197,8 @@ import {
   type FilesOnDisk,
   Forbidden,
   type Instruction,
+  InstructionModeOn,
+  type InstructionModeRequest,
   type FileChange,
   type Finished,
   type LogLine,
@@ -232,6 +234,7 @@ import {
   type SetValuesResult,
   type EnterOutputsResult,
   ShownView,
+  takenInInstructionMode,
   type ViewDataView,
   type TrustResult,
   type TrustState,
@@ -730,8 +733,8 @@ interface Run {
   plan: PlanView | undefined
   /**
    * Whether it is a done run the session took back whose block checks it
-   * (`TaskBlock.checkResumed`), until the session is trusted and checks it
-   * (`checkResumed`).
+   * (`TaskBlock.checkResumed`), until the session is trusted, instruction
+   * mode is off, and it checks it (`checkResumed`).
    */
   awaitsCheck: boolean
   /**
@@ -2874,7 +2877,8 @@ export interface Session {
   readonly getScriptFiles: (block: BlockId) => Effect.Effect<ScriptFiles, UnknownBlock>
   /**
    * Asks the task's lookup (`TaskBlock.lookup`) `request`, for a person
-   * (`Lookup`): refused unless the session is trusted and the block
+   * (`Lookup`): refused `InstructionModeOn` while instruction mode is on,
+   * and otherwise unless the session is trusted and the block
    * declares one and has no configuration errors. The block gets the git
    * credential its `git-credential` prop names and the repository its
    * `repository` prop names (`LookupInput`), and its answer is bounded
@@ -2884,7 +2888,7 @@ export interface Session {
   readonly lookup: (
     block: BlockId,
     request: Schema.Json,
-  ) => Effect.Effect<Schema.Json, UnknownBlock | LookupRefused | LookupFailed>
+  ) => Effect.Effect<Schema.Json, UnknownBlock | InstructionModeOn | LookupRefused | LookupFailed>
   /**
    * Runs a task or submits a form. An agent's also waits until every field
    * it reads is reviewed, and its task's run, while the settings say so, for
@@ -2897,7 +2901,9 @@ export interface Session {
    * An agent's Update with none writes those shown, refused so while none
    * are; while the settings ask no approval, it is refused `OutputChanged`
    * if a file it would write over or remove is not as the block's last run
-   * wrote it. These come before the block's question.
+   * wrote it. These come before the block's question. While instruction
+   * mode is on, the settings read under the lock, it is refused
+   * `InstructionModeOn` before anything else is read or started.
    */
   readonly runBlock: (
     block: BlockId,
@@ -2905,7 +2911,10 @@ export interface Session {
     nextRunVersion?: NextRunVersion,
     answer?: Answer,
     nextFilesVersion?: NextFilesVersion,
-  ) => Effect.Effect<RunResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
+  ) => Effect.Effect<
+    RunResult,
+    UnknownSession | UnknownBlock | WrongClass | Forbidden | InstructionModeOn
+  >
   /**
    * What the task's next run would write into its output folder, and
    * remove there (`NextFiles`), as last rendered and diffed: `NoNextFiles`
@@ -2947,14 +2956,18 @@ export interface Session {
     block: BlockId,
     origin: Origin,
   ) => Effect.Effect<ReadonlyArray<FieldView>, UnknownSession | UnknownBlock | WrongClass>
-  /** With `subject`, withdraws only the block's question about that subject (`CancelBlock`). */
+  /**
+   * With `subject`, withdraws only the block's question about that subject
+   * (`CancelBlock`). Refused `InstructionModeOn` while instruction mode is on.
+   */
   readonly cancelBlock: (
     block: BlockId,
     subject?: string,
-  ) => Effect.Effect<CancelResult, UnknownSession | UnknownBlock | WrongClass>
+  ) => Effect.Effect<CancelResult, UnknownSession | UnknownBlock | WrongClass | InstructionModeOn>
+  /** Refused `InstructionModeOn` while instruction mode is on. */
   readonly resetBlock: (
     block: BlockId,
-  ) => Effect.Effect<void, UnknownSession | UnknownBlock | WrongClass>
+  ) => Effect.Effect<void, UnknownSession | UnknownBlock | WrongClass | InstructionModeOn>
   /**
    * Takes the runbook its watcher read, with its files as `files` says, as
    * the session's document, as `DocumentChanged` says. Only the session's
@@ -3018,27 +3031,42 @@ export interface Session {
    * Moves a credential block as a person or agent asks, if its state takes
    * the action. An agent's that uses or forgets a login waits, while the
    * settings say so, for the person's approval. An agent's is `Forbidden`
-   * while agent access is off.
+   * while agent access is off. Every action is refused `InstructionModeOn`
+   * while instruction mode is on, before anything else is read.
    */
   readonly actOnCredential: (
     block: BlockId,
     action: CredentialAction,
     origin: Origin,
-  ) => Effect.Effect<ActResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
+  ) => Effect.Effect<
+    ActResult,
+    UnknownSession | UnknownBlock | WrongClass | Forbidden | InstructionModeOn
+  >
   /**
    * The person's answer to an approval the session holds: approving starts
    * what the agent asked for, as it would have started then; denying starts
-   * nothing. Either way the session logs `ApprovalResolved`.
+   * nothing. Either way the session logs `ApprovalResolved`. Approving is
+   * refused `InstructionModeOn` while instruction mode is on, whatever the
+   * approval, before it is looked for.
    */
   readonly resolveApproval: (
     approval: ApprovalId,
     approve: boolean,
-  ) => Effect.Effect<void, UnknownSession | UnknownApproval>
+  ) => Effect.Effect<void, UnknownSession | UnknownApproval | InstructionModeOn>
   /**
    * Denies every approval the session holds, and withdraws each question
-   * about a folder an agent's run met: agent access was turned off.
+   * about a folder an agent's run met: agent access was turned off, or
+   * instruction mode on.
    */
   readonly denyApprovals: Effect.Effect<void>
+  /**
+   * The engine says instruction mode turned on or off: runs an update step,
+   * which reads the settings as it starts. Work held while the mode was on
+   * (sign-in detection, role checks, next files, a resumed run's check)
+   * starts in the step that finds it off, with no other request. Nothing
+   * running stops.
+   */
+  readonly instructionModeChanged: Effect.Effect<void>
   /** Every done block's outputs, by block id. */
   readonly outputs: () => Record<string, Record<string, OutputView>>
   /** Every repository a block's latest run registered, done, in the runbook's order. */
@@ -3157,6 +3185,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   readonly agents: Effect.Effect<{ readonly access: boolean; readonly confirm: boolean }>
   /**
+   * Whether the settings turn instruction mode on now. The session reads it
+   * as each update step starts, and under its lock as a command that the
+   * mode refuses comes (`takenInInstructionMode`).
+   */
+  readonly instructionMode: Effect.Effect<boolean>
+  /**
    * What watches the runbook and the files it names on disk, given the
    * session, what it holds at each named path now, and the runbook's text
    * it holds now. It runs in the session's scope: closing the session ends
@@ -3172,6 +3206,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const resume = Option.getOrUndefined(options.resume)
   const previousFinished = Option.getOrUndefined(options.previousFinished)
   const tally = yield* SessionWork
+  /**
+   * Whether the settings turn instruction mode on, as the update step in
+   * progress read them as it started (`updateLogged`): the step's decisions,
+   * which run synchronously, can't read them as they go. While it is on, the
+   * step starts no credential block's lifecycle, asks no provider about a
+   * role, starts no render of a task's next files and checks no run taken
+   * back; each starts in the step that finds it off. A block's status never
+   * reads it, so nothing already signed in starts over. A command the mode
+   * refuses reads the settings under its lock instead (`takenNow`).
+   */
+  let instructionMode = false
   const opening = yield* readBlocks(
     options.runbook.document,
     options.runbook.texts,
@@ -5337,11 +5382,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * The request a credential block's lifecycle may start with now: the
-   * session is trusted, nothing blocks it, and its props fill.
+   * session is trusted, instruction mode is off, nothing blocks it, and its
+   * props fill.
    */
   const startWith = (index: number): CredentialRequest | undefined => {
     const slot = slotAt.get(index)
-    if (closing() || reloading || slot === undefined || startingOver.has(slot.id)) return undefined
+    if (
+      instructionMode ||
+      closing() ||
+      reloading ||
+      slot === undefined ||
+      startingOver.has(slot.id)
+    )
+      return undefined
     if (blockersOf(slot).length > 0) return undefined
     const request = credentialRequestOf(slot)
     return Result.isSuccess(request) ? request.success : undefined
@@ -5667,6 +5720,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * changed since it last asked, which shows `Rendering` until its render
    * ends, and each with a render running that it asks for no more. One
    * that asks for none shows none, and keeps none.
+   *
+   * While instruction mode is on nothing starts: a request unchanged since
+   * it asked keeps what it shows, a render going ends as it would, and one
+   * that changed drops what it shows and keeps none, as one that asks for
+   * none does. Each asks again in the step that sees the mode off.
    */
   const nextFilesToRender = (): ReadonlyArray<number> =>
     inOnePass(() => {
@@ -5680,6 +5738,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }
         if (now.key === blockRecord.nextFiles?.asked.key) return []
         unkeep(node.index)
+        if (instructionMode) {
+          blockRecord.nextFiles = undefined
+          return []
+        }
         blockRecord.nextFiles = { asked: now, shown: { _tag: "Rendering" }, kept: undefined }
         return [node.index]
       })
@@ -5766,7 +5828,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => A,
   ): Effect.Effect<{ readonly result: A; readonly sequence?: number }> =>
     Effect.clockWith((clock) =>
-      Effect.sync(() => {
+      // Read as the step starts, so every decision in it is by the settings as they are now.
+      Effect.map(options.instructionMode, (on) => {
+        instructionMode = on
         const events: EngineEvent[] = []
         const emit = (event: EngineEvent) => {
           movedBy(event)
@@ -5782,7 +5846,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
         // Before the statuses below, which a role a run needs may change.
-        const asked = credentials.syncRows(emit)
+        const asked = credentials.syncRows(emit, !instructionMode)
         const reread = viewDataToRead()
         const rerenderFiles = nextFilesToRender()
         events.push(
@@ -5851,6 +5915,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         started.length === 0 || trust._tag === "Untrusted"
           ? Effect.void
           : credentials.begin(started, trust.runner.openProvider),
+      ),
+      // The runs the session took back, once it is trusted and instruction mode is off.
+      Effect.tap(() =>
+        trust._tag === "Trusted" && !instructionMode ? checkResumed(trust.runner) : Effect.void,
       ),
       // Each target a Ready block lists a role for that has no answer yet is asked of its provider.
       Effect.tap(({ asked }) => credentials.check(asked)),
@@ -6014,8 +6082,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Checks each done run the session took back whose block checks one, once
-   * the session is trusted (`Run.awaitsCheck`): each in a fiber of its own in the
-   * session's scope, apart from the step that trusted it, so a slow check
+   * the session is trusted and instruction mode is off (`Run.awaitsCheck`):
+   * the first update step that finds both calls it. Each check is a fiber of
+   * its own in the session's scope, apart from the step, so a slow check
    * holds up no other command, and closing the session stops it. Only a
    * run a block's record still holds is checked: one its block no longer
    * has (it ran or was reset, or a reload started it over or dropped it)
@@ -6393,6 +6462,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         )
     }
   }
+
+  /**
+   * Refuses `request` with `InstructionModeOn` while the settings, read now,
+   * turn instruction mode on and it refuses the request
+   * (`takenInInstructionMode`), from a person and an agent alike. A handler
+   * calls it first, under the lock, so nothing is read, asked or started for
+   * a command the mode refuses, and read again after a wait, since the
+   * settings may change meanwhile: turning the mode on denies approvals held
+   * (`denyApprovals`) under the same lock.
+   */
+  const takenNow = (request: InstructionModeRequest): Effect.Effect<void, InstructionModeOn> =>
+    takenInInstructionMode(request)
+      ? Effect.void
+      : Effect.flatMap(options.instructionMode, (on) =>
+          on ? Effect.fail(new InstructionModeOn({ command: request._tag })) : Effect.void,
+        )
 
   /**
    * The outputs a block publishes: a done run's, or those a cancelled run
@@ -7589,9 +7674,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
         }
         return { _tag: "Trusted" }
-      }).pipe(
-        Effect.tap((result) => (result._tag === "Trusted" ? checkResumed(runner) : Effect.void)),
-      ),
+      }),
 
     documentHash: () => document.hash,
 
@@ -7697,9 +7780,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         })
       }),
 
-    // Without the lock, as `getBlock`: it reads the machine and changes nothing of the session.
+    // Takes the lock only to check instruction mode. Otherwise, as `getBlock`, it reads the machine and changes nothing of the session.
     lookup: (block, request) =>
       Effect.gen(function* () {
+        yield* lock.withPermit(takenNow({ _tag: "Lookup" }))
         const slot = yield* byId(block)
         const refuse = (reason: LookupRefusal, message: string) =>
           new LookupRefused({ block, reason, message })
@@ -7872,6 +7956,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
     runBlock: (block, origin, nextRunVersion, answer, nextFilesVersion) =>
       Effect.gen(function* () {
+        // Before the waits and checks below, which a run the mode refuses must not start.
+        yield* lock.withPermit(takenNow({ _tag: "RunBlock" }))
         yield* asksApproval(origin, "RunBlock")
         const forbidsChoice = (slot: Slot) =>
           origin === "agent" && answer !== undefined && personOnly(slot, answer.choice)
@@ -7887,6 +7973,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           Effect.gen(function* () {
             yield* notClosing
             // Read again: the settings may have changed during the wait.
+            yield* takenNow({ _tag: "RunBlock" })
             const asks = yield* asksApproval(origin, "RunBlock")
             const slot = yield* formOrTaskSlot(block)
             yield* forbidsChoice(slot)
@@ -8120,6 +8207,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
+          yield* takenNow({ _tag: "CancelBlock" })
           const slot = yield* taskSlot(block)
           // A question's own Cancel: that question only, never the run an answer to it started.
           if (subject !== undefined)
@@ -8136,6 +8224,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
+          yield* takenNow({ _tag: "ResetBlock" })
           const slot = yield* formOrTaskSlot(block)
           yield* withdraw(slot)
           yield* withdrawAsking(slot)
@@ -8189,6 +8278,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
+          yield* takenNow({ _tag: "ActOnCredential" })
           const asks = yield* asksApproval(origin, "ActOnCredential")
           const slot = yield* byId(block)
           if (slot.node.class !== "credential")
@@ -8225,15 +8315,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     // starts as it would if asked for now, and one a tenant now refuses is withdrawn (`holds`).
     resolveApproval: (approval, approve) =>
       Effect.andThen(
-        Effect.suspend(() => {
-          const held = approve
-            ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
-            : undefined
-          return held?.asked._tag === "run" ? recheckTenants(held.slot) : Effect.void
-        }),
+        Effect.andThen(
+          lock.withPermit(takenNow({ _tag: "ResolveApproval", approve })),
+          Effect.suspend(() => {
+            const held = approve
+              ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
+              : undefined
+            return held?.asked._tag === "run" ? recheckTenants(held.slot) : Effect.void
+          }),
+        ),
         lock.withPermit(
           Effect.gen(function* () {
             yield* notClosing
+            yield* takenNow({ _tag: "ResolveApproval", approve })
             const held = approvalsAsked().find(
               (candidate) => candidate.approval.approval === approval,
             )
@@ -8293,6 +8387,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ),
 
     denyApprovals: lock.withPermit(update(denyAll)),
+
+    instructionModeChanged: lock.withPermit(
+      Effect.suspend(() => (closing() ? Effect.void : update(() => {}))),
+    ),
 
     outputs: () =>
       Object.fromEntries(

@@ -3220,7 +3220,14 @@ const ProxyUrl = Schema.NonEmptyString.check(
 export const Settings = Schema.Struct({
   /** The window's colors. */
   theme: Schema.Literals(["light", "dark", "system"]),
-  /** The window shows each step's command to copy and run, and runs nothing. */
+  /**
+   * The window shows each step's command to copy and run, and the engine
+   * runs nothing, for a person and an agent alike: it refuses what
+   * `takenInInstructionMode` says with `InstructionModeOn`. It starts
+   * no sign-in detection, role check, next-files render or check of a
+   * resumed run while the mode is on; each starts once it is off. What was
+   * already going goes on.
+   */
   instructionMode: Schema.Boolean,
   /** The runbook column's width in pixels, as the person dragged it. Null: the layout's own. */
   runbookWidth: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
@@ -3420,6 +3427,18 @@ export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", {
   reason: ForbiddenReason,
 }) {}
 
+/**
+ * Instruction mode (`Settings.instructionMode`) is on, so the engine refuses
+ * `command`, from a person and an agent alike: it runs nothing, and a
+ * sign-in block takes no action. `takenInInstructionMode` says which
+ * commands it refuses. Nothing started or changed, and the person turns the
+ * mode off for the command to go through.
+ */
+export class InstructionModeOn extends Schema.TaggedError<InstructionModeOn>()(
+  "InstructionModeOn",
+  { command: Schema.String },
+) {}
+
 export class RunbookUnreadable extends Schema.TaggedError<RunbookUnreadable>()(
   "RunbookUnreadable",
   { path: Schema.String, message: Schema.String },
@@ -3439,11 +3458,28 @@ const SessionError = UnknownSession
 const BlockError = Schema.Union([UnknownSession, UnknownBlock])
 const ClassError = Schema.Union([UnknownSession, UnknownBlock, WrongClass])
 /**
- * `ClassError`, and `Forbidden` for an agent's command while agent access is
- * off, which the session checks again as it takes it: one sent as access
- * goes off, after `AgentAccessMiddleware` let it through, starts nothing.
+ * `ClassError`, and `InstructionModeOn` for a command that instruction mode
+ * refuses (`takenInInstructionMode`).
  */
-const StartError = Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden])
+const RefusedInInstructionModeError = Schema.Union([
+  UnknownSession,
+  UnknownBlock,
+  WrongClass,
+  InstructionModeOn,
+])
+/**
+ * `ClassError`, `InstructionModeOn`, and `Forbidden` for an agent's command
+ * while agent access is off, which the session checks again as it takes it:
+ * one sent as access goes off, after `AgentAccessMiddleware` let it through,
+ * starts nothing.
+ */
+const StartError = Schema.Union([
+  UnknownSession,
+  UnknownBlock,
+  WrongClass,
+  Forbidden,
+  InstructionModeOn,
+])
 
 // ---------------------------------------------------------------------------
 // Events
@@ -4615,6 +4651,7 @@ const LookupReplyJson = Schema.Json.check(
  * `LIMITS.maxLookupReplyChars` of reply. Interrupted, as when the
  * person types another search, the call and its requests to a host stop.
  *
+ * - `InstructionModeOn` while instruction mode is on: it asks no block.
  * - `LookupRefused` when the engine asked the block nothing or stopped
  *   it: `reason` says which.
  * - `LookupFailed` when the block could not answer: `message` says why,
@@ -4623,7 +4660,14 @@ const LookupReplyJson = Schema.Json.check(
 export class Lookup extends Rpc.make("Lookup", {
   payload: { ...block, request: LookupRequestJson },
   success: LookupReplyJson,
-  error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, LookupRefused, LookupFailed]),
+  error: Schema.Union([
+    UnknownSession,
+    UnknownBlock,
+    Forbidden,
+    InstructionModeOn,
+    LookupRefused,
+    LookupFailed,
+  ]),
 }) {}
 
 /**
@@ -4801,6 +4845,11 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
  * person approves them (`Approval.nextFilesVersion`). While it is off, it
  * is refused `OutputChanged` unless every file it would write over or
  * remove is as the block's last run wrote it.
+ *
+ * While instruction mode is on, whoever sends it, it is refused
+ * `InstructionModeOn` before anything else is read or started: no form
+ * is submitted, no run asks for approval (`AwaitingApproval`), and nothing
+ * is written.
  */
 export class RunBlock extends Rpc.make("RunBlock", {
   payload: {
@@ -4844,7 +4893,9 @@ export class RunBlock extends Rpc.make("RunBlock", {
  * run that replaced a done one keeps that run's outputs published
  * (`OutputsPublished`), so the blocks that only read them can run with
  * them; a block that names it in `dependsOn` or `envFrom` waits for a run
- * that ends well.
+ * that ends well. Refused `InstructionModeOn` while instruction mode is on,
+ * so a run that was going when it turned on goes on until the person turns
+ * it off.
  */
 export class CancelBlock extends Rpc.make("CancelBlock", {
   payload: {
@@ -4866,17 +4917,18 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
     ),
   },
   success: CancelResult,
-  error: ClassError,
+  error: RefusedInInstructionModeError,
 }) {}
 
 /**
  * Back to idle: start over, create another. Withdraws the block's outputs,
  * a run awaiting approval, and its question, and takes off a person's
- * mark that it is done (`MarkDone`).
+ * mark that it is done (`MarkDone`). Refused `InstructionModeOn` while
+ * instruction mode is on.
  */
 export class ResetBlock extends Rpc.make("ResetBlock", {
   payload: block,
-  error: ClassError,
+  error: RefusedInInstructionModeError,
 }) {}
 
 /**
@@ -4925,6 +4977,13 @@ export class GetOutputs extends Rpc.make("GetOutputs", {
   error: SessionError,
 }) {}
 
+/**
+ * Moves a credential block as a person or agent asks: every action of
+ * `CredentialAction`, a sign-in's Cancel and CheckAgain among them. While
+ * instruction mode is on, whoever sends it, it is refused
+ * `InstructionModeOn` before anything else is read or started: it asks for
+ * no approval, and the block stays as it is.
+ */
 export class ActOnCredential extends Rpc.make("ActOnCredential", {
   payload: { ...block, action: CredentialAction },
   success: ActResult,
@@ -4939,11 +4998,14 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
  * `UnknownApproval`. Approving an Update (`Approval.nextFilesVersion`)
  * whose output folder changed since its next files were rendered starts
  * nothing: the approval is withdrawn, `ApprovalResolved { approved: false
- * }`, as when anything else it was asked against changes.
+ * }`, as when anything else it was asked against changes. While
+ * instruction mode is on, approving is refused `InstructionModeOn`, whatever
+ * the approval: turning the mode on denies each the engine holds, and an
+ * agent's request is refused as it is sent, so none waits. Denying is taken.
  */
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
   payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
-  error: Schema.Union([UnknownSession, UnknownApproval, Forbidden]),
+  error: Schema.Union([UnknownSession, UnknownApproval, Forbidden, InstructionModeOn]),
 }) {}
 
 export class GetSettings extends Rpc.make("GetSettings", {
@@ -5440,6 +5502,93 @@ export const PERSON_ONLY = [
   "TakeLaunchNotice",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]
+
+/**
+ * A request as `takenInInstructionMode` reads it: its command, and for
+ * `ResolveApproval` whether it approves. A window's view request is one
+ * as it is.
+ */
+export type InstructionModeRequest =
+  | { readonly _tag: Exclude<EngineCommand["_tag"], "ResolveApproval"> }
+  | { readonly _tag: "ResolveApproval"; readonly approve: boolean }
+
+/**
+ * Whether instruction mode (`Settings.instructionMode`) takes `request`,
+ * from a person and an agent alike. The mode runs nothing, and nothing it
+ * starts may reach a machine, a login or a git host, so the engine refuses
+ * the commands that run or stop a block, reset it, act on a sign-in, ask a
+ * block's lookup or approve what an agent asked (`InstructionModeOn`), and
+ * the window sends only a form's values (`SetValues`) of what a view asks.
+ * Everything else is taken: reading, entering and confirming values,
+ * marking done, trusting, reloading, the Files panel's reads, opening and
+ * closing sessions, denying an approval, and the settings.
+ *
+ * Every command is named, with no default, so a command added to
+ * `EngineProtocol` fails the typecheck here until it is classified.
+ */
+export function takenInInstructionMode(request: InstructionModeRequest): boolean {
+  switch (request._tag) {
+    case "RunBlock":
+    case "CancelBlock":
+    case "ResetBlock":
+    case "ActOnCredential":
+    case "Lookup":
+      return false
+    // Approving starts what an agent asked for; denying starts nothing.
+    case "ResolveApproval":
+      return !request.approve
+    case "OpenSession":
+    case "CloseSession":
+    case "ListSessions":
+    case "GetSession":
+    case "GetDocument":
+    case "TrustSession":
+    case "ForgetTrust":
+    case "RenameSession":
+    case "ListSavedSessions":
+    case "ResumeSession":
+    case "ResetSession":
+    case "DeleteSavedSession":
+    case "LaunchRunbook":
+    case "GetSessionFolder":
+    case "Events":
+    case "ReadEvents":
+    case "GetBlock":
+    case "GetScriptFiles":
+    case "GetGeneratedFiles":
+    case "ReviewGeneratedFiles":
+    case "GetRepositories":
+    case "GetRepositoryChanges":
+    case "GetRepositoryInfo":
+    case "GetRepositoryFolder":
+    case "GetRepositoryFile":
+    case "GetNextFiles":
+    case "PreviewMarkdown":
+    case "SetValues":
+    case "EnterOutputs":
+    case "MarkDone":
+    case "ConfirmValues":
+    case "ReloadFiles":
+    case "WaitForBlock":
+    case "GetOutputs":
+    case "GetSettings":
+    case "ChangeSettings":
+    case "HideInRunbook":
+    case "WatchSettings":
+    case "WatchAgentListener":
+    case "WatchLoginPath":
+    case "SendWindowCommand":
+    case "WatchWindowCommands":
+    case "SendAppCommand":
+    case "WatchAppCommands":
+    case "OpenFromUrl":
+    case "InstallCli":
+    case "PickPath":
+    case "GetCustomCa":
+    case "TakeLaunchNotice":
+      return true
+  }
+}
 
 /**
  * The MCP baseline is the ten tools of 0.34.0's in-app server. Each maps

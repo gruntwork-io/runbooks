@@ -630,6 +630,7 @@ const answered = <A>(
       WrongClass: (error) =>
         Effect.succeed(failed(`The engine doesn't take that for a ${error.class} block.`)),
       Forbidden: () => Effect.succeed(failed(SAID.refused("that"))),
+      InstructionModeOn: () => Effect.succeed(failed(SAID.instructionModeOn)),
       UnknownApproval: () =>
         Effect.succeed(
           failed("The engine no longer holds the agent's request: it was answered or withdrawn."),

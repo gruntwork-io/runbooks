@@ -18,16 +18,17 @@
  * next run changed, and the agent can ask again.
  *
  * It shows on a block folded once done too, since nothing else answers it.
- * Instruction mode runs nothing, so there it offers Deny alone and says to
- * turn the mode off to approve. Both buttons are off while the engine is
- * asked, and once it took the answer, until the request goes from the
- * view. An ask that failed says why under them, and turns them on again.
+ * Both buttons are off while the engine is asked, and once it took the
+ * answer, until the request goes from the view. An ask that failed says why
+ * under them, and turns them on again. Instruction mode holds no request:
+ * the engine denies those it holds as the mode turns on, and refuses an
+ * agent's as it is sent.
  */
 import { Effect } from "effect"
 import { type ReactNode, useContext, useId, useState } from "react"
 import type { Approval, ApprovalTarget, BlockView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import { FollowingContext, useInstructionMode } from "./following.ts"
+import { FollowingContext } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
 
 /** Where the person's answer is: not given, sent and not yet answered, or taken. */
@@ -53,7 +54,6 @@ export function ApprovalRequest({
   readonly nextRun: ReactNode
 }) {
   const following = useContext(FollowingContext)
-  const instructionMode = useInstructionMode()
   const [answering, setAnswering] = useState<Answering>("open")
   const [said, setSaid] = useState<string>()
   const answer = (approve: boolean) => {
@@ -99,21 +99,17 @@ export function ApprovalRequest({
         </p>
       )}
       <div className="block-approval-actions">
-        {instructionMode ? (
-          <p>Turn off instruction mode to approve it.</p>
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-            disabled={off}
-            aria-disabled={changed ? true : undefined}
-            aria-describedby={changed ? changedId : undefined}
-            onClick={() => (changed ? undefined : answer(true))}
-          >
-            Approve
-          </Button>
-        )}
+        <Button
+          type="button"
+          size="sm"
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          disabled={off}
+          aria-disabled={changed ? true : undefined}
+          aria-describedby={changed ? changedId : undefined}
+          onClick={() => (changed ? undefined : answer(true))}
+        >
+          Approve
+        </Button>
         <Button
           type="button"
           variant="outline"
