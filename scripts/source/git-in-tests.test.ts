@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import {
   type Argument,
+  type ArrayExpression,
   type ArrowFunctionExpression,
   type CallExpression,
   type Expression,
@@ -54,7 +55,10 @@ const HOLE = String.fromCodePoint(1)
 const NODE_ARGV = new Set(["spawn", "spawnSync", "execFile", "execFileSync"])
 const NODE_LINE = new Set(["exec", "execSync"])
 const BUN_ARGV = new Set(["spawn", "spawnSync"])
-const NAMES_CONFIG = new Set(["global", "system"].map((scope) => `--${scope}`))
+const NAMES_CONFIG = /^--(?:global|system)(?:=.*)?$/u
+const LOOKUP_NAME = /(?:^|\.)which(?:Sync|\.sync)?$/u
+const TEST_SCOPE_CALL =
+  /^(?:[\w$]+\.)?(?:beforeAll|beforeEach|afterAll|afterEach|it|test|describe)(?:\.\w+)*$/u
 
 const SANDBOX_KEYS = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"]
 const REQUIRED: ReadonlyArray<{ readonly need: string; readonly keys: ReadonlyArray<string> }> = [
@@ -83,6 +87,13 @@ interface Site {
   readonly ancestors: ReadonlyArray<Node>
 }
 
+interface Link {
+  readonly site: Site
+  readonly fn: Fn | undefined
+}
+
+type Chain = ReadonlyArray<Link>
+
 interface EnvSet {
   readonly key: string
   readonly value: Expression | undefined
@@ -91,6 +102,7 @@ interface EnvSet {
   readonly helper: Fn | undefined
   readonly after: number
   readonly deferred: boolean
+  readonly hook?: Fn
   readonly each?: true
 }
 
@@ -211,7 +223,7 @@ function isEnvObject(node: Node): boolean {
 }
 
 function envKey(target: Node): string | undefined {
-  if (target.type !== "MemberExpression" || !isEnvObject(target.object)) return undefined
+  if (target.type !== "MemberExpression" || !isEnvObject(unwrap(target.object))) return undefined
   if (target.computed) return stringOf(target.property)
   return target.property.type === "Identifier" ? target.property.name : undefined
 }
@@ -272,6 +284,7 @@ interface Placement {
   readonly helper: Fn | undefined
   readonly after: number
   readonly deferred: boolean
+  readonly hook?: Fn
   readonly each?: true
 }
 
@@ -279,6 +292,8 @@ function hookPlacement(
   ancestors: ReadonlyArray<Node>,
   hookAt: number,
   source: string,
+  end: number,
+  callback: Fn,
 ): Placement | undefined {
   const statement = ancestors[hookAt - 1]
   const block = ancestors[hookAt - 2]
@@ -287,7 +302,7 @@ function hookPlacement(
     hook?.type === "CallExpression" && EACH_HOOK_CALL.test(calleeText(hook, source))
       ? ({ each: true } as const)
       : {}
-  const own = { after: 0, deferred: true, ...each }
+  const own = { after: end, deferred: true, hook: callback, ...each }
   if (statement?.type !== "ExpressionStatement") return undefined
   if (block?.type === "Program") return { holder: block, helper: undefined, ...own }
   if (block?.type !== "BlockStatement") return undefined
@@ -312,7 +327,8 @@ function placementOf(
     const call = ancestors[fnAt - 1]
     if (fn === undefined || call?.type !== "CallExpression")
       return { holder: fn ?? node, helper: undefined, after: end, deferred: false }
-    if (isHook(call, source)) return hookPlacement(ancestors, fnAt - 1, source)
+    if (isHook(call, source) && isFunction(fn))
+      return hookPlacement(ancestors, fnAt - 1, source, end, fn)
     return { holder: fn, helper: undefined, after: end, deferred: isDescribe(call, source) }
   }
   if (parent?.type === "ArrowFunctionExpression" && parent.expression)
@@ -418,6 +434,9 @@ function factsOf(file: string, source: string): Facts {
       const key = envKey(node.left)
       if (key !== undefined && node.operator === "=")
         recordSet(key, isUndefined(node.right) ? undefined : node.right, node, ancestors)
+    } else if (node.type === "UnaryExpression" && node.operator === "delete") {
+      const key = envKey(unwrap(node.argument))
+      if (key !== undefined) recordSet(key, undefined, node, ancestors)
     } else if (isFunction(node)) {
       if (node.type === "FunctionDeclaration" && node.id !== null) {
         bind(node.id.name, node)
@@ -505,6 +524,24 @@ function factsOf(file: string, source: string): Facts {
   return facts
 }
 
+function wordsOf(
+  array: ArrayExpression,
+  facts: Facts,
+  seen: ReadonlySet<object> = new Set(),
+): Array<Expression | undefined> {
+  return array.elements.flatMap((element): Array<Expression | undefined> => {
+    if (element === null) return [undefined]
+    if (element.type !== "SpreadElement") return [element]
+    const spread = unwrap(element.argument)
+    const bound =
+      spread.type === "Identifier" ? (facts.bindings.get(spread.name) ?? []).map(unwrap) : [spread]
+    const only = bound.length === 1 ? bound[0] : undefined
+    return only?.type === "ArrayExpression" && !seen.has(only)
+      ? wordsOf(only, facts, new Set(seen).add(only))
+      : [undefined]
+  })
+}
+
 function textOf(node: Expression | null | undefined, facts: Facts, depth = 0): string | undefined {
   if (node === null || node === undefined) return undefined
   const direct = stringOf(unwrap(node))
@@ -581,7 +618,7 @@ function shellStart(text: string, leading = false): Found | undefined {
     const assigned = new Map<string, string>()
     for (const [, key, value] of text.matchAll(SHELL_ASSIGNMENT))
       if (key !== undefined && SANDBOX_KEYS.includes(key)) assigned.set(key, unquote(value ?? ""))
-    const names = words.slice(at).find((word) => NAMES_CONFIG.has(unquote(word)))
+    const names = words.slice(at).find((word) => NAMES_CONFIG.test(unquote(word)))
     return { assigned, names }
   }
   return undefined
@@ -621,7 +658,10 @@ function gitCommand(
   }
   if (value.type === "CallExpression") {
     const name = calleeName(value.callee)
-    if (name !== undefined && LOOKUP_CALL.test(name))
+    if (
+      (name !== undefined && LOOKUP_CALL.test(name)) ||
+      LOOKUP_NAME.test(calleeText(value, facts.source))
+    )
       return gitCommand(plain(value.arguments[0]), facts, next)
     return hasLookup(value)
   }
@@ -667,14 +707,7 @@ function gitFirst(
   const value = unwrap(node)
   if (seen.has(value)) return undefined
   const next = seen.add(value)
-  if (value.type === "ArrayExpression")
-    return argvGit(
-      value.elements.map((element) =>
-        element === null || element.type === "SpreadElement" ? undefined : element,
-      ),
-      facts,
-      next,
-    )
+  if (value.type === "ArrayExpression") return argvGit(wordsOf(value, facts), facts, next)
   if (value.type === "Identifier") {
     for (const one of valuesOf(value.name, facts)) {
       const found = gitFirst(one, facts, next)
@@ -709,8 +742,14 @@ function isBunShell(tag: Expression, facts: Facts): boolean {
 
 type Api = "argv" | "line" | "bun"
 
-function apiOf(callee: Expression, facts: Facts): Api | undefined {
+function apiOf(
+  callee: Expression,
+  facts: Facts,
+  seen: ReadonlySet<object> = new Set(),
+): Api | undefined {
   const value = unwrap(callee)
+  if (seen.has(value)) return undefined
+  const next = new Set(seen).add(value)
   const fromNode = (name: string): Api | undefined =>
     NODE_ARGV.has(name) ? "argv" : NODE_LINE.has(name) ? "line" : undefined
   if (value.type === "Identifier") {
@@ -727,7 +766,16 @@ function apiOf(callee: Expression, facts: Facts): Api | undefined {
           : []
       })
     const wrapped = promisified[0]
-    return wrapped === undefined ? undefined : apiOf(wrapped, facts)
+    if (wrapped !== undefined) return apiOf(wrapped, facts, next)
+    for (const init of (facts.bindings.get(value.name) ?? []).filter(isNotFunction)) {
+      const target = unwrap(init)
+      const api =
+        target.type === "Identifier" || target.type === "MemberExpression"
+          ? apiOf(target, facts, next)
+          : undefined
+      if (api !== undefined) return api
+    }
+    return undefined
   }
   const member = memberOf(value)
   if (member === undefined) return undefined
@@ -813,59 +861,82 @@ function startOf(site: Site, facts: Facts): GitStart | undefined {
   const rest = args.slice(1).flatMap((one) => (one === undefined ? [] : [one]))
   const options = optionsOf(args.length > 2 ? rest.slice(1) : rest, facts)
   const array = args[1] === undefined ? undefined : unwrap(args[1])
-  const words = [
-    first,
-    ...(array?.type === "ArrayExpression"
-      ? array.elements.map((element) =>
-          element === null || element.type === "SpreadElement" ? undefined : element,
-        )
-      : []),
-  ]
+  const words = [first, ...(array?.type === "ArrayExpression" ? wordsOf(array, facts) : [])]
   const found = options.shell ? gitFirst(first, facts) : argvGit(words, facts, new Set())
   return found === undefined ? undefined : { ...found, ...options }
 }
 
-function processEnvOf(site: Site, facts: Facts): EnvMap {
+function processEnvOf(chain: Chain, facts: Facts): EnvMap {
   const env = new Map<string, Setting>(SANDBOX_KEYS.map((key) => [key, "inherited"]))
-  for (const set of [...facts.envSets].sort((a, b) => a.at - b.at)) {
-    if (!SANDBOX_KEYS.includes(set.key) || !applies(set, site, facts)) continue
-    if (set.value === undefined) env.set(set.key, "inherited")
-    else env.set(set.key, { node: set.value })
-  }
+  const sets = facts.envSets
+    .filter((set) => SANDBOX_KEYS.includes(set.key))
+    .sort((a, b) => a.at - b.at)
+  for (const link of [...chain].reverse())
+    for (const set of sets) {
+      if (!applies(set, link, facts)) continue
+      if (set.value === undefined) env.set(set.key, "inherited")
+      else env.set(set.key, { node: set.value })
+    }
   return env
 }
 
-function holdersOf(set: EnvSet, facts: Facts): Node[] {
-  if (set.holder !== undefined) return [set.holder]
+interface Holder {
+  readonly node: Node
+  readonly at: number
+}
+
+function holdersOf(set: EnvSet, facts: Facts): Holder[] {
+  if (set.holder !== undefined) return [{ node: set.holder, at: set.at }]
   const name = set.helper === undefined ? undefined : facts.fnNames.get(set.helper)
   const calls = name === undefined ? [] : (facts.callsByName.get(name) ?? [])
-  return calls.flatMap(({ ancestors }) => {
+  return calls.flatMap(({ node, ancestors }): Holder[] => {
     const [fn, call] = [ancestors.at(-3), ancestors.at(-4)]
     if (ancestors.at(-1)?.type !== "ExpressionStatement") return []
     const block = ancestors.at(-2)
-    if (block?.type === "Program") return [block]
+    if (block?.type === "Program") return [{ node: block, at: node.start }]
     return block?.type === "BlockStatement" &&
       fn !== undefined &&
       call?.type === "CallExpression" &&
       isDescribe(call, facts.source)
-      ? [fn]
+      ? [{ node: fn, at: node.start }]
       : []
   })
 }
 
-function applies(set: EnvSet, site: Site, facts: Facts): boolean {
-  const { ancestors } = site
+function innermostHook(ancestors: ReadonlyArray<Node>, source: string): number {
+  for (let at = ancestors.length - 1; at >= 0; at -= 1) {
+    const node = ancestors[at]
+    if (node?.type === "CallExpression" && HOOK_CALL.test(calleeText(node, source))) return at
+  }
+  return -1
+}
+
+function applies(set: EnvSet, link: Link, facts: Facts): boolean {
+  const { ancestors } = link.site
   const inAllHook = ancestors.some(
     (node) => node.type === "CallExpression" && ALL_HOOK_CALL.test(calleeText(node, facts.source)),
   )
   if (set.each === true && inAllHook) return false
+  const reach = link.fn === undefined ? 0 : ancestors.indexOf(link.fn)
   return holdersOf(set, facts).some((holder) => {
-    const below = ancestors.indexOf(holder)
-    return (
-      below !== -1 &&
-      (site.node.start >= set.after ||
-        (set.deferred && ancestors.slice(below + 1).some(isFunction)))
-    )
+    const below = ancestors.indexOf(holder.node)
+    if (below === -1 || below < reach) return false
+    const nested = ancestors.slice(below + 1).some(isFunction)
+    if (set.hook === undefined) return link.site.node.start >= set.after || (set.deferred && nested)
+    if (ancestors.includes(set.hook)) return link.site.node.start >= set.after
+    if (!nested) return false
+    const hookAt = innermostHook(ancestors, facts.source)
+    const hook = ancestors[hookAt]
+    if (hook?.type !== "CallExpression") return true
+    const sameKind = EACH_HOOK_CALL.test(calleeText(hook, facts.source)) === (set.each === true)
+    const block = ancestors[hookAt - 2]
+    const scope =
+      block?.type === "Program"
+        ? block
+        : block?.type === "BlockStatement"
+          ? ancestors[hookAt - 3]
+          : undefined
+    return !(sameKind && scope === holder.node && holder.at >= hook.start)
   })
 }
 
@@ -876,14 +947,14 @@ function overlay(bases: ReadonlyArray<EnvMap>, more: ReadonlyArray<EnvMap>): Env
 function envsOf(
   node: Expression,
   facts: Facts,
-  site: Site,
+  chain: Chain,
   seen: ReadonlySet<object> = new Set(),
 ): Envs {
   const value = unwrap(node)
   if (seen.has(value)) return undefined
   const next = new Set(seen).add(value)
   const each = (nodes: ReadonlyArray<Expression>): Envs => {
-    const found = nodes.map((one) => envsOf(one, facts, site, next))
+    const found = nodes.map((one) => envsOf(one, facts, chain, next))
     return found.some((envs) => envs === undefined)
       ? undefined
       : found.flatMap((envs) => envs ?? [])
@@ -892,7 +963,7 @@ function envsOf(
     let envs: EnvMap[] = [new Map()]
     for (const property of value.properties) {
       if (property.type === "SpreadElement") {
-        const spread = envsOf(property.argument, facts, site, next)
+        const spread = envsOf(property.argument, facts, chain, next)
         if (spread === undefined) return undefined
         envs = overlay(envs, spread)
       } else {
@@ -903,19 +974,19 @@ function envsOf(
     }
     return envs
   }
-  if (isEnvObject(value)) return [processEnvOf(site, facts)]
+  if (isEnvObject(value)) return [processEnvOf(chain, facts)]
   if (value.type === "Identifier") {
     const bound = facts.bindings.get(value.name) ?? []
     const values = bound.filter(isNotFunction)
     return bound.length === 0 || values.length < bound.length ? undefined : each(values)
   }
-  if (value.type === "AwaitExpression") return envsOf(value.argument, facts, site, next)
+  if (value.type === "AwaitExpression") return envsOf(value.argument, facts, chain, next)
   if (value.type === "CallExpression") {
     if (calleeText(value, facts.source) === "Object.assign") {
       let envs: EnvMap[] = [new Map()]
       for (const argument of value.arguments) {
         const one = plain(argument)
-        const more = one === undefined ? undefined : envsOf(one, facts, site, next)
+        const more = one === undefined ? undefined : envsOf(one, facts, chain, next)
         if (more === undefined) return undefined
         envs = overlay(envs, more)
       }
@@ -924,7 +995,7 @@ function envsOf(
     const bound =
       (value.callee.type === "Identifier" && facts.bindings.get(value.callee.name)) || []
     if (bound.length === 0)
-      return contains(value, isEnvObject) ? [processEnvOf(site, facts)] : undefined
+      return contains(value, isEnvObject) ? [processEnvOf(chain, facts)] : undefined
     if (!bound.every(isFunction)) return undefined
     return each(
       bound.flatMap((fn) =>
@@ -935,8 +1006,8 @@ function envsOf(
     )
   }
   if (value.type === "LogicalExpression") {
-    const left = envsOf(value.left, facts, site, next)
-    const right = envsOf(value.right, facts, site, next)
+    const left = envsOf(value.left, facts, chain, next)
+    const right = envsOf(value.right, facts, chain, next)
     return left === undefined ? right : right === undefined ? left : [...left, ...right]
   }
   if (value.type === "ConditionalExpression") return each([value.consequent, value.alternate])
@@ -970,6 +1041,17 @@ function pathVerdict(
   return verdict
 }
 
+function isTempRoot(node: Expression | null | undefined, facts: Facts, depth = 0): boolean {
+  if (node === null || node === undefined || depth > 3) return false
+  const value = unwrap(node)
+  if (value.type === "Identifier") {
+    const values = valuesOf(value.name, facts)
+    return values.length > 0 && values.every((one) => isTempRoot(one, facts, depth + 1))
+  }
+  if (value.type === "AwaitExpression") return isTempRoot(value.argument, facts, depth + 1)
+  return value.type === "CallExpression" && calleeName(value.callee) === "tmpdir"
+}
+
 function verdictOf(value: Expression, facts: Facts, memo: Map<object, Verdict>): Verdict {
   const of = (nodes: ReadonlyArray<Expression | null | undefined>): Verdict =>
     combine(nodes.map((one) => pathVerdict(one, facts, memo)))
@@ -993,32 +1075,49 @@ function verdictOf(value: Expression, facts: Facts, memo: Map<object, Verdict>):
     return combine([
       ...value.quasis.map((quasi) => textVerdict(quasi.value.cooked ?? "")),
       of(value.expressions),
+      value.expressions.some((one) => isTempRoot(one, facts)) &&
+      value.quasis.some((quasi) => (quasi.value.cooked ?? "") !== "")
+        ? "sandbox"
+        : "unshown",
     ])
   if (value.type === "CallExpression") {
     const name = calleeName(value.callee)
     if (name !== undefined && /^(?:homedir|userInfo)$/u.test(name)) return "developer"
-    if (name !== undefined && TEMP_CALL.test(name)) return "sandbox"
     const callee = unwrap(value.callee)
-    const bound = callee.type === "Identifier" ? (facts.bindings.get(callee.name) ?? []) : []
-    const returned = bound
-      .filter(isFunction)
-      .flatMap((fn) =>
-        fn.type === "ArrowFunctionExpression" && fn.body.type !== "BlockStatement"
-          ? [fn.body]
-          : (facts.returned.get(fn) ?? []),
-      )
-    return of([
-      ...returned,
-      callee.type === "MemberExpression" ? callee.object : undefined,
-      ...(name !== undefined && PATH_CALL.test(name)
-        ? value.arguments.map((argument) =>
-            argument.type === "SpreadElement" ? argument.argument : argument,
-          )
-        : []),
+    const local = (
+      callee.type === "Identifier" ? (facts.bindings.get(callee.name) ?? []) : []
+    ).filter(isFunction)
+    const returned = local.flatMap((fn) =>
+      fn.type === "ArrowFunctionExpression" && fn.body.type !== "BlockStatement"
+        ? [fn.body]
+        : (facts.returned.get(fn) ?? []),
+    )
+    if (name === "tmpdir") return "unshown"
+    if (name !== undefined && local.length === 0 && TEMP_CALL.test(name)) return "sandbox"
+    const given = value.arguments.map((argument) =>
+      argument.type === "SpreadElement" ? argument.argument : argument,
+    )
+    const joined = name !== undefined && PATH_CALL.test(name)
+    return combine([
+      of([
+        ...returned,
+        callee.type === "MemberExpression" ? callee.object : undefined,
+        ...(joined ? given : []),
+      ]),
+      joined && given.length > 1 && given.some((one) => isTempRoot(one, facts))
+        ? "sandbox"
+        : "unshown",
     ])
   }
   if (value.type === "BinaryExpression" || value.type === "LogicalExpression")
-    return of([value.left.type === "PrivateIdentifier" ? undefined : value.left, value.right])
+    return combine([
+      of([value.left.type === "PrivateIdentifier" ? undefined : value.left, value.right]),
+      value.type === "BinaryExpression" &&
+      value.operator === "+" &&
+      (isTempRoot(value.left as Expression, facts) || isTempRoot(value.right, facts))
+        ? "sandbox"
+        : "unshown",
+    ])
   if (value.type === "ConditionalExpression") return of([value.consequent, value.alternate])
   return "unshown"
 }
@@ -1042,11 +1141,11 @@ function settingProblem(key: string, setting: Setting, facts: Facts): string | u
     : `starts git with ${key} set to \`${flat}\`, which this file does not show to be ${expected}`
 }
 
-function sandboxProblem(start: GitStart, site: Site, facts: Facts): string | undefined {
+function sandboxProblem(start: GitStart, chain: Chain, facts: Facts): string | undefined {
   if (start.env === undefined && start.assigned.size === 0 && !start.unshown)
     return "starts git with no env: pass `env` with GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM set, as Bun.spawn gives a child the environment the process started with, not a test's sandbox"
   const envs =
-    start.env === undefined ? [new Map<string, Setting>()] : envsOf(start.env, facts, site)
+    start.env === undefined ? [new Map<string, Setting>()] : envsOf(start.env, facts, chain)
   if (envs === undefined || (start.unshown && start.env === undefined))
     return "starts git with an env this file does not show: build it in the file, from an object that holds GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM, or from process.env after the file sets them"
   for (const own of envs) {
@@ -1071,22 +1170,63 @@ function sandboxProblem(start: GitStart, site: Site, facts: Facts): string | und
 const lineAt = (source: string, offset: number): number =>
   source.slice(0, offset).split("\n").length
 
+function namedAround(site: Site, facts: Facts): Fn | undefined {
+  for (let at = site.ancestors.length - 1; at >= 0; at -= 1) {
+    const node = site.ancestors[at]
+    if (node === undefined || !isFunction(node)) continue
+    if (facts.fnNames.has(node)) return node
+    const parent = site.ancestors[at - 1]
+    if (parent?.type === "CallExpression" && TEST_SCOPE_CALL.test(calleeText(parent, facts.source)))
+      return undefined
+  }
+  return undefined
+}
+
+function chainsOf(site: Site, facts: Facts, inside: ReadonlyArray<Fn> = []): Chain[] {
+  const fn = namedAround(site, facts)
+  const name = fn === undefined ? undefined : facts.fnNames.get(fn)
+  const calls =
+    fn === undefined || name === undefined || inside.includes(fn)
+      ? []
+      : (facts.callsByName.get(name) ?? []).filter((call) => !call.ancestors.includes(fn))
+  if (fn === undefined || calls.length === 0) return [[{ site, fn: undefined }]]
+  return calls.flatMap((call) =>
+    chainsOf(call, facts, [...inside, fn]).map((chain): Chain => [{ site, fn }, ...chain]),
+  )
+}
+
 function gitFaultsIn(file: string, source: string, app: boolean): string[] {
   const facts = factsOf(file, source)
   const faults = new Set<string>()
   const names = (word: string, offset: number) =>
     faults.add(
-      `${file}:${lineAt(source, offset)}: names git's ${word} config: a test never reads or writes the developer's git config, so write the file GIT_CONFIG_GLOBAL names`,
+      `${file}:${lineAt(source, offset)}: names git's ${word.replace(/=.*$/u, "")} config: a test never reads or writes the developer's git config, so write the file GIT_CONFIG_GLOBAL names`,
     )
   for (const site of facts.sites) {
     const start = startOf(site, facts)
     if (start === undefined) continue
     if (start.names !== undefined) names(start.names, site.node.start)
-    const problem = app ? sandboxProblem(start, site, facts) : undefined
-    if (problem !== undefined) faults.add(`${file}:${lineAt(source, site.node.start)}: ${problem}`)
+    if (!app) continue
+    const reached = new Map<string, number[]>()
+    for (const chain of chainsOf(site, facts)) {
+      const problem = sandboxProblem(start, chain, facts)
+      const outer = chain.at(-1)?.site
+      if (problem === undefined || outer === undefined) continue
+      const lines = reached.get(problem) ?? []
+      if (chain.length > 1) lines.push(lineAt(source, outer.node.start))
+      reached.set(problem, lines)
+    }
+    for (const [problem, lines] of reached) {
+      const calls = [...new Set(lines)]
+      const via =
+        calls.length === 0
+          ? ""
+          : ` (the helper that starts it is called at ${calls.length === 1 ? "line" : "lines"} ${calls.join(", ")})`
+      faults.add(`${file}:${lineAt(source, site.node.start)}: ${problem}${via}`)
+    }
   }
   for (const { value, start } of facts.strings) {
-    const found = NAMES_CONFIG.has(value) ? { names: value } : shellStart(value, true)
+    const found = NAMES_CONFIG.test(value) ? { names: value } : shellStart(value, true)
     if (found?.names !== undefined) names(found.names, start)
   }
   return [...faults].sort()
@@ -1104,6 +1244,8 @@ describe("git a test starts", () => {
   const faults = (source: string, file = "packages/x/y.test.ts") => gitFaultsIn(file, source, true)
   const from = (env: string, before = "") =>
     `${CP}\n${before}\nexecFileSync("git", ["init"], { env: ${env} })`
+  const inTest = (env: string, before = "") =>
+    `${CP}\n${before}\nit("a", () => {\n  execFileSync("git", ["init"], { env: ${env} })\n})`
   const noEnv = [
     expect.stringMatching(/^packages\/x\/y\.test\.ts:\d: starts git with no env: pass `env`/u),
   ]
@@ -1146,6 +1288,14 @@ describe("git a test starts", () => {
       `const run = async (command: ReadonlyArray<string>) => {\n  const found = Bun.which(command[0]!)\n  Bun.spawn([found, ...command.slice(1)], { cwd: "/tmp" })\n}\nconst args = ["git", "ls-remote"]\nawait run(args)`,
       `${CP.replace("execFileSync", "execSync")}\nconst run = (line: string) => execSync(line)\nrun("git init")`,
       `spawner.spawn("git", ["status"])`,
+      `const run = Bun.spawnSync\nrun(["git", "init"])`,
+      `const run = Bun.spawn\nconst again = run\nagain({ cmd: ["git", "init"] })`,
+      `import * as child from "node:child_process"\nconst run = child.execFileSync\nrun("git", ["init"])`,
+      `${CP}\nconst run = execFileSync\nrun("git", ["init"])`,
+      `const GIT = ["git"]\nBun.spawnSync([...GIT, "init"])`,
+      `const GIT = ["git"]\nconst RUN = [...GIT, "-C", "/tmp"]\nBun.spawn({ cmd: [...RUN, "init"] })`,
+      `import which from "which"\n${CP}\nexecFileSync(which.sync("git"), ["init"])`,
+      `import which from "which"\n${CP}\nexecFileSync(which.sync("git")!, ["init"], { cwd: "/tmp" })`,
     ]
     for (const source of starts) expect(faults(source), source).toEqual(noEnv)
     const wrapped = `const live = { spawn: (command: string, args: string[]) => inner.spawn(command, args) }\nlive.spawn("git", ["status"])`
@@ -1168,6 +1318,10 @@ describe("git a test starts", () => {
       `String.raw\`git init\`\ndb.exec("git is a tool")\nre.exec("git init")`,
       `const live = { spawn: (command: string, args: string[]) => inner.spawn(command, args) }\nlive.spawn("node", [])`,
       `spawner.spawn(command, args, options)`,
+      `const run = Bun.spawnSync\nrun(["echo", "git"])`,
+      `const GIT = ["echo"]\nBun.spawnSync([...GIT, "git"])`,
+      `const GIT = [...given]\nBun.spawnSync([...GIT, "init"])`,
+      `import which from "which"\n${CP}\nexecFileSync(which.sync("node"), ["init"])`,
     ]
     for (const source of notStarts) expect(faults(source), source).toEqual([])
   })
@@ -1214,11 +1368,11 @@ describe("git a test starts", () => {
         "await Effect.runPromise(spawnEnv(cwd, process.env).pipe(provide))",
         `process.env.GIT_CONFIG_GLOBAL = "/dev/null"\nprocess.env.GIT_CONFIG_SYSTEM = "/dev/null"`,
       ),
-      from(
+      inTest(
         "process.env",
         `${MKDTEMP}\nbeforeEach(() => {\n  process.env.HOME = home\n  process.env["GIT_CONFIG_GLOBAL"] = "/dev/null"\n  process.env.GIT_CONFIG_NOSYSTEM = "1"\n})`,
       ),
-      from(
+      inTest(
         "process.env",
         `${MKDTEMP}\nbeforeAll(() => Object.assign(process.env, { HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }))`,
       ),
@@ -1244,6 +1398,16 @@ describe("git a test starts", () => {
       `${CP}\nexecFileSync("sh", ["-c", "git init"], { env: ${SANDBOXED} })`,
       `const run = async (command: ReadonlyArray<string>) => {\n  const found = Bun.which(command[0]!)\n  Bun.spawn([found, ...command.slice(1)], { env: ${SANDBOXED} })\n}\nawait run(["git", "ls-remote"])`,
       `spawner.spawn("git", ["status"], { env: ${SANDBOXED} })`,
+      from(`{ HOME: path.join(os.tmpdir(), "h"), GIT_CONFIG_NOSYSTEM: "1" }`),
+      from('{ HOME: `${os.tmpdir()}/h`, GIT_CONFIG_NOSYSTEM: "1" }'),
+      from(`{ HOME: os.tmpdir() + "/h", GIT_CONFIG_NOSYSTEM: "1" }`),
+      from(`{ HOME: path.join(root, "h"), GIT_CONFIG_NOSYSTEM: "1" }`, `const root = os.tmpdir()`),
+      from(
+        `{ HOME: tempHome(), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `const tempHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "x-"))`,
+      ),
+      `const GIT = ["git"]\nBun.spawnSync([...GIT, "init"], { env: ${SANDBOXED} })`,
+      `const run = Bun.spawnSync\nrun(["git", "init"], { env: ${SANDBOXED} })`,
     ]
     for (const source of sandboxed) expect(faults(source), source).toEqual([])
   })
@@ -1274,6 +1438,17 @@ describe("git a test starts", () => {
     expect(faults(from(`{ ${SANDBOXED.slice(2, -2)}, ...process.env }`))).toEqual([
       expect.stringMatching(/no GIT_CONFIG_GLOBAL or HOME and no GIT_CONFIG_NOSYSTEM or/u),
     ])
+    const set = `${MKDTEMP}\nprocess.env.HOME = home\nprocess.env.GIT_CONFIG_NOSYSTEM = "1"`
+    expect(faults(from("process.env", `${set}\ndelete process.env.GIT_CONFIG_NOSYSTEM`))).toEqual([
+      expect.stringMatching(/no GIT_CONFIG_NOSYSTEM or GIT_CONFIG_SYSTEM,/u),
+    ])
+    expect(faults(from("process.env", `${set}\ndelete process.env["HOME"]`))).toEqual([
+      expect.stringMatching(/no GIT_CONFIG_GLOBAL or HOME,/u),
+    ])
+    expect(faults(from("process.env", `${set}\ndelete (process.env).HOME`))).toEqual([
+      expect.stringMatching(/no GIT_CONFIG_GLOBAL or HOME,/u),
+    ])
+    expect(faults(from("process.env", `${set}\ndelete process.env.PATH`))).toEqual([])
   })
 
   it("is found when its env is not one the file shows", () => {
@@ -1394,6 +1569,27 @@ describe("git a test starts", () => {
       ),
     ).toEqual(developer("HOME", "/Users/me"))
     expect(faults(`Bun.$\`HOME=~ GIT_CONFIG_NOSYSTEM=1 git init\``)).toEqual(developer("HOME", "~"))
+    expect(home(`{ HOME: os.tmpdir(), GIT_CONFIG_NOSYSTEM: "1" }`)).toEqual(
+      unshown("HOME", "os\\.tmpdir\\(\\)"),
+    )
+    expect(home(`{ HOME: tmp, GIT_CONFIG_NOSYSTEM: "1" }`, "const tmp = os.tmpdir()")).toEqual(
+      unshown("HOME", "tmp"),
+    )
+    expect(
+      home(`{ HOME: tempHome(), GIT_CONFIG_NOSYSTEM: "1" }`, "const tempHome = () => os.homedir()"),
+    ).toEqual(developer("HOME", "tempHome\\(\\)"))
+    expect(
+      home(
+        `{ HOME: tempHome(), GIT_CONFIG_NOSYSTEM: "1" }`,
+        `function tempHome() {\n  return "/Users/me"\n}`,
+      ),
+    ).toEqual(developer("HOME", "tempHome\\(\\)"))
+    expect(
+      home(
+        `{ HOME: sandboxDir(), GIT_CONFIG_NOSYSTEM: "1" }`,
+        "const sandboxDir = () => process.env.HOME",
+      ),
+    ).toEqual(developer("HOME", "sandboxDir\\(\\)"))
     expect(named("HOME", "x").test("starts git with HOME set to `x`, which is")).toBe(true)
   })
 
@@ -1432,6 +1628,80 @@ describe("git a test starts", () => {
     for (const source of reached) expect(faults(source), source).toEqual([])
   })
 
+  it("counts a set made in a hook only for a start the hook runs before: one after it in the same hook, a later hook of its kind, or a test, but never an earlier statement, an earlier hook or the describe's own body", () => {
+    const set = `process.env.HOME = home\n  process.env.GIT_CONFIG_NOSYSTEM = "1"`
+    const start = `execFileSync("git", ["init"], { env: process.env })`
+    const hook = (kind: string) => `${kind}(() => {\n  ${set}\n})`
+    const missing = problemLike(/starts git with an env that sets no GIT_CONFIG_GLOBAL or HOME/u)
+    const unreached = [
+      `${CP}\n${MKDTEMP}\nbeforeAll(() => {\n  ${start}\n  ${set}\n})`,
+      `${CP}\n${MKDTEMP}\nbeforeEach(() => {\n  ${start}\n  ${set}\n})`,
+      `${CP}\n${MKDTEMP}\ndescribe("a", () => {\n  beforeAll(() => {\n    ${start}\n    ${set}\n  })\n})`,
+      `${CP}\n${MKDTEMP}\nbeforeAll(() => {\n  ${start}\n})\n${hook("beforeAll")}`,
+      `${CP}\n${MKDTEMP}\nbeforeEach(() => {\n  ${start}\n})\n${hook("beforeEach")}`,
+      `${CP}\n${MKDTEMP}\ndescribe("a", () => {\n  ${hook("beforeAll")}\n  ${start}\n})`,
+      `${CP}\n${MKDTEMP}\ndescribe("a", () => {\n  ${hook("beforeEach")}\n  ${start}\n})`,
+      `${CP}\n${MKDTEMP}\nbeforeAll(() => Object.assign(process.env, { HOME: home, GIT_CONFIG_NOSYSTEM: "1" }))\n${start}`,
+      `${CP}\n${MKDTEMP}\nbeforeAll(() => {\n  ${start}\n  Object.assign(process.env, { HOME: home, GIT_CONFIG_NOSYSTEM: "1" })\n})`,
+    ]
+    for (const source of unreached) expect(faults(source), source).toEqual(missing)
+    const reached = [
+      `${CP}\n${MKDTEMP}\nbeforeAll(() => {\n  ${set}\n  ${start}\n})`,
+      `${CP}\n${MKDTEMP}\n${hook("beforeAll")}\nbeforeAll(() => {\n  ${start}\n})`,
+      `${CP}\n${MKDTEMP}\n${hook("beforeEach")}\nbeforeEach(() => {\n  ${start}\n})`,
+      `${CP}\n${MKDTEMP}\n${hook("beforeAll")}\nbeforeEach(() => {\n  ${start}\n})`,
+      `${CP}\n${MKDTEMP}\n${hook("beforeAll")}\nafterAll(() => {\n  ${start}\n})`,
+      `${CP}\n${MKDTEMP}\n${hook("beforeEach")}\nafterEach(() => {\n  ${start}\n})`,
+      `${CP}\n${MKDTEMP}\n${hook("beforeAll")}\ndescribe("a", () => {\n  beforeAll(() => {\n    ${start}\n  })\n})`,
+      `${CP}\n${MKDTEMP}\ndescribe("a", () => {\n  describe("b", () => {\n    it("c", () => {\n      ${start}\n    })\n  })\n  ${hook("beforeAll")}\n})`,
+    ]
+    for (const source of reached) expect(faults(source), source).toEqual([])
+  })
+
+  it("judges a start inside a helper at each place the file calls the helper, as the helper's own place says nothing of when it runs", () => {
+    const set = `process.env.HOME = home\n  process.env.GIT_CONFIG_NOSYSTEM = "1"`
+    const start = `execFileSync("git", ["init"], { env: process.env })`
+    const hook = (kind: string) => `${kind}(() => {\n  ${set}\n})`
+    const helper = `const git = () => ${start}`
+    const missing = problemLike(
+      /starts git with an env that sets no GIT_CONFIG_GLOBAL or HOME.*\(the helper that starts it is called at lines? \d+(?:, \d+)*\)$/u,
+    )
+    const unreached = [
+      `${CP}\n${MKDTEMP}\n${helper}\n${hook("beforeEach")}\nbeforeAll(() => {\n  git()\n})`,
+      `${CP}\n${MKDTEMP}\n${helper}\n${hook("beforeEach")}\nafterAll(() => {\n  git()\n})`,
+      `${CP}\n${MKDTEMP}\n${helper}\nbeforeAll(() => {\n  git()\n  ${set}\n})`,
+      `${CP}\n${MKDTEMP}\n${helper}\n${hook("beforeAll")}\ngit()`,
+      `${CP}\n${MKDTEMP}\n${helper}\nbeforeAll(() => {\n  git()\n})\n${hook("beforeAll")}`,
+      `${CP}\n${MKDTEMP}\n${helper}\n${hook("beforeEach")}\nit("a", () => {\n  git()\n})\nbeforeAll(() => {\n  git()\n})`,
+      `${CP}\n${MKDTEMP}\nconst inner = () => ${start}\nconst outer = () => inner()\n${hook("beforeEach")}\nbeforeAll(() => {\n  outer()\n})`,
+      `${CP}\n${MKDTEMP}\nfunction git() {\n  ${start}\n}\ndescribe("a", () => {\n  ${hook("beforeEach")}\n  beforeAll(async () => {\n    await git()\n  })\n})`,
+    ]
+    for (const source of unreached) expect(faults(source), source).toEqual(missing)
+    const called = faults(
+      `${CP}\n${MKDTEMP}\nfunction git() {\n  ${start}\n}\n${hook("beforeEach")}\nbeforeAll(() => {\n  git()\n  git()\n})`,
+    )
+    expect(called).toEqual(
+      problemLike(
+        /^packages\/x\/y\.test\.ts:\d+:.*\(the helper that starts it is called at lines 11, 12\)$/u,
+      ),
+    )
+    const reached = [
+      `${CP}\n${MKDTEMP}\n${helper}\n${hook("beforeAll")}\nbeforeAll(() => {\n  git()\n})`,
+      `${CP}\n${MKDTEMP}\n${helper}\n${hook("beforeEach")}\nit("a", () => {\n  git()\n})`,
+      `${CP}\n${MKDTEMP}\n${helper}\n${hook("beforeAll")}\nit("a", () => {\n  git()\n})\nafterAll(() => {\n  git()\n})`,
+      `${CP}\n${MKDTEMP}\nfunction git() {\n  ${set}\n  ${start}\n}\nbeforeAll(() => {\n  git()\n})`,
+      `${CP}\n${MKDTEMP}\nconst inner = () => ${start}\nconst outer = () => inner()\n${hook("beforeAll")}\nit("a", () => {\n  outer()\n})`,
+      `${CP}\n${MKDTEMP}\nconst inner = () => ${start}\nconst outer = () => {\n  ${set}\n  inner()\n}\nbeforeAll(() => {\n  outer()\n})`,
+      `${CP}\n${MKDTEMP}\nbeforeAll(() => {\n  ${set}\n  const git = () => ${start}\n  git()\n})`,
+      `${CP}\n${MKDTEMP}\ndescribe("a", () => {\n  ${helper}\n  ${hook("beforeAll")}\n  beforeAll(() => {\n    git()\n  })\n})`,
+    ]
+    for (const source of reached) expect(faults(source), source).toEqual([])
+    const wherever = `${CP}\nexport const git = () => ${start}`
+    expect(faults(wherever)).toEqual(
+      problemLike(/^packages\/x\/y\.test\.ts:2: starts git with an env that sets no/u),
+    )
+  })
+
   it("leaves a start outside the app's tests alone: it reads the checkout", () => {
     const source = `Bun.spawnSync(["git", "ls-files"], { cwd: "/repo" })`
     expect(gitFaultsIn("scripts/source/x.test.ts", source, false)).toEqual([])
@@ -1448,6 +1718,9 @@ describe("git a test starts", () => {
       `${CP.replace("execFileSync", "execSync")}\nexecSync("git config --system user.name x")`,
       `Bun.$\`git config --global user.name x\``,
       `${CP}\nexecFileSync("sh", ["-c", "cd x && git config --global core.x y"])`,
+      `${CP}\nexecFileSync("git", ["config", "--global=true", "core.x", "y"], { env })`,
+      `${CP.replace("execFileSync", "execSync")}\nexecSync("git config --system=on user.name x")`,
+      `git(repo, "config", "--system=0", "user.name", "x")`,
     ]
     for (const source of named)
       expect(gitFaultsIn("scripts/x.test.ts", source, false), source).toEqual([
@@ -1482,7 +1755,7 @@ describe("git a test starts", () => {
       expect(TEST_FILE.test(file), file).toBe(false)
   })
 
-  it("is held in every test file of the repo: the app's tests pass a sandboxed env, and none names --global or --system", () => {
+  it("is held in every test file of the repo, for each start a file writes itself or reaches through a helper it declares: the app's tests pass a sandboxed env, and none names --global or --system", () => {
     const files = trackedText(ROOT).filter(
       ([file]) => SOURCE_FILE.test(file) && TEST_FILE.test(file),
     )

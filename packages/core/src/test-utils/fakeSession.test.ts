@@ -17,7 +17,6 @@ closingSessionContract("the fake session", (test) =>
             [1, { _tag: "SessionRenamed", name: "second" }],
           ],
           { a: { run: "r1", start: 0, lines: ["one"] } },
-          { lastSaveHeld: true },
         )
         yield* test({
           session: SESSION,

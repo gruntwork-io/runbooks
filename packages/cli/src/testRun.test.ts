@@ -726,6 +726,11 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       0,
     )
 
+  const savedAtClose = (...args: Parameters<typeof fakeSession>) =>
+    Effect.tap(fakeSession(...args), (fake) =>
+      Effect.forkChild(Effect.andThen(fake.closed, fake.lastSaved)),
+    )
+
   const printedOf = (
     events: ReadonlyArray<readonly [number, unknown]>,
     held: Readonly<Record<string, HeldLog>>,
@@ -734,7 +739,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client, reads } = yield* fakeSession(SESSION, events, held, fake)
+          const { client, reads } = yield* savedAtClose(SESSION, events, held, fake)
           const printed: string[] = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
             Effect.andThen(
@@ -969,7 +974,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     const closed = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client } = yield* fakeSession(
+          const { client } = yield* savedAtClose(
             SESSION,
             [[0, logged("deploy", "r1", 0, ["one"])]],
             { deploy: { run: "r1", start: 0, lines: ["one"] } },
@@ -1010,7 +1015,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client, isClosed } = yield* fakeSession(SESSION, events, held, fake)
+          const { client, isClosed } = yield* savedAtClose(SESSION, events, held, fake)
           const printed: Array<readonly [number, string]> = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
             Effect.gen(function* () {

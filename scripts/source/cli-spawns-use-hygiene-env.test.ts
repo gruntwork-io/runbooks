@@ -13,6 +13,7 @@ import {
   type ObjectExpression,
   type ObjectProperty,
   parseSync,
+  type TaggedTemplateExpression,
   Visitor,
 } from "oxc-parser"
 
@@ -50,6 +51,7 @@ interface Facts {
   readonly aliases: Map<string, string>
   readonly mutations: Map<string, Array<Frame | undefined>>
   readonly processModules: Set<string>
+  readonly shells: Map<CallExpression, Expression | undefined>
   readonly sites: Site[]
 }
 
@@ -124,9 +126,23 @@ const namedCall = (call: CallExpression): string | undefined => {
     : undefined
 }
 
+const startsOf = (name: string | undefined) =>
+  name !== undefined && (SPAWNS.has(name) || EXECS.has(name)) ? name : undefined
+
+function promisified(call: CallExpression, facts: Facts): string | undefined {
+  if (namedCall(call) !== "promisify") return undefined
+  const wrapped = plain(call.arguments[0])
+  const target = wrapped === undefined ? undefined : unwrap(wrapped)
+  if (target?.type === "Identifier") return startsOf(facts.aliases.get(target.name) ?? target.name)
+  return target?.type === "MemberExpression" && !target.computed
+    ? startsOf(nameOf(target.property))
+    : undefined
+}
+
 function calleeName(call: CallExpression, facts: Facts): string | undefined {
   const callee = unwrap(call.callee)
   if (callee.type === "Identifier") return facts.aliases.get(callee.name) ?? callee.name
+  if (callee.type === "CallExpression") return promisified(callee, facts)
   if (callee.type !== "MemberExpression") return undefined
   return callee.computed
     ? callee.property.type === "Literal" && typeof callee.property.value === "string"
@@ -134,6 +150,30 @@ function calleeName(call: CallExpression, facts: Facts): string | undefined {
       : undefined
     : nameOf(callee.property)
 }
+
+function isShellTag(tag: Expression, shellNames: ReadonlySet<string>): boolean {
+  const held = unwrap(tag)
+  if (held.type === "Identifier") return shellNames.has(held.name)
+  return held.type === "MemberExpression" && !held.computed && held.property.name === "$"
+}
+
+function taggedRoot(node: Expression): TaggedTemplateExpression | undefined {
+  const held = unwrap(node)
+  if (held.type === "TaggedTemplateExpression") return held
+  if (held.type === "CallExpression")
+    return held.callee.type === "MemberExpression" ? taggedRoot(held.callee.object) : undefined
+  return held.type === "MemberExpression" ? taggedRoot(held.object) : undefined
+}
+
+const shellCall = (node: TaggedTemplateExpression): CallExpression =>
+  ({
+    type: "CallExpression",
+    callee: node.tag,
+    arguments: [node.quasi],
+    optional: false,
+    start: node.start,
+    end: node.end,
+  }) as unknown as CallExpression
 
 const isFunction = (node: Node | null | undefined): node is Fn =>
   node?.type === "FunctionDeclaration" ||
@@ -151,8 +191,12 @@ function factsOf(file: string, source: string): Facts {
     aliases: new Map(),
     mutations: new Map(),
     processModules: new Set(),
+    shells: new Map(),
     sites: [],
   }
+  const shellNames = new Set(["$"])
+  const shellEnvs = new Map<TaggedTemplateExpression, Expression | undefined>()
+  const tagged: Array<{ readonly node: TaggedTemplateExpression; readonly frames: Frame[] }> = []
   const names = new Map<object, string>()
   const frames: Frame[] = []
   const bind = (name: string, value: Expression) => {
@@ -191,6 +235,10 @@ function factsOf(file: string, source: string): Facts {
   }
   new Visitor({
     ImportDeclaration(node) {
+      if (node.source.value === "bun")
+        for (const specifier of node.specifiers)
+          if (specifier.type === "ImportSpecifier" && nameOf(specifier.imported) === "$")
+            shellNames.add(specifier.local.name)
       if (!CHILD_PROCESS.test(node.source.value)) return
       for (const specifier of node.specifiers)
         if (specifier.type === "ImportSpecifier") alias(specifier.local, nameOf(specifier.imported))
@@ -210,11 +258,19 @@ function factsOf(file: string, source: string): Facts {
         facts.processModules.add(node.id.name)
       if (node.id.type === "ObjectPattern")
         for (const property of node.id.properties)
-          if (property.type !== "RestElement")
-            alias(
-              property.value.type === "AssignmentPattern" ? property.value.left : property.value,
-              nameOf(property.key),
-            )
+          if (property.type !== "RestElement") {
+            const local =
+              property.value.type === "AssignmentPattern" ? property.value.left : property.value
+            alias(local, nameOf(property.key))
+            if (local.type === "Identifier" && nameOf(property.key) === "$")
+              shellNames.add(local.name)
+          }
+      if (node.id.type === "Identifier" && init?.type === "CallExpression") {
+        const wrapped = promisified(init, facts)
+        if (wrapped !== undefined) facts.aliases.set(node.id.name, wrapped)
+      }
+      if (node.id.type === "Identifier" && init !== undefined && isShellTag(init, shellNames))
+        shellNames.add(node.id.name)
       if (node.id.type !== "Identifier" || node.init === null) return
       nameFunction(node.init, node.id.name)
       bind(node.id.name, node.init)
@@ -246,9 +302,20 @@ function factsOf(file: string, source: string): Facts {
     "FunctionExpression:exit": leave,
     ArrowFunctionExpression: enter,
     "ArrowFunctionExpression:exit": leave,
+    TaggedTemplateExpression(node) {
+      tagged.push({ node, frames: [...frames] })
+    },
     CallExpression(node) {
       facts.sites.push({ call: node, frames: [...frames] })
       const callee = unwrap(node.callee)
+      if (
+        callee.type === "MemberExpression" &&
+        !callee.computed &&
+        callee.property.name === "env"
+      ) {
+        const shell = taggedRoot(callee.object)
+        if (shell !== undefined) shellEnvs.set(shell, plain(node.arguments[0]))
+      }
       if (
         callee.type === "MemberExpression" &&
         !callee.computed &&
@@ -259,6 +326,12 @@ function factsOf(file: string, source: string): Facts {
         mutate(node.arguments[0])
     },
   }).visit(parsed.program)
+  for (const { node, frames: held } of tagged)
+    if (isShellTag(node.tag, shellNames)) {
+      const call = shellCall(node)
+      facts.shells.set(call, shellEnvs.get(node))
+      facts.sites.push({ call, frames: held })
+    }
   for (let grown = true; grown;) {
     grown = false
     const link = (from: string, to: string) => {
@@ -520,6 +593,8 @@ function firstWord(leaves: Leaf[]): Leaf[] {
 
 function spawnShape(site: Site, facts: Facts): Shape | undefined {
   const { call, frames } = site
+  if (facts.shells.has(call))
+    return { binary: [], options: leavesOf(plain(facts.shells.get(call)), facts, frames) }
   const name = calleeName(call, facts)
   if (name === undefined) return undefined
   const callee = unwrap(call.callee)
@@ -885,6 +960,60 @@ describe("the scan of a gh or glab start", () => {
     expect(faultsOf(`${bins}spawner.spawn(BINS.glab, args, ${raw})`)).toEqual([
       expect.stringMatching(/starts glab with/u),
     ])
+  })
+
+  it("finds a gh or glab word in Bun's shell lines and in a promisified start, whichever way each is named", () => {
+    const raw = `{ env: { ...process.env } }`
+    const bad = [
+      "Bun.$`gh auth status`",
+      "Bun.$`gh auth status`.quiet()",
+      "await Bun.$`glab auth status`.text()",
+      "Bun.$`gh auth status`.env(process.env)",
+      "Bun.$`gh auth status`.quiet().env({ ...process.env })",
+      "Bun.$`gh auth status`.env(buildCliEnv(base, GLAB_ENV_OVERRIDES))",
+      "Bun.$`glab auth status`.env(buildCliEnv(base, GH_ENV_OVERRIDES))",
+      'import { $ } from "bun"\n$`gh auth token`',
+      'import { $ as sh } from "bun"\nsh`gh x`',
+      "const { $ } = Bun\n$`gh x`",
+      "const { $: sh } = Bun\nsh`glab x`",
+      "const sh = Bun.$\nsh`glab x`",
+      'const bin = "gh"\nBun.$`${bin} auth status`',
+      'const line = "glab auth status"\nBun.$`${line}`',
+      "const go = (env) => Bun.$`gh x`.env(env)\ngo(process.env)",
+      'import { execFile } from "node:child_process"\nimport { promisify } from "node:util"\nawait promisify(execFile)("gh", ["auth", "status"])',
+      `util.promisify(execFile)("gh", ["x"], ${raw})`,
+      'promisify(cp.execFile)("glab", ["x"])',
+      'const run = promisify(execFile)\nawait run("gh", ["auth"])',
+      `const run = util.promisify(cp.execFile)\nrun("gh", ["x"], ${raw})`,
+      'import { execFile as ef } from "node:child_process"\nconst run = promisify(ef)\nrun("glab", ["x"])',
+      'import cp from "node:child_process"\nconst run = promisify(cp.execFile)\nrun("gh", ["x"])',
+      'const sh = promisify(exec)\nsh("gh auth token")',
+      'promisify(exec)("glab config get token")',
+      'const run = promisify(execFile)\nconst probe = (args) => run("gh", args)\nprobe(["x"])',
+    ]
+    for (const source of bad) expect(faultsOf(source), source).toHaveLength(1)
+  })
+
+  it("passes the same shell lines and promisified starts given an env built from their tool's overrides, and leaves a line or a promisified call with no gh or glab word alone", () => {
+    const gh = `{ env: buildCliEnv(base, GH_ENV_OVERRIDES) }`
+    const glab = `{ env: buildCliEnv(base, GLAB_ENV_OVERRIDES) }`
+    const good = [
+      "Bun.$`gh auth status`.env(buildCliEnv(base, GH_ENV_OVERRIDES))",
+      "await Bun.$`glab auth status`.env(buildCliEnv(base, GLAB_ENV_OVERRIDES)).quiet()",
+      "Bun.$`gh x`.quiet().env(buildCliEnv(base, GH_ENV_OVERRIDES))",
+      'import { $ } from "bun"\n$`gh x`.env(buildCliEnv(base, GH_ENV_OVERRIDES))',
+      "const go = (env) => Bun.$`gh x`.env(env)\ngo(buildCliEnv(base, GH_ENV_OVERRIDES))",
+      "Bun.$`ls ${dir}`",
+      "Bun.$`echo gh-pages`",
+      "html`gh x`\nString.raw`glab x`",
+      `promisify(execFile)("gh", ["x"], ${gh})`,
+      `const run = promisify(execFile)\nrun("glab", ["x"], ${glab})`,
+      `const sh = promisify(exec)\nsh("gh auth token", ${gh})`,
+      'const run = promisify(execFile)\nrun("git", ["x"])',
+      'promisify(setTimeout)("gh")',
+      'const decompress = promisify(brotliDecompress)\ndecompress("gh")',
+    ]
+    for (const source of good) expect(faultsOf(source), source).toEqual([])
   })
 
   it("passes the same starts given an env built from their tool's overrides", () => {

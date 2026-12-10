@@ -55,6 +55,15 @@ const since = (sequence: number | undefined) => (sequence === undefined ? {} : {
 const loggedBy = ({ client, session }: ClosingSession) =>
   Effect.map(client.ReadEvents({ session, limit: LIMITS.maxEventPage }), ({ events }) => events)
 
+const atLastSave = <A>(
+  closing: ClosingSession,
+  body: (finish: Effect.Effect<void, unknown>) => Effect.Effect<A, unknown>,
+) =>
+  Effect.gen(function* () {
+    const { finish } = yield* closing.closeAtLastSave
+    return yield* body(finish).pipe(Effect.ensuring(Effect.ignore(finish)))
+  })
+
 const sequencesLookedAt = ({ client, session, block }: ClosingSession) =>
   Effect.gen(function* () {
     return {
@@ -76,14 +85,17 @@ export function closingSessionContract(
             block: before?.sequence,
             session: before?.sequence,
           })
-          const { finish } = yield* closing.closeAtLastSave
-          const closed = (yield* loggedBy(closing)).at(-1)
-          expect(closed?.event._tag).toBe("SessionClosed")
-          expect(yield* sequencesLookedAt(closing)).toEqual({
-            block: closed?.sequence,
-            session: closed?.sequence,
-          })
-          yield* finish
+          yield* atLastSave(closing, (finish) =>
+            Effect.gen(function* () {
+              const closed = (yield* loggedBy(closing)).at(-1)
+              expect(closed?.event._tag).toBe("SessionClosed")
+              expect(yield* sequencesLookedAt(closing)).toEqual({
+                block: closed?.sequence,
+                session: closed?.sequence,
+              })
+              yield* finish
+            }),
+          )
         }),
       ))
 
@@ -91,18 +103,22 @@ export function closingSessionContract(
       run((closing) =>
         Effect.gen(function* () {
           const { client, session } = closing
-          const { finish } = yield* closing.closeAtLastSave
-          const closed = (yield* loggedBy(closing)).at(-1)
-          expect(closed?.event._tag).toBe("SessionClosed")
-          const after = closed?.sequence ?? 0
-          const streamed = yield* soon(Stream.runCollect(client.Events({ session, after })))
-          const page = yield* soon(
-            client.ReadEvents({ session, after, timeoutMillis: LIMITS.maxWaitMillis }),
+          const seen = yield* atLastSave(closing, (finish) =>
+            Effect.gen(function* () {
+              const closed = (yield* loggedBy(closing)).at(-1)
+              expect(closed?.event._tag).toBe("SessionClosed")
+              const after = closed?.sequence ?? 0
+              const streamed = yield* soon(Stream.runCollect(client.Events({ session, after })))
+              const page = yield* soon(
+                client.ReadEvents({ session, after, timeoutMillis: LIMITS.maxWaitMillis }),
+              )
+              yield* finish
+              return { after, streamed, page }
+            }),
           )
-          yield* finish
-          expect({ streamed, page }).toEqual({
+          expect({ streamed: seen.streamed, page: seen.page }).toEqual({
             streamed: Option.some([]),
-            page: Option.some({ events: [], next: after }),
+            page: Option.some({ events: [], next: seen.after }),
           })
         }),
       ))
@@ -115,8 +131,7 @@ export function closingSessionContract(
           )
           yield* settle
           expect(recording.pollUnsafe()).toBeUndefined()
-          const { finish } = yield* closing.closeAtLastSave
-          yield* finish
+          yield* atLastSave(closing, (finish) => finish)
           const events = yield* soon(Fiber.join(recording))
           expect(
             Option.map(events, (all) => ({
@@ -139,9 +154,9 @@ export function closingSessionContract(
           )
           yield* settle
           expect(waiting.pollUnsafe()).toBeUndefined()
-          const { finish } = yield* closing.closeAtLastSave
-          const page = yield* soon(Fiber.join(waiting))
-          yield* finish
+          const page = yield* atLastSave(closing, (finish) =>
+            Effect.tap(soon(Fiber.join(waiting)), () => finish),
+          )
           expect(
             Option.map(page, ({ events, next }) => ({
               later: events.length > 0 && events[0]!.sequence > (before ?? -1),
@@ -167,8 +182,7 @@ export function closingSessionContract(
       run((closing) =>
         Effect.gen(function* () {
           const { client, session, block } = closing
-          const { finish } = yield* closing.closeAtLastSave
-          yield* finish
+          yield* atLastSave(closing, (finish) => finish)
           expect([
             yield* failedWith(client.GetBlock({ session, block })),
             yield* failedWith(client.GetSession({ session })),

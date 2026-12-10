@@ -158,7 +158,28 @@ function sandboxGitConfig(): void {
   })
 }
 
-sandboxGitConfig()
+const FILE_SANDBOX_KEYS = [
+  "HOME",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_SYSTEM",
+  "GIT_CONFIG_NOSYSTEM",
+] as const
+const fileEnv: Record<string, string | undefined> = {}
+let fileHome = ""
+
+beforeAll(() => {
+  for (const key of FILE_SANDBOX_KEYS) fileEnv[key] = process.env[key]
+  fileHome = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-githome-"))
+  process.env.HOME = fileHome
+  process.env.GIT_CONFIG_GLOBAL = "/dev/null"
+  process.env.GIT_CONFIG_SYSTEM = "/dev/null"
+  process.env.GIT_CONFIG_NOSYSTEM = "1"
+})
+
+afterAll(() => {
+  for (const key of FILE_SANDBOX_KEYS) restoreEnv(key, fileEnv[key])
+  fs.rmSync(fileHome, { recursive: true, force: true })
+})
 
 describe("GitCliClientLive's command lines (real repo)", () => {
   let repoPath: string
@@ -2704,6 +2725,16 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     expect(server.seenAuthorization).not.toContain(basic("oauth2", TOKEN))
     const push = spawns.find((s) => s.args[0] === "push")
     expect(authConfig(push?.env)).toEqual([])
+  }, 30_000)
+
+  it("reaches the user's credential helper when a clone has no token, the control for a rejected token never reaching it", async () => {
+    const dest = path.join(root, "clone-tokenless")
+
+    const result = await run(Effect.flatMap(GitClient, (g) => g.cloneSimple(repoUrl, dest)))
+
+    expect(result._tag).toBe("Failure")
+    expect(fs.readFileSync(helperLog, "utf8")).toContain("get")
+    expect(server.seenAuthorization).toContain(basic("someone", "saved"))
   }, 30_000)
 
   it("never hands a rejected token's fallback to the user's credential helper", async () => {

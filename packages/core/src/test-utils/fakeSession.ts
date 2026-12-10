@@ -28,7 +28,6 @@ export interface FakeSessionOptions {
   readonly sequence?: number
   readonly fails?: boolean
   readonly duringRead?: ReadonlyArray<readonly [number, unknown]>
-  readonly lastSaveHeld?: boolean
 }
 
 export const fakeSession = (
@@ -56,9 +55,7 @@ export const fakeSession = (
       ...(Deferred.isDoneUnsafe(closed) ? late : []),
     ]
     const lastLogged = () => logged().at(-1)?.sequence
-    const forgotten = () =>
-      Deferred.isDoneUnsafe(closed) &&
-      (options.lastSaveHeld !== true || Deferred.isDoneUnsafe(lastSave))
+    const forgotten = () => Deferred.isDoneUnsafe(closed) && Deferred.isDoneUnsafe(lastSave)
     const sequenceNow = () => options.sequence ?? lastLogged()
     const summary = (block: string) => ({
       block,
@@ -181,9 +178,7 @@ export const fakeSession = (
           })
         }),
       CloseSession: () =>
-        Deferred.succeed(closed, undefined).pipe(
-          Effect.andThen(options.lastSaveHeld === true ? Deferred.await(lastSave) : Effect.void),
-        ),
+        Deferred.succeed(closed, undefined).pipe(Effect.andThen(Deferred.await(lastSave))),
     }
     return {
       client,
