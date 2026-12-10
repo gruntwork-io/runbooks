@@ -1577,7 +1577,6 @@ describe("a field's template in parts", () => {
 
   it("refuses an entry that takes the form's values, parts and all, past the most a saved session holds, whole, naming the limit", () => {
     const form = formOf(spec)
-    // As `enter` counts them: every kept field named as unedited, whether it is or not.
     const countedChars = (held: Form) => {
       const saved = savedValuesOf(held)
       return JSON.stringify({ ...saved, unedited: Object.keys(saved.values) }).length

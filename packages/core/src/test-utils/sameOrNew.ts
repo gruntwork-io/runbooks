@@ -1,4 +1,3 @@
-/** Keys whose values each run makes its own, wherever they are. */
 const MARKED: ReadonlySet<string> = new Set(["session", "version"])
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -8,7 +7,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const marked = (holder: Record<string, unknown>, key: string): boolean =>
   MARKED.has(key) || (key === "name" && "session" in holder)
 
-/** `after`, each session id, session name and version in it written "same" if `before` holds it, else "new". */
 export const sameOrNew = (before: unknown, after: unknown): unknown => {
   const known = new Set<unknown>()
   const collect = (value: unknown): void => {

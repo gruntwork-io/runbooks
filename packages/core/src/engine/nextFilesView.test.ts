@@ -796,7 +796,6 @@ describe("a task's next files", () => {
           machine.database.holding.delete("putEvent")
           yield* Deferred.succeed(saving.release, undefined)
           yield* Fiber.join(setting)
-          // The equal set's own render, which a stale one taken in its place is followed by.
           yield* eventually(
             Effect.sync(() => rendersInto.length),
             (count) => count > rendered + 1,
