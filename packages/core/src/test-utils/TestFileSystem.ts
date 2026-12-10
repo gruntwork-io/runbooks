@@ -86,7 +86,7 @@ export const testFileSystem = (
     Effect.suspend(() =>
       unreadable(path)
         ? Effect.fail(new FileReadError({ path, cause: "permission denied" }))
-        : Effect.succeed(childNames([...Object.keys(files), ...Object.keys(links)], path)),
+        : Effect.succeed(childNames([...Object.keys(files), ...Object.keys(links), ...dirs], path)),
     )
 
   return {

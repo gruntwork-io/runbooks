@@ -124,6 +124,31 @@ export function fileSystemContract(
       expect((again.cause as { readonly code?: string }).code).toBe("EEXIST")
     })
 
+    it("lists a folder that holds nothing, and one a level down, as a folder until it is removed", async () => {
+      const { fs, root } = make()
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(
+        Effect.all([
+          fs.mkdir(at("empty")),
+          fs.mkdir(at("lib/deep"), { recursive: true }),
+          fs.writeFile(at("a.sh"), "a"),
+        ]),
+      )
+      const listed = (folder: string) =>
+        Effect.runPromise(Effect.map(fs.readdir(folder), (names) => [...names].sort()))
+      expect(await listed(root)).toEqual(["a.sh", "empty", "lib"])
+      expect(await listed(at("lib"))).toEqual(["deep"])
+      expect(await listed(at("empty"))).toEqual([])
+      const typed = await Effect.runPromise(fs.readdirWithTypes(root))
+      expect([...typed].sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+        { name: "a.sh", isFile: true, isDirectory: false },
+        { name: "empty", isFile: false, isDirectory: true },
+        { name: "lib", isFile: false, isDirectory: true },
+      ])
+      await Effect.runPromise(fs.rm(at("lib/deep"), { recursive: true }))
+      expect(await listed(at("lib"))).toEqual([])
+    })
+
     it("measures a folder all the way down, its folders too, and stops once past a bound", async () => {
       const { fs, root } = make()
       const at = (file: string) => path.join(root, file)
