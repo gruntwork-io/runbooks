@@ -325,17 +325,23 @@ const programFiles = (): ReadonlyArray<string> =>
       ),
   )
 
+const SPAWNER_FILES: ReadonlyArray<string> = [
+  "packages/core/src/services/ProcessSpawner.ts",
+  "packages/platform-node/src/layers/ChildProcessSpawner.ts",
+]
+
 const spawnsThroughSpawner = (text: string) =>
-  /\bProcessSpawner\b/.test(text) &&
-  (/\.\s*spawn\(/.test(text) ||
-    /\{[^{}]*\bspawn\b[^{}]*\}\s*=\s*(?:yield\*\s*)?ProcessSpawner\b/.test(text))
+  /\bProcessSpawner\b/.test(text) && /\bspawn\b/.test(text)
 
 describe("each spawn site", () => {
-  it("is found by a `.spawn(` on a ProcessSpawner and by a spawn taken out of one", () => {
+  it("is found in any file that names both ProcessSpawner and spawn, however spawn is taken out of one", () => {
     for (const text of [
       "const spawner = yield* ProcessSpawner\nspawner.spawn(command)",
       "const { spawn } = yield* ProcessSpawner\nspawn(command)",
       "const { spawn: start, other } = yield* ProcessSpawner",
+      "yield* ProcessSpawner.asEffect().pipe(Effect.flatMap(({ spawn }) => spawn(command)))",
+      "ProcessSpawner.use(({ spawn }) => spawn(command))",
+      "const s = yield* ProcessSpawner\nconst { spawn } = s\nspawn(command)",
     ])
       expect(spawnsThroughSpawner(text), text).toBe(true)
     for (const text of [
@@ -345,8 +351,16 @@ describe("each spawn site", () => {
       expect(spawnsThroughSpawner(text), text).toBe(false)
   })
 
-  const sites = programFiles().filter((file) =>
-    spawnsThroughSpawner(readFileSync(resolve(REPO_ROOT, file), "utf8")),
+  it("bars only the two files that define the spawner", () => {
+    for (const file of SPAWNER_FILES)
+      expect(spawnsThroughSpawner(readFileSync(resolve(REPO_ROOT, file), "utf8")), file).toBe(true)
+    expect(programFiles()).toEqual(expect.arrayContaining([...SPAWNER_FILES]))
+  })
+
+  const sites = programFiles().filter(
+    (file) =>
+      !SPAWNER_FILES.includes(file) &&
+      spawnsThroughSpawner(readFileSync(resolve(REPO_ROOT, file), "utf8")),
   )
 
   it("is run here, covered by a test it names, or exempt with its reason", () => {

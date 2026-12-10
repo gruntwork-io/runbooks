@@ -10,6 +10,7 @@ import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSy
 import {
   caseFoldingContract,
   fileSystemContract,
+  type VolumeFolds,
 } from "@runbooks/core/test-utils/fileSystemContract"
 import {
   type FolderReader,
@@ -44,10 +45,24 @@ fileSystemContract("on disk", (links = {}) => {
   }
 })
 
+const volumeFolds = (): VolumeFolds => {
+  const probe = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "runbooks-fold-"))
+  try {
+    nodeFs.writeFileSync(nodePath.join(probe, "Probe.txt"), "")
+    nodeFs.writeFileSync(nodePath.join(probe, "caf\u00e9.txt"), "")
+    return {
+      case: nodeFs.existsSync(nodePath.join(probe, "probe.txt")),
+      unicode: nodeFs.existsSync(nodePath.join(probe, "cafe\u0301.txt")),
+    }
+  } finally {
+    nodeFs.rmSync(probe, { recursive: true, force: true })
+  }
+}
+
 caseFoldingContract(
   "on disk",
   () => ({ fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)), root }),
-  true,
+  volumeFolds(),
 )
 
 const readUpTo = (path: string, maxBytes: number) =>

@@ -56,7 +56,7 @@ export const testBash = (
       const ended = yield* Deferred.make<number>()
       if (plan.exit !== "never") yield* Deferred.succeed(ended, plan.exit ?? 0)
       return {
-        output: Stream.fromIterable(plan.prints ?? []),
+        output: Stream.suspend(() => Stream.fromIterable(killed ? [] : (plan.prints ?? []))),
         exitCode: Effect.tap(Deferred.await(ended), () => Effect.sync(() => (exited = true))),
         overMemoryLimit: Effect.succeed(false),
         kill: Effect.suspend(() => {

@@ -3,17 +3,30 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { Effect } from "effect"
-import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
+import { eventually } from "@runbooks/core/test-utils/eventually"
 import { processSpawnerContract } from "@runbooks/core/test-utils/processSpawnerContract"
 import { ChildProcessSpawnerLive, openFileTail, TAIL_CHUNK_BYTES } from "./ChildProcessSpawner.ts"
 
 processSpawnerContract("on this machine", () => {
-  const spawn = (command: string, args: string[]) =>
+  const spawn = (command: string, args: string[], options?: SpawnOptions) =>
     Effect.flatMap(Effect.provide(ProcessSpawner, ChildProcessSpawnerLive), (spawner) =>
-      spawner.spawn(command, args),
+      spawner.spawn(command, args, options),
     )
+  const printedOnce = Effect.gen(function* () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spawner-contract-"))
+    yield* Effect.addFinalizer(() => Effect.sync(() => fs.rmSync(dir, { recursive: true })))
+    const logFilePath = path.join(dir, "output.log")
+    const process = yield* spawn("sh", ["-c", "echo started; exec sleep 30"], { logFilePath })
+    yield* eventually(
+      Effect.sync(() => (fs.existsSync(logFilePath) ? fs.readFileSync(logFilePath, "utf8") : "")),
+      (log) => log === "started\n",
+    )
+    return process
+  })
   return {
     running: spawn("sleep", ["30"]),
+    printed: printedOnce,
     ended: spawn("echo", ["done"]),
   }
 })

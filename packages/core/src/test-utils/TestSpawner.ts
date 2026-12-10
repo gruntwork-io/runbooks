@@ -73,6 +73,7 @@ export interface ControlledProcess {
   readonly command: string
   readonly args: string[]
   readonly options: SpawnOptions | undefined
+  readonly print: (line: OutputLine) => void
   readonly finish: (exitCode: number, lines?: OutputLine[], overMemory?: true) => void
   readonly completeSpawn: () => void
   readonly killed: () => boolean
@@ -89,6 +90,7 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
         let killed = false
         let ended = false
         let overMemory = false
+        const printed: OutputLine[] = []
         let finish!: (result: { exitCode: number; lines: OutputLine[] }) => void
         const exited = new Promise<{ exitCode: number; lines: OutputLine[] }>((resolve) => {
           finish = (result) => {
@@ -113,9 +115,12 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
           command,
           args,
           options,
+          print: (line) => {
+            if (!ended) printed.push(line)
+          },
           finish: (exitCode, lines = [], over) => {
             overMemory = over === true
-            finish({ exitCode, lines })
+            finish({ exitCode, lines: [...printed, ...lines] })
           },
           completeSpawn,
           killed: () => killed,

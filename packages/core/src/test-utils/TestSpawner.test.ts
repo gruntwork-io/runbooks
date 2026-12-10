@@ -12,6 +12,9 @@ processSpawnerContract("the controlled spawner", () => {
   )
   return {
     running: spawn,
+    printed: Effect.tap(spawn, () =>
+      Effect.sync(() => processes.at(-1)?.print({ line: "started", source: "stdout" })),
+    ),
     ended: Effect.tap(spawn, () =>
       Effect.sync(() => processes.at(-1)?.finish(0, [{ line: "done", source: "stdout" }])),
     ),
@@ -25,6 +28,10 @@ processSpawnerContract("the bash spawner", () => {
   return {
     running: Effect.suspend(() => {
       next = () => ({ exit: "never" })
+      return spawn
+    }),
+    printed: Effect.suspend(() => {
+      next = () => ({ exit: "never", prints: [{ line: "started", source: "stdout" }] })
       return spawn
     }),
     ended: Effect.suspend(() => {

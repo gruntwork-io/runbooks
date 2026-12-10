@@ -324,19 +324,17 @@ export function fileSystemContract(
   })
 }
 
+export interface VolumeFolds {
+  readonly case: boolean
+  readonly unicode: boolean
+}
+
 export function caseFoldingContract(
   name: string,
   make: () => FileSystemSubject,
-  volumeMayNotFold: boolean,
+  folds: VolumeFolds,
 ): void {
   describe(`${name}: names that fold`, () => {
-    const foldsTo = async ({ fs, root }: FileSystemSubject, made: string, asked: string) => {
-      await Effect.runPromise(fs.writeFile(path.join(root, made), "probe"))
-      const there = await Effect.runPromise(fs.exists(path.join(root, asked)))
-      await Effect.runPromise(fs.rm(path.join(root, made)))
-      return there
-    }
-
     const oneFile = async ({ fs, root }: FileSystemSubject, made: string, asked: string) => {
       const at = (file: string) => path.join(root, file)
       await Effect.runPromise(fs.writeFile(at(made), "first"))
@@ -350,18 +348,116 @@ export function caseFoldingContract(
       expect(await Effect.runPromise(fs.readdir(root))).toEqual([made])
     }
 
-    it("reads and writes one file, with one identity and the name it was made with, by names that differ in case", async () => {
-      const subject = make()
-      if (volumeMayNotFold && !(await foldsTo(subject, "Probe.txt", "probe.txt"))) return
-      await oneFile(subject, "README.txt", "readme.txt")
-    })
+    const appendedFile = async ({ fs, root }: FileSystemSubject, made: string, asked: string) => {
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(fs.writeFile(at(made), "a"))
+      await Effect.runPromise(fs.appendFile(at(asked), "b"))
+      expect(await Effect.runPromise(fs.readFile(at(made)))).toBe("ab")
+      expect(await Effect.runPromise(fs.readFile(at(asked)))).toBe("ab")
+      expect(await Effect.runPromise(fs.readdir(root))).toEqual([made])
+      expect(await Effect.runPromise(fs.readdirWithTypes(root))).toEqual([
+        { name: made, isFile: true, isDirectory: false },
+      ])
+      expect(await Effect.runPromise(fs.realpath(at(asked)))).toBe(at(made))
+      expect(await Effect.runPromise(fs.isSymbolicLink(at(asked)))).toBe(false)
+    }
 
-    it("reads and writes one file, with one identity and the name it was made with, by names that differ in Unicode normalization", async () => {
-      const subject = make()
-      const composed = "caf\u00e9.txt"
-      const decomposed = "cafe\u0301.txt"
-      if (volumeMayNotFold && !(await foldsTo(subject, composed, decomposed))) return
-      await oneFile(subject, composed, decomposed)
-    })
+    const oneFolder = async (
+      { fs, root }: FileSystemSubject,
+      made: string,
+      sub: string,
+      asking: (name: string) => string,
+    ) => {
+      const at = (file: string) => path.join(root, file)
+      const asked = asking(made)
+      const askedSub = asking(sub)
+      const byName = <A extends { readonly name: string }>(entries: ReadonlyArray<A>) =>
+        [...entries].sort((a, b) => (a.name < b.name ? -1 : 1))
+      const refusal = async (file: string) => {
+        const result = await Effect.runPromise(Effect.result(fs.mkdir(at(file))))
+        return result._tag === "Failure" ? result.failure._tag : "made"
+      }
+      await Effect.runPromise(fs.mkdir(at(made)))
+      expect(await refusal(asked)).toBe("FileWriteError")
+      await Effect.runPromise(fs.mkdir(at(`${made}/${sub}/Deep`), { recursive: true }))
+      expect(await refusal(`${asked}/${askedSub}`)).toBe("FileWriteError")
+      await Effect.runPromise(fs.mkdir(at(`${asked}/${askedSub}`), { recursive: true }))
+      expect(await Effect.runPromise(fs.exists(at(`${made}/${sub}/Deep`)))).toBe(true)
+      await Effect.runPromise(fs.writeFile(at(`${made}/a.txt`), "a"))
+      await Effect.runPromise(fs.writeFile(at(`${asked}/${askedSub}/b.txt`), "b"))
+      expect(await Effect.runPromise(fs.readdir(root))).toEqual([made])
+      expect([...(await Effect.runPromise(fs.readdir(at(asked))))].sort()).toEqual(
+        [sub, "a.txt"].sort(),
+      )
+      expect(byName(await Effect.runPromise(fs.readdirWithTypes(at(asked))))).toEqual(
+        byName([
+          { name: sub, isFile: false, isDirectory: true },
+          { name: "a.txt", isFile: true, isDirectory: false },
+        ]),
+      )
+      const walked = await Effect.runPromise(Stream.runCollect(fs.walk(at(asked))))
+      expect(
+        walked
+          .filter((entry) => entry.isFile)
+          .map((entry) => entry.path)
+          .sort(),
+      ).toEqual([at(`${asked}/${sub}/b.txt`), at(`${asked}/a.txt`)].sort())
+      expect(await Effect.runPromise(fs.isContainedInReal(at(`${asked}/a.txt`), at(made)))).toBe(
+        true,
+      )
+      expect(await Effect.runPromise(fs.isContainedInReal(at(`${made}/a.txt`), at(asked)))).toBe(
+        true,
+      )
+      await Effect.runPromise(fs.rm(at(asked), { recursive: true, force: true }))
+      expect(await Effect.runPromise(fs.exists(at(made)))).toBe(false)
+      await Effect.runPromise(fs.mkdir(at(asked)))
+      await Effect.runPromise(fs.writeFile(at(`${asked}/c.txt`), "c"))
+      expect(await Effect.runPromise(fs.readdir(root))).toEqual([asked])
+    }
+
+    const composed = "caf\u00e9.txt"
+    const decomposed = "cafe\u0301.txt"
+
+    it.skipIf(!folds.case)(
+      "reads and writes one file, with one identity and the name it was made with, by names that differ in case",
+      async () => {
+        await oneFile(make(), "README.txt", "readme.txt")
+      },
+    )
+
+    it.skipIf(!folds.unicode)(
+      "reads and writes one file, with one identity and the name it was made with, by names that differ in Unicode normalization",
+      async () => {
+        await oneFile(make(), composed, decomposed)
+      },
+    )
+
+    it.skipIf(!folds.case)(
+      "appends to one file, lists it once and resolves it to the name it was made with, by names that differ in case",
+      async () => {
+        await appendedFile(make(), "README.txt", "readme.txt")
+      },
+    )
+
+    it.skipIf(!folds.unicode)(
+      "appends to one file, lists it once and resolves it to the name it was made with, by names that differ in Unicode normalization",
+      async () => {
+        await appendedFile(make(), composed, decomposed)
+      },
+    )
+
+    it.skipIf(!folds.case)(
+      "makes, lists and walks one folder, and holds the files in it, by names that differ in case",
+      async () => {
+        await oneFolder(make(), "Docs", "Sub", (part) => part.toLowerCase())
+      },
+    )
+
+    it.skipIf(!folds.unicode)(
+      "makes, lists and walks one folder, and holds the files in it, by names that differ in Unicode normalization",
+      async () => {
+        await oneFolder(make(), "d\u00e9", "s\u00fcb", (part) => part.normalize("NFD"))
+      },
+    )
   })
 }

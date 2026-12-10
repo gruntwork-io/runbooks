@@ -7,5 +7,5 @@ caseFoldingContract(
     fs: caseFoldingFileSystem({}, ["/rb"]),
     root: "/rb",
   }),
-  false,
+  { case: true, unicode: true },
 )
