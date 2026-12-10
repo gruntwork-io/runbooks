@@ -150,6 +150,25 @@
                 "name": "node:process",
                 "importNames": ["stdout"],
                 "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              },
+              {
+                "name": "effect/Console",
+                "importNames": [
+                  "log",
+                  "info",
+                  "debug",
+                  "table",
+                  "dir",
+                  "dirxml",
+                  "group",
+                  "time",
+                  "timeLog",
+                  "count",
+                  "trace",
+                  "withGroup",
+                  "withTime"
+                ],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
               }
             ]
           }
@@ -188,6 +207,25 @@
               {
                 "name": "node:process",
                 "importNames": ["stdout"],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              },
+              {
+                "name": "effect/Console",
+                "importNames": [
+                  "log",
+                  "info",
+                  "debug",
+                  "table",
+                  "dir",
+                  "dirxml",
+                  "group",
+                  "time",
+                  "timeLog",
+                  "count",
+                  "trace",
+                  "withGroup",
+                  "withTime"
+                ],
                 "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
               }
             ],
@@ -242,6 +280,25 @@
               {
                 "name": "node:process",
                 "importNames": ["stdout"],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              },
+              {
+                "name": "effect/Console",
+                "importNames": [
+                  "log",
+                  "info",
+                  "debug",
+                  "table",
+                  "dir",
+                  "dirxml",
+                  "group",
+                  "time",
+                  "timeLog",
+                  "count",
+                  "trace",
+                  "withGroup",
+                  "withTime"
+                ],
                 "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
               }
             ]
@@ -1121,7 +1178,7 @@
           },
           {
             "object": "Console",
-            "property": "groupCollapsed",
+            "property": "withGroup",
             "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
           },
           {
@@ -1136,7 +1193,7 @@
           },
           {
             "object": "Console",
-            "property": "timeEnd",
+            "property": "withTime",
             "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
           },
           {
