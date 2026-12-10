@@ -712,7 +712,7 @@ export type PartValues = Readonly<
 
 /**
  * Puts `values` in the fields they name. A value an agent enters is reviewed;
- * one a person changes is not, since the agent has not seen it. A field
+ * one a person enters is not, since the agent has not seen it. A field
  * nobody may change, an inherited one among them, one only the block's view
  * sets that an agent sends, or one the form lacks, keeps its value, and is
  * rejected with the reason.
@@ -761,15 +761,11 @@ export function enter(
       (refusalFor(entry.field) ?? tooManyFor(entry.field, sentValue)) !== undefined
     )
       return entry
-    const value = fill(entry.field, sentValue)
-    const changed =
-      !sameValue(revealed(entry), value === undefined ? undefined : reveal(value)) ||
-      entry.entered.size > 0
     return {
       ...entry,
-      value,
+      value: fill(entry.field, sentValue),
       entered: NONE_ENTERED,
-      reviewed: reviewedAfter(entry, origin, changed),
+      reviewed: reviewedAfter(origin),
     }
   })
   const withParts = enterParts(valued, parts, origin, settable, inherited)
@@ -796,8 +792,8 @@ function tooManyFor(field: Field, value: FieldValue): string | undefined {
 /**
  * Puts each of `parts` in place of its part of the template its field
  * holds (`holdsOf`), or takes the value entered there out (`null`), as a
- * value is entered: reviewed for an agent, not for a person who changes
- * it. A field `enter` would reject, a sensitive one, whose parts no view
+ * value is entered: reviewed for an agent, not for a person who enters
+ * one. A field `enter` would reject, a sensitive one, whose parts no view
  * shows, one that holds no template, and a part its template does not
  * have, are rejected with the reason, and nothing of the field's parts is
  * entered. A part's value is text, never rendered, and a secret wherever
@@ -823,13 +819,7 @@ function enterParts(
     for (const { key, value } of sent)
       if (value === null) entered.delete(key)
       else entered.set(key, hold(false, value))
-    const changed =
-      entered.size !== entry!.entered.size ||
-      Array.from(entered).some(([key, held]) => {
-        const before = entry!.entered.get(key)
-        return before === undefined || reveal(before) !== reveal(held)
-      })
-    entries.set(name, { ...entry!, entered, reviewed: reviewedAfter(entry!, origin, changed) })
+    entries.set(name, { ...entry!, entered, reviewed: reviewedAfter(origin) })
   }
   return { form: form.map((entry) => entries.get(entry.field.name)!), rejected }
 }
@@ -952,12 +942,12 @@ export const resumeValues = (form: Form, saved: SavedValues): Form => {
   })
 }
 
-function reviewedAfter(entry: Entry, origin: Origin, changed: boolean): boolean {
+function reviewedAfter(origin: Origin): boolean {
   switch (origin) {
     case "agent":
       return true
     case "person":
-      return entry.reviewed && !changed
+      return false
   }
 }
 
