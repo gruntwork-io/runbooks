@@ -34,7 +34,7 @@ The other folders:
 
 ## The baseline
 
-`baseline/` names tests and code of 0.35 and earlier, whose tree (electron, src, cli, web and test at the repository's root) is deleted: each of its e2e specs with the specs in `e2e/` that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name those specs too), each of its security tests with the test that ports it (`baseline/security-tests.ts`), and each behaviour that changed since (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). Their old paths are data there, naming what was ported. A comment may cite where a port came from.
+`baseline/` names tests and code of 0.35 and earlier, whose tree (electron, src, cli, web and test at the repository's root) is deleted: each of its e2e specs with the specs in `e2e/` that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name those specs too), each of its security tests with the test that ports it (`baseline/security-tests.ts`), and each behaviour that changed since (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). Their old paths are data there, naming what was ported.
 
 ## Tooling
 
