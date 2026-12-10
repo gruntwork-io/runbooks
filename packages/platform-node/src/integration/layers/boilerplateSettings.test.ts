@@ -174,6 +174,36 @@ const VARIABLES: ReadonlyArray<VariableCase> = [
     valid: false,
     at: [3, "must be a whole number"],
   },
+  {
+    label: "options with no value on a string",
+    lines: ["- name: Value", "  options:", "  default: x"],
+    valid: false,
+    at: [3, "`options`"],
+  },
+  {
+    label: "options: [a, b] on a string",
+    lines: ["- name: Value", "  options: [a, b]", "  default: a"],
+    valid: false,
+    at: [3, "`options`"],
+  },
+  {
+    label: "options: [] on a string",
+    lines: ["- name: Value", "  options: []", "  default: x"],
+    valid: false,
+    at: [3, "`options`"],
+  },
+  {
+    label: "options with no value on an int",
+    lines: ["- name: Value", "  type: int", "  options:", "  default: 1"],
+    valid: false,
+    at: [4, "`options`"],
+  },
+  {
+    label: "options with no value on an enum",
+    lines: ["- name: Value", "  type: enum", "  options:", "  default: x"],
+    valid: false,
+    at: [4, "`options`"],
+  },
 ]
 
 /** The template folders that declare the variable, each in another place. */
@@ -479,4 +509,19 @@ describe.each([
       expect(message).toContain(`isn't valid at line ${line}: `)
       expect(message).toContain(says)
     })
+})
+
+// Runbooks rewrites these for Boilerplate before it renders (boilerplateOptionsConfig).
+describe("an enum's options as only Runbooks writes them", () => {
+  const OWN_FORMS = [
+    ["from a block's output", '  options: "{{ fromJson .outputs.pick.choices }}"'],
+    ["as values with labels", "  options: [{value: a, label: A}, {value: b, label: B}]"],
+  ] as const
+
+  for (const [label, line] of OWN_FORMS)
+    for (const place of Object.keys(PLACES) as ReadonlyArray<keyof typeof PLACES>)
+      it(`${label}, in ${place}: the render check takes it`, async () => {
+        const dir = PLACES[place](["- name: Value", "  type: enum", line, "  default: a"])
+        expect(await checked(dir)).toBeUndefined()
+      })
 })
