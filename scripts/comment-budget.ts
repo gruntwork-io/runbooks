@@ -472,14 +472,8 @@ function analyzeLineRule(source: string, justfile: boolean): Analysis {
 }
 
 function analyze(file: string, source: string): Analysis {
-  const tools = toolsOrThrow()
-  try {
-    const analysis = analyzeWith(tools, file, source)
-    return analysis.problem === undefined ? analysis : { classes: [], problem: analysis.problem }
-  } catch (error) {
-    const reason = error instanceof Error ? error.message.split("\n")[0] : String(error)
-    return { classes: [], problem: `the parser threw: ${reason}` }
-  }
+  const analysis = analyzeWith(toolsOrThrow(), file, source)
+  return analysis.problem === undefined ? analysis : { classes: [], problem: analysis.problem }
 }
 
 function analyzeWith(tools: Tools, file: string, source: string): Analysis {
