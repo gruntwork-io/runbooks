@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { createRequire } from "node:module"
 import { Effect, Logger, Option, Redacted, References } from "effect"
 import { SessionCipher, type SessionCipherShape } from "@runbooks/core/services/SessionCipher"
 import {
@@ -8,38 +9,35 @@ import {
   safeStorageCipher,
 } from "./sessionCipher.ts"
 
-// The cipher over stand-ins for Electron's safeStorage, which behave as
-// Electron 45's does on each platform.
+const CHECKED_ON_ELECTRON = 45
+
+it("has stand-ins for safeStorage that were checked against the Electron installed", () => {
+  const { version }: { readonly version: string } = createRequire(import.meta.url)(
+    "electron/package.json",
+  )
+  expect(
+    Number(version.split(".")[0]),
+    `Electron is ${version}; recheck fakeSafeStorage's backends and what it throws on each platform, then update CHECKED_ON_ELECTRON`,
+  ).toBe(CHECKED_ON_ELECTRON)
+})
 
 const SECRET = "the-secret-access-key-0001"
 
 const MARK = Buffer.from("v10")
 
-/** Each byte XORed with a mask that varies with its position: its own inverse. */
 const scramble = (bytes: Buffer) => bytes.map((byte, i) => byte ^ ((i * 7 + 13) & 0xff))
 
-/** What `fakeSafeStorage` makes of `text`: marked and scrambled, so no plaintext shows. */
 const scrambled = (text: string) => Buffer.concat([MARK, scramble(Buffer.from(text))])
 
 interface FakeOptions {
   readonly platform: NodeJS.Platform
-  /** Linux's: `gnome_libsecret` unless given. */
   readonly backend?: string
-  /** Whether the system's key store gives a key. True unless given. */
   readonly keyStore?: boolean
-  /** Replaces encryptString, as a refused Keychain prompt does. */
   readonly encryptString?: (plainText: string) => Buffer
-  /** Replaces decryptString. */
   readonly decryptString?: (encrypted: Buffer) => string
 }
 
-/**
- * A stand-in for Electron's safeStorage on `platform`. On Linux's
- * basic_text backend it reports encryption only once plain-text encryption
- * is set, with the hardcoded key, as Electron does; off Linux,
- * getSelectedStorageBackend is not a function, as in Electron. Encrypting or
- * decrypting when it reports no encryption throws, as Electron's does.
- */
+/** As in Electron: no getSelectedStorageBackend off Linux, and encrypting when it reports no encryption throws. */
 function fakeSafeStorage(options: FakeOptions): SafeStorage {
   const { platform, backend = "gnome_libsecret", keyStore = true } = options
   let plainText = false
@@ -71,7 +69,6 @@ function fakeSafeStorage(options: FakeOptions): SafeStorage {
   }
 }
 
-/** Runs `use` with the cipher over `safeStorage`, and gives what it gave and every line logged, at every level. */
 function withCipher<A>(
   safeStorage: SafeStorage,
   options: SafeStorageCipherOptions,
@@ -91,7 +88,6 @@ function withCipher<A>(
   return { result, logged }
 }
 
-/** What the cipher gives for encrypting SECRET, and for decrypting what `safeStorage` made of it. */
 const bothWays = (cipher: SessionCipherShape) =>
   Effect.all({
     encrypted: cipher.encrypt(Redacted.make(SECRET)),
@@ -134,7 +130,6 @@ describe("the app's session cipher", () => {
     const options = { platform: "linux", insecureKey: false } as const
     const basicText = fakeSafeStorage({ platform: "linux", backend: "basic_text" })
     expect(withCipher(basicText, options, bothWays).result).toEqual(NOTHING)
-    // Nor once something else in main has let safeStorage use the hardcoded key.
     const allowed = fakeSafeStorage({ platform: "linux", backend: "basic_text" })
     allowed.setUsePlainTextEncryption(true)
     expect(withCipher(allowed, options, bothWays).result).toEqual(NOTHING)
@@ -147,7 +142,6 @@ describe("the app's session cipher", () => {
       encrypted: Option.some(new Uint8Array(scrambled(SECRET))),
       decrypted: Option.some(SECRET),
     })
-    // It stands in for no key store that gives no key: a locked secret service, or macOS's or Windows'.
     for (const platform of ["linux", "darwin", "win32"] as const) {
       const noKey = fakeSafeStorage({ platform, keyStore: false })
       expect(withCipher(noKey, { platform, ...asked }, bothWays).result).toEqual(NOTHING)

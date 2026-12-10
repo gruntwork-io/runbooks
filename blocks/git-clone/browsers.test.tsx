@@ -7,11 +7,6 @@ import type { LookedUp } from "@runbooks/ui/lookup"
 import { installDom } from "@runbooks/ui/test-dom"
 import { type BrowseReply, BrowseRequest } from "./browse.ts"
 
-// GitClone's repository browsers, and the note under its Git URL, as a person
-// uses them in a jsdom page (test-dom.ts): the view asks its block's lookup
-// for what the account can see, over a fake that answers as a test says,
-// and sets the Git URL and Ref through SetValues. The engine's side of the
-// lookup is lookup.test.ts's; the form they are drawn in, the frame's.
 const uninstall = installDom()
 afterAll(uninstall)
 const {
@@ -28,7 +23,6 @@ const { GitCloneView } = await import("./View.tsx")
 afterEach(cleanup)
 afterEach(() => jest.useRealTimers())
 
-/** What the view sets in the form (`ViewProps.act`). */
 interface ViewRequest {
   readonly _tag: "SetValues"
   readonly values: Readonly<Record<string, string>>
@@ -37,7 +31,6 @@ interface ViewRequest {
 const status = Schema.decodeUnknownSync(BlockStatus)
 const IDLE = status({ _tag: "Idle" })
 
-/** The form's field `name`, as the engine sends it, holding `value` and the runbook's `fallback`. */
 const field = (name: string, value: string, fallback?: string) =>
   Schema.decodeUnknownSync(FieldView)({
     name,
@@ -73,7 +66,6 @@ const repository = (
   ...(more.defaultBranch === undefined ? {} : { defaultBranch: more.defaultBranch }),
 })
 
-/** What a fake account holds: each owner's repositories, and each repository's refs. */
 interface Account {
   readonly source: BrowseReply
   readonly owners: ReadonlyArray<ReturnType<typeof owner>>
@@ -138,7 +130,6 @@ const GITLAB: Account = {
   },
 }
 
-/** The reply of `account` to `request`, as the block's lookup gives it. */
 const answerOf = (account: Account, request: BrowseRequest): LookedUp => {
   switch (request._tag) {
     case "Source":
@@ -173,18 +164,10 @@ const answerOf = (account: Account, request: BrowseRequest): LookedUp => {
   }
 }
 
-/** What answers each request the view asks of its block's lookup: an account, or a test's own answers. */
 type Answers = Account | ((request: BrowseRequest) => LookedUp)
 
-/** What a held request is answered with, from the request it was. */
 type Reply = (request: BrowseRequest) => LookedUp
 
-/**
- * A fake of the block's lookup: answers each request from `answers`, a turn
- * later, and keeps each one asked and each one the view stopped waiting
- * for. A request `holds` names is not answered until the test says
- * (`reply`), which may be after the view moved on.
- */
 const lookingUp = (answers: Answers, holds: (request: BrowseRequest) => boolean) => {
   const asked: BrowseRequest[] = []
   const stopped: BrowseRequest[] = []
@@ -216,22 +199,17 @@ interface DrawOptions {
   readonly prefilled?: string
   readonly shown?: BlockStatus
   readonly instructionMode?: boolean
-  /** The requests the lookup holds until the test answers them. */
   readonly holds?: (request: BrowseRequest) => boolean
 }
 
 interface Drawn {
   readonly sent: ViewRequest[]
   readonly asked: BrowseRequest[]
-  /** The requests the view stopped waiting for, in the order it stopped. */
   readonly stopped: BrowseRequest[]
-  /** Answers each held request `matches` finds, as a forge's answer that comes now, though the view stopped waiting for it. */
   readonly reply: (matches: (request: BrowseRequest) => boolean, answer: Reply) => Promise<void>
-  /** Draws the view again as `options` say, as the frame does when the block's status changes. */
   readonly redraw: (options: DrawOptions) => void
 }
 
-/** The view over `answers`, its form holding `urlValue` and `refValue`, its block as `shown` and the runbook's URL `prefilled`. */
 function draw(answers: Answers, options: DrawOptions = {}): Drawn {
   const sent: ViewRequest[] = []
   const { lookup, asked, stopped, reply } = lookingUp(answers, options.holds ?? (() => false))
@@ -266,7 +244,6 @@ const sentValues = (sent: ReadonlyArray<ViewRequest>) => sent.map((request) => r
 
 const browserButton = (name: RegExp | string) => screen.findByRole("button", { name })
 
-/** Opens the combobox that says `name` and picks the option `option` in its list. */
 async function pickIn(user: ReturnType<typeof userEvent.setup>, name: RegExp, option: RegExp) {
   await user.click(await screen.findByRole("combobox", { name }))
   await user.click(await screen.findByRole("option", { name: option }))
@@ -274,7 +251,6 @@ async function pickIn(user: ReturnType<typeof userEvent.setup>, name: RegExp, op
 
 describe("the GitHub browser", () => {
   it("draws nothing until the account is signed in, and nothing for a block with no forge to browse", async () => {
-    // Waiting for the git credential the block names: its lookup would be refused.
     const { asked: askedBlocked } = draw(GITHUB, {
       shown: status({
         _tag: "Blocked",
@@ -290,14 +266,13 @@ describe("the GitHub browser", () => {
     expect(screen.queryByRole("button", { name: /Browse/ })).toBeNull()
   })
 
-  it("asks which forge it is for once the block can run, and draws today's collapsed button under the Git URL, with the host's URL in its box", async () => {
+  it("asks which forge it is for once the block can run, and draws a collapsed button under the Git URL, with the host's URL in its box", async () => {
     const { asked } = draw(GITHUB)
     expect(await browserButton("Browse GitHub repositories")).toBeTruthy()
     expect(asked).toEqual([{ _tag: "Source" }])
     const slot = screen.getByTestId("slot-gitUrl")
     expect(slot.getAttribute("data-placeholder")).toBe("https://github.com/org/repo.git")
     expect(inside(slot).getByRole("button", { name: "Browse GitHub repositories" })).toBeTruthy()
-    // Nothing is listed until it opens.
     expect(asked).toHaveLength(1)
   })
 
@@ -315,7 +290,6 @@ describe("the GitHub browser", () => {
       "empty",
     ])
     expect(asked.map(({ _tag }) => _tag)).toEqual(["Source", "Owners", "Repositories"])
-    // The window's `.block` is a block's own frame, a card: nothing of the browser may take its class.
     expect(screen.getByTestId("slot-gitUrl").querySelector(".block")).toBeNull()
   })
 
@@ -332,7 +306,6 @@ describe("the GitHub browser", () => {
         { ref: "main" },
       ]),
     )
-    // The ref is listed: branches, then tags, the default branch badged.
     await user.click(await screen.findByRole("combobox", { name: /main/ }))
     const [heading, ...rest] = await screen.findAllByRole("option")
     expect(heading?.textContent).toContain("main")
@@ -360,7 +333,6 @@ describe("the GitHub browser", () => {
     await user.click(await screen.findByRole("combobox", { name: /main/ }))
     await user.click(await screen.findByRole("option", { name: "release" }))
     await pickIn(user, /infra/, /infra/)
-    // The URL is set again, and the Ref left as the person set it.
     expect(sentValues(sent).at(-1)).toEqual({ gitUrl: "https://github.com/acme/infra" })
     expect(
       sentValues(sent)
@@ -467,8 +439,6 @@ const fromAccount =
     answerOf(account, request)
 
 describe("the browsers, while a list is on the way", () => {
-  // The frame stops the ask of a list the view moved on from, and is told nothing after. An
-  // answer that lands between the view drawing the new list and that stop is still not its.
   it("shows the repositories of the organization picked last, not those an answer for the one before brings", async () => {
     const user = userEvent.setup()
     const { reply } = draw(GITHUB, {
@@ -563,7 +533,6 @@ describe("the browsers, while a list is on the way", () => {
       holds: (request) => request._tag === "Source" && ++sources > 1,
     })
     await user.click(await browserButton("Browse GitHub repositories"))
-    // The block waits for its sign-in, and then can run: the forge is asked again.
     redraw({
       shown: status({
         _tag: "Blocked",
@@ -584,7 +553,6 @@ describe("the browsers, while a list is on the way", () => {
 })
 
 describe("the browsers' search, over a list the lookup cut and one it did not", () => {
-  /** Opens the repositories of `acme`, with the clock the test's. */
   async function openRepositories(account: Account) {
     const user = userEvent.setup()
     const drawn = draw(account)
@@ -648,11 +616,6 @@ describe("the note under the Git URL, while the block runs", () => {
 })
 
 describe("the browsers, for names a forge gives", () => {
-  // Anyone with push access names a branch or a tag, and a forge's own
-  // rules let a name hold characters no reader sees or that reorder what is
-  // read around them. The list and the box that shows a name mark each,
-  // as a form's `<select>` of a folder's names does; the form is filled with
-  // the name as the forge gave it.
   const ORGANIZATION = "ac\u202Eme"
   const REPOSITORY = `${ORGANIZATION}/in\u200Bfra`
   const REVERSED_BRANCH = "rel\u202Ee-gnp"
@@ -733,7 +696,6 @@ describe("the GitLab browser", () => {
     await user.click(await browserButton("Browse GitLab projects"))
     await user.click(await screen.findByRole("combobox", { name: /Select group/ }))
     const groups = await screen.findAllByRole("option")
-    // The personal namespace carries its mark.
     expect(groups.map((option) => option.textContent)).toEqual([
       "adapersonal",
       "acme",

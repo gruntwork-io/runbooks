@@ -6,7 +6,6 @@ import type { ConfigError } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { parseRunbook } from "./parse.ts"
 
-/** One block per paragraph. */
 const parse = (blocks: ReadonlyArray<string>) =>
   parseRunbook(blocks.join("\n\n"), TOY_REGISTRY, {
     file: "demo/runbook.mdx",
@@ -28,7 +27,6 @@ const errors = (blocks: ReadonlyArray<string>): ReadonlyArray<ConfigError> => {
 const brief = (found: ReadonlyArray<ConfigError>) =>
   found.map((e) => [e.code, e.location.span.start.line, e.message] as const)
 
-/** From, to and source of each edge. */
 const edges = (doc: RunbookDocument) => doc.edges.map((edge) => [edge.from, edge.to, edge.source])
 
 const id = Schema.decodeSync(BlockId)
@@ -75,7 +73,6 @@ describe("the reference graph", () => {
     const doc = parsed([
       '<Run id="build" command="make" outputs={["path"]} />',
       '<Note title="Built {{ .outputs.build.path }}" description="See {{ .outputs.build.path }}" confirmationText="Got {{ .outputs.build.path }}" />',
-      // A task's title, and one that shows the task's own output, which waits for nothing.
       '<Run id="ship" title="Ship {{ .outputs.build.path }}" description="Shipped {{ .outputs.ship.path }}" command="ship" outputs={["path"]} />',
     ])
     expect(edges(doc)).toEqual([])
@@ -112,7 +109,6 @@ describe("the reference graph", () => {
       '<Publisher id="pick" outputs={{ PATH: "path" }} label="Under {{ .outputs.build.path }}" levels={["{{ .outputs.build.path }}"]}>\n```yaml\n- name: path\n  type: string\n```\n</Publisher>',
       '<CloudLogin id="cloud" region="{{ .outputs.build.path }}" />',
     ])
-    // Only the credential block's region, which its request is given, waits.
     expect(edges(doc)).toEqual([[3, 0, { _tag: "Output", key: "path", guarded: false }]])
     expect(doc.warnings).toEqual([])
   })
@@ -193,6 +189,30 @@ describe("the reference graph", () => {
   })
 
   describe("configuration errors", () => {
+    it("refuses an *AuthId that names a block giving environment variables of another scope or of none", () => {
+      expect(
+        brief(
+          errors([
+            '<CloudLogin id="aws" />',
+            '<Run id="env" command="ls" />',
+            '<Run id="a" command="ls" githubAuthId="aws" />',
+            '<Run id="b" command="ls" githubAuthId="env" />',
+          ]),
+        ),
+      ).toEqual([
+        [
+          "missingCapability",
+          5,
+          '`githubAuthId` on <Run id="a"> names <CloudLogin id="aws">, and `githubAuthId` names only a block that gives git credentials: <GitHubLogin>, <GitLogin>. To give the run the variables of <CloudLogin id="aws">, name it in `envFrom` in place of `githubAuthId`.',
+        ],
+        [
+          "missingCapability",
+          7,
+          '`githubAuthId` on <Run id="b"> names <Run id="env">, and `githubAuthId` names only a block that gives git credentials: <GitHubLogin>, <GitLogin>. To give the run the variables of <Run id="env">, name it in `envFrom` in place of `githubAuthId`.',
+        ],
+      ])
+    })
+
     it("refuses a reference to no block, with the nearest id", () => {
       const [missing] = errors([
         '<Run id="set-up" command="make" />',
@@ -338,7 +358,6 @@ describe("the reference graph", () => {
       ])
     })
 
-    // The outputs a block declares are the author's words too: a message that lists them quotes each as a name is.
     it("lists the outputs a block declares, each as a message names a name: its first 60 characters", () => {
       const long = "o".repeat(100_000)
       const [found, ...rest] = errors([
@@ -349,7 +368,6 @@ describe("the reference graph", () => {
       expect(found?.message).toEndWith(`It declares: \`${"o".repeat(60)}…\`, \`ok\`.`)
     })
 
-    // A name holds any text, a comma and a space too: a list of them shows where each starts and ends.
     it("delimits each output a block declares in the list, as the output it doesn't declare is", () => {
       const [found, ...rest] = errors([
         '<Run id="b" command="ls" outputs={["a, fake", "real"]} />',
@@ -359,7 +377,6 @@ describe("the reference graph", () => {
       expect(found?.message).toEndWith("doesn't declare `other`. It declares: `a, fake`, `real`.")
     })
 
-    // The message is plain text: a backtick in a name, doubled or not, ends the span it is in, so it is shown by its code point.
     it("shows a backtick in a declared output's name as its code point, so a name can't end its span and read as two", () => {
       const [found, ...rest] = errors([
         '<Run id="b" command="ls" outputs={["x`, `fake", "real"]} />',
@@ -374,8 +391,6 @@ describe("the reference graph", () => {
       expect(alone?.message).toEndWith("It declares: `<U+0060>`, `real`.")
     })
 
-    // A cycle names each block of its loop by its id, which the author wrote, of any length: each
-    // is quoted as a message quotes a name, so a loop of long ids is not as long as they are.
     it("names each block of a cycle as a message names an id: its first 60 characters", () => {
       const long = (letter: string) => letter.repeat(100_000)
       const cut = (letter: string) => `${letter.repeat(60)}…`
@@ -501,7 +516,6 @@ describe("the reference graph", () => {
           '`showWhenBlock` on <Run id="re-run"> names "re_run": that is this block. A block can\'t show by its own result.',
         location: { block: { tag: "Run", id: "re-run" }, prop: "showWhenBlock" },
       })
-      // A display block that names itself: at the prop that names it, never at its own `id`.
       const [display, ...others] = errors(['<When id="w" of="w" key="K" is={["x"]} />'])
       expect(others).toEqual([])
       expect(display).toMatchObject({
@@ -525,7 +539,6 @@ describe("the reference graph", () => {
           '`of` on <When> reads cloud.token, which <CloudLogin id="cloud"> declares sensitive. A show condition can\'t read a sensitive output, so nothing secret decides what shows.',
         ],
       ])
-      // A template reads it as any output, filled as `<redacted>`.
       expect(
         edges(parsed(['<CloudLogin id="cloud" />', '<Note title="{{ .outputs.cloud.token }}" />'])),
       ).toEqual([])

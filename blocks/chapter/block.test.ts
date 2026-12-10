@@ -17,24 +17,15 @@ import { chapter } from "./block.ts"
 
 type TreeNode = DocumentView["tree"]
 
-// Chapter through the engine, as a window sees it: the real parser and the
-// real session, over an in-memory file system, with the toy blocks for the
-// blocks written inside a chapter. A display block gives the runbook
-// nothing and has no lifecycle, so what there is to see is what the
-// document says of it and of its content, and the props it sends the view.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
 interface Opened {
   readonly document: DocumentView
-  /** What the window is sent for the block with id `block`. */
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** The session as the window is sent it, trusted first when `trusted`. */
   readonly session: Effect.Effect<SessionView, unknown>
 }
 
-/** A session of `runbook`, trusted when `trusted`: a display block needs no trust to be drawn. */
 const opened = <A>(
   runbook: string,
   use: (s: Opened) => Effect.Effect<A, unknown>,
@@ -75,7 +66,6 @@ const opened = <A>(
     ),
   )
 
-/** Each misconfigured block's errors, by its id: each error's code, line and message. */
 const errorsIn = (runbook: string) =>
   opened(runbook, ({ document }) =>
     Effect.succeed(
@@ -97,7 +87,6 @@ const errorsIn = (runbook: string) =>
     ),
   )
 
-/** The tree's top-level nodes, each as its type, and a block node's index. */
 const topLevel = (tree: TreeNode) =>
   (tree.children ?? []).map((node) =>
     node.type === "block" ? `block ${String(node["index"])}` : node.type,

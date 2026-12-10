@@ -1,17 +1,7 @@
-/**
- * The tests that cover a cell of the block coverage matrix (./coverage.ts)
- * that no fixture shows: reset, reload, trust, and what only a unit, engine
- * or e2e test drives. Each names its file and a test's title, as written,
- * which `ledgerProblems` checks is a test there that runs and asserts, and
- * is its block's. A reload here is also a session opened again with what
- * its blocks held.
- */
 import type { BlockClass } from "@runbooks/blocks-core/contract"
 import type { Interaction } from "./coverage.ts"
 
-/** A test, and the cells it covers: of the blocks it drives, by their tags, or of a class it drives a toy of. */
 export type LedgerEntry = {
-  /** From the root. */
   readonly file: string
   readonly title: string
   readonly covers: ReadonlyArray<Interaction>
@@ -41,7 +31,6 @@ const RELOAD = "packages/core/src/engine/reload.test.ts"
 const RESUME = "packages/core/src/engine/resume.test.ts"
 
 export const LEDGER: ReadonlyArray<LedgerEntry> = [
-  // Toys of a class, through the engine.
   toy(["task", "form"])(
     ["chapters"],
     "blocks/chapter/block.test.ts",
@@ -88,7 +77,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "brings a Ready login back Ready once trusted, its provider finding it in the values it gave",
   ),
 
-  // Command
   of(["Command"])(
     ["reloadEdit"],
     "blocks/command/block.test.ts",
@@ -115,14 +103,12 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "shows the blocks as they were left on the next launch, and starts them over after a reset",
   ),
 
-  // Inputs
   of(["Inputs"])(
     ["reloadEdit"],
     "e2e/saved-sessions.spec.ts",
     "a value typed into a trusted runbook's form is back once the app closes and opens it again",
   ),
 
-  // DirPicker
   of(["DirPicker"])(
     ["resetRerun"],
     "blocks/dir-picker/block.test.ts",
@@ -133,15 +119,12 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "blocks/dir-picker/block.test.ts",
     "names what its read does, for the trust prompt: it lists the folders under its root",
   ),
-  // The window draws no dropdown before trust, only the caption saying why. The block's own
-  // View test says so too, but the gate can't read a .tsx test as code (JSX).
   of(["DirPicker"])(
     ["trust"],
     "e2e/dir-picker.spec.ts",
     "root-dir: the dropdowns pick the Path, Submit gives PATH to the block that reads it, and Select takes PATH back",
   ),
 
-  // Iframe
   of(["Iframe"])(
     ["resetRerun"],
     "blocks/iframe/block.test.ts",
@@ -153,14 +136,12 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "with outputs, keeps its values and Submit across a reload that changes only its title, and starts over when its page does",
   ),
 
-  // Check
   of(["Check"])(
     ["trust"],
     "blocks/check/block.test.ts",
     "moves the document's hash when it changes",
   ),
 
-  // Finish
   of(["Finish"])(
     ["trust"],
     "blocks/finish/block.test.ts",
@@ -192,7 +173,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "a warning leaves the session to resume when the runbook opens again; a clean pass finishes it, so the next open is a new session",
   ),
 
-  // Prerequisites
   of(["Prerequisites"])(
     ["resetRerun"],
     "blocks/prerequisites/block.test.ts",
@@ -214,7 +194,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "shows what each check runs before it is trusted: the trust prompt names it, and its view lists its tools and their version commands",
   ),
 
-  // Template
   of(["Template"])(
     ["trust"],
     "blocks/template/block.test.ts",
@@ -236,7 +215,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "says a file it wrote again is modified",
   ),
 
-  // TemplateInline
   of(["TemplateInline"])(
     ["trust"],
     "blocks/template-inline/block.test.ts",
@@ -258,7 +236,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "says a file it wrote again is modified, and names one with no outputPath template.txt",
   ),
 
-  // GitClone
   of(["GitClone"])(
     ["resetRerun"],
     "blocks/git-clone/block.test.ts",
@@ -285,7 +262,7 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "fills a {{ }} in a prefilled prop from the forms it reads, and clones what it comes to",
   ),
 
-  // GitPullRequest and its aliases. A test never runs one, as it pushes.
+  // GitPullRequest and its aliases: a test never runs one, as it pushes.
   of(["GitPullRequest"])(
     ["formFeedsTask"],
     "blocks/git-pull-request/block.test.ts",
@@ -312,7 +289,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "names GitLabMergeRequest's form and button for a merge request",
   ),
 
-  // The credential blocks
   of(["AwsAuth"])(
     ["reloadEdit"],
     "blocks/aws-auth/block.test.ts",

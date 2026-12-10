@@ -13,8 +13,6 @@ import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// A form block's frame as a person uses it, in a jsdom page (testDom.ts):
-// what it draws from the engine's view, and what it asks the engine for.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
@@ -36,11 +34,9 @@ const placed = (kind: "form" | "task") =>
     effects: [],
   })
 
-/** The buttons that act on the block: none of its corner's, its ID badge, its mark and its fold. */
 const actionButtons = () =>
   screen.queryAllByRole("button").filter((b) => b.closest(".block-corner") === null)
 
-/** The form's one field, holding `value` if given. */
 const regionField = (value?: string) => ({
   name: "region",
   type: "string",
@@ -70,11 +66,6 @@ const viewOf = (
     ...rest,
   })
 
-/**
- * The page with the block alone in it, the engine holding `view` of it; each
- * request is kept, and answered at once. Each value entered logs one event
- * after the view's, and its answer says `said`.
- */
 function page(view: BlockView, instructionMode = false, said?: string) {
   const asked: ViewRequest[] = []
   let logged = view.sequence ?? -1
@@ -182,7 +173,6 @@ describe("a form block's frame", () => {
         })
       const { live } = page(viewAt(4))
       const box = screen.getByRole("textbox", { name: "Region*" }) as HTMLInputElement
-      // The engine answers at 5.
       await user.type(box, "e")
       const shown = (sequence: number) =>
         act(() =>

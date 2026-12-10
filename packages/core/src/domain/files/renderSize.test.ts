@@ -7,10 +7,8 @@ import { renderTooLarge, withinRenderSize } from "./renderSize.ts"
 
 const FOLDER = "/state/s1/renders/r1"
 
-/** Small bounds a test fills: 100 bytes, measured every 5 ms. */
 const BOUNDS = { maxBytes: 100, pollMillis: 5 }
 
-/** `render` over a file system holding `files`, as it ends: its result or why it failed. */
 const within = <A, E>(
   files: Record<string, string>,
   render: (fs: FileSystemShape) => Effect.Effect<A, E>,
@@ -59,7 +57,6 @@ describe("a render's size", () => {
     const exit = await within({}, (fs) =>
       Effect.andThen(
         fs.writeFile(`${FOLDER}/a.txt`, "x".repeat(150)),
-        // A render that never ends on its own.
         Effect.never.pipe(
           Effect.onInterrupt(() =>
             Effect.sync(() => {

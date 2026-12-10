@@ -1,54 +1,4 @@
-/**
- * Takes a picture for the release notes from the build in app-out/ (`just
- * build`): a still of one block, or a recording of one block's run. Run it
- * from the repository's root under Node, which Playwright's Electron needs:
- *
- *   mise x node -- node .claude/skills/release/capture.ts <runbook> <block-id> <out>
- *     [--run <block-id>]... [--env NAME=VALUE]... [--theme light|dark]
- *
- * - `<out>`'s extension picks the picture. `.png`, or `.webp` (lossless,
- *   through cwebp): the block at 2x, laid out in a page 1440 wide. `.mp4`
- *   (H.264 through ffmpeg): the page at 1440x810 and 30 fps, a pointer
- *   gliding to the block's Run, Check or Generate button and clicking it,
- *   and the run to its end.
- * - Each `--run` block, in order, is run to Done first: its Run, Check or
- *   Generate button is clicked when it has one, and a block without one,
- *   such as a sign-in the fakes finish by themselves, is waited for.
- * - The window is never shown, so it never comes in front or takes focus:
- *   e2e/start-gate.mjs holds the app's start, and this patches the window's
- *   show before it lets the app go. The app runs with --use-mock-keychain,
- *   so it never opens the Keychain, on a folder of its own under /tmp that
- *   holds its user data and an empty home folder, removed when it closes.
- * - The app's environment is that empty HOME, PATH=/usr/bin:/bin:/usr/sbin:/sbin,
- *   SHELL=/bin/bash, TMPDIR=/tmp, LANG, RUNBOOKS_FAKE_CREDENTIALS=1 and a
- *   git author and committer, Ada <ada@example.com> (BASE_ENV in
- *   capture-checks.ts), so AwsAuth, GoogleAuth and AzureAuth sign in
- *   against their fakes (blocks/fakes.ts), GitAuth takes a token at face
- *   value, a script the runbook runs reads none of your dotfiles, and a
- *   commit it makes is Ada's, not one git makes up from your account's
- *   name. `--env` adds a variable or replaces one, HOME too.
- * - It refuses to write a picture whose text holds your home folder, user
- *   name or host name, and says where it saw it. It reads a still's block
- *   as it is shot, and a recording's whole page at every change to it,
- *   from before the first frame to after the last: the text shown and the
- *   fields' values. It reads only the app's own page, not an iframe's
- *   page, a shadow root, a canvas or an image.
- * - It checks that ffmpeg (a recording) or cwebp (a WebP) runs before it
- *   launches the app.
- * - Stopped with a SIGINT, SIGTERM or SIGHUP at any moment, the app's
- *   starting too, it writes no more of a picture: it ends every process
- *   whose command line names its folder, removes its folders and exits 130,
- *   143 or 129, as a shell gives a script a signal stops (`endOnStop`). A
- *   SIGKILL leaves the processes; media.md says how to find and end them.
- *
- * It prints the file it wrote, its size in pixels and its size in bytes,
- * tab-separated. Exit codes: 0 written, 1 failed, 2 usage, 129, 130 or 143
- * stopped by a signal.
- *
- * A picture that needs more steps than running blocks (typing in a form,
- * opening a tab) imports `openHidden`, `stillOf` and `record` from here
- * into a script of its own and does those steps between them.
- */
+/** The app runs with an empty HOME and BASE_ENV (capture-checks.ts): a fixed PATH, fake credentials, and git's author and committer Ada <ada@example.com>. */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
@@ -85,27 +35,19 @@ const START_GATE = path.join(ROOT, "e2e", "start-gate.mjs")
 
 export const EXIT = { ok: 0, failed: 1, usage: 2 } as const
 
-/** CSS pixels a picture's page is laid out in. A still's is tall, so that a long block is laid out whole. */
 const STILL_PAGE = { width: 1440, height: 2400 } as const
 const RECORDING_PAGE = { width: 1440, height: 810 } as const
-/** Device pixels per CSS pixel. A recording's frames are scaled down to RECORDING_PAGE's size. */
 const SCALE = 2
 const FPS = 30
 
-/** How long a pointer takes to glide to its target, and how long a recording holds after each step. */
 const GLIDE_MS = 1300
 const HOLD_MS = 1500
 
 const FIRST_DRAW_MS = 30_000
 const TRUST_MS = 10_000
 const BUTTON_MS = 30_000
-/** How long one block's run may take before the capture gives up on it. */
 const RUN_MS = 180_000
 
-/**
- * Chromium switches that keep a window that is never shown rendering as if
- * it were: its timers, animations and frames run at full rate.
- */
 const RENDER_HIDDEN = [
   "--disable-renderer-backgrounding",
   "--disable-backgrounding-occluded-windows",
@@ -113,27 +55,19 @@ const RENDER_HIDDEN = [
   "--hide-scrollbars",
 ]
 
-/** The button that runs a block: a Command's Run, a Check's Check, a Template's Generate. */
 const RUN_BUTTON = /^(Run|Check|Generate)$/
 
 export type Theme = "light" | "dark"
 
-/** What a block's id may hold (`ID_WORD` in blocks/core/contract.ts). */
 const ID_WORD = /^[A-Za-z0-9_-]+$/
 
-/**
- * The page's id for the frame of the block a runbook gives the id `block`:
- * the engine writes each `-` in a block's id as `_` (`BlockId` in
- * blocks/core/contract.ts, whose package name Node can't resolve).
- */
+/** Must equal the window's frameId for the engine's id, which writes each - as _. */
 const frameIdOf = (block: string): string => `runbook-block-${block.replaceAll("-", "_")}`
 
-/** The picture `<out>` names, by its extension. */
 type Picture =
   | { readonly _tag: "Still"; readonly file: string; readonly format: "png" | "webp" }
   | { readonly _tag: "Recording"; readonly file: string }
 
-/** A file written, with its size in pixels and in bytes. */
 export interface Written {
   readonly file: string
   readonly width: number
@@ -141,30 +75,19 @@ export interface Written {
   readonly bytes: number
 }
 
-/** The app, launched and trusted, and how to close it. */
 export interface Opened {
   readonly app: ElectronApplication
   readonly page: Page
-  /** Closes the app and removes its folder. */
   readonly close: () => Promise<void>
 }
 
-/** A pointer drawn into the page, which a recording shows, and the clicks it makes. */
 export interface Pointer {
   readonly click: (target: Locator) => Promise<void>
 }
 
-/** The frame of the block a runbook gives the id `block`. */
 export const frameOf = (page: Page, block: string): Locator =>
   page.locator(`[id="${frameIdOf(block)}"]`)
 
-/**
- * Launches the build in app-out/ with `runbook` open, its window never
- * shown, on a folder of its own under /tmp that holds its user data, with
- * the `theme` setting, and an empty home folder; lays the page out at
- * `size`, 2x; and trusts the runbook. The app's environment is BASE_ENV,
- * HOME that home folder, and `env` over them.
- */
 export async function openHidden(
   runbook: string,
   options: {
@@ -175,12 +98,9 @@ export async function openHidden(
 ): Promise<Opened> {
   if (!fs.existsSync(MAIN))
     throw new Error(`No build at ${path.relative(ROOT, MAIN)}: run \`just build\` first.`)
-  // Under /tmp, not the per-user temporary folder macOS names, which a block may show.
   const root = scratchFolder("/tmp/runbooks-capture-")
-  // Before the launch, so a stop at any moment of it ends the app and removes `root`.
   const unhandleStop = endOnStop(root)
   const userData = path.join(root, "user-data")
-  // Empty, so a script the runbook runs reads none of your dotfiles, such as git's identity.
   const home = path.join(root, "home")
   fs.mkdirSync(userData)
   fs.mkdirSync(home)
@@ -208,7 +128,6 @@ export async function openHidden(
       env: { HOME: home, ...BASE_ENV, ...options.env },
       chromiumSandbox: true,
     })
-    // The app makes its window only once start-gate.mjs lets it start, so the patch is in place first.
     await runInMain(
       app,
       ({ BrowserWindow }) => {
@@ -241,7 +160,6 @@ export async function openHidden(
   }
 }
 
-/** Fails, naming the ids the runbook has, unless each of `blocks` is one of them. */
 export async function expectBlocks(page: Page, blocks: ReadonlyArray<string>): Promise<void> {
   const ids = await page
     .locator('section[id^="runbook-block-"]')
@@ -255,7 +173,6 @@ export async function expectBlocks(page: Page, blocks: ReadonlyArray<string>): P
     )
 }
 
-/** Waits for `block` to end its run, Done or Failed, and gives which. */
 async function ended(page: Page, block: string): Promise<string> {
   const frame = `[id="${frameIdOf(block)}"]`
   await page
@@ -264,11 +181,6 @@ async function ended(page: Page, block: string): Promise<string> {
   return (await frameOf(page, block).getAttribute("data-status")) ?? "no status"
 }
 
-/**
- * `block`'s Run, Check or Generate button once it is enabled, or undefined
- * when the block has none. Fails, with the block's status, when it stays
- * disabled: the block waits for something no click of it gives.
- */
 export async function runButtonOf(page: Page, block: string): Promise<Locator | undefined> {
   const button = frameOf(page, block).getByRole("button", { name: RUN_BUTTON }).first()
   if ((await button.count()) === 0) return undefined
@@ -281,10 +193,6 @@ export async function runButtonOf(page: Page, block: string): Promise<Locator | 
   return button
 }
 
-/**
- * Runs `block` to Done: clicks its Run, Check or Generate button when it
- * has one, and waits. A block that ends Failed fails the capture.
- */
 export async function runToDone(page: Page, block: string): Promise<void> {
   if ((await frameOf(page, block).getAttribute("data-status")) !== "Done")
     await (await runButtonOf(page, block))?.click({ timeout: BUTTON_MS })
@@ -292,7 +200,6 @@ export async function runToDone(page: Page, block: string): Promise<void> {
   if (status !== "Done") throw new Error(`Block ${block} ended ${status}, not Done.`)
 }
 
-/** Fails, as refuseLines does, if `target`'s text or the values of its fields hold any of `refused`. */
 async function refusePrivate(target: Locator, refused: ReadonlyArray<PrivateText>): Promise<void> {
   const text = await target.evaluate((element) => {
     const fields = Array.from(element.querySelectorAll("input, textarea"), (field) =>
@@ -304,11 +211,6 @@ async function refusePrivate(target: Locator, refused: ReadonlyArray<PrivateText
   refuseLines(text.split("\n"), refused)
 }
 
-/**
- * Watches the page's text, as refusePrivate reads it, for any of `refused`
- * (watchPage), from now until the returned function stops the watch and
- * gives each line seen that held one.
- */
 async function watchText(
   page: Page,
   refused: ReadonlyArray<PrivateText>,
@@ -324,7 +226,6 @@ async function watchText(
   }
 }
 
-/** Scrolls the runbook so `block`'s top sits just below the title bar, which would cover it. */
 export async function scrollTo(page: Page, block: string): Promise<void> {
   await frameOf(page, block).evaluate((element) => {
     element.scrollIntoView({ block: "start" })
@@ -342,11 +243,6 @@ export async function scrollTo(page: Page, block: string): Promise<void> {
   })
 }
 
-/**
- * Writes a still of `block` to `picture.file`: a PNG at 2x, or that PNG
- * made a lossless WebP by cwebp. The block sits below the title bar, with
- * no pointer over it.
- */
 export async function stillOf(
   page: Page,
   block: string,
@@ -362,7 +258,6 @@ export async function stillOf(
   const png = await frame.screenshot({ type: "png", animations: "disabled" })
   // A PNG's IHDR chunk holds its width and height at bytes 16 and 20.
   const size = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }
-  // Written beside it, then renamed, so a reader never sees half a file.
   const staged = `${picture.file}.partial`
   if (picture.format === "png") fs.writeFileSync(staged, png)
   else {
@@ -379,7 +274,6 @@ export async function stillOf(
   return { file: picture.file, ...size, bytes: fs.statSync(picture.file).size }
 }
 
-/** Draws the pointer in the page, in its middle, and gives its clicks. */
 async function pointerIn(page: Page): Promise<Pointer> {
   await page.evaluate((glide) => {
     const pointer = document.createElement("div")
@@ -422,12 +316,6 @@ async function pointerIn(page: Page): Promise<Pointer> {
   }
 }
 
-/**
- * Records the page while `act` runs, with a pointer `act` clicks with, and
- * writes it to `file` as H.264 at 30 fps, RECORDING_PAGE's size: the
- * screencast's frames, each held until the next, so the clip runs as long
- * as the capture did.
- */
 export async function record(
   page: Page,
   file: string,
@@ -439,7 +327,6 @@ export async function record(
   let cdp: CDPSession | undefined
   try {
     const pointer = await pointerIn(page)
-    // Before the first frame, so no frame shows text the watch hasn't read.
     const stopWatch = await watchText(page, refused)
     cdp = await page.context().newCDPSession(page)
     const session = cdp
@@ -505,11 +392,6 @@ export async function record(
   }
 }
 
-/**
- * Records the pointer clicking `block`'s Run, Check or Generate button and
- * the run to its end, with the block scrolled just below the title bar
- * before the recording starts.
- */
 async function recordRun(
   page: Page,
   block: string,
@@ -525,7 +407,6 @@ async function recordRun(
   })
 }
 
-/** What a capture needs from outside: this machine's private text, and where lines go. */
 export interface Context {
   readonly refused: ReadonlyArray<PrivateText>
   readonly out: (line: string) => void
@@ -547,7 +428,6 @@ interface Request {
 
 const ENV_ENTRY = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s
 
-/** The request `argv` makes, or every problem with it. */
 function requestOf(
   argv: ReadonlyArray<string>,
 ):
@@ -609,7 +489,6 @@ function requestOf(
   }
 }
 
-/** Takes the picture `argv` asks for. */
 export async function main(argv: ReadonlyArray<string>, context: Context): Promise<number> {
   const parsed = requestOf(argv)
   if (parsed._tag === "Usage") {

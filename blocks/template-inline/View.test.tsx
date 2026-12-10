@@ -5,15 +5,9 @@ import { LIMITS, ViewDataView } from "@runbooks/core/protocol"
 import { MAX_PREVIEW_CHARS, RenderedFile } from "./block.ts"
 import { TemplateInlineView } from "./View.tsx"
 
-// What TemplateInline's view draws of each state of its view data the
-// engine sends. The frame's part, the blockers' links and drawing the view
-// in instruction mode, is frame.test.tsx's; the engine's, what it renders
-// when, is block.test.ts's.
-
 const decodeView = Schema.decodeUnknownSync(ViewDataView)
 const decodeFile = Schema.decodeUnknownSync(RenderedFile)
 
-/** The view of `viewData`, as the engine sends it, with the frame's blockers when `blockers` is. */
 const drawnWith = (viewData: unknown, blockers?: (by: ReadonlyArray<unknown>) => string) => {
   const sent = viewData === undefined ? undefined : decodeView(viewData)
   return renderToStaticMarkup(
@@ -28,10 +22,8 @@ const drawnWith = (viewData: unknown, blockers?: (by: ReadonlyArray<unknown>) =>
   )
 }
 
-/** The view of the file the engine rendered, `file`. */
 const drawn = (file: unknown) => drawnWith({ _tag: "Read", data: file })
 
-/** The text of each line the view numbers, as its number and its text. */
 const linesOf = (html: string) =>
   Array.from(
     html.matchAll(
@@ -45,8 +37,7 @@ describe("TemplateInline's view", () => {
     expect(drawnWith(undefined)).toContain("Trust this runbook to see this file rendered.")
   })
 
-  // Instruction mode asks for no trust: no prompt on the page offers it.
-  it("draws its bar on the panel's tint, in the panel's gray, as today's CodeFileHeader does, so a dark theme darkens it", () => {
+  it("draws its bar on the panel's tint, in the panel's gray, so a dark theme darkens it", () => {
     const html = drawn({ _tag: "Rendered", file: "a.txt", text: "a" })
     const bar = /<div class="([^"]*)"><div class="flex min-w-0/.exec(html)?.[1]?.split(" ") ?? []
     expect(bar).toContain("bg-panel")
@@ -107,7 +98,6 @@ describe("TemplateInline's view", () => {
       text: 'name: edge\nnote: <script>alert("x")</script>\n',
     })
     expect(html).toContain('<div class="min-w-0 truncate">config/edge.yaml</div>')
-    // As today's: the empty line after the file's last line break is numbered too.
     expect(linesOf(html)).toEqual([
       [1, "name: edge"],
       [2, "note: &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"],
@@ -181,8 +171,6 @@ describe("TemplateInline's view", () => {
     )
   })
 
-  // The bounds of its render: the engine's time for one (`LIMITS`), and its
-  // own length in characters, not bytes.
   it("says the engine's time limit for a render, and its limit for a template in characters", () => {
     expect(LIMITS.previewTimeLimitMillis % 1000).toBe(0)
     expect(drawn({ _tag: "TookTooLong", file: "a.txt" })).toContain(

@@ -14,10 +14,6 @@ import {
   oauthClientIdSetting,
 } from "./request.ts"
 
-// The vocabulary GitAuth's request and its provider share: every name a
-// login sets or detection reads is declared, so no run inherits one from the
-// machine; and a host is named one way per provider.
-
 describe("GitAuth's names", () => {
   it("cover every variable a GitHub login sets, on github.com and an enterprise server, and every one gh reads a token from", () => {
     const set = [
@@ -69,7 +65,6 @@ describe("GitAuth's hosts", () => {
 })
 
 describe("GitAuth's hosts in an error", () => {
-  /** A UTF-16 high surrogate with no low one after it: half a character. */
   const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u
 
   it("names a host of MAX_TARGET_CHARS whole, and cuts a longer one to MAX_TARGET_CHARS ending in …", () => {
@@ -79,10 +74,8 @@ describe("GitAuth's hosts in an error", () => {
   })
 
   it("cuts by character, never between a surrogate pair, and stays within MAX_TARGET_CHARS UTF-16 units", () => {
-    // The emoji is two UTF-16 units: at 251 it would end at 253, past the 252 before "…".
     const split = cutHost(`${"a".repeat(MAX_TARGET_CHARS - 2)}😀${"b".repeat(10)}`)
     expect(split).toBe(`${"a".repeat(MAX_TARGET_CHARS - 2)}…`)
-    // At 250 it ends at 252, and is kept whole.
     const kept = cutHost(`${"a".repeat(MAX_TARGET_CHARS - 3)}😀${"b".repeat(10)}`)
     expect(kept).toBe(`${"a".repeat(MAX_TARGET_CHARS - 3)}😀…`)
     for (const cut of [split, kept]) {

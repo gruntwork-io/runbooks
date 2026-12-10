@@ -1,31 +1,3 @@
-/**
- * For the tests of a run's environment and the files its script writes,
- * in the core and with a real shell: four toy tasks, and a trusted session
- * to run them in. Each notes its latest run's input by its label.
- *
- * - `Run` (the toy registry's, labelled by `command`) writes each line in
- *   `args` to `$RUNBOOK_ENV`, a `#` in it replaced by how many times it has
- *   run. It names no paths, and notes the values its `paths` was given.
- * - `Fresh` is `Run` with PATH read again before each run
- *   (`TaskBlock.freshPath`), as Prerequisites does.
- * - `Script` writes `writesOutput` to `$RUNBOOK_OUTPUT` and `writesEnv` to
- *   `$RUNBOOK_ENV`, and a plan for each unit in `plans` to
- *   `$RUNBOOK_PLAN_DIR`, then ends as `ends` says for that run (the first entry
- *   for its first run, and so on, the last for every run after): with an
- *   exit code, by timing out, or never, until it is stopped. Unset, it
- *   exits 0. It declares the outputs in `declares`; one whose name starts
- *   with `secret` is sensitive.
- * - `Still` is a task that starts no process.
- * - `Clone` (the toy registry's) notes its input by its `url`.
- * - `Shell` runs its `script` with `/bin/bash -c`, handing the spawner the
- *   run's environment, and ends with the exit-code table. It notes what the
- *   script printed, and declares the outputs in `declares`.
- *
- * Credential blocks open their providers from `providers`, which by default
- * has none, so each such block is Unavailable. With `testClock`, time moves
- * only when the test adjusts it.
- */
-
 import { Clock, Duration, Effect, Fiber, Layer, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import {
@@ -70,11 +42,7 @@ import { statusOf } from "./views.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
-/**
- * `clock`, with its wall time read `ahead()` milliseconds later: a machine
- * that slept, as its timers see it. Its sleeps and its monotonic time are
- * still `clock`'s, and `TestClock.adjust` still moves `clock`.
- */
+/** Wall time reads `ahead()` milliseconds later, as after a sleep; sleeps and monotonic time stay `clock`'s. */
 const aheadBy = (clock: TestClock.TestClock, ahead: () => number): TestClock.TestClock => {
   const millis = () => clock.currentTimeMillisUnsafe() + ahead()
   const nanos = () => clock.currentTimeNanosUnsafe() + BigInt(ahead()) * BigInt(1_000_000)
@@ -92,11 +60,9 @@ const aheadBy = (clock: TestClock.TestClock, ahead: () => number): TestClock.Tes
   }
 }
 
-/** Every variable, revealed, as a block hands them to its process. */
 export const revealed = (env: RunEnv): Record<string, string> =>
   Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
 
-/** The two variables that name the files a run's script writes to. */
 const RUN_FILES = ["RUNBOOK_OUTPUT", "RUNBOOK_ENV"] as const
 
 /** The variables the engine sets for a process task's run: its files, and the folders it writes to. */
@@ -107,7 +73,6 @@ const RUN_VARIABLES: ReadonlyArray<string> = [
   "REPO_FILES",
 ]
 
-/** Appends `lines` to the run file `file`, as a script would. */
 const write = (
   input: TaskInput<string>,
   file: (typeof RUN_FILES)[number],
@@ -123,14 +88,9 @@ const write = (
       .pipe(Effect.mapError(() => new TaskFailed({ message: `${file} could not be written.` })))
   })
 
-/**
- * Leaves each `path=content` file in the run's folder `variable` names
- * (`$GENERATED_FILES` or `$RUNBOOK_PLAN_DIR`), as a script would: the
- * content is all past the first `=`.
- */
 const leave = (
   input: TaskInput<string>,
-  files: ReadonlyArray<string>,
+  files: ReadonlyArray<readonly [path: string, content: string]>,
   variable: "GENERATED_FILES" | "RUNBOOK_PLAN_DIR" = "GENERATED_FILES",
 ) =>
   Effect.gen(function* () {
@@ -139,23 +99,15 @@ const leave = (
     if (folder === undefined)
       return yield* new TaskFailed({ message: `The run has no ${variable}.` })
     const fs = yield* FileSystem
-    for (const file of files) {
-      const equals = file.indexOf("=")
-      const name = file.slice(0, equals)
+    for (const [name, content] of files) {
       const at = `${Redacted.value(folder)}/${name}`
       yield* fs.mkdir(at.slice(0, at.lastIndexOf("/")), { recursive: true }).pipe(
-        Effect.andThen(fs.writeFile(at, file.slice(equals + 1))),
+        Effect.andThen(fs.writeFile(at, content)),
         Effect.mapError(() => new TaskFailed({ message: `${name} could not be written.` })),
       )
     }
   })
 
-/**
- * A plan `show -json` would print for `unit`, creating `resources`
- * resources, each with one attribute of 250 characters, or, given a
- * `depth`, a value nested that many levels (written as text: nothing here
- * recurses that far).
- */
 export const planOf = (unit: string, resources: number, depth = 0): string => {
   const after =
     depth === 0
@@ -172,15 +124,12 @@ export const planOf = (unit: string, resources: number, depth = 0): string => {
 const declared = (names: ReadonlyArray<string> | undefined) =>
   Object.fromEntries((names ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]))
 
-/** A run's input, with the git credential it was given, for a `Clone` that names one. */
 type Input = TaskInput<string> & { readonly gitCredential?: GitCredentialRef }
 
 interface Noted {
   readonly inputs: Map<string, Input>
-  /** The values each `Run`'s latest `paths` call was given. */
   readonly pathsValues: Map<string, TaskValues>
   readonly printed: Map<string, ReadonlyArray<string>>
-  /** How many times each `Script` has written its files. */
   readonly wrote: Map<string, number>
 }
 
@@ -216,26 +165,17 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
         label: Schema.String,
         writesOutput: Schema.optionalKey(Schema.Array(Schema.String)),
         writesEnv: Schema.optionalKey(Schema.Array(Schema.String)),
-        /** Files to leave in `$GENERATED_FILES`, each `path=content`. */
-        writesGenerated: Schema.optionalKey(Schema.Array(Schema.String)),
-        /** How many more files to leave in `$GENERATED_FILES`, `many/0` and on. */
+        writesGenerated: Schema.optionalKey(
+          Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+        ),
         leavesMany: Schema.optionalKey(Schema.Int),
-        /** The units to leave a plan for in `$RUNBOOK_PLAN_DIR`, each `<unit>/tfplan.json`. */
         plans: Schema.optionalKey(Schema.Array(Schema.String)),
-        /** How many resources each plan creates: 1, unless given. */
         planResources: Schema.optionalKey(Schema.Int),
-        /** How many levels deep the value each resource creates nests: none, unless given. */
         planDepth: Schema.optionalKey(Schema.Int),
-        /**
-         * Reports this many files created, `/reported/0` and on, then
-         * `/reported/0` again as modified, as a task that writes files itself does.
-         */
         reports: Schema.optionalKey(Schema.Int),
-        /** The block that makes the repository the run starts in. */
         repository: Schema.optionalKey(BlockId),
         declares: Schema.optionalKey(Schema.Array(Schema.String)),
         ends: Schema.optionalKey(Schema.Array(Schema.Union([Schema.Int, Schema.Literal("never")]))),
-        /** The run's time limit, which the engine keeps. */
         timeLimitMillis: Schema.optionalKey(Schema.Int),
       }),
       children: { kind: "none" },
@@ -253,13 +193,19 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
             yield* write(input, "RUNBOOK_ENV", p.writesEnv ?? [])
             yield* leave(input, [
               ...(p.writesGenerated ?? []),
-              ...Array.from({ length: p.leavesMany ?? 0 }, (_, i) => `many/${i}=${i}`),
+              ...Array.from(
+                { length: p.leavesMany ?? 0 },
+                (_, i) => [`many/${i}`, `${i}`] as const,
+              ),
             ])
             yield* leave(
               input,
               (p.plans ?? []).map(
                 (unit) =>
-                  `${unit}/tfplan.json=${planOf(unit, p.planResources ?? 1, p.planDepth ?? 0)}`,
+                  [
+                    `${unit}/tfplan.json`,
+                    planOf(unit, p.planResources ?? 1, p.planDepth ?? 0),
+                  ] as const,
               ),
               "RUNBOOK_PLAN_DIR",
             )
@@ -333,92 +279,59 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
 }
 
 export interface EnvSession {
-  /** Runs the block and waits for it to end. */
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown, Caller>
-  /** Starts the block's run and does not wait. */
   readonly start: (block: string) => Effect.Effect<void, unknown, Caller>
-  /** Waits for the block to stop running. */
   readonly wait: (block: string) => Effect.Effect<BlockStatus | undefined, unknown, Caller>
-  /** Stops the block's run and waits for it to end. */
   readonly stop: (block: string) => Effect.Effect<BlockStatus | undefined, unknown, Caller>
   readonly reset: (block: string) => Effect.Effect<void, unknown, Caller>
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown, Caller>
-  /** Sets a form's fields, as a person typing them would. */
   readonly set: (
     block: string,
     values: Readonly<Record<string, string>>,
   ) => Effect.Effect<SetValuesResult, unknown, Caller>
-  /** Submits a form: what its run is. */
   readonly submit: (block: string) => Effect.Effect<RunResult, unknown, Caller>
-  /** Every block's published outputs. */
   readonly outputs: Effect.Effect<
     Readonly<Record<string, Readonly<Record<string, OutputView>>>>,
     unknown,
     Caller
   >
-  /**
-   * The environment the block's latest run was given, revealed, less the
-   * variables the engine sets for its run (`runFilesOf`).
-   */
   readonly envOf: (label: string) => Record<string, string>
-  /** The variables the engine set for the block's latest run: where it writes its files, and `$REPO_FILES`. */
   readonly runFilesOf: (label: string) => Record<string, string>
   readonly inputOf: (label: string) => Input | undefined
-  /** The values a `Run` block's latest `paths` call was given. */
   readonly pathsValuesOf: (label: string) => TaskValues | undefined
-  /** How many times a `Script` block has written its files. */
   readonly wrote: (label: string) => number
-  /** What a `Shell` block's latest run printed. */
   readonly printedBy: (label: string) => ReadonlyArray<string> | undefined
   readonly view: (block: string) => Effect.Effect<BlockView, unknown, Caller>
-  /** Acts on a credential block. */
   readonly act: (
     block: string,
     action: CredentialAction,
   ) => Effect.Effect<ActResult, unknown, Caller>
-  /**
-   * The next state `tag` the credential block moves to, after the one the
-   * last `until` for that block returned. Fails if it does not come within
-   * five seconds.
-   */
   readonly until: (
     block: string,
     tag: CredentialStateTag,
   ) => Effect.Effect<CredentialState, unknown, Caller>
-  /** Ends the session and returns its whole event log. */
   readonly close: Effect.Effect<ReadonlyArray<EventEnvelope>, unknown, Caller>
 }
 
-/** What a test does with its session. It may change the settings the engine reads. */
 export type UseEnvSession<A> = (
   rb: EnvSession,
 ) => Effect.Effect<A, unknown, Engine | Caller | SettingsStore>
 
-/** Opens the runbook at `file`, trusts it, and gives `use` its commands. */
 export const withEnvSession = <A>(
   setup: {
     readonly file: string
     readonly workingFolders: string
-    /** The app's process environment, as the entry point reads it. */
     readonly processEnvironment: Readonly<Record<string, string>>
-    /** What the entry point sets over it later, and its reads of PATH (`EngineOptions.liveEnvironment`). */
     readonly liveEnvironment?: LiveEnvironment
     readonly fileSystem: Layer.Layer<FileSystem>
     readonly spawner: Layer.Layer<ProcessSpawner>
-    /** The providers, which may write files where the engine reads them. */
     readonly providers?: Layer.Layer<CredentialProviders, never, FileSystem>
-    /** The engine's settings, and the test's: the defaults, unless given. */
     readonly settings?: Layer.Layer<SettingsStore>
     readonly testClock?: boolean
-    /** On the test clock: how far the wall clock has jumped ahead of it, as after the machine slept. */
     readonly wallClockAhead?: () => number
-    /** When a form's readers get its values: after its first Submit, unless given. */
     readonly formValues?: FormValues
-    /** The prefix each credential block asks the environment under first (`EngineOptions.envPrefixes`). */
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
-    /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
     readonly systemTrust?: SystemTrustShape
-    /** Values taken out of every provider's words, as `runbooks test` gives them (`EngineOptions.secrets`). */
     readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
   },
   use: UseEnvSession<A>,
@@ -453,7 +366,6 @@ export const withEnvSession = <A>(
         return Object.entries(revealed(input.env))
       }
       const isRunFile = (name: string) => RUN_VARIABLES.includes(name)
-      /** Each block's last state `until` returned, by its sequence. */
       const cursors = new Map<string, number>()
       const until = (block: string, tag: CredentialStateTag) => {
         const after = cursors.get(block)

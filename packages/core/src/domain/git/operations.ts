@@ -1,6 +1,3 @@
-/**
- * Git operations: clone, push, branch management, and pull request creation.
- */
 import { Effect, Option } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import type { GitIdentity } from "../../services/GitClient.ts"
@@ -21,14 +18,6 @@ import { gitCredentialUsername } from "./url.ts"
 import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "./remote-url.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/**
- * Branches that cannot be deleted via deleteBranch, nor used as the head branch
- * of a PR/MR (see runGitSteps).
- */
 const PROTECTED_BRANCHES = new Set([
   "main",
   "master",
@@ -40,10 +29,6 @@ const PROTECTED_BRANCHES = new Set([
   "production",
 ])
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 export interface CreatePullRequestParams {
   readonly owner: string
   readonly repo: string
@@ -54,31 +39,10 @@ export interface CreatePullRequestParams {
   readonly commitMessage: string
   readonly labels?: string[]
   readonly repoPath: string
-  /**
-   * origin's URL as the caller read it (`GitClient.getRemoteUrl`), which it
-   * bound the token to: the push sends the token to its origin only
-   * (`PushAuth.url`).
-   */
   readonly remoteUrl: string
-  /**
-   * GitHub host whose API opens the PR (github.com, a GHES host, or a
-   * `<sub>.ghe.com` tenant) — the repo's origin host, which the caller has
-   * already checked the token belongs to. Defaults to github.com. Unused for
-   * GitLab merge requests, which derive their instance from the remote.
-   */
   readonly host?: string
 }
 
-// ---------------------------------------------------------------------------
-// Branch Operations
-// ---------------------------------------------------------------------------
-
-/**
- * Delete a local branch. Refuses to delete protected branches (main, master,
- * develop, dev, staging, release, prod, production) and the branch that is
- * currently checked out. The delete itself is `git branch -d`, so a branch with
- * commits not merged into its upstream (or HEAD) is refused, not discarded.
- */
 export const deleteBranch = (repoPath: string, branch: string) =>
   Effect.gen(function* () {
     if (PROTECTED_BRANCHES.has(branch)) {
@@ -91,8 +55,6 @@ export const deleteBranch = (repoPath: string, branch: string) =>
 
     const gitClient = yield* GitClient
 
-    // git's own refusal ("used by worktree at …") doesn't say what to do.
-    // Best-effort: if HEAD can't be read, let `git branch -d` decide.
     const current = yield* gitClient.getCurrentBranch(repoPath).pipe(Effect.orElseSucceed(() => ""))
     if (current === branch) {
       return yield* new GitError({
@@ -105,28 +67,9 @@ export const deleteBranch = (repoPath: string, branch: string) =>
     return yield* gitClient.deleteBranch(repoPath, branch)
   })
 
-// ---------------------------------------------------------------------------
-// Pull Request Creation
-// ---------------------------------------------------------------------------
-
-/**
- * `rel`, a path git lists with `/` between its parts, in `repoPath`. Not
- * node:path, which a block's code may not load (a block opens a pull
- * request with this module).
- */
 const inRepo = (repoPath: string, rel: string) =>
   repoPath.endsWith("/") ? `${repoPath}${rel}` : `${repoPath}/${rel}`
 
-/**
- * Find untracked entries that are embedded git repositories (a nested `.git`).
- * `git status --porcelain` reports these as a single directory entry with a
- * trailing slash; `git add -A` would stage each as a broken submodule gitlink
- * (mode 160000) pointing at a commit absent from the target repo. We surface
- * the relative paths so staging can exclude them.
- *
- * Best-effort: any failure (status error, fs error) resolves to an empty list
- * so detection never blocks MR/PR creation.
- */
 const detectEmbeddedRepos = (repoPath: string) =>
   Effect.gen(function* () {
     const git = yield* GitClient
@@ -144,14 +87,8 @@ const detectEmbeddedRepos = (repoPath: string) =>
     return embedded
   }).pipe(Effect.catch(() => Effect.succeed<string[]>([])))
 
-/**
- * Last-resort committer email used when the authenticated account exposes no
- * public email (GitLab users commonly hide it). Keeps the commit attributable to
- * a Runbooks-authored action without fabricating a real-looking address.
- */
 const FALLBACK_COMMIT_EMAIL = "runbooks-noreply@gruntwork.io"
 
-/** Build a commit identity from a validated provider user, with safe fallbacks. */
 const toCommitIdentity = (user: {
   readonly login: string
   readonly name?: string | undefined
@@ -161,20 +98,6 @@ const toCommitIdentity = (user: {
   email: user.email?.trim() || FALLBACK_COMMIT_EMAIL,
 })
 
-/**
- * The identity of the user a token signs in as, at `host` on `forge`: the
- * commit step's fallback when the machine has no git identity configured.
- * A token the forge refuses, an HTTP 401 (expired, revoked, never valid),
- * fails the flow with the forge's error, before anything is committed or
- * pushed: the request would be refused the same way, and on a machine with
- * no git identity the commit would fail first, in git's words. Any other
- * failure (no answer, a certificate, a 403, which may be a token that may
- * not read its user, or a rate limit) resolves to undefined, and the commit
- * proceeds with whatever identity git already has. A GitLab token is checked
- * only at the instance origin names (gitlabInstanceForRepo). A check that
- * fails on an untrusted certificate is tried once more after the system's
- * trust store is read again (`withTrustReread`).
- */
 const resolveAuthor = (forge: ForgeClientShape<ForgeApiError>, token: string, host?: string) =>
   Effect.flatMap(Effect.serviceOption(SystemTrust), (trust) =>
     withTrustReread(trust, forge.validateToken(token, host)).pipe(
@@ -185,18 +108,10 @@ const resolveAuthor = (forge: ForgeClientShape<ForgeApiError>, token: string, ho
     ),
   )
 
-/**
- * The GitLab instance (API origin) of a repo whose `origin` remote is
- * `remoteUrl` ("" when it has none). Fails with a GitError when there is no
- * origin, or origin names no host (see gitlabBaseUrlFromRemoteUrl), so the
- * caller stops before its token goes anywhere: guessing gitlab.com would hand
- * a self-hosted instance's token to gitlab.com.
- */
 export const gitlabInstanceForRemoteUrl = (remoteUrl: string, purpose: string) => {
   const baseUrl = gitlabBaseUrlFromRemoteUrl(remoteUrl)
   if (baseUrl) return Effect.succeed(baseUrl)
-  // The remote itself stays out of the message: one that doesn't parse
-  // may still carry credentials stripUrlCredentials couldn't find.
+  // The remote stays out of the message: one that doesn't parse may still hold a credential.
   return Effect.fail(
     new GitError({
       command: "resolve gitlab instance",
@@ -211,7 +126,6 @@ export const gitlabInstanceForRemoteUrl = (remoteUrl: string, purpose: string) =
   )
 }
 
-/** gitlabInstanceForRemoteUrl for the repo at `repoPath`, reading its `origin` remote. */
 const gitlabInstanceForRepo = (repoPath: string, purpose: string) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
@@ -219,12 +133,6 @@ const gitlabInstanceForRepo = (repoPath: string, purpose: string) =>
     return yield* gitlabInstanceForRemoteUrl(remoteUrl, purpose)
   })
 
-/**
- * Whether HEAD has commits that the base branch doesn't, i.e. anything a PR/MR
- * from HEAD would carry. Compared with origin's copy of the base when there is
- * one (what the provider compares with), else the local base branch; false
- * when neither resolves.
- */
 const hasCommitsNotOnBase = (repoPath: string, baseBranch: string) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
@@ -234,11 +142,6 @@ const hasCommitsNotOnBase = (repoPath: string, baseBranch: string) =>
     )
   })
 
-/**
- * How many commits HEAD has that the base branch doesn't, measured the way
- * hasCommitsNotOnBase measures it, so the PR/MR block's form agrees with what
- * runGitSteps will do. 0 when neither base ref resolves.
- */
 export const commitsAheadOfBase = (repoPath: string, baseBranch: string) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
@@ -248,26 +151,11 @@ export const commitsAheadOfBase = (repoPath: string, baseBranch: string) =>
     )
   })
 
-/** The request a create ended with: the one it opened, or the one already open from the head branch. */
 export type OpenedPullRequest = PullRequestResult & {
-  /** True when the head branch already had an open request, which the push updated. */
   readonly alreadyOpen: boolean
-  /**
-   * True when the run committed, or found commits on the head branch that
-   * origin's copy lacks; false when it neither committed nor had anything
-   * to push, so a request already open got nothing new.
-   */
   readonly changed: boolean
 }
 
-/**
- * After the forge's refusal of a second request from the head branch
- * (GitHub's 422, GitLab's 409; its words, `refusal`): the push put the
- * commits on the request open from it, so that one is the result, found by
- * `forge.findOpenPullRequest` (from the head branch of the same repository,
- * into the base). Its title, description and labels are left as they are.
- * None found, or the lookup failing, is `PullRequestAlreadyOpen`.
- */
 const adoptOpenRequest = (
   forge: ForgeClientShape<ForgeApiError>,
   token: string,
@@ -300,15 +188,6 @@ const adoptOpenRequest = (
     return adopted
   })
 
-/**
- * Why runGitSteps refuses a new head branch name when nothing is staged and
- * the commits HEAD's `branch` has over the base are all on origin already:
- * typically `branch` is the one a PR/MR was just opened from (the block run
- * again with an empty Branch Name makes a new name), and a PR/MR from
- * `headBranch` would repeat its commits. Running with `branch`'s own name
- * resumes on it, which also covers a push that landed before the PR/MR
- * call failed. The words are the GitPullRequest block's, the one caller.
- */
 const alreadyPushedMessage = (
   noun: string,
   branch: string,
@@ -318,44 +197,9 @@ const alreadyPushedMessage = (
   `Nothing to commit: no files changed, and the commits on ${branch} that ${baseBranch} doesn't have are already on origin, so a ${noun} from ${headBranch} would only repeat them. ` +
   `To add changes to the ${noun} open from ${branch}, make them, then run this block again with ${branch} as the Branch Name: that also opens a ${noun} from ${branch} if there is none yet.`
 
-/** Wrap an optional progress callback as an Effect-returning reporter. */
 const makeReport = (onProgress?: (line: string) => void) => (line: string) =>
   Effect.sync(() => onProgress?.(line))
 
-/**
- * Shared local-git half of opening a PR/MR: stage all changes, create + switch
- * to the head branch, commit, and push to origin. The push authenticates with
- * the token the caller resolved, sent with `provider`'s credential username
- * (`oauth2` for GitLab, `x-access-token` for GitHub; see gitCredentialUsername).
- *
- * `author` is the authenticated user's identity, applied to the commit only as a
- * fallback when the machine has no git identity configured (see CommitOptions).
- *
- * Resumable: an attempt that fails after `checkout -b` (a failed push, a failed
- * API call) leaves HEAD on the head branch. Running again with the same branch
- * name picks up there instead of failing on "a branch named … already exists":
- * it skips the branch creation, commits only if there is something new, and
- * pushes. Running again under a new name branches off HEAD, so the commits the
- * failed attempt made are pushed on the new branch.
- *
- * With nothing staged it fails with "Nothing to commit", before any branch is
- * created or checked out, when HEAD has no commits the base lacks, and, under
- * a new name, also when all of those commits are on origin already (see
- * alreadyPushedMessage): only commits that never reached origin, such as a
- * failed push's, are worth a PR/MR under a new name. Resuming goes on in that
- * case, since a push that landed before a failed PR/MR call still needs its
- * PR/MR.
- *
- * Resuming keys on HEAD alone, and HEAD also stays on the head branch after a
- * PR/MR was opened from it. Running again with that name then pushes to the
- * open PR/MR's branch before the provider rejects the duplicate, and the
- * callers then give that open PR/MR (see adoptOpenRequest).
- *
- * Gives whether it changed anything origin will see: it committed, or HEAD
- * had commits no branch of origin's has (`hasCommitsNotOnRemote`; when git
- * can't tell, it counts as changed). A resume with neither still pushes,
- * which git answers with "Everything up-to-date".
- */
 const runGitSteps = (
   token: string,
   provider: "github" | "gitlab",
@@ -367,8 +211,6 @@ const runGitSteps = (
     const gitClient = yield* GitClient
     const report = makeReport(onProgress)
 
-    // Resuming skips `checkout -b`, whose failure on an existing branch was
-    // the only thing stopping a commit and push straight to the base branch.
     if (params.headBranch === params.baseBranch || PROTECTED_BRANCHES.has(params.headBranch)) {
       const reason =
         params.headBranch === params.baseBranch
@@ -381,16 +223,11 @@ const runGitSteps = (
       })
     }
 
-    // Best-effort: an unreadable HEAD (e.g. an empty repo) just means "not
-    // resuming", and `checkout -b` reports whatever is actually wrong.
     const current = yield* gitClient
       .getCurrentBranch(params.repoPath)
       .pipe(Effect.orElseSucceed(() => ""))
     const resuming = current === params.headBranch
 
-    // Keep embedded git repos out of the commit: `git add -A` would otherwise
-    // stage them as broken submodule gitlinks pointing at commits the target
-    // repo can't resolve. Detection is best-effort and never blocks creation.
     const embedded = yield* detectEmbeddedRepos(params.repoPath)
     if (embedded.length > 0) {
       yield* report(
@@ -400,17 +237,9 @@ const runGitSteps = (
       )
     }
 
-    // Staged before the branch step, which carries the index over, so that an
-    // attempt with nothing to push stops before it moves HEAD.
     yield* report("Staging changes…")
     yield* gitClient.stageAll(params.repoPath, embedded)
 
-    // An earlier attempt, under this name or another, may already have
-    // committed everything; commit only what is staged now. (Not hasChanges:
-    // the embedded repos left out of staging still show as untracked.) status()
-    // trims the XY code, so a worktree-only change (a tracked submodule with
-    // modified content) also counts here, and the commit then fails with git's
-    // own error.
     const hasStaged = (yield* gitClient.status(params.repoPath)).some((e) => e.status !== "??")
     if (!hasStaged) {
       if (!(yield* hasCommitsNotOnBase(params.repoPath, params.baseBranch))) {
@@ -420,9 +249,6 @@ const runGitSteps = (
           exitCode: 1,
         })
       }
-      // Under a new name, push HEAD's commits only if they never reached
-      // origin (a failed push). `push -u` records a pushed branch under
-      // refs/remotes/origin/, so after a PR/MR was opened this is false.
       if (!resuming && !(yield* gitClient.hasCommitsNotOnRemote(params.repoPath, "origin"))) {
         return yield* new GitError({
           command: "commit",
@@ -437,7 +263,6 @@ const runGitSteps = (
       }
     }
 
-    // Under a new name with nothing staged, the run got here only with commits origin lacks.
     const changed =
       hasStaged ||
       !resuming ||
@@ -467,30 +292,12 @@ const runGitSteps = (
     return changed
   })
 
-/**
- * Create a pull request by orchestrating: the shared git steps (branch, stage,
- * commit, push), then create the PR, with its labels, via the GitHub API.
- * Labels are best-effort: once the PR exists, GitHub's refusal of its labels
- * is reported as a progress warning and the PR is still returned. When the
- * head branch already has an open PR, that PR is returned, its labels as
- * they are (see adoptOpenRequest). A create
- * that fails on an untrusted certificate is tried once more after the
- * system's trust store is read again (`withTrustReread`).
- */
 export const createPullRequest = (
   token: string,
   params: CreatePullRequestParams,
-  /**
-   * Optional progress sink, invoked as each step actually starts. Lets callers
-   * stream accurate progress (e.g. to the renderer) instead of guessing the
-   * sequence up front.
-   */
   onProgress?: (line: string) => void,
 ) =>
   Effect.gen(function* () {
-    // Resolve the authenticated user's identity up front so the commit can be
-    // attributed to them when the machine has no git identity configured. A
-    // token GitHub refuses (401) stops here, before anything is committed.
     const ghClient = yield* GitHubClient
     const author = yield* resolveAuthor(ghClient, token, params.host)
     const changed = yield* runGitSteps(token, "github", params, author, onProgress)
@@ -536,14 +343,6 @@ export const createPullRequest = (
     return pr
   })
 
-/**
- * Create a merge request by orchestrating: the shared git steps (branch, stage,
- * commit, push), then create the MR via the GitLab API. Unlike GitHub, labels
- * are set inline on create (no separate add-labels call). When the head
- * branch already has an open MR, that MR is returned (see adoptOpenRequest). A create that fails
- * on an untrusted certificate is tried once more after the system's trust
- * store is read again (`withTrustReread`).
- */
 export const createMergeRequest = (
   token: string,
   params: CreatePullRequestParams,
@@ -553,20 +352,11 @@ export const createMergeRequest = (
     const glClient = yield* GitLabClient
     const report = makeReport(onProgress)
 
-    // Target the MR at the repo's own GitLab instance (self-hosted or
-    // gitlab.com), derived from its remote rather than assumed to be gitlab.com;
-    // with no instance to read, stop here. Resolved before the git steps so the
-    // commit's fallback author is validated against the same instance the token
-    // belongs to.
     const baseUrl = yield* gitlabInstanceForRepo(params.repoPath, "creating a merge request")
 
-    // Resolve the authenticated user's identity so the commit can be attributed
-    // to them when the machine has no git identity configured. A token GitLab
-    // refuses (401) stops here, before anything is committed.
     const author = yield* resolveAuthor(glClient, token, baseUrl)
     const changed = yield* runGitSteps(token, "gitlab", params, author, onProgress)
 
-    // Create the MR via GitLab API (labels applied inline)
     yield* report("Opening merge request…")
     const mrParams: PullRequestParams = {
       owner: params.owner,
@@ -599,18 +389,6 @@ export const createMergeRequest = (
     )
   })
 
-// ---------------------------------------------------------------------------
-// URL Parsing
-// ---------------------------------------------------------------------------
-
-/**
- * Validate whether a string is a git URL the clone handler accepts: an
- * http(s) URL, or the scp-like `user@host:path` form, naming an `owner/repo`
- * path. Any SSH user is accepted, not just `git`: self-managed GitLab can run
- * its SSH server under another name (`gitlab@gitlab.corp.net:group/project.git`).
- * A URL git or ssh could read as an option (leading `-`, including in the
- * user) or whose host is malformed never validates (see parseGitRemoteUrl).
- */
 export const isValidGitURL = (url: string): boolean => {
   const remote = parseGitRemoteUrl(url)
   if (!remote) return false

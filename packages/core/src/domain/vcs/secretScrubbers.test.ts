@@ -2,11 +2,13 @@ import { describe, expect, it } from "bun:test"
 import { Redacted } from "effect"
 import { withoutValues } from "@runbooks/blocks-core/template"
 import { redactSourceCredentials } from "../../remote-source.ts"
+import { stripUrlCredentials } from "../git/url.ts"
 import {
   type Exemption,
   firstLeak,
   type Hidden,
   problemWith,
+  RUN_LENGTH,
   SCRUBBER_EXEMPTIONS,
   SCRUBBERS,
   type ScrubberName,
@@ -14,25 +16,19 @@ import {
   splitsProblemWith,
   unknownExemptions,
 } from "../../test-utils/secretLeaks.ts"
+import { shrinkOnly } from "../../test-utils/shrinkOnly.ts"
 import { quoted } from "./forge-failure.ts"
 import { redactSecrets } from "./redact.ts"
 
-// A secret a scrubber is told of leaves no run of 8 of its characters in
-// what it returns, however a host's sentence holds it: whole, split, encoded,
-// or in a URL or a header. What each scrubber lets through today is listed,
-// with its reason, in SCRUBBER_EXEMPTIONS (test-utils/secretLeaks.ts); the
-// git credential provider's sign-in errors are in gitAuth/failureText.test.ts.
-
-/** The scrubbers this file checks: the git credential provider's failure text is in gitAuth/failureText.test.ts. */
 const CHECKED = [
   "redactSecrets",
   "redactSecretsPatterns",
   "quoted",
   "withoutValues",
   "redactSourceCredentials",
+  "stripUrlCredentials",
 ] as const satisfies ReadonlyArray<ScrubberName>
 
-/** Each of them, given a form of the token as a host's sentence holds it. */
 const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
   redactSecrets: ({ text, token }) => redactSecrets(text, [token]),
   redactSecretsPatterns: ({ text }) => redactSecrets(text),
@@ -40,9 +36,9 @@ const SCRUBS: Record<(typeof CHECKED)[number], (hidden: Hidden) => string> = {
   withoutValues: ({ text, token }) =>
     withoutValues(text, new Map([["v", Redacted.make(token)]]), new Map()),
   redactSourceCredentials: ({ text }) => redactSourceCredentials(text),
+  stripUrlCredentials: ({ text }) => stripUrlCredentials(text),
 }
 
-/** Fail with `problem`, if there is one: its message is the fix to make. */
 const expectNone = (problem: string | undefined): void => {
   if (problem !== undefined) throw new Error(problem)
 }
@@ -69,7 +65,6 @@ for (const name of CHECKED) {
 
 describe("the leak check", () => {
   const token = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
-  /** `token` in pieces of 5 characters, none of 8, joined by `separator`. */
   const pieces = (separator: string) => token.match(/.{1,5}/g)?.join(separator) ?? ""
   const everyByte = (text: string) =>
     Array.from(
@@ -139,7 +134,6 @@ describe("the exemptions' bookkeeping", () => {
     expect(problemWith("quoted", hidden("whole"), undefined, [])).toBeUndefined()
   })
 
-  /** The kind of `SPLIT_KINDS` called `name`. */
   const kindNamed = (name: string) => {
     const found = SPLIT_KINDS.find((kind) => kind.name === name)
     if (found === undefined) throw new Error(`no kind of split is called ${name}`)
@@ -255,5 +249,15 @@ describe("SCRUBBER_EXEMPTIONS", () => {
   it("names only scrubbers and forms of a token that are checked, each with its reason", () => {
     expect(unknownExemptions()).toEqual([])
     expect(SCRUBBER_EXEMPTIONS.filter(({ reason }) => reason.trim() === "")).toEqual([])
+  })
+
+  it("only shrinks", () => {
+    shrinkOnly(SCRUBBER_EXEMPTIONS, 49)
+  })
+})
+
+describe("the run of a token that is a leak", () => {
+  it("is 8 characters, whatever MIN_SECRET_LENGTH is", () => {
+    expect(RUN_LENGTH).toBe(8)
   })
 })

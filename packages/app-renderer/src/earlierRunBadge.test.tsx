@@ -1,7 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { installDom } from "./testDom.ts"
 
-// The badge a block's outputs and a plan share, in a jsdom page (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { cleanup, render, screen } = await import("@testing-library/react")
@@ -9,7 +8,7 @@ const { EarlierRunBadge } = await import("./earlierRunBadge.tsx")
 afterEach(cleanup)
 
 describe("the earlier run badge", () => {
-  it("says today's words with a colon where today's has an em dash, and today's hover text, with its icon hidden from a screen reader", () => {
+  it("says From an earlier run: run again to refresh, with a hover text that says what it describes may have changed, and its icon hidden from a screen reader", () => {
     render(<EarlierRunBadge />)
     const badge = screen.getByText("From an earlier run: run again to refresh")
     expect(badge.getAttribute("title")).toBe(

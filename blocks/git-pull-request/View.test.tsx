@@ -3,14 +3,11 @@ import { Schema } from "effect"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import type { LookedUp } from "@runbooks/ui/lookup"
 import { installDom } from "@runbooks/ui/test-dom"
+import { markedOneLine } from "@runbooks/core/document/invisible"
 import { codePointName, FieldView } from "@runbooks/core/protocol"
 import type { ChangesReply, PullRequestReply } from "./asks.ts"
 import type { PullRequestFindings } from "./findings.ts"
 
-// The view draws with Radix and cmdk through the kit, which decide as they
-// load whether there is a page: it loads once a page is installed
-// (test-dom.ts). The view in the window, with its form, is
-// e2e/git-pull-request.spec.ts's.
 const uninstall = installDom()
 afterAll(uninstall)
 const { GitPullRequestView } = await import("./View.tsx")
@@ -19,14 +16,8 @@ afterEach(cleanup)
 beforeEach(() => jest.useFakeTimers())
 afterEach(() => jest.useRealTimers())
 
-// What GitPullRequest's view asks its block's lookup for, and what it gives
-// the form's Labels field from the answers. It sees only the lookup and the
-// slot the frame gives it: here a lookup the test answers when it chooses,
-// and a slot that notes what the view gave.
-
 const status = Schema.decodeUnknownSync(BlockStatus)
 const IDLE = status({ _tag: "Idle" })
-// Written by code point: a formatter turns an escape in a string into the character itself.
 const RLO = String.fromCodePoint(0x202e)
 const ZWSP = String.fromCodePoint(0x200b)
 const BLOCKED = status({
@@ -35,13 +26,11 @@ const BLOCKED = status({
 })
 const MISCONFIGURED = status({ _tag: "Misconfigured" })
 
-/** What the view gave the Labels field's slot, as the slot the test draws noted it. */
 interface Given {
   readonly placeholder?: string
   readonly options?: ReadonlyArray<string>
 }
 
-/** A lookup that records each ask and holds its answer until the test gives it. */
 const makeLookup = () => {
   const asked: Array<{ readonly request: unknown; readonly done: (outcome: LookedUp) => void }> = []
   const stopped: Array<unknown> = []
@@ -52,13 +41,11 @@ const makeLookup = () => {
   return { asked, stopped, lookup: lookup as never }
 }
 
-/** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E, U+200B, a tab and a line break each as ‹U+XXXX›. */
 const oneLine = (text: string) =>
   text.replace(/[\u202E\u200B\t\r\n]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
 
 const replied = (reply: PullRequestReply): LookedUp => ({ _tag: "Replied", reply })
 
-/** The form's Base Branch field, holding `value`: the one field the view reads. */
 const baseField = (value: string | undefined) =>
   Schema.decodeUnknownSync(FieldView)({
     name: "baseBranch",
@@ -73,18 +60,14 @@ const baseField = (value: string | undefined) =>
     ...(value === undefined ? {} : { value: { _tag: "Shown", value } }),
   })
 
-/** What the view is drawn with, which the test changes between draws. */
 interface Drawn {
   readonly status: BlockStatus | undefined
   readonly instructionMode: boolean
-  /** The Base Branch typed: none when the field holds no value. */
   readonly base: string | undefined
   readonly provider: "github" | "gitlab" | undefined
-  /** What its latest run found (`ViewProps.findings`): none before a run opens a request. */
   readonly findings: PullRequestFindings | undefined
 }
 
-/** Draws the view as its block is in `shown`, its slots divs that note what the view gave them. */
 const draw = (
   look: ReturnType<typeof makeLookup>,
   shown: BlockStatus | undefined,
@@ -118,9 +101,7 @@ const draw = (
   let now: Drawn = { status: shown, instructionMode, base: undefined, provider, findings }
   const view = render(element(now))
   return {
-    /** What the view asked the engine for, in order (`ViewProps.act`). */
     acted,
-    /** What the view gave the Labels field's slot now: undefined when it drew none. */
     given: (): Given | undefined => {
       const slot = document.querySelector("[data-slot='labels']")
       if (slot === null) return undefined
@@ -132,17 +113,14 @@ const draw = (
         ...(options === null ? {} : { options: JSON.parse(options) as ReadonlyArray<string> }),
       }
     },
-    /** Draws the view again, with what the block now has. */
     again: (current: BlockStatus | undefined, instructed = false) => {
       now = { ...now, status: current, instructionMode: instructed }
       view.rerender(element(now))
     },
-    /** The person types `base` in the form's Base Branch. */
     types: (base: string | undefined) => {
       now = { ...now, base }
       view.rerender(element(now))
     },
-    /** Draws the view again with what its latest run found, and its status. */
     finds: (found: PullRequestFindings | undefined, current: BlockStatus | undefined) => {
       now = { ...now, findings: found, status: current }
       view.rerender(element(now))
@@ -151,6 +129,11 @@ const draw = (
 }
 
 describe("GitPullRequest's view asks for the repository's labels", () => {
+  it("is given a one-line drawing that marks U+202E, U+200B, a tab and a line break as the frame's does", () => {
+    for (const text of ["a\u202Eb", "a\u200Bb", "a\tb", "a\nb", "a\r\nb", "plain"])
+      expect(oneLine(text)).toBe(markedOneLine(text).replaceAll("[", "‹").replaceAll("]", "›"))
+  })
+
   it("asks once for them, when its block can run, and says it is loading in the box that is still there to type in", () => {
     const look = makeLookup()
     const { given } = draw(look, IDLE)
@@ -217,7 +200,6 @@ describe("GitPullRequest's view asks for the repository's labels", () => {
         said: "GitHub at github.com answered 401: Bad credentials",
       }),
     )
-    // The box to type in: the failure gives no names and no words for it.
     expect(given()?.options).toBeUndefined()
     expect(given()?.placeholder).toBeUndefined()
     expect(
@@ -228,7 +210,6 @@ describe("GitPullRequest's view asks for the repository's labels", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     expect(look.asked).toHaveLength(2)
     expect(look.asked[1]?.request).toEqual({ _tag: "Labels" })
-    // Loading again, with no note.
     expect(given()).toEqual({ placeholder: "Loading labels..." })
     expect(screen.queryByText(/Couldn't list/)).toBeNull()
     act(() => look.asked[1]?.done(replied({ _tag: "Labels", names: ["bug"], truncated: false })))
@@ -339,14 +320,11 @@ describe("GitPullRequest's view draws what the request would commit", () => {
       ...over,
     })
   const toggle = () => screen.getByRole("button", { name: NAME })
-  /** Each Changes ask made so far, with the base it carries. */
   const changesAsked = (look: ReturnType<typeof makeLookup>) =>
     look.asked.flatMap(({ request }) =>
       (request as { _tag: string })._tag === "Changes" ? [request] : [],
     )
-  /** What the disclosure says: its paragraph, as a reader reads it. */
   const said = () => toggle().nextElementSibling?.textContent ?? undefined
-  /** Opens the disclosure and answers its first ask with `looked`. */
   const opened = (looked: LookedUp, provider?: Drawn["provider"]) => {
     const look = makeLookup()
     const view = draw(look, IDLE, false, provider)
@@ -379,7 +357,6 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     fireEvent.click(toggle())
     expect(toggle().getAttribute("aria-expanded")).toBe("true")
     expect(changesAsked(look)).toEqual([{ _tag: "Changes" }])
-    // While the answer is out, no second ask is made, however long it takes.
     act(() => void jest.advanceTimersByTime(10_000))
     expect(changesAsked(look)).toHaveLength(1)
     expect(said()).toBe("Reading the repository's changes...")
@@ -393,12 +370,10 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     act(() => answer(1)?.done(changes()))
     act(() => void jest.advanceTimersByTime(3_000))
     expect(changesAsked(look)).toHaveLength(3)
-    // Folded, the ask out is stopped and no more is made.
     fireEvent.click(toggle())
     expect(look.stopped).toEqual([{ _tag: "Changes" }])
     act(() => void jest.advanceTimersByTime(30_000))
     expect(changesAsked(look)).toHaveLength(3)
-    // Opened again, it asks at once.
     fireEvent.click(toggle())
     expect(changesAsked(look)).toHaveLength(4)
   })
@@ -414,7 +389,6 @@ describe("GitPullRequest's view draws what the request would commit", () => {
           [at]?.done(looked),
       )
     const failed: LookedUp = { _tag: "Failed", said: "git stopped" }
-    // Each wait that follows a failed answer, then the cap held.
     const waits = [6_000, 12_000, 24_000, 30_000, 30_000]
     answer(0, failed)
     waits.forEach((wait, at) => {
@@ -424,7 +398,6 @@ describe("GitPullRequest's view draws what the request would commit", () => {
       expect(changesAsked(look)).toHaveLength(at + 2)
       answer(at + 1, failed)
     })
-    // An answer that comes: the next ask is 3 seconds after it, and a failure after it waits 6 again.
     act(() => void jest.advanceTimersByTime(30_000))
     expect(changesAsked(look)).toHaveLength(7)
     answer(6, changes())
@@ -458,9 +431,7 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(span("3")?.className).not.toMatch(/text-(success|destructive)/)
   })
 
-  // Earlier versions (web/src/components/mdx/GitPullRequest/components/PRForm.tsx
-  // at v0.35.0) left out a side of zero, and the parentheses when both were.
-  it("says only the side of the lines that is not zero, and no parentheses when neither is, as earlier versions did", () => {
+  it("says only the side of the lines that is not zero, and no parentheses when neither is", () => {
     const sentence = (counts: { additions: number; deletions: number }, files = 1) => {
       opened(changes({ files, counted: files, ...counts }))
       const text = said()
@@ -478,7 +449,6 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(sentence({ additions: 0, deletions: 3 })).toBe(
       `This pull request will commit 1 file (\u22123)${rest}`,
     )
-    // Counted for fewer files than changed, it still says so, with no zero beside it.
     opened(changes({ files: 1200, counted: 500, additions: 0, deletions: 0 }))
     expect(said()).toBe(
       `This pull request will commit 1200 files (lines counted for the first 500)${rest}`,
@@ -538,7 +508,6 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(said()).toContain(
       "It leaves out 25 folders that are git repositories of their own: a, b, and 23 more.",
     )
-    // With no file changed, it still says why a folder isn't counted.
     expect(said()).toMatch(/^No file changes detected yet\./)
   })
 
@@ -550,7 +519,6 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(said()).toBe(
       "Runbooks couldn't read the repository's changes: git could not list the changes in /work/s/infra: fatal",
     )
-    // After a failed answer it waits 6 seconds, twice the 3 it waits after one that came.
     act(() => void jest.advanceTimersByTime(5_999))
     expect(changesAsked(look)).toHaveLength(1)
     act(() => void jest.advanceTimersByTime(1))
@@ -586,9 +554,7 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(changesAsked(look)).toHaveLength(1)
     act(() => void jest.advanceTimersByTime(1))
     expect(changesAsked(look)).toEqual([{ _tag: "Changes" }, { _tag: "Changes", base: "release" }])
-    // The ask for the old base is stopped, and its answer is never taken.
     expect(look.stopped).toEqual([{ _tag: "Changes" }])
-    // Cleared, the base is the repository's branch again.
     view.types("   ")
     act(() => void jest.advanceTimersByTime(300))
     expect(changesAsked(look).at(-1)).toEqual({ _tag: "Changes" })
@@ -661,7 +627,6 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
       ahead: 0,
       ...over,
     })
-  /** Opens "What will Git Push commit?" and answers its ask with `looked`: what it then says. */
   const summarized = (looked: LookedUp, found = OPENED) => {
     const look = makeLookup()
     draw(look, DONE, false, undefined, found)
@@ -685,7 +650,6 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     expect(button("Git Push")).not.toBeNull()
     expect(button("or create another PR")).not.toBeNull()
     expect(button(PUSH_NAME)?.getAttribute("aria-expanded")).toBe("false")
-    // The form is folded: nothing is drawn in its slots, and its labels are not asked for.
     expect(document.querySelector("[data-slot='labels'], [data-section-slot]")).toBeNull()
     expect(look.asked).toEqual([])
   })
@@ -727,13 +691,11 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
       "Nothing changed: there were no new changes to commit and no commits to push, so the pull request is as it was.",
     )
     expect(card()?.textContent).not.toContain("pushed to it")
-    // One that pushed says so, and a later one that changed nothing keeps that.
     view.finds({ ...OPENED, alreadyOpen: true }, DONE)
     expect(card()?.textContent).toContain("PR #42 updated")
     view.finds(unchanged, DONE)
     expect(card()?.textContent).toContain("PR #42 updated")
     expect(card()?.textContent).toContain("Nothing changed")
-    // Drawn first with such a run, with nothing said before, it says the request is open.
     cleanup()
     draw(makeLookup(), DONE, false, undefined, unchanged)
     expect(card()?.textContent).toContain("PR #42 is open")
@@ -828,7 +790,6 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     expect(said).toStartWith(
       "Git Push will commit and push 4 files (+3) to the runbook/1764400000 branch. Review your changes in the Changed files tab of the workspace panel.",
     )
-    // Every name is listed: no "more".
     expect(said).not.toContain("more")
     const items = screen.getByRole("list", { name: "Files Git Push will commit" })
     expect([...items.querySelectorAll("li")].map((item) => item.textContent)).toEqual([

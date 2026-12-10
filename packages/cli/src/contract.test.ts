@@ -18,7 +18,6 @@ import { makeCli, TestReport, ValidateReport } from "./contract.ts"
 
 type Call = { readonly command: string; readonly args: unknown }
 
-/** Runs `runbooks <argv>` with handlers that record what they were given. */
 async function run(argv: ReadonlyArray<string>, env: Record<string, string> = {}) {
   const calls: Array<Call> = []
   const record = (command: string) => (args: unknown) =>
@@ -59,7 +58,6 @@ async function run(argv: ReadonlyArray<string>, env: Record<string, string> = {}
   return { exit, calls, errors: parseErrors(exit) }
 }
 
-/** The parse errors a refused command line produced, as `Tag:option`. */
 function parseErrors(exit: Exit.Exit<unknown, unknown>): string[] {
   if (Exit.isSuccess(exit)) return []
   return exit.cause.reasons

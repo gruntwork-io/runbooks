@@ -1,22 +1,14 @@
 import { Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
+import { FORGE_HTTP } from "../layers/forgeHttp.ts"
 
-/**
- * A typed stand-in for `fetch` that answers every request with `respond`.
- * Bun's `fetch` also carries `preconnect`, which no test calls, so the fake's
- * is a no-op.
- */
+/** Bun's `fetch` also carries `preconnect`, which no test calls, so the fake's is a no-op. */
 export function makeFakeFetch(
   respond: (input: string | URL | Request, init?: RequestInit) => Promise<Response>,
 ): typeof fetch {
   return Object.assign(respond, { preconnect: () => {} })
 }
 
-/**
- * A `fetch` that never answers: each request waits until its signal is
- * aborted, then rejects as `fetch` does. `signals` holds each request's
- * signal, or undefined for a request given none.
- */
 export function makeHangingFetch(): {
   readonly fetch: typeof globalThis.fetch
   readonly signals: Array<AbortSignal | undefined>
@@ -33,22 +25,13 @@ export function makeHangingFetch(): {
   return { fetch, signals }
 }
 
-/** A `fetch` whose requests wait until the test answers them. */
 export interface HeldFetch {
   readonly fetch: typeof globalThis.fetch
-  /** Each request's signal, in the order the requests came, or undefined for one given none. */
   readonly signals: Array<AbortSignal | undefined>
-  /** How many requests wait for an answer. */
   readonly waiting: () => number
-  /** Answers every waiting request with `respond`'s answer to its URL. */
   readonly answerAll: (respond: (url: string) => Response) => void
 }
 
-/**
- * A `fetch` the test answers: each request waits until `answerAll`
- * answers it, or until its signal is aborted, when it rejects as `fetch`
- * does.
- */
 export function makeHeldFetch(): HeldFetch {
   const held: Array<{ readonly url: string; readonly resolve: (answer: Response) => void }> = []
   const signals: Array<AbortSignal | undefined> = []
@@ -78,10 +61,7 @@ export function makeHeldFetch(): HeldFetch {
   }
 }
 
-/**
- * Waits in real time until `ready`, as a fetch's answer is read outside
- * the test clock. Dies after a second.
- */
+/** Waits in real time, as a fetch's answer is read outside the test clock; dies after a second. */
 const waitUntil = (ready: () => boolean) =>
   Effect.promise(async () => {
     for (let tries = 0; !ready(); tries++) {
@@ -92,12 +72,16 @@ const waitUntil = (ready: () => boolean) =>
     }
   })
 
-/**
- * `call` on the test clock, its requests to `held`, a step at a time: once
- * `inFlight(step)` requests wait (one, by default), the clock moves
- * `stepMillis` on and `respond` answers them all. It ends as `call` does,
- * and dies if `call` is still running after `steps` steps.
- */
+/** The step of a `paced` list at which `pages` pages are read before FORGE_HTTP.listMillis ends it. */
+export const stepToReadPages = (pages: number): number => {
+  const step = FORGE_HTTP.listMillis / (pages + 1)
+  if (step >= FORGE_HTTP.requestMillis)
+    throw new Error(
+      `A step of ${step} ms is not under FORGE_HTTP.requestMillis (${FORGE_HTTP.requestMillis} ms): each request would time out before the list does.`,
+    )
+  return step
+}
+
 export const paced = <A, E>(
   call: Effect.Effect<A, E>,
   held: HeldFetch,

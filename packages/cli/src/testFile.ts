@@ -1,20 +1,3 @@
-/**
- * `runbook_test.yml`: the answers a runbook's tests give and what each test
- * expects. Its format is today's (`docs/.../authoring/testing.mdx`), with
- * two changes: a key the format does not have is an error, where today it is
- * ignored (`expects:` fell back to success), and what a step may say about a
- * block comes from the block's definition in the registry. It adds one
- * token, `${RUNBOOKS_TEST_DIR}`, in a test case's env values (`EnvValue`).
- *
- * Two layers, one source, the table of what each kind of block allows:
- *
- * - `TestFile`, the format: every key any kind of block allows. The JSON
- *   Schema for editors is this schema's (`testFileJsonSchema`).
- * - `bindTestFile`, the binding to one runbook: each step's block found
- *   through the registry, and the step held to what that block's kind
- *   allows. A runbook is needed for it, so an editor's schema cannot carry
- *   it.
- */
 import { Effect, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
@@ -27,23 +10,9 @@ import { errorMessage } from "@runbooks/core/errors/message"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ExpectedStatus } from "./contract.ts"
 
-// ---------------------------------------------------------------------------
-// What each kind of block allows
-// ---------------------------------------------------------------------------
-
-/**
- * A block's kind, for a test: its class, unless it is external. A block that
- * declares the `push` effect is external: a test cannot reach what it
- * changes, so it never runs it.
- */
 export const StepKind = Schema.Literals(["display", "form", "task", "credential", "external"])
 export type StepKind = typeof StepKind.Type
 
-/**
- * Why a block, or a choice of its question (`Choice.effects`), is external:
- * what its `effects` declare that a test cannot undo. Undefined for one
- * that is not.
- */
 export function externalBecause(effects: ReadonlyArray<MachineEffect>): string | undefined {
   return effects.includes("push") ? "declares push" : undefined
 }
@@ -51,7 +20,6 @@ export function externalBecause(effects: ReadonlyArray<MachineEffect>): string |
 export const kindOf = (block: AnyBlock): StepKind =>
   externalBecause(block.effects) === undefined ? block.class : "external"
 
-/** The keys a step may have besides `block` and `expect`. */
 type StepKey =
   | "env_prefix"
   | "missing_outputs"
@@ -61,26 +29,10 @@ type StepKey =
   | "answer"
 
 interface KindRules {
-  /** The first is what a step that says no `expect` expects, when it is allowed. */
   readonly expects: ReadonlyArray<ExpectedStatus>
   readonly keys: ReadonlyArray<StepKey>
 }
 
-/**
- * What a step may say about a block of each kind.
- *
- * - A display block does not run: it can only be misconfigured or skipped.
- * - A form succeeds when its values are accepted, and fails when they are not.
- * - Only a task can warn, or be hidden: by its `showWhenBlock`, or by a
- *   block it is written inside, as ShowWhen. A hidden one does not run.
- * - A credential can wait on a block it reads outputs from, so it can be blocked.
- * - An external block never runs: it skips, is blocked, or is ready to run, and says so.
- *
- * `error_contains` goes with `config_error`, `missing_outputs` with
- * `blocked`, `set_outputs` with a form that declares outputs, and
- * `answer` with a task that asks a question (`TaskBlock.question`), one
- * of the choices it offers that is not external (`externalBecause`).
- */
 export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
   display: { expects: ["success", "skip", "config_error"], keys: ["error_contains"] },
   form: {
@@ -98,22 +50,12 @@ export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
   external: { expects: ["skip", "blocked", "ready"], keys: [] },
 }
 
-/** What a step that says no `expect` expects. An external block's step must say `skip`, `blocked` or `ready`. */
 export const DEFAULT_EXPECT: ExpectedStatus = "success"
 
-// ---------------------------------------------------------------------------
-// The format
-// ---------------------------------------------------------------------------
-
 const Text = Schema.NonEmptyString
-/** A block's id as the runbook writes it. */
 const BlockName = Schema.String.check(isIdWord)
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-/**
- * A regular expression, as `new RegExp` reads it with no flags. One it
- * cannot read is an error at its line in the test file, so nothing runs.
- */
 const Pattern = Text.pipe(
   Schema.decodeTo(Schema.instanceOf(RegExp), {
     decode: SchemaGetter.transformEffect((written: string, options) =>
@@ -133,7 +75,6 @@ const Pattern = Text.pipe(
   }),
 )
 
-/** A duration as `timeout` takes it: `500ms`, `30s`, `5m`, `1h`. */
 export const Duration = Schema.String.check(Schema.isPattern(/^\d+(ms|s|m|h)$/u))
 
 export const Settings = Schema.Struct({
@@ -160,38 +101,20 @@ export const FuzzType = Schema.Literals([
   "map",
 ])
 
-/**
- * A key a file may leave empty: absent, or the key with nothing after it,
- * as the generated `runbook_test.yml` writes `steps:` above its
- * commented-out steps. Either way it is unset.
- */
 const mayBeEmpty = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schema.NullOr(schema))
 
-/**
- * The most a fuzz setting may ask for, refused at its line. At these, a
- * list as JSON text is under 104 KB and a map without a `schema` under
- * 105 KB, so either fits the one environment variable a script reads a
- * value from: 128 KiB on Linux (MAX_ARG_STRLEN), as the engine holds a
- * run's `env` to it (`RUN_ENV_LIMITS.variableBytes`). Today's defaults
- * are 8 to 18 characters, 2 to 5 words, and 2 to 5 items.
- */
 export const FUZZ_LIMITS = {
-  /** Characters in a string, a list item or a map value: `length`, `minLength`, `maxLength`. */
   length: 1024,
-  /** Words in a `words` value: `wordCount`, `minWordCount`, `maxWordCount`. */
   wordCount: 1024,
-  /** Items in a list, entries in a map, and names in a map's `schema`: `count`, `minCount`, `maxCount`, `schema`. */
   count: 100,
 } as const
 
-/** A fuzz size: a whole number from 0 to `most`. */
 const SizeUpTo = (most: number, of: string) =>
   Count.check(Schema.isLessThanOrEqualTo(most, { message: `at most ${most}, the most ${of}` }))
 const Length = SizeUpTo(FUZZ_LIMITS.length, "characters a fuzz string, list item or map value has")
 const WordCount = SizeUpTo(FUZZ_LIMITS.wordCount, "words a fuzz words value has")
 const ItemCount = SizeUpTo(FUZZ_LIMITS.count, "items or entries a fuzz list or map has")
 
-/** How a fuzz input draws its value. A setting left empty (`max:`) is unset, as the docs say. */
 export const FuzzConfig = Schema.Struct({
   type: FuzzType,
   length: mayBeEmpty(Length),
@@ -225,13 +148,6 @@ export const FuzzConfig = Schema.Struct({
 })
 export type FuzzConfig = typeof FuzzConfig.Type
 
-/**
- * A value as written: text, a number, true or false, a list or a map. A map
- * with a `fuzz` key is a fuzz configuration, never a value, so one that is
- * wrong is an error rather than a map passed on as written. It is spelled
- * out here, where `FieldValue` checks its depth by a walk, so the editor's
- * JSON Schema has its shape.
- */
 const LiteralShape: Schema.Codec<FieldValue> = Schema.Union([
   Schema.String,
   Schema.Finite,
@@ -243,17 +159,13 @@ const LiteralShape: Schema.Codec<FieldValue> = Schema.Union([
   ),
 ])
 
-/** A value as written, decoded as the form value `SetValues` enters, so one no form holds is an error at its line. */
 const LiteralValue = LiteralShape.pipe(Schema.decodeTo(FieldValue))
 
 export const FuzzInput = Schema.Struct({ fuzz: FuzzConfig })
-/** A decoded input is a fuzz configuration exactly when it has the `fuzz` key, which no value has. */
 export const isFuzzInput = Schema.is(FuzzInput)
 
-/** An input's answer: a fuzz configuration, a value, or nothing, written `key:` alone, which gives none. */
 export const InputValue = Schema.Union([FuzzInput, Schema.Null, LiteralValue])
 
-/** `inputsID.varName`: the block whose fields it answers, and the field. */
 export const InputKey = Schema.String.check(Schema.isPattern(/^[^.\s]+\.[^.\s]+$/u))
 
 const pathAssertion = <T extends string>(type: T) =>
@@ -296,14 +208,9 @@ const STEP_FIELDS = {
   error_contains: Text,
   assertions: Schema.Array(Assertion),
   set_outputs: Schema.Record(Text, Schema.String),
-  /**
-   * The step's answer to the question its block may ask, one of the
-   * choices it offers, sent ahead (RunBlock's `answer`).
-   */
   answer: Schema.String,
 } satisfies { readonly [K in StepKey]: Schema.Top }
 
-/** Every key some kind of block allows, from `KIND_RULES`. */
 const allowedKeys: ReadonlyArray<StepKey> = [
   ...new Set(Object.values(KIND_RULES).flatMap(({ keys }) => keys)),
 ]
@@ -316,7 +223,6 @@ const optionalFields = Object.fromEntries(
 ) as { readonly [K in StepKey]: Schema.optionalKey<(typeof STEP_FIELDS)[K]> }
 
 export const Step = Schema.Struct({
-  /** The block's id. */
   block: BlockName,
   expect: Schema.optionalKey(Schema.Literals(allowedExpects)),
   ...optionalFields,
@@ -328,34 +234,17 @@ export const Cleanup = Schema.Union([
   Schema.Struct({ path: Text }),
 ])
 
-/**
- * The one token a test case's env value may hold: the real path of the
- * folder runbook_test.yml is in, as `expandEnvValue` puts it in.
- */
 export const TEST_DIR_TOKEN = "${RUNBOOKS_TEST_DIR}"
 
-/**
- * An env value's parts, in the order `expandEnvValue` reads them: `$${`, a
- * `${` with what follows up to its `}` if it has one, text with no `$`, and
- * a `$` that starts neither.
- */
 const ENV_VALUE_PART = /\$\$\{|\$\{[^}]*\}?|[^$]+|\$/gu
 
-/** What `EnvValue` takes, as one pattern, for the editor's JSON Schema. */
 const ENV_VALUE_PATTERN = /^(?:[^$]|\$\$\{|\$\{RUNBOOKS_TEST_DIR\}|\$(?!\{))*$/u
 
-/** Each `${` part of `value` other than the token, as written. */
 const unknownTokens = (value: string): ReadonlyArray<string> =>
   Array.from(value.matchAll(ENV_VALUE_PART), ([part]) => part).filter(
     (part) => part.startsWith("${") && part !== TEST_DIR_TOKEN,
   )
 
-/**
- * A test case's env value: text in which `${RUNBOOKS_TEST_DIR}` is the one
- * token and `$${` writes `${`. Any other `${` is an error at its line: no
- * variable of the environment `runbooks test` started with, such as a
- * credential that runs don't get, can be copied into a run's.
- */
 const EnvValue = Schema.String.check(
   Schema.makeFilter(
     (value: string) => {
@@ -368,10 +257,6 @@ const EnvValue = Schema.String.check(
   ),
 )
 
-/**
- * `value`, one `EnvValue` took, with each `${RUNBOOKS_TEST_DIR}` replaced by
- * `folder` and each `$${` by `${`. The rest stays as written.
- */
 export const expandEnvValue = (value: string, folder: string): string =>
   value.replace(ENV_VALUE_PART, (part) =>
     part === "$${" ? "${" : part === TEST_DIR_TOKEN ? folder : part,
@@ -380,10 +265,8 @@ export const expandEnvValue = (value: string, folder: string): string =>
 export const TestCase = Schema.Struct({
   name: Text,
   description: Schema.optionalKey(Schema.String),
-  /** Added to the environment runbooks test started with; see `EnvValue`. */
   env: mayBeEmpty(Schema.Record(Schema.String, EnvValue)),
   inputs: mayBeEmpty(Schema.Record(InputKey, InputValue)),
-  /** Absent or empty: every block once, in document order. */
   steps: mayBeEmpty(Schema.Array(Step)),
   assertions: mayBeEmpty(Schema.Array(Assertion)),
   cleanup: mayBeEmpty(Schema.Array(Cleanup)),
@@ -397,11 +280,6 @@ export const TestFile = Schema.Struct({
 })
 export type TestFile = typeof TestFile.Type
 
-/**
- * The JSON Schema file an editor checks `runbook_test.yml` against:
- * `TestFile`'s, keys closed, as one Draft 2020-12 document. It holds the
- * format only: what a step may say about a block needs the runbook.
- */
 export function testFileJsonSchema(): string {
   const { schema, definitions } = Schema.toJsonSchemaDocument(TestFile, {
     onExcessProperty: "error",
@@ -416,7 +294,6 @@ export function testFileJsonSchema(): string {
   return `${JSON.stringify(file, null, 2)}\n`
 }
 
-/** Every key the format has somewhere, for the suggestion a misspelt one gets. */
 const KNOWN_KEYS: ReadonlyArray<string> = [
   ...new Set(
     [
@@ -431,36 +308,20 @@ const KNOWN_KEYS: ReadonlyArray<string> = [
   ),
 ]
 
-// ---------------------------------------------------------------------------
-// The binding to one runbook
-// ---------------------------------------------------------------------------
-
-/** What a test file may say about one block of a runbook. */
 export interface Target {
-  /** The tag as written, for messages. */
   readonly tag: string
   readonly kind: StepKind
-  /** For an external block, why: `externalBecause`. */
   readonly external?: string
-  /**
-   * The outputs it declares; undefined for a display block, and for a
-   * misconfigured one, which has no props to declare them from.
-   */
   readonly outputs: ReadonlyArray<string> | undefined
-  /** Whether `inputs` may answer its fields: a form, or a task with a form of its own. */
   readonly takesInputs: boolean
-  /** The keys of the choices its question offers (`TaskBlock.question`): none for a block that asks none. */
   readonly choices: ReadonlyArray<string>
-  /** Why each external choice among them is (`externalBecause`), by key: a test never gives one. */
   readonly externalChoices: ReadonlyMap<string, string>
 }
 
-/** Each block of `document` with an id, by the id as written and as templates write it. */
 export function targetsOf(document: RunbookDocument): Map<string, Target> {
   const targets = new Map<string, Target>()
   const seen = new Set<string>()
   for (const node of document.blocks) {
-    // As the parser and the graph: an id is the first block's that has it; a later one is a duplicateId error.
     if (node.id === undefined || seen.has(node.id)) continue
     seen.add(node.id)
     const { block } = node
@@ -482,10 +343,6 @@ export function targetsOf(document: RunbookDocument): Map<string, Target> {
   return targets
 }
 
-/**
- * What a test step may ask of a block by its class: `inputs` for its
- * fields, a form's or a task's own, and `answer` for a task's question.
- */
 function asksOf(block: AnyBlock): Pick<Target, "takesInputs" | "choices" | "externalChoices"> {
   switch (block.class) {
     case "form":
@@ -577,14 +434,9 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
   return issues
 }
 
-/**
- * The issues in `file` against the runbook's blocks. A step or assertion
- * that names no block is left to the run, which fails it, as today.
- */
 function bindingIssues(file: TestFile, targets: ReadonlyMap<string, Target>): Issue[] {
   const issues: Issue[] = []
   file.tests.forEach((test, t) => {
-    // Each block's env_prefix in this test case, from the first step that gives one.
     const prefixes = new Map<string, string>()
     test.steps?.forEach((step, s) => {
       const target = targets.get(step.block)
@@ -615,18 +467,11 @@ function bindingIssues(file: TestFile, targets: ReadonlyMap<string, Target>): Is
   return issues
 }
 
-/** `TestFile` bound to a runbook's blocks. */
 export const boundTestFile = (targets: ReadonlyMap<string, Target>) =>
   TestFile.check(Schema.makeFilter((file: TestFile) => bindingIssues(file, targets)))
 
-// ---------------------------------------------------------------------------
-// Reading one
-// ---------------------------------------------------------------------------
-
-/** The largest `runbook_test.yml` the CLI reads. */
 export const MAX_TEST_FILE_BYTES = 1024 * 1024
 
-/** A test file that cannot be used, with each problem at its line. */
 export class TestFileError extends Schema.TaggedError<TestFileError>()("TestFileError", {
   path: Schema.String,
   message: Schema.String,
@@ -634,10 +479,8 @@ export class TestFileError extends Schema.TaggedError<TestFileError>()("TestFile
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
-/** What Effect says of a key a struct does not have. */
 const EXCESS = "Expected no excess property"
 
-/** A decode path as a person reads it: `tests[0].inputs["form.region"]`. */
 export function pathText(keys: ReadonlyArray<PropertyKey>): string {
   return keys
     .map((key, i) =>
@@ -650,7 +493,6 @@ export function pathText(keys: ReadonlyArray<PropertyKey>): string {
     .join("")
 }
 
-/** The value written at `keys` in `root`, when it is a scalar: what a choice's issue names. */
 function writtenAt(root: Node | null, keys: ReadonlyArray<PropertyKey>): unknown {
   let node: unknown = root
   for (const key of keys) {
@@ -662,13 +504,6 @@ function writtenAt(root: Node | null, keys: ReadonlyArray<PropertyKey>): unknown
   return isScalar(node) ? node.value : undefined
 }
 
-/**
- * Each issue as `file:line:column: path: message`. Where a value could be
- * one of several shapes, each shape it fails is an issue. A key one shape
- * lacks is not reported when another shape has it and found a problem
- * inside it: `fuzz` is not a key of a map value, but it is the fuzz
- * configuration's.
- */
 function located(
   file: string,
   issue: SchemaIssue.Issue,
@@ -691,7 +526,6 @@ function located(
       const { line, col } = lines.linePos(offset)
       const where = keys.length === 0 ? "" : `${pathText(keys)}: `
       const key = keys.at(-1)
-      // A value that is none of a choice's words is named, as `answer: keep` is.
       const written = writtenAt(root, keys)
       if (message.startsWith('Expected "') && typeof written === "string")
         return `${file}:${line}:${col}: ${where}${message}, not ${JSON.stringify(written)}`
@@ -699,7 +533,6 @@ function located(
         return `${file}:${line}:${col}: ${where}${message}`
       if (keys.at(-2) === "inputs")
         return `${file}:${line}:${col}: ${where}an input is written <block id>.<field>, as config.region`
-      // A step's answer to a GitClone's folder already there was existing_folder.
       if (key === "existing_folder")
         return `${file}:${line}:${col}: ${where}there is no key existing_folder here: use answer:, as answer: delete or answer: use`
       const suggestion = nearest(key, KNOWN_KEYS)
@@ -707,12 +540,6 @@ function located(
     })
 }
 
-/**
- * `text`, a `runbook_test.yml`, decoded against `schema`. Every problem is
- * in the error, each with its line: YAML that does not parse, a key the
- * format does not have, a value of the wrong type, a step its block does
- * not allow.
- */
 export function parseTestFile(
   file: string,
   text: string,
@@ -749,10 +576,6 @@ export function parseTestFile(
   )
 }
 
-/**
- * Reads and decodes the `runbook_test.yml` at `file`, up to
- * `MAX_TEST_FILE_BYTES`. Its errors name it as `shown`.
- */
 export const readTestFile = (
   file: string,
   schema: Schema.Codec<TestFile, unknown> = TestFile,

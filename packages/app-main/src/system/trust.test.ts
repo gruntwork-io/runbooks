@@ -49,13 +49,11 @@ import {
 
 const FIXTURES = path.resolve(import.meta.dir, "../../../../testdata/test-fixtures/tls")
 const CA_FILE = path.join(FIXTURES, "ca.pem")
-// The fixture CA as Node encodes it, which is how main trusts it.
 const CA = new X509Certificate(readFileSync(CA_FILE)).toString()
 const CA_NAME = "Runbooks TLS Test Fixture CA"
 const LEAF_FILE = path.join(FIXTURES, "localhost-cert.pem")
 const KEY_FILE = path.join(FIXTURES, "ca-key.pem")
 const LEAF_KEY_FILE = path.join(FIXTURES, "localhost-key.pem")
-/** Main trusting the fixture CA, read from its file. */
 const CA_TRUSTED = trustedFrom(CA_FILE, parseCustomCa(readFileSync(CA_FILE)))
 const DEFAULT = "-----BEGIN CERTIFICATE-----\nDEFAULT\n-----END CERTIFICATE-----\n"
 const SYSTEM = "-----BEGIN CERTIFICATE-----\nSYSTEM\n-----END CERTIFICATE-----\n"
@@ -70,7 +68,6 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
-/** node:tls as main's trust uses it: what it installs goes to `installed`. */
 const fakeTls = () => {
   const tls = {
     installed: [] as string[],
@@ -82,7 +79,6 @@ const fakeTls = () => {
   return tls satisfies TrustTls
 }
 
-/** A cold read for tests that never read the OS store again: it fails, as a read can. */
 const NO_COLD_READ: ColdRead = () =>
   Effect.fail(new SystemCaReadError({ message: "no store here" }))
 
@@ -155,7 +151,6 @@ describe("main's trust", () => {
     writeFileSync(corp, CORP)
     const { tls, trust, env } = trusting({ SSL_CERT_FILE: corp })
     trust.trustCustom(CA_TRUSTED)
-    // The bundle stands in for the file the app started with, so it holds its certificates.
     expect(readFileSync(bundle, "utf8")).toContain(CORP.trim())
     expect(env["SSL_CERT_FILE"]).toBe(bundle)
 
@@ -165,7 +160,6 @@ describe("main's trust", () => {
     expect(env["GIT_SSL_CAINFO"]).toBeUndefined()
     const run = await Effect.runPromise(trust.runEnvironment)
     expect(run["SSL_CERT_FILE"]).toBe(corp)
-    // Still there for a script that started while the custom CA was in use.
     const kept = readFileSync(bundle, "utf8")
     expect(kept).not.toContain(CA.trim())
     expect(kept).toContain(SYSTEM.trim())
@@ -175,7 +169,6 @@ describe("main's trust", () => {
     writeFileSync(bundle, `${CA}`)
     const { env } = trusting({ GIT_SSL_CAINFO: bundle, CURL_CA_BUNDLE: "" })
     expect(env).toEqual({ CURL_CA_BUNDLE: "" })
-    // No custom CA now: the earlier run's bundle holds what main trusts, without it.
     expect(readFileSync(bundle, "utf8")).not.toContain(CA.trim())
   })
 
@@ -184,8 +177,6 @@ describe("main's trust", () => {
     () => {
       const big = path.join(folder, "big.pem")
       writeFileSync(big, `${CORP}${"#".repeat(MAX_CUSTOM_CA_BYTES)}\n`)
-      // A FIFO holding a certificate its writer has written and closed on:
-      // the test's own reader keeps what was written buffered.
       const fifo = path.join(folder, "fifo.pem")
       execFileSync("mkfifo", [fifo])
       const holding = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK)
@@ -198,7 +189,6 @@ describe("main's trust", () => {
         const text = readFileSync(bundle, "utf8")
         expect(text).toContain(CA.trim())
         expect(text).not.toContain(CORP.trim())
-        // And one with no writer, opened without blocking, holds nothing up.
         const empty = path.join(folder, "empty-fifo.pem")
         execFileSync("mkfifo", [empty])
         const again = trusting({ SSL_CERT_FILE: empty })
@@ -212,7 +202,6 @@ describe("main's trust", () => {
 })
 
 describe("the custom CA setting", () => {
-  /** Serves main's trust over the app's engine, with the settings `settings` names, until `use` is done. */
   const serving = <A>(
     use: (
       person: Effect.Success<ReturnType<typeof makeInProcessClient>>,
@@ -242,7 +231,6 @@ describe("the custom CA setting", () => {
             legacySettings: path.join(folder, "user data"),
             appVersion: "0.31.0",
             processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
-            // As main gives it.
             customCa: trust.changes,
             systemTrust: trust,
             packaged: true,
@@ -258,7 +246,6 @@ describe("the custom CA setting", () => {
     ).then((result) => ({ result, tls, logged, env }))
   }
 
-  /** Waits until `holds`, or fails after two seconds. */
   const until = (holds: () => boolean) =>
     Effect.promise(async () => {
       for (let i = 0; i < 200 && !holds(); i++) await Bun.sleep(10)
@@ -357,7 +344,6 @@ describe("the custom CA setting", () => {
   it("answers the dialog once main has read the file the settings name now", async () => {
     const { result } = await serving((person) =>
       Effect.gen(function* () {
-        // Asked as the setting changes, before main's read of it may be done.
         yield* person.ChangeSettings({ changes: { caBundleFile: CA_FILE } })
         const first = yield* person.GetCustomCa()
         yield* person.ChangeSettings({ changes: { caBundleFile: null } })
@@ -383,18 +369,15 @@ describe("the custom CA setting", () => {
   })
 
   it("gives the credential plugins the custom CA's certificates as main read them, as PEM: a DER file's, one removed since, and no file for one with none", async () => {
-    // A plugin refuses a caBundleFile that is DER, gone or holds no certificate.
     const der = path.join(folder, "corp-ca.cer")
     writeFileSync(der, new X509Certificate(readFileSync(CA_FILE)).raw)
     const copy = path.join(folder, "corp-ca.pem")
     copyFileSync(CA_FILE, copy)
     const { result } = await serving((person, _logged, trust) =>
       Effect.gen(function* () {
-        /** What the plugins' file holds now, if there is one. */
         const forPlugins = Effect.map(trust.caBundleFile, (file) =>
           Option.map(file, (plugins) => readFileSync(plugins, "utf8")),
         )
-        /** The plugins' file once main has read `file` and trusts `pems` certificates of it. */
         const once = (file: string, pems: number) =>
           Effect.gen(function* () {
             yield* person.ChangeSettings({ changes: { caBundleFile: file } })
@@ -417,7 +400,6 @@ describe("the custom CA setting", () => {
 })
 
 describe("the OS trust store, read again", () => {
-  /** A stand-in for the cold read of the OS store: what `store` holds when each read starts. */
   const coldStore = (store: string[]) => {
     const reads = { count: 0 }
     const coldRead: ColdRead = () =>
@@ -449,7 +431,6 @@ describe("the OS trust store, read again", () => {
     expect(await forPlugins()).toEqual(Option.none())
     await reread()
     expect(await forPlugins()).toEqual(Option.none())
-    // No custom CA set: what the read found alone.
     store.push(CORP)
     await reread()
     const first = Option.getOrThrow(await forPlugins())
@@ -461,7 +442,6 @@ describe("the OS trust store, read again", () => {
     const second = Option.getOrThrow(await forPlugins())
     expect(second).not.toBe(first)
     expect(readFileSync(second, "utf8")).toBe(`${CA.trim()}\n${CORP.trim()}\n`)
-    // Gone from the store: the custom CA's alone.
     store.pop()
     await reread()
     const third = Option.getOrThrow(await forPlugins())
@@ -513,7 +493,6 @@ describe("the OS trust store, read again", () => {
     const { tls, trust } = trusting({}, coldRead)
     const first = Effect.runFork(trust.reread)
     expect(gates).toHaveLength(1)
-    // Installed while the first read runs, which may have missed it.
     store.push(CORP)
     const overlapping = [1, 2, 3].map(() => Effect.runFork(trust.reread))
     expect(gates).toHaveLength(1)
@@ -560,7 +539,6 @@ describe("the OS trust store, read again", () => {
       if (certs.includes(BAD)) throw new Error("Invalid certificate")
       setCAs(certs)
     }
-    // An answer, not a rejection (which would throw here): Check again's call goes on to detect.
     expect(await Effect.runPromise(trust.reread)).toEqual(
       Option.some({ message: "a certificate in it couldn't be trusted: Invalid certificate" }),
     )
@@ -572,7 +550,6 @@ describe("the OS trust store, read again", () => {
     expect(tls.installed).toEqual([DEFAULT, SYSTEM, CA])
   })
 
-  /** The app's engine as main builds it, with `trust` as main's, over `environment`. */
   const appEngineWith = (trust: MainTrust, environment: Record<string, string> = {}) =>
     appEngine({
       boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
@@ -587,7 +564,6 @@ describe("the OS trust store, read again", () => {
       appVersion: "0.31.0",
       processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...environment },
       customCa: trust.changes,
-      // As main gives it.
       systemTrust: trust,
       packaged: true,
       plugins: {
@@ -598,13 +574,11 @@ describe("the OS trust store, read again", () => {
       sessionCipher: testSessionCipher({ key: 1 }),
     })
 
-  // Its sign-in block reads only the APP_ variables, which the engine's environment hasn't unless given.
   const PREFIXED = path.resolve(
     import.meta.dir,
     "../../../../blocks/git-auth/testdata/prefixed/runbook.mdx",
   )
 
-  /** Opens and trusts `runbook`, then gives its `github` block's first state and how to act on it. */
   const openedGithub = Effect.gen(function* () {
     const person = yield* makeInProcessClient("person")
     const opened = yield* person.OpenSession({ path: PREFIXED })
@@ -646,7 +620,6 @@ describe("the OS trust store, read again", () => {
   })
 
   it("is read again by GitAuth's provider as appEngine builds it, when a token's check meets an untrusted certificate", async () => {
-    // A GitHub Enterprise API whose certificate no authority this process trusts.
     const standIn = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -667,7 +640,6 @@ describe("the OS trust store, read again", () => {
           ),
         ),
       )
-      // One read, after the check's certificate failure, then the check once more, and the app's words.
       expect(reads.count).toBe(1)
       expect(state?._tag).toBe("SignedOut")
       const lastError = state?._tag === "SignedOut" ? state.lastError : undefined
@@ -692,7 +664,6 @@ describe("the OS trust store's read, and the files main writes", () => {
         lines: [{ source: "stdout", line: JSON.stringify([SYSTEM]) }],
         exitCode: 0,
       }))
-      // The app's environment as it is when the read starts, as main's is.
       const coldRead: ColdRead = (store) =>
         Effect.suspend(() =>
           coldReadSystemPems("/opt/Runbooks/runbooks", store).pipe(
@@ -746,7 +717,6 @@ describe("the OS trust store's read, and the files main writes", () => {
   })
 
   it("writes the plugins' file at exactly the plugins' cap, and not a byte over it", async () => {
-    /** A certificate that makes the plugins' file `size` bytes. */
     const sized = (size: number) => {
       const head = "-----BEGIN CERTIFICATE-----\n"
       const tail = "\n-----END CERTIFICATE-----"
@@ -766,7 +736,6 @@ describe("the OS trust store's read, and the files main writes", () => {
 
   it("names no plugins' file it couldn't write, says so, and writes the next set to a new one", async () => {
     const { trust, logged } = trusting({}, () => Effect.succeed([SYSTEM, CORP]))
-    // A folder where the first file goes: putting the file there fails.
     mkdirSync(path.join(path.dirname(bundle), `${PLUGIN_BUNDLE_PREFIX}1.pem`))
     expect(await Effect.runPromise(trust.reread)).toEqual(Option.none())
     expect(await Effect.runPromise(trust.caBundleFile)).toEqual(Option.none())
@@ -785,7 +754,6 @@ describe("the OS trust store's read, and the files main writes", () => {
     const store = [SYSTEM]
     const { tls, logged, trust } = trusting({}, () => Effect.sync(() => [...store]))
     trust.trustCustom(CA_TRUSTED)
-    // A folder where the bundle goes: writing it again fails.
     rmSync(bundle)
     mkdirSync(bundle)
     store.push(CORP)

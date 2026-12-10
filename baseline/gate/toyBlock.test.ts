@@ -59,7 +59,6 @@ const git = (...args: ReadonlyArray<string>) =>
 
 const TOYS = toysIn(TOYS_FOLDER)
 
-/** The task toy, Toy, which the cases that add and take out a toy put in a copy of the registry. */
 const TASK_TOY = toyAt(path.join(TOYS_FOLDER, "toy.patch"))
 const { patch: PATCH, folder: FOLDER, lines: LINES } = TASK_TOY
 
@@ -69,8 +68,6 @@ describe("each toy block", () => {
   it.each(each)(
     "%s, named for its folder, adds that folder to this tree, its line to blocks/index.ts, with a view its line to blocks/views.ts, and with an in-process provider its line to blocks/inProcess.ts, each line one the tree lacks",
     (name, toy) => {
-      // `just gate-toy-block-put <name>` puts a toy in to change it, and
-      // `just gate-toy-block-patch <name>` remakes its patch.
       expect(name).toBe(`${path.basename(toy.folder)}.patch`)
       const check = git("apply", "--check", `--include=${toy.folder}*`, toy.patch)
       expect({ exit: check.exitCode, stderr: check.stderr.toString() }).toEqual({
@@ -187,10 +184,6 @@ describe("what the toys leave unproven", () => {
 })
 
 describe("a toy's block, read from the registry with the toys in", () => {
-  /**
-   * A stand-in for a toy: a task that waits for the block its `after`
-   * names, and gives the output `said` when `loud` is set.
-   */
   const shout = defineTask({
     name: "Shout",
     since: "0.1.0",
@@ -212,7 +205,6 @@ describe("a toy's block, read from the registry with the toys in", () => {
     lines: [{ file: "blocks/index.ts", line: 'export { shout as Shout } from "./shout/block.ts"' }],
   }
 
-  /** The fixture of `runbook` and `tests`, the test file's text, parsed with `with`. */
   function fixtureOf(
     runbook: string,
     tests: string,
@@ -255,7 +247,6 @@ describe("a toy's block, read from the registry with the toys in", () => {
   })
 
   it("takes its class and what it names from the registry's block, not from its patch", () => {
-    // Inputs, a form that names no block, under Shout's name.
     const asForm: Registry = { ...blocks, Shout: blocks.Inputs }
     expect(toyBlockIn(asForm, SHOUT, [fixtureOf(RUNBOOK, WAITS)])).toMatchObject({
       class: "form",
@@ -340,7 +331,6 @@ describe("a toy's registry sections", () => {
 })
 
 describe("a toy's patch, read", () => {
-  /** A patch that adds each of `files`, one line each. */
   const patchOf = (files: ReadonlyArray<string>): string =>
     files
       .flatMap((file) => [
@@ -533,7 +523,6 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
   })
 
-  /** A folder with the registry's files (`REGISTRY_FILES`) as this tree has them, each changed by `edit`. */
   function copyWith(edit: (file: string, text: string) => string): string {
     const root = mkdtempSync(path.join(tmpdir(), "toy-registry-"))
     roots.push(root)
@@ -550,11 +539,6 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
       .split(/\r?\n/u)
       .filter((each) => each === line).length
 
-  /**
-   * Another block's line for each registry file, and the line it goes
-   * before in order: Shout's, whose tag sorts just before ShowWhen, and its
-   * in-process provider `echo`, which sorts before `git`.
-   */
   const SHOUT: Readonly<Record<string, { readonly line: string; readonly before: RegExp }>> = {
     "blocks/index.ts": {
       line: 'export { shout as Shout } from "./shout/block.ts"',
@@ -608,13 +592,11 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     },
   )
 
-  /** Whether the toy's whole folder is in the tree under `root`, as its patch adds it. */
   const wholeIn = (root: string) =>
     Bun.spawnSync(["git", "apply", "--reverse", "--check", `--include=${FOLDER}*`, PATCH], {
       cwd: root,
     }).exitCode === 0
 
-  /** Takes `files` of the toy's folder out of the tree under `root`, as a take-out stopped part way leaves it. */
   const removeFrom = (root: string, files: ReadonlyArray<string>) => {
     for (const file of files) rmSync(path.join(root, FOLDER, file))
   }
@@ -724,7 +706,6 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     roots.push(elsewhere)
     mkdirSync(path.join(elsewhere, "empty"))
     symlinkSync(elsewhere, path.join(root, "blocks/toy"))
-    // Its line in the tree too, as a run killed while it took the toy out leaves it.
     const [line] = TASK_TOY.lines
     if (line === undefined) throw new Error("The toy has no registry line")
     appendFileSync(path.join(root, line.file), `${line.line}\n`)
@@ -813,7 +794,6 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     const before = bytesOf(root)
     const corrupt = path.join(root, "toy.patch")
     const text = readFileSync(PATCH, "utf8")
-    // A new file's hunk that counts one line more than it holds.
     const miscounted = text.replace(
       /^@@ -0,0 \+1,(\d+) @@/mu,
       (_hunk, lines: string) => `@@ -0,0 +1,${Number(lines) + 1} @@`,
@@ -826,7 +806,6 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     expect(refused).not.toContain("is the gate's own")
     expect(bytesOf(root)).toEqual(before)
     expect(existsSync(path.join(root, FOLDER))).toBe(false)
-    // With a file of the toy's folder in the tree too, the patch is still the cause.
     mkdirSync(path.join(root, FOLDER))
     writeFileSync(path.join(root, FOLDER, "block.ts"), "export const mine = 1\n")
     expect(putToyIn(root, { ...TASK_TOY, patch: corrupt })).toStartWith("toy.patch does not apply")
@@ -843,14 +822,12 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     expect(wholeIn(root)).toBe(true)
   })
 
-  /** The toy whose patch is `name`.patch. */
   const toyNamed = (name: string) => {
     const found = TOYS.find((toy) => path.basename(toy.patch) === `${name}.patch`)
     if (found === undefined) throw new Error(`The gate has no ${name}.patch`)
     return found
   }
 
-  /** What `putToysIn` gave: its answer, or what it threw. */
   const outcomeOf = (root: string, toys: Parameters<typeof putToysIn>[1]) => {
     try {
       return { refused: putToysIn(root, toys) }
@@ -859,8 +836,6 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     }
   }
 
-  // ToyDisplay's folder goes in, then its line in blocks/index.ts, then
-  // writing its line in blocks/views.ts throws EACCES.
   it("takes out a toy it had put in part of when putting it in throws, and says why", () => {
     const root = copyWith((_file, text) => text)
     const before = bytesOf(root)
@@ -875,8 +850,6 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     expect(existsSync(path.join(root, "blocks/toy-display"))).toBe(false)
   })
 
-  // ToyFollow goes in; ToyDisplay's check for its line in blocks/views.ts
-  // throws EACCES, and so does taking it out, which reads that file too.
   it("names each toy it could not take out after one could not go in, and takes out the rest", () => {
     const root = copyWith((_file, text) => text)
     const before = bytesOf(root)
@@ -917,7 +890,6 @@ describe("the toy block gate's window step", () => {
     "drives each block's fixtures, or names each in NOT_DRIVEN, opened by a spec or with why not"
   const SAYS = "blocks/toy/testdata/says"
 
-  /** A spec in Playwright's JSON report: one test, run once, that ended `status`. */
   const spec = (title: string, status: "passed" | "failed" | "skipped") => ({
     title,
     ok: status !== "failed",
@@ -939,12 +911,6 @@ describe("the toy block gate's window step", () => {
     column: 1,
   })
 
-  /**
-   * Playwright's JSON report of the window step's run, as
-   * e2e/step-3-fixtures.spec.ts lays it out: the registry's test, which
-   * passed, then a describe for each of `describes`, by title, with a test
-   * that ended so.
-   */
   const reportOf = (describes: Readonly<Record<string, "passed" | "failed" | "skipped">>) =>
     JSON.stringify({
       config: {},

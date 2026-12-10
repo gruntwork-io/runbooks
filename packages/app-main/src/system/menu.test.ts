@@ -21,7 +21,6 @@ import { applicationMenu, type MenuEntry } from "./menu.ts"
 import { menuEntries } from "./menuEntries.ts"
 import { askToOpenRunbook, closeRunbook, closeShownSession, systemMenu } from "./systemMenu.ts"
 
-/** A menu's items, each as its label, its role, or "-" for a separator. */
 const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
   (menu?.submenu as MenuItemConstructorOptions[] | undefined)?.map((item) =>
     item.type === "separator" ? "-" : (item.label ?? `role:${item.role}`),
@@ -30,7 +29,6 @@ const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
 const named = (template: MenuItemConstructorOptions[], label: string) =>
   template.find((menu) => menu.label === label)
 
-/** The item labelled `label` in the menu labelled `menu`. */
 const itemOf = (template: MenuItemConstructorOptions[], menu: string, label: string) =>
   (named(template, menu)?.submenu as MenuItemConstructorOptions[] | undefined)?.find(
     (i) => i.label === label,
@@ -39,7 +37,6 @@ const itemOf = (template: MenuItemConstructorOptions[], menu: string, label: str
 const noActions = { openRunbook: () => {}, closeRunbook: () => {}, openInBrowser: () => {} }
 const noSend = () => {}
 
-/** Clicks `item`, as Electron does. */
 const click = (item: MenuItemConstructorOptions | undefined) => {
   if (item?.click === undefined) throw new Error(`${item?.label ?? "The item"} does nothing`)
   ;(item.click as () => void)()
@@ -139,7 +136,6 @@ describe("the system package's menu entries", () => {
       expect(other.map((menu) => menu.label)).toEqual(["File", "Edit", "View", "Window", "Help"])
       expect(shown(named(other, "File")).at(-1)).toBe("role:quit")
       expect(shown(named(other, "Window"))).toEqual(["role:minimize", "role:close"])
-      // Today's has Preferences… in macOS's app menu only.
       expect(other.flatMap((menu) => shown(menu))).not.toContain("Preferences…")
     }
   })
@@ -169,8 +165,6 @@ describe("the system package's menu entries", () => {
     expect(itemOf(template, "File", "Close Runbook")?.accelerator).toBe("CmdOrCtrl+Shift+W")
   })
 
-  // Today's id and accelerator for each (electron/main/menu.ts); `registered` is
-  // false where the window binds the key itself.
   const WINDOW_ITEMS = [
     {
       platform: "darwin",
@@ -229,7 +223,7 @@ describe("the system package's menu entries", () => {
   ] as const
 
   it.each(WINDOW_ITEMS)(
-    "sends the window $command from $menu > $label on $platform, with today's id and key",
+    "sends the window $command from $menu > $label on $platform, with its id and key",
     ({ platform, menu, label, id, accelerator, registered, command }) => {
       const sent: WindowCommand[] = []
       const template = applicationMenu(systemMenu(platform, noActions), "Runbooks", (sending) =>
@@ -285,7 +279,6 @@ describe("the system package's menu entries", () => {
 })
 
 describe("the menu bar, from every package's entries", () => {
-  /** Each menu's items as `shown` gives them, with the accelerator after a label that has one. */
   const bar = (platform: NodeJS.Platform) =>
     Object.fromEntries(
       applicationMenu(
@@ -304,7 +297,6 @@ describe("the menu bar, from every package's entries", () => {
       ]),
     )
 
-  // Today's menu, item by item: electron/main/menu.ts:81-254.
   const FILE = [
     "Open Runbook… CmdOrCtrl+O",
     "Open from URL… CmdOrCtrl+Shift+O",
@@ -343,7 +335,7 @@ describe("the menu bar, from every package's entries", () => {
     "role:togglefullscreen",
   ]
 
-  it("is today's on macOS", () => {
+  it("is the Runbooks, File, Edit, View, Window and Help menus on macOS", () => {
     expect(bar("darwin")).toEqual({
       Runbooks: [
         "role:about",
@@ -370,23 +362,26 @@ describe("the menu bar, from every package's entries", () => {
     })
   })
 
-  it.each(["linux", "win32"] as const)("is today's on %s", (platform) => {
-    expect(bar(platform)).toEqual({
-      File: [...FILE, "role:quit"],
-      Edit: EDIT,
-      View: VIEW,
-      Window: ["role:minimize", "role:close"],
-      Help: [
-        "Learn More",
-        "Report Issue",
-        "-",
-        "Custom CA Certificate…",
-        "-",
-        INSTALL_CLI,
-        UNINSTALL_CLI,
-      ],
-    })
-  })
+  it.each(["linux", "win32"] as const)(
+    "is the File, Edit, View, Window and Help menus on %s",
+    (platform) => {
+      expect(bar(platform)).toEqual({
+        File: [...FILE, "role:quit"],
+        Edit: EDIT,
+        View: VIEW,
+        Window: ["role:minimize", "role:close"],
+        Help: [
+          "Learn More",
+          "Report Issue",
+          "-",
+          "Custom CA Certificate…",
+          "-",
+          INSTALL_CLI,
+          UNINSTALL_CLI,
+        ],
+      })
+    },
+  )
 })
 
 describe("an entry's window command", () => {
@@ -419,7 +414,6 @@ describe("the runbook the window shows", () => {
   })
   afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
-  /** Runs `use` with a person's client of the app's engine. */
   const withEngine = <A>(
     use: (client: EngineClient) => Effect.Effect<A, unknown, Scope.Scope | EngineServed>,
   ) =>
@@ -522,16 +516,8 @@ describe("the runbook the window shows", () => {
     expect(reloads).toEqual({ none: 0, closed: 1, logged: [], open: 0 })
   })
 
-  /** The window Open Runbook…'s dialog is over: only passed to the dialog. */
   const window = {} as BrowserWindow
 
-  /**
-   * Opens the runbooks in `opened`, each by who opened it, then runs Open
-   * Runbook… with a stand-in for the OS's dialog that answers `chosen`,
-   * cancels when it is undefined, or fails with it when it is an Error.
-   * Gives what the dialog was asked, the launches put in line, and the
-   * lines logged.
-   */
   const askToOpen = (
     opened: ReadonlyArray<{ readonly name: string; readonly by: "person" | "agent" }>,
     chosen: string | Error | undefined,

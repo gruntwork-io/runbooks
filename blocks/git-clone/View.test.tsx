@@ -2,14 +2,11 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
+import { markedOneLine } from "@runbooks/core/document/invisible"
 import { codePointName, FieldView } from "@runbooks/core/protocol"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import type { CloneFindings } from "./findings.ts"
 
-// The view draws with Radix and cmdk, which decide as they load whether there
-// is a page: it loads once a page is installed (test-dom.ts), so that no test
-// after this one finds a popover that never opens. Its copy button is clicked
-// in the same page.
 const uninstall = installDom()
 afterAll(uninstall)
 const { MAX_PATH_SHOWN } = await import("./Destination.tsx")
@@ -17,19 +14,14 @@ const { GitCloneView } = await import("./View.tsx")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 afterEach(cleanup)
 
-// What GitClone's view draws from its status and what its run found. The view
-// in the window, with the frame's task view below it, is e2e/git-clone.spec.ts's.
-
 const status = Schema.decodeUnknownSync(BlockStatus)
 const DONE = status({ _tag: "Done", outcome: "success" })
 const FOUND = { files: 13, path: "/work/s1/target-repo", inWorkingFolder: "target-repo" }
 const REMOTE = "https://git.example.com/acme/infra.git"
-/** What a local checkout's run finds: the same, and that it cloned nothing, with its remote. */
 const LOCAL_FOUND = { ...FOUND, local: { remote: REMOTE } }
 const LOCAL_WITHOUT_REMOTE = { ...FOUND, local: {} }
 const MARKDOWN = "<p>Clone the repository.</p>"
 
-/** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E, a tab and a line break each as ‹U+XXXX›. */
 const oneLine = (text: string) =>
   text.replace(/[\u202E\t\n]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
 
@@ -48,14 +40,18 @@ const drawn = (shown: BlockStatus | undefined, findings: CloneFindings | undefin
     </GitCloneView>,
   )
 
-/** The text of each paragraph in `markup`, its tags left out. */
 const lines = (markup: string) =>
   Array.from(markup.matchAll(/<p[^>]*>(.*?)<\/p>/g), ([, inner]) =>
     (inner ?? "").replace(/<[^>]+>/g, ""),
   )
 
 describe("GitClone's view", () => {
-  it("draws its markdown, then today's green summary once a clone is done: a check, Clone complete, how many files, and the local path in the working folder, the whole of it on hover and copied by its button", () => {
+  it("is given a one-line drawing that marks U+202E, a tab and a line break as the frame's does", () => {
+    for (const text of ["a\u202Eb", "a\tb", "a\nb", "plain"])
+      expect(oneLine(text)).toBe(markedOneLine(text).replaceAll("[", "‹").replaceAll("]", "›"))
+  })
+
+  it("draws its markdown, then a green summary once a clone is done: a check, Clone complete, how many files, and the local path in the working folder, the whole of it on hover and copied by its button", () => {
     const markup = drawn(DONE, FOUND)
     expect(markup.startsWith(MARKDOWN)).toBe(true)
     expect(markup).toContain(
@@ -69,11 +65,10 @@ describe("GitClone's view", () => {
     ])
     expect(markup).toContain('title="/work/s1/target-repo"')
     expect(markup).toContain('aria-label="Copy full path"')
-    // A check, a folder and the copy button's icon.
     expect(markup.match(/<svg/g)).toHaveLength(3)
   })
 
-  it("draws today's panel for a local checkout, in the same green: a check, Using local checkout, how many files it tracks, its remote, and its path in the working folder, the whole of it on hover and copied by its button", () => {
+  it("draws a panel for a local checkout, in the same green: a check, Using local checkout, how many files it tracks, its remote, and its path in the working folder, the whole of it on hover and copied by its button", () => {
     const markup = drawn(DONE, LOCAL_FOUND)
     expect(markup.startsWith(MARKDOWN)).toBe(true)
     expect(markup).toContain(
@@ -88,9 +83,7 @@ describe("GitClone's view", () => {
     ])
     expect(markup).toContain('title="/work/s1/target-repo"')
     expect(markup).toContain('aria-label="Copy full path"')
-    // A check, a folder and the copy button's icon.
     expect(markup.match(/<svg/g)).toHaveLength(3)
-    // It cloned nothing: none of a clone's words.
     expect(markup).not.toContain("Clone complete")
     expect(markup).not.toContain("Downloaded")
     expect(markup).not.toContain("Local path:")
@@ -220,11 +213,6 @@ describe("GitClone's copy button", () => {
 describe("GitClone's destination under Local Path", () => {
   const SESSION_FOLDER = "/work/sessions/s1"
 
-  /**
-   * The form's text field `name`, as the engine sends it holding `value`, or
-   * holding nothing, as a field with no default is until it is typed in:
-   * `unresolved` names what it waits for.
-   */
   const field = (name: string, value: string | undefined, unresolved: ReadonlyArray<string> = []) =>
     Schema.decodeUnknownSync(FieldView)({
       name,
@@ -239,7 +227,6 @@ describe("GitClone's destination under Local Path", () => {
       ...(value === undefined ? {} : { value: { _tag: "Shown", value } }),
     })
 
-  /** The view in a form whose Local Path and Git URL hold these, its slots drawn in boxes named for their field. */
   const form = (
     localPath: string | undefined,
     gitUrl: string,
@@ -303,7 +290,6 @@ describe("GitClone's destination under Local Path", () => {
 
   it("cuts the label and both tooltips at MAX_PATH_SHOWN, however long Local Path is, and copies the whole path", async () => {
     const written = installClipboard()
-    // A megabyte of one-character names: each is a name the run takes.
     const names = "a/".repeat(500_000)
     const under = form(names, "")
     const code = under?.querySelector("code")

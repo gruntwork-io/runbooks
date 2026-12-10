@@ -1,11 +1,3 @@
-/**
- * A task's next run (`NextRun` in the protocol), drafted from what the
- * session holds: its scripts, each with its invisible characters found, and
- * its `env` filled as a run started now would fill it, a sensitive value
- * `Hidden` whatever it reads. The session gives a draft its version
- * (`NextRunVersion`) and decides when a new one is due; this module reads
- * nothing itself.
- */
 import { Redacted, Result, Schema } from "effect"
 import type { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
@@ -26,27 +18,16 @@ import {
   type ReferenceState,
 } from "./protocol.ts"
 
-/**
- * What a reference reads now, as the session resolves it for a run started
- * now: `Entered` for an output a person entered a value in place of.
- */
 export type ReferenceRead =
   | { readonly _tag: "Value" | "Entered"; readonly value: string; readonly sensitive: boolean }
   | { readonly _tag: "Waiting" | "Missing"; readonly sensitive: boolean }
 
-/** Where a script is, as its block gives it (`ScriptSource` in the block contract). */
 export type HeldSource =
   | { readonly _tag: "Prop"; readonly prop: string }
   | { readonly _tag: "File"; readonly path: RunbookPath }
 
-/** The scripts of a next run, in its block's order. */
 export type NextRunScripts = readonly [NextRunScript, ...Array<NextRunScript>]
 
-/**
- * One script of a next run, from its text as the session holds it: its
- * lines, and the first `LIMITS.maxInvisibleCharacters` invisible characters
- * in it, the rest counted.
- */
 export function nextRunScript(source: HeldSource, text: string, language: string): NextRunScript {
   const invisible: Array<NextRunScript["invisible"][number]> = []
   let found = 0
@@ -66,17 +47,11 @@ export function nextRunScript(source: HeldSource, text: string, language: string
   }
 }
 
-/** A next run but its version, and what the session compares of it but never sends. */
 export interface NextRunDraft {
   readonly view: Omit<NextRun, "version">
-  /**
-   * What each `Hidden` reference reads, in order, which the session holds
-   * to tell one draft from another and never sends.
-   */
   readonly hidden: ReadonlyArray<Redacted.Redacted<string>>
 }
 
-/** A value a draft holds as `Skipped` until it is shown: the parts it is in, its place there, and whether a person entered it. */
 interface ToShow {
   readonly value: string
   readonly parts: Array<EnvPart>
@@ -84,7 +59,6 @@ interface ToShow {
   readonly entered: boolean
 }
 
-/** `env` read with `read`, every value `Skipped`, and the values to show in order. */
 interface Drafted {
   readonly env: ReadonlyArray<EnvVariable>
   readonly toShow: ReadonlyArray<ToShow>
@@ -93,17 +67,9 @@ interface Drafted {
 
 const SKIPPED = { _tag: "Skipped" } as const
 
-/** A reference's state for what it reads: `Entered` with it, for a value a person entered. */
 const stateOf = (entered: boolean, value: EnteredValue): ReferenceState =>
   entered ? { _tag: "Entered", value } : value
 
-/**
- * The block's `env` prop read with `read`, each value held `Skipped`, a
- * sensitive one `Hidden`. A variable that reads no `Hidden` value is
- * `tooLarge` when a run would refuse it, counted with what it reads now,
- * a value it waits for or misses as empty. Undefined for a template the
- * parser refuses.
- */
 function drafted(
   env: Readonly<Record<string, string>>,
   read: (source: ReferenceSource) => ReferenceRead,
@@ -158,11 +124,6 @@ function drafted(
   return { env: variables, toShow, hidden }
 }
 
-/**
- * The keys of each block's outputs `env` reads (`{{ .outputs.<block>.<key> }}`):
- * those a person may enter a value in place of (`EnterOutputs`). None of
- * a template the parser refuses.
- */
 export function envOutputs(
   env: Readonly<Record<string, string>>,
 ): ReadonlyMap<BlockId, ReadonlySet<string>> {
@@ -179,12 +140,6 @@ export function envOutputs(
   return outputs
 }
 
-/**
- * The names in `env` whose value reads a sensitive value, read with `read`:
- * those a next run shows with a `Hidden` part. A run refused for its size
- * tells no number that counts one (engine/env.ts `RunEnvLayers.sensitive`).
- * None for a template the parser refuses: the run fails before it counts.
- */
 export function sensitiveNames(
   env: Readonly<Record<string, string>>,
   read: (source: ReferenceSource) => ReferenceRead,
@@ -195,18 +150,8 @@ export function sensitiveNames(
   return names
 }
 
-/** A version's characters, for measuring a next run before it has one. */
 const MEASURING_VERSION = "0".repeat(32)
 
-/**
- * The next run of `scripts`, from the document `document`, with the block's
- * `env` prop read with `read` (`drafted`). Each value is `Shown` while the
- * next run stays within `LIMITS.maxNextRunChars` as JSON, in the order
- * written; from the first that would take it past, each is `Skipped`.
- * Undefined for a template the parser refuses, or a next run past the
- * limit with every value `Skipped`, which the session refuses when the
- * runbook opens (`nextRunProblems`).
- */
 export function draftNextRun(
   document: ContentHash,
   scripts: NextRunScripts,
@@ -229,26 +174,13 @@ export function draftNextRun(
   return { view, hidden: draft.hidden }
 }
 
-/** A document hash, for measuring a next run before the session holds one. */
 const MEASURING_DOCUMENT = Schema.decodeSync(ContentHash)(`sha256:${"0".repeat(64)}`)
 
-/** Why a task's next run cannot be shown: a configuration error, at its `env` prop or at the block. */
 export interface NextRunProblem {
   readonly message: string
   readonly prop?: "env"
 }
 
-/**
- * Why a task's next run cannot be shown, each a configuration error when
- * the runbook opens: more scripts, variables or parts than a next run holds
- * (`LIMITS.maxNextRunScripts`, `maxNextRunEnv`, `maxEnvParts`), or scripts
- * and an `env` that pass `LIMITS.maxNextRunChars` as JSON at their largest,
- * every value `Skipped` and every variable `tooLarge`. A reference reads
- * `Skipped` or less (`Hidden`, `Waiting`, `Missing`), and an output's
- * `Entered` with its value `Skipped` or less, so each output is measured
- * so: no next run of these passes the limit once this holds, whatever a
- * person enters. Each names a limit, never a value.
- */
 export function nextRunProblems(
   scripts: ReadonlyArray<NextRunScript>,
   env: Readonly<Record<string, string>>,
@@ -293,7 +225,6 @@ export function nextRunProblems(
 
 const toVersion = Schema.decodeSync(NextRunVersion)
 
-/** A new version: 128 random bits, as 32 lowercase hex digits (`NextRunVersion`). */
 export const newNextRunVersion = (): NextRunVersion =>
   toVersion(
     Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
@@ -301,21 +232,12 @@ export const newNextRunVersion = (): NextRunVersion =>
     ).join(""),
   )
 
-/** A next run's version, with what it was drafted from: the view as JSON, and what its `Hidden` references read, never sent. */
 export interface Versioned {
   readonly version: NextRunVersion
   readonly key: string
   readonly hidden: NextRunDraft["hidden"]
 }
 
-/**
- * The version `draft` goes out with, given the one before (`NextRunVersion`):
- * the same while nothing the next run reads moved (`moved`: a SetValues to a
- * form it reads, an output published or withdrawn by a block it reads,
- * equal or not) and it drafts the same, its `Hidden` values too; else a new
- * one. A next run that drafts the same with nothing moved keeps its version
- * however often it is drafted.
- */
 export function versioned(
   before: Versioned | undefined,
   draft: NextRunDraft,
@@ -327,11 +249,6 @@ export function versioned(
   return { version: kept ? before.version : newNextRunVersion(), key, hidden: draft.hidden }
 }
 
-/**
- * Whether two drafts' `Hidden` references read the same: compared here, and
- * never sent. Only drafts with the same view are compared, which hold as
- * many.
- */
 function sameHidden(
   a: ReadonlyArray<Redacted.Redacted<string>>,
   b: ReadonlyArray<Redacted.Redacted<string>>,

@@ -1,9 +1,3 @@
-/**
- * What the Sessions dialog asks the engine (`sessionsDialog.tsx`), and how
- * it lists the answer. Each ask gives what it got, or the sentence to tell
- * the person when it got nothing: the dialog shows that sentence in
- * itself, as today's does, since none of these is a runbook's error.
- */
 import { Effect } from "effect"
 import type {
   EngineClient,
@@ -20,18 +14,11 @@ import { markedInvisible, markedOneLine } from "@runbooks/core/protocol"
 import { statusOf } from "../byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 
-/** The sessions of one runbook, the most recently used first. */
 export interface RunbookSessions {
   readonly path: string
   readonly sessions: ReadonlyArray<SavedSessionSummary>
 }
 
-/**
- * The sessions matching `query`, by session name or runbook path, ignoring
- * case, grouped by runbook: `openPath`'s first, the runbook the window
- * shows, then the others by their most recently used session, as the
- * engine lists them.
- */
 export function groupByRunbook(
   sessions: ReadonlyArray<SavedSessionSummary>,
   query: string,
@@ -55,7 +42,6 @@ export function groupByRunbook(
   return ordered
 }
 
-/** What the person is told instead of an answer. */
 export interface Said {
   readonly _tag: "Said"
   readonly message: string
@@ -63,13 +49,11 @@ export interface Said {
 
 const said = (message: string): Said => ({ _tag: "Said", message })
 
-/** The engine's sessions database could not answer: `so`, what came of it, and why. */
 const sessionsUnreadable = (error: SessionsUnreadable, so: string) =>
   said(`The saved sessions could not be read${so}: ${markedInvisible(error.message)}`)
 
 const NOT_LISTED = failureLines(", so the sessions can't be listed")
 
-/** The saved sessions, or why there are none to show. */
 export const listing = (engine: EngineClient): Effect.Effect<SavedSessions | Said> =>
   engine.ListSavedSessions().pipe(
     Effect.catchTags({
@@ -81,18 +65,12 @@ export const listing = (engine: EngineClient): Effect.Effect<SavedSessions | Sai
     catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_LISTED.failed(cause)))),
   )
 
-/**
- * Whether a script is running in the open session `session`, as the engine
- * says: a switch or a reset closes it, which stops the script. None when
- * the engine can't say: there is then nothing it would stop.
- */
 export const scriptRunning = (engine: EngineClient, session: SessionId): Effect.Effect<boolean> =>
   engine.GetSession({ session }).pipe(
     Effect.map(({ blocks }) => blocks.some((block) => statusOf(block)?._tag === "Running")),
     catchUnlessInterrupted(() => Effect.succeed(false)),
   )
 
-/** The session that opened, by its id. */
 export interface Switched {
   readonly _tag: "Switched"
   readonly session: SessionId
@@ -109,24 +87,13 @@ const unreadable = (error: RunbookUnreadable, so: string) =>
     `The runbook ${markedOneLine(error.path)} could not be read${so}: ${markedInvisible(error.message)}`,
   )
 
-/** The session the window shows, which a switch or a reset replaces. */
 type Shown = Pick<SessionSummary, "session" | "name">
 
-/**
- * The session `name` is being opened, reset or switched from by another command, which ends.
- * A session's name is one the engine gives or checks (`sessionNameProblem`: lowercase letters,
- * digits and hyphens), so it is said as it is, where a runbook's path and an error's words, which
- * hold any character, are written with their hidden characters as code points.
- */
+/** A session's name holds only lowercase letters, digits and hyphens, so it is said unmarked. */
 const busy = (name: string) => said(`${name} is being opened or closed elsewhere. Try again.`)
 
 const NOT_SWITCHED = failureLines(", so the window shows the session it had")
 
-/**
- * Opens the saved session `target` in place of `replacing`, the session
- * the window shows, if any: the engine closes that one once `target` is
- * open, which stops its running scripts.
- */
 export const resuming = (
   engine: EngineClient,
   target: SavedSessionSummary,
@@ -170,7 +137,6 @@ export const resuming = (
 
 const NOT_RESET = failureLines(", so the session was not reset")
 
-/** Starts the shown session's runbook over, in a new session in its place. */
 export const resetting = (engine: EngineClient, shown: Shown): Effect.Effect<Switched | Said> =>
   engine.ResetSession({ session: shown.session }).pipe(
     Effect.map((result) => opened(result, ", so the session was not reset")),
@@ -185,10 +151,6 @@ export const resetting = (engine: EngineClient, shown: Shown): Effect.Effect<Swi
     catchUnlessInterrupted((cause) => Effect.succeed(said(NOT_RESET.failed(cause)))),
   )
 
-/**
- * Deletes the saved session `target`, which is not open: nothing once it
- * is gone, as it is when the engine no longer has it.
- */
 export const deleting = (
   engine: EngineClient,
   target: SavedSessionSummary,

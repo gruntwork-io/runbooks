@@ -21,17 +21,12 @@ import { makeTrustingStore, type Trusting } from "./trust.ts"
 import { installDom } from "./testDom.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// The window's modules load in a page, as in the app: some of what they
-// import decides as it loads whether there is one (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
 const { act, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
-
-// The trust prompt on the runbook page, over a document and trust state as
-// the engine sends them, rendered to the markup the page would hold.
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const HASH = `sha256:${"0".repeat(64)}`
@@ -91,14 +86,12 @@ const GENERATE = {
   effects: ["files"],
   viewDataDoes: "render the file its template shows",
 }
-/** A task one of whose question's choices pushes, beyond its block, as GitClone's Create default branch does. */
 const SEEDED_CLONE = {
   tag: "Clone",
   id: "repo",
   effects: ["repository"],
   choiceEffects: [{ label: "Create default branch", effects: ["push"] }],
 }
-/** A form that reads view data, as DirPicker lists its folders. */
 const PICKER = {
   tag: "Picker",
   id: "target",
@@ -120,19 +113,13 @@ const BROKEN = {
 }
 
 interface Shown {
-  /** The session's trust as the engine sends it, but for its hash. */
   readonly trust?: { readonly trusted: boolean; readonly changed?: unknown }
   readonly instructionMode?: boolean
   readonly ended?: string
   readonly trusting?: Trusting
-  /** The session is on a remote runbook's clone (`SessionSummary.remote`). */
   readonly remote?: boolean
 }
 
-/**
- * The page holding `blocks`, the window following a session it shows as
- * `shown` says, whose trust does `onTrust`.
- */
 const pageOf = (
   blocks: ReadonlyArray<Record<string, unknown>>,
   shown: Shown = {},
@@ -195,11 +182,9 @@ const pageOf = (
   )
 }
 
-/** `pageOf`'s page as the markup it holds. */
 const page = (blocks: ReadonlyArray<Record<string, unknown>>, shown: Shown = {}) =>
   renderToStaticMarkup(pageOf(blocks, shown))
 
-/** The items the prompt lists, as text. */
 const listedIn = (markup: string): ReadonlyArray<string> => {
   const list = /<ul aria-label="What trusting it allows">(.*?)<\/ul>/.exec(markup)?.[1] ?? ""
   return [...list.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) =>
@@ -211,8 +196,6 @@ const listedIn = (markup: string): ReadonlyArray<string> => {
 }
 
 describe("the trust prompt", () => {
-  // The button's click
-  // failed no test.
   it("asks the engine to trust the session each time the person clicks its button", async () => {
     const user = userEvent.setup()
     let asked = 0
@@ -302,7 +285,6 @@ describe("the trust prompt", () => {
     expect(asked).toEqual([false])
     cleanup()
 
-    // Checked on a runbook on the disk, the box asks nothing once the page shows a remote one.
     const { rerender } = render(pageOf([COMMAND], {}, onTrust))
     await user.click(screen.getByRole("checkbox", { name: "Trust this runbook until it changes" }))
     rerender(pageOf([COMMAND], { remote: true }, onTrust))
@@ -340,7 +322,6 @@ describe("the trust prompt", () => {
       "old.sh removed",
       "and 2 more files",
     ])
-    // Still the prompt it was: what trusting it allows, and its button.
     expect(listedIn(shown)).toEqual(["<Shell> may run commands and scripts on this computer."])
   })
 
@@ -364,7 +345,6 @@ describe("the trust prompt", () => {
         .filter((item) => item.closest('[aria-label="What changed since you trusted it"]'))
         .map((item) => item.textContent),
     ).toEqual(["deploy[U+202E]fdp.sh changed", "a[U+200B]b.sh changed", `${cut} changed`])
-    // The window takes the trust as the engine's client decodes it.
     expect(() => pageOf([COMMAND], changedOf(["x".repeat(max + 1)]))).toThrow()
   })
 
@@ -397,7 +377,6 @@ describe("the trust prompt", () => {
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual([`${cut} removed`, `${cut} removed`])
-    // React says nothing of two rows with one key.
     expect(errors).toEqual([])
   })
 
@@ -430,12 +409,9 @@ describe("the trust prompt", () => {
 
   describe("the list of changed files as a tab stop", () => {
     const CHANGED = '[aria-label="What changed since you trusted it"]'
-    // The box stops at 12rem, as the stylesheet draws it.
     const BOX = 192
-    // jsdom lays nothing out: each row of the list is `rowHeight` tall, the box stops at 12rem, and
-    // the boxes a ResizeObserver watches say so when `resize` is called, as a window's resize would.
+    // jsdom lays nothing out: each row is `rowHeight` tall, the box stops at 12rem, and `resize` notifies observers.
     let rowHeight = 20
-    // What the rows' content is taller than their sum by, as a path's chip is taller than its line.
     let taller = 0
     let observed: Array<() => void> = []
     const resize = () => act(() => observed.forEach((callback) => callback()))
@@ -512,7 +488,6 @@ describe("the trust prompt", () => {
     })
 
     it("is one for a list that scrolls, so a keyboard can scroll it", () => {
-      // The 10th row is the first past the box.
       for (const [count, more] of [
         [10, 0],
         [20, 7],
@@ -523,9 +498,7 @@ describe("the trust prompt", () => {
       }
     })
 
-    // Chromium shows a box's scrollbar exactly when its scrollHeight, rounded to a pixel, is more than
-    // its clientHeight: a content as tall as the box scrolls nothing. A tab stop on a list that fits
-    // would be one for every list but a long one.
+    // Chromium shows a scrollbar exactly when scrollHeight, rounded to a pixel, exceeds clientHeight.
     it("is none for a list as tall as its box, and one for a list a pixel taller", () => {
       rowHeight = 24
       render(pageOf([COMMAND], changedOf(8)))
@@ -539,7 +512,6 @@ describe("the trust prompt", () => {
     it("follows the window: one once its width wraps the paths past the box, none when they fit again", () => {
       render(pageOf([COMMAND], changedOf(5)))
       expect(listOf().hasAttribute("tabindex")).toBe(false)
-      // Narrower, each path takes 3 lines.
       rowHeight = 60
       resize()
       expect(listOf().getAttribute("tabindex")).toBe("0")
@@ -625,7 +597,7 @@ describe("the trust prompt", () => {
     ])
   })
 
-  // Each tag's first block may do something its last may not, so a set that only its last block gave would miss it.
+  // Each tag's first block may do something its last may not, so a set from its last block alone would miss it.
   it("gives a tag whose blocks differ what any of them may do, each thing once, in that set's row and no other", () => {
     const shown = page([
       {
@@ -697,7 +669,6 @@ describe("the trust prompt", () => {
     expect(shown).toContain(">I trust this runbook</button>")
   })
 
-  // A runbook whose only lifecycle blocks are sign-ins could otherwise never be trusted, and they would wait forever.
   it.each([
     ["task", COMMAND, ["<Shell> may run commands and scripts on this computer."]],
     ["form", FORM, []],
@@ -715,7 +686,6 @@ describe("the trust prompt", () => {
     },
   )
 
-  // The engine reads view data only once trusted: without the prompt, a display's would never show.
   it("is shown when the only block that waits for trust is a display block that reads view data, and says what its read does", () => {
     const shown = page([NOTE, SHOWN_FILE])
     expect(shown).toContain('aria-label="Trust this runbook"')
@@ -738,12 +708,10 @@ describe("the trust prompt", () => {
       "<Shell> may run commands and scripts on this computer.",
       "<Clone> may clone and change git repositories and push changes to remote repositories if you choose Create default branch.",
     ])
-    // A block whose only effect is its choice's waits for trust, and the prompt says so.
     const onlyChoice = page([NOTE, { ...SEEDED_CLONE, effects: [] }])
     expect(listedIn(onlyChoice)).toEqual([
       "<Clone> may push changes to remote repositories if you choose Create default branch.",
     ])
-    // It declares what its choice does, so the prompt never says no block declares anything.
     expect(onlyChoice).toContain("Until you trust this one, nothing in it runs. Once you do:")
     expect(onlyChoice).not.toContain("No block in it declares")
   })

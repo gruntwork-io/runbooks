@@ -7,7 +7,6 @@ import {
   satisfiesConstraint,
 } from "./version.ts"
 
-/** Whether `version` meets `constraint`, failing the test if either doesn't parse. */
 function meets(version: string, constraint: string): boolean {
   const parsed = parseConstraint(constraint)
   if (!parsed.ok) throw new Error(parsed.error)
@@ -122,7 +121,6 @@ describe("satisfiesConstraint", () => {
     expect(meets("1.6.1", "~> 1.6.2")).toBe(false)
     expect(meets("1.7.0", "~> 1.6.2")).toBe(false)
 
-    // With a single number there's nothing to keep, as in OpenTofu.
     expect(meets("3.1", "~> 1")).toBe(true)
   })
 })

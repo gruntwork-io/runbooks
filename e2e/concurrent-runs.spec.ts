@@ -1,18 +1,3 @@
-/**
- * Blocks running at once in the window, end to end, on
- * e2e/runbooks/concurrent: two blocks run together, and stopping one
- * leaves the other running; a block waits while the block whose output it
- * reads runs again, and its Cancel for that block leaves that block
- * Cancelled, still giving its earlier run's output; an `exclusive` block
- * runs alone.
- *
- * Most of the runbook's scripts wait until a file is in the folder
- * `$CONCURRENT_FLAGS` names, the test's own, so the test decides how long
- * each run lasts. Each state asserted here was first read from the app's
- * engine on the same runbook.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
@@ -20,7 +5,6 @@ import { expect, expectCleanRunbook, type LaunchOptions, test, trust } from "./f
 
 const RUNBOOK = path.join(import.meta.dirname, "runbooks", "concurrent")
 
-/** A folder of the test's own for the runbook's flag files, and the launch that names it. */
 const flagsFor = (testInfo: TestInfo) => {
   const folder = testInfo.outputPath("flags")
   fs.mkdirSync(folder, { recursive: true })
@@ -30,7 +14,6 @@ const flagsFor = (testInfo: TestInfo) => {
 
 const frame = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 const status = (block: Locator) => block.locator(".block-status")
-/** What a blocked block says it waits for, a block each. */
 const waiting = (block: Locator) => block.locator(".block-blockers li")
 
 test.describe("blocks running at once", () => {
@@ -46,7 +29,6 @@ test.describe("blocks running at once", () => {
 
     await waiter.getByRole("button", { name: "Run", exact: true }).click()
     await expect(status(waiter)).toHaveText("Running...")
-    // The waiter waits for the file only the signaller makes.
     expect(fs.existsSync(flag("signal"))).toBe(false)
 
     await signaller.getByRole("button", { name: "Run", exact: true }).click()
@@ -83,7 +65,6 @@ test.describe("blocks running at once", () => {
     launch,
   }, testInfo) => {
     const { flag, launchOptions } = flagsFor(testInfo)
-    // The producer's first run ends at once; its second waits for produced-2.
     fs.writeFileSync(flag("produced-1"), "")
     const { page } = await launch(launchOptions)
     const producer = frame(page, "producer")
@@ -91,7 +72,6 @@ test.describe("blocks running at once", () => {
     const cancelProducer = consumer.getByRole("button", { name: "Cancel producer", exact: true })
     await trust(page)
 
-    // Before the producer has run: the consumer waits, and nothing runs to cancel.
     await expect(waiting(consumer)).toHaveText(["producer to run successfully"])
     await expect(cancelProducer).toHaveCount(0)
     await expect(consumer.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
@@ -105,14 +85,11 @@ test.describe("blocks running at once", () => {
 
     await producer.getByRole("button", { name: "Run", exact: true }).click()
     await expect(status(producer)).toHaveText("Running...")
-    // The second run has written its own output, "run 2", and waits.
     await expect.poll(() => fs.readFileSync(flag("runs"), "utf8")).toBe("2\n")
     await expect(waiting(consumer)).toHaveText(["producer to run successfully Cancel producer"])
     await expect(consumer.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
     await cancelProducer.click()
-    // The producer is no longer done, but keeps its first run's output, which
-    // the consumer can run with.
     await expect(producer).toHaveAttribute("data-status", "Failed")
     await expect(status(producer)).toHaveText(
       "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things.",
@@ -137,26 +114,22 @@ test.describe("blocks running at once", () => {
     const bystander = frame(page, "bystander")
     await trust(page)
 
-    // A block runs: the exclusive block waits for it.
     await waiter.getByRole("button", { name: "Run", exact: true }).click()
     await expect(status(waiter)).toHaveText("Running...")
     await expect(waiting(alone)).toHaveText([
       "waiter to finish: this block runs alone Cancel waiter",
     ])
     await expect(alone.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
-    // A block that doesn't run alone runs beside it.
     await expect(bystander).toHaveAttribute("data-status", "Idle")
 
     await alone.getByRole("button", { name: "Cancel waiter", exact: true }).click()
     await expect(status(waiter)).toHaveText("Cancelled")
     await expect(alone).toHaveAttribute("data-status", "Idle")
 
-    // The exclusive block runs: every other block waits for it.
     await alone.getByRole("button", { name: "Run", exact: true }).click()
     await expect(status(alone)).toHaveText("Running...")
     await expect(waiting(bystander)).toHaveText(["alone to finish: it runs alone Cancel alone"])
     await expect(bystander.getByRole("button", { name: "Check", exact: true })).toBeDisabled()
-    // A block that has run keeps its status, and can't run again until then.
     await expect(status(waiter)).toHaveText("Cancelled")
     await expect(waiter.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 

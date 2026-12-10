@@ -1,11 +1,3 @@
-/**
- * GitAuth's in-process `git` provider, with the real GitHub client, against
- * a host whose certificate no authority this process trusts: a stand-in on
- * 127.0.0.1 serving the committed test CA's leaf, which only the tests that
- * add the CA trust. What the person reads is the real fetch's failure, as
- * the client classifies it and the provider words it: as `runbooks mcp`
- * runs it, with no SystemTrust, and as the app does, with a stub of main's.
- */
 import { afterAll, describe, expect, it } from "bun:test"
 import fs from "node:fs"
 import path from "node:path"
@@ -23,7 +15,6 @@ import { makeGitLabHttpClient } from "../../layers/GitLabHttpClient.ts"
 
 const FIXTURES = path.resolve(import.meta.dir, "../../../../../testdata/test-fixtures/tls")
 
-/** GitHub's API on 127.0.0.1, with a leaf the test CA issued: it would take any token. */
 const standIn = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -38,7 +29,6 @@ afterAll(() => {
   void standIn.stop(true)
 })
 
-/** The words GitAuth's provider gives for a sign-in at the stand-in, with `trust` where main gives it. */
 const signInFailure = (trust?: SystemTrustShape) => {
   const origin = standIn.url.origin
   return Effect.runPromise(

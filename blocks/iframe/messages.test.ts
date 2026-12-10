@@ -9,10 +9,6 @@ import {
   submitStep,
 } from "./messages.ts"
 
-// What a local page and an Iframe's view say to each other, as today's
-// app's protocol has it. The view's wiring, in a guest with its relay, is
-// e2e/iframe.spec.ts's.
-
 const DECLARED = ["region", "zone"]
 
 describe("pageMessageOf", () => {
@@ -40,7 +36,7 @@ describe("pageMessageOf", () => {
       expect([data, pageMessageOf(data, DECLARED)]).toEqual([data, undefined])
   })
 
-  it("refuses a message it can't take, whole, and says why, in today's words", () => {
+  it("refuses a message it can't take, whole, and says why", () => {
     const refused = (data: unknown, declared: ReadonlyArray<string> = DECLARED) =>
       pageMessageOf(data, declared)
     const set = (outputs: unknown) => ({ type: "runbooks:set-outputs", outputs })

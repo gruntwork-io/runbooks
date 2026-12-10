@@ -1,9 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
 
-// When a Git URL is SSH on the host of the sign-in, which the clone sends no
-// token to, and the HTTPS URL for the same repository.
-
 describe("sshRemoteForSignIn", () => {
   it.each([
     ["git@gitlab.com:group/project.git", "gitlab.com", "https://gitlab.com/group/project.git"],
@@ -18,7 +15,6 @@ describe("sshRemoteForSignIn", () => {
       "gitlab.com",
       "https://gitlab.com/group/sub/project.git",
     ],
-    // The SSH port is dropped; the sign-in's host keeps its web port.
     [
       "ssh://git@gitlab.corp:2222/group/project.git",
       "gitlab.corp",

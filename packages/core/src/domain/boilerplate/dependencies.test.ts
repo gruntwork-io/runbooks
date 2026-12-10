@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { dependencyFolders } from "./dependencies.ts"
 
-/** A config whose dependencies render from each of `urls`. */
 const dependingOn = (...urls: ReadonlyArray<string>) =>
   [
     "variables: []",
@@ -43,7 +42,6 @@ describe("a template's dependency folders", () => {
         "templates/unit/boilerplate.yml": dependingOn(
           "{{ .Folder }}/x",
           "../{{ .Name }}",
-          // A function with no `.` in it, which a folder name may hold.
           "../{{ outputFolder }}",
           "/srv/templates/x",
           "git::https://example.com/r.git",
@@ -66,7 +64,6 @@ describe("a template's dependency folders", () => {
     expect(
       named("templates/unit", {
         "templates/unit/boilerplate.yml": dependingOn("../src", "./parts"),
-        // Back to the template, and on to `common`.
         "templates/src/boilerplate.yml": dependingOn("../unit", "../common"),
         "templates/unit/parts/boilerplate.yml": dependingOn("../../common", "../../extra"),
       }),

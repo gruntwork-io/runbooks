@@ -13,35 +13,25 @@ import {
   wholeLog,
 } from "./runLog.ts"
 
-// The window reading a block's whole run log, against a main that answers
-// `GetBlock` from the log a test holds, in pages, as the session does
-// (session.ts: an offset before what it keeps reads from there). The
-// block's live page is what a test sets in the live store, as `follow`
-// publishes it.
-
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const SETUP = Schema.decodeSync(BlockId)("setup")
 
-/** A block's run as the engine holds it: every line it wrote, and the first it keeps. */
 interface Run {
   run: string
   texts: string[]
   start: number
 }
 
-/** The engine: setup's run, or none. */
 interface Engine {
   run?: Run
   failure?: unknown
 }
 
-/** When the lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
 const lines = (from: number, to: number, text = (n: number) => `line ${n}`) =>
   Array.from({ length: to - from }, (_, i) => text(from + i))
 
-/** setup's view, with `run`'s log from `offset` (from the first line it keeps), at most `limit` lines. */
 const viewOf = (run: Run | undefined, offset: number, limit: number) => {
   const from = run === undefined ? 0 : Math.max(offset, run.start)
   return {
@@ -72,7 +62,6 @@ const mainFor = (engine: Engine) =>
     return viewOf(engine.run, logOffset, logLimit)
   })
 
-/** setup's view as `live` publishes it: the last page of `run`'s log, or no log. */
 const liveView = (run: Run | undefined) =>
   Schema.decodeUnknownSync(BlockView)(
     viewOf(run, (run?.texts.length ?? 0) - LIMITS.defaultLogLimit, LIMITS.defaultLogLimit),
@@ -80,11 +69,8 @@ const liveView = (run: Run | undefined) =>
 
 interface Reading {
   readonly store: RunLogStore
-  /** Shows `run`'s last page in the live store, as the window follows it. */
   readonly publish: (run: Run | undefined) => void
-  /** Waits until what the store gives setup holds. */
   readonly until: (holds: (shown: RunLogShown | undefined) => boolean) => Effect.Effect<void>
-  /** The log offsets of each `GetBlock` the window sent. */
   readonly offsets: () => ReadonlyArray<number>
 }
 
@@ -118,11 +104,9 @@ const reading = (main: FakeMain, engine: Engine, test: (reading: Reading) => Eff
 
 const isRead = (shown: RunLogShown | undefined) => shown?._tag === "Read"
 
-/** Whether the store holds its run's log to the end the run has written. */
 const readToEnd = (shown: RunLogShown | undefined) =>
   shown?._tag === "Read" && shown.page.offset + shown.page.lines.length === shown.page.total
 
-/** What the store holds of a page, read at a glance. */
 interface Held {
   readonly run: string
   readonly offset: number
@@ -132,7 +116,6 @@ interface Held {
   readonly count: number
 }
 
-/** The page the store holds, or what it shows instead. */
 const held = (
   shown: RunLogShown | undefined,
 ): Held | Exclude<RunLogShown, { _tag: "Read" }> | undefined =>
@@ -147,7 +130,6 @@ const held = (
       }
     : shown
 
-/** Long enough for an ask the window sent to reach main. */
 const settle = Effect.sleep("30 millis")
 
 describe("the window reading a block's whole run log", () => {
@@ -238,8 +220,6 @@ describe("the window reading a block's whole run log", () => {
       Effect.gen(function* () {
         store.open(SETUP)
         yield* until(isRead)
-        // The live page still shows run-1's end, so the store asks from
-        // there; the engine has started run-2, longer than that.
         engine.run = { run: "run-2", texts: lines(0, 400, (n) => `again ${n}`), start: 0 }
         publish({ run: "run-1", texts: lines(0, 301), start: 0 })
         yield* until((shown) => shown?._tag === "Read" && shown.page.run === "run-2")
@@ -375,7 +355,6 @@ describe("the window reading a block's whole run log", () => {
           last: "line 5999",
           count: 6_000,
         })
-        // Closed again once it gave it.
         expect(store.get(SETUP)).toBeUndefined()
       }),
     )

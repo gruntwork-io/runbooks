@@ -6,7 +6,6 @@ import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { passedBound } from "./cloneBounds.ts"
 
 describe("passedBound", () => {
-  /** What passedBound says of a clone at /c that holds `count` empty files. */
   const holding = (count: number) =>
     Effect.runSync(
       passedBound("/c").pipe(

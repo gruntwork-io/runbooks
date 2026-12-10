@@ -5,9 +5,6 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { makeSessionFolderStore, readSessionFolder, shortenedIn } from "./sessionFolder.ts"
 
-// The session's working folder, as the window shows paths in it: a value
-// in it starts with `session`, as today's output values do.
-
 const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
 const FOLDER = "/Users/me/Library/Application Support/runbooks/v1/sessions/dirs/1b9d6bcd"
 
@@ -44,7 +41,7 @@ describe("a path in the session's folder, as the window shows it", () => {
       expect(shortenedIn(FOLDER, text)).toBe(shown)
   })
 
-  it("shortens each path in a value of several, as today's, and a folder written with a slash at its end", () => {
+  it("shortens each path in a value of several, and a folder written with a slash at its end", () => {
     expect(shortenedIn(FOLDER, `cloned ${FOLDER}/a and ${FOLDER}/b`)).toBe(
       "cloned session/a and session/b",
     )

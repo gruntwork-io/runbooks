@@ -2,8 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { googleAuth, request } from "./block.ts"
 
-/** Today's GoogleAuth regions, each code with its name, in the order today's picker lists them. */
-const TODAYS_REGIONS: ReadonlyArray<readonly [code: string, name: string]> = [
+const REGIONS: ReadonlyArray<readonly [code: string, name: string]> = [
   ["us-central1", "Iowa"],
   ["us-east1", "South Carolina"],
   ["us-east4", "Northern Virginia"],
@@ -49,7 +48,7 @@ const TODAYS_REGIONS: ReadonlyArray<readonly [code: string, name: string]> = [
 ]
 
 describe("GoogleAuth's regions", () => {
-  it("are today's list: each code with its name, in today's order, on all three tabs", () => {
+  it("are the 42 regions from us-central1 to australia-southeast2: each code with its name, in that order, on all three tabs", () => {
     const looks = request(
       Schema.decodeUnknownSync(googleAuth.props)({ title: "Sign in to Google Cloud" }),
     ).methodLooks
@@ -63,7 +62,7 @@ describe("GoogleAuth's regions", () => {
     expect(lists).toEqual(
       ["service_account", "oauth", "gcloud"].map((method) => ({
         method,
-        regions: TODAYS_REGIONS.map(([code, name]) => [code, name]),
+        regions: REGIONS.map(([code, name]) => [code, name]),
       })),
     )
   })

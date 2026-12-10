@@ -1,14 +1,3 @@
-/**
- * Docs coverage as a loop over the registry: each block's tag has a docs
- * page, blocks/<folder>/docs.mdx, holding the props table its schema gives
- * (`just props-tables`), and the page names each of the block's aliases.
- * The test in coverage.test.ts runs it over the registry, so a block added
- * without a page, or a prop changed without its table, fails CI.
- *
- * `siteProblems` holds the docs site to the same loop: it serves each
- * block's page at the URL the site gave the block's page before, and
- * redirects each alias's URL to its block's. site-pages.test.ts runs it.
- */
 import { Result } from "effect"
 import { isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import {
@@ -21,7 +10,6 @@ import {
 } from "./props-table.ts"
 import type { BlockSite } from "./site-pages.ts"
 
-/** What a tag's docs page lacks. `page` is its path under blocks/. */
 export type DocsProblem =
   | { readonly kind: "noPage"; readonly tag: string; readonly page: string }
   | { readonly kind: "noTable"; readonly tag: string; readonly page: string }
@@ -42,7 +30,6 @@ export type DocsProblem =
       readonly to: string
     }
 
-/** What a problem says to the author, and what to change. */
 export function docsMessage(problem: DocsProblem): string {
   switch (problem.kind) {
     case "noPage":
@@ -64,10 +51,6 @@ export function docsMessage(problem: DocsProblem): string {
   }
 }
 
-/**
- * Each problem with the docs pages of `registry`'s tags, `readPage` giving
- * a page's text by its path under blocks/, or undefined when there is none.
- */
 export function docsProblems(
   registry: Registry,
   readPage: (page: string) => string | undefined,
@@ -102,14 +85,8 @@ export function docsProblems(
   return problems
 }
 
-/** Where the docs site serves a tag's page: AwsAuth's at authoring/blocks/awsauth. */
 const urlOf = (tag: string) => `authoring/blocks/${tag.toLowerCase()}`
 
-/**
- * Each block of `registry` whose page, blocks/<folder>/docs.mdx, `site`
- * doesn't serve at the URL the site gave it before, and each alias whose
- * URL `site` doesn't redirect to its block's.
- */
 export function siteProblems(registry: Registry, site: BlockSite): ReadonlyArray<DocsProblem> {
   const problems: DocsProblem[] = []
   for (const [tag, entry] of Object.entries(registry)) {

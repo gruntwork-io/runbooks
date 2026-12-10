@@ -5,15 +5,10 @@ import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { lookUp } from "./lookup.ts"
 
-// A view's lookup: the window asks the engine (`Lookup`) against a main that
-// answers as a test says, and gets the block's reply as JSON, or the words
-// to show for why there is none. Each answer is the JSON main sends.
-
 const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
 const BLOCK = Schema.decodeSync(BlockId)("clone")
 const REQUEST = { _tag: "Owners" } as const
 
-/** Looks up `REQUEST` of the block, against a main that answers `answer`. */
 const looking = (answer: unknown) => {
   const main = fakeMain((tag) => (tag === "Lookup" ? answer : undefined))
   return Effect.runPromise(

@@ -1,16 +1,3 @@
-/**
- * The Header menu, as today's app draws it at the header's right
- * (Header.tsx): Command Palette… first, as the one place on Windows and
- * Linux, whose menu bar is hidden, that shows the palette's shortcut; then
- * each action of the window's commands that names a Header menu section
- * (`headerMenu`), by section, in the menu's order, without the shortcut
- * the palette shows; then the theme and instruction mode, which are settings the engine keeps
- * (`ChangeSettings`). An item runs once the menu has closed. The
- * Preferences… menu item opens it.
- *
- * The menu is not modal, as Contents is not (pages.tsx): a modal one
- * locks the page's scroll with a `<style>` element, which the CSP refuses.
- */
 import { ChevronDown, ListChecks, SquareTerminal } from "lucide-react"
 import { useRef, useSyncExternalStore } from "react"
 import {
@@ -33,8 +20,6 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
   const open = useSyncExternalStore(commands.menu.subscribe, commands.menu.get)
   const settings = useSyncExternalStore(commands.settings.subscribe, commands.settings.get)
   const published = useSyncExternalStore(commands.published.subscribe, commands.published.get)
-  // What an item runs, once the menu has closed: run sooner, what it opens
-  // would lose the focus to the menu giving it back to its button.
   const afterClose = useRef<(() => void) | undefined>(undefined)
   const button = useRef<HTMLButtonElement>(null)
   const now = { ...commands.now(), settings, ...published }
@@ -61,8 +46,6 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
       >
         <DropdownMenuItem
           onSelect={() => {
-            // The palette gives the focus back to what had it as it opened:
-            // the menu's button, as the menu would have.
             afterClose.current = () => {
               button.current?.focus({ preventScroll: true })
               commands.setPalette(true)
@@ -79,7 +62,6 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
             ? []
             : [
                 <DropdownMenuSeparator key={section} />,
-                // Only Command Palette… shows its shortcut, as today's.
                 ...inSection.map(({ id, label, icon: Icon, disabled, run }) => (
                   <DropdownMenuItem
                     key={id}
@@ -97,7 +79,6 @@ export function HeaderMenu({ commands }: { readonly commands: WindowCommands }) 
         <DropdownMenuSeparator />
         <DropdownMenuLabel>Theme</DropdownMenuLabel>
         <DropdownMenuRadioGroup
-          // None is marked until the settings are read.
           value={settings?.theme ?? ""}
           onValueChange={(value) => {
             const theme = THEMES.find((each) => each.value === value)

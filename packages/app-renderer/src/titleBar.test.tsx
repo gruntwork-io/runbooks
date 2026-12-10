@@ -18,10 +18,9 @@ import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
-import { installDom } from "./testDom.ts"
+import { installClipboard, installDom } from "./testDom.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
-// The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { RunbookTitle, TitleBar } = await import("./titleBar.tsx")
@@ -32,10 +31,6 @@ const { makeWindowCommands, WindowCommandsContext } = await import("./palette/wi
 const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-
-// The title bar with an open runbook's part, over a main that answers the
-// engine's commands as JSON, and the session as the window follows it
-// (`live`).
 
 const SESSION = Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
 const summary = Schema.decodeUnknownSync(SessionSummary)({
@@ -60,7 +55,6 @@ const clientOf = async (main: FakeMain): Promise<EngineClient> => {
 
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
-/** A runbook of `blocks`, each at the top in its order, or as `children` place them. */
 const documentOf = (
   blocks: ReadonlyArray<Record<string, unknown>> = [],
   children: ReadonlyArray<Record<string, unknown>> = blocks.map((block) => ({
@@ -76,11 +70,6 @@ const documentOf = (
     warnings: [],
   })
 
-/**
- * The title bar over `main`, the window following a session of the runbook
- * at `path`, opened as `document`, that it shows as `live`, with its own
- * requests and commands, as the window's.
- */
 const barOf = async (
   main: FakeMain,
   live: Partial<Live> = {},
@@ -139,7 +128,6 @@ const barOf = async (
   return { store, shown, requests, commands }
 }
 
-/** A main that answers each `RenameSession` with `answer`, and nothing else. */
 const renaming = (answer: (name: string) => unknown = (name) => ({ _tag: "Renamed", name })) =>
   fakeMain((tag, payload) =>
     tag === "RenameSession" ? answer((payload as { name: string }).name) : undefined,
@@ -152,7 +140,6 @@ const field = () => screen.getByRole("textbox", { name: "Session name" })
 const nameButton = () => screen.getByTestId("session-name")
 
 describe("the title bar", () => {
-  /** What the title bar shows, left to right: each control's name, and the text between them. */
   const shown = () =>
     Array.from(
       screen
@@ -185,7 +172,6 @@ describe("the title bar", () => {
   })
 
   it("marks each invisible character, line break and tab in the name, where it is and in its tooltip, and draws none", async () => {
-    // Right-to-left override and pop, a left-to-right isolate, a zero-width space, a newline, a tab.
     await barOf(
       renaming(),
       {},
@@ -211,7 +197,6 @@ describe("the title bar", () => {
   })
 
   it("marks a run of one character once, with its count, in the tooltip and the window's title, as the name draws it", async () => {
-    // Two tabs, then three zero-width spaces.
     await barOf(
       renaming(),
       { name: "brave-badger" },
@@ -234,7 +219,6 @@ describe("the title bar", () => {
     expect(name.getAttribute("title")).toBe(
       "Deploy the VPC\nFolder: deploy\nPath: /work/deploy/runbook.mdx",
     )
-    // A runbook edited to a new title, or to none, as the window reads it.
     act(() => store.set({ blocks: new Map(), document: titled("Tear down the VPC") }))
     expect(name.textContent).toBe("Tear down the VPC")
     act(() => store.set({ blocks: new Map(), document: titled(" \t") }))
@@ -264,19 +248,16 @@ describe("the title bar", () => {
     )
   })
 
-  it("shows no runbook name, copy button or divider for a runbook at the root with no title, as today's", async () => {
+  it("shows no runbook name, copy button or divider for a runbook at the root with no title", async () => {
     await barOf(renaming(), { name: "brave-badger" }, { path: "/runbook.mdx" })
     expect(screen.queryByTestId("runbook-name")).toBeNull()
     expect(screen.queryByRole("button", { name: "Copy runbook path" })).toBeNull()
     expect(screen.getByRole("banner").querySelector(".title-bar-divider")).toBeNull()
-    // The session's part shows as ever.
     expect(screen.getByTestId("session-name").textContent).toBe("brave-badger")
     cleanup()
-    // On Windows, a drive's root names the drive, as today's.
     await barOf(renaming(), {}, { path: "C:\\runbook.mdx" })
     expect(screen.getByTestId("runbook-name").textContent).toBe("C:")
     cleanup()
-    // A title names it, with no folder in its tooltip.
     await barOf(
       renaming(),
       {},
@@ -322,7 +303,6 @@ describe("the session's name", () => {
     act(() => store.set({ blocks: new Map(), name: "prod-deploy" }))
     expect(nameButton().textContent).toBe("prod-deploy")
     expect(document.title).toBe("prod-deploy - deploy - Gruntwork Runbooks")
-    // The runbook named as the title bar names it: by its title, once it has one.
     act(() =>
       store.set({
         blocks: new Map(),
@@ -363,7 +343,6 @@ describe("the session's name", () => {
     await barOf(main, { name: "brave-badger" })
     await user.click(nameButton())
     expect(document.activeElement).toBe(field())
-    // Typed over the selected name.
     await user.keyboard("Prod Deploy")
     expect(field()).toHaveProperty("value", "prod deploy")
     await user.keyboard("{Enter}")
@@ -372,7 +351,6 @@ describe("the session's name", () => {
     )
     expect(field().getAttribute("aria-invalid")).toBe("true")
     expect(renames(main)).toEqual([])
-    // Typing again clears what was refused.
     await user.keyboard("{Backspace}")
     expect(screen.queryByRole("alert")).toBeNull()
   })
@@ -442,7 +420,6 @@ describe("the session's name", () => {
     )
     await user.click(nameButton())
     await user.keyboard("prod-deploy{Enter}")
-    // Saving: a click elsewhere neither closes the field nor keeps the focus in it.
     await user.click(document.body)
     expect(document.activeElement).not.toBe(field())
     await act(async () => answer({ _tag: "NameTaken" }))
@@ -454,14 +431,12 @@ describe("the session's name", () => {
 
   it("turns into a field, focused, when its window's menu asks, and only while a session is open", async () => {
     const { shown, requests } = await barOf(renaming(), { name: "brave-badger" })
-    // Another window's Rename Session… is not this one's.
     act(() => makeSessionRequests().renameSession())
     expect(screen.queryByRole("textbox")).toBeNull()
     act(() => requests.renameSession())
     expect(document.activeElement).toBe(field())
     expect(field()).toHaveProperty("value", "brave-badger")
     shown.unmount()
-    // No session's title is listening: nothing happens.
     act(() => requests.renameSession())
     expect(screen.queryByRole("textbox")).toBeNull()
   })
@@ -469,29 +444,10 @@ describe("the session's name", () => {
 
 describe("the copy buttons", () => {
   const FOLDER = `/data/v1/sessions/${SESSION}`
-  /** The clipboard the window writes to: jsdom has none. Each write takes `answer`. */
-  const clipboardOf = (answer: () => Promise<void> = () => Promise.resolve()) => {
-    const written: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: (text: string) => {
-          written.push(text)
-          return answer()
-        },
-      },
-      configurable: true,
-    })
-    return written
-  }
-  afterEach(() => {
-    Reflect.deleteProperty(navigator, "clipboard")
-  })
 
-  /** A main that answers `GetSessionFolder` with `answer`. */
   const folderMain = (answer: unknown = { folder: FOLDER }) =>
     fakeMain((tag) => (tag === "GetSessionFolder" ? answer : undefined))
   const button = (name: string) => screen.getByRole("button", { name })
-  /** What the button named `name` says: the tooltip that describes it. */
   const saying = (name: string) => {
     const tooltip = button(name).getAttribute("aria-describedby")
     return tooltip === null ? undefined : document.getElementById(tooltip)?.textContent
@@ -500,10 +456,9 @@ describe("the copy buttons", () => {
 
   it("copies the session's name, and its folder, which it asks the engine for, saying so for a moment", async () => {
     const user = userEvent.setup()
-    const written = clipboardOf()
+    const written = installClipboard()
     const main = folderMain()
     await barOf(main, { name: "prod-deploy" })
-    // Focused, each says what it copies.
     act(() => button("Copy session name").focus())
     await says("Copy session name", "Copy session name")
     await user.click(button("Copy session name"))
@@ -516,14 +471,13 @@ describe("the copy buttons", () => {
     expect(main.asked.filter(({ tag }) => tag === "GetSessionFolder")).toEqual([
       { tag: "GetSessionFolder", payload: { session: SESSION } },
     ])
-    // Then each says nothing until asked again.
     act(() => button("Copy session directory").blur())
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), { timeout: 3_000 })
   })
 
   it("copies the runbook's path, saying so for a moment", async () => {
     const user = userEvent.setup()
-    const written = clipboardOf()
+    const written = installClipboard()
     await barOf(folderMain())
     await user.click(button("Copy runbook path"))
     await says("Copy runbook path", "Runbook path copied")
@@ -532,7 +486,7 @@ describe("the copy buttons", () => {
 
   it("says why the folder was not copied when the session closed, writing nothing", async () => {
     const user = userEvent.setup()
-    const written = clipboardOf()
+    const written = installClipboard()
     await barOf(folderMain(fails({ _tag: "UnknownSession", session: SESSION })))
     await user.click(button("Copy session directory"))
     await says(
@@ -544,7 +498,7 @@ describe("the copy buttons", () => {
 
   it("says why the clipboard did not take what it copied", async () => {
     const user = userEvent.setup()
-    clipboardOf(() => Promise.reject(new Error("Write permission denied.")))
+    installClipboard(() => Promise.reject(new Error("Write permission denied.")))
     await barOf(folderMain())
     await user.click(button("Copy session name"))
     await says("Copy session name", "The session name was not copied: Write permission denied.")
@@ -552,7 +506,6 @@ describe("the copy buttons", () => {
 })
 
 describe("the step count and the progress bar", () => {
-  /** A block the engine placed at `index`, configured as `fields` say. */
   const placed = (index: number, fields: Record<string, unknown>) => ({
     _tag: "Configured",
     index,
@@ -569,12 +522,6 @@ describe("the step count and the progress bar", () => {
     error: { _tag: "CredentialError", kind: "expired", message: "The credential has expired." },
   }
 
-  /**
-   * A runbook of each kind of block, as the engine says which are steps
-   * (`DocumentBlock.step`): a check, a finish, a form with its own Submit,
-   * a task holding a form of its own, a sign-in, a misconfigured block, a
-   * note, and a task last.
-   */
   const RUNBOOK = documentOf(
     [
       placed(0, { class: "task", id: "check", step: true }),
@@ -614,7 +561,6 @@ describe("the step count and the progress bar", () => {
     ),
   )
 
-  /** Each block's view as the engine sends it, Idle but those `statuses` name. */
   const viewsOf = (statuses: Record<string, unknown> = {}): Live["blocks"] =>
     new Map(
       ["check", "finish", "inputs", "deploy", "opts", "login", "later"].map((block) => [
@@ -667,7 +613,6 @@ describe("the step count and the progress bar", () => {
       { document: RUNBOOK },
     )
     expect(count()).toBe("1 of 6 steps done")
-    // The engine says a sign-in in its last five minutes has Failed, as expired.
     act(() => store.set({ ...store.get(), blocks: viewsOf({ login: EXPIRED }) }))
     expect(count()).toBe("0 of 6 steps done")
   })
@@ -696,7 +641,6 @@ describe("the step count and the progress bar", () => {
   })
 
   it("counts a step the person marked done in instruction mode, whatever its status, and no mark out of it, nor one on a block that is no step", async () => {
-    // A finish that warned and a sign-in that expired, marked, a form with its own Submit, and a form a task holds.
     const marked = new Map(
       [...viewsOf({ finish: WARNED, login: EXPIRED })].map(([id, shown]) => [
         id,
@@ -725,11 +669,9 @@ describe("the step count and the progress bar", () => {
     act(() => store.set({ ...store.get(), blocks: viewsOf({ check: DONE }) }))
     expect(count()).toBe("1 of 1 step done")
     expect(bar()).toEqual({ now: "1", max: "1", text: "1 of 1 step done", width: "100%" })
-    // The stylesheet colors it green (`.progress-count[data-finished]`).
     const finished = screen.getByTestId("runbook-progress-count")
     expect(finished.hasAttribute("data-finished")).toBe(true)
     expect(finished.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
-    // From 1250px up (`.title-bar-steps`), after the session's folder button.
     expect(finished.parentElement?.className).toBe("title-bar-steps")
     expect(finished.parentElement?.previousElementSibling?.getAttribute("aria-label")).toBe(
       "Copy session directory",
@@ -737,9 +679,7 @@ describe("the step count and the progress bar", () => {
   })
 
   describe("as a button to the next step not done", () => {
-    /** Each scroll to a block's frame, as `scrollToBlock` makes it: the block and where it lands. */
     const scrolled: string[] = []
-    /** The frames of `blocks`, as the runbook draws them, each recording a scroll to it. */
     const drawFrames = (blocks: ReadonlyArray<string>) => {
       for (const block of blocks) {
         const frame = document.createElement("div")
@@ -774,15 +714,12 @@ describe("the step count and the progress bar", () => {
         "later center",
         "finish center",
       ])
-      // Focus stays on it, so Enter goes on.
       expect(document.activeElement).toBe(button())
-      // A step done since is passed over, and one after it is next.
       act(() =>
         store.set({ ...store.get(), blocks: viewsOf({ check: DONE, deploy: DONE, inputs: DONE }) }),
       )
       await user.keyboard("{Enter}")
       expect(scrolled.splice(0)).toEqual(["login center"])
-      // A step the engine hides is no step to go to: the last is passed over, back to the first.
       act(() =>
         store.set({
           ...store.get(),
@@ -796,7 +733,6 @@ describe("the step count and the progress bar", () => {
     it("passes over a step the person marked done in instruction mode, whatever its status, and not out of that mode", async () => {
       const user = userEvent.setup()
       drawFrames(STEPS)
-      // A finish that warned, which a clean success alone counts done, and a form with its own Submit.
       const views = new Map(
         [...viewsOf({ check: DONE, finish: WARNED })].map(([id, shown]) => [
           id,
@@ -827,7 +763,6 @@ describe("the step count and the progress bar", () => {
         { document: RUNBOOK },
       )
       const shownPages: unknown[] = []
-      // As the runbook publishes its places, which the Header menu reads too.
       act(() =>
         commands.publish("navigation", {
           sections: () => [],

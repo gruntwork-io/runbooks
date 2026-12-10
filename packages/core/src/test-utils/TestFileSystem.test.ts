@@ -4,7 +4,6 @@ import type { WatchEvent } from "../services/FileSystem.ts"
 import { fileSystemContract } from "./fileSystemContract.ts"
 import { testFileSystem } from "./TestFileSystem.ts"
 
-/** The first `count` events `watch` reports while `change` runs. */
 const seen = (
   watch: Stream.Stream<WatchEvent, unknown>,
   count: number,
@@ -62,6 +61,15 @@ describe("the in-memory file system's watch, as chokidar's", () => {
       { type: "add", path: "/rb/lib/c.sh" },
       { type: "unlink", path: "/rb/lib/deep/b.sh" },
     ])
+  })
+})
+
+describe("the in-memory file system's modes", () => {
+  it("cannot list a folder made without the owner's read bit", async () => {
+    const fs = testFileSystem()
+    await Effect.runPromise(fs.mkdir("/write-only", { mode: 0o300 }))
+    const error = await Effect.runPromise(Effect.flip(fs.readdir("/write-only")))
+    expect(error._tag).toBe("FileReadError")
   })
 })
 

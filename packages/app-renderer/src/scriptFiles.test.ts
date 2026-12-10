@@ -6,11 +6,6 @@ import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { type Following, followingOf } from "./following.ts"
 import type { ScriptFilesShown } from "./scriptFiles.ts"
 
-// The window reading a block's script files for its source view, against a main
-// that answers `GetSession`, `GetDocument` and `GetScriptFiles` as a test
-// says and streams the events a test sends. Each value is the JSON main
-// sends.
-
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const RELOADED = `sha256:${"2".repeat(64)}`
@@ -35,16 +30,13 @@ const documentOf = (hash: string) => ({
   warnings: [],
 })
 
-/** The runbook the window opened, whose hash is DRAWN. */
 const OPENED = Schema.decodeUnknownSync(DocumentView)(documentOf(DRAWN))
 
-/** greet's script file as `GetScriptFiles` gives it, from the runbook at `document`. */
 const filesOf = (document: string, text: string) => ({
   document,
   files: [{ path: "greet.sh", language: "bash", text }],
 })
 
-/** What main answers: the session, the runbook it holds now, and greet's script files. */
 interface Engine {
   document: unknown
   files: unknown
@@ -74,7 +66,6 @@ const mainFor = (engine: Engine) =>
   })
 
 let sequence = 4
-/** The session reloaded its runbook, now at `hash`, as main sends it. */
 const reloaded = (hash: string) => ({
   session: SESSION,
   sequence: ++sequence,
@@ -82,23 +73,15 @@ const reloaded = (hash: string) => ({
   event: { _tag: "DocumentChanged", hash },
 })
 
-/** What a test sees of the window: the follower, and a wait for a change that holds. */
 interface Watching {
   readonly following: Following
-  /** Waits until `holds` of the page drawn and what greet's views show. */
   readonly until: (
     holds: (drawn: string | undefined, shown: ScriptFilesShown | undefined) => boolean,
   ) => Effect.Effect<void>
-  /** Each page drawn and what greet's views showed with it, at each change. */
   readonly seen: ReadonlyArray<readonly [string | undefined, ScriptFilesShown | undefined]>
-  /** Each `GetScriptFiles` the window sent. */
   readonly asked: () => ReadonlyArray<unknown>
 }
 
-/**
- * Follows the session `main` serves and runs `test`; `before` runs
- * before the window starts following it.
- */
 const watching = (
   main: FakeMain,
   test: (watching: Watching) => Effect.Effect<void>,
@@ -139,7 +122,6 @@ const watching = (
 const textOf = (shown: ScriptFilesShown | undefined) =>
   shown?._tag === "Read" ? shown.files[0]?.text : undefined
 
-/** Long enough for an ask the window sent to reach main. */
 const settle = Effect.sleep("30 millis")
 
 describe("the window reading a block's script files for its source view", () => {
@@ -174,7 +156,6 @@ describe("the window reading a block's script files for its source view", () => 
           _tag: "Read",
           files: [{ path: "greet.sh", language: "bash", text: "echo {{ .inputs.token }}\n" }],
         })
-        // React reads the same value until it changes.
         expect(following.scriptFiles.get(GREET)).toBe(following.scriptFiles.get(GREET))
         expect(asked()).toEqual([{ session: SESSION, block: "greet" }])
       }),
@@ -213,7 +194,6 @@ describe("the window reading a block's script files for its source view", () => 
     await watching(main, ({ following, until, asked }) =>
       Effect.gen(function* () {
         yield* until((drawn) => drawn === DRAWN)
-        // The engine reloads the runbook once the window drew it, before the window reads the event that says so.
         engine.document = documentOf(RELOADED)
         following.scriptFiles.open(GREET)
         while (asked().length === 0) yield* settle

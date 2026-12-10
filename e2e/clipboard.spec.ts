@@ -1,22 +1,9 @@
-/**
- * The window's clipboard, end to end: its page writes to the clipboard on
- * a click, through the one permission main grants it
- * (packages/app-main/src/clipboardPermission.ts), which takes Electron's
- * own word for the page's origin. The Files panel's Copy full path is one
- * copy button here: once a Template has generated a file, a click on it
- * puts the generated folder's path on the clipboard, as main reads it.
- * TemplateInline's two, today's, are the others: Copy raw file and Copy
- * local path put the file it shows, and its name, there.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, test, trust, WIDE_WINDOW } from "./fixtures.ts"
 
-/** TemplateInline's test runbook: a file it shows, `api.env`, once trusted. */
 const PREVIEW = path.join(
   import.meta.dirname,
   "..",
@@ -54,9 +41,8 @@ test.describe("the window's clipboard", () => {
     launch,
   }) => {
     const { app, page } = await launch({ args: [folder] })
-    // Wide enough for the panel beside the runbook (from 1250px).
-    await resizeMainWindow(app, 1280, 900)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
+    await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WIDE_WINDOW.width)
     await trust(page)
 
     const hello = page.locator("#runbook-block-hello")
@@ -68,7 +54,7 @@ test.describe("the window's clipboard", () => {
       timeout: 20_000,
     })
 
-    // Nothing on the clipboard before the click, so only the click can put the path there.
+    // The OS clipboard outlives a run.
     await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
     await panel.getByRole("button", { name: /^Copy full path: / }).click()
     await expect(panel.getByRole("status")).toHaveText("Copied")
@@ -90,7 +76,6 @@ test.describe("the window's clipboard", () => {
     const readClipboard = () =>
       readFromMain(app, ({ clipboard }) => clipboard.readText(), undefined)
 
-    // Nothing on the clipboard before each click, so only the click can put the text there.
     await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
     const raw = shown.getByRole("button", { name: "Copy raw file" })
     await raw.click()

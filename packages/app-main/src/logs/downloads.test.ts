@@ -1,12 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { allowLogDownloads, type Download, type DownloadSession, pageOrigin } from "./downloads.ts"
 
-// The guard on a stand-in for Electron's session. e2e/logs.spec.ts saves a
-// log in the app.
-
 const PAGE = "runbooks-app://window"
 
-/** A session that keeps its will-download listener, and whether a download was cancelled. */
 function session() {
   let listener: ((event: { preventDefault(): void }, item: Download) => void) | undefined
   const fake: DownloadSession = {

@@ -1,25 +1,12 @@
-/**
- * The preload's bridge, as the page holds it, and a raw call through it,
- * for the specs that send the engine messages as the window's client
- * encodes them.
- */
 import type { Page } from "@playwright/test"
 
-/**
- * The bridge's name on the page's window: BRIDGE in
- * packages/app-main/src/bridge.ts. The specs import nothing of the
- * packages' (no-relative-import-across-packages), so this is a copy; `call`
- * reads the bridge by it, so the specs that call fail if the two differ.
- */
 export const BRIDGE = "engine"
 
-/** The preload's bridge, as the page holds it. */
 export interface Bridge {
   readonly send: (message: string) => void
   readonly onMessage: (listener: (message: string) => void) => () => void
 }
 
-/** A request envelope, as a client encodes one. */
 export const request = (id: string, tag: string, payload: unknown = null) => ({
   _tag: "Request",
   id,
@@ -28,7 +15,6 @@ export const request = (id: string, tag: string, payload: unknown = null) => ({
   headers: [],
 })
 
-/** Calls `tag` through the page's bridge, raw, and returns the encoded exit. */
 export function call(
   page: Page,
   id: string,

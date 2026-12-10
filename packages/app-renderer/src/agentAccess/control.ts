@@ -1,17 +1,3 @@
-/**
- * Agent access as the window shows it, with or without a runbook open: the
- * `agentAccess` and `confirmAgentRuns` settings, where agents reach the
- * app and whether an agent is acting, as the engine says them
- * (`WatchSettings`, `WatchAgentListener`), and
- * the person's changes to the two settings (`ChangeSettings`). The window
- * keeps none of it: the engine's settings store owns the settings, and the
- * app's listener says where it listens.
- *
- * A change shows once the engine has saved it, and the switches are off
- * while it is asked. A change the engine does not make leaves the settings
- * as they were and says why (`said`), until the next change. When a watch
- * fails, the window keeps what it has, as `followSettings` does.
- */
 import { Effect, Stream } from "effect"
 import type {
   AgentAccessState,
@@ -25,36 +11,24 @@ import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import { followSettings } from "../settings.ts"
 import { makeStore, type Store } from "../store.ts"
 
-/** The settings agent access is. */
 type AccessSettings = Pick<Settings, "agentAccess" | "confirmAgentRuns">
 
-/** A change to them the person asks for. */
 export type AccessChange = Pick<SettingsChange, "agentAccess" | "confirmAgentRuns">
 
-/** What the window shows of agent access now. */
 export interface AgentAccessView {
-  /** As the engine last said them. Undefined: not read yet. */
   readonly settings: AccessSettings | undefined
-  /** Where agents reach the app, as the engine last said it. Undefined: not read yet. */
   readonly listener: AgentListenerView | undefined
-  /** An agent acting, and what it last did, as the engine last said it. Null: none. */
   readonly agent: AgentAccessState["agent"]
-  /** The AI Agent Access dialog is open. */
   readonly open: boolean
-  /** A change was asked and not yet answered. */
   readonly changing: boolean
-  /** Why the last change was not made. */
   readonly said: string | undefined
 }
 
 export interface AgentAccessControl {
   readonly view: Store<AgentAccessView>
-  /** Opens the AI Agent Access dialog: what the menu's "AI Agent Access…" item calls. */
   readonly open: () => void
   readonly close: () => void
-  /** Asks the engine, as the person, to change the settings `change` names. */
   readonly change: (change: AccessChange) => void
-  /** Follows the engine, until the function it returns is called. */
   readonly start: () => () => void
 }
 
@@ -65,7 +39,6 @@ const accessOf = ({ agentAccess, confirmAgentRuns }: Settings): AccessSettings =
   confirmAgentRuns,
 })
 
-/** Why the engine kept the settings file as it is. */
 function readOnlyLine(problem: Extract<ChangeSettingsResult, { _tag: "ReadOnly" }>["problem"]) {
   switch (problem._tag) {
     case "Unreadable":
@@ -79,7 +52,6 @@ function readOnlyLine(problem: Extract<ChangeSettingsResult, { _tag: "ReadOnly" 
   }
 }
 
-/** The settings the engine answered with, or why it made no change. */
 const answered = (result: ChangeSettingsResult): Partial<AgentAccessView> =>
   result._tag === "Changed"
     ? { settings: accessOf(result.settings.settings), said: undefined }

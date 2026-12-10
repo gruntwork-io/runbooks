@@ -18,12 +18,6 @@ const PEM_A = "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----"
 const PEM_B = "-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----"
 const PEM_C = "-----BEGIN CERTIFICATE-----\nCCC\n-----END CERTIFICATE-----"
 
-/**
- * A fake tls module: `installed` mirrors what setDefaultCACertificates would
- * have installed, while `bundledDefaults` keeps returning the launch-time
- * snapshot — the discipline that prevents extras from compounding into the
- * base across re-installs.
- */
 const makeFakeTls = (bundled: string[], system: string[]) => {
   const snapshot = [...bundled]
   let installed: string[] = []
@@ -61,7 +55,6 @@ describe("installSystemTrust", () => {
     const counts = await Effect.runPromise(installSystemTrust([PEM_A], io))
 
     expect(installed()).toEqual([PEM_A, PEM_B, PEM_C])
-    // Counts are per-source inputs, not the deduped union.
     expect(counts).toEqual({ defaults: 2, system: 2, extra: 1 })
   })
 
@@ -70,9 +63,7 @@ describe("installSystemTrust", () => {
 
     await Effect.runPromise(installSystemTrust([PEM_C], io))
     const first = installed()
-    // A naive implementation would now re-read "default" — which after the
-    // install returns the union — and append the extras again. The CaSources
-    // snapshot makes the second run identical.
+    // A naive run would re-read "default", which after the install returns the union, and append the extras again.
     await Effect.runPromise(installSystemTrust([PEM_C], io))
 
     expect(installed()).toEqual(first)
@@ -81,7 +72,6 @@ describe("installSystemTrust", () => {
 })
 
 describe("coldReadSystemPems", () => {
-  /** How a cold read of the app's binary ends, its child answering with `lines` and `exitCode`. */
   const readEnding = (lines: OutputLine[], exitCode = 0) =>
     Effect.runPromise(
       Effect.result(
@@ -96,7 +86,6 @@ describe("coldReadSystemPems", () => {
       ),
     )
   const stdout = (line: string): OutputLine => ({ source: "stdout", line })
-  /** The message a cold read fails with. */
   const failure = async (lines: OutputLine[], exitCode = 0) => {
     const ended = await readEnding(lines, exitCode)
     if (ended._tag === "Success") throw new Error(`read ${JSON.stringify(ended.success)}`)
@@ -129,7 +118,6 @@ describe("coldReadSystemPems", () => {
   })
 
   it("gives the child the store where the app started with it: the values given, and neither variable when none is", async () => {
-    // As main's environment is while a custom CA is trusted: SSL_CERT_FILE names its bundle.
     const app = {
       PATH: "/test/bin",
       SSL_CERT_FILE: "/data/runbooks/custom-ca-bundle.pem",
@@ -244,8 +232,7 @@ describe("coldReadSystemPems", () => {
 })
 
 describe("classifyTlsError", () => {
-  /** The exact rejection shape of undici's global fetch: TypeError("fetch
-   *  failed") with the OpenSSL/syscall code on .cause. */
+  /** undici's global fetch rejects with TypeError("fetch failed"), the OpenSSL/syscall code on .cause. */
   const undiciWrapped = (code: string) =>
     new TypeError("fetch failed", { cause: Object.assign(new Error(`boom: ${code}`), { code }) })
 
@@ -279,8 +266,7 @@ describe("classifyTlsError", () => {
   )
 
   it("unwraps AggregateError.errors nested inside the cause chain", () => {
-    // Happy-Eyeballs-style failure: connects to multiple resolved addresses
-    // all refused, surfaced as TypeError -> AggregateError -> [Error, Error].
+    // Happy Eyeballs: every resolved address refused, as TypeError -> AggregateError -> [Error, Error].
     const aggregate = new AggregateError(
       [
         Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }),
@@ -311,9 +297,6 @@ describe("classifyTlsError", () => {
     expect(classifyTlsError(undefined)).toBeUndefined()
     expect(classifyTlsError("string error")).toBeUndefined()
     expect(classifyTlsError(Object.assign(new Error("x"), { code: 42 }))).toBeUndefined()
-    // An unenumerated cert-verification code stays unclassified HERE — the
-    // status-0 backstop in VcsCredentialsLive.toDetection (not the classifier)
-    // is what keeps it from surfacing as "invalid credentials".
     expect(classifyTlsError(undiciWrapped("CERT_CHAIN_TOO_LONG"))).toBeUndefined()
   })
 

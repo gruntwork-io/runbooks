@@ -55,7 +55,6 @@ describe("staysInside", () => {
       ".. /live",
       "envs/.. /. ..",
       "../x/../x",
-      // A `.` or empty part goes no deeper, so the `..` after it goes above.
       "./..",
       ".//..",
     ])
@@ -66,7 +65,6 @@ describe("staysInside", () => {
 describe("RELATIVE_NO_UP_PATTERN", () => {
   it("matches exactly the paths neither absolute anywhere nor with a part that goes up", () => {
     const pattern = new RegExp(RELATIVE_NO_UP_PATTERN)
-    // Refused, refused as Windows reads them, then taken.
     const refused = [
       "/x",
       "\\x",
@@ -115,7 +113,6 @@ describe("labelInside", () => {
   })
 
   it("reads a \\ that ends a root that uses / as part of its last folder's name, as the system does", () => {
-    // /work\ is a folder named `work\`: /work and /work/x are beside it, not in it.
     for (const [root, path] of [
       ["/work\\", "/work"],
       ["/work\\", "/work/x"],
@@ -124,7 +121,7 @@ describe("labelInside", () => {
   })
 
   it("decides whether a root uses / from the root alone: under a Windows root that ends in \\, a path that uses / has a label", () => {
-    // Windows takes / as a separator too. Read from the path, its / would make the root's \ part of a name, and the path's \ too.
+    // Windows takes / as a separator too: read from the path, its / would make the root's \ part of a name.
     for (const [root, path, rest] of [
       ["C:\\work\\", "C:\\work/infra", "infra"],
       ["C:\\work\\", "C:\\work\\envs/dev", "envs/dev"],

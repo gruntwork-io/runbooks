@@ -13,9 +13,6 @@ import {
   readLoginShellPath,
 } from "./shellEnvironment.ts"
 
-// Ported from the old app's electron/main/shell-env.test.ts. Each test gives
-// its own environment object for process.env, so none changes this one.
-
 const MARKER = "__RUNBOOKS_SHELL_ENV_MARKER__"
 
 describe("isTerminalLaunch", () => {
@@ -71,7 +68,6 @@ describe("parseEnvDump", () => {
   })
 })
 
-/** What `promise` rejects with. It fails the test when it does not reject. */
 async function rejection(promise: Promise<unknown>): Promise<Error> {
   try {
     await promise
@@ -82,20 +78,14 @@ async function rejection(promise: Promise<unknown>): Promise<Error> {
   throw new Error("It did not reject.")
 }
 
-/**
- * Waits until `holds`, or fails after ten seconds. A wait that holds ends
- * as soon as it does, so the ceiling costs a passing test nothing, and is
- * far above what a loaded machine takes to reap a killed group.
- */
+/** The ceiling costs a passing test nothing and is far above what a loaded machine takes to reap a killed group. */
 const until = async (holds: () => boolean) => {
-  for (let i = 0; i < 1000 && !holds(); i++) await Bun.sleep(10)
-  if (!holds()) throw new Error("It did not happen within ten seconds.")
+  for (let i = 0; i < UNTIL_MS / 10 && !holds(); i++) await Bun.sleep(10)
+  if (!holds()) throw new Error(`It did not happen within ${UNTIL_MS / 1000} seconds.`)
 }
 
 let tmpDir = ""
-/** Where a stuck shell writes its pid and its child's (`stuck`). */
 let pidsFile = ""
-/** Where a stuck shell writes its pid as its first line, so its time is when the shell started. */
 let startedFile = ""
 beforeEach(() => {
   tmpDir = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), "runbooks-shell-env-")))
@@ -103,62 +93,37 @@ beforeEach(() => {
   startedFile = nodePath.join(tmpDir, "started")
 })
 afterEach(() => {
-  // A test that failed may leave a stuck shell's group: it goes too.
   const [shellPid, childPid] = stuckPids()
   for (const target of [shellPid === undefined ? undefined : -shellPid, childPid])
     if (target !== undefined)
       try {
         process.kill(target, "SIGKILL")
-      } catch {
-        /* gone already */
-      }
+      } catch {}
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
-/** How long a stuck shell and its child sleep: longer than any test, which a read that waited for them fails. */
+// Longer than any test, so a read that waited for the stuck shell fails.
 const HANG_S = 30
-/**
- * Profile lines that start what a hung profile leaves behind: the shell's
- * pid written to `startedFile` first, SIGTERM ignored, as `-i` makes bash
- * and zsh do, and so by the children too, a child in the background, and
- * the shell's pid and that child's written to `pidsFile`.
- */
 const hangsOpen = (): string[] => [
   `echo "$$" > '${startedFile}'`,
   "trap '' TERM",
   `sleep ${HANG_S} &`,
   `echo "$$ $!" > '${pidsFile}'`,
 ]
-/** Profile lines that hang like an interactive shell's: `hangsOpen`, then a wait longer than any test's. */
 const stuck = (): string[] => [...hangsOpen(), `sleep ${HANG_S}`]
 
-/** The stuck shell's pid and its child's: the shell's once it has started, the child's once written. */
 function stuckPids(): number[] {
   const file = [pidsFile, startedFile].find((one) => one !== "" && fs.existsSync(one))
   if (file === undefined) return []
   return fs.readFileSync(file, "utf8").trim().split(" ").map(Number)
 }
 
-/**
- * How long ago the stuck shell started, by `startedFile`'s time, which it
- * wrote as its first line: a bound measured from here leaves out how long
- * a loaded machine took to start it. Fails if it never started.
- */
 function sinceShellStarted(): number {
   if (!fs.existsSync(startedFile)) throw new Error("The shell never ran its profile's first line.")
   return Date.now() - fs.statSync(startedFile).mtimeMs
 }
 
-/**
- * Runs `read` of a stuck shell with a bound, and checks that the bound
- * stopped it: not before the bound, by this process's clock; within
- * MARGIN_MS of the bound counted from when the shell started, which leaves
- * out how long the machine took to start it; and with nothing of the
- * shell's group left. A machine busy enough can take longer than a bound
- * to start a shell, which is then stopped before it ran a line, started
- * nothing, and can't be timed: `read` runs again with twice the bound, from
- * BOUND_MS up to 4 times it. Gives what the read gave and its bound.
- */
+/** A busy machine can take longer than a bound to start a shell, so `read` runs again with twice the bound. */
 async function stoppedAtBound<T>(
   read: (timeoutMs: number) => T | Promise<T>,
 ): Promise<{ readonly result: T; readonly bound: number }> {
@@ -168,17 +133,13 @@ async function stoppedAtBound<T>(
     const start = performance.now()
     const result = await read(bound)
     expect(performance.now() - start).toBeGreaterThanOrEqual(bound - TIMER_SLACK_MS)
-    if (fs.existsSync(startedFile) || bound >= BOUND_MS * 4) {
+    if (fs.existsSync(startedFile) || bound >= LAST_BOUND_MS) {
       expect(sinceShellStarted()).toBeLessThan(bound + MARGIN_MS)
       await until(stuckGroupGone)
       return { result, bound }
     }
   }
 }
-/** A test's time limit with `stoppedAtBound`'s three bounds, the last one's margin and the wait for the group. */
-const STOPPED_TEST_MS = 60_000
-
-/** Whether `pid`, or the process group `-pid` names, is gone. */
 function gone(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -188,52 +149,46 @@ function gone(pid: number): boolean {
   }
 }
 
-/**
- * Whether no process of the stuck shell's group is alive: the shell, its
- * child, and the group (which `detached` gives the shell's pid), checked by
- * pid. The group holds the child, so a shell stopped before it wrote the
- * child's pid is checked by its own and the group's. False until the shell
- * has started.
- */
 function stuckGroupGone(): boolean {
   const [shellPid, childPid] = stuckPids()
   if (shellPid === undefined) return false
   return gone(shellPid) && gone(-shellPid) && (childPid === undefined || gone(childPid))
 }
 
-/**
- * A stuck shell's first bound: long enough that the shell starts within
- * it, on a machine as busy as a full test run makes it, and that a read
- * stopped at twice it ends more than MARGIN_MS after it, counted from the
- * shell's start (which took a Mac up to 0.6 seconds, unloaded).
- */
+/** Long enough for the shell to start on a machine as busy as a full test run (a Mac took 0.6 s, unloaded). */
 const BOUND_MS = 2_500
 /**
  * How much later than its bound, counted from when the shell started, a
- * stopped read may return: the timer's lateness on a busy event loop. Less
- * than the bound, so a read stopped at twice its bound fails.
+ * stopped read may return: the timer's lateness on a busy event loop.
  */
 const MARGIN_MS = 1_000
-/** How much earlier than its bound, by this process's clock, a timer may fire. */
 const TIMER_SLACK_MS = 50
-/** How soon after the shell started a read stopped at its cap may return: the printing and the kill. */
 const CAP_MARGIN_MS = 2_000
+const LAST_BOUND_MS = BOUND_MS * 4
+const UNTIL_MS = 10_000
+const CAP_TIMEOUT_MS = 20_000
+const STOPPED_TEST_MS = 2 * (2 * LAST_BOUND_MS - BOUND_MS + MARGIN_MS + UNTIL_MS)
 
-/** Lines that print `bytes` bytes, as a profile that prints without end does. */
+describe("the limits of the tests that stop a shell", () => {
+  it("keeps the margin under the bound, so a read stopped at twice its bound fails", () => {
+    expect(MARGIN_MS).toBeLessThan(BOUND_MS)
+  })
+
+  it("hangs the shell for longer than any read is allowed to take", () => {
+    expect(HANG_S * 1000).toBeGreaterThan(Math.max(CAP_TIMEOUT_MS, LAST_BOUND_MS + MARGIN_MS))
+  })
+
+  it("gives a test time for each bound, the last one's margin and the wait for the group", () => {
+    expect(STOPPED_TEST_MS).toBeGreaterThan(
+      BOUND_MS + 2 * BOUND_MS + LAST_BOUND_MS + MARGIN_MS + UNTIL_MS,
+    )
+  })
+})
+
 const loud = (bytes: number): string => `head -c ${bytes} /dev/zero | tr '\\0' x`
 
-/**
- * A profile that prints past a cap of 1000 bytes and then waits on its
- * child: `wait`, a builtin, forks nothing, so the cap's kill can't meet a
- * fork. (A fork as the kill comes is `forksAsKilled`'s test.)
- */
 const loudThenWaits = (): string[] => [...hangsOpen(), loud(5_000), "wait"]
 
-/**
- * A profile that forks as the cap's kill comes: up to 200 times, a child
- * in the background, then 100 bytes, so it is forking still when it has
- * printed past a cap of 1000 bytes, and main kills it.
- */
 const forksAsKilled = (): string[] => [
   `echo "$$" > '${startedFile}'`,
   "trap '' TERM",
@@ -242,7 +197,6 @@ const forksAsKilled = (): string[] => [
   "wait",
 ]
 
-/** A stand-in for the user's $SHELL: runs `rcLines`, as an rc file would, then the capture script ("$2", after -ilc). */
 function fakeShell(rcLines: string[]): string {
   const shell = nodePath.join(tmpDir, "fake-shell")
   fs.writeFileSync(shell, ["#!/bin/sh", ...rcLines, 'exec /bin/sh -c "$2"', ""].join("\n"), {
@@ -310,7 +264,7 @@ describe.skipIf(process.platform === "win32")("populateShellEnv", () => {
       platform: "linux",
       env,
       log: (line) => logged.push(line),
-      timeoutMs: 20_000,
+      timeoutMs: CAP_TIMEOUT_MS,
       outputCapBytes: 1_000,
     })
     expect(sinceShellStarted()).toBeLessThan(CAP_MARGIN_MS)
@@ -379,7 +333,7 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
       readLoginShellPath({
         platform: "linux",
         env: { SHELL: shell },
-        timeoutMs: 20_000,
+        timeoutMs: CAP_TIMEOUT_MS,
         outputCapBytes: 1_000,
       }),
     )
@@ -392,14 +346,13 @@ describe.skipIf(process.platform === "win32")("readLoginShellPath", () => {
 
   it("leaves nothing of the shell's group once it stops a read, though the shell forks as the kill comes", async () => {
     const shell = fakeShell(forksAsKilled())
-    // A fork as the kill comes misses it most times on macOS, not each
-    // time: three reads.
+    // A fork as the kill comes misses it most times on macOS, not each time: three reads.
     for (let read = 1; read <= 3; read++) {
       const error = await rejection(
         readLoginShellPath({
           platform: "linux",
           env: { SHELL: shell },
-          timeoutMs: 20_000,
+          timeoutMs: CAP_TIMEOUT_MS,
           outputCapBytes: 1_000,
         }),
       )
@@ -466,11 +419,6 @@ describe("the live PATH", () => {
     expect(logged).toEqual(["shell-env: Added to PATH from /bin/zsh: /opt/homebrew/bin"])
   })
 
-  /**
-   * A reader whose reads end when the test says: each waits until it calls
-   * `finish` with the PATH the login shell gives, or `fail` with why it
-   * gives none.
-   */
   function heldReads() {
     const reads: Array<{ finish: (path: string) => void; fail: (why: string) => void }> = []
     const read = () =>
@@ -480,7 +428,6 @@ describe("the live PATH", () => {
           fail: (why) => reject(new Error(why)),
         })
       })
-    /** The `at`th read the reader was asked for, from 0. */
     const nth = (at: number) => {
       const held = reads[at]
       if (held === undefined) throw new Error(`There was no read ${at}.`)
@@ -489,7 +436,6 @@ describe("the live PATH", () => {
     return { reads, read, nth }
   }
 
-  /** A check's wait for a read (`freshPath`), and its answer once it has one. */
   function check(live: ReturnType<typeof makeLivePath>) {
     const seen: { done: boolean; answer?: Option.Option<{ readonly message: string }> } = {
       done: false,
@@ -531,11 +477,9 @@ describe("the live PATH", () => {
     const live = makeLivePath({ platform: "linux", env, log: () => {}, read: held.read })
     live.refresh()
     const queued = check(live)
-    // A switch during the read joins the check's.
     live.refresh()
     held.nth(0).finish("/usr/bin:/opt/one")
     await until(() => held.reads.length === 2)
-    // The read that ended started before the check asked.
     expect(queued.done).toBe(false)
     expect(env.PATH).toBe("/usr/bin:/opt/one")
     held.nth(1).finish("/usr/bin:/opt/two")
@@ -608,7 +552,6 @@ describe("the live PATH", () => {
     expect(reads).toBe(4)
   })
 
-  /** What `live.reads` says, each in turn, from now: until `stop` is called. */
   function following(live: ReturnType<typeof makeLivePath>) {
     const said: LoginPathState[] = []
     const fiber = Effect.runFork(
@@ -632,7 +575,6 @@ describe("the live PATH", () => {
       failure: n,
       message,
     })
-    /** Asks for the `n`th read, from 0, as a switch does, or a check when `checked`, and ends it with `end`. */
     const read = async (
       n: number,
       end: (pending: ReturnType<typeof held.nth>) => void,
@@ -646,20 +588,15 @@ describe("the live PATH", () => {
       await Bun.sleep(10)
     }
 
-    // A read that ends well, before any fails, says nothing new.
     await read(0, (r) => r.finish("/usr/bin"))
     expect(reads.said).toEqual([{ _tag: "Read" }])
-    // The first that fails starts failure 1.
     await read(1, (r) => r.fail("/bin/zsh printed no PATH."))
     expect(reads.said).toEqual([{ _tag: "Read" }, failure(1, noPath)])
-    // Failing again the same way, at a switch or a check, says nothing new.
     await read(2, (r) => r.fail("/bin/zsh printed no PATH."))
     await read(3, (r) => r.fail("/bin/zsh printed no PATH."), true)
     expect(reads.said).toEqual([{ _tag: "Read" }, failure(1, noPath)])
-    // Failing another way is the same failure, with its why.
     await read(4, (r) => r.fail("/bin/zsh didn't finish within 10 seconds."))
     expect(reads.said).toEqual([{ _tag: "Read" }, failure(1, noPath), failure(1, slow)])
-    // A read that ends well ends it, and the next that fails starts failure 2.
     await read(5, (r) => r.finish("/usr/bin"), true)
     await read(6, (r) => r.finish("/usr/bin"))
     await read(7, (r) => r.fail("/bin/zsh printed no PATH."), true)
@@ -670,7 +607,6 @@ describe("the live PATH", () => {
       { _tag: "Read" },
       failure(2, noPath),
     ])
-    // A watch that starts now hears the failure at once.
     const later = following(live)
     await until(() => later.said.length === 1)
     expect(later.said).toEqual([failure(2, noPath)])

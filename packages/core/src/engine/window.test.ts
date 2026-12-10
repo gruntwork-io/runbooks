@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { makeWindow } from "./window.ts"
 
-/** A window of strings, each its length in characters. */
 const windowOf = (items: number, chars: number, start?: number) =>
   makeWindow<string>({ items, chars, charsOf: (item) => item.length }, start)
 
@@ -21,17 +20,14 @@ describe("a window", () => {
     window.push(["a", "bbbbb"])
     window.push(["cccc"])
     expect(kept()).toEqual([0, ["a", "bbbbb", "cccc"]])
-    // 12: "a" goes, then "bbbbb".
     window.push(["dd"])
     expect(kept()).toEqual([2, ["cccc", "dd"]])
     window.push(["eeee"])
     expect(kept()).toEqual([2, ["cccc", "dd", "eeee"]])
-    // 11: "cccc" goes, which leaves room for "g".
     window.push(["f"])
     expect(kept()).toEqual([3, ["dd", "eeee", "f"]])
     window.push(["g"])
     expect(kept()).toEqual([3, ["dd", "eeee", "f", "g"]])
-    // 13: "dd" and "eeee" go; then 13 again: "f", "g" and "hhhhh".
     window.push(["hhhhh"])
     expect(kept()).toEqual([5, ["f", "g", "hhhhh"]])
     window.push(["iiiiii"])
@@ -52,7 +48,6 @@ describe("a window", () => {
     window.push(["d"])
     window.push(["e"])
     expect([window.start(), window.end(), window.slice(0)]).toEqual([10, 12, ["d", "e"]])
-    // From before the first kept item, a slice starts at it; one that ends before it holds none.
     expect([window.slice(9, 11), window.slice(0, 10), window.slice(0, 9)]).toEqual([["d"], [], []])
   })
 

@@ -24,7 +24,7 @@ describe("the MCP tools' contract", () => {
     >().not.toExtend<AgentCommand>()
   })
 
-  it("names the ten baseline tools as today's in-app server does, and every other by its command in snake case", () => {
+  it("names the ten baseline tools as 0.35's in-app server does, and every other by its command in snake case", () => {
     const baseline = new Map<string, string>(
       Object.entries(BASELINE_MCP_TOOLS).map(([name, tag]) => [tag, name]),
     )
@@ -35,7 +35,6 @@ describe("the MCP tools' contract", () => {
   })
 
   it("says a tool is not read only exactly when the window names its command as what an agent last did", () => {
-    // Each is a command an agent's tool sends.
     const actions: ReadonlyArray<string> = AGENT_ACTIONS satisfies ReadonlyArray<AgentCommand>
     const changing = Object.entries(TOOLS)
       .filter(([, { hints }]) => !hints.readOnlyHint)
@@ -56,13 +55,11 @@ describe("the MCP tools' contract", () => {
     const headless = toolsFor("headless").ActOnCredential.description
     for (const text of [window, headless])
       expect(text).toMatch(/`ListingFailed`[^.]*when the call is answered at once/)
-    // Beside the window a call that waits for approval is answered AwaitingApproval: the agent reads the rest in read_events and get_block.
     expect(window).toMatch(
       /`AwaitingApproval`[^.]*`ApprovalResolved`[^.]*`approved: true`[^.]*`CredentialChanged`/,
     )
     expect(window).toMatch(/`AwaitingApproval`, never `ListingFailed`/)
     expect(window).toMatch(/no `CredentialChanged`[^.]*`Ready`/)
-    // Where no window is open nothing waits for approval, so none of that.
     expect(headless).not.toContain("CredentialChanged")
   })
 

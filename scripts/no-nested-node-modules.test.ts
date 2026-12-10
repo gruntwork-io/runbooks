@@ -67,8 +67,7 @@ describe("assertNoNestedNodeModules", () => {
   })
 })
 
-// Run directly, the script takes the repo root from its own location, so each
-// case runs a copy of it placed in the temp root's scripts/ directory.
+// Run directly, the script takes the repo root from its own location, so each case runs a copy in scripts/.
 describe.each([
   ["bun", process.execPath],
   ["node", "node"],

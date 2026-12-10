@@ -7,12 +7,6 @@ import { followingOf } from "./following.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
 import { makeSettingsStore } from "./settings.ts"
 
-// What the person asked a runbook's display blocks not to show again (the
-// `hiddenInRunbooks` setting): the keys hidden in a runbook, as the window
-// reads them, and the window asking the engine to hide one in its session's
-// runbook, against a main that answers `HideInRunbook` as a test says. Each
-// value is the JSON main sends.
-
 const A = "/runbooks/a/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const B = "/runbooks/b/runbook.mdx"
@@ -29,7 +23,6 @@ const SETTINGS = Schema.decodeUnknownSync(Settings)({
   hiddenInRunbooks: [],
 })
 
-/** The runbook a follower opened: hiding needs nothing from it. */
 const OPENED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: { type: "root", children: [] },
@@ -47,7 +40,6 @@ describe("what a runbook's display blocks were hidden under", () => {
 
 const SESSION_ID = Schema.decodeSync(SessionId)(SESSION)
 
-/** The settings with `key` hidden in A, as main answers `HideInRunbook`. */
 const hiddenInA = (payload: unknown) => {
   const { key } = payload as { readonly key: string }
   return {
@@ -60,14 +52,12 @@ const hiddenInA = (payload: unknown) => {
   }
 }
 
-/** A main that answers `HideInRunbook` with `answer`, or, by default, the settings with the key hidden. */
 const hidingWith = (answer?: unknown) =>
   fakeMain((tag, payload) => {
     if (tag !== "HideInRunbook") return undefined
     return answer ?? hiddenInA(payload)
   })
 
-/** Asks main to hide `key` in the session's runbook, from `settings`, and gives what was sent, what the window keeps, and why the hide was not kept. */
 const hiding = (main: ReturnType<typeof fakeMain>, key: string, settings: Settings | undefined) =>
   Effect.runPromise(
     Effect.scoped(
@@ -103,7 +93,6 @@ describe("the window asking the engine to hide a key in its session's runbook", 
     let answerFirst = () => {}
     const main = fakeMain((tag, payload) => {
       if (tag !== "HideInRunbook") return undefined
-      // The first hide waits until the test answers it.
       if (main.asked.filter((asked) => asked.tag === "HideInRunbook").length > 1)
         return hiddenInA(payload)
       return new Promise((done) => {

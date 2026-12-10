@@ -18,13 +18,10 @@ afterAll(() => rmSync(work, { recursive: true, force: true }))
 
 const sorted = (items: Iterable<string>) => [...items].sort((a, b) => a.localeCompare(b))
 
-/** The fixture folders a patch may touch: kitchen-sink's, the runbook the old e2e specs opened, among them. */
 const BASELINE_FILES = FIXTURES.map((f) => `${path.dirname(f)}/`)
 
-/** The runbooks the fixtures and the old e2e specs open. */
 const RUNBOOKS = FIXTURES.map((f) => path.join(path.dirname(f), "runbook.mdx"))
 
-/** Applies patches to a copy of the files given and the files they touch, in a folder of its own. */
 function apply(
   name: string,
   patches: ReadonlyArray<string>,
@@ -42,7 +39,7 @@ function apply(
   return { dir, status: result.exitCode, stderr: result.stderr.toString() }
 }
 
-describe("the behaviour changes, against today's tree", () => {
+describe("the behaviour changes, against the tree", () => {
   it("lists every patch on disk, and only those", () => {
     expect(patchFiles()).toEqual(sorted(Object.keys(PATCHES)))
   })
@@ -87,8 +84,6 @@ describe("the behaviour changes, against today's tree", () => {
     })
   }
 
-  // A required `title`, and a `repository` naming the block whose repository
-  // a pull request or a worktree Template uses (`requiredTitle`, `repository`).
   it("leaves no block in a runbook they patch, or in one they don't, without the title or repository its block requires", () => {
     const { dir, status, stderr } = apply("all", patchFiles(), RUNBOOKS)
     expect(stderr).toBe("")
@@ -106,12 +101,6 @@ describe("the behaviour changes, against today's tree", () => {
     expect(unnamed).toEqual([])
   })
 
-  // The window opens a runbook in the tree as the tree holds it, with no patch
-  // applied, so a block that lacks the title or repository it requires shows as
-  // misconfigured there. Only these runbooks may, each until its patch is in the
-  // tree: demo2's and homepage-demo's patches are what e2e/sample-runbooks.spec.ts
-  // opens, finish's and prerequisites' also rewrite their scripts for
-  // $RUNBOOK_ENV, and the rest name a repository.
   const WAITING_ON_THEIR_PATCHES: Readonly<Record<string, "requiredTitle" | "repository">> = {
     "testdata/feature-demos/file-workspace/runbook.mdx": "repository",
     "testdata/feature-demos/finish/runbook.mdx": "requiredTitle",
@@ -123,7 +112,7 @@ describe("the behaviour changes, against today's tree", () => {
     "testdata/sample-runbooks/next-app/runbook.mdx": "repository",
   }
 
-  it("leaves a block without its title or repository, as the tree holds the runbooks, only in those still waiting on their patches", () => {
+  it("leaves a block without its title or repository, as the tree holds the runbooks, only in those waiting on their patches", () => {
     const misconfigured = RUNBOOKS.filter((runbook) => {
       const file = path.join(ROOT, runbook)
       const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
@@ -135,7 +124,6 @@ describe("the behaviour changes, against today's tree", () => {
       )
     })
     expect(sorted(misconfigured)).toEqual(sorted(Object.keys(WAITING_ON_THEIR_PATCHES)))
-    // Each is one a patch rewrites for that change.
     const unpatched = Object.entries(WAITING_ON_THEIR_PATCHES).filter(
       ([runbook, change]) =>
         !Object.entries(PATCHES).some(

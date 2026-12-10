@@ -1,14 +1,8 @@
-/**
- * unreadablePlanText: what a plan file's text may hold before it is parsed,
- * with the limits as literals.
- */
 import { describe, expect, it } from "bun:test"
 import { unreadablePlanText } from "./jsonLimits.ts"
 
-/** Text of exactly `count` objects and lists: one list, and the empty objects in it. */
 const holding = (count: number): string => `[${"{},".repeat(count - 1)}0]`
 
-/** Text nested exactly `depth` levels, in lists. */
 const nested = (depth: number): string => `${"[".repeat(depth)}${"]".repeat(depth)}`
 
 describe("unreadablePlanText", () => {
@@ -28,7 +22,6 @@ describe("unreadablePlanText", () => {
   })
 
   it("counts each list and object that closes before the next opens, not only those open at once", () => {
-    // Depth 2 at most, but 4,000,001 of them.
     expect(unreadablePlanText(`[${"[],".repeat(4_000_000)}0]`)).toContain("more than 4,000,000")
   })
 
@@ -40,7 +33,6 @@ describe("unreadablePlanText", () => {
     const brackets = "[".repeat(200)
     expect(unreadablePlanText(`"${brackets}"`)).toBeUndefined()
     expect(unreadablePlanText(`"${brackets}\\"${brackets}"`)).toBeUndefined()
-    // An escaped backslash ends no escape of the quote after it: the string ends there.
     expect(unreadablePlanText(`"\\\\"${"[".repeat(101)}`)).toContain("nests deeper than 100 levels")
     expect(unreadablePlanText(`["${brackets}", {"k": "{${brackets}"}]`)).toBeUndefined()
   })

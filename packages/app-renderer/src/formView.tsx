@@ -1,58 +1,3 @@
-/**
- * `FormView`: a form's fields as the engine sends them (`BlockView.fields`),
- * each with a control for its type, its label, whether it is required, its
- * description and its error. It draws the fields it is given, in their order,
- * and decides nothing the engine decides: which fields show, which are
- * read-only, which value is valid.
- *
- * What the person enters goes to the engine as they enter it (`enter`). The
- * field shows what they entered until every value entered in it has been
- * answered and the engine's view of the field either shows it or was read at
- * or after the last answer (`BlockView.sequence`). So an answer or a view
- * that arrives while they type never takes a keystroke back or moves the
- * cursor, and a value entered since by another writer, such as an agent,
- * shows. A sensitive field's value never comes back (`Hidden`), so its box
- * holds only what the person typed in it.
- *
- * Fields are drawn in runs of one section each, as the engine orders them
- * (`BlockView.sections`): a section that starts folded (`collapsed`), or
- * folds though it starts open (`foldable`), has a heading that opens and
- * closes it, today's small muted toggle with its chevron
- * (CollapsibleToggle.tsx, as GitClone's Additional Settings); any other is
- * a heading over a rule. After each section, outside its fold, it draws a
- * mount a block's view may draw into (`SectionMount`). A field the person
- * can change back to its default has a Reset that sends the default. One
- * that holds a template (`FieldView.parts`), its linked default or, once
- * the person leaves its box, a value typed with `{{ }}` that renders,
- * draws it as today's chips (`templateValue.tsx`): a chip types over its
- * part alone, as `SetValues` takes it (`parts`), and shows what was typed
- * until the engine has caught up, as a field does; the field's Reset,
- * which a value typed over a part also shows, links the whole of it again;
- * its Clear puts the focus in the control that takes its place. A value
- * typed over a part that reads a secret shows as one (`Hidden`), as the
- * engine's view of it does. A map whose linked default is one template
- * for the whole map draws the entries it comes to, once it comes to some,
- * as a map's rows (`linkedEntries`).
- *
- * A field's error, a rule's as well as "is required", shows once the person
- * leaves the field, or presses the block's run (`ShownErrors`), as today's.
- *
- * A text field that takes a path (`FieldView.browse`) has today's Browse…
- * beside its box, which asks for the OS's dialog (`pick`, `pickPath.ts`)
- * and enters what the person picks as if they had typed it, then shows the
- * field's error, as leaving it does. Why no path came shows under it.
- *
- * A text field of several lines that holds markdown (`FieldView.markdown`),
- * such as a pull request's description, has today's Write and Preview over
- * its box (`writeAndPreview.tsx`): Preview shows what the engine makes of the
- * text the run will send (`FieldView.resolvedValue`, else the value), which
- * the window asks it for (`preview`).
- *
- * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
- * with today's Buttons (`@runbooks/ui/button`).
- *
- * Field types are a closed set: the switch over them names every one.
- */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { SectionMount, SlotMount, useOptions, usePlaceholder } from "./fieldSlots.tsx"
 import {
@@ -96,7 +41,6 @@ import { ScriptText } from "./scriptText.tsx"
 import { ValueNote } from "./valueNote.tsx"
 import { WriteAndPreview } from "./writeAndPreview.tsx"
 
-/** A form value: what a field holds, and what `SetValues` takes. */
 export type FieldValue = NonNullable<FieldView["default"]>
 type Entries = { readonly [key: string]: FieldValue }
 
@@ -104,7 +48,6 @@ const isList = (value: FieldValue | undefined): value is ReadonlyArray<FieldValu
   Array.isArray(value)
 const isEntries = (value: FieldValue | undefined): value is Entries =>
   typeof value === "object" && !Array.isArray(value)
-/** A value as a box shows it: nothing for none, a list or map as JSON. */
 function textOf(value: FieldValue | undefined): string {
   if (value === undefined) return ""
   if (typeof value === "string") return value
@@ -112,7 +55,6 @@ function textOf(value: FieldValue | undefined): string {
   return JSON.stringify(value)
 }
 
-/** What a field's control holds while the engine holds nothing in it. */
 function blankOf(type: FieldView["type"]): FieldValue {
   switch (type) {
     case "list":
@@ -133,28 +75,14 @@ function blankOf(type: FieldView["type"]): FieldValue {
   }
 }
 
-/** Whether the form takes no typing in `field`: `FieldView.readOnly` says why. */
 const isReadOnly = (field: FieldView): boolean => field.readOnly !== undefined
 
-/** The engine's value of `field`, when it shows one. */
 const shownBy = (field: FieldView): FieldValue | undefined =>
   field.value?._tag === "Shown" ? field.value.value : undefined
 
-/**
- * Whether the form draws Write and Preview over `field`'s box: a text of
- * several lines that holds markdown (`FieldView.markdown`, drawn only with
- * `multiline`), and not a secret, which a preview would draw where anyone
- * can read it.
- */
 const writesMarkdown = (field: FieldView): boolean =>
   field.type === "string" && field.multiline === true && field.markdown === true && !field.sensitive
 
-/**
- * What the run will send of a markdown field, which Preview shows: what
- * its value comes to (`FieldView.resolvedValue`) while the engine's view is
- * of the value shown, else the value as typed, which the view has not caught
- * up with.
- */
 function sentText(field: FieldView, value: FieldValue | undefined): string {
   const comes = field.resolvedValue
   if (
@@ -168,33 +96,15 @@ function sentText(field: FieldView, value: FieldValue | undefined): string {
 
 type Sequence = NonNullable<BlockView["sequence"]>
 
-/** What the person entered in a field, shown in place of the engine's value until the engine has caught up. */
 interface Draft {
   readonly value: FieldValue
-  /** How many of the values entered in the field the engine has not answered. */
   readonly waiting: number
-  /**
-   * The latest sequence the engine answered the field's values with
-   * (`SetValuesResult.sequence`). Absent while none came with one: there is
-   * no view to wait for.
-   */
   readonly answered: Sequence | undefined
 }
 
-/** The later of two sequences, either of which may be absent. */
 const later = (one: Sequence | undefined, other: Sequence | undefined): Sequence | undefined =>
   one === undefined ? other : other === undefined ? one : Math.max(one, other)
 
-/**
- * `drafts` without those the engine has caught up with. Once a field's
- * values are all answered, its draft goes when the form no longer shows the
- * field, or shows it sensitive or read-only, or when the view was read at or
- * after the last answer (`sequence`), whatever it shows, or shows the draft.
- * A read can start before an answer and end after it, so a view from before
- * that shows another value keeps the draft. The engine's views come in the
- * order it made them, so once nothing is waiting, a view that shows the
- * draft is not one from before it.
- */
 function settled(
   drafts: ReadonlyMap<string, Draft>,
   fields: ReadonlyArray<FieldView>,
@@ -217,24 +127,14 @@ function settled(
   return next.size === drafts.size ? drafts : next
 }
 
-/** The row of a block's buttons (`frame.tsx`): Submit, Run, Reset. */
 const BLOCK_ACTIONS = ".block-actions"
 
-/** A form's section, as a form block's view or a task's own form gives it. */
 type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 
-/**
- * Whose errors the form shows, as today's form shows them
- * (useFormValidation.ts): every field's once the person pressed the
- * block's run (Submit, Clone or Run), and until then those of the fields
- * they have left. The frame keeps it, as a reset of the block holds them
- * back again.
- */
 export type ShownErrors =
   | { readonly _tag: "All" }
   | { readonly _tag: "Left"; readonly fields: ReadonlySet<string> }
 
-/** Whether the form shows `name`'s error. */
 function showsError(shown: ShownErrors, name: string): boolean {
   switch (shown._tag) {
     case "All":
@@ -248,11 +148,6 @@ function showsError(shown: ShownErrors, name: string): boolean {
   }
 }
 
-/**
- * Today's line under the form's button after a press its fields' errors
- * held (BoilerplateInputsForm.tsx): how many there are, and to fix them.
- * Nothing once there are none.
- */
 export function ErrorCount({ fields }: { readonly fields: ReadonlyArray<FieldView> }) {
   const count = fields.filter((field) => field.error !== undefined).length
   if (count === 0) return null
@@ -272,7 +167,6 @@ export function ErrorCount({ fields }: { readonly fields: ReadonlyArray<FieldVie
   )
 }
 
-/** `fields` in runs of one section each, in the order given: a field in no section is in none. */
 function runsOf(
   fields: ReadonlyArray<FieldView>,
 ): ReadonlyArray<{ readonly section: string | undefined; readonly fields: FieldView[] }> {
@@ -285,10 +179,6 @@ function runsOf(
   return runs
 }
 
-/**
- * Whether `field` holds other than its default, or its default with a value
- * typed over a part, so a Reset can put the default back.
- */
 const resettable = (
   field: FieldView,
   value: FieldValue | undefined,
@@ -298,14 +188,11 @@ const resettable = (
   !field.sensitive &&
   (!Equal.equals(value ?? blankOf(field.type), field.default) || holdsEnteredPart(field))
 
-/** Values typed over parts of fields' templates, by field name, as `SetValues.parts` takes them. */
 type PartValues = Readonly<
   Record<string, ReadonlyArray<{ readonly key: string; readonly value: string | null }>>
 >
 
-/** A value the person typed over a part, shown in its place until the engine has caught up, as a `Draft`. */
 interface PartDraft {
-  /** The field's name, and the part's key (`ValuePart.key`). */
   readonly name: string
   readonly key: string
   readonly value: string
@@ -313,10 +200,8 @@ interface PartDraft {
   readonly answered: Sequence | undefined
 }
 
-/** A part draft's key: its field's name and its part's (`ValuePart.key`). */
 const partDraftKey = (name: string, key: string): string => JSON.stringify([name, key])
 
-/** The value the view shows typed over the part `key` of `field`, if any. */
 function enteredIn(field: FieldView, key: string): string | undefined {
   for (const line of field.parts ?? [])
     for (const piece of [...(line.key ?? []), ...line.value])
@@ -330,12 +215,6 @@ function enteredIn(field: FieldView, key: string): string | undefined {
   return undefined
 }
 
-/**
- * `drafts` without those the engine has caught up with, as `settled` has
- * it for a field's: once its values are all answered, a part's draft goes
- * when the form no longer shows its field, or the view was read at or after
- * the last answer, or shows the draft.
- */
 function settledParts(
   drafts: ReadonlyMap<string, PartDraft>,
   fields: ReadonlyArray<FieldView>,
@@ -356,7 +235,6 @@ function settledParts(
   return next.size === drafts.size ? drafts : next
 }
 
-/** `field` with each part a draft is kept for showing the draft, typed in its place: hidden, for a part that reads a secret. */
 function withPartDrafts(field: FieldView, drafts: ReadonlyMap<string, PartDraft>): FieldView {
   if (field.parts === undefined || drafts.size === 0) return field
   const typed = (piece: NonNullable<FieldView["parts"]>[number]["value"][number]) => {
@@ -396,31 +274,19 @@ export function FormView({
   session,
   onPage,
 }: {
-  /** Whose errors it shows (`ShownErrors`); any other field's it holds back. */
   readonly shownErrors: ShownErrors
-  /** The person left the field `name`: the focus moved out of it. */
   readonly onLeave: (name: string) => void
   readonly fields: ReadonlyArray<FieldView>
   readonly sections: ReadonlyArray<Section>
-  /** The last event the view of the fields reflects (`BlockView.sequence`). */
   readonly sequence: Sequence | undefined
-  /**
-   * Sends values the person entered, and those typed over parts, as
-   * `SetValues` takes them. It ends once the engine answered, with the
-   * answer's `sequence`: absent when it did not answer.
-   */
   readonly enter: (
     values: Readonly<Record<string, FieldValue>>,
     parts?: PartValues,
   ) => Effect.Effect<SetValuesResult["sequence"]>
-  /** Shows the OS's dialog for a field's Browse…, and gives what came of it (`pickPath.ts`). */
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
-  /** Asks the engine for the preview of a markdown field's text (`previewMarkdown.ts`). */
   readonly preview: (text: string) => Effect.Effect<Previewed>
-  /** The runbook file and the session that has it open, which a description is walked with. */
   readonly runbook: string
   readonly session: string
-  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
   readonly onPage: ReadonlySet<string>
 }) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map())
@@ -438,7 +304,6 @@ export function FormView({
         answered: was?.answered,
       })
     })
-    // A draft stays while its values wait, so it is there for each answer.
     const answered = (at: Sequence | undefined) =>
       Effect.sync(() =>
         setDrafts((before) => {
@@ -457,7 +322,6 @@ export function FormView({
       ),
     )
   }
-  // A value typed over a part, or `null` to link the part again; the part shows it until the engine has.
   const changePart = (name: string, key: string, value: string | null) => {
     const id = partDraftKey(name, key)
     setPartDrafts((before) => {
@@ -540,11 +404,6 @@ export function FormView({
   )
 }
 
-/**
- * A section's heading, then its fields. One that starts folded opens and
- * closes from its heading, and says, while folded, when a field in it has
- * an error.
- */
 function FormSection({
   name,
   shape,
@@ -552,7 +411,6 @@ function FormSection({
   children,
 }: {
   readonly name: string
-  /** The section as the view lists it: whether it starts folded, and whether it folds though open. */
   readonly shape: { readonly collapsed: boolean; readonly foldable?: true } | undefined
   readonly erred: boolean
   readonly children: ReactNode
@@ -579,18 +437,14 @@ function FormSection({
   )
 }
 
-/** A field's view of one type. */
 type ViewOf<T extends FieldView["type"]> = Extract<FieldView, { readonly type: T }>
 
-/** A list's or map's `x-schema`: each element's or entry field's type, by name. */
 type ElementTypes = NonNullable<ViewOf<"map">["schema"]>
 type ElementType = ElementTypes[string]
 
-/** Whether an element of `type` is a number box: an int, a float, or a `number`, which takes any number. */
 const isNumberElement = (type: ElementType): boolean =>
   type === "int" || type === "float" || type === "number"
 
-/** Options as a field's view shows them: an enum's, or the ones a list's items are chosen from. */
 interface Shown {
   readonly options?: ReadonlyArray<string>
   readonly optionLabels?: Readonly<Record<string, string>>
@@ -598,26 +452,16 @@ interface Shown {
 
 interface ControlProps<Field extends FieldView = FieldView> {
   readonly id: string
-  /** The id of the field's label, for a control that is a group. */
   readonly labelId: string
   readonly field: Field
   readonly value: FieldValue | undefined
   readonly onChange: (value: FieldValue) => void
-  /** Types `value` over the parts with `key` of the template the field holds, or links them again (`null`). */
   readonly onPart: (key: string, value: string | null) => void
-  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
   readonly onPage: ReadonlySet<string>
-  /** For a list: the names a view's slot gave it to be chosen from (`useOptions`). Absent: it is typed. */
   readonly options?: ReadonlyArray<string>
-  /** For a list: what a view's slot says in its empty box, in place of its own words. */
   readonly placeholder?: string
 }
 
-/**
- * What a read-only field's label says of why it takes no typing: as today's
- * form says it, and for a field the block's own view sets, that the view,
- * which the frame draws above the fields, sets it.
- */
 function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
   switch (readOnly) {
     case "locked":
@@ -633,11 +477,6 @@ function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
   }
 }
 
-/**
- * One field: its label and its Reset in one row, then its control, its
- * description and its error. A check box comes first in its row, before
- * the label and the Reset.
- */
 function FormField({
   field: written,
   value,
@@ -651,9 +490,7 @@ function FormField({
   runbook,
   session,
 }: Omit<ControlProps, "id" | "labelId" | "options" | "placeholder"> & {
-  /** Puts the field's default back, when it holds another value the person can change. */
   readonly onReset: (() => void) | undefined
-  /** The focus left the field, from a control or a button in it. */
   readonly onLeave: () => void
   readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
   readonly preview: (text: string) => Effect.Effect<Previewed>
@@ -662,30 +499,21 @@ function FormField({
 }) {
   const id = useId()
   const labelId = `${id}-label`
-  // The block's own view may say what to type in the empty box, as GitClone's does of its host.
   const placeholder = usePlaceholder(
     written.name,
     written.type === "string" ? written.placeholder : undefined,
   )
   const field =
     written.type === "string" && placeholder !== undefined ? { ...written, placeholder } : written
-  // And of a list, the names to choose from, as the Labels of a pull request are the repository's.
   const options = useOptions(written.name)
-  // As a name or a tooltip says the label: no mark can be drawn there.
   const named = markedOneLine(fieldLabel(field.name))
-  // While the dialog shows, and why the last Browse… brought no path.
   const [picking, setPicking] = useState(false)
   const [notPicked, setNotPicked] = useState<string | undefined>(undefined)
-  // A list with none to choose from and none chosen has nothing to show: its slot's node still does.
   if (field.type === "list" && options?.length === 0 && (!isList(value) || value.length === 0))
     return <SlotMount field={field.name} bare />
   const leave = (event: FocusEvent<HTMLDivElement>) => {
     const to = event.relatedTarget
-    // Focus moving within the field, as from its box to its Reset, doesn't leave it.
     if (to instanceof Node && event.currentTarget.contains(to)) return
-    // Nor does a button of the block's row, pressed by the pointer: the press shows every field's
-    // error itself, and showing this one's as the button goes down would move the button before
-    // it comes up, and the click would be lost.
     if (to instanceof Element && to.matches(":active") && to.closest(BLOCK_ACTIONS) !== null) return
     onLeave()
   }
@@ -701,7 +529,6 @@ function FormField({
       )}
     </label>
   )
-  // Options that are an output not given yet leave nothing to pick: the line says what they wait for.
   const waiting =
     field.optionsWaitFor === undefined ? null : (
       <OptionsWaiting
@@ -734,7 +561,6 @@ function FormField({
             switch (picked._tag) {
               case "Picked":
                 onChange(picked.text)
-                // A pick is a finished entry: its error shows now, as when the person leaves the field.
                 onLeave()
                 return
               case "Cancelled":
@@ -751,7 +577,6 @@ function FormField({
       ),
     )
   }
-  // Today's Browse… (GitClone's LocalRepoForm.tsx): an outline button beside the box.
   const control =
     browse === undefined ? (
       box
@@ -771,7 +596,6 @@ function FormField({
         </Button>
       </div>
     )
-  // Today's Write and Preview over a markdown field's box.
   const entry = writesMarkdown(field) ? (
     <WriteAndPreview text={sentText(field, value)} preview={preview}>
       {control}
@@ -803,7 +627,6 @@ function FormField({
     description === null || field.descriptionAsTip !== true ? null : (
       <FieldTip label={named}>{description}</FieldTip>
     )
-  // Today's tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
   if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
     return (
       <div className="form-field" data-testid={`field-${markedOneLine(field.name)}`} onBlur={leave}>
@@ -834,7 +657,6 @@ function FormField({
           {entry}
         </>
       )}
-      {/* A secret is not said again where anyone can read it. */}
       {field.sensitive ? null : <ValueNote value={value} />}
       {field.fromEarlierRun === undefined ? null : (
         <EarlierRunHint blocks={field.fromEarlierRun} onPage={onPage} />
@@ -853,11 +675,6 @@ function FormField({
   )
 }
 
-/**
- * A field's description behind today's (i) (InfoTooltip.tsx): a small
- * muted button beside the label, outside it so the control's name stays
- * the label, whose tooltip holds the description, on hover or focus.
- */
 function FieldTip({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
     <TooltipProvider delayDuration={0}>
@@ -878,16 +695,13 @@ function FieldTip({ label, children }: { readonly label: string; readonly childr
   )
 }
 
-/** `field` without its error, for one the form holds back. */
 function withoutError<F extends FieldView>(field: F): F {
   const { error: _held, ...rest } = field
   return rest as F
 }
 
-/** What a person types in or presses in a control. */
 const OPERABLE = "input, select, textarea, button"
 
-/** Focuses the field's control: the element `id` names, or the first one a person operates in it. */
 function focusControl(id: string): void {
   const control = globalThis.document.getElementById(id)
   const target = control?.matches(OPERABLE)
@@ -896,12 +710,6 @@ function focusControl(id: string): void {
   target?.focus()
 }
 
-/**
- * Whether `field`'s control draws the template it holds as chips: its
- * linked default, or, while the person is not typing in it, a string the
- * engine renders (`FieldView.parts`). A list's or a map's typed value keeps
- * its editor, which takes items one at a time.
- */
 const drawsChips = (field: FieldView, value: FieldValue | undefined, typing: boolean): boolean =>
   !typing &&
   (holdsLinkedDefault(field, value) ||
@@ -910,14 +718,6 @@ const drawsChips = (field: FieldView, value: FieldValue | undefined, typing: boo
       value !== undefined &&
       Equal.equals(value, shownBy(field))))
 
-/**
- * The entries a map field's linked default comes to now, when the default
- * is one template for the whole map, such as an output's JSON, and the
- * person may change it. The field draws them as a map's entries, one row
- * each, instead of one chip for the whole map: changing one sends the map
- * as a value of the person's own, which keeps it when the default moves,
- * and Reset links the default again.
- */
 function linkedEntries(field: FieldView, value: FieldValue | undefined): Entries | undefined {
   if (field.type !== "map" || isReadOnly(field) || typeof field.default !== "string")
     return undefined
@@ -928,11 +728,9 @@ function linkedEntries(field: FieldView, value: FieldValue | undefined): Entries
 
 function Control(props: ControlProps) {
   const { id, field, onChange, onPart, onPage } = props
-  // A box stays one while the person types in it, `{{ }}` and all; leaving it draws the chips, as today's does.
   const [typing, setTyping] = useState(false)
   if (field.sensitive) return <SecretControl {...props} />
   const disabled = isReadOnly(field)
-  // Today's red border on a field in error (FormControls.tsx's getInputClassName), and its state for a screen reader.
   const invalid = field.error !== undefined
   const entries = linkedEntries(field, props.value)
   const value = entries ?? props.value
@@ -941,7 +739,6 @@ function Control(props: ControlProps) {
       <TemplateValue
         labelId={props.labelId}
         field={field}
-        // The view's parts are of the value it holds: none to draw until it holds the one shown.
         lines={
           value !== undefined && Equal.equals(value, shownBy(field)) ? (field.parts ?? []) : []
         }
@@ -950,7 +747,6 @@ function Control(props: ControlProps) {
           disabled
             ? undefined
             : () => {
-                // At once, so the control is there to take the focus the Clear button had.
                 flushSync(() => onChange(blankOf(field.type)))
                 focusControl(id)
               }
@@ -964,12 +760,10 @@ function Control(props: ControlProps) {
   }
   switch (field.type) {
     case "string":
-      // A box of several lines keeps the line breaks typed in it; one line's drops them.
       return field.multiline === true ? (
         <textarea
           id={id}
           value={textOf(value)}
-          // A box of several lines keeps its placeholder's line breaks, as it keeps its value's.
           placeholder={
             field.placeholder === undefined ? undefined : markedInvisible(field.placeholder)
           }
@@ -1020,11 +814,8 @@ function Control(props: ControlProps) {
     case "enum":
       return <EnumControl {...props} field={field} />
     case "list": {
-      // The names a view's slot gave are a list's choices, whatever the field's own items say.
       if (props.options !== undefined)
         return <ChoicesControl {...props} field={field} shown={{ options: props.options }} />
-      // A list with no options is typed; one whose options are still to come draws
-      // no control (`OptionsWaiting`).
       const { items } = field
       if (items?._tag === "Choices" && (items.options ?? []).length > 0)
         return <ChoicesControl {...props} field={field} shown={items} />
@@ -1045,29 +836,14 @@ function Control(props: ControlProps) {
   }
 }
 
-/**
- * A number as HTML writes one, the only text a number box reports: an
- * optional "-", digits with an optional fraction or a fraction alone, and
- * an optional exponent.
- */
+/** HTML's valid floating-point number: the only text a number box reports as its value. */
 const NUMBER_TEXT = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/
 
-/**
- * The number typed text holds, read as a number box reads it: nothing for
- * empty text, an unfinished number ("-", "1.", "1e") or text that is not
- * one. The one reading of typed number text, for the number box and for a
- * sensitive number's password box, which reports what is typed as it is.
- */
 const numberIn = (text: string, parse: (text: string) => number): number | "" => {
   const number = NUMBER_TEXT.test(text) ? parse(text) : Number.NaN
   return Number.isFinite(number) ? number : ""
 }
 
-/**
- * A number box. It shows the text the person typed while that text reads as
- * the value it holds, so "1.50" stays as typed, not "1.5", with the cursor
- * where it was, and "1.5" in a box that holds 1 shows as "1".
- */
 function NumberBox({
   id,
   value,
@@ -1082,7 +858,6 @@ function NumberBox({
   readonly parse: (text: string) => number
   readonly step?: "any" | undefined
   readonly disabled: boolean
-  /** The field has an error (`aria-invalid`). */
   readonly invalid: boolean
   readonly onChange: (value: number | "") => void
 }) {
@@ -1104,12 +879,6 @@ function NumberBox({
   )
 }
 
-/**
- * A sensitive field: a password box holding what the person typed, never the
- * engine's value. It says when the engine holds one. A number is read as a
- * number box reads one (numberIn). A sensitive true/false, list or map has
- * no box.
- */
 function SecretControl({ id, field, onChange }: ControlProps) {
   const [typed, setTyped] = useState("")
   const held = field.value?._tag === "Hidden"
@@ -1131,7 +900,6 @@ function SecretControl({ id, field, onChange }: ControlProps) {
             const text = event.target.value
             setTyped(text)
             const numeric = field.type === "int" || field.type === "float"
-            // As the field's number box would read it, were it not sensitive.
             onChange(numeric ? numberIn(text, parseFloat) : text)
           }}
         />
@@ -1150,15 +918,9 @@ function SecretControl({ id, field, onChange }: ControlProps) {
   }
 }
 
-/**
- * A choice of the field's options, each as its label. With no value, or one
- * not among them, it says so in a disabled first option, so the box never
- * shows a choice the field doesn't hold.
- */
 function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">>) {
   const options = field.options ?? []
   const current = textOf(value)
-  // An option's value is its text with each character a reader doesn't see as its mark, and the option the person picked is found by it.
   const picked = (shown: string) =>
     options.find((option) => markedOneLine(option) === shown) ?? shown
   return (
@@ -1188,11 +950,6 @@ function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">
   )
 }
 
-/**
- * An enum drawn as today's tabs (GitClone's SourceSelect.tsx): a row over a
- * rule, a tab per option with its icon and label, the chosen one
- * underlined. A click sends its option; a read-only field's tabs are off.
- */
 function TabsControl({
   id,
   field,
@@ -1231,19 +988,6 @@ function TabsControl({
   )
 }
 
-/**
- * A list with `x-options`, as today's form draws one: a picker that opens a
- * popover of the options, which a search narrows by label or value, each
- * chosen or not with a click or Enter; then each chosen value as a chip that
- * removes it. A chosen value the options don't list (from a default, an
- * agent, or a runbook since edited) is a chip too, so none is dropped
- * unseen. The choices keep the options' order, then the unlisted ones'. The
- * picker and the chips are a group the field's label names.
- *
- * The popover is not modal: a modal one locks the page's scroll with a
- * `<style>` element, which the CSP refuses. It is drawn at the end of the
- * page's body, outside the runbook's box, as the window's own.
- */
 function ChoicesControl({
   id,
   labelId,
@@ -1305,7 +1049,6 @@ function ChoicesControl({
                   {options.map((option) => (
                     <CommandItem
                       key={option}
-                      // The item's value is an attribute of the page: with each invisible character marked.
                       value={markedOneLine(option)}
                       keywords={[labelOf(option)]}
                       aria-checked={chosen.includes(option)}
@@ -1337,18 +1080,11 @@ function ChoicesControl({
   )
 }
 
-/** Today's Add (FormControls.tsx): a secondary Button. */
 const ADD = "text-secondary-foreground"
 
-/** Today's remove button for a list's or map's entry (FormControls.tsx's RemoveEntryButton): a ghost X, red on hover. */
 const REMOVE =
   "ml-2 size-8 text-muted-foreground hover:text-destructive hover:bg-destructive-muted shadow-none hover:shadow-none active:shadow-none active:translate-y-0"
 
-/**
- * Entries under how many there are, each with a button that removes it,
- * unless the field is read-only. With none, `none` if the person can add one.
- * As `chips`, side by side, each removed with an X.
- */
 function EntryList({
   entries,
   readOnly,
@@ -1358,7 +1094,6 @@ function EntryList({
 }: {
   readonly entries: ReadonlyArray<{ readonly name: string; readonly shown: string }>
   readonly readOnly: boolean
-  /** What to say while there are none, as today's form says it for a map. */
   readonly none?: string
   readonly chips?: boolean
   readonly onRemove: (index: number) => void
@@ -1403,7 +1138,6 @@ function EntryList({
   )
 }
 
-/** A list: a box to type an entry, added with Enter or Add, then its entries. */
 function ListControl({ id, field, value, placeholder, onChange }: ControlProps) {
   const items = isList(value) ? value : []
   const [text, setText] = useState("")
@@ -1447,7 +1181,6 @@ function ListControl({ id, field, value, placeholder, onChange }: ControlProps) 
   )
 }
 
-/** A map of names to text: a key and a value, added with Add, then its entries. */
 function MapControl({ id, field, value, onChange }: ControlProps) {
   const map = isEntries(value) ? value : {}
   const [key, setKey] = useState("")
@@ -1491,17 +1224,10 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
   )
 }
 
-/** The element types of a list's or map's `x-schema`, in the key order given. */
 const schemaOf = (
   schema: ElementTypes | undefined,
 ): ReadonlyArray<readonly [string, ElementType]> => Object.entries(schema ?? {})
 
-/**
- * A map with an `x-schema`: Add opens a new entry, its name (labelled as the
- * field's `schemaInstanceLabel` says) and a box for each of the schema's
- * fields, which Save Entry adds. Each field's value is text, a true/false
- * one "false" until chosen, as today's form keeps them.
- */
 function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<ViewOf<"map">>) {
   const map = isEntries(value) ? value : {}
   const schema = schemaOf(field.schema)
@@ -1511,7 +1237,6 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
   }>()
   const entries = Object.entries(map)
   const save = (key: string, values: Readonly<Record<string, string>>) => {
-    // In the schema's order; a field left empty is left out, a true/false one is "false".
     const entry = schema.flatMap(([name, type]) => {
       const set = values[name] ?? (type === "bool" ? "false" : undefined)
       return set === undefined ? [] : [[name, set] as const]
@@ -1545,9 +1270,6 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
           />
           {schema.map(([name, type], position) => {
             const shown = adding.values[name] ?? ""
-            // The box's id is its place, as a tuple's is, not its name: a name is the runbook's
-            // text, so one with an invisible character would be one in the id, and a field
-            // named "key" would take the id of the entry's own name.
             const fieldId = `${id}-${position}`
             const set = (text: string) =>
               setAdding({ ...adding, values: { ...adding.values, [name]: text } })
@@ -1608,10 +1330,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
   )
 }
 
-/**
- * A list with an `x-schema`: a tuple, one box per element in position order,
- * the order an object's whole-number keys ("0", "1") always come in.
- */
+/** One box per element in position order: an object's integer keys ("0", "1") list ascending. */
 function TupleControl({
   id,
   labelId,
@@ -1673,7 +1392,6 @@ function TupleControl({
   )
 }
 
-/** What a tuple element's box asks for, as today's form says it. */
 function elementLabel(type: ElementType): string {
   switch (type) {
     case "int":

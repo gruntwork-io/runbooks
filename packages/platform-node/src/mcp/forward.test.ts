@@ -20,7 +20,6 @@ afterAll(() => rmSync(work, { recursive: true, force: true }))
 let folders = 0
 const userDataFolder = () => mkdtempSync(path.join(work, `${folders++}-`))
 
-/** The app's engine, as an agent's client: GetSettings, GetSession that knows no session, and a WaitForBlock that waits until interrupted. */
 function appClient() {
   const state = { started: false, stopped: false }
   const client = {
@@ -36,7 +35,6 @@ function appClient() {
   return { client, state }
 }
 
-/** The app listening for agents, with its files in `userData`, until `stop`. */
 async function appListening(userData: string, token: string) {
   const scope = Effect.runSync(Scope.make())
   const { client, state } = appClient()
@@ -46,7 +44,6 @@ async function appListening(userData: string, token: string) {
   return { endpoint, state, stop: () => Effect.runPromise(Scope.close(scope, Exit.void)) }
 }
 
-/** An agent's MCP client of the tools `runbooks mcp --app` serves for the app in `userData`. */
 async function forwarding(userData: string) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
   await makeToolServer(forwardToApp(userData, "0.31.0"), "0.31.0", "window").connect(serverSide)
@@ -126,7 +123,6 @@ describe("runbooks mcp --app's forwarding", () => {
       const unknown = await agent.mcp.callTool({ name: "get_session", arguments: { session: "s" } })
       expect(unknown.isError).toBe(true)
       expect(errorOf(unknown)).toEqual({ _tag: "UnknownSession", session: "s" })
-      // Refused here, as the app would refuse it.
       const extra = await agent.mcp.callTool({
         name: "get_settings",
         arguments: { origin: "person" },
@@ -150,7 +146,6 @@ describe("runbooks mcp --app's forwarding", () => {
       const stopped = await agent.mcp.callTool({ name: "get_settings", arguments: {} })
       expect(errorOf(stopped)?._tag).toBe("AppUnavailable")
 
-      // The file the app left, as a crash leaves it: no answer at its URL.
       writeFileSync(path.join(userData, ENDPOINT_FILE), `${JSON.stringify(first.endpoint)}\n`)
       const crashed = await agent.mcp.callTool({ name: "get_settings", arguments: {} })
       expect(errorOf(crashed)?._tag).toBe("AppUnavailable")

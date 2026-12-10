@@ -1,38 +1,3 @@
-/**
- * Step 3's Done when, in the app, kept for every block since: each of
- * `STEP_3_FIXTURES` (every block's), the list the test CLI and MCP run
- * (baseline/step3Fixtures.test.ts), but a block's in NOT_DRIVEN
- * (baseline/step3.ts), opened in the window and driven through each test
- * case as its `runbook_test.yml` says, as `runbooks test` drives it
- * (packages/cli/src/testRun.ts) but as a person does, through what the
- * window shows:
- *
- * - Each test case launches the app on a user data folder of its own, the
- *   test case's `env` on top of this process's, each `${RUNBOOKS_TEST_DIR}`
- *   in it the fixture's folder, as `runbooks test` gives it, with the fake
- *   credential providers (RUNBOOKS_FAKE_CREDENTIALS=1) that `runbooks`
- *   signs in with.
- * - The person trusts the runbook through the trust prompt when a block in
- *   it waits for trust, types each of the test case's `inputs` into its
- *   field (a list's items and a map's entries each added with Add), then
- *   takes each step in order: Run or Submit a task or form and
- *   see it Done or Failed; see a form expected to fail offer no Submit and
- *   say it needs input; use the login a credential block found and see
- *   it signed in, or failed and saying why; see a
- *   blocked block's blockers, a block's configuration errors, a display
- *   block drawn without any, and what one reads for its view read and
- *   kept, a hidden block not shown. A `skip` step is not
- *   looked at, as the CLI does not look at it. Then the step's assertions,
- *   and the test case's. A test case with no steps takes every block, and
- *   passes one the window hides, as the CLI passes a hidden block it was
- *   not told to step.
- *
- * It reads only the part of the format these fixtures use, and fails on
- * any other key, expectation or assertion, so a fixture that grows one is
- * not quietly passed.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
@@ -42,7 +7,6 @@ import { expect, FIRST_DRAW, test, trust } from "./fixtures.ts"
 
 const ROOT = path.join(import.meta.dirname, "..")
 
-/** What a block's step can expect of it, of what these fixtures expect. */
 type Expected = "success" | "fail" | "blocked" | "skip" | "config_error" | "hidden"
 const EXPECTED: ReadonlyArray<string> = [
   "success",
@@ -67,43 +31,29 @@ interface Step {
   readonly expect: Expected
   readonly errorContains: string | undefined
   readonly assertions: ReadonlyArray<Assertion>
-  /** Not in the test case's steps: one of every block, taken when it lists none. */
   readonly implicit: boolean
 }
 
-/** A field's value as a test case gives it: text, a list's items, or a map's entries, each text. */
 type Given = string | ReadonlyArray<string> | Readonly<Record<string, string>>
 
 interface TestCase {
   readonly name: string
   readonly env: Readonly<Record<string, string>>
   readonly inputs: ReadonlyArray<readonly [block: string, field: string, value: Given]>
-  /** Undefined or empty: every block once, in document order, each expected to succeed. */
   readonly steps: ReadonlyArray<Step> | undefined
   readonly assertions: ReadonlyArray<Assertion>
 }
 
-/**
- * The classes of block this spec drives, as `runbooks test` takes their
- * steps. A frame says its block's class (`data-class`), so a block needs no
- * line here to be driven.
- */
 const KINDS = ["display", "task", "form", "credential"] as const
 type Kind = (typeof KINDS)[number]
 const isKind = (value: string): value is Kind => KINDS.some((kind) => kind === value)
 
-/** The button that runs a task or form, or the block's own where it names one. */
 const ACTION = { task: "Run", form: "Submit" } as const
 const OWN_ACTION: Readonly<Record<string, string>> = { "<Check> block": "Check" }
-
-// ---------------------------------------------------------------------------
-// runbook_test.yml, as much of it as these fixtures use
-// ---------------------------------------------------------------------------
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** `value` as a record of only `keys`, or why not, at `where`. */
 function recordOf(value: unknown, keys: ReadonlyArray<string>, where: string) {
   if (!isRecord(value)) throw new Error(`${where} is not a mapping.`)
   const other = Object.keys(value).filter((key) => !keys.includes(key))
@@ -123,12 +73,6 @@ function listOf(value: unknown, where: string): ReadonlyArray<unknown> {
   return value
 }
 
-/**
- * A test case's env value as `runbooks test` gives a run it
- * (packages/cli/src/testFile.ts, `expandEnvValue`): each
- * `${RUNBOOKS_TEST_DIR}` the folder the test file is in. These fixtures
- * write no other `${`, so one fails.
- */
 function envValueOf(value: string, folder: string, where: string): string {
   const expanded = value.replaceAll("${RUNBOOKS_TEST_DIR}", folder)
   if (expanded.includes("${")) throw new Error(`${where} has a \${ this spec does not read.`)
@@ -143,7 +87,6 @@ function textsOf(value: unknown, where: string): Readonly<Record<string, string>
   )
 }
 
-/** A test case's input: text, a list of texts, or a mapping of them, at `where`. */
 function givenOf(value: unknown, where: string): Given {
   if (Array.isArray(value)) return value.map((item, i) => textOf(item, `${where}[${i}]`))
   if (isRecord(value)) return textsOf(value, where)
@@ -228,7 +171,6 @@ function testCaseOf(value: unknown, where: string): TestCase {
   }
 }
 
-/** The test cases of the fixture `file`. Its `settings` are how the CLI runs it, and not read. */
 function testCasesOf(file: string): ReadonlyArray<TestCase> {
   const parsed = recordOf(
     YAML.parse(fs.readFileSync(path.join(ROOT, file), "utf8")),
@@ -241,20 +183,9 @@ function testCasesOf(file: string): ReadonlyArray<TestCase> {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Each test case, in the window
-// ---------------------------------------------------------------------------
-
-/**
- * The frame of the block with id `id`, as a step writes it: `fix-plan` is
- * `fix_plan`, as the block contract reads an id (blocks/core/contract.ts's
- * BlockId), which a spec outside the packages cannot import. A rule
- * written wrong here finds no frame, and the step fails.
- */
 const blockOf = (page: Page, id: string) =>
   page.locator(`section[id="runbook-block-${id.replaceAll("-", "_")}"]`)
 
-/** What the block in `frame` is, by its class, and the button that runs it if it is a task or form. */
 async function kindOf(frame: Locator) {
   const label = (await frame.getAttribute("aria-label")) ?? ""
   const kind = (await frame.getAttribute("data-class")) ?? ""
@@ -266,11 +197,6 @@ async function kindOf(frame: Locator) {
   }
 }
 
-/**
- * The blocks whose frames show no configuration error and that wait for
- * trust: a task, form or credential, and a display block that reads view
- * data, whose frame says so (`data-view-data`).
- */
 function waitingForTrust(page: Page) {
   const frames = [
     ...KINDS.filter((kind) => kind !== "display").map((kind) => `section[data-class="${kind}"]`),
@@ -281,15 +207,9 @@ function waitingForTrust(page: Page) {
     .filter({ hasNot: page.getByRole("list", { name: "Configuration errors" }) })
 }
 
-/**
- * Types `value` into the field `field` of the block `block`, as a person
- * does: text into its one control; a list's items each into its box, then
- * Add; a map's entries each as a Key and a Value, then Add.
- */
 async function enter(page: Page, block: string, field: string, value: Given) {
   const box = blockOf(page, block).getByTestId(`field-${field}`)
   if (typeof value !== "string") {
-    // A test case's value replaces the field's, as the CLI's does: added to entries it holds, it would not.
     const held = await box.getByRole("listitem").count()
     if (held > 0)
       throw new Error(`${block}.${field} holds ${held} entries, which this spec does not replace.`)
@@ -314,20 +234,14 @@ async function enter(page: Page, block: string, field: string, value: Given) {
   else await control.fill(value)
 }
 
-/**
- * What a credential block's frame says in each state whose status is
- * Failed (authView.tsx): RequirementNotMet, Expired, Unavailable.
- */
 const SIGN_IN_FAILED =
   /^(The login lacks what the block requires: .+\.|The login has expired or is about to\. Sign out, then sign in again\.|Can't sign in: .+)$/
 
-/** Takes the step in the window, and sees the block end as it expects. */
 async function take(page: Page, step: Step) {
   const frame = blockOf(page, step.block)
   await expect(frame).toHaveCount(1)
   const { kind, action } = await kindOf(frame)
   const errors = frame.getByRole("list", { name: "Configuration errors" })
-  // As the CLI does: a block it was not told to step passes while hidden.
   if (step.implicit && (await frame.isHidden())) return
   switch (step.expect) {
     case "skip":
@@ -337,29 +251,24 @@ async function take(page: Page, step: Step) {
       return
     case "config_error":
       await expect(errors).toBeVisible()
-      // As the CLI checks: the block's first error.
       if (step.errorContains !== undefined)
         await expect(errors.getByRole("listitem").first()).toContainText(step.errorContains)
       return
     case "blocked":
       if (kind !== "task" && kind !== "form") break
       await expect(frame.locator(".block-blockers")).toBeVisible()
-      // Drawn, as today's, and off.
       await expect(frame.getByRole("button", { name: action, exact: true })).toBeDisabled()
       return
     case "success":
     case "fail": {
       await expect(errors).toHaveCount(0)
       if (kind === "display" && step.expect === "success") {
-        // Drawn: its view shows its text, as a frame with no view would not.
         await expect(frame).toHaveText(/\S/)
-        // And what it reads for its view, once trusted, was read and kept.
         if ((await frame.getAttribute("data-view-data")) !== null)
           await expect(frame).toHaveAttribute("data-view-data", "Read")
         return
       }
       if (kind === "credential" && step.expect === "success") {
-        // As the CLI does: a login the block found is used, as the person would use it.
         const signedIn = frame.getByText("Signed in.", { exact: true })
         const useIt = frame.getByRole("button", { name: "Use this login" })
         await expect(signedIn.or(useIt)).toBeVisible()
@@ -368,8 +277,6 @@ async function take(page: Page, step: Step) {
         return
       }
       if (kind === "credential" && step.expect === "fail") {
-        // As the CLI does: a login the block found is used, then the block's status is Failed,
-        // and its frame says why in the words of the state it failed in (authView.tsx).
         const why = frame.getByRole("alert")
         const useIt = frame.getByRole("button", { name: "Use this login" })
         await expect(why.or(useIt)).toBeVisible()
@@ -379,8 +286,6 @@ async function take(page: Page, step: Step) {
         return
       }
       if (kind === "form" && step.expect === "fail") {
-        // As the CLI does: a form with a required field empty or invalid is not submitted, and
-        // fails saying it needs input. The window's Submit shows the errors and submits nothing.
         await expect(frame).toHaveAttribute("data-status", "NeedsInput")
         await frame.getByRole("button", { name: action, exact: true }).click()
         await expect(frame.getByRole("alert")).toContainText("above. Please fix")
@@ -389,13 +294,11 @@ async function take(page: Page, step: Step) {
       }
       if (kind !== "task" && kind !== "form") break
       await frame.getByRole("button", { name: action, exact: true }).click()
-      // By its status, not its words: a task may say its own (`DocumentBlock.messages`).
       if (step.expect === "success") {
         await expect(frame).toHaveAttribute("data-status", "Done")
         await expect(frame).toHaveAttribute("data-outcome", "success")
       } else {
         await expect(frame).toHaveAttribute("data-status", "Failed")
-        // Its script failed: it was not stopped, which the window says in its own words.
         await expect(frame.locator(".block-status")).not.toHaveText(/^(Cancelled|Timed out after )/)
       }
       return
@@ -404,7 +307,6 @@ async function take(page: Page, step: Step) {
   throw new Error(`This spec does not see a ${kind} block end as ${step.expect}.`)
 }
 
-/** The outputs the block shows, by name. */
 async function outputsOf(page: Page, block: string) {
   const list = blockOf(page, block).getByLabel("Outputs", { exact: true })
   const names = await list.locator("dt").allTextContents()
@@ -412,7 +314,6 @@ async function outputsOf(page: Page, block: string) {
   return Object.fromEntries(names.map((name, i) => [name, values[i]]))
 }
 
-/** Checks the assertion against the window, and the session's folder in `userDataDir`. */
 async function check(page: Page, userDataDir: string, assertion: Assertion) {
   switch (assertion.type) {
     case "output_equals":
@@ -421,7 +322,6 @@ async function check(page: Page, userDataDir: string, assertion: Assertion) {
         .toMatchObject({ [assertion.output]: assertion.value })
       return
     case "file_exists": {
-      // The session's own folder: the launch opened one session, in a user data folder of its own.
       const sessions = path.join(userDataDir, "v1", "sessions", "dirs")
       const [session, ...more] = fs.readdirSync(sessions)
       expect({ session, more }).toEqual({ session: expect.any(String), more: [] })
@@ -435,7 +335,6 @@ async function check(page: Page, userDataDir: string, assertion: Assertion) {
   }
 }
 
-/** The steps a test case with none takes: every block with an id, in document order, each expected to succeed. */
 async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
   const ids = await page
     .locator(`section[id^="runbook-block-"]`)
@@ -450,7 +349,6 @@ async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
 }
 
 test("drives each block's fixtures, or names each in NOT_DRIVEN, opened by a spec or with why not", () => {
-  // Each block folder not in NOT_DRIVEN is in DRIVEN, so a block is driven or named here.
   expect(notDrivenProblems()).toEqual([])
 })
 
@@ -476,7 +374,6 @@ for (const fixture of DRIVEN) {
             ),
           },
         })
-        // It opened: its document is drawn, each block's frame with it.
         await expect(page.locator(".runbook-body")).toBeVisible(FIRST_DRAW)
         if ((await waitingForTrust(page).count()) > 0) await trust(page)
         for (const [block, field, value] of testCase.inputs) await enter(page, block, field, value)

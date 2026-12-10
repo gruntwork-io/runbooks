@@ -15,10 +15,8 @@ import {
 import { makeTestFileSystem, testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner, type SpawnResponse } from "../../test-utils/TestSpawner.ts"
 
-/** An empty file system, for a gitSpawnEnvIn that finds no gitlink to look in. */
 const noFiles = makeTestFileSystem()
 
-/** `git config --list --show-scope -z` output for these entries, split into lines as a spawner gives it. */
 const configList = (entries: ReadonlyArray<readonly [string, string, string?]>) =>
   entries
     .map(([scope, key, value]) =>
@@ -28,7 +26,6 @@ const configList = (entries: ReadonlyArray<readonly [string, string, string?]>) 
     .split("\n")
     .map((line) => ({ line, source: "stdout" as const }))
 
-/** The command-scope config gitSpawnEnvIn passes, past what gitSpawnEnv always does. */
 const overridesFor = async (
   entries: ReadonlyArray<readonly [string, string, string?]>,
   inherited: Readonly<Record<string, string>> = {},
@@ -133,8 +130,7 @@ describe("gitSpawnEnvIn", () => {
     expect(users.env.GIT_SSH_COMMAND).toStartWith("ssh -i /keys/id_work ")
   })
 
-  // git ranks core.sshCommand above GIT_SSH, which gitSpawnEnv
-  // leaves for git to run when it is not ssh or plink.
+  // git ranks core.sshCommand above GIT_SSH, which gitSpawnEnv leaves for git when it is not ssh or plink.
   it("puts the user's ssh command, or else GIT_SSH or ssh, in place of the repository's", async () => {
     const planted = ["local", "core.sshcommand", "planted-ssh"] as const
     const sshOf = async (
@@ -193,27 +189,21 @@ describe("gitSpawnEnvIn", () => {
     ])
   })
 
-  // git reads a submodule's own config inside it, whether or not
-  // .gitmodules names it, and only where git enters it.
+  // git reads a submodule's own config whether or not .gitmodules names it, and only where git enters it.
   describe("each populated gitlink's own config", () => {
     const LIST = ["config", "--list", "--show-scope", "-z"]
     type Entries = ReadonlyArray<readonly [string, string, string?]>
-    /** A folder as git finds it: its config, its gitlinks, and whether git enters it. */
     interface Folder {
       readonly config?: Entries
       readonly configExit?: number
       readonly gitlinks?: ReadonlyArray<string>
       readonly indexExit?: number
-      /** Whether it holds a `.git`, folder or file (default true). */
       readonly dotGit?: boolean
-      /** Whether git takes its `.git` for a repository (default true). */
       readonly populated?: boolean
-      /** The stages the index lists each of its gitlinks at: 0, or 1 to 3 in a merge conflict. */
       readonly stages?: ReadonlyArray<number>
     }
     const out = (text: string) =>
       text.split("\n").map((line) => ({ line, source: "stdout" as const }))
-    /** `git ls-files --stage` output: `gitlinks`, each at `stages`, with a file between them. */
     const index = (gitlinks: ReadonlyArray<string>, stages: ReadonlyArray<number> = [0]) =>
       gitlinks.flatMap((at) => [
         ...stages.map((stage) => ({
@@ -223,11 +213,6 @@ describe("gitSpawnEnvIn", () => {
         { line: `100644 ${"b".repeat(40)} 0\tf`, source: "stdout" as const },
       ])
 
-    /**
-     * gitSpawnEnvIn in /repo over `folders`, by path, each git running for
-     * `delayMs` (none): its result, the folders git was asked about, and the
-     * most gits running at once.
-     */
     const runIn = async (
       folders: Readonly<Record<string, Folder>>,
       workTree: boolean | "ENOENT" = true,
@@ -260,7 +245,6 @@ describe("gitSpawnEnvIn", () => {
         },
         delayMs === undefined ? {} : { delayMs },
       )
-      // A `.git` in each folder, but those that hold none.
       const files = Layer.succeed(FileSystem, {
         ...testFileSystem(),
         exists: (at) =>
@@ -278,7 +262,6 @@ describe("gitSpawnEnvIn", () => {
       return { result, asked, peak: spawner.maxConcurrent() }
     }
 
-    /** gitSpawnEnvIn in /repo over `folders`, by path, and the folders git was asked about. */
     const envIn = async (
       folders: Readonly<Record<string, Folder>>,
       workTree: boolean | "ENOENT" = true,
@@ -336,7 +319,6 @@ describe("gitSpawnEnvIn", () => {
       ])
     })
 
-    // A git per gitlink, before every git Runbooks runs.
     it("runs no git for a gitlink with no .git: an empty folder, as a fresh clone leaves one, or none", async () => {
       expect(
         await envIn({
@@ -396,13 +378,11 @@ describe("gitSpawnEnvIn", () => {
       for (const sub of [{ configExit: 128 }, { indexExit: 128 }]) {
         const { failure } = await envIn({ "/repo": { gitlinks: ["sub"] }, "/repo/sub": sub })
         expect(failure).toMatchObject({ _tag: "GitError", exitCode: 128 })
-        // git failed: Runbooks didn't stop it.
         expect(failure).not.toHaveProperty("stoppedByRunbooks")
       }
     })
 
     it(`looks at ${MAX_GITLINKS} gitlinks, nested ones included, and fails past them`, async () => {
-      /** `count` gitlinks in `folder`, none of which git enters. */
       const unpopulated = (folder: string, count: number) => {
         const names = Array.from({ length: count }, (_, i) => `g${i}`)
         return {
@@ -416,14 +396,12 @@ describe("gitSpawnEnvIn", () => {
       expect(
         (await envIn({ "/repo": { gitlinks: top.names }, ...top.folders })).failure,
       ).toBeUndefined()
-      // One more, inside the one gitlink git enters.
       const inSub = unpopulated("/repo/sub", MAX_GITLINKS)
       const past = await envIn({
         "/repo": { gitlinks: ["sub"] },
         "/repo/sub": { gitlinks: inSub.names },
         ...inSub.folders,
       })
-      // Refused before git is asked about any gitlink of the level past it.
       expect(past.asked).toEqual(["/repo/sub"])
       expect(past.failure).toMatchObject({
         _tag: "GitError",
@@ -443,7 +421,6 @@ describe("gitSpawnEnvIn", () => {
       expect(conflicted.asked).toHaveLength(MAX_GITLINKS)
     })
 
-    // One gitlink after another, 160 ms each when populated.
     it(`reads ${GITLINK_CONCURRENCY} gitlinks at once, and no more`, async () => {
       const names = Array.from({ length: 3 * GITLINK_CONCURRENCY }, (_, i) => `g${i}`)
       const { result, asked, peak } = await runIn({ "/repo": { gitlinks: names } }, true, () => 5)
@@ -461,7 +438,6 @@ describe("gitSpawnEnvIn", () => {
           "/repo/c": { config: [["local", "filter.c.clean", "/c/planted"]] },
         },
         true,
-        // a's gits answer last, c's first.
         (_args, cwd) => ({ "/repo/a": 30, "/repo/b": 15 })[cwd ?? ""] ?? 0,
       )
       expect(overrides).toEqual([
@@ -476,7 +452,6 @@ describe("gitSpawnEnvIn", () => {
     })
 
     it(`follows gitlinks ${MAX_GITLINK_DEPTH} deep, and fails past that`, async () => {
-      /** gitlinks inside gitlinks, `depth` of them, each at `d`. */
       const chain = (depth: number) =>
         Object.fromEntries(
           Array.from({ length: depth + 1 }, (_, i) => [
@@ -494,7 +469,6 @@ describe("gitSpawnEnvIn", () => {
   })
 
   describe("what it reads of git's answers", () => {
-    /** Stdout of `length` characters on one line, in pieces of 65,536 but the last, all one string. */
     const oneLine = (length: number, text = ""): OutputLine[] => {
       const piece = "x".repeat(65_536)
       const whole = Math.floor((length - text.length) / piece.length)
@@ -508,11 +482,6 @@ describe("gitSpawnEnvIn", () => {
         { line: "x".repeat(rest) + text, source: "stdout" as const },
       ]
     }
-    /**
-     * gitSpawnEnvIn in /repo, a work tree, git answering its config read
-     * with `config` and its index with `index`, and the gits it ran. git
-     * enters no gitlink.
-     */
     const readWith = async (config: OutputLine[], index: OutputLine[] = []) => {
       const spawner = makeRecordingSpawner((_command, args) =>
         args[0] === "config"
@@ -523,7 +492,6 @@ describe("gitSpawnEnvIn", () => {
               ? { lines: [{ line: "true", source: "stdout" }], exitCode: 0 }
               : { lines: [], exitCode: 128 },
       )
-      // A .git in every gitlink, so git is asked whether it enters each.
       const files = Layer.succeed(FileSystem, {
         ...testFileSystem(),
         exists: () => Effect.succeed(true),
@@ -552,15 +520,8 @@ describe("gitSpawnEnvIn", () => {
       )
     })
 
-    /** An index entry that is a gitlink at `at`, as git prints it. */
     const gitlinkAt = (at: string) => `160000 ${"a".repeat(40)} 0\t${at}`
     const stdout = (line: string): OutputLine => ({ line, source: "stdout" })
-    /**
-     * gitSpawnEnvIn in /repo, a work tree, git listing each folder's index
-     * as `indexes` gives it: its failure, a GitError's stderr or another's
-     * tag, and the folders git was asked whether it enters. git enters each
-     * folder `indexes` lists.
-     */
     const readIndexes = async (indexes: Readonly<Record<string, OutputLine[]>>) => {
       const asked: string[] = []
       const spawner = makeRecordingSpawner((_command, args, cwd = "") => {
@@ -587,8 +548,6 @@ describe("gitSpawnEnvIn", () => {
     }
 
     it("reads an index of any size to its last gitlink, in the work tree and in a gitlink", async () => {
-      // An entry of 100 MiB on one line that is no gitlink, then a gitlink.
-      // Its pieces are all one string: it costs the test no memory.
       const listing = (gitlink: string) => [...oneLine(100 * 1024 ** 2), stdout(gitlinkAt(gitlink))]
       expect(await readIndexes({ "/repo": listing("sub"), "/repo/sub": listing("deep") })).toEqual({
         failure: undefined,
@@ -609,9 +568,7 @@ describe("gitSpawnEnvIn", () => {
       })
     })
 
-    // git enters any entry whose mode's type bits (S_IFMT) are a gitlink's,
-    // whatever its other bits, and lists the mode as the index holds it: a
-    // crafted index can hold any. Only the type bits say what an entry is.
+    // git enters any entry whose mode's type bits (S_IFMT) are a gitlink's, whatever its other bits.
     it.each(["160000", "160001", "160644", "167777", "360000", "1160000"])(
       "reads an entry of mode %s as a gitlink, as git enters it",
       async (mode) => {
@@ -636,9 +593,7 @@ describe("gitSpawnEnvIn", () => {
       },
     )
 
-    // With core.quotePath on, git prints a path that is printable ASCII but
-    // `"` and `\` as it is, and quotes any other: C's escapes, and three
-    // octal digits for each other byte that isn't printable ASCII.
+    // With core.quotePath on, git quotes a path unless it is printable ASCII without `"` or `\`: escapes or octal.
     it.each([
       ["a path as it is", "sub mod", "sub mod"],
       ["a carriage return", '"sub\\rmod"', "sub\rmod"],
@@ -654,14 +609,10 @@ describe("gitSpawnEnvIn", () => {
       })
     })
 
-    // A string can't name a path that isn't UTF-8: the text its bytes
-    // decode to names another path, whose folder holds another config.
     it.each([
       ["a byte that isn't UTF-8", '"stray\\377name"'],
       ["a cut UTF-8 sequence", '"caf\\303"'],
       ["an encoded surrogate", '"\\355\\240\\200"'],
-      // Decodes to one U+FFFD, whose UTF-8 is as long as these bytes but
-      // not these bytes: only a byte-by-byte comparison tells them apart.
       [
         "a sequence cut before its last byte, as long as the character it decodes to",
         '"\\360\\220\\200"',
@@ -686,7 +637,6 @@ describe("gitSpawnEnvIn", () => {
       ["an escape git doesn't print", '"a\\qb"'],
       ["an octal escape past a byte", '"a\\400b"'],
       ["empty quotes", '""'],
-      // Read as far as it goes, it would be the path `sub`.
       ["a backslash that ends it", '"sub\\"'],
     ])(
       "fails with a GitError for a gitlink's path in a form git doesn't print: %s",
@@ -708,7 +658,6 @@ describe("gitSpawnEnvIn", () => {
     })
 
     it(`reads a gitlink's entry of ${MAX_WHOLE_LINE_CHARS} characters, and fails one of more: no path is that long`, async () => {
-      /** An index whose one entry is a gitlink's of `length` characters, in pieces. */
       const longGitlink = (length: number) => {
         const entry = gitlinkAt("s".repeat(length - gitlinkAt("").length))
         return [
@@ -727,7 +676,6 @@ describe("gitSpawnEnvIn", () => {
     })
 
     it(`stops reading an index once it lists more than ${MAX_GITLINKS} gitlinks`, async () => {
-      // Past them, an entry it would fail on if it read on.
       const index = [
         ...Array.from({ length: MAX_GITLINKS + 1 }, (_, i) => stdout(gitlinkAt(`s${i}`))),
         stdout(gitlinkAt("s".repeat(MAX_WHOLE_LINE_CHARS))),
@@ -739,7 +687,6 @@ describe("gitSpawnEnvIn", () => {
     })
 
     it("stops an index read that takes more than 5 seconds with a GitError, so no git runs without the guards", async () => {
-      // In a work tree, a git that lists the index's nothing and doesn't end for a minute.
       const spawner = makeRecordingSpawner(
         (_command, args) =>
           args[1] === "--is-inside-work-tree"
@@ -775,12 +722,10 @@ describe("gitSpawnEnvIn", () => {
 
     describe("from a git whose failure floods its standard error", () => {
       const { headLines, tailLines } = ERROR_TEXT_BOUNDS
-      /** `count` lines `remote: <n> ` filled to `length` characters, then git's last word. */
       const flood = (count: number, length = 0) => [
         ...Array.from({ length: count }, (_, i) => `remote: ${i + 1} `.padEnd(length, "x")),
         "fatal: the remote hung up",
       ]
-      /** `lines` as a failure quotes them: the first and last, and how many it left out. */
       const quoted = (lines: ReadonlyArray<string>) =>
         [
           ...lines.slice(0, headLines),
@@ -789,10 +734,6 @@ describe("gitSpawnEnvIn", () => {
         ].join("\n")
       const onStderr = (lines: ReadonlyArray<string>): OutputLine[] =>
         lines.map((line) => ({ line, source: "stderr" }))
-      /**
-       * gitSpawnEnvIn in /repo, each git answered by `respond`: its failure,
-       * a GitError's fields or another's tag, and the gits it ran.
-       */
       const runWith = async (respond: (args: string[]) => SpawnResponse) => {
         const spawner = makeRecordingSpawner((_command, args) => respond(args))
         const result = await Effect.runPromise(
@@ -813,7 +754,6 @@ describe("gitSpawnEnvIn", () => {
 
       it.each([
         [`${COLLECTED_OUTPUT_BOUNDS.lines} lines`, flood(COLLECTED_OUTPUT_BOUNDS.lines)],
-        // Lines of 1,000 characters, as many as a quoted line keeps: past its characters, not its lines.
         [`${COLLECTED_OUTPUT_BOUNDS.chars} characters`, flood(4_200, 1_000)],
       ])("fails with its exit code and its first and last lines, past %s", async (_past, lines) => {
         const { failure } = await runWith(() => ({ lines: onStderr(lines), exitCode: 128 }))
@@ -824,7 +764,6 @@ describe("gitSpawnEnvIn", () => {
         })
       })
 
-      // As a stub git that floods every command but its config read.
       const flooding = (insideWorkTree: boolean) => (args: string[]) =>
         args[0] === "config"
           ? { lines: [], exitCode: 0 }
@@ -875,7 +814,6 @@ describe("gitSpawnEnvIn", () => {
 })
 
 describe("gitSpawnEnv's locale", () => {
-  /** The locale variables of gitSpawnEnv of `inherited`. */
   const localeOf = (inherited: Record<string, string>) =>
     Object.fromEntries(
       Object.entries(gitSpawnEnv(inherited)).filter(
@@ -913,8 +851,7 @@ describe("gitSpawnEnv's locale", () => {
 })
 
 describe("gitSpawnEnv's repository", () => {
-  // git takes a repository from these, ahead of the folder it runs in: git
-  // sets some of them for a hook, and a program a hook starts inherits them.
+  // git takes a repository from these, ahead of its folder; it sets some for a hook, whose programs inherit them.
   it.each([
     "GIT_DIR",
     "GIT_WORK_TREE",

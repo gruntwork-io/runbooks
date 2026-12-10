@@ -15,10 +15,8 @@ import { loadRunbook } from "./load.ts"
 import { parseRunbook } from "./parse.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
-/** `MAX_RUNBOOK_BYTES`, written out: load.ts says why it is 256 KiB. */
 const CAP = 256 * 1024
 
-/** Loads `/rb/runbook.mdx` from an in-memory folder holding `files`, with `dirs` as folders. */
 const load = (
   files: Record<string, string>,
   dirs: ReadonlyArray<string> = [],
@@ -45,7 +43,6 @@ const loaded = async (...args: Parameters<typeof load>): Promise<RunbookDocument
   return result.document
 }
 
-/** Every configuration error, whether it refuses the runbook or stops one block. */
 const refused = async (...args: Parameters<typeof load>) => {
   const result = await load(...args)
   return configErrors(result).map((e) => ({
@@ -59,7 +56,6 @@ const refused = async (...args: Parameters<typeof load>) => {
 
 const sha256 = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`
 
-/** Each file's path and hash, as strings. */
 const fileHashes = (doc: RunbookDocument) =>
   Object.entries(doc.hash.files).map(([path, hash]) => [path, String(hash)])
 
@@ -73,6 +69,76 @@ describe("loadRunbook", () => {
     const after = await loaded({ [RUNBOOK]: runbook, "/rb/scripts/a.sh": "echo bye\n" })
     expect(after.hash.runbook).toBe(before.hash.runbook)
     expect(after.hash.combined).not.toBe(before.hash.combined)
+  })
+
+  it("orders the files its hash covers by path, whatever order the blocks name them or the system lists a folder", async () => {
+    const files = {
+      [RUNBOOK]:
+        '<Run id="b" path="scripts/b.sh" />\n\n<Run id="t" path="templates" />\n\n<Run id="a" path="scripts/a.sh" />',
+      "/rb/scripts/a.sh": "a\n",
+      "/rb/scripts/b.sh": "b\n",
+      "/rb/templates/one.tf": "1\n",
+      "/rb/templates/two.tf": "2\n",
+    }
+    const hashOf = (reverse: boolean) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          for (const dir of ["/rb", "/rb/scripts", "/rb/templates"]) yield* fs.mkdir(dir)
+          const listing = {
+            ...fs,
+            readdirWithTypes: (dir: string) =>
+              Effect.map(fs.readdirWithTypes(dir), (entries) =>
+                reverse ? [...entries].reverse() : entries,
+              ),
+          }
+          const result = yield* loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0" }).pipe(
+            Effect.provideService(FileSystem, listing),
+          )
+          if (result._tag === "Invalid") throw new Error("invalid")
+          return result.document.hash
+        }).pipe(Effect.provide(makeTestFileSystem(files))),
+      )
+    const listed = await hashOf(false)
+    expect(Object.keys(listed.files)).toEqual(["scripts/a.sh", "scripts/b.sh", "templates"])
+    expect(await hashOf(true)).toEqual(listed)
+  })
+
+  it("reads each file a block names once, so its hash and its text come from the same bytes", async () => {
+    const reads = new Map<string, number>()
+    const counted = (path: string) => reads.set(path, (reads.get(path) ?? 0) + 1)
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        for (const dir of ["/rb", "/rb/templates"]) yield* fs.mkdir(dir)
+        const watching = {
+          ...fs,
+          readFile: (path: string) => (counted(path), fs.readFile(path)),
+          readFileUpTo: (path: string, limit: number) => (
+            counted(path),
+            fs.readFileUpTo(path, limit)
+          ),
+          readFileBuffer: (path: string) => (counted(path), fs.readFileBuffer(path)),
+          readFileRange: (path: string, start: number, end: number) => (
+            counted(path),
+            fs.readFileRange(path, start, end)
+          ),
+        }
+        return yield* loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0" }).pipe(
+          Effect.provideService(FileSystem, watching),
+        )
+      }).pipe(
+        Effect.provide(
+          makeTestFileSystem({
+            [RUNBOOK]: '<Run id="a" path="scripts/a.sh" />\n\n<Run id="t" path="templates" />',
+            "/rb/scripts/a.sh": "echo hi\n",
+            "/rb/templates/main.tf": "x\n",
+          }),
+        ),
+      ),
+    )
+    expect([...reads.keys()].sort()).toEqual([RUNBOOK, "/rb/scripts/a.sh", "/rb/templates/main.tf"])
+    expect([...reads.values()]).toEqual([1, 1, 1])
   })
 
   it("hashes a folder as one entry, and reads the template references in its files", async () => {
@@ -90,7 +156,6 @@ describe("loadRunbook", () => {
         to: 0,
         source: { _tag: "Output", key: "region", guarded: false },
         file: "/rb/templates/main.tf",
-        // The reference itself, `.outputs.setup.region`, as the extractor spans it.
         span: { start: { line: 2, column: 14 }, end: { line: 2, column: 35 } },
       },
     ])
@@ -282,7 +347,6 @@ describe("loadRunbook", () => {
   })
 
   it("counts the cap in bytes, not characters, and takes a runbook file of exactly 256 KiB", async () => {
-    // Two bytes each in UTF-8: half the cap and one more is over it.
     const wide = "é".repeat(CAP / 2 + 1)
     expect((await refused({ [RUNBOOK]: wide })).map((e) => e.code)).toEqual(["tooLarge"])
     expect((await refused({ [RUNBOOK]: wide })).map((e) => e.message)).toEqual([
@@ -393,20 +457,11 @@ describe("parseRunbook without the files", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Further files: a block's files name more (`runbookFilesFrom`)
-// ---------------------------------------------------------------------------
-
 const asRunbookPath = Schema.decodeSync(RunbookPath)
 const toyRun = TOY_REGISTRY.Run
 if (toyRun === undefined || !("class" in toyRun) || toyRun.class !== "task")
   throw new Error("no toy Run")
 
-/**
- * A toy block whose files say what further folders it reads, as a
- * template's config names its dependencies: each line of a `list` file in
- * what it has read, a path relative to the runbook's folder.
- */
 const BUNDLE_REGISTRY = {
   ...TOY_REGISTRY,
   Bundle: {
@@ -420,7 +475,6 @@ const BUNDLE_REGISTRY = {
   },
 }
 
-/** Loads `/rb/runbook.mdx`, a Bundle naming `main`, from an in-memory folder holding `files`. */
 const loadBundle = (
   files: Record<string, string>,
   realpaths: Readonly<Record<string, string>> = {},
@@ -428,7 +482,6 @@ const loadBundle = (
   Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem
-      // Each folder the files are in.
       for (const file of ["/rb/x", ...Object.keys(files)])
         yield* fs.mkdir(file.slice(0, file.lastIndexOf("/")), { recursive: true })
       const linked = {
@@ -449,7 +502,6 @@ describe("a block whose files name further files", () => {
     const result = await loadBundle({
       "/rb/main/list": "shared\n",
       "/rb/main/a.txt": "a",
-      // `main` again, and `deep`, which shared's list names in the next round.
       "/rb/shared/list": "main\ndeep\n",
       "/rb/shared/b.txt": "{{ .outputs.b.x }}",
       "/rb/deep/c.txt": "c",
@@ -457,7 +509,6 @@ describe("a block whose files name further files", () => {
     })
     if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
     const [node] = result.document.blocks
-    // A further file's template references are checked as the block's own files' are.
     expect(errorsOf(node).map((e) => e.message)).toEqual([
       'shared/b.txt, a file <Bundle id="b"> names, reads {{ .outputs.b.x }}, and <Bundle id="b"> doesn\'t declare `x`. It declares no outputs.',
     ])
@@ -531,17 +582,12 @@ describe("a block whose files name further files", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// A block's files: what `runbookFiles` names, then its script files
-// ---------------------------------------------------------------------------
-
 const PathsProps = Schema.Struct({
   path: Schema.optionalKey(RunbookPath),
   script: Schema.optionalKey(RunbookPath),
 })
 type PathsProps = typeof PathsProps.Type
 
-/** A toy task named `name` whose `runbookFiles` are what `named` gives, and whose script files what `runs` gives. */
 const pathsToy = (
   name: string,
   named: (p: PathsProps) => ReadonlyArray<RunbookPath>,
@@ -568,7 +614,6 @@ const scriptOf = (p: PathsProps) => (p.script === undefined ? [] : [p.script])
 
 const PATHS_REGISTRY = {
   ...TOY_REGISTRY,
-  // Names its `path` both ways, as a block that runs a file its form also reads.
   Both: pathsToy("Both", pathOf, pathOf),
   NamedTwice: pathsToy(
     "NamedTwice",
@@ -580,11 +625,9 @@ const PATHS_REGISTRY = {
     () => [],
     (p) => [...pathOf(p), ...pathOf(p)],
   ),
-  // Names its `path` as a file and runs its `script`.
   Apart: pathsToy("Apart", pathOf, scriptOf),
 }
 
-/** The one block of `runbook`, loaded from an in-memory folder that holds `files`: its files, and its errors' codes. */
 const onlyBlock = async (runbook: string, files: Record<string, string> = {}) => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
@@ -629,13 +672,8 @@ describe("a block's files", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The patterns a document's blocks compile: once for the document
-// ---------------------------------------------------------------------------
-
 describe("a block that compiles a pattern in each of the parser's steps", () => {
   it("gets the document's one compile of it, whether it asks for further files or for its ignored settings", async () => {
-    // Each of the three reads the pattern, as a form block's reads its form.
     const reads = { further: 0, ignored: 0 }
     const compiling = {
       ...TOY_REGISTRY,
@@ -656,7 +694,6 @@ describe("a block that compiles a pattern in each of the parser's steps", () => 
     }
     const compile = spyOn(RE2JS, "compile")
     try {
-      // It names a file, so the loader asks it for further ones in a step of its own, `more`.
       await Effect.runPromise(
         Effect.gen(function* () {
           const fs = yield* FileSystem
@@ -671,7 +708,6 @@ describe("a block that compiles a pattern in each of the parser's steps", () => 
           ),
         ),
       )
-      // Both steps ran, and the second and third read the first's compile.
       expect(reads.further).toBeGreaterThan(0)
       expect(reads.ignored).toBeGreaterThan(0)
       expect(compile.mock.calls.length).toBe(1)

@@ -17,17 +17,14 @@ import {
 } from "./skips.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
-/** The version `runbooks test` opens a runbook as. */
 const VERSION = appVersion()
 
-/** A runbook with a sign-in block and a Command that reads it. */
 const RUNBOOK = [
   "# Deploy",
   '<AwsAuth id="aws" title="Sign in to AWS" />',
   '<Command id="deploy" title="Deploy" envFrom={["aws"]} command="true" />',
 ].join("\n\n")
 
-/** A test file whose one test skips each block it names. */
 const skipping = (...blocks: ReadonlyArray<string>) =>
   [
     "version: 1",
@@ -96,7 +93,6 @@ describe("a test file's skips", () => {
     expect(check(skipping("gh-auth", "ship"), runbook)).toEqual([
       expect.stringContaining('step 2: expect: skip of <Command> "ship"'),
     ])
-    // Written as its id: the runner reads gh_auth as the block written gh-auth.
     expect(check(skipping("gh_auth", "ship"), runbook)).toEqual([
       expect.stringContaining('step 2: expect: skip of <Command> "ship"'),
     ])
@@ -139,7 +135,6 @@ describe("the repository's test files", () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  /** Writes `folder`'s runbook, unless it is null, and test file under the temporary root. */
   const fixture = (folder: string, testFile: string, runbook: string | null = RUNBOOK) => {
     mkdirSync(path.join(root, folder), { recursive: true })
     if (runbook !== null) writeFileSync(path.join(root, folder, "runbook.mdx"), runbook)
@@ -196,8 +191,6 @@ describe("a run's skips that no step wrote", () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  // A DirPicker needs a path, and a test with no steps that doesn't give
-  // one leaves it as it is: the run reports its step skipped.
   const RUNBOOK_WITH_PICKER = [
     "# Pick",
     '<DirPicker title="Pick the folder" id="pick" rootDir="." />',
@@ -216,7 +209,6 @@ describe("a run's skips that no step wrote", () => {
     "        expect: skip",
   ].join("\n")
 
-  /** `runbooks test --output json` over the runbook, from source, as CI runs it. */
   const run = () => {
     mkdirSync(path.join(root, "rb"))
     writeFileSync(path.join(root, "rb", "runbook.mdx"), RUNBOOK_WITH_PICKER)
@@ -243,7 +235,6 @@ describe("a run's skips that no step wrote", () => {
     const report = run()
     const [runbook] = report.runbooks
     const testFile = Effect.runSync(parseTestFile("rb/runbook_test.yml", TESTS))
-    // Every test case passed: the skips are what the run reports, not failures.
     expect(runbook?.tests.map((test) => [test.name, test.outcome])).toEqual([
       ["no steps", "passed"],
       ["no steps, its path given", "passed"],
@@ -253,7 +244,6 @@ describe("a run's skips that no step wrote", () => {
     expect(skips.map(({ kind, test, block }) => [kind, test, block])).toEqual([
       ["leftAsItIs", "no steps", "pick"],
     ])
-    // The message names the test and block, gives the runner's reason, and says what to change.
     const said = runbook?.tests[0]?.steps.find((step) => step.block === "pick")?.message
     expect(said).toBeDefined()
     const [message] = skips.map(unwrittenSkipMessage)
@@ -264,7 +254,6 @@ describe("a run's skips that no step wrote", () => {
     )
   }, 60_000)
 
-  /** A step of a report: `expected` as the runner expected it, and skipped. */
   const skipped = (block: string, expected: "success" | "skip", message?: string) => ({
     block,
     expected,
@@ -284,9 +273,6 @@ describe("a run's skips that no step wrote", () => {
   })
   const LEFT = "Left as it is: it needs path."
 
-  // In a test with no steps the runner expects a block a test never runs
-  // to skip, and says nothing of it; a form it leaves as it is succeeds
-  // skipped, with why.
   it("are each skip of a test with no steps, a block a test never runs as well as a form left as it is", () => {
     const testFile = Effect.runSync(
       parseTestFile("rb/runbook_test.yml", "version: 1\ntests:\n  - name: every block\n"),
@@ -328,8 +314,6 @@ describe("a run's skips that no step wrote", () => {
     expect(skips.map(({ test, block }) => [test, block])).toEqual([["empty", "pick"]])
   })
 
-  // Inputs can't run a block a test never runs, and a written skip of one is
-  // refused: its step expects it ready, or blocked.
   it("tell a block a test never runs to be expected ready or blocked, not given values", () => {
     const message = unwrittenSkipMessage({ kind: "neverRuns", test: "every block", block: "pr" })
     expect(message).toStartWith('test "every block" has no steps, and its run skipped "pr"')
@@ -340,7 +324,6 @@ describe("a run's skips that no step wrote", () => {
   })
 })
 
-// The rule itself: the repository's own runbook tests skip only sign-in blocks.
 describe("this repository's runbook tests", () => {
   it("skip only sign-in blocks", () => {
     expect(repositorySkips(registry, VERSION, ROOT).map(skipMessage)).toEqual([])

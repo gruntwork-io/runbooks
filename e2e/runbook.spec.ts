@@ -1,28 +1,11 @@
-/**
- * A runbook given on the command line, as the window shows it: its markdown
- * walked, each block in its frame, a misconfigured block's errors, the
- * author's markup as data, its body in a box its styles can't escape, every
- * block within reach whatever its markup does around it, and one nested as
- * deep as a runbook may be, or deeper.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- * Each test launches it through the shared fixture (fixtures.ts), with a
- * runbook from e2e/runbooks/.
- */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, filesNamed, runbookHeading, test, trust } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
-/**
- * The parser's MAX_NESTING (packages/core/src/document/mdx.ts), which a spec
- * can't import. The test of a runbook nested deeper reads it in main's
- * message, so it fails when the two differ.
- */
 const MAX_NESTING = 100
 
-/** `text` inside `quotes` blockquotes. */
 const quoted = (quotes: number, text: string) => `${"> ".repeat(quotes)}${text}\n`
 
 test.describe("a runbook given on the command line", () => {
@@ -33,12 +16,10 @@ test.describe("a runbook given on the command line", () => {
     await expectCleanRunbook(page)
     await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
     await expect(runbookHeading(page, "Set up the network")).toBeVisible()
-    // The body's list: the trust prompt above it lists the Command.
     await expect(page.locator(".runbook-body").getByRole("listitem")).toHaveText([
       "Create the VPC",
       "Add the subnets",
     ])
-    // The markdown's code block, not setup's script above its Run.
     await expect(page.locator("pre:not([aria-label='Script']) code")).toHaveText(
       "tofu apply -auto-approve",
     )
@@ -64,11 +45,7 @@ test.describe("a runbook given on the command line", () => {
     await expect(block.getByText("No substitutions here")).toBeVisible()
     await expect(page.getByText("An expression, shown as its text.")).toBeVisible()
     await expect(page.locator(".runbook-body")).not.toContainText("an author comment")
-    // The block's script would leave this file in the folder it runs in: the
-    // session's working folder, in the user data folder.
-    const ran = fs
-      .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
-      .filter((file) => path.basename(file) === "ran-on-open")
+    const ran = filesNamed(userDataDir, "ran-on-open")
     expect(ran).toEqual([])
     expect(fs.existsSync(path.join(runbook("walk"), "ran-on-open"))).toBe(false)
   })
@@ -124,8 +101,6 @@ test.describe("a runbook given on the command line", () => {
     await expectCleanRunbook(page)
     const overlay = page.getByText("An overlay that would cover the window.")
     await expect(overlay).toBeVisible()
-    // The author's style applies, set through the CSSOM under the CSP, less
-    // what would move the element: its position is not kept.
     expect(
       await overlay.evaluate((element) => {
         const { position, backgroundColor } = getComputedStyle(element)
@@ -151,7 +126,6 @@ test.describe("a runbook given on the command line", () => {
     expect(headerHit).toBe("header")
   })
 
-  // The folded block is in a closed <details>.
   test("keeps an author's element from covering a block, and a block's wrapper from hiding it", async ({
     launch,
   }) => {
@@ -163,10 +137,8 @@ test.describe("a runbook given on the command line", () => {
       const waiting = page
         .locator(`#runbook-block-${id}`)
         .getByText("Waiting for you to trust this runbook.")
-      // Each block says so once its status arrives, which can be after the overlay is drawn.
       await expect(waiting).toBeVisible()
       under[id] = await waiting.evaluate((element) => {
-        // A point outside the window hits nothing, so the block is brought into it first.
         element.scrollIntoView({ block: "center" })
         const { x, y, width, height } = element.getBoundingClientRect()
         const hit = document.elementFromPoint(x + width / 2, y + height / 2)
@@ -174,21 +146,11 @@ test.describe("a runbook given on the command line", () => {
       })
     }
     expect(under).toEqual({ covered: "the block", hidden: "the block", folded: "the block" })
-    // The person may still close it.
     await page.getByText("More", { exact: true }).click()
     await expect(page.locator("#runbook-block-folded")).toBeHidden()
   })
 
-  // A table cell beside a block, sized by the
-  // author, put it 100,000 pixels right. 60 quotes around a block, or around
-  // a table that holds one, put it past the body's right edge, where the
-  // body's clip hid it and nothing scrolled to it.
-  // 6 headings in superscripts raised a mark
-  // over the block before it, 12 drew a block 2,906px above the body's top,
-  // and a titled span put its tooltip over a block's Run.
-  // A <sup> of 600px in an Admonition's own
-  // markdown covered the Run of the Command before it, and the unwrapped
-  // text of an Admonition ran over a Command in a cell two rows tall.
+  // Unguarded, this markup would put a block out of reach, or cover its Run.
   test("lets the person reach every block, its Run button under the pointer, whatever the author's markup does around it or in another block", async ({
     launch,
   }) => {
@@ -200,14 +162,12 @@ test.describe("a runbook given on the command line", () => {
     const reached: Record<string, string> = {}
     for (const id of ids) {
       const frame = page.locator(`#${id}`)
-      // A task's Run, once trusted; a display block's view, which has none.
       const task = (await frame.getAttribute("data-class")) === "task"
       const run = frame.getByRole("button", { name: "Run", exact: true })
       if (task) await expect(run).toHaveCount(1)
       const target = task ? run : frame.locator(":scope > .block-body > *").first()
       reached[id] = await target.evaluate((element) => {
         const own = element.closest("section[id^='runbook-block-']")
-        // A point outside the window hits nothing, so it is brought into it first.
         element.scrollIntoView({ block: "center", inline: "center" })
         const { x, y, width, height } = element.getBoundingClientRect()
         const hit = document.elementFromPoint(x + width / 2, y + height / 2)
@@ -227,9 +187,7 @@ test.describe("a runbook given on the command line", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("push-block")] })
-    // Under 60 <small>s a block's words were 0.03px, under 60 <sub>s 5e-7px
-    // and 0px tall; a <pre> kept them from wrapping; a link took the click
-    // on Run; a <del>'s line ran through them.
+    // Unguarded, 60 <small>s would shrink a block's words to 0.03px and a link would take the click on Run.
     const ids = [
       "small",
       "sub",
@@ -279,9 +237,7 @@ test.describe("a runbook given on the command line", () => {
   test("shows a runbook nested as deep as a runbook may be, each part to its bottom", async ({
     launch,
   }, testInfo) => {
-    // Each to MAX_NESTING levels, the most the parser takes (parse.test.ts):
-    // under Electron's Node, nested elements ran the engine out of stack at
-    // 500, and lists the window's walk at 400 (800 levels).
+    // Each to MAX_NESTING levels, the most the parser takes.
     const levels = MAX_NESTING - 2
     const lists = Array.from(
       { length: MAX_NESTING / 2 - 1 },
@@ -306,21 +262,16 @@ test.describe("a runbook given on the command line", () => {
     await expect(body).toContainText("The bottom of the elements.")
     await expect(body).toContainText("The bottom of the quotes.")
     await expect(body).toContainText(`item ${MAX_NESTING / 2 - 2} is the bottom of the lists.`)
-    // Main says nothing of it. (Its output also holds Chromium's own lines,
-    // such as GPU warnings on Linux CI.)
     expect(output()).not.toContain("Runbooks could not open")
   })
 
   test("refuses a runbook nested deeper, saying where, and serves the window", async ({
     launch,
   }, testInfo) => {
-    // Electron main ran out of stack opening a runbook this deep.
     const file = testInfo.outputPath("too-deep.mdx")
     fs.writeFileSync(file, `# Too deep\n\n${quoted(2000, "The bottom.")}`)
     const { page, mainOutput } = await launch({ args: [file] })
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    // Two lines of main's, one after the other: Chromium's own lines (GPU
-    // warnings on Linux CI) can land between them in `output`.
     await expect
       .poll(mainOutput)
       .toContain(

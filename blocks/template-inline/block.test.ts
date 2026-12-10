@@ -42,16 +42,9 @@ import {
   templateInline,
 } from "./block.ts"
 
-// TemplateInline through the engine, as a client drives it: the real
-// parser, the real session and its previews, over an in-memory file
-// system. The renderer is the one part stood in for (`renderer`): it fills
-// each `{{ .a.b }}` as boilerplate does, and records what it was given.
-// What boilerplate renders of the rest of a template is its own tests'.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** A task that publishes `account`, and `token`, which is sensitive: `secret`, or t0ken. */
 const publisher = defineTask({
   name: "Publish",
   since: "0.1.0",
@@ -71,15 +64,12 @@ const publisher = defineTask({
   instruction: () => [],
 })
 
-/** One render the renderer was asked for. */
 interface Rendered {
   readonly template: string
   readonly variables: Record<string, unknown>
-  /** A bounded render's time limit, which the renderer enforces. */
   readonly timeLimitMillis?: number
 }
 
-/** What the value at `.a.b` of `variables` is, as a template inserts it, or undefined. */
 const lookup = (variables: Record<string, unknown>, at: string): string | undefined => {
   let value: unknown = variables
   for (const key of at.split(".")) {
@@ -89,12 +79,6 @@ const lookup = (variables: Record<string, unknown>, at: string): string | undefi
   return typeof value === "string" ? value : JSON.stringify(value)
 }
 
-/**
- * The renderer, stood in for: each `{{ .a.b }}` filled from the variables,
- * as boilerplate does. `{{ slow }}` is a render the renderer stopped at
- * its time limit. `{{ fail }}` fails, quoting each value at the top
- * level, as boilerplate's error may.
- */
 const renderer = () => {
   const calls: Rendered[] = []
   const strict: BoilerplateRendererShape["renderFileStrict"] = (template, variables) =>
@@ -116,11 +100,9 @@ const renderer = () => {
   const shape: BoilerplateRendererShape = {
     renderFile: () => Effect.die("TemplateInline renders strictly"),
     renderFileStrict: strict,
-    // The bounded render, as strict as `strict`, its text cut at `bounds.maxChars`, as the runtime cuts it.
     renderPreview: (template, variables, bounds) =>
       template.includes("{{ huge }}")
-        ? // A render past the limit: the runtime gives a cut of its text, and its whole length.
-          Effect.succeed({
+        ? Effect.succeed({
             text: "y".repeat(Math.min(bounds.maxChars, 100)),
             length: LIMITS.maxRenderedBytes + 1,
           })
@@ -147,46 +129,36 @@ interface Session {
   readonly session: SessionId
   readonly blocks: ReadonlyArray<DocumentBlock>
   readonly fs: FileSystemShape
-  /** The renders of a preview or a run, the renderer's start left out. */
   readonly renders: ReadonlyArray<Rendered>
   readonly trust: Effect.Effect<void, unknown>
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** Sets `values` in the form `block` and submits it: a reader reads a form's values as of its latest submit. */
   readonly enter: (
     block: string,
     values: Record<string, FieldValue>,
   ) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
-  /** The view data of the block at `index` in the document, as the session sends it now, a `Read`'s decoded. */
   readonly viewData: (index: number) => Effect.Effect<Shown | undefined, unknown>
-  /** The view data of the block at `index` once its first read ended. */
   readonly settled: (index: number) => Effect.Effect<Shown | undefined, unknown>
 }
 
-/** The file TemplateInline shows, as its view gets it. */
 type Shown = ViewDataDecoded<RenderedFile>
 
 const decodeFile = Schema.decodeUnknownSync(RenderedFile)
 
 interface Options {
-  /** Whether the person trusts the session once it opens. */
   readonly trust?: boolean
-  /** The file system: a test that makes links gives its own. */
   readonly fs?: FileSystemShape
 }
 
-/** The folders that hold `files`, each path's parents, down from `/rb`. */
 const foldersOf = (files: ReadonlyArray<string>) =>
   files.flatMap((file) => {
     const parts = path.posix.dirname(file).split("/")
     return parts.map((_, i) => parts.slice(0, i + 1).join("/")).filter((f) => f.startsWith("/rb"))
   })
 
-/** A file system holding the runbook, in `/rb`, and the symbolic links `links` names. */
 const fileSystemOf = (runbook: string, links: Record<string, string> = {}) =>
   testFileSystem({ [RUNBOOK]: runbook }, ["/work", ...foldersOf([RUNBOOK])], links)
 
-/** A session of `runbook`, trusted unless `options.trust` is false. */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
@@ -262,7 +234,6 @@ const withSession = <A>(
   )
 }
 
-/** The errors of each block that has some: its id, and each error's code and message. */
 const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> =>
   blocks.flatMap((block) =>
     block._tag === "Misconfigured"
@@ -270,11 +241,9 @@ const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> 
       : [],
   )
 
-/** A TemplateInline with `props`, and `template` in its code fence. */
 const inline = (props: string, template: string) =>
   `<TemplateInline ${props}>\n\`\`\`yaml\n${template}\n\`\`\`\n</TemplateInline>`
 
-/** The form `app`: a Name, a Port, and a sensitive Password, each with a default. */
 const APP = [
   '<Form id="app">',
   "```yaml",
@@ -420,7 +389,6 @@ describe("a file's path in its folder", () => {
   })
 })
 
-/** The view data of a read that rendered `file`. */
 const read = (file: RenderedFile) => ({ _tag: "Read", data: file }) as const
 
 describe("TemplateInline's rendered file", () => {
@@ -455,16 +423,12 @@ describe("TemplateInline's rendered file", () => {
     )
   })
 
-  // Instruction mode asks for no trust: in a session never trusted, the
-  // display's view draws the template it gets, which must be as written.
   it("gives its view the template as written, never filled, before trust and after, and its file's name filled", async () => {
     const runbook = [PREVIEW, inline('inputsId="app"', "name: {{ .inputs.Name }}")].join("\n\n")
     const [before, after] = await withSession(
       runbook,
       (s) =>
         Effect.gen(function* () {
-          // The props the session sends each block's view filled, in place
-          // of its document's (`ShownView.props`).
           const props = Effect.map(s.client.GetSession({ session: s.session }), (got) =>
             [1, 2].map((index) => got.shown.find((shown) => shown.index === index)?.props),
           )
@@ -480,8 +444,6 @@ describe("TemplateInline's rendered file", () => {
       template: "name: {{ .inputs.Name }}\nport: {{ .Port }}\npassword: {{ .inputs.Password }}",
       outputPath: "edge/app.yaml",
     }
-    // The second reads a value only in its template, so the session sends
-    // none: its view gets its document's props.
     expect(before).toEqual([sent, undefined])
     expect(after).toEqual([sent, undefined])
   })
@@ -593,7 +555,6 @@ describe("TemplateInline's render of its file", () => {
     roots: { runbook: "/rb", working: "/work", generated: "/work/generated" },
     repository: Option.none(),
   }
-  /** `renderFile` of `template` with a renderer that answers `render`, and the bounds each render asked for. */
   const rendered = async (
     template: string,
     render: BoilerplateRendererShape["renderPreview"],
@@ -639,7 +600,6 @@ describe("TemplateInline's render of its file", () => {
     const straddles = "y".repeat(MAX_PREVIEW_CHARS - 1) + "\u{1F600}" + "z"
     const left = { text: "y".repeat(MAX_PREVIEW_CHARS - 1), cut: 3 }
     expect(shownPreview(straddles)).toEqual(left)
-    // As the renderer gives it: cut at the bound, inside the emoji, with the whole length.
     expect(shownPreview(straddles.slice(0, MAX_PREVIEW_CHARS), straddles.length)).toEqual(left)
     expect(shownPreview("short")).toEqual({ text: "short" })
   })
@@ -670,8 +630,6 @@ describe("TemplateInline's render of its file", () => {
     expect(long).toEqual({ _tag: "Failed", file: "f.txt", message: "e".repeat(MAX_PREVIEW_CHARS) })
   })
 
-  // Generate writes what the template gives. What a person or an agent reads of it shows each
-  // character a reader doesn't see, so the file shown is the file written.
   it("marks each invisible character in the text, the file's name and a failure's message, and fits the marks in `MAX_PREVIEW_CHARS`", async () => {
     const [file] = await rendered(
       "t",
@@ -688,14 +646,12 @@ describe("TemplateInline's render of its file", () => {
       Effect.fail(new RenderError({ message: "bad\u0007bell" })),
     )
     expect(failed).toEqual({ _tag: "Failed", file: "f.txt", message: "bad[U+0007]bell" })
-    // A mark that would pass the bound goes, with its character, which the cut counts.
     expect(shownPreview(`${"x".repeat(MAX_PREVIEW_CHARS - 4)}\u200B`)).toEqual({
       text: "x".repeat(MAX_PREVIEW_CHARS - 4),
       cut: 1,
     })
   })
 
-  // Copy raw file puts the file on the clipboard: the marks are no part of it.
   it("gives the file's own text beside the text it shows when the file holds an invisible character, and none when it holds none", async () => {
     const [marked] = await rendered("t", () =>
       Effect.succeed({ text: "a\u200Bb\n", length: 4, millis: 1 }),
@@ -710,7 +666,6 @@ describe("TemplateInline's render of its file", () => {
       Effect.succeed({ text: "a\tb\n", length: 4, millis: 1 }),
     )
     expect(plain).toEqual({ _tag: "Rendered", file: "f.txt", text: "a\tb\n" })
-    // A file cut to show is no file to copy.
     const [cut] = await rendered("t", () =>
       Effect.succeed({ text: "a\u200B".repeat(5), length: 12, millis: 1 }),
     )
@@ -718,7 +673,6 @@ describe("TemplateInline's render of its file", () => {
     expect(cut).not.toHaveProperty("raw")
   })
 
-  // The template it renders is its code fence's text and a line break.
   it("renders a template of `MAX_PREVIEW_CHARS`, its line break counted, and none longer", async () => {
     const at = await rendered("z".repeat(MAX_PREVIEW_CHARS - 1), (template) =>
       Effect.succeed({ text: template.slice(0, 3), length: 3, millis: 1 }),
@@ -770,7 +724,6 @@ describe("TemplateInline's Generate", () => {
   })
 
   it("writes the whole file, longer than its preview shows", async () => {
-    // A runbook can't hold a template that long, so a value fills it out.
     const word = "y".repeat(1000)
     const form = `<Form id="long">\n\`\`\`yaml\n- name: Word\n  type: string\n  default: ${word}\n\`\`\`\n</Form>`
     const uses = Math.ceil(MAX_PREVIEW_CHARS / word.length) + 1
@@ -850,7 +803,6 @@ describe("TemplateInline's Generate", () => {
     )
     expect(changes).toEqual([
       [{ path: expect.stringMatching(/\/generated\/template\.txt$/), change: "modified" }],
-      // Its code fence's text and a line break, as a text file ends.
       "a\n",
     ])
   })
@@ -913,13 +865,11 @@ describe("TemplateInline's Generate", () => {
       },
     })
     expect(written).toBe(false)
-    // Each render of it, the preview's and the run's, within the same limit.
     const limits = renders.map(({ timeLimitMillis }) => timeLimitMillis)
     expect(limits.length).toBeGreaterThan(1)
     expect(limits).toEqual(limits.map(() => LIMITS.previewTimeLimitMillis))
   })
 
-  // Each path a value fills shows it redacted (the next test's).
   it("refuses a path a value fills to leave its folder or go into .git, and one a value leaves empty, writing nothing", async () => {
     const runbook = [
       '<Form id="where">\n```yaml\n- name: Dir\n  type: string\n  default: x\n```\n</Form>',
@@ -949,7 +899,6 @@ describe("TemplateInline's Generate", () => {
           _tag: "PathOutsideRoot",
           root: "generated",
           path: "<redacted>/hooks/post-commit",
-          // The `.git` is the value Dir, so it shows redacted.
           message: expect.stringContaining("a path into no folder named <redacted>"),
         }),
       },
@@ -982,9 +931,6 @@ describe("TemplateInline's Generate", () => {
     ])
   })
 
-  // Row 4u: a cloned repository is no one's review, and a link it holds can
-  // lead the file into its `.git`, where git reads it as config or runs it
-  // as a hook at the next commit.
   it("refuses a file a link in the repository leads into its .git, and writes nothing there", async () => {
     const runbook = [
       '<Clone id="infra" url="https://example.com/infra.git" />',
@@ -1053,8 +999,6 @@ describe("TemplateInline's Generate", () => {
     expect(written).toBe(false)
   })
 
-  // The path a value fills holds the value: a refusal shows it `<redacted>`,
-  // as the run's values don't say which one is sensitive.
   it("shows a refused path with each value in it redacted, a sensitive one among them, whichever check refuses it or the write fails", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
@@ -1069,12 +1013,10 @@ describe("TemplateInline's Generate", () => {
     const base = fileSystemOf(runbook, links)
     const fs: FileSystemShape = {
       ...base,
-      // As if out-<secret> were a link out of the repository.
       isContainedInReal: (file, container) =>
         file.includes(`out-${SECRET}`)
           ? Effect.succeed(false)
           : base.isContainedInReal(file, container),
-      // As if ro-<secret> were a folder of the repository no one may write in.
       copyFile: (from, to) =>
         to.includes(`ro-${SECRET}`)
           ? Effect.fail(new FileWriteError({ path: to, cause: "read-only" }))
@@ -1131,8 +1073,6 @@ describe("TemplateInline's Generate", () => {
     expect(said.join("\n")).not.toContain(SECRET)
   })
 
-  // A block's output fills the path as a form's value does, and the refusal
-  // shows it `<redacted>` the same way.
   it("shows a refused path a sensitive output fills redacted", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
@@ -1160,7 +1100,6 @@ describe("TemplateInline's Generate", () => {
     const base = fileSystemOf(runbook)
     const fs: FileSystemShape = {
       ...base,
-      // As if generated/link.txt were a link out of the folder.
       isContainedInReal: (file, container) =>
         file.endsWith("/link.txt")
           ? Effect.succeed(false)
@@ -1181,9 +1120,6 @@ describe("TemplateInline's Generate", () => {
     expect(written).toBe(false)
   })
 
-  // Today's TemplateInline with generateFile wrote on mount and as values
-  // changed (behaviour change `generateButton`), and generateFile="false"
-  // wrote too (`generateFileFalse`).
   it('writes only when run: not when the runbook opens, nor once trusted, nor as a value changes, nor with generateFile="false"', async () => {
     const runbook = [
       APP,
@@ -1209,7 +1145,6 @@ describe("TemplateInline's Generate", () => {
 })
 
 describe("TemplateInline's Update", () => {
-  /** The block's next files once the engine has rendered them, and `done` holds of them. */
   const nextFilesOf = (s: Session, block: string, done: (got: NextFiles) => boolean) =>
     Effect.gen(function* () {
       const at = s.blocks.findIndex(({ id }) => id === block)
@@ -1271,7 +1206,6 @@ describe("TemplateInline's instruction", () => {
     ])
   })
 
-  // Instruction mode asks for no trust: in a session never trusted, no file is drawn above.
   it("gives the template to fill in, and its path as written, when the session reads no view data", async () => {
     const instruction = await withSession(
       [

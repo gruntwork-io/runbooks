@@ -11,17 +11,10 @@ import {
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
-import { installDom } from "../testDom.ts"
+import { installClipboard, installDom } from "../testDom.ts"
 import { LOG_ACTIVE_HIGHLIGHT, LOG_MATCH_HIGHLIGHT } from "./highlights.ts"
 import type { LogViewHandle } from "./logView.tsx"
 import { makeRunLogStore } from "./runLog.ts"
-
-// A task's log view (logView.tsx), as the person reads, searches, scrolls
-// and jumps through its log, in a jsdom page (testDom.ts). Its whole log comes from
-// the real store (runLog.ts), over a main that answers `GetBlock` from the
-// log a test holds. Today's log view's tests
-// (web/src/components/mdx/_shared/components/__tests__/ViewLogsSearch.test.tsx)
-// are its specification.
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -51,7 +44,6 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "Highlight")
 })
 
-/** The text of each range painted with the highlight `name`. */
 const painted = (name: string) => [...(registry.get(name) ?? [])].map((range) => range.toString())
 
 /** Each element scrolled into view, as a match is revealed; jsdom doesn't scroll. */
@@ -65,33 +57,15 @@ beforeEach(() => {
 })
 afterEach(() => Reflect.set(Element.prototype, "scrollIntoView", scrollIntoView))
 
-// The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`): Bun's
-// navigator has none, and keeps the one a test gives it, as user-event replaces jsdom's.
-beforeEach(() => {
-  let held = ""
-  Object.defineProperty(navigator, "clipboard", {
-    value: {
-      writeText: (text: string) => {
-        held = text
-        return Promise.resolve()
-      },
-      readText: () => Promise.resolve(held),
-    },
-    configurable: true,
-  })
-})
-afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+beforeEach(() => void installClipboard())
 
-/** The text of the line last scrolled into view. */
 const revealedLine = () => revealed.at(-1)?.textContent
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
-// The id decodes normalized (blocks/core/contract.ts BlockId): apply_vpc.
 const BLOCK = Schema.decodeSync(BlockId)("apply-vpc")
 const decodeStatus = Schema.decodeUnknownSync(BlockStatus)
 
-/** A failed apply: three NAT gateway lines. */
 const APPLY = [
   "aws_nat_gateway.main[0]: Creating...",
   "aws_nat_gateway.main[0]: Creation complete after 1m42s",
@@ -99,16 +73,13 @@ const APPLY = [
   "Error: creating aws_nat_gateway.main[2]: NatGatewayLimitExceeded",
 ]
 
-/** A run's log as the engine holds it. */
 interface Run {
   run: string
   texts: string[]
 }
 
-/** When the lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
-/** `run`'s log from `offset`, at most `limit` lines, as the engine pages it. */
 const pageOf = (run: Run, offset: number, limit: number) =>
   Schema.decodeUnknownSync(LogPage)({
     run: run.run,
@@ -119,32 +90,19 @@ const pageOf = (run: Run, offset: number, limit: number) =>
       .map((text) => ({ stream: "stdout", text, at: LOGGED_AT })),
   })
 
-/** The page the window follows: the last `LIMITS.defaultLogLimit` lines, as `live.ts` reads it. */
 const livePage = (run: Run) =>
   pageOf(run, Math.max(0, run.texts.length - LIMITS.defaultLogLimit), LIMITS.defaultLogLimit)
 
 interface Shown {
-  /** Shows `texts` as the run's log now, as the window would draw it next. */
   readonly write: (texts: string[], running?: boolean) => void
-  /** Shows a new run, which wrote `texts`, as the window would draw it next. */
   readonly rerun: (texts: string[], running?: boolean) => void
-  /** Takes the view off the page, as when its block goes. */
   readonly unmount: () => void
 }
 
-/** A run's log as the engine holds it: every line it wrote, and the first it keeps. */
 interface Kept extends Run {
   start: number
 }
 
-/**
- * The log view of `texts`, as the frame draws it in a block, with the store
- * of the page it is on, and runs `test`. `failure` fails every `GetBlock`,
- * encoded (`fails`); `start` is the first line the session keeps; `status`
- * the block's while it doesn't run. The run
- * starts while the window shows the block, so its log opens, unless `found`:
- * the window finds it already written.
- */
 const withLog = (
   texts: string[],
   test: (shown: Shown) => Promise<void>,
@@ -161,7 +119,6 @@ const withLog = (
     start?: number
     found?: boolean
     status?: unknown
-    /** What the block asks of the log (`LogViewHandle`), as the frame's View Plan does. */
     ref?: React.Ref<LogViewHandle>
   } = {},
 ) => {
@@ -241,11 +198,6 @@ const withLog = (
   )
 }
 
-/**
- * Edit > Find…, Find Next or Find Previous, as the menu and the shortcuts
- * ask for it (find/commands.ts); true when a log took it, so the find bar
- * didn't get it.
- */
 const find = (action: "open" | "next" | "previous") => {
   let reachedBar = false
   const stop = onFindCommand(() => {
@@ -259,7 +211,6 @@ const find = (action: "open" | "next" | "previous") => {
   return !reachedBar
 }
 
-/** Waits until `holds`, as the store reads the whole log on later turns. */
 const until = async (holds: () => boolean) => {
   for (let i = 0; i < 100 && !holds(); i++)
     await act(
@@ -278,10 +229,8 @@ const logStatus = (within_: HTMLElement = document.body) =>
 const logBody = (within_: HTMLElement = document.body) =>
   within(within_).getByRole("region", { name: "Log output" })
 const button = (name: string | RegExp) => screen.getByRole("button", { name })
-/** The text of each match painted in the page's logs, and of the current one. */
 const marked = () => painted(LOG_MATCH_HIGHLIGHT)
 const current = () => painted(LOG_ACTIVE_HIGHLIGHT)
-/** The marks along the log's right edge: one a place with matches, and the current match's. */
 const edgeMarks = () =>
   logBody().parentElement?.querySelectorAll(':scope > [aria-hidden="true"] > span').length ?? 0
 
@@ -290,19 +239,26 @@ describe("a task's log", () => {
 
   it("shows every line the session keeps of the run, not only the page the window follows", () =>
     withLog(LINES, async () => {
-      // The window's page, until the store has read the rest.
       expect(logBody().textContent?.startsWith("line 300\n")).toBe(true)
       await until(() => logBody().textContent === LINES.map((line) => `${line}\n`).join(""))
       expect(screen.queryByText(/^Lines /)).toBeNull()
     }))
 
-  it("starts each line with the time the engine took it, as today's, which is no text of the log's", () =>
+  it("labels only the log with the word log: its buttons are named by their text, not aria-label", () =>
+    withLog(LINES, async () => {
+      const labelled = [...document.querySelectorAll("[aria-label]")].filter((element) =>
+        /log/iu.test(element.getAttribute("aria-label") ?? ""),
+      )
+      expect(labelled.map((element) => element.getAttribute("aria-label"))).toEqual(["Log output"])
+      expect(screen.getAllByRole("button", { name: /log/iu }).length).toBeGreaterThan(0)
+    }))
+
+  it("starts each line with the time the engine took it, which is no text of the log's", () =>
     withLog(APPLY.slice(0, 2), async () => {
       const time = new Date(DateTime.toEpochMillis(LOGGED_AT)).toLocaleTimeString()
       await until(() => logBody().querySelectorAll("[data-log-line]").length === 2)
       const lines = [...logBody().querySelectorAll<HTMLElement>("[data-log-line]")]
       expect(lines.map((line) => line.dataset["time"])).toEqual([time, time])
-      // The stylesheet draws it: find in page, the log's search and a copy leave it out.
       expect(logBody().textContent).toBe(`${APPLY[0]}\n${APPLY[1]}\n`)
     }))
 
@@ -310,7 +266,6 @@ describe("a task's log", () => {
     withLog(
       APPLY.slice(0, 2),
       async ({ write }) => {
-        // The log's lines, under which it says Running... while the run goes on.
         const linesText = () =>
           [...logBody().querySelectorAll("[data-log-line]")]
             .map((line) => line.textContent)
@@ -357,18 +312,14 @@ describe("a task's log search", () => {
       expect(button("Search logs").getAttribute("aria-pressed")).toBe("true")
 
       await user.type(logInput(), "nat_gateway")
-      // Without layout, the search starts at the end of the log.
       expect(logStatus().textContent).toBe("3 of 3")
       expect(revealedLine()).toBe(`${APPLY[3]}\n`)
       expect(marked()).toEqual(["nat_gateway", "nat_gateway", "nat_gateway"])
       expect(current()).toEqual(["nat_gateway"])
       expect(registry.get(LOG_ACTIVE_HIGHLIGHT)?.priority).toBe(1)
-      // Lines 0, 1 and 3 of 4, and the current match.
       expect(edgeMarks()).toBe(4)
-      // Painting doesn't change the log's text, which find in page reads.
       expect(logBody().textContent).toBe(APPLY.map((line) => `${line}\n`).join(""))
 
-      // The view's own words aren't log text.
       await user.clear(logInput())
       await user.type(logInput(), "Download")
       expect(logStatus().textContent).toBe("No results")
@@ -391,10 +342,8 @@ describe("a task's log search", () => {
       expect(logStatus().textContent).toBe("3 of 4")
       await user.click(button("Next match"))
       expect(logStatus().textContent).toBe("4 of 4")
-      // The buttons leave focus in the input, so typing carries on.
       expect(document.activeElement).toBe(logInput())
 
-      // A longer query carries on from the current match.
       await user.keyboard("{Enter}{Enter}")
       expect(logStatus().textContent).toBe("2 of 4")
       await user.type(logInput(), "ion")
@@ -424,7 +373,6 @@ describe("a task's log search", () => {
       expect(logStatus().textContent).toBe("3 of 3")
       expect(marked()).toEqual(["main[0]", "main[0]", "main[2]"])
 
-      // One more "(" doesn't parse: the last results stay.
       await user.type(logInput(), "(")
       expect(logStatus().textContent).toBe("Invalid regex")
       expect(logInput().getAttribute("aria-invalid")).toBe("true")
@@ -450,7 +398,6 @@ describe("a task's log search", () => {
       expect(screen.getByText("Showing 0 of 4 lines")).toBeDefined()
       expect(screen.getByText("No matching lines.")).toBeDefined()
 
-      // A closed search shows the whole log again.
       await user.keyboard("{Escape}")
       expect(screen.queryByText(/^Showing/)).toBeNull()
       expect(logBody().textContent).toContain("aws_route_table.private: Creating...")
@@ -501,7 +448,6 @@ describe("a task's log search", () => {
         const user = userEvent.setup()
         await user.click(button("Search logs"))
         await user.type(logInput(), "line 7")
-        // line 7, 70 to 79, and 700 to ... none: 11 lines of the 500.
         await until(() => logStatus().textContent === "11 of 11")
       },
     ))
@@ -523,7 +469,6 @@ describe("a task's log search", () => {
     ))
 
   it("paints what a coloured line draws, after its backspaces", () =>
-    // Drawn as "Draf! Draft": only the second Draft is on screen.
     withLog(["\u001b[32mDraft\b!\u001b[0m Draft"], async () => {
       const user = userEvent.setup()
       await user.click(button("Search logs"))
@@ -531,7 +476,6 @@ describe("a task's log search", () => {
       expect(logStatus().textContent).toBe("1 of 1")
       const [active] = registry.get(LOG_ACTIVE_HIGHLIGHT) ?? []
       expect(active?.toString()).toBe("Draft")
-      // In the text node after the green span.
       expect(active?.startOffset).toBe(1)
     }))
 
@@ -592,7 +536,7 @@ describe("a task's log and the Edit menu's Find items", () => {
 })
 
 describe("a task's maximized log", () => {
-  it("is titled as today's: a terminal icon, Logs, a dash and the block's id", () =>
+  it("is titled with a terminal icon, Logs, a dash and the block's id", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()
       await user.click(button("Maximize logs"))
@@ -611,7 +555,6 @@ describe("a task's maximized log", () => {
       expect(document.activeElement).toBe(logInput(dialog))
       await user.type(logInput(dialog), "nat_gateway")
       expect(logStatus(dialog).textContent).toBe("3 of 3")
-      // Painted once, in the dialog's log: the inline one under it paints nothing.
       expect(marked()).toHaveLength(3)
       expect(current()).toEqual(["nat_gateway"])
       expect(
@@ -635,13 +578,10 @@ describe("a task's maximized log", () => {
       const maximize = button("Maximize logs")
       await user.click(maximize)
       const dialog = screen.getByRole("dialog", { name: `Logs \u2013 ${BLOCK}` })
-      // Focus is in the dialog, or it has closed and focus is back on
-      // Maximize logs: never on the page behind its backdrop.
       const held = () =>
         dialog.isConnected
           ? dialog.contains(document.activeElement)
           : document.activeElement === maximize
-      /** Presses `key` `times` times, and gives each element focus went to. */
       const visit = async (key: "{Tab}" | "{Shift>}{Tab}{/Shift}", times: number) => {
         const visited = new Set<Element | null>()
         for (let i = 0; i < times; i++) {
@@ -651,10 +591,8 @@ describe("a task's maximized log", () => {
         }
         return visited
       }
-      // Round its controls and its log, more than once each way.
       expect((await visit("{Tab}", 12)).size).toBeGreaterThan(4)
       expect((await visit("{Shift>}{Tab}{/Shift}", 12)).size).toBeGreaterThan(4)
-      // With the search open, through its input and toggles too.
       expect(find("open")).toBe(true)
       expect((await visit("{Tab}", 16)).has(logInput(dialog))).toBe(true)
       expect(dialog.isConnected).toBe(true)
@@ -693,7 +631,6 @@ describe("a task's maximized log", () => {
       await user.keyboard("{ArrowDown}")
       expect(menu.contains(document.activeElement)).toBe(true)
       expect(dialog.isConnected).toBe(true)
-      // Escape closes the menu, then the log.
       await user.keyboard("{Escape}")
       await until(() => screen.queryByRole("menu") === null)
       expect(dialog.isConnected).toBe(true)
@@ -705,7 +642,6 @@ describe("a task's maximized log", () => {
     withLog(APPLY, async () => {
       const user = userEvent.setup()
       await user.click(button("Maximize logs"))
-      // As the menu's AI Agent Access… opens its dialog over the log.
       const other = document.createElement("div")
       other.setAttribute("role", "dialog")
       const input = document.createElement("input")
@@ -754,7 +690,6 @@ describe("a task's maximized log", () => {
       expect(logInput(dialog).value).toBe("creat")
       expect(document.activeElement).toBe(logInput(dialog))
       expect(logStatus(dialog).textContent).toBe("1 of 4")
-      // Each view coming up shows the current match.
       expect(dialog.contains(revealed.at(-1) ?? null)).toBe(true)
       expect(revealedLine()).toBe(first)
       await user.keyboard("{Enter}")
@@ -780,7 +715,6 @@ describe("a task's maximized log", () => {
       expect(find("next")).toBe(true)
       expect(logStatus().textContent).toBe("1 of 3")
 
-      // With the search closed, to the button that maximized it.
       await user.keyboard("{Escape}")
       await user.click(button("Maximize logs"))
       await user.keyboard("{Escape}")
@@ -817,7 +751,6 @@ describe("a task's log's jump buttons", () => {
       scrollTo(body, 500)
       expect(button("Jump to top")).toBeDefined()
 
-      // Far from the end, the jump is instant rather than smooth.
       await user.click(button("Jump to top"))
       expect(body.scrollTop).toBe(0)
       expect(document.activeElement).toBe(body)
@@ -842,7 +775,6 @@ describe("a task's log's jump buttons", () => {
         write(APPLY)
         const pill = button("Jump to bottom: 2 new lines")
         expect(pill.textContent).toBe("2 new lines")
-        // Following is paused: the new lines didn't move the view.
         expect(body.scrollTop).toBe(300)
 
         await user.click(pill)
@@ -850,7 +782,6 @@ describe("a task's log's jump buttons", () => {
         fireEvent.scroll(body)
         expect(screen.queryByRole("button", { name: /^Jump to bottom/ })).toBeNull()
 
-        // Following again: the next line scrolls the view to the end.
         Object.defineProperty(body, "scrollHeight", { configurable: true, value: 1100 })
         write([...APPLY, "Still creating..."])
         expect(body.scrollTop).toBe(1100)
@@ -864,7 +795,6 @@ describe("a task's log's jump buttons", () => {
       const body = sizeBody(1000, 100)
       const smooth: unknown[] = []
       body.scrollTo = ((options: unknown) => smooth.push(options)) as typeof body.scrollTo
-      // Three screens from the top of a finished log: smooth.
       scrollTo(body, 300)
       await user.click(button("Jump to top"))
       expect(smooth).toEqual([{ top: 0, behavior: "smooth" }])
@@ -901,7 +831,6 @@ describe("a task's log's jump buttons", () => {
           write(APPLY)
           expect(button("Jump to bottom: 2 new lines")).toBeDefined()
 
-          // The log now fits, without a scroll.
           Object.defineProperty(body, "scrollHeight", { configurable: true, value: 100 })
           act(() => {
             for (const callback of resized) callback()
@@ -947,12 +876,10 @@ describe("a task's log's View Logs bar", () => {
         await user.click(bar())
         expect(expanded()).toBe("true")
         await until(() => logBody().textContent === APPLY.map((line) => `${line}\n`).join(""))
-        // The button names the log it opens.
         const controls = bar().getAttribute("aria-controls")
         const inline = logBody()
         expect(controls).not.toBeNull()
         expect(document.getElementById(controls!)).toBe(inline)
-        // Maximized, the log over the page has no id of its own: the button names the one under it.
         await user.click(button("Maximize logs"))
         expect([...document.querySelectorAll("[id]")].filter(({ id }) => id === controls)).toEqual([
           inline,
@@ -969,7 +896,6 @@ describe("a task's log's View Logs bar", () => {
         write(APPLY, true)
         expect(expanded()).toBe("true")
         await user.click(bar())
-        // The same run, ending: closed stays closed.
         write(APPLY, false)
         expect(expanded()).toBe("false")
         rerun(APPLY.slice(0, 1))
@@ -995,7 +921,7 @@ describe("a task's log's View Logs bar", () => {
       { running: true },
     ))
 
-  it("is there before any run, as today's, closed, and opened says there are no logs yet", async () => {
+  it("is there before any run, closed, and opened says there are no logs yet", async () => {
     render(
       <LogView
         block={BLOCK}
@@ -1011,7 +937,6 @@ describe("a task's log's View Logs bar", () => {
     expect(expanded()).toBe("true")
     const controls = bar().getAttribute("aria-controls")
     expect(document.getElementById(controls!)?.textContent).toBe("No logs yet.")
-    // No tools: nothing to search, copy or maximize.
     expect(screen.getAllByRole("button")).toEqual([bar()])
   })
 
@@ -1045,7 +970,6 @@ describe("a task's log's View Logs bar", () => {
       expect(expanded()).toBe("true")
       expect(document.activeElement).toBe(logInput())
 
-      // And Search logs opens a collapsed log, as today's.
       await user.click(bar())
       await user.click(button("Search logs"))
       expect(expanded()).toBe("true")
@@ -1069,7 +993,6 @@ describe("a task's log's Copy prompt for LLM", () => {
             FAILED,
         )
         expect(button("Copy prompt for LLM").querySelector(".lucide-check")).not.toBeNull()
-        // The other copy button shows nothing of it.
         expect(button("Copy logs").querySelector(".lucide-check")).toBeNull()
       },
       { status: { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 128" } } },
@@ -1140,7 +1063,7 @@ describe("a task's log's Copy prompt for LLM", () => {
 })
 
 describe("a task's log's wrap and copy", () => {
-  it("scrolls long lines, as today's, and wraps them when asked, inline and maximized", () =>
+  it("scrolls long lines, and wraps them when asked, inline and maximized", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()
       expect(logBody().classList.contains("block-log-nowrap")).toBe(true)
@@ -1162,7 +1085,6 @@ describe("a task's log's wrap and copy", () => {
       ...Array.from({ length: 300 }, (_, n) => `line ${n}`),
     ]
     return withLog(texts, async () => {
-      // The whole log, past the window's page.
       await until(() => logBody().textContent?.startsWith("Error: one\n") === true)
       const user = userEvent.setup()
       await user.click(button("Copy logs"))
@@ -1194,7 +1116,6 @@ describe("a task's log's wrap and copy", () => {
 })
 
 describe("a task's log download", () => {
-  /** What the page handed the browser to download: each file's name and text. */
   const downloads = () => {
     const saved: { name: string; type: string; text: Promise<string> }[] = []
     const blobs = new Map<string, Blob>()
@@ -1210,7 +1131,6 @@ describe("a task's log download", () => {
     const onClick = (event: MouseEvent) => {
       const link = event.target
       if (!(link instanceof HTMLAnchorElement) || !link.download) return
-      // The browser's download: Electron's main asks where to save it.
       event.preventDefault()
       const blob = blobs.get(link.href)
       if (blob === undefined) throw new Error(`No blob at ${link.href}`)
@@ -1229,8 +1149,7 @@ describe("a task's log download", () => {
 
   const NAME = /^runbook-apply_vpc-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.(log|json)$/
 
-  // Opens Download Logs twice, as a person downloads both: the kit's menu
-  // opens again while it fades out (packages/ui/src/dropdown-menu.test.tsx).
+  // Opens Download Logs twice to save both files: the kit's menu opens again while it fades out.
   it("saves the whole run log as raw lines, or as structured entries", () =>
     withLog(
       [
@@ -1255,7 +1174,6 @@ describe("a task's log download", () => {
         expect(raw?.name).toMatch(NAME)
         expect(raw?.name.endsWith(".log")).toBe(true)
         expect(raw?.type).toBe("text/plain;charset=utf-8")
-        // Every line, the first the window's page doesn't hold, without colour codes.
         const lines = (await raw!.text).split("\n")
         expect(lines).toHaveLength(302)
         expect(lines[0]).toBe("[2026-01-04T12:30:00Z] [INFO]  step 0")
@@ -1265,7 +1183,6 @@ describe("a task's log download", () => {
         expect(json?.type).toBe("application/json;charset=utf-8")
         const entries: unknown[] = JSON.parse(await json!.text)
         expect(entries).toHaveLength(301)
-        // Each timed when the engine took its line, not by the time its text starts with.
         expect(entries[0]).toEqual({
           timestamp: "2026-12-03T22:00:14.000Z",
           level: "INFO",
@@ -1291,7 +1208,6 @@ describe("a task's log download", () => {
           await until(() => screen.queryByText(/can't be read/) !== null)
           await user.click(button("Download Logs"))
           await user.click(screen.getByRole("menuitem", { name: "Raw Logs (.log)" }))
-          // The save's answer comes on a later turn.
           await act(
             () =>
               new Promise<void>((resolve) => {
@@ -1311,9 +1227,6 @@ describe("a task's log download", () => {
 })
 
 describe("a task's log's Show in logs (showLinesWith)", () => {
-  // Today's ViewLogsSearch.test.tsx, "ViewLogs showLinesWith": View Plan's
-  // Show in logs asks the log for a unit's lines by its Terragrunt prefix.
-  /** A Terragrunt run --all plan's log: every unit's lines tagged with it, one in color. */
   const STACK = [
     "13:01:39.163 INFO   The following units will be run",
     "13:01:39.222 STDOUT [subscriptions/dev] tofu: Plan: 0 to add, 1 to change, 1 to destroy.",
@@ -1322,11 +1235,6 @@ describe("a task's log's Show in logs (showLinesWith)", () => {
     "Run Summary  3 units  59ms",
   ]
 
-  /**
-   * The stack's log, open unless `found`, and how to call Show in logs on
-   * it. The page the window follows holds all five lines, so the search
-   * reads them at once.
-   */
   const withStack = (
     test: (showLinesWith: (text: string) => void) => Promise<void>,
     found = false,
@@ -1357,7 +1265,6 @@ describe("a task's log's Show in logs (showLinesWith)", () => {
       expect(logInput().value).toBe("[subscriptions/dev]")
       expect(document.activeElement).toBe(logInput())
       expect(options()).toEqual({ regex: "false", matchCase: "true", onlyMatching: "true" })
-      // The colored line counts: the search reads the text as shown.
       expect(screen.getByText("Showing 2 of 5 lines")).toBeDefined()
       expect(logStatus().textContent).toMatch(/of 2$/)
       expect(logBody().textContent).not.toContain("[subscriptions/staging]")
@@ -1387,7 +1294,6 @@ describe("a task's log's Show in logs (showLinesWith)", () => {
     }))
 
   describe("the reader's own search", () => {
-    /** The reader searches for "plan:" with a regular expression, ignoring case, all lines shown. */
     const searchOfTheirOwn = async () => {
       const user = userEvent.setup()
       await user.click(button("Search logs"))

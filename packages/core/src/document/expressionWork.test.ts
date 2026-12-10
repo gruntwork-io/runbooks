@@ -9,23 +9,18 @@ const expressionReader = () => readerWith(MAX_NESTING)
 
 type Reader = ReturnType<typeof expressionReader>
 
-/** A string literal of `length` characters, quotes included. */
 const literal = (length: number) => `"${"a".repeat(length - 2)}"`
 
-/** Whether `reader` read `text` as an expression: what it leaves unread it stands in for with the literal `null`. */
 const expressionRead = (reader: Reader, text: string) => {
   const node = reader.acorn.parseExpressionAt(text, 0, OPTIONS)
   return node.type === "Literal" && node.raw !== "null"
 }
 
-/** Whether `reader` read `text` as a program: what it leaves unread it stands in for with one that holds nothing. */
 const programRead = (reader: Reader, text: string) =>
   reader.acorn.parse(text, OPTIONS).body.length > 0
 
-/** Where MDX places a node it was given, which it does for the stand-in of an expression left unread. */
 const PLACE = { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } }
 
-/** Why `reader` left the expression `text` unread: undefined if it read it. */
 const whyUnread = (reader: Reader, text: string) => {
   const node = reader.acorn.parseExpressionAt(text, 0, OPTIONS)
   if (node.type === "Literal" && node.raw === "null") node.loc = PLACE
@@ -33,16 +28,10 @@ const whyUnread = (reader: Reader, text: string) => {
 }
 
 describe("expressionReader", () => {
-  // A read costs the characters it is given, and the nodes of what it reads
-  // times the places they are found by (its lines and closing braces) over
-  // 12. A literal is one node and the program of one three, so a literal
-  // with 1,199 places, or a program with 399, costs 100 more than the
-  // characters it is given.
   describe.each([
     ["an expression", expressionRead, 1_199, ["\n", "}"]],
     ["a program", programRead, 399, ["\n"]],
   ])("the budget of %s", (_what, read, places, kinds) => {
-    /** A text whose read costs `cost`, its places `place`. */
     const costing = (cost: number, place: string) =>
       `${literal(cost - 100 - places)}${place.repeat(places)}`
 
@@ -53,7 +42,6 @@ describe("expressionReader", () => {
       })
 
     it("counts the first line of a text as a place, so one more break than that is over the budget", () => {
-      // Costs MAX_EXPRESSION_WORK and a twelfth of a node, or a quarter for the program's three.
       const text = `${literal(MAX_EXPRESSION_WORK - 100 - places - 1)}${"\n".repeat(places + 1)}`
       expect(read(expressionReader(), text)).toBe(false)
     })
@@ -62,7 +50,6 @@ describe("expressionReader", () => {
       const reader = expressionReader()
       expect(read(reader, costing(3_000_000, "\n"))).toBe(true)
       expect(read(reader, costing(2_000_000, "\n"))).toBe(true)
-      // None left.
       expect(read(reader, costing(5_000, "\n"))).toBe(false)
       const over = expressionReader()
       expect(read(over, costing(3_000_000, "\n"))).toBe(true)
@@ -70,7 +57,6 @@ describe("expressionReader", () => {
     })
 
     it("reads a text as long as the budget, for the syntax error it gives, and leaves a longer one unread", () => {
-      // Unclosed, so it does not parse.
       expect(() => read(expressionReader(), `(${"a".repeat(MAX_EXPRESSION_WORK - 1)}`)).toThrow(
         SyntaxError,
       )
@@ -131,7 +117,6 @@ describe("expressionReader", () => {
     it("leaves a chain unread that runs acorn out of stack, by the error's type, as it does a count past the limit", () => {
       expect(whyUnread(expressionReader(), `${"a=>".repeat(20_000)}c`)).toBe("tooDeep")
       expect(whyUnread(expressionReader(), `${"a?b:".repeat(20_000)}c`)).toBe("tooDeep")
-      // A text acorn can't read for another reason is still its syntax error.
       expect(() => whyUnread(expressionReader(), "a=>(")).toThrow(SyntaxError)
     })
 
@@ -144,10 +129,6 @@ describe("expressionReader", () => {
   })
 })
 
-// What the budget counts of a tree is made by looking at each node's parts, and a flat expression
-// has as many parts to a node as an author writes: the most an engine spreads into a call is
-// about 124,000 under Node 24 and 638,000 under Bun 1.4. An expression that is long and nests
-// little is read, not left unread as too deep.
 describe("an expression of many parts", () => {
   const past = spreadLimit() + 1_000
 
@@ -159,9 +140,6 @@ describe("an expression of many parts", () => {
     expect(whyUnread(expressionReader(), flat(past))).toBeUndefined()
   })
 
-  // Only acorn's own `RangeError` says an expression nests too deep. The budget's check, which comes
-  // after, reads the text through its iterator: a text whose iterator throws one stands for a
-  // `RangeError` of the reader's own, which is no nesting and is thrown as what it is.
   it("is not left unread as too deep for a RangeError of the reader's own, after acorn read it", () => {
     const text = Object.assign(new String("[1]"), {
       [Symbol.iterator]: (): never => {

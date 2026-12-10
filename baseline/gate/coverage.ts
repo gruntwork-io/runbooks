@@ -1,32 +1,3 @@
-/**
- * The block coverage matrix: every block in the registry, by the
- * interactions a runbook's author relies on, each cell naming the tests
- * that cover it, or uncovered:
- *
- *   just gate-coverage   (bun baseline/gate/coverage.ts)
- *
- * prints it as markdown, with its totals.
- *
- * A cell is covered two ways:
- *
- * - By a fixture, found by reading it: each runbook a client runs
- *   (`STEP_3_FIXTURES`, which `runbooks test`, `runbooks mcp` and the
- *   window run, and the gate's `FIXTURES`, which `runbooks test` runs) is
- *   parsed with the registry, and each test case's steps say which blocks
- *   run. A reference the parser made an edge of, between two blocks that
- *   both run in one test case, covers both ends; a block a step expects
- *   `blocked` covers its wait; a block inside a page block (a chapter) that
- *   runs covers its chapter.
- * - By a test the ledger names (`LEDGER`, in ./coverageLedger.ts), by its
- *   file and title: one that drives that block, or, marked `class`, a toy of
- *   its class through the engine. Each named test must be a test in its
- *   file that runs and asserts, and a block's own must be in its folder or
- *   an e2e spec that names it (`ledgerProblems`).
- *
- * An alias's cell no test of its own covers is covered as the block it
- * names, if that block's is: the same block, with a prop or more locked.
- * A cell a block's class can't take part in is not applicable (`appliesTo`).
- */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -63,7 +34,6 @@ import { patchedFixtures } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 
-/** The interactions, in the matrix's column order. */
 export const INTERACTIONS = [
   "reads",
   "formFeedsTask",
@@ -79,7 +49,6 @@ export const INTERACTIONS = [
 ] as const
 export type Interaction = (typeof INTERACTIONS)[number]
 
-/** Each interaction as the matrix's header and legend say it. */
 export const INTERACTION_TEXT: {
   readonly [I in Interaction]: { readonly head: string; readonly means: string }
 } = {
@@ -123,13 +92,11 @@ export const INTERACTION_TEXT: {
 
 const effectsOf = (block: AnyBlock): ReadonlyArray<MachineEffect> => block.effects
 
-/** The capability each of a block's references asks of the block it names. */
 const referenceCapabilities = (block: AnyBlock): ReadonlyArray<unknown> =>
   Object.values(block.references).map((reference: unknown) =>
     Predicate.hasProperty(reference, "capability") ? reference.capability : reference,
   )
 
-/** Whether `block` can take part in `interaction`, as its class and what it declares allow. */
 function takesPart(block: AnyBlock, interaction: Interaction): boolean {
   const cls = block.class
   switch (interaction) {
@@ -160,15 +127,12 @@ function takesPart(block: AnyBlock, interaction: Interaction): boolean {
   }
 }
 
-/** Whether the block `tag` names, any of its variants, can take part in `interaction`. */
 export const appliesTo = (reg: Registry, tag: string, interaction: Interaction): boolean =>
   blocksOf(reg, tag).some((block) => takesPart(block, interaction))
 
-/** What covers a cell: a fixture's test case, or a test the ledger names. */
 export type Evidence =
   | {
       readonly kind: "fixture"
-      /** The fixture's folder, from the root. */
       readonly folder: string
       readonly testCase: string
     }
@@ -179,23 +143,16 @@ export type Evidence =
       readonly level: "block" | "class"
     }
 
-/** Which clients run a fixture's test cases. */
 export interface Clients {
   readonly cli: boolean
   readonly mcp: (testCase: string) => boolean
   readonly window: boolean
 }
 
-/** A fixture's clients, and the root its folder is read under. */
 interface Surfaces extends Clients {
   readonly root: string
 }
 
-/**
- * Each fixture a client runs, by its folder, with the clients that run
- * it: step 3's from the tree, and the gate's others from `gateRoot`, where
- * the gate's patches are applied, as `runbooks test` runs them there.
- */
 function fixtureSurfaces(gateRoot: string): ReadonlyMap<string, Surfaces> {
   const surfaces = new Map<string, Surfaces>()
   for (const file of STEP_3_FIXTURES) {
@@ -221,11 +178,6 @@ function fixtureSurfaces(gateRoot: string): ReadonlyMap<string, Surfaces> {
   return surfaces
 }
 
-/**
- * How a step ends, as its test case expects: `ran` for one that runs, as a
- * pass, warning or failure; `ready` for a block no test runs (one that
- * pushes) that would run; `none` for one skipped, hidden or misconfigured.
- */
 type Ending = "ran" | "blocked" | "ready" | "none"
 
 const endingOf = (expect: ExpectedStatus): Ending => {
@@ -249,16 +201,9 @@ const endingOf = (expect: ExpectedStatus): Ending => {
   }
 }
 
-/** The node a step names: the first block with its id, as written or not, as the runner finds it. */
 const nodeOf = (document: RunbookDocument, id: string): BlockNode | undefined =>
   document.blocks.find((node) => node.id === id || node.idAsWritten === id)
 
-/**
- * How each block ends in `testCase`, by its index. A test with no steps
- * runs each block with an id once; a form only when its inputs name it,
- * as one they don't name may be left needing input. A display block is
- * drawn unless a step skips it.
- */
 function endingsOf(document: RunbookDocument, testCase: TestCase): ReadonlyMap<number, Ending> {
   const endings = new Map<number, Ending>()
   const steps = testCase.steps ?? []
@@ -277,7 +222,6 @@ function endingsOf(document: RunbookDocument, testCase: TestCase): ReadonlyMap<n
       endings.set(node.index, "ran")
     }
   }
-  // A form the inputs fill, though no step names it: `runbooks test` gives its readers the values as typed.
   for (const node of document.blocks)
     if (
       node.class === "form" &&
@@ -292,7 +236,6 @@ function endingsOf(document: RunbookDocument, testCase: TestCase): ReadonlyMap<n
   return endings
 }
 
-/** Each block's index inside a page block (a chapter), with the page block's. */
 function inPages(document: RunbookDocument): ReadonlyMap<number, number> {
   const inside = new Map<number, number>()
   const walk = (node: TreeNode, page: number | undefined) => {
@@ -310,7 +253,6 @@ function inPages(document: RunbookDocument): ReadonlyMap<number, number> {
   return inside
 }
 
-/** Which interaction an edge between `from` and `to` is: none for `dependsOn`, which only waits. */
 function edgeInteractions(
   from: BlockNode,
   to: BlockNode,
@@ -322,7 +264,6 @@ function edgeInteractions(
   return ["reads"]
 }
 
-/** Every cell's evidence a fixture gives, by tag, then interaction. */
 export type Found = Map<string, Map<Interaction, Evidence[]>>
 
 const note = (found: Found, tag: string, interaction: Interaction, evidence: Evidence) => {
@@ -333,16 +274,11 @@ const note = (found: Found, tag: string, interaction: Interaction, evidence: Evi
   if (!cell.some((e) => JSON.stringify(e) === JSON.stringify(evidence))) cell.push(evidence)
 }
 
-/** A fixture the matrix could not read, and why. */
 export interface Unread {
   readonly folder: string
   readonly why: string
 }
 
-/**
- * Notes in `found` what `tests`, the test cases of the fixture in
- * `folder`, cover of `document`, its runbook, as `clients` run them.
- */
 export function noteFixture(
   found: Found,
   folder: string,
@@ -380,7 +316,6 @@ export function noteFixture(
         note(found, to.tag, interaction, evidence)
       }
     }
-    // A show condition makes no edge, and reads the block it names.
     for (const node of document.blocks) {
       if (node.showWhen === undefined || !endings.has(node.index)) continue
       const shownBy = nodeOf(document, node.showWhen.block)
@@ -388,7 +323,6 @@ export function noteFixture(
       note(found, node.tag, "reads", evidence)
       note(found, shownBy.tag, "reads", evidence)
     }
-    // A task's own form, written inside it: its values are the task's.
     for (const node of document.blocks) {
       if (node.nestedIn === undefined || !ran(node.nestedIn)) continue
       const task = document.blocks[node.nestedIn]
@@ -425,15 +359,11 @@ const fixtureEvidence = Effect.fnUntraced(function* (reg: Registry, gateRoot: st
   return { found, unread: unread as ReadonlyArray<Unread> }
 })
 
-/** The test files the ledger names, as its check reads them. */
 export interface TestFiles {
-  /** A file's text, by its path from the root, or undefined where there is no such file. */
   readonly text: (file: string) => string | undefined
-  /** Whether Playwright runs the spec at that path (`playwrightRuns`). */
   readonly runs: (file: string) => boolean
 }
 
-/** The repository's own test files. */
 export async function repoTestFiles(): Promise<TestFiles> {
   return {
     text: (file) => {
@@ -444,32 +374,14 @@ export async function repoTestFiles(): Promise<TestFiles> {
   }
 }
 
-/** The block a tag names, or the one its alias names: the tag its folder is named for. */
 const baseTagOf = (reg: Registry, tag: string): string => {
   const entry = reg[tag]
   return entry !== undefined && isAlias(entry) ? entry.of : tag
 }
 
-/**
- * Whether `code`, a test's text with its comments blanked, names a block:
- * its tag as a word, as `<Inputs` or a title does, or its folder in a path,
- * as `blocks/inputs` or `"blocks", "inputs"` to `path.join`.
- */
 const namesBlock = (code: string, tag: string, folder: string): boolean =>
   new RegExp(`\\b${tag}\\b|\\bblocks(?:/|["'\`]\\s*,\\s*["'\`])${folder}\\b`, "u").test(code)
 
-/**
- * What is wrong with `ledger`, one line each: a file that isn't there, a
- * test that is no test that runs and asserts (`caseFaultOf`: a describe,
- * a skipped or todo test, one left unrun by a focused `only`, a title in
- * a comment or string, a body that
- * asserts nothing), an e2e file Playwright doesn't run, a tag the registry
- * doesn't have, and a test that isn't its block's. A block's test is in
- * its folder, or is an e2e test that names the block, as a spec drives
- * several: in what it reaches (`reachedBy`), its own text, its describes'
- * titles and the constants and helpers of its file it uses. Another test
- * of its spec naming the block doesn't make it the block's.
- */
 export function ledgerProblems(
   reg: Registry,
   files: TestFiles,
@@ -483,7 +395,6 @@ export function ledgerProblems(
     const fault = caseFaultOf(source, entry.title, entry.file)
     const code = codeOf(source, entry.file)
     const span = caseIn(code, entry.title)
-    // A title that is no test is faulted above, and is not also called another block's.
     const named = span === undefined ? code.text : reachedBy(code, span)
     const inE2e = entry.file.startsWith("e2e/")
     return [
@@ -505,17 +416,6 @@ export function ledgerProblems(
   })
 }
 
-/**
- * What is wrong with the specs `notDriven` (NOT_DRIVEN) says open each
- * fixture of a block the window's step 3 spec does not drive, one line
- * each: a spec that isn't there, one in e2e/ that Playwright doesn't run,
- * and a fixture that no test of its spec that runs and asserts names
- * (`caseNamingFaultOf`, by the rules `ledgerProblems` holds a ledger's test
- * to: a name in a comment or outside a test, a skipped test or one left
- * unrun by a focused `only`, a body that
- * asserts nothing). A fixture of an entry's `opens` is the entry's `spec`'s,
- * and one of its `openedBy` is the spec it gives.
- */
 export function notDrivenOpenProblems(
   files: TestFiles,
   notDriven: Readonly<Record<string, NotDriven>> = NOT_DRIVEN,
@@ -542,19 +442,15 @@ export function notDrivenOpenProblems(
   })
 }
 
-/** A cell of the matrix. */
 export type Cell =
   | { readonly kind: "na" }
   | { readonly kind: "covered"; readonly by: ReadonlyArray<Evidence> }
-  /** Only a toy of its class covers it, through the engine. */
   | { readonly kind: "class"; readonly by: ReadonlyArray<Evidence> }
-  /** An alias's, covered only as the block it names: the same block, a prop or more locked. */
   | { readonly kind: "alias"; readonly of: string }
   | { readonly kind: "uncovered" }
 
 export type Matrix = ReadonlyMap<string, ReadonlyMap<Interaction, Cell>>
 
-/** The tests the ledger names for `tag`'s `interaction`: its own, then its classes'. */
 function ledgerEvidence(
   reg: Registry,
   ledger: ReadonlyArray<LedgerEntry>,
@@ -574,7 +470,6 @@ function ledgerEvidence(
   return { own, ofClass }
 }
 
-/** The matrix, from the fixtures' evidence and the ledger's. */
 export function buildMatrix(
   reg: Registry,
   found: Found,
@@ -585,7 +480,6 @@ export function buildMatrix(
     const entry = reg[tag]
     return entry !== undefined && isAlias(entry) ? entry.of : undefined
   }
-  // Each alias after the block it names, whose cells it may take.
   const tags = Object.keys(reg).sort(
     (a, b) =>
       Number(aliasOf(a) !== undefined) - Number(aliasOf(b) !== undefined) || a.localeCompare(b),
@@ -617,36 +511,26 @@ export function buildMatrix(
   return new Map([...matrix].sort(([a], [b]) => a.localeCompare(b)))
 }
 
-/** How many cells of `matrix` are of each kind. */
 export function totals(matrix: Matrix): { readonly [K in Cell["kind"]]: number } {
   const counts = { na: 0, covered: 0, class: 0, alias: 0, uncovered: 0 }
   for (const row of matrix.values()) for (const cell of row.values()) counts[cell.kind]++
   return counts
 }
 
-/** The interactions that aren't a client running a fixture. */
 const NOT_CLIENTS: ReadonlyArray<Interaction> = INTERACTIONS.filter(
   (interaction) => interaction !== "cli" && interaction !== "mcp" && interaction !== "window",
 )
 
-/**
- * Each block whose row covers no interaction but a client running it: no
- * test of it reading or being read, feeding or being fed, waiting, reset,
- * reloaded, trusted or in a chapter.
- */
 export const emptyRows = (matrix: Matrix): ReadonlyArray<string> =>
   [...matrix].flatMap(([tag, row]) =>
     NOT_CLIENTS.some((interaction) => row.get(interaction)?.kind === "covered") ? [] : [tag],
   )
 
-/** Where the tests that cover a cell no fixture does are named. */
 export const LEDGER_FILE = "baseline/gate/coverageLedger.ts"
 
-/** A block whose row covers no interaction but a client running it, and what to add. */
 export const emptyRowMessage = (tag: string): string =>
   `${tag}: no fixture or test of it covers an interaction but a client running it. Add a fixture where it reads or is read, waits, or runs in a chapter, or name its test of a reset, reload or trust in ${LEDGER_FILE}.`
 
-/** Each cell no fixture or test covers, with its block's tag and its interaction. */
 export const uncoveredCells = (
   matrix: Matrix,
 ): ReadonlyArray<{ readonly tag: string; readonly interaction: Interaction }> =>
@@ -656,20 +540,12 @@ export const uncoveredCells = (
     ),
   )
 
-/** A cell nothing covers, and what to add. */
 export const uncoveredMessage = ({
   tag,
   interaction,
 }: ReturnType<typeof uncoveredCells>[number]): string =>
   `${tag}, ${interaction}: no fixture or test covers it (${INTERACTION_TEXT[interaction].head}). Add a fixture that does, or name a test of it in ${LEDGER_FILE} with ${interaction} in its covers.`
 
-/**
- * What is wrong with the matrix and what it reads, one line each, each
- * saying what to change: a fixture it couldn't read, a ledger entry that
- * doesn't hold, a spec that doesn't open a fixture NOT_DRIVEN says it does
- * (`notDrivenOpenProblems`), a block whose row covers no interaction but a client
- * running it, and a cell nothing covers.
- */
 export function coverageProblems(
   reg: Registry,
   found: Found,
@@ -700,7 +576,6 @@ const MARK: { readonly [K in Cell["kind"]]: string } = {
   uncovered: "**no**",
 }
 
-/** The matrix as markdown: the table, the legend, the totals, then each cell's tests. */
 export function toMarkdown(matrix: Matrix): string {
   const head = `| Block | ${INTERACTIONS.map((i) => INTERACTION_TEXT[i].head).join(" | ")} |`
   const rule = `|---|${INTERACTIONS.map(() => "---").join("|")}|`
@@ -741,7 +616,6 @@ export function toMarkdown(matrix: Matrix): string {
   ].join("\n")
 }
 
-/** What every fixture covers, and each it couldn't read, the gate's read as it patches them. */
 export async function readFixtures(
   reg: Registry,
 ): Promise<{ readonly found: Found; readonly unread: ReadonlyArray<Unread> }> {

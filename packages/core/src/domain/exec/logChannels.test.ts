@@ -8,6 +8,7 @@ import {
   orderLogChannelLines,
   tagLogLine,
 } from "./logChannels.ts"
+import { LOGGING_FUNCTIONS } from "./script.ts"
 
 describe("LOG_CHANNELS", () => {
   it("names RUNBOOK_LOG, for the helpers, and then one RUNBOOK_<LEVEL>_LOG file per level", () => {
@@ -65,6 +66,19 @@ describe("tagLogLine", () => {
     expect(tagLogLine("x=1", "DEBUG", at)).toBe("[2026-09-30T12:00:00Z] [DEBUG] x=1")
   })
 
+  it.each(["info", "warn", "error", "debug"])(
+    "leaves the line the bash helper log_%s writes alone, in another level's file",
+    (level) => {
+      const ran = Bun.spawnSync(
+        ["bash", "-c", `${LOGGING_FUNCTIONS}\nlog_${level} "from the helper"`],
+        { env: { ...process.env, RUNBOOK_LOG: "", DEBUG: "true" } },
+      )
+      const line = ran.stderr.toString().trimEnd()
+      expect(line).toContain("from the helper")
+      expect(tagLogLine(line, level === "error" ? "INFO" : "ERROR", at)).toBe(line)
+    },
+  )
+
   it("leaves a helper's line alone, whatever file it is in", () => {
     const line = "[2026-09-30T11:59:59Z] [INFO]  from log_info"
     expect(tagLogLine(line, "INFO", at)).toBe(line)
@@ -72,7 +86,6 @@ describe("tagLogLine", () => {
   })
 
   it("tags a line that only looks like a log line, so the file's level wins", () => {
-    // Unprefixed, "[INFO] ..." would parse as an INFO line in the log view.
     expect(tagLogLine("[INFO] tool says hi", "ERROR", at)).toBe(
       "[2026-09-30T12:00:00Z] [ERROR] [INFO] tool says hi",
     )
@@ -140,7 +153,6 @@ describe("orderLogChannelLines", () => {
           level: "INFO",
           text: "[2026-09-30T12:00:00Z] [INFO]  start\n[2026-09-30T12:00:09Z] [INFO]  done\n",
         },
-        // No helper lines at all, and a last line with no newline.
         {
           level: "ERROR",
           text: "raw one\nraw two",

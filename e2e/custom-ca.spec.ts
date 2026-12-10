@@ -1,29 +1,10 @@
-/**
- * The custom CA certificate setting, end to end: the Custom CA Certificate
- * menu item opens the window's dialog, Choose File… asks main, which shows
- * the OS's file dialog (stubbed in main to pick the fixture CA), trusts it
- * in main's node:tls and hands it on to scripts through the CA bundle
- * variables, and saves the setting. A relaunch trusts it from start, and
- * Remove stops trusting it (packages/app-main/src/system/trust.ts,
- * customCaChoice.ts; packages/app-renderer/src/system/customCaDialog.tsx).
- * New: the dialog lists what main trusts, though the file is removed after
- * it was chosen.
- *
- * Ported from the old app's electron/e2e/custom-ca.spec.ts. As there, the
- * first launch opens the dialog from the Header's Menu, and the second
- * from the native menu's item. The old dialog shows the path shortened
- * (~/...); this app's shows it in full, and in full on hover too,
- * which is what both check.
- *
- * Runs against the build in app-out/: `just build` builds it first.
- */
 import { X509Certificate } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { ElectronApplication } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
-import { expect, test } from "./fixtures.ts"
+import { expect, test, dialogPicks } from "./fixtures.ts"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const CA_FILE = path.join(ROOT, "testdata/test-fixtures/tls/ca.pem")
@@ -34,7 +15,6 @@ const CA_NAME = "Runbooks TLS Test Fixture CA"
 // Start without the CA bundle variables, whatever the machine's environment has.
 const ENV = { SSL_CERT_FILE: "", GIT_SSL_CAINFO: "" }
 
-/** What main trusts and hands on: whether its default CA list has the fixture CA, and GIT_SSL_CAINFO. */
 const mainTrust = (app: ElectronApplication) =>
   readFromMain(
     app,
@@ -48,7 +28,6 @@ const mainTrust = (app: ElectronApplication) =>
     CA_PEM,
   )
 
-/** Clicks the native menu's Custom CA Certificate… item. */
 const openFromMenu = (app: ElectronApplication) =>
   runInMain(
     app,
@@ -69,14 +48,7 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
   const first = await launch({ env: ENV })
   expect(await mainTrust(first.app)).toEqual({ trusted: false, gitCaInfo: "" })
 
-  // The native file dialog can't be driven: make it pick the fixture CA.
-  await runInMain(
-    first.app,
-    ({ dialog }, file) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never
-    },
-    CA_FILE,
-  )
+  await dialogPicks(first.app, CA_FILE)
 
   await first.page.getByRole("button", { name: "Menu" }).click()
   await first.page.getByRole("menuitem", { name: "Custom CA Certificate…" }).click()
@@ -92,7 +64,6 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
   await first.app.close()
 
   const second = await launch({ env: ENV })
-  // Trusted from start: main serves the window's launch once it is.
   expect(await mainTrust(second.app)).toEqual({ trusted: true, gitCaInfo: bundle })
 
   await openFromMenu(second.app)
@@ -104,7 +75,6 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
 
   // Back to the environment it started with, where an empty value counts as unset.
   await expect.poll(() => mainTrust(second.app)).toEqual({ trusted: false, gitCaInfo: null })
-  // Kept for scripts that are still running, without the custom CA.
   expect(fs.readFileSync(bundle, "utf8")).not.toContain(CA_PEM)
 })
 
@@ -115,13 +85,7 @@ test("lists the certificates main trusts, though the file is removed after it wa
   const copy = path.join(userDataDir, "corp-ca.pem")
   fs.copyFileSync(CA_FILE, copy)
   const { app, page } = await launch({ env: ENV })
-  await runInMain(
-    app,
-    ({ dialog }, file) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never
-    },
-    copy,
-  )
+  await dialogPicks(app, copy)
   await openFromMenu(app)
   const shown = page.getByRole("dialog", { name: "Custom CA Certificate" })
   await shown.getByRole("button", { name: "Choose File…" }).click()
