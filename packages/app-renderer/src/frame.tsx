@@ -53,6 +53,7 @@ import {
   type QuestionView,
   type ShownView,
   describeShowCondition,
+  takenInInstructionMode,
   whyUnreached,
   foldedFindings,
 } from "@runbooks/core/protocol"
@@ -219,22 +220,6 @@ function showWhenOf(block: Configured): ShowCondition | undefined {
     default: {
       const unhandled: never = block
       throw new Error(`The frame has no show condition of ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}
-
-function takenInInstructionMode(request: ViewRequest): boolean {
-  switch (request._tag) {
-    case "SetValues":
-      return true
-    case "RunBlock":
-    case "CancelBlock":
-    case "ResetBlock":
-    case "ActOnCredential":
-      return false
-    default: {
-      const unhandled: never = request
-      return unhandled
     }
   }
 }

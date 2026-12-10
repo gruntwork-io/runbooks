@@ -984,7 +984,7 @@ export interface Credentials {
     kept: ReadonlySet<BlockId>,
   ) => Effect.Effect<void>
   readonly storeSizes: () => Readonly<Record<string, number>>
-  readonly syncRows: (emit: (event: EngineEvent) => void) => ReadonlyArray<Asked>
+  readonly syncRows: (emit: (event: EngineEvent) => void, ask: boolean) => ReadonlyArray<Asked>
   readonly check: (asked: ReadonlyArray<Asked>) => Effect.Effect<void>
   readonly roleEnv: (index: number) => ReadonlyMap<string, string>
   readonly recheck: (index: number, roles: ReadonlyArray<string>) => Effect.Effect<void>
@@ -1185,7 +1185,7 @@ export function makeCredentials(
     })
   }
 
-  const syncRows = (emit: (event: EngineEvent) => void): ReadonlyArray<Asked> =>
+  const syncRows = (emit: (event: EngineEvent) => void, ask: boolean): ReadonlyArray<Asked> =>
     Array.from(credentials.values()).flatMap((credential): ReadonlyArray<Asked> => {
       const { state } = credential
       if (state?._tag !== "Ready" && state?._tag !== "SigningInTo") return []
@@ -1196,7 +1196,7 @@ export function makeCredentials(
         credential.state = next
         emit({ _tag: "CredentialChanged", block: credential.slot.id, state: next })
       }
-      if (state._tag !== "Ready") return []
+      if (state._tag !== "Ready" || !ask) return []
       const again = credential.askAll
       credential.askAll = false
       const targets = rows.flatMap(({ role, id, status }) =>

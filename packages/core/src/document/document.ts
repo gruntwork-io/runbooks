@@ -12,7 +12,7 @@ import {
 import { templateText } from "@runbooks/blocks-core/form"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { PatternScope } from "../domain/boilerplate/goRegex.ts"
-import { byPlace, ConfigError, ConfigWarning, Span } from "./configError.ts"
+import { ConfigError, ConfigWarning, Span } from "./configError.ts"
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
 import type { FileFact } from "./files.ts"
@@ -251,13 +251,3 @@ export type ParseResult =
       readonly errors: readonly [ConfigError, ...ReadonlyArray<ConfigError>]
       readonly warnings: ReadonlyArray<ConfigWarning>
     }
-
-export function configErrors(result: ParseResult): ReadonlyArray<ConfigError> {
-  if (result._tag === "Invalid") return result.errors
-  const { document } = result
-  return [
-    ...new Set(
-      document.blocks.flatMap((node) => (node._tag === "Misconfigured" ? node.errors : [])),
-    ),
-  ].sort(byPlace(document.file))
-}

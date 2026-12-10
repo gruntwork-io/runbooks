@@ -1,6 +1,7 @@
-import { Predicate, Result, Schema } from "effect"
+import { Result, Schema } from "effect"
 import { RunbookPath, type RunbookTexts } from "@runbooks/blocks-core/contract"
 import { readYamlData } from "../../document/yamlData.ts"
+import { readDependencies } from "./config.ts"
 import { boilerplateFileIn, joinedPath } from "./formSpec.ts"
 
 const toPath = Schema.decodeSync(RunbookPath)
@@ -13,11 +14,10 @@ const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 function templateUrls(config: string): ReadonlyArray<string> {
   const read = readYamlData(config)
   if (Result.isFailure(read)) return []
-  const data = read.success
-  const dependencies = Predicate.isObject(data) ? data["dependencies"] : undefined
-  if (!Array.isArray(dependencies)) return []
-  return dependencies.flatMap((entry: unknown) => {
-    const url = Predicate.isObject(entry) ? entry["template-url"] : undefined
+  const dependencies = readDependencies(read.success)
+  if (Result.isFailure(dependencies)) return []
+  return (dependencies.success.dependencies ?? []).flatMap((entry) => {
+    const url = entry["template-url"]
     return typeof url === "string" ? [url] : []
   })
 }
@@ -25,10 +25,10 @@ function templateUrls(config: string): ReadonlyArray<string> {
 const isIn = (inner: string, folder: string) =>
   folder === "." || inner === folder || inner.startsWith(`${folder}/`)
 
-export function dependencyFolders(
+function reachedFolders(
   template: string,
   texts: RunbookTexts,
-): ReadonlyArray<RunbookPath> {
+): { readonly visited: ReadonlyArray<string>; readonly named: ReadonlyArray<string> } {
   const visited: string[] = [template]
   const named: string[] = []
   for (let at = 0; at < visited.length; at++) {
@@ -46,5 +46,25 @@ export function dependencyFolders(
         named.push(dependency)
     }
   }
-  return named.map((folder) => toPath(folder))
+  return { visited, named }
+}
+
+export function dependencyFolders(
+  template: string,
+  texts: RunbookTexts,
+): ReadonlyArray<RunbookPath> {
+  return reachedFolders(template, texts).named.map((folder) => toPath(folder))
+}
+
+export function dependencyConfigs(
+  template: string,
+  texts: RunbookTexts,
+): ReadonlyArray<{ readonly file: string; readonly text: string }> {
+  return reachedFolders(template, texts)
+    .visited.slice(1)
+    .flatMap((folder) => {
+      const file = joinedPath(folder, "boilerplate.yml")
+      const text = texts.get(file)
+      return text === undefined ? [] : [{ file, text }]
+    })
 }

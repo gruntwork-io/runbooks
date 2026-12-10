@@ -21,6 +21,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asTask } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
+import { SettingsStore } from "./settings.ts"
 import {
   type ApprovalId,
   Caller,
@@ -166,7 +167,7 @@ const machineOf = (runbook: string): Machine => ({
 
 const withEngine = <A, E>(
   runbook: string,
-  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  program: Effect.Effect<A, E, Engine | Caller | FileSystem | SettingsStore>,
   settings: SettingsChange = {},
   machine: Machine = machineOf(runbook),
 ): Promise<A> =>
@@ -312,6 +313,81 @@ describe("a task's next files", () => {
         expect((yield* rb.getNextFiles).files).toEqual([])
       }),
     )
+  })
+
+  describe("in instruction mode", () => {
+    const WITH_OTHER = [
+      CONFIG,
+      '<Writer id="gen" inputsId={["cfg"]} />',
+      form('<Form id="other">', ["- name: note", "  type: string", '  default: ""']),
+    ].join("\n\n")
+
+    it("render nothing, keep what they showed while nothing they read changes, drop it once a value they read changes, and render by themselves once the mode is off", async () => {
+      await withEngine(
+        WITH_OTHER,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const engine = yield* Engine
+          const settings = yield* SettingsStore
+          expect((yield* rb.start())._tag).toBe("Started")
+          expect((yield* rb.wait).status).toEqual({ _tag: "Done", outcome: "success" })
+          expect((yield* rb.rendered()).files).toEqual([])
+          const before = yield* rb.state
+          const renders = rendersInto.length
+          yield* settings.change({ instructionMode: true })
+          yield* engine.setValues({
+            session: rb.session,
+            block: blockId("other"),
+            values: { note: "hi" },
+          })
+          yield* Effect.sleep("300 millis")
+          expect(yield* rb.state).toEqual(before)
+          expect((yield* rb.getNextFiles).files).toEqual([])
+          yield* rb.set({ main: "two" })
+          yield* Effect.sleep("300 millis")
+          expect(rendersInto.length).toBe(renders)
+          expect(yield* rb.state).toBeUndefined()
+          expect(yield* Effect.flip(rb.getNextFiles)).toMatchObject({ _tag: "NoNextFiles" })
+          yield* settings.change({ instructionMode: false })
+          const next = yield* rb.rendered(before)
+          expect(rb.listed(next)).toEqual([
+            ["main.txt", "modified", ["deletion one", "addition two"]],
+          ])
+          expect(yield* rb.read("main.txt")).toBe("one\n")
+        }),
+      )
+    })
+
+    it("let a render already going when the mode turns on end as it would", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          const settings = yield* SettingsStore
+          expect((yield* rb.start())._tag).toBe("Started")
+          yield* rb.wait
+          const before = yield* rb.rendered()
+          const gate = yield* Deferred.make<void>()
+          renderGate = gate
+          yield* rb.set({ main: "two" })
+          expect(yield* rb.state).toEqual({ _tag: "Rendering" })
+          yield* settings.change({ instructionMode: true })
+          renderGate = undefined
+          yield* Deferred.succeed(gate, undefined)
+          const next = yield* rb.rendered(yield* rb.state)
+          expect(next.version).not.toBe(before.version)
+          expect(rb.listed(next)).toEqual([
+            ["main.txt", "modified", ["deletion one", "addition two"]],
+          ])
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              renderGate = undefined
+            }),
+          ),
+        ),
+      )
+    })
   })
 
   it("list a file the run before wrote that the render no longer gives as removed, and Update removes it", async () => {

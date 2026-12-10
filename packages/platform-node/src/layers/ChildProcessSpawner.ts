@@ -36,7 +36,7 @@ const STOPPED_GROUP_POLL_MS = 100
 
 const unfinished = new Set<(signal: NodeJS.Signals) => void>()
 
-const killUnfinished = (): void => {
+export const killUnfinished = (): void => {
   for (const signalGroup of unfinished) signalGroup("SIGKILL")
 }
 

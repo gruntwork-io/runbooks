@@ -334,6 +334,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             confirm: confirmAgentRuns,
           }),
         )
+        const instructionNow = Effect.map(
+          settings.get,
+          ({ settings: { instructionMode } }) => instructionMode,
+        )
         const base = baseEnvironment(options.processEnvironment, registry)
         const leftOut = leftOutOfBase(registry)
         const baseNow =
@@ -725,6 +729,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             network,
             rereadTrust,
             agents,
+            instructionMode: instructionNow,
             resume: Option.map(saved, (found) => resumeOf(document, found)),
             previousFinished: Option.map(previousFinished, (finished) => ({
               at: DateTime.makeUnsafe(finished.at),
@@ -915,12 +920,28 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         )
 
         yield* Effect.forkScoped(
-          Stream.runForEach(settings.watch, ({ settings: { agentAccess } }) =>
-            agentAccess
+          Stream.runForEach(settings.watch, ({ settings: { agentAccess, instructionMode } }) =>
+            agentAccess && !instructionMode
               ? Effect.void
               : Effect.forEach(openEntries(), ({ session }) => session.denyApprovals, {
                   discard: true,
                 }),
+          ),
+        )
+        let modeSeen = yield* instructionNow
+        yield* Effect.forkScoped(
+          Stream.runForEach(settings.watch, ({ settings: { instructionMode } }) =>
+            Effect.suspend(() => {
+              if (instructionMode === modeSeen) return Effect.void
+              modeSeen = instructionMode
+              return Effect.forEach(
+                openEntries(),
+                ({ session }) => session.instructionModeChanged,
+                {
+                  discard: true,
+                },
+              )
+            }),
           ),
         )
 

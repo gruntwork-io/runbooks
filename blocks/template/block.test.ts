@@ -478,6 +478,115 @@ describe("Template's contract", () => {
     ])
   })
 
+  it("refuses a dependency or skip_files setting Boilerplate refuses, in its config and in each dependency's the runbook holds, at its place there, once each", async () => {
+    const runbook = [
+      '<Template id="own" path="templates/own" />',
+      '<Template id="unit" path="templates/unit" />',
+      '<Template id="both" path="templates/both" />',
+      '<Template id="remote" path="templates/remote" />',
+    ].join("\n\n")
+    const blocks = await withSession(runbook, (s) => Effect.succeed(s.blocks), {
+      files: {
+        ...UNIT,
+        "templates/shared/boilerplate.yml":
+          "variables:\n  - name: Pick\n    type: enum\n    options: [{ value: a, label: A }]\n    default: a\n",
+        "templates/own/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: one",
+          "    skip: true",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: two",
+          "skip_files:",
+          "  - path: a.txt",
+          "    not_path: b.txt",
+        ].join("\n"),
+        "templates/own/dep/boilerplate.yml": "variables:\n  - name: Region\n    type: String\n",
+        "templates/both/boilerplate.yml": [
+          "skip_files:",
+          "  - path: a.txt",
+          "    not_path: b.txt",
+          "variables:",
+          "  - name: Region",
+          "    type: String",
+          "  - name: Region",
+        ].join("\n"),
+        "templates/remote/boilerplate.yml": dependingOn(
+          "git::https://example.invalid/org/repo.git//dep?ref=v1",
+        ),
+      },
+    })
+    const invalid = (file: string, problem: string) => [
+      "badProp",
+      `The YAML in ${file} isn't valid: ${problem}.`,
+    ]
+    const typeCase =
+      'the `type` of the field "Region" is `String`, which Boilerplate reads only in lowercase: write it as `string`'
+    const bothWays =
+      "each entry in `skip_files` takes a `path` or a `not_path`, not both: use two entries"
+    expect(errorsOf(blocks)).toEqual([
+      [
+        "own",
+        [
+          invalid(
+            "templates/own/boilerplate.yml",
+            'the `skip` of the dependency "dep" must be text, not `true`: write it in quotes, as "true"',
+          ),
+          invalid(
+            "templates/own/boilerplate.yml",
+            'two dependencies are named "dep": each dependency needs a name of its own',
+          ),
+          invalid("templates/own/boilerplate.yml", bothWays),
+          invalid("templates/own/dep/boilerplate.yml", typeCase),
+        ],
+      ],
+      [
+        "unit",
+        [
+          invalid(
+            "templates/shared/boilerplate.yml",
+            "the `options` of the field \"Pick\" in a dependency's own config must be a list of values, with no `{ value, label }` entry: Runbooks rewrites those for Boilerplate only in the template's own config",
+          ),
+        ],
+      ],
+      [
+        "both",
+        [
+          invalid("templates/both/boilerplate.yml", bothWays),
+          invalid("templates/both/boilerplate.yml", typeCase),
+          invalid(
+            "templates/both/boilerplate.yml",
+            'two fields are named "Region": each field needs a name of its own',
+          ),
+        ],
+      ],
+    ])
+    const placed = blocks.flatMap((block) =>
+      block._tag === "Misconfigured"
+        ? block.errors.map(({ location: { file, span, prop } }) => [
+            block.id,
+            file,
+            span.start.line,
+            span.start.column,
+            prop,
+          ])
+        : [],
+    )
+    expect(placed).toEqual([
+      ["own", "/rb/templates/own/boilerplate.yml", 6, 5, "path"],
+      ["own", "/rb/templates/own/boilerplate.yml", 7, 5, "path"],
+      ["own", "/rb/templates/own/boilerplate.yml", 11, 5, "path"],
+      ["own", "/rb/templates/own/dep/boilerplate.yml", 3, 5, "path"],
+      ["unit", "/rb/templates/shared/boilerplate.yml", 4, 5, "path"],
+      ["both", "/rb/templates/both/boilerplate.yml", 2, 5, "path"],
+      ["both", "/rb/templates/both/boilerplate.yml", 6, 5, "path"],
+      ["both", "/rb/templates/both/boilerplate.yml", 7, 5, "path"],
+    ])
+  })
+
   it("warns of a setting that does nothing in its config, at its place there, and shows its form without it", async () => {
     const { warnings, blocks } = await withSession(
       '<Template id="vpc" path="templates/vpc" />',

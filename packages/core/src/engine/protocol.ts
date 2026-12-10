@@ -1433,6 +1433,11 @@ export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", {
   reason: ForbiddenReason,
 }) {}
 
+export class InstructionModeOn extends Schema.TaggedError<InstructionModeOn>()(
+  "InstructionModeOn",
+  { command: Schema.String },
+) {}
+
 export class RunbookUnreadable extends Schema.TaggedError<RunbookUnreadable>()(
   "RunbookUnreadable",
   { path: Schema.String, message: Schema.String },
@@ -1450,7 +1455,19 @@ export class SettingsNotSaved extends Schema.TaggedError<SettingsNotSaved>()("Se
 const SessionError = UnknownSession
 const BlockError = Schema.Union([UnknownSession, UnknownBlock])
 const ClassError = Schema.Union([UnknownSession, UnknownBlock, WrongClass])
-const StartError = Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden])
+const RefusedInInstructionModeError = Schema.Union([
+  UnknownSession,
+  UnknownBlock,
+  WrongClass,
+  InstructionModeOn,
+])
+const StartError = Schema.Union([
+  UnknownSession,
+  UnknownBlock,
+  WrongClass,
+  Forbidden,
+  InstructionModeOn,
+])
 
 export const ShownChanged = Schema.TaggedStruct("ShownChanged", { shown: ShownView })
 
@@ -2027,7 +2044,14 @@ const LookupReplyJson = Schema.Json.check(
 export class Lookup extends Rpc.make("Lookup", {
   payload: { ...block, request: LookupRequestJson },
   success: LookupReplyJson,
-  error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, LookupRefused, LookupFailed]),
+  error: Schema.Union([
+    UnknownSession,
+    UnknownBlock,
+    Forbidden,
+    InstructionModeOn,
+    LookupRefused,
+    LookupFailed,
+  ]),
 }) {}
 
 export class PreviewMarkdown extends Rpc.make("PreviewMarkdown", {
@@ -2125,12 +2149,12 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
     ),
   },
   success: CancelResult,
-  error: ClassError,
+  error: RefusedInInstructionModeError,
 }) {}
 
 export class ResetBlock extends Rpc.make("ResetBlock", {
   payload: block,
-  error: ClassError,
+  error: RefusedInInstructionModeError,
 }) {}
 
 export class ReloadFiles extends Rpc.make("ReloadFiles", {
@@ -2169,7 +2193,7 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
 
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
   payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
-  error: Schema.Union([UnknownSession, UnknownApproval, Forbidden]),
+  error: Schema.Union([UnknownSession, UnknownApproval, Forbidden, InstructionModeOn]),
 }) {}
 
 export class GetSettings extends Rpc.make("GetSettings", {
@@ -2439,6 +2463,74 @@ export const PERSON_ONLY = [
   "TakeLaunchNotice",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]
+
+export type InstructionModeRequest =
+  | { readonly _tag: Exclude<EngineCommand["_tag"], "ResolveApproval"> }
+  | { readonly _tag: "ResolveApproval"; readonly approve: boolean }
+
+/** Instruction mode runs nothing, so nothing it starts may reach a machine, a login or a git host. */
+export function takenInInstructionMode(request: InstructionModeRequest): boolean {
+  switch (request._tag) {
+    case "RunBlock":
+    case "CancelBlock":
+    case "ResetBlock":
+    case "ActOnCredential":
+    case "Lookup":
+      return false
+    case "ResolveApproval":
+      return !request.approve
+    case "OpenSession":
+    case "CloseSession":
+    case "ListSessions":
+    case "GetSession":
+    case "GetDocument":
+    case "TrustSession":
+    case "ForgetTrust":
+    case "RenameSession":
+    case "ListSavedSessions":
+    case "ResumeSession":
+    case "ResetSession":
+    case "DeleteSavedSession":
+    case "LaunchRunbook":
+    case "GetSessionFolder":
+    case "Events":
+    case "ReadEvents":
+    case "GetBlock":
+    case "GetScriptFiles":
+    case "GetGeneratedFiles":
+    case "ReviewGeneratedFiles":
+    case "GetRepositories":
+    case "GetRepositoryChanges":
+    case "GetRepositoryInfo":
+    case "GetRepositoryFolder":
+    case "GetRepositoryFile":
+    case "GetNextFiles":
+    case "PreviewMarkdown":
+    case "SetValues":
+    case "EnterOutputs":
+    case "MarkDone":
+    case "ConfirmValues":
+    case "ReloadFiles":
+    case "WaitForBlock":
+    case "GetOutputs":
+    case "GetSettings":
+    case "ChangeSettings":
+    case "HideInRunbook":
+    case "WatchSettings":
+    case "WatchAgentListener":
+    case "WatchLoginPath":
+    case "SendWindowCommand":
+    case "WatchWindowCommands":
+    case "SendAppCommand":
+    case "WatchAppCommands":
+    case "OpenFromUrl":
+    case "InstallCli":
+    case "PickPath":
+    case "GetCustomCa":
+    case "TakeLaunchNotice":
+      return true
+  }
+}
 
 export const BASELINE_MCP_TOOLS = {
   list_sessions: "ListSessions",

@@ -1,13 +1,14 @@
-import { Effect, Semaphore } from "effect"
-import YAML from "yaml"
+import { Effect, Option, Result, Schema, Semaphore } from "effect"
 import { join } from "node:path"
 import type { GitLabTokenType } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import { readYamlData } from "../../document/yamlData.ts"
 import { buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
 import { DEFAULT_GITLAB_HOST, envTokenHost, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
+import { field, orAbsent } from "../git/tolerantFields.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { errorMessage } from "../../errors/message.ts"
 
@@ -218,32 +219,38 @@ export function resolveGlabConfigPaths(opts: {
   return paths.filter((p, i) => paths.indexOf(p) === i)
 }
 
-interface GlabConfig {
-  host?: unknown
-  hosts?: Record<string, { token?: unknown } | undefined>
-  use_keyring?: unknown
-}
+const GlabFlag = Schema.Union([Schema.Boolean, Schema.String])
+
+const GlabHost = Schema.Struct({
+  token: field(Schema.String),
+  is_oauth2: field(GlabFlag),
+  oauth2_expiry_date: field(Schema.Union([Schema.String, Schema.Date])),
+  use_keyring: field(GlabFlag),
+  api_protocol: field(Schema.String),
+})
+
+const GlabConfig = Schema.Struct({
+  host: field(Schema.String),
+  hosts: field(Schema.Record(Schema.String, orAbsent(Schema.NullOr(GlabHost)))),
+  use_keyring: field(GlabFlag),
+})
+type GlabConfig = typeof GlabConfig.Type
+
+const decodeGlabConfig = Schema.decodeUnknownOption(GlabConfig)
 
 /** glab tags a stored secret `!!null`, which a YAML load reads as null, so the tag goes first. */
-const parseGlabConfig = (yamlContent: string): GlabConfig | null => {
-  try {
-    return YAML.parse(yamlContent.replace(/!!null\s+/g, ""), {
-      logLevel: "silent",
-    }) as GlabConfig | null
-  } catch {
-    return null
-  }
-}
+const parseGlabConfig = (yamlContent: string): GlabConfig =>
+  Result.getSuccess(readYamlData(yamlContent.replace(/!!null\s+/g, ""))).pipe(
+    Option.flatMap(decodeGlabConfig),
+    Option.getOrElse((): GlabConfig => ({})),
+  )
 
 export function parseGlabToken(
   yamlContent: string,
   host: string = DEFAULT_GITLAB_HOST,
 ): string | undefined {
-  const token = parseGlabConfig(yamlContent)?.hosts?.[host]?.token
-  if (typeof token === "string" && token.trim().length > 0) {
-    return token.trim()
-  }
-  return undefined
+  const token = parseGlabConfig(yamlContent).hosts?.[host]?.token?.trim()
+  return token || undefined
 }
 
 export interface GlabHostMeta {
@@ -253,7 +260,7 @@ export interface GlabHostMeta {
   readonly apiProtocol?: string | undefined
 }
 
-const asBool = (value: unknown): boolean =>
+const asBool = (value: boolean | string | undefined): boolean =>
   value === true || (typeof value === "string" && value.trim().toLowerCase() === "true")
 
 /** glab writes the expiry as Go's time.Time.String(): `2006-01-02 15:04:05.999999999 -0700 MST`. */
@@ -273,16 +280,13 @@ export function readGlabHostMeta(yamlContent: string, host: string): GlabHostMet
   return hostMetaFromConfig(parseGlabConfig(yamlContent), host)
 }
 
-const hostMetaFromConfig = (parsed: GlabConfig | null, host: string): GlabHostMeta => {
-  const entry = (parsed?.hosts?.[host] ?? {}) as Record<string, unknown>
+const hostMetaFromConfig = (parsed: GlabConfig, host: string): GlabHostMeta => {
+  const entry = parsed.hosts?.[host]
   return {
-    isOAuth2: asBool(entry.is_oauth2),
-    oauth2ExpiryDate: parseGlabExpiry(entry.oauth2_expiry_date),
-    useKeyring: asBool(entry.use_keyring) || asBool(parsed?.use_keyring),
-    apiProtocol:
-      typeof entry.api_protocol === "string" && entry.api_protocol.trim().length > 0
-        ? entry.api_protocol.trim().toLowerCase()
-        : undefined,
+    isOAuth2: asBool(entry?.is_oauth2),
+    oauth2ExpiryDate: parseGlabExpiry(entry?.oauth2_expiry_date),
+    useKeyring: asBool(entry?.use_keyring) || asBool(parsed.use_keyring),
+    apiProtocol: entry?.api_protocol?.trim().toLowerCase() || undefined,
   }
 }
 
@@ -293,8 +297,8 @@ export interface GlabHostsInfo {
 
 export function enumerateGlabHosts(yamlContent: string): GlabHostsInfo {
   const parsed = parseGlabConfig(yamlContent)
-  const hosts = Object.keys(parsed?.hosts ?? {})
-  const declared = typeof parsed?.host === "string" ? parsed.host : undefined
+  const hosts = Object.keys(parsed.hosts ?? {})
+  const declared = parsed.host
   const defaultHost =
     declared && hosts.includes(declared) ? declared : (hosts[0] ?? DEFAULT_GITLAB_HOST)
   return { hosts, defaultHost }
@@ -332,7 +336,7 @@ export const detectConfigHosts = () =>
 export const detectHostMeta = (host: string) =>
   scanGlabConfigs((content) => {
     const parsed = parseGlabConfig(content)
-    if (!parsed?.hosts || !(host in parsed.hosts)) return undefined
+    if (!parsed.hosts || !Object.hasOwn(parsed.hosts, host)) return undefined
     return hostMetaFromConfig(parsed, host)
   })
 

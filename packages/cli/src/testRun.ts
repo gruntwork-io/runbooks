@@ -22,7 +22,6 @@ import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
-import type { ConfigError } from "@runbooks/core/document/configError"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { blockName } from "@runbooks/core/document/graph"
 import {
@@ -61,6 +60,7 @@ import {
 } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
+import type { AtOnce } from "./atOnce.ts"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
 import {
   type DocumentErrors,
@@ -96,6 +96,7 @@ interface RunOptions<R extends Registry> extends CaseOptions<R> {
   readonly appVersion: string
   readonly env: Readonly<Record<string, string>>
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
+  readonly atOnce?: AtOnce | undefined
 }
 
 type CaseCommand =
@@ -1072,8 +1073,8 @@ const expandedEnv = (env: Readonly<Record<string, string>>, folder: string) =>
     )
   })
 
-const engineFor = <R extends Registry>(
-  options: RunOptions<R>,
+export const engineFor = <R extends Registry>(
+  options: Pick<RunOptions<R>, "registry" | "appVersion" | "credentialProviders">,
   folder: string,
   environment: Readonly<Record<string, string>>,
   envPrefixes: ReadonlyMap<BlockId, string>,
@@ -1315,8 +1316,14 @@ const openInProcess =
   (env: Readonly<Record<string, string>>, envPrefixes: ReadonlyMap<BlockId, string>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem
-      const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-test-"), (dir) =>
-        Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
+      const folder = yield* Effect.acquireRelease(
+        fs
+          .mkdtemp("runbooks-test-")
+          .pipe(Effect.tap((dir) => Effect.sync(() => options.atOnce?.folders.add(dir)))),
+        (dir) =>
+          Effect.ignore(fs.rm(dir, { recursive: true, force: true })).pipe(
+            Effect.andThen(Effect.sync(() => options.atOnce?.folders.delete(dir))),
+          ),
       )
       const environment = { ...options.env, ...env }
       const engine = yield* Layer.build(engineFor(options, folder, environment, envPrefixes))
@@ -1526,17 +1533,12 @@ export const runCase = <R extends Registry, E, Q>(
     ),
   )
 
-export interface RanTests {
-  readonly tests: ReadonlyArray<TestCaseReport>
-  readonly errors: ReadonlyArray<ConfigError> | undefined
-}
-
 export const runTests = <R extends Registry>(
   options: RunOptions<R>,
   loaded: Loaded,
   tests: ReadonlyArray<TestCase>,
 ): Effect.Effect<
-  RanTests,
+  ReadonlyArray<TestCaseReport>,
   never,
   FileSystem | BoilerplateRenderer | GitClient | Exclude<ServicesOf<R>, Scope.Scope>
 > =>
@@ -1557,5 +1559,5 @@ export const runTests = <R extends Registry>(
       }
       reports.push(yield* runCase(options, loaded, test, openInProcess(options, loaded), shared))
     }
-    return { tests: reports, errors: shared.errors?.errors }
+    return reports
   })

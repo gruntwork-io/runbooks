@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { parseTestFile } from "@runbooks/cli/testFile"
-import { configErrors } from "@runbooks/core/document/document"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { version as RUNBOOKS_VERSION } from "../package.json" with { type: "json" }
 import { FIXTURES } from "./baseline.ts"
@@ -44,12 +44,12 @@ describe("the behaviour changes, against the tree", () => {
     expect(patchFiles()).toEqual(sorted(Object.keys(PATCHES)))
   })
 
-  it("pins each of the fifty-seven changes with a patch or an old e2e spec the map names it for, or says why nothing relies on it", () => {
+  it("pins each of the fifty-eight changes with a patch or an old e2e spec the map names it for, or says why nothing relies on it", () => {
     const pinned = new Set([
       ...Object.values(PATCHES).flat(),
       ...itemsOf(E2E_COUNTERPARTS).flatMap(({ item }) => ("change" in item ? [item.change] : [])),
     ])
-    expect(Object.keys(CHANGES)).toHaveLength(57)
+    expect(Object.keys(CHANGES)).toHaveLength(58)
     const neither = Object.entries(CHANGES)
       .filter(
         ([id, change]) =>

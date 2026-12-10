@@ -19,7 +19,7 @@ import {
   CredentialProviders,
   IdentityKind,
 } from "@runbooks/core/credential/provider"
-import { configErrors } from "@runbooks/core/document/document"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -785,6 +785,20 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       (view) => (view.credential?._tag === "Ready" ? view.credential.reach : undefined),
     )
 
+  const rowsNowWhen = (s: Opened, until: (rows: ReadonlyArray<ReachRow>) => boolean) =>
+    Effect.map(
+      viewWhen(
+        s,
+        "azure",
+        asCredential,
+        (view) =>
+          view.credential?._tag === "Ready" &&
+          view.credential.reach !== undefined &&
+          until(view.credential.reach),
+      ),
+      (view) => (view.credential?._tag === "Ready" ? view.credential.reach : undefined),
+    )
+
   const reaches = (s: Opened) => s.calls().filter((call) => call.method === "reach")
 
   it("shows a row for each role once it is Ready, checks the tenants it knows, and checks a role's tenant once its id is known", async () => {
@@ -826,6 +840,53 @@ describe("AzureAuth's tenant rows, against the fake", () => {
 
   const stateOf = (s: Opened) =>
     Effect.map(s.view("azure"), (view) => asCredential(view).credential)
+
+  it("checks no tenant while instruction mode is on, a role's id that changed among them, and checks it once the mode turns off", async () => {
+    const runbook = [
+      `<Form id="where">\n\`\`\`yaml\n- name: Billing\n  type: string\n  default: ${CONTOSO}\n\`\`\`\n</Form>`,
+      '<AzureAuth id="azure" title="Sign in to Azure" inputsId="where" detectCredentials={false} tenants={[{ role: "billing", id: "{{ .inputs.Billing }}", optional: true }]} />',
+    ].join("\n\n")
+    const seen = await trusted(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+          yield* s.client.ChangeSettings({ changes: { instructionMode: true } })
+          const where = { session: s.session, block: blockId("where") }
+          yield* s.client.SetValues({ ...where, values: { Billing: FABRIKAM } })
+          const changed = yield* rowsNowWhen(s, (rows) => rows[0]?.id === FABRIKAM)
+          yield* Effect.sleep("300 millis")
+          const whileOn = reaches(s).map((call) => call.params)
+          const stillReady = (yield* stateOf(s))?._tag
+          const rowWhileOn = (yield* rowsNowWhen(s, () => true))?.[0]
+          yield* s.client.ChangeSettings({ changes: { instructionMode: false } })
+          const after = yield* rowsWhen(s, (rows) => rows[0]?.status === "needsMfa")
+          return {
+            changed: changed?.[0],
+            rowWhileOn,
+            whileOn,
+            stillReady,
+            after,
+            checks: reaches(s).map((call) => call.params),
+          }
+        }),
+      {},
+      undefined,
+      AZURE_FAKE,
+      (provider) => provider,
+      "live",
+    )
+    expect(seen.whileOn).toEqual([{ level: "tenant", ids: [CONTOSO] }])
+    expect(seen.stillReady).toBe("Ready")
+    for (const row of [seen.changed, seen.rowWhileOn])
+      expect(row).toEqual({ role: "billing", id: FABRIKAM, status: "unchecked" })
+    expect(seen.after?.[0]).toMatchObject({ role: "billing", id: FABRIKAM, status: "needsMfa" })
+    expect(seen.checks).toEqual([
+      { level: "tenant", ids: [CONTOSO] },
+      { level: "tenant", ids: [FABRIKAM] },
+    ])
+  })
 
   it("asks about a tenant by the id as the runbook wrote it, trimmed, and shows the answer for that id", async () => {
     const written = FABRIKAM.toUpperCase()
@@ -2087,6 +2148,7 @@ const trusted = <A>(
   systemTrust?: SystemTrustShape,
   script: FakeScript = AZURE_FAKE,
   wrap: (provider: CredentialProvider) => CredentialProvider = (provider) => provider,
+  formValues?: "live",
 ): Promise<A> => {
   const calls: Array<Call> = []
   const started: Array<{ readonly [name: string]: string }> = []
@@ -2164,6 +2226,7 @@ const trusted = <A>(
             workingFolders: "/work",
             stateFolders: "/state",
             processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...environment },
+            ...(formValues === undefined ? {} : { formValues }),
           }),
         ),
         Effect.provide(

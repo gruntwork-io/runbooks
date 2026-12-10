@@ -1,5 +1,16 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, Stream } from "effect"
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Logger,
+  Option,
+  Redacted,
+  Result,
+  Schema,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import {
   BlockId,
@@ -102,7 +113,41 @@ const find = defineTask({
   }),
 })
 
-const registry = { ...TOY_REGISTRY, Find: find }
+const stuck = {
+  started: Deferred.makeUnsafe<void>(),
+  stopping: Deferred.makeUnsafe<void>(),
+  release: Deferred.makeUnsafe<void>(),
+  stopped: false,
+}
+
+const stuckTask = defineTask({
+  name: "Stuck",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({}),
+  paths: () => ({}),
+  run: () =>
+    Stream.fromEffectDrain(
+      Deferred.succeed(stuck.started, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() =>
+          Deferred.succeed(stuck.stopping, undefined).pipe(
+            Effect.andThen(Deferred.await(stuck.release)),
+            Effect.andThen(Effect.sync(() => (stuck.stopped = true))),
+          ),
+        ),
+      ),
+    ),
+  instruction: () => [],
+})
+
+const registry = { ...TOY_REGISTRY, Find: find, Stuck: stuckTask }
 
 const GIT_INFO: ProviderInfo = {
   methods: [
@@ -139,7 +184,10 @@ const git = (_config: ProviderConfig) => ({
   }),
 })
 
-const served = (runbook: string, options: { readonly testClock?: boolean } = {}) =>
+const served = (
+  runbook: string,
+  options: { readonly testClock?: boolean; readonly instructionMode?: true } = {},
+) =>
   EngineHandlers.pipe(
     Layer.provideMerge(
       Engine.layer({
@@ -150,7 +198,12 @@ const served = (runbook: string, options: { readonly testClock?: boolean } = {})
         processEnvironment: {},
       }),
     ),
-    Layer.provideMerge(testSettingsStore({ agentAccess: true })),
+    Layer.provideMerge(
+      testSettingsStore({
+        agentAccess: true,
+        ...(options.instructionMode === undefined ? {} : { instructionMode: true }),
+      }),
+    ),
     Layer.provideMerge(makeTestBoilerplate()),
     Layer.provideMerge(makeTestGitClient()),
     Layer.provide(testCredentialProviders({ git }, [])),
@@ -170,7 +223,11 @@ interface Clients {
 const withLookups = <A, E>(
   runbook: string,
   use: (clients: Clients) => Effect.Effect<A, E>,
-  options: { readonly testClock?: boolean; readonly untrusted?: true } = {},
+  options: {
+    readonly testClock?: boolean
+    readonly untrusted?: true
+    readonly instructionMode?: true
+  } = {},
 ): Promise<A> => {
   seen.length = 0
   stopped.length = 0
@@ -279,6 +336,54 @@ describe("a task's lookup, asked by a person", () => {
       }),
     )
   })
+
+  it("is refused in instruction mode, naming the mode, and the block answers nothing", async () => {
+    await withLookups(
+      '<Find id="find" />',
+      ({ person, session }) =>
+        Effect.gen(function* () {
+          const refused = yield* Effect.result(asks(person, session, { ask: "echo" }))
+          expect(Result.isFailure(refused) ? refused.failure : refused.success).toMatchObject({
+            _tag: "InstructionModeOn",
+            command: "Lookup",
+          })
+          expect(seen).toHaveLength(0)
+        }),
+      { instructionMode: true },
+    )
+  })
+
+  it("answers while a reset holds the session until the run it stops has ended", async () => {
+    stuck.started = Deferred.makeUnsafe<void>()
+    stuck.stopping = Deferred.makeUnsafe<void>()
+    stuck.release = Deferred.makeUnsafe<void>()
+    stuck.stopped = false
+    await withLookups('<Stuck id="stuck" />\n\n<Find id="find" />', ({ person, session }) =>
+      Effect.gen(function* () {
+        yield* person.RunBlock({ session, block: blockId("stuck") })
+        yield* Deferred.await(stuck.started)
+        const reset = yield* Effect.forkChild(
+          person.ResetBlock({ session, block: blockId("stuck") }),
+        )
+        yield* Deferred.await(stuck.stopping)
+        const releasing = yield* Effect.forkChild(
+          Effect.sleep("10 seconds").pipe(
+            Effect.andThen(Deferred.succeed(stuck.release, undefined)),
+          ),
+        )
+        const reply = yield* asks(person, session, { ask: "echo" })
+        const stoppedFirst = stuck.stopped
+        yield* Fiber.interrupt(releasing)
+        yield* Deferred.succeed(stuck.release, undefined)
+        yield* Fiber.join(reset)
+        expect({ reply, stoppedFirst }).toEqual({
+          reply: { said: "no credential" },
+          stoppedFirst: false,
+        })
+        expect(stuck.stopped).toBe(true)
+      }),
+    )
+  }, 30_000)
 
   it("is refused before trust, asks the block nothing, and answers once the runbook is trusted", async () => {
     await withLookups(

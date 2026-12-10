@@ -15,6 +15,9 @@ The runbook renders top to bottom with the same prose, and each block shows the
 command or step to perform by hand. A click selects a command whole, and a copy
 of it is the command as written.
 
+The app enforces this for its window and for [AI agents](/commands/mcp/) alike:
+an agent can't run what the window won't.
+
 ## When to use it
 
 - **Windows and other non-POSIX environments.** Many runbook scripts and the
@@ -38,6 +41,44 @@ palette.
 The setting is off by default and is remembered across launches. Turning it off
 restores the interactive blocks with their state intact. While it is on, a
 banner at the top of every runbook says that nothing runs automatically.
+
+## What the app refuses and what it takes
+
+While instruction mode is on, the app refuses, whoever asks:
+
+- running a block, and submitting a form with its **Submit**;
+- cancelling a run, and resetting a block;
+- every action on a sign-in block, including **Cancel** and **Check again**;
+- a block's lookups, such as the repository lists [GitClone](/authoring/blocks/gitclone/) offers;
+- approving what an AI agent asked for.
+
+A refusal says that instruction mode is on, and nothing starts or changes. An
+AI agent's request is refused at once, with no approval asked. The agent can't
+turn the mode off: only you can.
+
+The app still takes everything that runs nothing: the values you type into a form,
+marking a step done, what a block reads for its view (a [DirPicker](/authoring/blocks/dirpicker/)'s
+folders, a [TemplateInline](/authoring/blocks/templateinline/)'s file), trusting a runbook,
+opening and closing runbooks, the Files panel, and denying a request.
+
+Some work waits until you turn the mode off, and then starts by itself:
+
+- looking for a login in a sign-in block, and checking each role or tenant it lists;
+- the preview of the files a block's next run would write;
+- the checks of what a resumed session's earlier runs left behind.
+
+Whatever was already going goes on. A run that started before you turned the
+mode on finishes, and **Cancel** is refused until you turn it off. Closing the
+runbook, or [resetting its session](/commands/sessions/#resetting-a-session),
+still stops a run that is going. A sign-in block that was signed in stays
+signed in, and its login still refreshes before it expires. A preview of next
+files that was showing stays until a value it reads changes, and then it goes
+until the mode is off. Turning the mode on denies the requests an AI agent has
+waiting.
+
+`runbooks test`, `runbooks validate`, and `runbooks mcp` without `--app` run
+with the default settings, instruction mode off. `runbooks mcp --app` forwards
+each call to the app, whose settings apply.
 
 ## What each block becomes
 

@@ -48,10 +48,23 @@ index 1b5e0556a..f1c9df8eb 100644
  | Inputs | Duplicate ID | Red error box |
  | Template | Missing path | Red error box |
 diff --git a/testdata/sample-runbooks/error-scenarios/runbook_test.yml b/testdata/sample-runbooks/error-scenarios/runbook_test.yml
-index e2446f13d..f00d42273 100644
+index e2446f13d..f21439668 100644
 --- a/testdata/sample-runbooks/error-scenarios/runbook_test.yml
 +++ b/testdata/sample-runbooks/error-scenarios/runbook_test.yml
-@@ -64,6 +64,11 @@ tests:
+@@ -17,12 +17,6 @@ tests:
+     description: Standard successful execution
+ 
+     inputs:
+-      # complex_var: custom_unsupported_type
+-      unsupported-type.complex_var:
+-        fuzz:
+-          type: string
+-          minLength: 5
+-          maxLength: 20
+       # var1: string
+       duplicate-inputs-id.var1:
+         fuzz:
+@@ -64,6 +58,11 @@ tests:
        - block: duplicate-cmd-id
          expect: success
  
@@ -63,7 +76,7 @@ index e2446f13d..f00d42273 100644
        - block: check-missing-file
          expect: config_error
          error_contains: "Script file not found"
-@@ -80,9 +85,17 @@ tests:
+@@ -80,9 +79,21 @@ tests:
        - block: duplicate-check-id
          expect: success
  
@@ -77,6 +90,10 @@ index e2446f13d..f00d42273 100644
 +      - block: invalid-yaml-inputs
 +        expect: config_error
 +        error_contains: "isn't valid"
++
++      - block: unsupported-type
++        expect: config_error
++        error_contains: "in lowercase"
 +
 +      - block: duplicate-inputs-id
 +        expect: config_error

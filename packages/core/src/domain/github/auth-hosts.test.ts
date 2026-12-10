@@ -507,3 +507,74 @@ describe("githubSessionEnv", () => {
     expect("GITHUB_USER" in githubSessionEnv("github.com", "t")).toBe(false)
   })
 })
+
+describe("a gh hosts.yml of the wrong shape", () => {
+  const withHostsYml = (content: string) =>
+    Layer.mergeAll(
+      makeTestEnvironment({ GH_CONFIG_DIR: "/cfg/gh" }),
+      makeTestFileSystem({ "/cfg/gh/hosts.yml": content }),
+    )
+
+  const WRONG_ENTRIES: ReadonlyArray<readonly [string, string]> = [
+    ["a number", "5"],
+    ["a string", "gho_astoken"],
+    ["a list", "[gho_a]"],
+  ]
+
+  for (const [label, entry] of WRONG_ENTRIES) {
+    it(`a host whose entry is ${label} is no host, and the others stay`, async () => {
+      const content = `github.com: ${entry}\n${GHES}:\n  oauth_token: ghp_ghes\n`
+      expect(parseGhHosts(content)).toEqual([GHES])
+      expect(parseGhHostsToken(content, "github.com")).toEqual({ entryExists: false })
+      expect(parseGhHostsToken(content, GHES)).toEqual({ entryExists: true, token: "ghp_ghes" })
+      const layer = withHostsYml(content)
+      expect(await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))).toEqual([
+        GHES,
+      ])
+      expect(
+        await Effect.runPromise(
+          detectHostsYmlCredentials("github.com").pipe(Effect.provide(layer)),
+        ),
+      ).toEqual({ entryExists: false })
+    })
+  }
+
+  const HOLDING_ITSELF: ReadonlyArray<readonly [string, string]> = [
+    ["a host's entry", "github.com: &gh\n  oauth_token: gho_loop\n  again: *gh\n"],
+    ["the file", "&top\ngithub.com:\n  oauth_token: gho_loop\nself: *top\n"],
+  ]
+
+  for (const [label, content] of HOLDING_ITSELF) {
+    it(`a file where an alias makes ${label} hold itself is no hosts file: no host, no token`, async () => {
+      expect(parseGhHosts(content)).toEqual([])
+      expect(parseGhHostsToken(content, "github.com")).toEqual({ entryExists: false })
+      const layer = withHostsYml(content)
+      expect(await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))).toEqual([])
+      expect(
+        await Effect.runPromise(
+          detectHostsYmlCredentials("github.com").pipe(Effect.provide(layer)),
+        ),
+      ).toEqual({ entryExists: false })
+    })
+  }
+
+  it("a host whose entry is null is a host with no token on disk", () => {
+    expect(parseGhHosts("github.com:\n")).toEqual(["github.com"])
+    expect(parseGhHostsToken("github.com:\n")).toEqual({ entryExists: true })
+  })
+
+  it("a field of the wrong type reads as absent, and the entry stays", () => {
+    expect(parseGhHostsToken("github.com:\n  oauth_token: 5\n")).toEqual({ entryExists: true })
+    expect(parseGhHostsToken("github.com:\n  user: a\n  users: [a]\n")).toEqual({
+      entryExists: true,
+    })
+    expect(parseGhHostsToken("github.com:\n  user: a\n  users:\n    a: 5\n")).toEqual({
+      entryExists: true,
+    })
+    expect(
+      parseGhHostsToken("github.com:\n  user: [a]\n  users:\n    a:\n      oauth_token: t\n"),
+    ).toEqual({
+      entryExists: true,
+    })
+  })
+})

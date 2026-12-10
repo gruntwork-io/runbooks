@@ -12,11 +12,11 @@ import {
 } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
-import { configErrors } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { AtOnce } from "./atOnce.ts"
 import { describeFailure } from "./cliFailure.ts"
 import { shownPath } from "./configProblems.ts"
 import type {
@@ -26,10 +26,11 @@ import type {
   TestCaseReport,
   TestReport,
 } from "./contract.ts"
+import { openingProblems } from "./openingProblems.ts"
 import { findRunbooks } from "./runbookPaths.ts"
 import { boundTestFile, isFuzzInput, readTestFile, targetsOf, type TestFile } from "./testFile.ts"
 import { renderTestReport } from "./testReport.ts"
-import { type Loaded, millisSince, type RanTests, runTests } from "./testRun.ts"
+import { type Loaded, millisSince, runTests } from "./testRun.ts"
 
 const TEST_FILE = "runbook_test.yml"
 
@@ -40,6 +41,7 @@ interface TestOptions<R extends Registry> {
   readonly env: Readonly<Record<string, string>>
   readonly stop: Deferred.Deferred<void>
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
+  readonly atOnce?: AtOnce
 }
 
 type Services<R extends Registry> =
@@ -150,39 +152,41 @@ export const test = <R extends Registry>(
       ? args.fuzzSeed.value
       : String(yield* Random.nextIntBetween(0, 2 ** 32 - 1))
     let fuzzed = false
+    const wanted = args.test._tag === "Some" ? args.test.value : undefined
 
     const prepared = yield* Effect.result(
       Effect.gen(function* () {
         const files = yield* runbooksWithTests(args.paths, options.cwd)
-        const all: Found[] = []
+        const problemsOf = yield* openingProblems(options)
+        const chosen: Chosen[] = []
         for (const file of files) {
+          if (yield* Deferred.isDone(options.stop))
+            return yield* Effect.fail<CliFailure>({ _tag: "Cancelled" })
           const { parsed, testFile, targets } = yield* load(file, options)
-          all.push({
+          const tests = Result.isFailure(testFile)
+            ? []
+            : testFile.success.tests.filter((t) => wanted === undefined || t.name === wanted)
+          if (Result.isSuccess(testFile) && tests.length === 0) continue
+          const { errors, warnings } = yield* problemsOf(parsed)
+          chosen.push({
             file,
             label: shownPath(file, options.cwd),
             document: parsed._tag === "Parsed" ? parsed.document : undefined,
             targets,
             testFile,
-            errors: configErrors(parsed),
-            warnings: parsed._tag === "Parsed" ? parsed.document.warnings : parsed.warnings,
+            errors,
+            warnings,
+            tests,
           })
         }
-        return all
-      }),
+        return { runbookCount: files.length, chosen }
+      }).pipe(Effect.scoped),
     )
     if (prepared._tag === "Failure") failure = prepared.failure
     else {
-      const wanted = args.test._tag === "Some" ? args.test.value : undefined
-      const chosen = prepared.success.flatMap((found): ReadonlyArray<Chosen> => {
-        const { testFile } = found
-        if (Result.isFailure(testFile)) return [{ ...found, testFile, tests: [] }]
-        const tests = testFile.success.tests.filter(
-          (t) => wanted === undefined || t.name === wanted,
-        )
-        return tests.length === 0 ? [] : [{ ...found, testFile, tests }]
-      })
+      const { runbookCount, chosen } = prepared.success
       if (wanted !== undefined && chosen.length === 0)
-        failure = { _tag: "TestCaseNotFound", name: wanted, runbooks: prepared.success.length }
+        failure = { _tag: "TestCaseNotFound", name: wanted, runbooks: runbookCount }
       else {
         fuzzed = chosen.some((found) =>
           found.tests.some((t) =>
@@ -194,10 +198,10 @@ export const test = <R extends Registry>(
           Effect.gen(function* () {
             const started = yield* Clock.monotonicTimeNanos
             const { document, testFile } = found
-            const ran: RanTests = Result.isFailure(testFile)
-              ? { tests: [badTestFile(testFile.failure)], errors: undefined }
+            const tests = Result.isFailure(testFile)
+              ? [badTestFile(testFile.failure)]
               : document === undefined
-                ? { tests: found.tests.map((t) => notOpened(t.name)), errors: undefined }
+                ? found.tests.map((t) => notOpened(t.name))
                 : yield* runTests(
                     {
                       registry: options.registry,
@@ -208,6 +212,7 @@ export const test = <R extends Registry>(
                       stop: options.stop,
                       fuzzSeed,
                       credentialProviders: options.credentialProviders,
+                      atOnce: options.atOnce,
                     },
                     { ...found, document, testFile: testFile.success },
                     found.tests,
@@ -215,9 +220,9 @@ export const test = <R extends Registry>(
             return {
               path: found.file,
               durationMillis: yield* millisSince(started),
-              errors: ran.errors ?? found.errors,
+              errors: found.errors,
               warnings: found.warnings,
-              tests: ran.tests,
+              tests,
             } satisfies RunbookTestReport
           })
         const alone = (found: (typeof chosen)[number]) =>
@@ -253,7 +258,7 @@ export const test = <R extends Registry>(
       ...(fuzzed ? { fuzzSeed } : {}),
       ...(failure === undefined ? {} : { failure }),
     }
-    if (failure !== undefined) yield* Console.error(describeFailure(failure))
+    if (failure !== undefined) yield* Console.error(describeFailure(failure, "test"))
     const rendered = renderTestReport(report, args.output, {
       cwd: options.cwd,
       verbose: args.verbose,

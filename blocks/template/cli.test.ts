@@ -14,13 +14,36 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
+const writeFiles = (at: string, files: Record<string, string>) => {
+  for (const [file, text] of Object.entries(files)) {
+    nodeFs.mkdirSync(nodePath.dirname(nodePath.join(at, file)), { recursive: true })
+    nodeFs.writeFileSync(nodePath.join(at, file), text)
+  }
+}
+
+const runbooksValidate = (files: Record<string, string>, name: string) => {
+  writeFiles(nodePath.join(folder, name), files)
+  const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
+  const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
+  const ran = spawnSync(
+    "/bin/bash",
+    [
+      "-c",
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" validate "$3"',
+      "-",
+      home,
+      MAIN,
+      name,
+      tmp,
+    ],
+    { encoding: "utf8", timeout: 60_000, cwd: folder },
+  )
+  return { code: ran.status, stdout: ran.stdout }
+}
+
 const runbooksTest = (runbook: string | Record<string, string>, name = "runbook") => {
   const at = typeof runbook === "string" ? runbook : nodePath.join(folder, name)
-  if (typeof runbook !== "string")
-    for (const [file, text] of Object.entries(runbook)) {
-      nodeFs.mkdirSync(nodePath.dirname(nodePath.join(at, file)), { recursive: true })
-      nodeFs.writeFileSync(nodePath.join(at, file), text)
-    }
+  if (typeof runbook !== "string") writeFiles(at, runbook)
   const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
   const ran = spawnSync(
@@ -155,6 +178,55 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(1)
   })
 
+  it("is misconfigured by a type Boilerplate refuses in its boilerplate.yml, at the type's line, which a config_error step expects", () => {
+    const { code, out } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables:",
+          "  - name: Env",
+          "    type: Enum",
+          "    options: [dev, prod]",
+          "    default: dev",
+          "",
+        ].join("\n"),
+        "templates/t/a.txt": "{{ .Env }}\n",
+        "runbook_test.yml": testFile("      - block: t\n        expect: config_error\n"),
+      },
+      "type-case",
+    )
+    expect(out).toMatch(/templates\/t\/boilerplate\.yml:3:\d+: error badProp: /m)
+    expect(code).toBe(0)
+  })
+
+  it("refuses a template whose two dependencies share a name when the runbook opens, at the second's line", () => {
+    const { code, out } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: one",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: two",
+          "",
+        ].join("\n"),
+        "templates/t/a.txt": "a\n",
+        "templates/t/dep/boilerplate.yml": "variables: []\n",
+        "templates/t/dep/d.txt": "d\n",
+        "runbook_test.yml": testFile("      - block: t\n        expect: config_error\n"),
+      },
+      "same-name",
+    )
+    expect(out).toContain(
+      'templates/t/boilerplate.yml:6:5: error badProp: The YAML in templates/t/boilerplate.yml isn\'t valid: two dependencies are named "dep": each dependency needs a name of its own',
+    )
+    expect(code).toBe(0)
+  })
+
   it("fails a template whose dependency would write outside the generated folder, writing nothing", () => {
     const { code, out } = runbooksTest(
       {
@@ -267,5 +339,122 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(out).toContain("Results: 0 passed, 3 failed")
     expect(code).toBe(1)
     for (const part of ["w0rd", "s3cr3t", 'pa"ss', 'pa\\"ss']) expect(out).not.toContain(part)
+  })
+})
+
+describe("runbooks validate, on a template's dependencies", () => {
+  const REGION_CASE = "variables:\n  - name: Region\n    type: String\n    default: x\n"
+  const TYPE_CASE =
+    'the `type` of the field "Region" is `String`, which Boilerplate reads only in lowercase: write it as `string`.'
+
+  it("checks the config of a dependency its skip skips", () => {
+    const { code, stdout } = runbooksValidate(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: out",
+          '    skip: "true"',
+          "",
+        ].join("\n"),
+        "templates/t/a.txt": "a\n",
+        "templates/t/dep/boilerplate.yml": REGION_CASE,
+        "templates/t/dep/d.txt": "d\n",
+      },
+      "skipped",
+    )
+    expect(stdout.trimEnd().split("\n")).toEqual([
+      `skipped/templates/t/dep/boilerplate.yml:3:5: error badProp: The YAML in templates/t/dep/boilerplate.yml isn't valid: ${TYPE_CASE}`,
+      "1 checked: 0 valid, 1 invalid. 1 error, 0 warnings.",
+    ])
+    expect(code).toBe(1)
+  })
+
+  it("reports every problem of the config at once: both of a skip_files entry's, and two dependencies of one name beside another entry's problem", () => {
+    const invalid = (line: number, problem: string) =>
+      `every/templates/t/boilerplate.yml:${line}:5: error badProp: The YAML in templates/t/boilerplate.yml isn't valid: ${problem}`
+    const { code, stdout } = runbooksValidate(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: one",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: two",
+          "  - name: other",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: three",
+          "    skip: true",
+          "skip_files:",
+          "  - path: 7",
+          "    not_path: x",
+          "  - if: true",
+          "",
+        ].join("\n"),
+        "templates/t/a.txt": "a\n",
+        "templates/t/dep/boilerplate.yml": "variables: []\n",
+        "templates/t/dep/d.txt": "d\n",
+      },
+      "every",
+    )
+    expect(stdout.trimEnd().split("\n")).toEqual([
+      invalid(6, 'two dependencies are named "dep": each dependency needs a name of its own.'),
+      invalid(
+        12,
+        'the `skip` of the dependency "other" must be text, not `true`: write it in quotes, as "true".',
+      ),
+      invalid(
+        14,
+        'the `path` of a `skip_files` entry must be text, not `7`: write it in quotes, as "7".',
+      ),
+      invalid(
+        14,
+        "each entry in `skip_files` takes a `path` or a `not_path`, not both: use two entries.",
+      ),
+      invalid(
+        16,
+        'the `if` of a `skip_files` entry must be text, not `true`: write it in quotes, as "true".',
+      ),
+      invalid(16, "each entry in `skip_files` needs a `path` or a `not_path`, its text."),
+      "1 checked: 0 valid, 1 invalid. 6 errors, 0 warnings.",
+    ])
+    expect(code).toBe(1)
+  })
+
+  it("checks no config a template-url holding a value leads to, which fails the run when it renders", () => {
+    const files = {
+      "runbook.mdx": '<Template id="t" path="templates/t" />',
+      "templates/t/boilerplate.yml": [
+        "variables:",
+        "  - name: Sub",
+        "    default: sub",
+        "dependencies:",
+        "  - name: dep",
+        '    template-url: "{{ templateFolder }}/{{ .Sub }}"',
+        "    output-folder: out",
+        "",
+      ].join("\n"),
+      "templates/t/a.txt": "a\n",
+      "templates/t/sub/boilerplate.yml": REGION_CASE,
+      "templates/t/sub/d.txt": "d\n",
+      "runbook_test.yml": testFile("      - block: t\n        expect: success\n"),
+    }
+    const validated = runbooksValidate(files, "valued")
+    expect(validated.stdout.trimEnd().split("\n")).toEqual([
+      "valued/runbook.mdx: valid",
+      "1 checked: 1 valid, 0 invalid. 0 errors, 0 warnings.",
+    ])
+    expect(validated.code).toBe(0)
+    const { code, out } = runbooksTest(files, "valued-run")
+    expect(out).toContain("✗ t: fail (expected success")
+    expect(out).toContain(`/boilerplate.yml isn't valid at line 3: ${TYPE_CASE}`)
+    expect(code).toBe(1)
   })
 })

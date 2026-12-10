@@ -3,13 +3,14 @@ import {
   McpServer,
   type StandardSchemaWithJSON,
 } from "@modelcontextprotocol/server"
-import { Cause, Effect, Exit, Schema } from "effect"
+import { Cause, Effect, Exit, Predicate, Schema } from "effect"
 import { RpcSchema } from "effect/rpc"
 import { bugInRunbooksError } from "@runbooks/core/errors/bug"
-import { type EngineClient, EngineProtocol } from "@runbooks/core/protocol"
+import { type EngineClient, EngineProtocol, InstructionModeOn } from "@runbooks/core/protocol"
 import { AGENT_RESULTS, markedJson } from "./agentViews.ts"
 import {
   type AgentCommand,
+  instructionModeWords,
   MCP_LIMITS,
   type McpFault,
   TOOLS,
@@ -107,6 +108,13 @@ const answer = (structured: Record<string, unknown>, isError: boolean): CallTool
 
 export const faultAnswer = (fault: McpFault): CallToolResult => answer({ error: fault }, true)
 
+const isInstructionModeOn = Schema.is(InstructionModeOn)
+
+const withWords = (error: unknown, encoded: unknown): unknown =>
+  isInstructionModeOn(error) && Predicate.isObject(encoded)
+    ? { ...encoded, message: instructionModeWords(error.command) }
+    : encoded
+
 export type ToolCall = (
   tag: AgentCommand,
   args: unknown,
@@ -141,7 +149,7 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
           const error = Cause.findErrorOption(exit.cause)
           if (error._tag === "Some" && isTypedError(error.value))
             return Effect.map(encodeError(error.value), (encoded) =>
-              answer({ error: markedJson(encoded) }, true),
+              answer({ error: markedJson(withWords(error.value, encoded)) }, true),
             )
           return Effect.failCause(exit.cause)
         }),

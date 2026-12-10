@@ -225,7 +225,7 @@ describe("Inputs", () => {
         "  - name: Later",
         "    order: 2",
         "  - name: Region",
-        "    type: Enum",
+        "    type: enum",
         "    options: [us-east-1, eu-west-1]",
         "    default: eu-west-1",
         "  - name: Count",
@@ -239,6 +239,28 @@ describe("Inputs", () => {
       ["Count", shown(3)],
       ["Later", null],
     ])
+  })
+
+  it("is misconfigured by a type Boilerplate refuses, at the type's line in its YAML or in its file, saying how to write it", async () => {
+    const atType = (errors: ReadonlyArray<unknown>) =>
+      (
+        errors as ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, number, string]>]>
+      ).map(([id, found]) => [id, found.map(([code, line]) => [code, line])])
+    const inline = await openErrors(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: Region",
+        "    type: Enum",
+        "    options: [a, b]",
+      ]),
+    )
+    expect(atType(inline)).toEqual([["config", [["badChildren", 5]]]])
+    expect(JSON.stringify(inline)).toContain("`enum`")
+    const inFile = await openErrors('<Inputs id="config" path="vpc" />', {
+      "vpc/boilerplate.yml": "variables:\n  - name: Region\n    type: String\n",
+    })
+    expect(atType(inFile)).toEqual([["config", [["badProp", 3]]]])
+    expect(JSON.stringify(inFile)).toContain("`string`")
   })
 
   it("reads them from the file its `path` names, or the folder's boilerplate.yml, or else its boilerplate.yaml", async () => {

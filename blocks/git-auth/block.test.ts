@@ -8,7 +8,7 @@ import { BlockId, CredentialError, MAX_TARGET_CHARS } from "@runbooks/blocks-cor
 import { resolveTag } from "@runbooks/blocks-core/registry"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProvider } from "@runbooks/core/credential/provider"
-import { configErrors } from "@runbooks/core/document/document"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { fillProps } from "@runbooks/core/document/fill"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { type GitAuthServices, makeGitProvider } from "@runbooks/core/domain/gitAuth/provider"

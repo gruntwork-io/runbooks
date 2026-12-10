@@ -246,13 +246,18 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_settings",
       title: "Show settings",
       description:
-        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode` (blocks show instructions and run nothing). `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
+        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode`. While `instructionMode` is on, blocks show instructions and the app runs nothing: run_block, cancel_block, reset_block and act_on_block are refused with `InstructionModeOn` at once, with no approval asked, and only the person can turn it off. A run already going goes on, and a block already signed in stays signed in. set_inputs, confirm_inputs and the reads still work. A sign-in block not yet detected, role checks and next files wait until it is off. `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
       hints: READ,
     },
   }
 }
 
 export const TOOLS = toolsFor("window")
+
+export const instructionModeWords = (command: string): string => {
+  const tool = Object.entries(TOOLS).find(([tag]) => tag === command)?.[1].name ?? command
+  return `Instruction mode is on, so Runbooks runs nothing and refused ${tool}. Only the person can turn instruction mode off, in the app: ask them to, then send it again.`
+}
 
 export const McpFault = Schema.Union([
   Schema.TaggedStruct("ResultTooLarge", { chars: Schema.Int, limit: Schema.Int }),
