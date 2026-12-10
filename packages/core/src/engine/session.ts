@@ -3214,7 +3214,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * role, starts no render of a task's next files and checks no run taken
    * back; each starts in the step that finds it off. A block's status never
    * reads it, so nothing already signed in starts over. A command the mode
-   * refuses reads the settings under its lock instead (`takenNow`).
+   * refuses reads the settings when it is taken instead (`takenNow`).
    */
   let instructionMode = false
   const opening = yield* readBlocks(
@@ -6467,7 +6467,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * Refuses `request` with `InstructionModeOn` while the settings, read now,
    * turn instruction mode on and it refuses the request
    * (`takenInInstructionMode`), from a person and an agent alike. A handler
-   * calls it first, under the lock, so nothing is read, asked or started for
+   * calls it first, under the lock (a lookup, which changes nothing of the
+   * session, without it), so nothing is read, asked or started for
    * a command the mode refuses, and read again after a wait, since the
    * settings may change meanwhile: turning the mode on denies approvals held
    * (`denyApprovals`) under the same lock.
@@ -7780,10 +7781,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         })
       }),
 
-    // Takes the lock only to check instruction mode. Otherwise, as `getBlock`, it reads the machine and changes nothing of the session.
+    // Takes no lock, so a lookup never waits behind a command that holds it: it checks instruction mode and, as `getBlock`, reads the machine and changes nothing of the session.
     lookup: (block, request) =>
       Effect.gen(function* () {
-        yield* lock.withPermit(takenNow({ _tag: "Lookup" }))
+        yield* takenNow({ _tag: "Lookup" })
         const slot = yield* byId(block)
         const refuse = (reason: LookupRefusal, message: string) =>
           new LookupRefused({ block, reason, message })
