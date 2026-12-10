@@ -497,6 +497,8 @@ interface Run {
   flushed: number
   state: RunState
   readonly files: Map<string, FileChange["change"]>
+  readonly shown: Map<string, string>
+  readonly priorShown: ReadonlyMap<string, string>
   readonly secrets: ReadonlyArray<string>
   filesTruncated: boolean
   findings: Schema.Json | undefined
@@ -509,6 +511,7 @@ interface Run {
 interface Wrote {
   readonly run: string
   readonly files: ReadonlyMap<string, FileChange["change"]>
+  readonly shown: ReadonlyMap<string, string>
   readonly filesTruncated: boolean
   readonly written: Written | undefined
 }
@@ -516,6 +519,7 @@ interface Wrote {
 const wroteOf = (run: Run): Wrote => ({
   run: run.id,
   files: run.files,
+  shown: run.shown,
   filesTruncated: run.filesTruncated,
   written: run.written,
 })
@@ -1677,10 +1681,28 @@ const shownPath = (file: string, secrets: ReadonlyArray<string>): string => {
   return root + withoutTexts(file.slice(root.length), secrets)
 }
 
-const savedFilesOfRun = (run: Run) =>
+const savedFilesOfRun = ({
+  files,
+  shown,
+  filesTruncated,
+}: Pick<Wrote, "files" | "shown" | "filesTruncated">) =>
   savedFilesOf(
-    Array.from(run.files, ([file, change]) => ({ path: file, change })),
-    run.filesTruncated,
+    Array.from(files, ([file, change]) => {
+      const hidden = shown.get(file)
+      return hidden === undefined ? { path: file, change } : { path: file, change, shown: hidden }
+    }),
+    filesTruncated,
+  )
+
+const restoredShown = (
+  saved: SavedFiles,
+  secrets: ReadonlyArray<string> = [],
+): Map<string, string> =>
+  new Map(
+    (saved.files ?? []).flatMap(({ path: file, shown }): ReadonlyArray<[string, string]> => {
+      const hidden = shown ?? shownPath(file, secrets)
+      return hidden === file ? [] : [[file, hidden]]
+    }),
   )
 
 const savedOutputsOf = (outputs: ReadonlyMap<string, Held<string>>): SavedOutputs =>
@@ -1740,10 +1762,7 @@ function savedRunOf(run: Run): SavedRun {
 
 const savedResetOf = (wrote: Wrote): SavedRun => ({
   _tag: "Reset",
-  ...savedFilesOf(
-    Array.from(wrote.files, ([file, change]) => ({ path: file, change })),
-    wrote.filesTruncated,
-  ),
+  ...savedFilesOfRun(wrote),
   ...(wrote.written === undefined ? {} : { written: wrote.written }),
 })
 
@@ -1752,6 +1771,7 @@ const restoredWrote = (saved: SavedRun): Wrote | undefined =>
     ? {
         run: crypto.randomUUID(),
         files: new Map((saved.files ?? []).map(({ path: file, change }) => [file, change])),
+        shown: restoredShown(saved),
         filesTruncated: saved.filesTruncated === true,
         written: saved.written,
       }
@@ -1778,6 +1798,8 @@ function restoredRun(slot: Slot, saved: SavedRun, secrets: ReadonlyArray<string>
       flushed: log.start(),
       state,
       files: new Map((touched.files ?? []).map(({ path: file, change }) => [file, change])),
+      shown: restoredShown(touched, secrets),
+      priorShown: new Map(),
       secrets,
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
@@ -3038,8 +3060,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ]
 
   const shownFiles = (run: Run, changes: ReadonlyArray<FileChange>): ReadonlyArray<FileChange> => {
-    const secrets = [...run.secrets, ...secretsReadBy(run.slot)]
-    return changes.map(({ path: file, change }) => ({ path: shownPath(file, secrets), change }))
+    const secrets = secretsReadBy(run.slot)
+    return changes.map(({ path: file, change }) => ({
+      path: shownPath(run.shown.get(file) ?? file, secrets),
+      change,
+    }))
   }
 
   const inheritsAt = (index: number): boolean => {
@@ -4709,16 +4734,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     changes: ReadonlyArray<FileChange>,
     emit: (event: EngineEvent) => void,
   ) => {
-    const listed = changes.filter(({ path: file, change }) => {
+    if (changes.length === 0) return
+    const secrets = [...run.secrets, ...secretsReadBy(run.slot)]
+    const listed = changes.flatMap(({ path: file, change }): ReadonlyArray<FileChange> => {
       if (!run.files.has(file) && run.files.size >= LIMITS.maxRunFiles) {
         run.filesTruncated = true
-        return false
+        return []
       }
       run.files.set(file, change)
-      return true
+      const hidden = shownPath(run.shown.get(file) ?? run.priorShown.get(file) ?? file, secrets)
+      if (hidden === file) run.shown.delete(file)
+      else run.shown.set(file, hidden)
+      return [{ path: hidden, change }]
     })
     if (listed.length > 0 && isCurrent(run))
-      emit({ _tag: "FilesChanged", block: run.slot.id, files: shownFiles(run, listed) })
+      emit({ _tag: "FilesChanged", block: run.slot.id, files: listed })
   }
 
   const recordCopied = (run: Run, { changes, truncated, links }: Copied) =>
@@ -5048,6 +5078,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             log: makeWindow(RUN_LOG),
             flushed: 0,
             files: new Map(),
+            shown: new Map(),
+            priorShown: wrote?.shown ?? new Map(),
             secrets,
             filesTruncated: false,
             findings: undefined,

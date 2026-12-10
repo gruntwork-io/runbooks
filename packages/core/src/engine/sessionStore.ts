@@ -75,14 +75,20 @@ export function savedLogOf(last: ReadonlyArray<LogLine>, total: number): SavedLo
 
 const savedChars = (entry: unknown): number => JSON.stringify(entry).length + 1
 
+const SavedFile = Schema.Struct({
+  ...FileChange.fields,
+  shown: Schema.optionalKey(FileChange.fields.path),
+})
+type SavedFile = typeof SavedFile.Type
+
 export const SavedFiles = Schema.Struct({
-  files: Schema.optionalKey(Schema.Array(FileChange).check(Schema.isMaxLength(LIMITS.maxRunFiles))),
+  files: Schema.optionalKey(Schema.Array(SavedFile).check(Schema.isMaxLength(LIMITS.maxRunFiles))),
   filesTruncated: Schema.optionalKey(Schema.Literal(true)),
 })
 export type SavedFiles = typeof SavedFiles.Type
 
-export function savedFilesOf(files: ReadonlyArray<FileChange>, truncated: boolean): SavedFiles {
-  const kept: FileChange[] = []
+export function savedFilesOf(files: ReadonlyArray<SavedFile>, truncated: boolean): SavedFiles {
+  const kept: SavedFile[] = []
   let chars = 0
   for (const file of files) {
     chars += savedChars(file)
