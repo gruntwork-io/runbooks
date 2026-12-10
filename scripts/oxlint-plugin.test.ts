@@ -32,6 +32,7 @@ const RULES = [
   "die-outside-bug-in-runbooks",
   "no-focused-tests",
   "clipboard-outside-owner",
+  "invisible-class-outside-owner",
 ]
 
 interface Finding {
@@ -925,6 +926,34 @@ describe("die-outside-bug-in-runbooks", () => {
   })
 })
 
+describe("die-outside-bug-in-runbooks, through an Effect imported under another name", () => {
+  it("reports Effect.promise reached through a namespace or an alias, and not tryPromise, another module's member, or test support", () => {
+    const code = [
+      'import * as E from "effect"',
+      'import { Effect as X } from "effect"',
+      'import * as Fx from "effect/Effect"',
+      "export const a = E.Effect.promise(() => Promise.resolve(1))",
+      'export const b = E.Effect["promise"](() => Promise.resolve(1))',
+      "export const { promise: p2 } = E.Effect",
+      "export const c = X.promise(() => Promise.resolve(1))",
+      "export const { promise } = X",
+      "export const d = Fx.promise(() => Promise.resolve(1))",
+      "export const e = X.tryPromise(() => Promise.resolve(1))",
+      "export const f = E.Exit.succeed(1)",
+      "export const g = (Y: { promise: number }) => Y.promise",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/engine/a.ts": code,
+      "packages/core/src/test-utils/a.ts": code,
+    }).filter((f) => f.rule === "die-outside-bug-in-runbooks")
+    expect(brief(found)).toEqual(
+      [4, 5, 6, 7, 8, 9].map(
+        (line) => `die-outside-bug-in-runbooks packages/core/src/engine/a.ts:${line}`,
+      ),
+    )
+  })
+})
+
 describe("no-focused-tests", () => {
   // Oxlint's own rule reads only the names a test framework's module exports, and misses `it` from bun:test.
   it("reports a test or describe focused with only, in bun's, Playwright's and Jest's forms, and not a comment, a string or another receiver", () => {
@@ -958,6 +987,76 @@ describe("no-focused-tests", () => {
       ),
     )
     expect(found[0]?.message).toContain("Remove `only`")
+  })
+})
+
+describe("no-focused-tests, in Jest's fit and fdescribe", () => {
+  it("reports fit, fdescribe and fdescribe.each once each, and not a member named fit or another name", () => {
+    const code = [
+      'fit("a", () => {})',
+      'fdescribe("b", () => {})',
+      'fdescribe.each([1])("c", () => {})',
+      "export const d = { fit: 1 }.fit",
+      "fit2()",
+    ].join("\n")
+    const found = lint({ "packages/core/src/a.test.ts": code }).filter(
+      (f) => f.rule === "no-focused-tests",
+    )
+    expect(brief(found)).toEqual(
+      [1, 2, 3].map((line) => `no-focused-tests packages/core/src/a.test.ts:${line}`),
+    )
+  })
+})
+
+describe("invisible-class-outside-owner", () => {
+  const zeroWidth = [0x200b, 0x200d].map((code) => String.fromCodePoint(code))
+  const arabicLetterMark = String.fromCodePoint(0x061c)
+  const code = [
+    "export const a = /\\p{Cf}/u",
+    'export const b = new RegExp("[\\\\u202A-\\\\u202E]")',
+    `export const c = /[${zeroWidth[0]}-${zeroWidth[1]}]/`,
+    'export const d = new RegExp("\\\\p{Default_Ignorable_Code_Point}", "u")',
+    "export const e = String.raw`\\p{Cf}`",
+    "export const f = /\\p{Bidi_Control}/u",
+    "export const g = /[\\u{200B}]/u",
+    `export const h = /${arabicLetterMark}/`,
+    "export const i = /\\p{Cc}/u",
+    `export const j = "${zeroWidth[0]}"`,
+    "export const k = /\\\\u200B/",
+    `export const l = /[^\\u0000-${String.fromCodePoint(0x600)}]/`,
+  ].join("\n")
+
+  it("reports a regex or regex source naming format, default-ignorable or bidi characters in the packages and the blocks, and not a control class, a string, an escaped backslash, tests, test support or the owners", () => {
+    const owners = [
+      "packages/core/src/document/invisible.ts",
+      "packages/core/src/credential/rustDebug.ts",
+      "packages/core/src/domain/git/git-folder.ts",
+    ]
+    const found = lint({
+      "packages/core/src/x.ts": code,
+      "blocks/command/x.ts": code,
+      "packages/core/src/x.test.ts": code,
+      "packages/core/src/test-utils/secretLeaks.ts": code,
+      ...Object.fromEntries(owners.map((owner) => [owner, code])),
+    }).filter((f) => f.rule === "invisible-class-outside-owner")
+    expect(brief(found)).toEqual(
+      ["blocks/command/x.ts", "packages/core/src/x.ts"].flatMap((file) =>
+        [1, 2, 3, 4, 5, 6, 7, 8].map((line) => `invisible-class-outside-owner ${file}:${line}`),
+      ),
+    )
+  })
+
+  it("reports git-folder.ts's own class at any other path", () => {
+    const gitFolder = readFileSync(
+      path.join(REPO, "packages/core/src/domain/git/git-folder.ts"),
+      "utf8",
+    )
+    const found = lint({ "packages/core/src/domain/git/copy.ts": gitFolder }).filter(
+      (f) => f.rule === "invisible-class-outside-owner",
+    )
+    expect(brief(found)).toEqual([
+      "invisible-class-outside-owner packages/core/src/domain/git/copy.ts:5",
+    ])
   })
 })
 
@@ -1229,16 +1328,255 @@ describe(".oxlintrc.json", () => {
 
   it("keeps Electron out of every package but app-main", () => {
     const electron = 'import { app } from "electron"\nexport const a = app\n'
+    const owner = `${PACKAGES["app-main"].dir}/src/main.ts`
     const files = Object.fromEntries(
-      Object.values(PACKAGES).map(({ dir }) => [`${dir}/src/electron.ts`, electron]),
+      Object.entries(PACKAGES).map(([name, { dir }]) => [
+        name === "app-main" ? owner : `${dir}/src/electron.ts`,
+        electron,
+      ]),
     )
     const found = reported("eslint(no-restricted-imports)", files)
     expect(brief(found)).toEqual(
       Object.keys(files)
-        .filter((file) => file !== `${PACKAGES["app-main"].dir}/src/electron.ts`)
+        .filter((file) => file !== owner)
         .sort()
         .map((file) => `eslint(no-restricted-imports) ${file}:1`),
     )
+  })
+
+  it("keeps app-main's files to Electron's types but main.ts, preload.ts, embedPreload.ts and system/applicationMenu.ts, and not its tests", () => {
+    const code = [
+      'import { app } from "electron"',
+      'import { type Menu, dialog } from "electron"',
+      'import { autoUpdater } from "electron-updater"',
+      'import { ipcMain } from "electron/main"',
+      'export { shell } from "electron"',
+      'export const a = () => import("electron")',
+      'import type { App } from "electron"',
+      'import { type BrowserWindow } from "electron"',
+      'import type { UpdateInfo } from "electron-updater"',
+      'import type { IpcMain } from "electron/main"',
+      "export const b = [app, dialog, autoUpdater, ipcMain]",
+    ].join("\n")
+    const owners = ["main.ts", "preload.ts", "embedPreload.ts", "system/applicationMenu.ts"]
+    const files = {
+      "packages/app-main/src/x.ts": code,
+      "packages/app-main/src/system/x.ts": code,
+      "packages/app-main/src/x.test.ts": code,
+      ...Object.fromEntries(owners.map((owner) => [`packages/app-main/src/${owner}`, code])),
+    }
+    expect(brief(reported("eslint(no-restricted-imports)", files))).toEqual(
+      ["packages/app-main/src/system/x.ts", "packages/app-main/src/x.ts"].flatMap((file) =>
+        [1, 2, 3, 4, 5, 6].map((line) => `eslint(no-restricted-imports) ${file}:${line}`),
+      ),
+    )
+  })
+
+  it("keeps every import out of bridge.ts, dropped.ts and devServerNonce.ts, and not out of app-main's other files", () => {
+    const code = [
+      'import { a } from "./a"',
+      'import { Effect } from "effect"',
+      'import { join } from "node:path"',
+      'import "./side"',
+      'export * from "./star"',
+      'export const b = () => import("./lazy")',
+      'import type { C } from "./types"',
+      "export const d = [a, Effect, join]",
+    ].join("\n")
+    const bare = ["bridge.ts", "dropped.ts", "devServerNonce.ts"].map(
+      (file) => `packages/app-main/src/${file}`,
+    )
+    const files = {
+      ...Object.fromEntries(bare.map((file) => [file, code])),
+      "packages/app-main/src/other.ts": code,
+    }
+    expect(brief(reported("eslint(no-restricted-imports)", files))).toEqual(
+      [...bare]
+        .sort()
+        .flatMap((file) =>
+          [1, 2, 3, 4, 5, 6, 7].map((line) => `eslint(no-restricted-imports) ${file}:${line}`),
+        ),
+    )
+  })
+
+  it("keeps the process out of the CLI's code but main.ts and writeTestFileSchema.ts, and its tests, and Electron out of all of it", () => {
+    const code = [
+      'import { argv } from "node:process"',
+      'import proc from "process"',
+      'import { app } from "electron"',
+      "export const a = process.cwd()",
+      "export const b = [argv, proc, app]",
+    ].join("\n")
+    const files = {
+      "packages/cli/src/x.ts": code,
+      "packages/cli/src/main.ts": code,
+      "packages/cli/src/writeTestFileSchema.ts": code,
+      "packages/cli/src/x.test.ts": code,
+    }
+    expect(brief(reported("eslint(no-restricted-imports)", files))).toEqual([
+      "eslint(no-restricted-imports) packages/cli/src/main.ts:3",
+      "eslint(no-restricted-imports) packages/cli/src/writeTestFileSchema.ts:3",
+      "eslint(no-restricted-imports) packages/cli/src/x.test.ts:3",
+      "eslint(no-restricted-imports) packages/cli/src/x.ts:1",
+      "eslint(no-restricted-imports) packages/cli/src/x.ts:2",
+      "eslint(no-restricted-imports) packages/cli/src/x.ts:3",
+    ])
+    expect(brief(reported("eslint(no-restricted-globals)", files))).toEqual([
+      "eslint(no-restricted-globals) packages/cli/src/x.ts:4",
+    ])
+  })
+
+  it("keeps stdout to the CLI's environment, its programs, the fixtures and tests, and console to error and warn in the packages, the blocks and their tests, and not the fixtures", () => {
+    const code = [
+      'export const a = () => console.log("a")',
+      'export const b = () => console.info("b")',
+      'export const c = () => console.debug("c")',
+      'export const d = () => console.error("d")',
+      'export const e = () => console.warn("e")',
+      'export const f = () => process.stdout.write("f")',
+      'export const g = () => process.stderr.write("g")',
+      "export const { stdout } = process",
+      'export const h = () => Bun.write(Bun.stdout, "h")',
+    ].join("\n")
+    const writers = [
+      "packages/platform-node/src/layers/out.ts",
+      "packages/app-main/src/out.ts",
+      "packages/cli/src/out.ts",
+    ]
+    const consoleOnly = [
+      "blocks/command/out.ts",
+      "packages/core/src/out.ts",
+      "packages/platform-node/src/layers/NodeCliEnvironment.ts",
+      "packages/cli/src/main.ts",
+      "packages/cli/src/writeTestFileSchema.ts",
+    ]
+    const files = Object.fromEntries(
+      [
+        ...writers,
+        ...consoleOnly,
+        "packages/platform-node/src/fixtures/out.ts",
+        "packages/platform-node/src/layers/out.test.ts",
+      ].map((file) => [file, code]),
+    )
+    expect(brief(reported("eslint(no-console)", files))).toEqual(
+      [...writers, ...consoleOnly, "packages/platform-node/src/layers/out.test.ts"]
+        .sort()
+        .flatMap((file) => [1, 2, 3].map((line) => `eslint(no-console) ${file}:${line}`)),
+    )
+    expect(brief(reported("eslint(no-restricted-properties)", files))).toEqual(
+      [...writers]
+        .sort()
+        .flatMap((file) =>
+          [6, 8, 9].map((line) => `eslint(no-restricted-properties) ${file}:${line}`),
+        ),
+    )
+  })
+
+  it("keeps @runbooks/ui/test-dom to tests and their support, and the window's testDom.ts", () => {
+    const code = [
+      'import { page } from "@runbooks/ui/test-dom"',
+      'export { page as other } from "@runbooks/ui/test-dom"',
+      "export const a = page",
+    ].join("\n")
+    const refused = [
+      "packages/app-renderer/src/x.tsx",
+      "blocks/admonition/x.ts",
+      "packages/ui/src/x.tsx",
+      "packages/core/src/x.ts",
+    ]
+    const files = Object.fromEntries(
+      [
+        ...refused,
+        "packages/app-renderer/src/testDom.ts",
+        "packages/app-renderer/src/test-utils/x.ts",
+        "packages/app-renderer/src/x.test.tsx",
+        "packages/ui/src/test-dom.test.ts",
+      ].map((file) => [file, code]),
+    )
+    expect(brief(reported("eslint(no-restricted-imports)", files))).toEqual(
+      [...refused]
+        .sort()
+        .flatMap((file) => [1, 2].map((line) => `eslint(no-restricted-imports) ${file}:${line}`)),
+    )
+  })
+
+  it("keeps the window and the blocks off execCommand's copy, cut and paste, and not another command, the kit's clipboard.ts, tests or the core", () => {
+    const code = [
+      'export const a = () => document.execCommand("copy")',
+      'export const b = () => window.document.execCommand("cut")',
+      'export const c = (doc: Document) => doc["execCommand"]("Paste")',
+      "export const d = () => document.execCommand(`copy`)",
+      'export const e = () => document.execCommand("bold")',
+      "export const f = (command: string) => document.execCommand(command)",
+    ].join("\n")
+    const found = lint({
+      "packages/app-renderer/src/exec.tsx": code,
+      "blocks/command/View.tsx": code,
+      "packages/ui/src/clipboard.ts": code,
+      "packages/app-renderer/src/exec.test.tsx": code,
+      "packages/core/src/exec.ts": code,
+    }).filter((f) => f.rule === "clipboard-outside-owner")
+    expect(brief(found)).toEqual(
+      ["blocks/command/View.tsx", "packages/app-renderer/src/exec.tsx"].flatMap((file) =>
+        [1, 2, 3, 4].map((line) => `clipboard-outside-owner ${file}:${line}`),
+      ),
+    )
+  })
+
+  it("repeats, word for word, each import entry an earlier override gives the files a later one covers, since oxlint replaces an override's options rather than merging them", () => {
+    type Entry = { readonly name?: string; readonly group?: ReadonlyArray<string> }
+    type Override = {
+      readonly files: ReadonlyArray<string>
+      readonly rules?: Record<string, unknown>
+    }
+    const config = JSON.parse(readFileSync(path.join(REPO, ".oxlintrc.json"), "utf8")) as {
+      readonly overrides: ReadonlyArray<Override>
+    }
+    const restricting = config.overrides.flatMap((override, at) => {
+      const rule = override.rules?.["no-restricted-imports"]
+      const options = (Array.isArray(rule) ? rule[1] : undefined) as
+        | { readonly paths?: ReadonlyArray<Entry>; readonly patterns?: ReadonlyArray<Entry> }
+        | undefined
+      return options === undefined
+        ? []
+        : [
+            {
+              at,
+              files: override.files,
+              entries: [...(options.paths ?? []), ...(options.patterns ?? [])],
+            },
+          ]
+    })
+    const covers = (wide: ReadonlyArray<string>, narrow: ReadonlyArray<string>) =>
+      narrow.every((glob) =>
+        wide.some(
+          (outer) =>
+            glob === outer || (outer.endsWith("/**") && glob.startsWith(outer.slice(0, -2))),
+        ),
+      )
+    const keyOf = (entry: Entry) => entry.name ?? JSON.stringify(entry.group)
+    const pairs = restricting.flatMap((earlier) =>
+      restricting
+        .filter((later) => later.at > earlier.at && covers(earlier.files, later.files))
+        .map((later) => ({ earlier, later })),
+    )
+    expect(pairs.length).toBeGreaterThan(3)
+    const drifted = pairs.flatMap(({ earlier, later }) =>
+      later.entries.flatMap((entry) => {
+        const before = earlier.entries.find((other) => keyOf(other) === keyOf(entry))
+        return before === undefined || JSON.stringify(before) === JSON.stringify(entry)
+          ? []
+          : [`override ${later.at}'s ${keyOf(entry)} differs from override ${earlier.at}'s`]
+      }),
+    )
+    const dropped = pairs
+      .filter(({ earlier, later }) => JSON.stringify(earlier.files) === JSON.stringify(later.files))
+      .flatMap(({ earlier, later }) =>
+        earlier.entries
+          .filter((entry) => !later.entries.some((other) => keyOf(other) === keyOf(entry)))
+          .map((entry) => `override ${later.at} drops override ${earlier.at}'s ${keyOf(entry)}`),
+      )
+    expect([...drifted, ...dropped]).toEqual([])
   })
 })
 
