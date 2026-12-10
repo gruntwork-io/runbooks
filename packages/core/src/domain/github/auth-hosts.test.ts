@@ -578,6 +578,25 @@ describe("a gh hosts.yml of the wrong shape", () => {
     })
   }
 
+  const HOLDING_ITSELF: ReadonlyArray<readonly [string, string]> = [
+    ["a host's entry", "github.com: &gh\n  oauth_token: gho_loop\n  again: *gh\n"],
+    ["the file", "&top\ngithub.com:\n  oauth_token: gho_loop\nself: *top\n"],
+  ]
+
+  for (const [label, content] of HOLDING_ITSELF) {
+    it(`a file where an alias makes ${label} hold itself is no hosts file: no host, no token`, async () => {
+      expect(parseGhHosts(content)).toEqual([])
+      expect(parseGhHostsToken(content, "github.com")).toEqual({ entryExists: false })
+      const layer = withHostsYml(content)
+      expect(await Effect.runPromise(detectGhConfigHosts().pipe(Effect.provide(layer)))).toEqual([])
+      expect(
+        await Effect.runPromise(
+          detectHostsYmlCredentials("github.com").pipe(Effect.provide(layer)),
+        ),
+      ).toEqual({ entryExists: false })
+    })
+  }
+
   it("a host whose entry is null is a host with no token on disk", () => {
     expect(parseGhHosts("github.com:\n")).toEqual(["github.com"])
     expect(parseGhHostsToken("github.com:\n")).toEqual({ entryExists: true })

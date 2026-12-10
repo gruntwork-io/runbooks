@@ -930,6 +930,14 @@ describe("a glab config.yml of the wrong shape", () => {
     ["the file is a list", "- gitlab.com\n"],
     ["the file is a string", "gitlab.com\n"],
     ["the file isn't YAML", "hosts: [gitlab.com\n"],
+    [
+      "an alias makes the hosts hold themselves",
+      "hosts: &h\n  gitlab.com:\n    token: glpat-loop\n    again: *h\n",
+    ],
+    [
+      "an alias makes the file hold itself",
+      "&top\nhosts:\n  gitlab.com:\n    token: glpat-loop\nself: *top\n",
+    ],
   ]
 
   for (const [label, content] of WRONG_FILES) {
