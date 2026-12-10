@@ -1,18 +1,15 @@
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust, INSECURE_SESSION_KEY } from "./fixtures.ts"
 import { readFromMain } from "./main-process.ts"
 
 const RUNBOOK = path.join(import.meta.dirname, "..", "blocks", "inputs", "testdata", "end-to-end")
-
-/** Lets Linux's hardcoded key encrypt, where there is no secret service. */
-const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
 
 test.describe("Saved sessions", () => {
   test("a value typed into a trusted runbook's form is back once the app closes and opens it again", async ({
     launch,
   }) => {
-    const first = await launch({ args: [RUNBOOK], env: INSECURE_KEY })
+    const first = await launch({ args: [RUNBOOK], env: INSECURE_SESSION_KEY })
     await expectCleanRunbook(first.page)
     await trust(first.page)
     const typed = first.page.locator("#runbook-block-config")
@@ -20,7 +17,7 @@ test.describe("Saved sessions", () => {
     await expect(typed).toHaveAttribute("data-status", "Idle")
     await first.app.close()
 
-    const { page } = await launch({ args: [RUNBOOK], env: INSECURE_KEY })
+    const { page } = await launch({ args: [RUNBOOK], env: INSECURE_SESSION_KEY })
     const config = page.locator("#runbook-block-config")
     await expect(config.getByRole("textbox", { name: "Name" })).toHaveValue("web")
     await expect(config).toHaveAttribute("data-status", "Idle")

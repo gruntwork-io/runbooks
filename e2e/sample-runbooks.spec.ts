@@ -11,6 +11,8 @@ import {
   runbookHeading,
   test,
   trust,
+  WIDE_WINDOW,
+  panelText,
 } from "./fixtures.ts"
 
 const testdata = (name: string) =>
@@ -24,13 +26,9 @@ const blockId = (written: string): string => written.replaceAll("-", "_")
 const block = (page: Page, id: string) => page.locator(`#runbook-block-${blockId(id)}`)
 
 async function wide({ app, page }: Launched): Promise<void> {
-  await resizeMainWindow(app, 1280, 900)
-  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
+  await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WIDE_WINDOW.width)
 }
-
-/** The narrow layout's hidden copy of the panel stays in the page, so matches are limited to what is on screen. */
-const panelText = (page: Page, text: string) =>
-  page.getByText(text, { exact: true }).filter({ visible: true })
 
 const generatedFile = (page: Page, filePath: string) =>
   page

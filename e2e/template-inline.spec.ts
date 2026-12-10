@@ -1,6 +1,14 @@
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  test,
+  trust,
+  INSECURE_SESSION_KEY,
+  filesNamed,
+  writtenNamed,
+} from "./fixtures.ts"
 
 const PREVIEW = path.join(
   import.meta.dirname,
@@ -10,19 +18,6 @@ const PREVIEW = path.join(
   "testdata",
   "preview",
 )
-
-/** Lets Linux's hardcoded key encrypt, where there is no secret service. */
-const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
-
-const filesNamed = (userData: string, name: string) =>
-  fs
-    .readdirSync(userData, { recursive: true, encoding: "utf8" })
-    .filter((file) => path.basename(file) === name)
-
-const writtenNamed = (userData: string, name: string) =>
-  filesNamed(userData, name).filter((file) =>
-    file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
-  )
 
 test.describe("TemplateInline in the window", () => {
   test(
@@ -113,7 +108,7 @@ test.describe("TemplateInline in the window", () => {
   test("in instruction mode, shows a Generate's file above where to save it, and offers no Generate", async ({
     launch,
   }) => {
-    const first = await launch({ args: [PREVIEW], env: INSECURE_KEY })
+    const first = await launch({ args: [PREVIEW], env: INSECURE_SESSION_KEY })
     await trust(first.page)
     const service = first.page.locator("#runbook-block-service")
     await service.getByRole("button", { name: "Submit" }).click()
@@ -123,7 +118,7 @@ test.describe("TemplateInline in the window", () => {
 
     const { page } = await launch({
       args: [PREVIEW],
-      env: INSECURE_KEY,
+      env: INSECURE_SESSION_KEY,
       settings: { instructionMode: true },
     })
     const generated = page.locator("#runbook-block-config")

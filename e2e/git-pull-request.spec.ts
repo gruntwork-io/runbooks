@@ -9,7 +9,6 @@ import { filesHolding, secretsIn } from "./secrets.ts"
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-pull-request", "testdata", name)
 
-/** What a test waits for a summary that is asked for again every 3 seconds, with time for the answer. */
 const POLLED = 15_000
 
 const TOKEN = "fake-token-for-the-stand-in"

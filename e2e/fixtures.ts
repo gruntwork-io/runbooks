@@ -63,7 +63,6 @@ export interface LaunchOptions {
   readonly beforeStart?: (app: ElectronApplication) => Promise<void>
 }
 
-/** The settings file's version (SETTINGS_VERSION in packages/core/src/engine/settings.ts). */
 const SETTINGS_VERSION = 1
 
 export interface Ended {
@@ -73,17 +72,10 @@ export interface Ended {
 
 const ENDED_WITHIN = 30_000
 
-/**
- * The wait for a page's first draw after it loads. Its first render, which
- * draws the title bar, waits for the settings' theme or 2 seconds
- * (FIRST_THEME_WAIT_MILLIS, packages/app-renderer/src/main.tsx), and the
- * runbook follows the engine's answer; on a cold start under CI's Xvfb that
- * render can come past expect's 5 seconds. The old kitchen-sink spec gave
- * its first heading 60 (electron/e2e/kitchen-sink.spec.ts:75), which here
- * is the whole test's (e2e/playwright.config.ts); half leaves the rest of
- * the test its time, and a page that never draws still fails.
- */
+/** On a cold start under CI's Xvfb, a page's first draw can come past expect's 5 seconds. */
 export const FIRST_DRAW = { timeout: 30_000 }
+
+export const WIDE_WINDOW = { width: 1280, height: 900 }
 
 const CONSOLE_CHECK =
   "The window logged errors the test doesn't expect (unexpected), or didn't log ones it does (unmatched). Fix the window, or name each error the test logs on purpose with test.use({ consoleErrors: { named: [...] } })"
@@ -557,3 +549,52 @@ export async function renewing(block: Locator, action: () => Promise<unknown>): 
   await action()
   await expect(nextRun).not.toHaveAttribute("data-next-run", before)
 }
+
+/** Lets Linux's hardcoded key encrypt, where there is no secret service. */
+export const INSECURE_SESSION_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
+
+/** Makes the OS's open dialog, which can't be driven, pick `picked` at each open from now on. */
+export const dialogPicks = (app: ElectronApplication, picked: string) =>
+  runInMain(
+    app,
+    ({ dialog }, folder) => {
+      const shown: Array<unknown> = []
+      Object.assign(globalThis, { dialogShown: shown })
+      dialog.showOpenDialog = (async (_window: unknown, options: unknown) => {
+        shown.push(options)
+        return { canceled: false, filePaths: [folder] }
+      }) as never
+    },
+    picked,
+  )
+
+export const dialogShown = (app: ElectronApplication) =>
+  readFromMain(app, () => Reflect.get(globalThis, "dialogShown") as unknown, undefined)
+
+/** The narrow layout's hidden copy of the panel stays in the page, so matches are limited to what is on screen. */
+export const panelText = (page: Page, text: string | RegExp): Locator =>
+  page.getByText(text, { exact: true }).filter({ visible: true })
+
+export async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const refused: string[] = []
+    Object.assign(globalThis, { refusedByPolicy: refused })
+    document.addEventListener("securitypolicyviolation", (event) => {
+      refused.push(`${event.effectiveDirective} ${event.blockedURI}`)
+    })
+  })
+  return () => page.evaluate(() => [...(Reflect.get(globalThis, "refusedByPolicy") as string[])])
+}
+
+export const filesNamed = (folder: string, name: string): string[] =>
+  fs
+    .readdirSync(folder, { recursive: true, encoding: "utf8" })
+    .filter((file) => path.basename(file) === name)
+
+export const writtenNamed = (userData: string, name: string): string[] =>
+  filesNamed(userData, name).filter((file) =>
+    file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
+  )
+
+export const cardOf = (page: Page, id: string): Locator =>
+  page.locator(`#runbook-block-${id}`).getByLabel("Signed in as").locator("dt, dd")

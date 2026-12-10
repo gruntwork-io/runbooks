@@ -1,16 +1,10 @@
-import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust, filesNamed } from "./fixtures.ts"
 
 const DEMO = path.join(import.meta.dirname, "..", "testdata", "feature-demos", "script-env")
 
 const TITLE =
   'Fix typo $(touch "$GENERATED_FILES/pwned") `touch "$GENERATED_FILES/pwned"` "; touch "$GENERATED_FILES/pwned"; echo "'
-
-const filesNamed = (folder: string, name: string) =>
-  fs
-    .readdirSync(folder, { recursive: true, encoding: "utf8" })
-    .filter((file) => path.basename(file) === name)
 
 test.describe("A block's env in the window", () => {
   test("runs with an output entered by hand, then goes back to the output", async ({ launch }) => {

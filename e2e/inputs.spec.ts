@@ -1,6 +1,6 @@
 import path from "node:path"
-import type { Locator, Page } from "@playwright/test"
-import { expect, expectCleanRunbook, renewing, test, trust } from "./fixtures.ts"
+import type { Locator } from "@playwright/test"
+import { expect, expectCleanRunbook, renewing, test, trust, watchPolicy } from "./fixtures.ts"
 import { secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
@@ -20,17 +20,6 @@ async function expectOutputs(block: Locator, outputs: Readonly<Record<string, st
   await expect(block.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText(
     Object.values(outputs),
   )
-}
-
-async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
-  await page.evaluate(() => {
-    const refused: string[] = []
-    Object.assign(globalThis, { refusedByPolicy: refused })
-    document.addEventListener("securitypolicyviolation", (event) => {
-      refused.push(`${event.effectiveDirective} ${event.blockedURI}`)
-    })
-  })
-  return () => page.evaluate(() => [...(Reflect.get(globalThis, "refusedByPolicy") as string[])])
 }
 
 async function expectWaitingFor(block: Locator, waiting: ReadonlyArray<string>) {

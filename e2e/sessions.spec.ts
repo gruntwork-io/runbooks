@@ -11,6 +11,8 @@ import {
   runbookHeading,
   test,
   trust,
+  INSECURE_SESSION_KEY,
+  dialogPicks,
 } from "./fixtures.ts"
 
 const RUNBOOK = `# Session runbook
@@ -64,9 +66,6 @@ const REPLY_SCRIPT = `#!/bin/bash
 echo "reply to $GREETING"
 `
 
-/** Lets Linux's hardcoded key encrypt, where there is no secret service. */
-const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
-
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 test.describe("Saved sessions", () => {
@@ -108,7 +107,7 @@ test.describe("Saved sessions", () => {
     return (cwd: string, args: string[] = [], env: Record<string, string> = {}) =>
       launch({
         defaultUserData: {
-          env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_KEY, ...env },
+          env: { RUNBOOKS_TEST_TRASH_DIR: trashDir, ...INSECURE_SESSION_KEY, ...env },
         },
         args: [`--user-data-dir=${userDataDir}`, ...args],
         cwd,
@@ -730,14 +729,7 @@ test.describe("Saved sessions", () => {
     const { app, page } = await launchApp(terminalDir("project"), [runbookDir])
     try {
       await expectRunbook(page)
-      // The native file dialog can't be driven: make it pick that runbook.
-      await runInMain(
-        app,
-        ({ dialog }, dir) => {
-          dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as never
-        },
-        historyDir,
-      )
+      await dialogPicks(app, historyDir)
       await clickMenuItem(app, ["File", "Open Runbook…"])
       await expect(historyHeading(page)).toBeVisible({ timeout: 60_000 })
       await expectRunbook(page, "History runbook")

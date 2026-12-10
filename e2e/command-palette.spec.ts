@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page } from "@playwright/test"
 import { runInMain } from "./main-process.ts"
-import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, runbookHeading, test, trust, watchPolicy } from "./fixtures.ts"
 
 const RUNBOOK = [
   "# Command palette",
@@ -18,17 +18,6 @@ function written(folder: string, runbook = RUNBOOK): string {
   fs.mkdirSync(folder, { recursive: true })
   fs.writeFileSync(path.join(folder, "runbook.mdx"), runbook)
   return fs.realpathSync(folder)
-}
-
-async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
-  await page.evaluate(() => {
-    const refused: string[] = []
-    Object.assign(globalThis, { refusedByPolicy: refused })
-    document.addEventListener("securitypolicyviolation", (event) => {
-      refused.push(`${event.effectiveDirective} ${event.blockedURI}`)
-    })
-  })
-  return () => page.evaluate(() => [...(Reflect.get(globalThis, "refusedByPolicy") as string[])])
 }
 
 const palette = (page: Page) => page.getByRole("dialog", { name: "Command Palette" })

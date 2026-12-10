@@ -1,20 +1,25 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  recordReceivedByPage,
+  test,
+  trust,
+  cardOf,
+} from "./fixtures.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "azure-auth", "testdata", name))
 
-/** The fake's tenants and subscriptions (blocks/azure-auth/fake.ts). */
 const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
 const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"
 const MANAGEMENT = "00000000-0000-0000-0000-00000000a001"
 const WORKLOAD = "00000000-0000-0000-0000-00000000a002"
 const FABRIKAM_PROD = "00000000-0000-0000-0000-00000000b001"
 
-/** The fake's service principal, by client secret, and its CI app, by federated token. */
 const CLIENT_ID = "00000000-0000-0000-0000-0000000a9901"
 const SECRET = "fake-azure-secret-0001"
 const CI_CLIENT_ID = "00000000-0000-0000-0000-0000000a9902"
@@ -26,12 +31,8 @@ const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
-const cardOf = (page: Page, id: string) =>
-  blockOf(page, id).getByLabel("Signed in as").locator("dt, dd")
-
 const named = (name: string, id: string) => `${name} (${id})`
 
-/** A tenant in a list and on the card: its display name and domain, as the plugin names it. */
 const CONTOSO_NAME = "Fake Contoso · fakecontoso.onmicrosoft.com"
 const FABRIKAM_NAME = "Fake Fabrikam · fakefabrikam.onmicrosoft.com"
 

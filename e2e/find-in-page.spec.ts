@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { resizeMainWindow, runInMain } from "./main-process.ts"
-import { expect, type Launched, type LaunchOptions, test, trust } from "./fixtures.ts"
+import { expect, type Launched, type LaunchOptions, test, trust, WIDE_WINDOW } from "./fixtures.ts"
 
 const RUNBOOK = `# Find in page
 
@@ -226,7 +226,7 @@ test.describe("Find in page", () => {
   })
 
   for (const [layout, width] of [
-    ["wide", 1280],
+    ["wide", WIDE_WINDOW.width],
     ["narrow", 1024],
   ] as const) {
     test(`brings a match out from under the find bar (${layout} layout)`, async ({

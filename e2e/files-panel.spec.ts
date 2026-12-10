@@ -12,10 +12,9 @@ import {
   runbookHeading,
   test,
   trust,
+  WIDE_WINDOW,
+  panelText,
 } from "./fixtures.ts"
-
-const WINDOW_WIDTH = 1280
-const WINDOW_HEIGHT = 900
 
 const TEMPLATE_FILES: Record<string, string> = {
   "boilerplate.yml": `variables:
@@ -59,14 +58,14 @@ echo captured > "$GENERATED_FILES/logs/run.log"
 const linesOf = (line: string, size: number) =>
   `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
 
-/**
- * Files within a card's limits (8,192 characters, no line over 1,000) that
- * Prism takes seconds to colour: its time on them grows with about the cube
- * of their length.
- */
+const SLOW_FILE_CHARS = 8192
+
+const DIVIDER_STRIPE_PX = 6
+
+/** Prism takes seconds to colour these: its time on them grows with about the cube of their length. */
 const SLOW_FILES: Record<string, string> = {
-  "slow.md": linesOf("~*~", 8192),
-  "slow.sh": linesOf("'`", 8192),
+  "slow.md": linesOf("~*~", SLOW_FILE_CHARS),
+  "slow.sh": linesOf("'`", SLOW_FILE_CHARS),
 }
 
 const slowScript = (slowDir: string) => `#!/bin/bash
@@ -209,8 +208,8 @@ type Launch = (options?: LaunchOptions) => Promise<Launched>
 async function open(launch: Launch, { resumed = false } = {}): Promise<Launched> {
   const launched = await launch({ args: [runbookDir], env, cwd: tmpDir })
   const { app, page } = launched
-  await resizeMainWindow(app, WINDOW_WIDTH, WINDOW_HEIGHT)
-  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WINDOW_WIDTH)
+  await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WIDE_WINDOW.width)
   await expect(runbookHeading(page, "Files panel")).toBeVisible({
     timeout: 60_000,
   })
@@ -224,11 +223,6 @@ const blockId = (written: string): string => written.replaceAll("-", "_")
 
 function block(page: Page, id: string): Locator {
   return page.locator(`#runbook-block-${blockId(id)}`)
-}
-
-/** The narrow layout's hidden copy of the panel stays in the page, so matches are limited to what is on screen. */
-function panelText(page: Page, text: string | RegExp): Locator {
-  return page.getByText(text, { exact: true }).filter({ visible: true })
 }
 
 function treeItem(page: Page, name: string): Locator {
@@ -609,7 +603,7 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   expect(Math.abs(show.y - card.y)).toBeLessThan(2)
   await showFiles(page)
   const defaultX = await dividerX(page)
-  expect((await panelBox(page)).x - defaultX).toBeCloseTo(6, 1)
+  expect((await panelBox(page)).x - defaultX).toBeCloseTo(DIVIDER_STRIPE_PX, 1)
 
   await dragBy(page, divider(page), 120)
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
@@ -619,10 +613,10 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await showFiles(page)
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
 
-  await dragBy(page, divider(page), WINDOW_WIDTH)
+  await dragBy(page, divider(page), WIDE_WINDOW.width)
   const panel = await panelBox(page)
   expect(panel.width).toBeGreaterThanOrEqual(400)
-  expect(panel.x - (await dividerX(page))).toBeCloseTo(6, 1)
+  expect(panel.x - (await dividerX(page))).toBeCloseTo(DIVIDER_STRIPE_PX, 1)
 
   await divider(page).dblclick()
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)

@@ -2,7 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, test, trust, WIDE_WINDOW } from "./fixtures.ts"
 
 const PREVIEW = path.join(
   import.meta.dirname,
@@ -41,8 +41,8 @@ test.describe("the window's clipboard", () => {
     launch,
   }) => {
     const { app, page } = await launch({ args: [folder] })
-    await resizeMainWindow(app, 1280, 900)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
+    await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WIDE_WINDOW.width)
     await trust(page)
 
     const hello = page.locator("#runbook-block-hello")

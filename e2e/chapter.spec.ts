@@ -135,7 +135,6 @@ test.describe("Chapter in the window", () => {
   }) => {
     const { page } = await launch({
       args: [testdata("sign-in")],
-      // The fake providers, and the variables blocks/chapter/testdata/sign-in's "signed in" test case gives.
       env: {
         RUNBOOKS_FAKE_CREDENTIALS: "1",
         PROD_AWS_ACCESS_KEY_ID: "ASIAFAKE0001",

@@ -1,21 +1,16 @@
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  test,
+  trust,
+  INSECURE_SESSION_KEY,
+  filesNamed,
+  writtenNamed,
+} from "./fixtures.ts"
 
 const GENERATE = path.join(import.meta.dirname, "..", "blocks", "template", "testdata", "generate")
-
-/** Lets Linux's hardcoded key encrypt, where there is no secret service. */
-const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
-
-const filesNamed = (userData: string, name: string) =>
-  fs
-    .readdirSync(userData, { recursive: true, encoding: "utf8" })
-    .filter((file) => path.basename(file) === name)
-
-const writtenNamed = (userData: string, name: string) =>
-  filesNamed(userData, name).filter((file) =>
-    file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
-  )
 
 test.describe("Template in the window", () => {
   test(
@@ -93,7 +88,7 @@ test.describe("Template in the window", () => {
     launch,
     userDataDir,
   }) => {
-    const first = await launch({ args: [GENERATE], env: INSECURE_KEY })
+    const first = await launch({ args: [GENERATE], env: INSECURE_SESSION_KEY })
     const vpc = first.page.locator("#runbook-block-vpc")
     await trust(first.page)
     await vpc.getByRole("button", { name: "Generate" }).click()
@@ -104,7 +99,7 @@ test.describe("Template in the window", () => {
     fs.writeFileSync(main, "edited by hand\n")
     await first.app.close()
 
-    const second = await launch({ args: [GENERATE], env: INSECURE_KEY })
+    const second = await launch({ args: [GENERATE], env: INSECURE_SESSION_KEY })
     await expect(second.page.locator("#runbook-block-vpc")).toHaveAttribute("data-status", "Done")
     await expect(second.page.locator("#runbook-block-vpc")).toHaveAttribute(
       "data-outcome",

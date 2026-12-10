@@ -1,30 +1,11 @@
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Locator } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
-import { readFromMain, runInMain } from "./main-process.ts"
+import type { Locator } from "@playwright/test"
+import { expect, expectCleanRunbook, test, trust, dialogPicks, dialogShown } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-clone", "testdata", name)
-
-/** Makes the OS's open dialog, which can't be driven, pick `picked` at each Browse… from now on. */
-const dialogPicks = (app: ElectronApplication, picked: string) =>
-  runInMain(
-    app,
-    ({ dialog }, folder) => {
-      const shown: Array<unknown> = []
-      Object.assign(globalThis, { dialogShown: shown })
-      dialog.showOpenDialog = (async (_window: unknown, options: unknown) => {
-        shown.push(options)
-        return { canceled: false, filePaths: [folder] }
-      }) as never
-    },
-    picked,
-  )
-
-const dialogShown = (app: ElectronApplication) =>
-  readFromMain(app, () => Reflect.get(globalThis, "dialogShown") as unknown, undefined)
 
 async function clonePathOf(block: Locator): Promise<string> {
   const value = block.getByLabel("Outputs", { exact: true }).locator(".block-output-value").first()

@@ -6,8 +6,10 @@ import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "admonition", "testdata", name))
 
-/** How long a confirmed note waits and fades (blocks/admonition/View.tsx: 250 and 1000), and half a second more. */
+/** The hide delay and fade of a confirmed note, and half a second more. */
 const AFTER_FADE_MS = 250 + 1000 + 500
+
+const CLOSES_WITHIN_MS = 200
 
 const noteOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`).getByRole("note")
 
@@ -103,8 +105,7 @@ test.describe("Admonition in the window", () => {
     await expect(warning).toBeVisible()
     await expect(warning).toHaveCSS("transition-duration", "1s")
     await warning.getByRole("button", { name: "Close" }).click()
-    // Closed, it fades at once: well inside the quarter second a confirmed note waits first.
-    await expect(warning).toHaveClass(/\bopacity-0\b/, { timeout: 200 })
+    await expect(warning).toHaveClass(/\bopacity-0\b/, { timeout: CLOSES_WITHIN_MS })
     await expect(page.getByText("This is a warning admonition")).toHaveCount(0)
     await expect(page.getByText("A warning", { exact: true })).toHaveCount(0)
     expect(

@@ -1,14 +1,21 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
-import { readFromMain, runInMain } from "./main-process.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  recordReceivedByPage,
+  test,
+  trust,
+  dialogPicks,
+  dialogShown,
+  cardOf,
+} from "./fixtures.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "google-auth", "testdata", name))
 
-/** The fake's service account key, which comes with fake-project-prod (blocks/google-auth/fake.ts). */
 const KEY = "fake-google-key-0001"
 
 const WRONG_KEY = "fake-google-wrong-key-5e1b"
@@ -16,9 +23,6 @@ const WRONG_KEY = "fake-google-wrong-key-5e1b"
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
-
-const cardOf = (page: Page, id: string) =>
-  blockOf(page, id).getByLabel("Signed in as").locator("dt, dd")
 
 test.describe("GoogleAuth in the window", () => {
   test("sign-in: a wrong key is refused and the right one signs the block in, in its project, and reaches the run; neither is in a message the window gets, main's output or the user data folder", async ({
@@ -124,28 +128,14 @@ test.describe("GoogleAuth in the window", () => {
     await trust(page)
     const key = blockOf(page, "key")
 
-    // The OS's file dialog can't be driven: make it pick the key file.
-    await runInMain(
-      app,
-      ({ dialog }, file) => {
-        const shown: Array<unknown> = []
-        Object.assign(globalThis, { dialogShown: shown })
-        dialog.showOpenDialog = (async (_window: unknown, options: unknown) => {
-          shown.push(options)
-          return { canceled: false, filePaths: [file] }
-        }) as never
-      },
-      keyFile,
-    )
+    await dialogPicks(app, keyFile)
     const keyBox = key.getByLabel("Key file", { exact: true })
     await expect(key.getByRole("button", { name: "Authenticate" })).toBeDisabled()
     await key.getByRole("button", { name: "Browse for Key file" }).click()
     await expect(keyBox).toHaveValue(keyFile)
     await expect(key.getByRole("button", { name: "Authenticate" })).toBeEnabled()
     await expect(key.getByLabel(/^Project ID/)).toHaveValue("fake-project-prod")
-    expect(
-      await readFromMain(app, () => Reflect.get(globalThis, "dialogShown") as unknown, undefined),
-    ).toEqual([{ title: "Choose a File", properties: ["openFile"] }])
+    expect(await dialogShown(app)).toEqual([{ title: "Choose a File", properties: ["openFile"] }])
 
     await expect(key.getByRole("button", { name: /^Browse/ })).toHaveCount(1)
 

@@ -1,13 +1,10 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust, INSECURE_SESSION_KEY } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "finish", "testdata", name)
-
-/** Lets Linux's hardcoded key encrypt, where there is no secret service. */
-const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
 
 const prompt = (page: Page) => page.getByRole("region", { name: "Trust this runbook" })
 
@@ -94,14 +91,14 @@ test.describe("Finish in the window", () => {
   test("a warning leaves the session to resume when the runbook opens again; a clean pass finishes it, so the next open is a new session", async ({
     launch,
   }) => {
-    const first = await launch({ args: [testdata("end-to-end")], env: INSECURE_KEY })
+    const first = await launch({ args: [testdata("end-to-end")], env: INSECURE_SESSION_KEY })
     await trust(first.page)
     const warned = first.page.locator("#runbook-block-warned")
     await warned.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
     await first.app.close()
 
-    const second = await launch({ args: [testdata("end-to-end")], env: INSECURE_KEY })
+    const second = await launch({ args: [testdata("end-to-end")], env: INSECURE_SESSION_KEY })
     await expect(second.page.locator("#runbook-block-warned .block-status")).toHaveText(
       "Finished, with something to look at",
     )
@@ -112,7 +109,7 @@ test.describe("Finish in the window", () => {
     await expect(done).toHaveAttribute("data-outcome", "success")
     await second.app.close()
 
-    const third = await launch({ args: [testdata("end-to-end")], env: INSECURE_KEY })
+    const third = await launch({ args: [testdata("end-to-end")], env: INSECURE_SESSION_KEY })
     await expect(prompt(third.page)).toBeVisible()
     await trust(third.page)
     await expect(third.page.locator("#runbook-block-done")).toHaveAttribute("data-status", "Idle")
@@ -124,7 +121,7 @@ test.describe("Finish in the window", () => {
   }) => {
     const instructed = {
       args: [testdata("end-to-end")],
-      env: INSECURE_KEY,
+      env: INSECURE_SESSION_KEY,
       settings: { instructionMode: true },
     }
     const first = await launch(instructed)

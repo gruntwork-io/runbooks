@@ -1,19 +1,21 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { runInMain } from "./main-process.ts"
-import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  recordReceivedByPage,
+  test,
+  trust,
+  dialogPicks,
+  cardOf,
+} from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "git-auth", "testdata", name))
 
-/**
- * The tokens the detect testdata's scripts check for, and the one its
- * mint_token makes. The runbook spells each in two pieces, so none is in
- * its text, and the window holds one only if a block leaked it.
- */
 const GITHUB_TOKEN = "fake-github-token-0001"
 const GITLAB_TOKEN = "fake-gitlab-token-0001"
 const MINTED_TOKEN = "fake-minted-token-0001"
@@ -29,20 +31,10 @@ const DECOYS = {
 
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
-/**
- * How long a step that waits on main's read of the OS trust store has:
- * main reads it again on a refused certificate and on Check again, and
- * gives the read's child 10 s for its output, 10 s more for its exit and
- * 5 s to stop (COLD_READ_TIMEOUT_MS in packages/core/src/domain/tls/system-ca.ts,
- * STOP_GRACE_MS in packages/platform-node/src/layers/ChildProcessSpawner.ts),
- * and the step an expect's own 5 s for the rest.
- */
+/** Main reads the OS trust store again on a refused certificate and on Check again. */
 const AFTER_STORE_READ = 10_000 + 10_000 + 5_000 + 5_000
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
-
-const cardOf = (page: Page, id: string) =>
-  blockOf(page, id).getByLabel("Signed in as").locator("dt, dd")
 
 const GLAB_RUNBOOK = path.join(import.meta.dirname, "runbooks", "glab")
 
@@ -876,14 +868,7 @@ test.describe("GitAuth in the window", () => {
       )
       expect(forge.received).toEqual([])
 
-      // The OS's file dialog can't be driven: make it pick the CA.
-      await runInMain(
-        app,
-        ({ dialog }, file) => {
-          dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never
-        },
-        forge.ca,
-      )
+      await dialogPicks(app, forge.ca)
       await page.getByRole("button", { name: "Menu" }).click()
       await page.getByRole("menuitem", { name: "Custom CA Certificate…" }).click()
       const customCa = page.getByRole("dialog", { name: "Custom CA Certificate" })

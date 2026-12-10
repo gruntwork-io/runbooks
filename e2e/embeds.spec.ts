@@ -31,10 +31,12 @@ const SITE = path.join(
   "site",
 )
 
+const GRAB_EVERY_MS = 100
+
 const PAGE = `<!doctype html><title>site</title><input id="grab"><script>
   window.keys = ""
   document.addEventListener("keydown", (event) => { window.keys += event.key }, true)
-  setInterval(() => { window.focus(); document.getElementById("grab").focus() }, 100)
+  setInterval(() => { window.focus(); document.getElementById("grab").focus() }, ${GRAB_EVERY_MS})
   document.title = "ran"
 </script>`
 
@@ -584,8 +586,7 @@ test.describe("embedded pages", () => {
     await withSite(launch, testInfo, async ({ app, page, origin }) => {
       await trust(page)
       await loadSite(app, page, origin)
-      // Long enough for the page to try to take the focus a few times.
-      await page.waitForTimeout(500)
+      await page.waitForTimeout(5 * GRAB_EVERY_MS)
       const field = page.locator("#runbook-block-form").getByRole("textbox").first()
       await field.click()
       await page.keyboard.type("hunter2", { delay: 50 })

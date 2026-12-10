@@ -60,7 +60,6 @@ export async function forgeStandIn(answer: Answer) {
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve())
-        // A request still held, its answer unsettled, would keep close waiting.
         server.closeAllConnections()
       }),
   }

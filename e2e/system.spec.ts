@@ -3,22 +3,19 @@ import * as net from "node:net"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
-import { clickMenuItem, expect, runbookHeading, test, trust } from "./fixtures.ts"
+import { clickMenuItem, expect, runbookHeading, test, trust, dialogPicks } from "./fixtures.ts"
 
-/** Where the docs say the command is installed on macOS and Linux. */
 const UNIX_LAUNCHER_PATH = "/usr/local/bin/runbooks"
 const INSTALL_CLI = "Install 'runbooks' command in PATH"
 
 const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 const DOCS_URL = "https://runbooks.gruntwork.io/"
 const RELEASE_FEED_URL = "https://github.com/gruntwork-io/runbooks/releases.atom"
-/**
- * How long to watch for an update check: a packaged build makes its
- * first one 10 seconds after the window opens.
- */
 const UPDATE_CHECK_WINDOW_MS = 15_000
 
 const PROFILE_GREETING = "E2E_PROFILE_GREETING"
+
+const LOUD_PROFILE_BYTES = 2_000_000
 
 function writeRunbook(
   testInfo: TestInfo,
@@ -161,14 +158,7 @@ test.describe("the application menu", () => {
     const { app, page } = await launch({ args: [first] })
     await expectRunbook(page, "First runbook")
 
-    // The native file dialog can't be driven: make it pick the second runbook.
-    await runInMain(
-      app,
-      ({ dialog }, dir) => {
-        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as never
-      },
-      second,
-    )
+    await dialogPicks(app, second)
     await clickMenuItem(app, ["File", "Open Runbook…"])
     await expectRunbook(page, "Second runbook")
 
@@ -193,13 +183,7 @@ test.describe("the application menu", () => {
     )
     const { app, page } = await launch()
     await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
-    await runInMain(
-      app,
-      ({ dialog }, dir) => {
-        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as never
-      },
-      chosen,
-    )
+    await dialogPicks(app, chosen)
     await page.getByRole("button", { name: /^Open Runbook/ }).click()
     await expectRunbook(page, "Chosen runbook")
   })
@@ -560,8 +544,7 @@ tools:
     fs.mkdirSync(home, { recursive: true })
     const profile = path.join(home, ".bash_profile")
     const broken = "exit 3\n"
-    // One that prints more than a read takes, 1 MiB: it fails another way.
-    const loud = "head -c 2000000 /dev/zero | tr '\\0' x\n"
+    const loud = `head -c ${LOUD_PROFILE_BYTES} /dev/zero | tr '\\0' x\n`
     fs.writeFileSync(profile, broken)
     const runbookDir = writeRunbook(
       testInfo,

@@ -1,19 +1,23 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  recordReceivedByPage,
+  test,
+  trust,
+  cardOf,
+} from "./fixtures.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "aws-auth", "testdata", name))
 
-/** The fake's secret access key: the static key's login (blocks/aws-auth/fake.ts). */
 const SECRET = "fake-aws-secret-0001"
 
-/** The fake's role session keys: they come with role Admin (blocks/aws-auth/fake.ts). */
 const ROLE_SESSION = "fake-aws-role-0001"
 
-/** The access key ids the fake gives the keys above (blocks/aws-auth/fake.ts), which a source must hold with them. */
 const KEY_ID = "AKIAFAKE0001"
 const ROLE_KEY_ID = "ASIAFAKE0001"
 
@@ -22,9 +26,6 @@ const WRONG_SECRET = "fake-aws-wrong-secret-7c3a"
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
-
-const cardOf = (page: Page, id: string) =>
-  blockOf(page, id).getByLabel("Signed in as").locator("dt, dd")
 
 test.describe("AwsAuth in the window", () => {
   test("sign-in: a wrong secret key is refused and the right one signs the block in and reaches the run; neither is in a message the window gets, main's output or the user data folder", async ({

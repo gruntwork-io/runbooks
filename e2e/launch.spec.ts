@@ -5,7 +5,7 @@ import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
 import { call } from "./bridge.ts"
-import { expect, expectCleanRunbook, test } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, INSECURE_SESSION_KEY } from "./fixtures.ts"
 
 const RUNBOOK_FOLDER = path.resolve(
   import.meta.dirname,
@@ -363,8 +363,7 @@ test.describe("launching the app", () => {
     const walk = path.join(WALK, "runbook.mdx")
     const from = testInfo.outputPath("from")
     fs.mkdirSync(from, { recursive: true })
-    // Sessions are saved with Linux's hardcoded key where it has no secret service.
-    const options = { env: { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }, cwd: from }
+    const options = { env: INSECURE_SESSION_KEY, cwd: from }
     const first = await launch({ ...options, args: [RUNBOOK_FOLDER] })
     await expect(first.page.getByTestId("runbook-name")).toHaveText("end-to-end")
     await first.app.close()

@@ -6,6 +6,8 @@ import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 
 const WALK = path.join(import.meta.dirname, "runbooks", "walk")
 
+const LG_BREAKPOINT = 1250
+
 const windowOf = (app: Launched["app"]) =>
   readFromMain(
     app,
@@ -229,13 +231,13 @@ test.describe("the window's title bar", () => {
     const count = banner.getByTestId("runbook-progress-count")
     const label = banner.getByText("Session", { exact: true })
 
-    await resizeMainWindow(app, 1250, 700)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1250)
+    await resizeMainWindow(app, LG_BREAKPOINT, 700)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(LG_BREAKPOINT)
     await expect(count).toBeVisible()
     await expect(label).toBeVisible()
 
-    await resizeMainWindow(app, 1249, 700)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1249)
+    await resizeMainWindow(app, LG_BREAKPOINT - 1, 700)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(LG_BREAKPOINT - 1)
     await expect(count).toBeHidden()
     await expect(label).toBeHidden()
     await expect(banner.getByRole("progressbar", { name: "Runbook progress" })).toBeVisible()

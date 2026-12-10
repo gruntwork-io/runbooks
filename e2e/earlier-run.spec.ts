@@ -1,17 +1,16 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, test, trust, INSECURE_SESSION_KEY } from "./fixtures.ts"
 
 const RUNBOOK = fs.realpathSync(
   path.join(import.meta.dirname, "..", "blocks", "azure-auth", "testdata", "earlier-run"),
 )
 
-/** Also gives the app the key Linux CI lacks. */
 const ENVIRONMENT = {
   RUNBOOKS_FAKE_CREDENTIALS: "1",
   CI_ARM_CLIENT_SECRET: "fake-azure-secret-0001",
-  RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1",
+  ...INSECURE_SESSION_KEY,
 }
 
 const WORDS = "From an earlier run: run again to refresh"

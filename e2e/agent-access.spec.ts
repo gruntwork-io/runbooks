@@ -4,7 +4,7 @@ import path from "node:path"
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import type { Page, TestInfo } from "@playwright/test"
-import { expect, type LaunchOptions, test, trust } from "./fixtures.ts"
+import { expect, type LaunchOptions, test, trust, watchPolicy } from "./fixtures.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
 
 const ROOT = path.resolve(import.meta.dirname, "..")
@@ -75,17 +75,6 @@ async function forwardingAgent(userDataDir: string): Promise<Client> {
     }),
   )
   return mcp
-}
-
-async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
-  await page.evaluate(() => {
-    const refused: string[] = []
-    Object.assign(globalThis, { refusedByPolicy: refused })
-    document.addEventListener("securitypolicyviolation", (event) => {
-      refused.push(`${event.effectiveDirective} ${event.blockedURI}`)
-    })
-  })
-  return () => page.evaluate(() => [...(Reflect.get(globalThis, "refusedByPolicy") as string[])])
 }
 
 function agentAccessIn(page: Page) {

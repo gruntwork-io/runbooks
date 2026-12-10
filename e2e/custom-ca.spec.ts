@@ -4,7 +4,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { ElectronApplication } from "@playwright/test"
 import { readFromMain, runInMain } from "./main-process.ts"
-import { expect, test } from "./fixtures.ts"
+import { expect, test, dialogPicks } from "./fixtures.ts"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const CA_FILE = path.join(ROOT, "testdata/test-fixtures/tls/ca.pem")
@@ -48,14 +48,7 @@ test("trusts a custom CA chosen from the menu, keeps it across a relaunch, and r
   const first = await launch({ env: ENV })
   expect(await mainTrust(first.app)).toEqual({ trusted: false, gitCaInfo: "" })
 
-  // The native file dialog can't be driven: make it pick the fixture CA.
-  await runInMain(
-    first.app,
-    ({ dialog }, file) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never
-    },
-    CA_FILE,
-  )
+  await dialogPicks(first.app, CA_FILE)
 
   await first.page.getByRole("button", { name: "Menu" }).click()
   await first.page.getByRole("menuitem", { name: "Custom CA Certificate…" }).click()
@@ -92,13 +85,7 @@ test("lists the certificates main trusts, though the file is removed after it wa
   const copy = path.join(userDataDir, "corp-ca.pem")
   fs.copyFileSync(CA_FILE, copy)
   const { app, page } = await launch({ env: ENV })
-  await runInMain(
-    app,
-    ({ dialog }, file) => {
-      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never
-    },
-    copy,
-  )
+  await dialogPicks(app, copy)
   await openFromMenu(app)
   const shown = page.getByRole("dialog", { name: "Custom CA Certificate" })
   await shown.getByRole("button", { name: "Choose File…" }).click()

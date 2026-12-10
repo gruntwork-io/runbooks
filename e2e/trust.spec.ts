@@ -7,6 +7,10 @@ import { runInMain } from "./main-process.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
+const STORED_FILES = 25
+const STORED_PATH_CHARS = 1_024
+const LISTED_FILES = 21
+
 async function resetFromMenu(launched: Launched) {
   await runInMain(
     launched.app,
@@ -187,15 +191,14 @@ test.describe("the trust prompt", () => {
     launch,
     userDataDir,
   }, testInfo) => {
-    // A stored trust as long as one may be: 25 files of 1,024 characters, none of which the runbook names now.
     const paths = Array.from(
-      { length: 25 },
-      (_, n) => `${"x".repeat(1_020)}${String(n).padStart(4, "0")}`,
+      { length: STORED_FILES },
+      (_, n) => `${"x".repeat(STORED_PATH_CHARS - 4)}${String(n).padStart(4, "0")}`,
     )
     const page = await reopenedOnStoredTrust(launch, userDataDir, testInfo, paths)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     const changed = prompt.getByRole("list", { name: "What changed since you trusted it" })
-    await expect(changed.getByRole("listitem")).toHaveCount(21)
+    await expect(changed.getByRole("listitem")).toHaveCount(LISTED_FILES)
     await expect(changed.getByRole("listitem").last()).toHaveText("and 7 more files")
     await expect(prompt.getByRole("button", { name: "I trust this runbook" })).toBeInViewport()
     const box = await changed.evaluate((list) => ({

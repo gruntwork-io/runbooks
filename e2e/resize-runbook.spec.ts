@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { resizeMainWindow } from "./main-process.ts"
-import { dragBy, expect, expectCleanRunbook, test } from "./fixtures.ts"
+import { dragBy, expect, expectCleanRunbook, test, WIDE_WINDOW } from "./fixtures.ts"
 
 const RUNBOOK = path.join(
   import.meta.dirname,
@@ -11,6 +11,8 @@ const RUNBOOK = path.join(
   "sample-runbooks",
   "my-first-runbook",
 )
+
+const KEY_STEP_PX = 16
 
 const savedWidth = (userDataDir: string): unknown => {
   const file = path.join(userDataDir, "settings.json")
@@ -23,8 +25,8 @@ test.describe("runbook resize handle", () => {
   test("drags the runbook's width beside the files workspace", async ({ launch, userDataDir }) => {
     const { app, page } = await launch({ args: [RUNBOOK] })
     await expectCleanRunbook(page)
-    await resizeMainWindow(app, 1280, 900)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
+    await resizeMainWindow(app, WIDE_WINDOW.width, WIDE_WINDOW.height)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(WIDE_WINDOW.width)
     const runbook = page.locator(".app-main")
     const handle = page.getByRole("separator", { name: "Resize the runbook" })
     const width = async () => (await runbook.boundingBox())?.width
@@ -41,10 +43,10 @@ test.describe("runbook resize handle", () => {
 
     await handle.focus()
     await page.keyboard.press("ArrowLeft")
-    await expect.poll(off(defaultWidth + 104)).toBeLessThanOrEqual(1)
+    await expect.poll(off(defaultWidth + 120 - KEY_STEP_PX)).toBeLessThanOrEqual(1)
 
     await handle.click()
-    await expect.poll(off(defaultWidth + 104)).toBeLessThanOrEqual(1)
+    await expect.poll(off(defaultWidth + 120 - KEY_STEP_PX)).toBeLessThanOrEqual(1)
 
     await dragBy(page, handle, -1000)
     await expect.poll(width).toBe(400)
