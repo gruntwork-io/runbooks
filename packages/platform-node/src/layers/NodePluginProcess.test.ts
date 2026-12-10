@@ -42,15 +42,11 @@ import {
 } from "@runbooks/core/plugin/transport"
 import { binaryName, nodePluginProcess } from "./NodePluginProcess.ts"
 
+const sha256Of = (bytes: string | Uint8Array): Sha256 =>
+  Schema.decodeUnknownSync(Sha256)(new Bun.CryptoHasher("sha256").update(bytes).digest("hex"))
+
 const STUB = path.join(import.meta.dirname, "..", "fixtures", "pluginStub.ts")
-/**
- * The stub's SHA-256, pinned as `plugins.lock` pins a released binary. After
- * changing the stub, pin it again with the output of
- * `shasum -a 256 packages/platform-node/src/fixtures/pluginStub.ts`.
- */
-const STUB_SHA256 = Schema.decodeUnknownSync(Sha256)(
-  "9b4e9d6329e3ed1817529fec615f80a4dafbdfa459c85048ae543cb114b92ea3",
-)
+const STUB_SHA256 = sha256Of(readFileSync(STUB))
 
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
   `${process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`,
@@ -68,13 +64,7 @@ const pinned = (sha256: Partial<Record<Platform, Sha256>>): PluginEntry => ({
   sha256,
 })
 
-const pinnedText = (text: string) => [
-  pinned({
-    [PLATFORM]: Schema.decodeUnknownSync(Sha256)(
-      new Bun.CryptoHasher("sha256").update(text).digest("hex"),
-    ),
-  }),
-]
+const pinnedText = (text: string) => [pinned({ [PLATFORM]: sha256Of(text) })]
 
 /** A shell plugin starts faster than the stub, and can close its own standard output, which Bun cannot. */
 const SHELL_CONFIGURED = `printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"1","driverVersion":"0.0.0","received":{},"pid":0}}'`
@@ -348,9 +338,7 @@ describe("starting a plugin", () => {
 
   it("refuses a binary whose SHA-256 is not the pinned one, starts nothing and keeps no copy", async () => {
     appendFileSync(path.join(bin, BINARY), "\n// changed after it was pinned\n")
-    const actual = new Bun.CryptoHasher("sha256")
-      .update(readFileSync(path.join(bin, BINARY)))
-      .digest("hex")
+    const actual = sha256Of(readFileSync(path.join(bin, BINARY)))
     const error = await run(Effect.flip(open()))
     expect(error).toMatchObject({
       _tag: "PluginHashMismatch",
