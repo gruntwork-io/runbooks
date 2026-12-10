@@ -256,6 +256,7 @@ import {
   isReadable,
   optionsWaitFor,
   fieldsReading,
+  namesSecret,
   readsOthers,
   renderingFieldsOf,
   viewValuesOf,
@@ -3279,7 +3280,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const valueRendered = yield* PubSub.sliding<void>(1)
   /** How many times a step has moved a value or an output (`movePlace`). */
   let moves = 0
-  /** How many SetValues the session has taken: a render that reads a secret is kept for one count (`renderOfValue`). */
+  /** How many SetValues named a sensitive field or one holding a sensitive value: a render that reads a secret is kept for one count (`renderOfValue`). */
   let valuesSent = 0
   /**
    * The keys of the renders `valueRendering` runs or holds, each with
@@ -8034,13 +8035,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                   [...Object.keys(values), ...Object.keys(parts)].map((key) => [key, reason]),
                 )
                 return { errors: {}, rejected, unreviewed: [] }
+              const named = new Set([...Object.keys(values), ...Object.keys(parts)])
+              if (namesSecret(held.now, sources, named)) valuesSent += 1
               }
               const sources = formSourcesOf(slot.index)
               const entered = enter(held.now, values, origin, sources, parts)
               // Equal values or not: a next run that reads the form renews its version.
               movePlace(slot.index)
               valuesSentTo.add(slot.index)
-              valuesSent += 1
               changeForm(slot, held, entered.form, emit)
               return {
                 errors: Object.fromEntries(fieldErrors(entered.form, sources)),

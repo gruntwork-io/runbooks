@@ -971,6 +971,16 @@ export const fieldErrors = (
     error === undefined ? [] : [[field.name, error]],
   )
 
+export const namesSecret = (
+  form: Form,
+  sources: FormSources,
+  names: ReadonlySet<string>,
+): boolean =>
+  check(form, sources).some(
+    (checked) =>
+      names.has(checked.field.name) && (checked.field.sensitive || givenOf(checked).sensitive),
+  )
+
 /**
  * Whether a block that reads the form may read it now: no field has an
  * error, none waits for a block to run (`FieldView.unresolved`), and none
