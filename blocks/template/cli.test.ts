@@ -170,7 +170,6 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(1)
   })
 
-  // A dependency's `output-folder: ../x` escapes the output folder.
   // As Boilerplate v0.17.1 reads a type: one of seven, in lowercase, or none.
   it("is misconfigured by a type Boilerplate refuses in its boilerplate.yml, at the type's line, which a config_error step expects", () => {
     const { code, out } = runbooksTest(
@@ -193,6 +192,47 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(0)
   })
 
+  it("fails a template whose two dependencies share a name, before it writes anything, at the second's line", () => {
+    const { code, out } = runbooksTest(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: one",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: two",
+          "",
+        ].join("\n"),
+        "templates/t/a.txt": "a\n",
+        "templates/t/dep/boilerplate.yml": "variables: []\n",
+        "templates/t/dep/d.txt": "d\n",
+        "runbook_test.yml": testFile(
+          [
+            "      - block: t",
+            "        expect: success",
+            "        assertions:",
+            "          - type: file_not_exists",
+            "            path: a.txt",
+            "          - type: file_not_exists",
+            "            path: one/d.txt",
+            "",
+          ].join("\n"),
+        ),
+      },
+      "same-name",
+    )
+    expect(out).toContain("✗ t: fail (expected success")
+    expect(out).toContain(
+      'isn\'t valid at line 6: two dependencies are named "dep": each dependency needs a name of its own',
+    )
+    expect(code).toBe(1)
+  })
+
+  // A dependency's `output-folder: ../x` escapes the output folder.
   it("fails a template whose dependency would write outside the generated folder, writing nothing", () => {
     const { code, out } = runbooksTest(
       {

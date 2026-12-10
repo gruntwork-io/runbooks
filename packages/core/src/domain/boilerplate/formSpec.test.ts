@@ -130,15 +130,61 @@ describe("a boilerplate config's form", () => {
     expect(spec.sections).toEqual([{ name: "Where", collapsed: false }])
   })
 
+  it("refuses a name, description and order Boilerplate refuses, each at its path, and reads the rest", () => {
+    const needsAName = "each variable in `variables` needs a `name`, its text"
+    const { spec, problems } = read(
+      [
+        "variables:",
+        "  - name: 7",
+        "  - name:",
+        "  - name: [a]",
+        "  - name: {a: b}",
+        "  - type: string",
+        "  - name: ''",
+        "  - name: D",
+        "    description: 42",
+        "  - name: E",
+        "    description:",
+        "  - name: O",
+        "    order:",
+        "  - name: P",
+        "    options:",
+        "  - name: Whole",
+        "    order: 2.0",
+        "    description: fine",
+      ].join("\n"),
+    )
+    expect(problems.map(({ path: at, message }) => [at, message])).toEqual([
+      [
+        ["variables", 0, "name"],
+        'the `name` of a variable must be text, not `7`: write it in quotes, as "7"',
+      ],
+      [["variables", 1], needsAName],
+      [["variables", 2], needsAName],
+      [["variables", 3], needsAName],
+      [["variables", 4], needsAName],
+      [["variables", 5], needsAName],
+      [
+        ["variables", 6, "description"],
+        'the `description` of the field "D" must be text: write it in quotes, as "42"',
+      ],
+      [["variables", 7, "description"], 'the `description` of the field "E" must be text'],
+      [["variables", 8, "order"], 'the `order` of the field "O" must be a whole number, such as 2'],
+      [["variables", 9, "options"], expect.stringContaining("`options`")],
+    ])
+    expect(spec.fields.map(({ name }) => name)).toEqual(["D", "E", "O", "P", "Whole"])
+    expect(spec.fields.at(-1)).toMatchObject({ name: "Whole", description: "fine" })
+  })
+
   it("takes leniently what the docs say it takes: no type, which is string, and any validation", () => {
     const { spec, problems } = read(
       [
         "dependencies: [ignored]",
         "variables:",
         "  - name: NoType",
-        "  - name: 7",
+        '  - name: "7"',
         "    type: bool",
-        "    description: 42",
+        '    description: "42"',
         "  - name: Size",
         "    type: enum",
         "    options: [1, true, small]",
