@@ -607,8 +607,7 @@ export type NextRunVersion = typeof NextRunVersion.Type
  * a next run's version is (`NextRunVersion`), from 128 random bits, once
  * for each render and each read of its output folder that differs from the
  * one before: so it tells when the engine rendered or read again, never
- * what a file holds. Every `SetValues` to a form the task reads renders
- * again, equal values or not, as it renews a next run's version.
+ * what a file holds.
  */
 export const NextFilesVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(
   Schema.brand("NextFilesVersion"),
@@ -2094,7 +2093,7 @@ export type NextRun = typeof NextRun.Type
  * guess was the value.
  */
 export const NextFilesState = Schema.Union([
-  /** Rendering, since a run of it ended, something it reads changed, or a SetValues was sent to a form it reads, equal values or not. */
+  /** Rendering, since a run of it ended or something it reads changed. */
   Schema.TaggedStruct("Rendering", {}),
   /** Rendered and diffed against its output folder: `GetNextFiles` gives the diff at `version`. */
   Schema.TaggedStruct("Rendered", { version: NextFilesVersion }),
