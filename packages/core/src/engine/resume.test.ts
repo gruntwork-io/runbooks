@@ -71,6 +71,7 @@ import {
   type BlockSummary,
   Caller,
   type EventEnvelope,
+  type FileChange,
   type Forbidden,
   type LaunchResult,
   LIMITS,
@@ -137,6 +138,10 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
     { _tag: "File", path: "/work/out/main.tf", change: "created" },
     { _tag: "File", path: "/work/out/old.tf", change: "deleted" },
     { _tag: "File", path: "/work/out/main.tf", change: "modified" },
+  ),
+  writesNamed: Stream.make(
+    { _tag: "File", path: "/work/out/form-SECRET.txt", change: "created" },
+    { _tag: "File", path: "/work/out/eu-west-1.txt", change: "created" },
   ),
   writesThenFails: Stream.concat(
     Stream.make({ _tag: "File", path: "/work/out/half.tf", change: "created" } as const),
@@ -6580,5 +6585,95 @@ describe("a person's mark that a block is done (MarkDone)", () => {
       { _tag: "MarkedDoneChanged", block: "first", markedDone: true },
       { _tag: "MarkedDoneChanged", block: "cloud", markedDone: true },
     ])
+  })
+})
+
+describe("a resumed run's files named with a sensitive value", () => {
+  const NAMED = `${FORM}\n\n<Run id="named" command="writesNamed" inputsId="form" />`
+  const MASKED: ReadonlyArray<FileChange> = [
+    { path: "/work/out/<redacted>.txt", change: "created" },
+    { path: "/work/out/eu-west-1.txt", change: "created" },
+  ]
+
+  const ranNamed = (
+    after: (rb: Effect.Success<typeof open>) => Effect.Effect<unknown, unknown, Engine | Caller>,
+  ) =>
+    Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      yield* rb.set("form", { region: "eu-west-1", token: "form-SECRET" })
+      yield* rb.run("form")
+      yield* rb.run("named")
+      const files = (yield* rb.task("named")).files
+      yield* after(rb)
+      yield* rb.close
+      return { session: rb.view.session, files }
+    })
+
+  const savedRunOf = (on: Machine, session: SessionId) =>
+    Effect.runPromise(
+      Effect.flatMap(SessionStore, (store) => store.saved(session)).pipe(
+        Effect.map((saved) =>
+          Option.getOrUndefined(saved)?.events.find(
+            ({ block, kind }) => block === "named" && kind === "run",
+          ),
+        ),
+        Effect.provide(testSessionStore({ database: on.database })),
+      ),
+    )
+
+  const reopened = (on: Machine) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const view = yield* rb.task("named")
+        yield* rb.close
+        return view.files
+      }),
+    )
+
+  it("shows each sensitive value the session holds as <redacted>, as before the reopen, while the saved run keeps the real paths", async () => {
+    const on = machine(NAMED)
+    const { session, files } = await start(
+      on,
+      ranNamed(() => Effect.void),
+    )
+    const saved = (await savedRunOf(on, session))?.content
+    expect({ before: files, after: await reopened(on) }).toEqual({ before: MASKED, after: MASKED })
+    expect(saved?._tag === "Read" ? saved.saved.payload : undefined).toMatchObject({
+      files: [
+        {
+          path: "/work/out/form-SECRET.txt",
+          change: "created",
+          shown: "/work/out/<redacted>.txt",
+        },
+        { path: "/work/out/eu-west-1.txt", change: "created" },
+      ],
+    })
+  })
+
+  it("shows a run saved with no shown paths with the values the session holds when it comes back", async () => {
+    const on = machine(NAMED)
+    await start(
+      on,
+      ranNamed(() => Effect.void),
+    )
+    const row = on.database.events().find(({ block, kind }) => block === "named" && kind === "run")
+    if (row === undefined) throw new Error("The run was not saved.")
+    const json = Option.getOrThrow(testPlaintext(row.payload))
+    const unshown = json.replaceAll(/,"shown":"[^"]*"/gu, "")
+    on.database.put({ ...row, payload: testCiphertext(unshown) })
+    expect([json.includes('"shown"'), unshown.includes('"shown"')]).toEqual([true, false])
+    expect(await reopened(on)).toEqual(MASKED)
+  })
+
+  it("still shows the value the run read as <redacted> once the field held another before the reopen", async () => {
+    const on = machine(NAMED)
+    await start(
+      on,
+      ranNamed((rb) => rb.set("form", { token: "other-SECRET" })),
+    )
+    expect(await reopened(on)).toEqual(MASKED)
   })
 })
