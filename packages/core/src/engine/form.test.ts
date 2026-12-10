@@ -1601,20 +1601,26 @@ describe("a field's template in parts", () => {
 
   it("refuses an entry that takes the form's values, parts and all, past the most a saved session holds, whole, naming the limit", () => {
     const form = formOf(spec)
-    const savedChars = (held: Form) => JSON.stringify(savedValuesOf(held)).length
+    // As `enter` counts them: every kept field named as unedited, whether it is or not.
+    const countedChars = (held: Form) => {
+      const saved = savedValuesOf(held)
+      return JSON.stringify({ ...saved, unedited: Object.keys(saved.values) }).length
+    }
     // Room for a third of the limit's characters, three times over: parts entered one at a time.
     const third = "x".repeat(Math.floor(LIMITS.maxValuesChars / 3) - 100)
     const one = enterParts(form, { bucket: [{ key: "inputs.Project", value: third }] })
     const two = enterParts(one.form, { bucket: [{ key: "inputs.Region", value: third }] })
-    // Each field is edited by now, so the saved values name none as unedited, which they would count.
     const three = enter(two.form, { Project: third, Region: "ab" }, "agent", NONE)
     expect([one.rejected, two.rejected, three.rejected]).toEqual([{}, {}, {}])
-    expect(savedChars(three.form)).toBeLessThanOrEqual(LIMITS.maxValuesChars)
-    const room = LIMITS.maxValuesChars - savedChars(three.form)
+    expect(countedChars(three.form)).toBeLessThanOrEqual(LIMITS.maxValuesChars)
+    const room = LIMITS.maxValuesChars - countedChars(three.form)
     // Exactly at the limit: entered.
     const full = enter(three.form, { Region: "y".repeat(room + 2) }, "person", NONE)
     expect(full.rejected).toEqual({})
-    expect(savedChars(full.form)).toBe(LIMITS.maxValuesChars)
+    expect(countedChars(full.form)).toBe(LIMITS.maxValuesChars)
+    expect(JSON.stringify(savedValuesOf(full.form)).length).toBeLessThanOrEqual(
+      LIMITS.maxValuesChars,
+    )
     // One character past it, a value and a part sent together: neither entered.
     const past = enter(full.form, { Region: "y".repeat(room + 3) }, "person", NONE, {
       bucket: [{ key: "inputs.Region", value: `${third}z` }],
@@ -1634,7 +1640,7 @@ describe("a field's template in parts", () => {
     // Less is entered: a part taken out, a shorter value.
     const less = enterParts(full.form, { bucket: [{ key: "inputs.Region", value: null }] })
     expect(less.rejected).toEqual({})
-    expect(savedChars(less.form)).toBeLessThan(LIMITS.maxValuesChars)
+    expect(countedChars(less.form)).toBeLessThan(LIMITS.maxValuesChars)
   })
 
   it("shares a value entered for a part with each part that reads the same, as today's chips do", () => {
