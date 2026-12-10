@@ -568,15 +568,14 @@ describe("createPullRequest labels", () => {
   })
 })
 
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync(
-    "git",
-    ["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args],
-    { cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env },
-  ).toString()
-}
-
 describe("createPullRequest retry (real git)", () => {
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync("git", ["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], {
+      cwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: process.env,
+    }).toString()
+
   let tmp: string
   let work: string
   let remote: string

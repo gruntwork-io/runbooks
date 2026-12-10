@@ -158,6 +158,8 @@ function sandboxGitConfig(): void {
   })
 }
 
+sandboxGitConfig()
+
 describe("GitCliClientLive's command lines (real repo)", () => {
   let repoPath: string
   sandboxGitConfig()
