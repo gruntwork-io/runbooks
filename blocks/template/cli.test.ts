@@ -20,14 +20,39 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
+/** Writes each of `files` under `at`. */
+const writeFiles = (at: string, files: Record<string, string>) => {
+  for (const [file, text] of Object.entries(files)) {
+    nodeFs.mkdirSync(nodePath.dirname(nodePath.join(at, file)), { recursive: true })
+    nodeFs.writeFileSync(nodePath.join(at, file), text)
+  }
+}
+
+/** `runbooks validate` on the runbook made of `files` in the test's folder's `name`, run from that folder. */
+const runbooksValidate = (files: Record<string, string>, name: string) => {
+  writeFiles(nodePath.join(folder, name), files)
+  const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
+  const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
+  const ran = spawnSync(
+    "/bin/bash",
+    [
+      "-c",
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" validate "$3"',
+      "-",
+      home,
+      MAIN,
+      name,
+      tmp,
+    ],
+    { encoding: "utf8", timeout: 60_000, cwd: folder },
+  )
+  return { code: ran.status, stdout: ran.stdout }
+}
+
 /** `runbooks test` on `runbook`, a folder, or one made of `files` under the test's folder. */
 const runbooksTest = (runbook: string | Record<string, string>, name = "runbook") => {
   const at = typeof runbook === "string" ? runbook : nodePath.join(folder, name)
-  if (typeof runbook !== "string")
-    for (const [file, text] of Object.entries(runbook)) {
-      nodeFs.mkdirSync(nodePath.dirname(nodePath.join(at, file)), { recursive: true })
-      nodeFs.writeFileSync(nodePath.join(at, file), text)
-    }
+  if (typeof runbook !== "string") writeFiles(at, runbook)
   const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
   const ran = spawnSync(
@@ -341,5 +366,67 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(1)
     // Neither as given, nor as Go quotes it, nor any part of it.
     for (const part of ["w0rd", "s3cr3t", 'pa"ss', 'pa\\"ss']) expect(out).not.toContain(part)
+  })
+})
+
+describe("runbooks validate, on a template's dependencies", () => {
+  const REGION_CASE = "variables:\n  - name: Region\n    type: String\n    default: x\n"
+  const TYPE_CASE =
+    'the `type` of the field "Region" is `String`, which Boilerplate reads only in lowercase: write it as `string`.'
+
+  it("checks the config of a dependency its skip skips", () => {
+    const { code, stdout } = runbooksValidate(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: out",
+          '    skip: "true"',
+          "",
+        ].join("\n"),
+        "templates/t/a.txt": "a\n",
+        "templates/t/dep/boilerplate.yml": REGION_CASE,
+        "templates/t/dep/d.txt": "d\n",
+      },
+      "skipped",
+    )
+    expect(stdout.trimEnd().split("\n")).toEqual([
+      `skipped/templates/t/dep/boilerplate.yml:3:5: error badProp: The YAML in templates/t/dep/boilerplate.yml isn't valid: ${TYPE_CASE}`,
+      "1 checked: 0 valid, 1 invalid. 1 error, 0 warnings.",
+    ])
+    expect(code).toBe(1)
+  })
+
+  it("checks no config a template-url holding a value leads to, which fails the run when it renders", () => {
+    const files = {
+      "runbook.mdx": '<Template id="t" path="templates/t" />',
+      "templates/t/boilerplate.yml": [
+        "variables:",
+        "  - name: Sub",
+        "    default: sub",
+        "dependencies:",
+        "  - name: dep",
+        '    template-url: "{{ templateFolder }}/{{ .Sub }}"',
+        "    output-folder: out",
+        "",
+      ].join("\n"),
+      "templates/t/a.txt": "a\n",
+      "templates/t/sub/boilerplate.yml": REGION_CASE,
+      "templates/t/sub/d.txt": "d\n",
+      "runbook_test.yml": testFile("      - block: t\n        expect: success\n"),
+    }
+    const validated = runbooksValidate(files, "valued")
+    expect(validated.stdout.trimEnd().split("\n")).toEqual([
+      "valued/runbook.mdx: valid",
+      "1 checked: 1 valid, 0 invalid. 0 errors, 0 warnings.",
+    ])
+    expect(validated.code).toBe(0)
+    const { code, out } = runbooksTest(files, "valued-run")
+    expect(out).toContain("✗ t: fail (expected success")
+    expect(out).toContain(`/boilerplate.yml isn't valid at line 3: ${TYPE_CASE}`)
+    expect(code).toBe(1)
   })
 })
