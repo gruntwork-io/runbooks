@@ -67,7 +67,6 @@ const LESS_MEMORY =
 const memoryText = (bytes: number): string =>
   bytes % 1024 ** 3 === 0 ? `${bytes / 1024 ** 3} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`
 
-/** Nothing goes to stdout, which runbooks mcp speaks JSON-RPC on. */
 function runBoilerplateCli(
   cli: BoilerplateCli,
   args: string[],

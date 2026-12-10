@@ -870,6 +870,43 @@
       }
     },
     {
+      "files": ["packages/**", "blocks/**"],
+      "excludeFiles": ["**/*.test.ts", "**/*.test.tsx", "packages/platform-node/src/fixtures/**"],
+      "rules": {
+        "no-console": [
+          "error",
+          {
+            "allow": ["error", "warn"]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/platform-node/**", "packages/app-main/**", "packages/cli/**"],
+      "excludeFiles": [
+        "**/*.test.ts",
+        "packages/platform-node/src/fixtures/**",
+        "packages/platform-node/src/layers/NodeCliEnvironment.ts",
+        "packages/cli/src/main.ts",
+        "packages/cli/src/writeTestFileSchema.ts"
+      ],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "process",
+            "property": "stdout",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Bun",
+            "property": "stdout",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          }
+        ]
+      }
+    },
+    {
       "files": ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts"],
       "rules": {
         "no-console": [
