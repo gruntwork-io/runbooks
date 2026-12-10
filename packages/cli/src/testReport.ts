@@ -1,8 +1,3 @@
-/**
- * `runbooks test`'s report in each format: `text` for people, `junit` for
- * CI test reports, `json` for scripts (the contract's `TestReport`). Text
- * and JUnit keep today's shapes.
- */
 import path from "node:path"
 import {
   markedInvisible,
@@ -19,22 +14,12 @@ const seconds = (millis: number) => `${(millis / 1000).toFixed(2)}s`
 
 const ICON = { passed: "✓", failed: "✗", skipped: "○" } as const
 
-/** Each line of `lines`, indented. */
 const indented = (lines: string, by: string) =>
   lines
     .split("\n")
     .map((line) => `${by}${line}`)
     .join("\n")
 
-/**
- * A line of the report, which a terminal draws. A test's name, a message
- * and a block are a runbook's words and a script's, so each character a
- * reader doesn't see in them is written as its code point, an escape
- * sequence too: one that conceals text or draws it black on black would
- * hide what it says. A failed step's log is the script's output as it
- * printed it, so its colors stay (`colour`), which the docs promise, and
- * its other escape sequences do not.
- */
 interface Line {
   readonly text: string
   readonly colour: boolean
@@ -56,7 +41,6 @@ function testLines(test: TestCaseReport, verbose: boolean): Line[] {
         ),
       )
     }
-    // With --verbose every log has streamed to stderr already; the report repeats a failed step's.
     if (step.log !== undefined && !step.passed)
       lines.push({ text: indented(step.log, "      | "), colour: true })
     for (const a of step.assertions)
@@ -99,11 +83,7 @@ function text(report: TestReport, cwd: string, verbose: boolean): string {
     .join("\n")
 }
 
-/**
- * `--fuzz-seed` with `seed`, to paste into a shell: the seed quoted if a
- * shell would split or expand it, and after `=` if it starts with `-`,
- * which the parser takes as a flag.
- */
+/** effect's parser reads a value that starts with - as a flag, so that seed goes after =. */
 function fuzzSeedFlag(seed: string): string {
   const word = shellWord(seed)
   return seed.startsWith("-") ? `--fuzz-seed=${word}` : `--fuzz-seed ${word}`
@@ -111,11 +91,7 @@ function fuzzSeedFlag(seed: string): string {
 
 const ESCAPE = 0x1b
 
-/**
- * `value` without terminal color sequences (escape, `[`, parameters, a
- * letter) or the other control characters XML 1.0 forbids: each but tab,
- * newline and carriage return.
- */
+/** XML 1.0 allows no control character but tab, newline and carriage return. */
 function xmlCharacters(value: string): string {
   let kept = ""
   for (let i = 0; i < value.length; i++) {
@@ -130,7 +106,6 @@ function xmlCharacters(value: string): string {
   return kept
 }
 
-/** XML text and attribute values: escaped, and with only the characters XML 1.0 allows. */
 const xml = (value: string) =>
   xmlCharacters(value)
     .replace(/&/gu, "&amp;")
@@ -151,7 +126,6 @@ function junit(report: TestReport): string {
     const cases = runbook.tests.map((test) => {
       let inner = ""
       if (test.outcome === "failed") {
-        // The message names the step or assertion that failed; the failed step's log follows it.
         const details = [
           ...(test.message === undefined ? [] : [test.message]),
           ...test.steps.flatMap((s) => (s.passed || s.log === undefined ? [] : [s.log])),
@@ -173,7 +147,6 @@ function junit(report: TestReport): string {
 
 const encode = Schema.encodeSync(TestReport)
 
-/** The report in `format`. */
 export function renderTestReport(
   report: TestReport,
   format: TestOutputFormat,

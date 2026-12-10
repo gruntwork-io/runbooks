@@ -1,27 +1,3 @@
-/**
- * GitClone's repository browser, today's (web/src/components/mdx/GitClone/
- * components/GitHubBrowser.tsx and GitLabBrowser.tsx) as one: a collapsed
- * button under the Git URL, which opens a panel of three searchable lists.
- * The account's organizations (GitHub) or groups and personal namespace
- * (GitLab), the repositories (projects) of the one picked, and the picked
- * repository's branches and tags. Picking a repository fills the Git URL
- * with its HTTPS URL and clears the Ref, and the Ref takes the
- * repository's default branch once the refs are listed; picking a ref
- * fills the Ref. It starts on the runbook's own URL's owner and repository,
- * which it leaves the form's values for.
- *
- * What it lists, the block's lookup lists (`lookup.ts`): the window holds no
- * credential. A list the lookup cut to the most it lists says so, and
- * typing asks the forge (`useSearched`). Each list is loaded when the panel
- * opens, and a list that fails says why under its box, never as an empty
- * list.
- *
- * A name a forge gives, which anyone with push access can set for a branch
- * or a tag, is drawn with each invisible character, tab and line break
- * marked (`markedOneLine`), in a list and in the box that holds the pick, so
- * none reorders or hides what is read. The form is filled with the name as
- * the forge gave it.
- */
 import {
   Check as Tick,
   ChevronDown,
@@ -56,7 +32,6 @@ import {
 import { GitHubIcon, GitLabIcon } from "./forgeIcons.tsx"
 import { useSearched } from "./useListing.ts"
 
-/** What each forge calls its parts, as today's browsers do. */
 const WORDS = {
   github: {
     browse: "Browse GitHub repositories",
@@ -84,37 +59,28 @@ const WORDS = {
   },
 } as const satisfies Record<Forge, Record<string, string>>
 
-/** The path of `path` inside `owner`: a GitLab project's `platform/vpc` in `acme`, a GitHub repository's name. */
 const insideOwner = (path: string, owner: Owner | undefined): string =>
   owner !== undefined && path.toLowerCase().startsWith(`${owner.path.toLowerCase()}/`)
     ? path.slice(owner.path.length + 1)
     : path
 
-/** The deepest owner whose path holds `repository`, for GitLab, where a project is in a group of any depth. */
 const holderOf = (owners: ReadonlyArray<Owner>, repository: string): Owner | undefined =>
   owners
     .filter(({ path }) => repository.toLowerCase().startsWith(`${path.toLowerCase()}/`))
     .sort((a, b) => b.path.length - a.path.length)[0]
 
-/** A request's search, which a request for the whole list has none of. */
 const searching = (search: string | undefined) => (search === undefined ? {} : { search })
 
 const ownersOf = (reply: BrowseReply) => (reply._tag === "Owners" ? reply : undefined)
 const repositoriesOf = (reply: BrowseReply) => (reply._tag === "Repositories" ? reply : undefined)
 const refsOf = (reply: BrowseReply) => (reply._tag === "Refs" ? reply : undefined)
 
-/** The words under a list's box when it failed, and nothing otherwise. */
 const failure = (listing: Listing<unknown>): ReactNode =>
   listing._tag === "Failed" ? <p className="mt-1 text-xs text-destructive">{listing.said}</p> : null
 
 const DEFAULT_BADGE =
   "text-[10px] font-medium bg-info-muted text-info px-1.5 py-0.5 rounded-full leading-none shrink-0"
 
-/**
- * One of the browser's lists: today's combobox, a button that opens a popover
- * of a search box and its items. The search narrows the loaded list as
- * it is typed, unless the forge narrows it (`onServer`).
- */
 function Picker({
   label,
   trigger,
@@ -133,22 +99,19 @@ function Picker({
   readonly searchPlaceholder: string
   readonly search: string
   readonly onSearch: (text: string) => void
-  /** The forge narrows the list, so it is not filtered again here. */
   readonly onServer: boolean
-  /** The list, its notes and its empty message, in the popover. */
   readonly children: ReactNode
   readonly open: boolean
   readonly onOpen: (open: boolean) => void
 }) {
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
-  // A new search starts at the top of the list.
   useEffect(() => {
     if (open && list.current !== null) list.current.scrollTop = 0
   }, [open, search])
   return (
     <div>
-      {/* Not Tailwind's `block`: the window's `.block` is a block's own frame, a card. */}
+      {/* Not Tailwind's `block`: app.css's `.block` draws a block's card. */}
       <label id={`${id}-label`} className="mb-1 flex text-sm font-medium text-foreground">
         {label}
       </label>
@@ -164,7 +127,6 @@ function Picker({
             variant="outline"
             role="combobox"
             aria-expanded={open}
-            // A combobox is named by its author, not its content: the label, then what it holds.
             aria-labelledby={`${id}-label ${id}-value`}
             className="w-full justify-between font-normal bg-card border-input hover:bg-accent"
             disabled={disabled}
@@ -193,7 +155,6 @@ function Picker({
   )
 }
 
-/** The note over a list the lookup cut: what it lists, and that typing searches them all. */
 const CutNote = ({ children }: { readonly children: ReactNode }) => (
   <div className="px-3 py-2 text-xs text-muted-foreground">{children}</div>
 )
@@ -211,11 +172,8 @@ export function RepositoryBrowser({
   readonly forge: Forge
   readonly lookup: Lookup
   readonly disabled: boolean
-  /** The repository the runbook's URL names, `owner/repository`, which the browser starts on. */
   readonly seed: string | undefined
-  /** The person picked a repository: its HTTPS URL. */
   readonly onRepository: (url: string) => void
-  /** The Ref is to be this: the repository's default branch, or the one picked, or none. */
   readonly onRef: (ref: string) => void
 }) {
   const words = WORDS[forge]
@@ -226,10 +184,8 @@ export function RepositoryBrowser({
   const [repositorySearch, setRepositorySearch] = useState("")
   const [refSearch, setRefSearch] = useState("")
   const [picked, setPicked] = useState<Owner | undefined>(undefined)
-  // The repository chosen, by its path, and the default branch to take once its refs are listed.
   const [repository, setRepository] = useState(seed ?? "")
   const [pickedDefault, setPickedDefault] = useState("")
-  // The ref the person picked in the list, until they pick a repository again.
   const [chosenRef, setChosenRef] = useState<string | undefined>(undefined)
 
   const owners = useSearched(
@@ -239,7 +195,6 @@ export function RepositoryBrowser({
     ownersOf,
   )
   const listedOwners = owners.listing._tag === "Listed" ? owners.listing.value.owners : []
-  // GitHub's owner is the first part of the path, and needs no list to name it; GitLab's is the deepest group that holds it.
   const seedOwner =
     seed === undefined ? undefined : seed.slice(0, Math.max(0, seed.lastIndexOf("/")))
   const seeded: Owner | undefined =
@@ -271,11 +226,9 @@ export function RepositoryBrowser({
   )
   const listedRefs = refs.listing._tag === "Listed" ? refs.listing.value.refs : []
 
-  // The default branch of a repository the person picked, once its refs are listed: a repository with no commits has none.
   const defaultListed =
     pickedDefault !== "" &&
     listedRefs.some(({ type, name }) => type === "branch" && name === pickedDefault)
-  // The Ref the list shows: the person's pick, else the default branch the form was given.
   const selectedRef = chosenRef ?? (defaultListed ? pickedDefault : "")
   const takeDefault = useEffectEvent(() => onRef(pickedDefault))
   useEffect(() => {
@@ -295,12 +248,10 @@ export function RepositoryBrowser({
     setRepositoryOpen(false)
     setRepositorySearch("")
     onRepository(next.url)
-    // Picking the repository it has keeps its ref.
     if (next.path.toLowerCase() === repository.toLowerCase()) return
     setRepository(next.path)
     setPickedDefault(next.defaultBranch ?? "")
     setChosenRef(undefined)
-    // The previous repository's ref names a branch or tag of that one, not this.
     onRef("")
   }
   const pickRef = (name: string) => {
@@ -480,7 +431,6 @@ export function RepositoryBrowser({
   )
 }
 
-/** Today's Ref list (RefSelect.tsx): branches, then tags, the default branch badged. */
 function RefPicker({
   refs,
   listing,

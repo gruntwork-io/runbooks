@@ -2,11 +2,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { useState } from "react"
 import { installDom } from "../testDom.ts"
 
-// The find bar over a jsdom page, driven as the window drives it: Find…,
-// Find Next and Find Previous through `find`, the palette's through
-// `findInPage`, and the shortcuts as key presses on the window. jsdom has
-// no Custom Highlight API, so each test installs a stand-in registry, and
-// no layout, so a match scrolls into view by its element (scrollIntoView).
 const uninstall = installDom()
 afterAll(uninstall)
 const { FIND_BAR_WAITS, FindBar } = await import("./findBar.tsx")
@@ -16,8 +11,7 @@ const { FIND_ACTIVE_HIGHLIGHT, FIND_MATCH_HIGHLIGHT } = await import("./matches.
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 afterEach(async () => {
-  // jsdom fires the select event of the input's select() as a task: it
-  // runs here, while there is a window, not after the file's last test.
+  // jsdom fires select()'s event as a task: let it run while there is a window, not after the last test.
   await new Promise<void>((resolve) => {
     setImmediate(resolve)
   })
@@ -47,7 +41,6 @@ afterEach(() => {
   Element.prototype.scrollIntoView = ownScrollIntoView
 })
 
-/** Asks as the menu does, and lets React draw what it changed. */
 const ask = (action: "open" | "next" | "previous") =>
   act(async () => {
     find(action)
@@ -65,8 +58,7 @@ function renderPage() {
 }
 
 const input = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Find in page" })
-// Not a role query: those leave out what a modal hides, and the bar sitting
-// unusable behind a modal is the failure tested.
+// Not a role query: those leave out what a modal hides, which is the failure tested.
 const barDrawn = () => document.querySelector('[role="search"]') !== null
 const status = () => within(screen.getByRole("search")).getByRole("status").textContent
 const activeText = () => [...(registry.get(FIND_ACTIVE_HIGHLIGHT) ?? [])].map((r) => r.toString())
@@ -89,7 +81,6 @@ describe("the find bar", () => {
     expect(registry.get(FIND_MATCH_HIGHLIGHT)?.size).toBe(2)
     expect(activeText()).toEqual(["alpha"])
 
-    // "of" is only in the bar's own "1 of 2".
     type("of")
     expect(status()).toBe("No results")
     expect(registry.get(FIND_MATCH_HIGHLIGHT)?.size).toBe(0)
@@ -130,7 +121,6 @@ describe("the find bar", () => {
     expect(status()).toBe("2 of 2")
 
     for (const name of ["Previous match", "Next match", "Close find bar"]) {
-      // fireEvent gives false when a listener prevented the press's default, its focus move.
       expect(fireEvent.mouseDown(screen.getByRole("button", { name }))).toBe(false)
     }
     fireEvent.click(screen.getByRole("button", { name: "Previous match" }))
@@ -166,7 +156,6 @@ describe("the find bar", () => {
     document.body.prepend(p)
     try {
       await waitFor(() => expect(status()).toBe("3 of 3"))
-      // Still "alpha two", now the third.
       expect([...registry.get(FIND_ACTIVE_HIGHLIGHT)!]).toEqual([
         [...registry.get(FIND_MATCH_HIGHLIGHT)!][2]!,
       ])
@@ -258,10 +247,6 @@ describe("the find bar", () => {
 })
 
 describe("the find bar and what is over the page", () => {
-  /**
-   * What a modal dialog does as it opens, as Radix's does: it hides the
-   * rest of the page (`aria-hidden` on its root) and takes focus inside.
-   */
   function Page({ waits = false }: { readonly waits?: boolean }) {
     const [open, setOpen] = useState(false)
     return (
@@ -317,7 +302,6 @@ describe("the find bar and what is over the page", () => {
 
   it("closes itself as it opens when a modal dialog keeps focus", async () => {
     renderPage()
-    // What a modal's focus trap does: pull focus back inside itself.
     const trap = screen.getByRole("button", { name: "Run" })
     trap.focus()
     const keep = (event: FocusEvent) => {
@@ -373,7 +357,6 @@ describe("the find bar and what is over the page", () => {
 })
 
 describe("a part of the page with a search of its own", () => {
-  /** A log view stand-in: it takes the commands while focus is in it, and counts them. */
   function withLogs(): { readonly taken: string[]; readonly stop: () => void } {
     const taken: string[] = []
     const stop = takeFindCommands((action, focused) => {
@@ -494,7 +477,6 @@ describe("the find shortcuts", () => {
 
   it("on a layout whose letters aren't Latin, takes F and G by the key's place", () => {
     renderPage()
-    // A Cyrillic layout: KeyF types "а", KeyG types "п".
     expect(press("а", { ctrlKey: true, code: "KeyF" }).defaultPrevented).toBe(true)
     expect(document.activeElement).toBe(input())
     type("alpha")
@@ -502,13 +484,11 @@ describe("the find shortcuts", () => {
     expect(status()).toBe("2 of 2")
     expect(press("П", { ctrlKey: true, shiftKey: true, code: "KeyG" }).defaultPrevented).toBe(true)
     expect(status()).toBe("1 of 2")
-    // Another Cyrillic letter is no shortcut.
     expect(press("в", { ctrlKey: true, code: "KeyD" }).defaultPrevented).toBe(false)
   })
 
   it("on a Latin layout, goes by the letter typed, not the key's place", () => {
     renderPage()
-    // Dvorak: KeyF types "u", and "f" is on KeyY.
     expect(press("u", { ctrlKey: true, code: "KeyF" }).defaultPrevented).toBe(false)
     expect(barDrawn()).toBe(false)
     expect(press("f", { ctrlKey: true, code: "KeyY" }).defaultPrevented).toBe(true)

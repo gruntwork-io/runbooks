@@ -1,25 +1,3 @@
-/**
- * Iframe in the window, end to end: each of Iframe's test runbooks
- * (blocks/iframe/testdata) opened in place, as a person reads it. A frame
- * has no block frame around it: its own title bar names the page and where
- * it comes from, and its Load gate holds the page back until a click. A
- * site's Open in browser goes to the OS, through main. A loaded page is a
- * guest in the web partition, which main vets and hardens: e2e/embeds.spec.ts
- * checks those guests. A page from the assets folder loads at the URL
- * the frame makes for the runbook's session, in the local partition.
- *
- * The old app's checks, from electron/e2e/iframe.spec.ts: the gate before
- * the page loads, the location in the title bar with a long host's end in
- * view, Reload once loaded, and Open in browser. Its checks of a loaded page (focus, new windows,
- * dialogs, navigation) are embeds.spec.ts's. Those of
- * electron/e2e/iframe-messaging.spec.ts are the picker's: the page gets
- * the Inputs values, and again once they change; what it sets becomes the
- * block's outputs; and a frame inside it sets none. With this version's
- * changes: a sensitive value reaches the page `<redacted>`, the outputs
- * come once the page set every one, and Reload withdraws them.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- */
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
@@ -30,18 +8,13 @@ import { expect, expectCleanRunbook, recordBrowserOpens, test, trust } from "./f
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "iframe", "testdata", name))
 
-/** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
-/**
- * A frame's height as the page lays it out. Its CSS height reads the same
- * when it is laid out inline, where the height doesn't apply.
- */
+/** A frame's CSS height reads the same when it is laid out inline, where the height doesn't apply. */
 const laidOutHeight = async (frame: Locator) => (await frame.boundingBox())?.height
 
 const GATE = "This page runs its own scripts. Load it only if you trust this runbook."
 
-/** A site whose host starts like AWS's and ends with the site it really is, too long for a title bar. */
 const SPOOF = `https://console.aws.amazon.com.signin-verify-session-${"0".repeat(40)}.evil.example/`
 
 test.describe("Iframe in the window", () => {
@@ -61,7 +34,6 @@ test.describe("Iframe in the window", () => {
     await expect(docs.getByText(GATE)).toBeVisible()
     await expect(docs.getByRole("link", { name: "Open in browser" })).toBeVisible()
     await expect(docs.getByRole("button", { name: "Reload" })).toHaveCount(0)
-    // A display block: no header, status or id badge of the frame's.
     await expect(docs.locator(".block-header")).toHaveCount(0)
     await expect(docs.locator(".block-corner")).toHaveCount(0)
 
@@ -73,7 +45,6 @@ test.describe("Iframe in the window", () => {
     )
     await expect(blockOf(page, "dashboard").getByText("Dashboard for staging")).toBeVisible()
 
-    // No frame loads anything, and none is a guest, until a click.
     await expect(page.locator("webview, iframe")).toHaveCount(0)
   })
 
@@ -87,7 +58,6 @@ test.describe("Iframe in the window", () => {
     await expect(local.getByRole("link", { name: "Open in browser" })).toHaveCount(0)
     await local.getByRole("button", { name: "Load page" }).click()
 
-    // Its host is the session's id, whose runbook main serves the page from.
     const frame = local.locator("webview")
     await expect(frame).toHaveAttribute(
       "src",
@@ -136,10 +106,8 @@ test.describe("Iframe in the window", () => {
     await expect(frame).toHaveCSS("height", "600px")
     await expect.poll(() => laidOutHeight(frame)).toBe(600)
     await expect(docs.getByText(GATE)).toHaveCount(0)
-    // The other frames are still held back.
     await expect(blockOf(page, "half").getByText(GATE)).toBeVisible()
 
-    // Reload mounts a new frame for the same page.
     await frame.evaluate((element) => element.setAttribute("data-first-load", ""))
     await docs.getByRole("button", { name: "Reload" }).click()
     await expect(frame).toHaveAttribute(
@@ -148,7 +116,6 @@ test.describe("Iframe in the window", () => {
     )
     await expect(frame).not.toHaveAttribute("data-first-load", "")
 
-    // A frame with no title is named by its host; 50vh is half the window's height.
     const half = blockOf(page, "half")
     await half.getByRole("button", { name: "Load page" }).click()
     await expect(half.locator("webview")).toHaveAttribute("title", "runbooks.gruntwork.io")
@@ -156,8 +123,6 @@ test.describe("Iframe in the window", () => {
     await expect(half.locator("webview")).toHaveCSS("height", `${viewport / 2}px`)
     await expect.poll(() => laidOutHeight(half.locator("webview"))).toBe(viewport / 2)
 
-    // Each loaded frame is one guest in the web partition: the one Reload
-    // replaced is gone. Whether the site answers doesn't matter here.
     await expect
       .poll(() =>
         readFromMain(
@@ -198,7 +163,6 @@ test.describe("Iframe in the window", () => {
     await expectCleanRunbook(page)
     const location = blockOf(page, "spoof").getByTestId("iframe-location")
     await expect(location).toHaveText(new URL(SPOOF).host)
-    // Whether the host's first and last characters are inside the location's box.
     const inView = await location.evaluate((element) => {
       const text = element.querySelector("bdi")?.firstChild
       if (!(text instanceof Text)) throw new Error("the location shows no text")
@@ -214,7 +178,6 @@ test.describe("Iframe in the window", () => {
         last: charBox(text.length - 1).right <= box.right + 0.5,
       }
     })
-    // Cut from the start: …signin-verify-session-000….evil.example
     expect(inView).toEqual({ first: false, last: true })
   })
 
@@ -226,7 +189,6 @@ test.describe("Iframe in the window", () => {
     await trust(page)
     const picker = blockOf(page, "region_picker")
     const status = picker.locator(".block-status")
-    // The outputs the page set, listed below it as a Command's are: a name and its value in each row.
     const outputs = picker.locator("dl.block-outputs")
     const listed = picker.getByRole("button", { name: /^View Outputs/ })
     const inPicker = <T>(code: string) =>
@@ -234,7 +196,6 @@ test.describe("Iframe in the window", () => {
     const sent = () => inPicker<string>('document.getElementById("inputs").textContent')
     const pick = (selector: string) => inPicker(`document.querySelector('${selector}').click()`)
 
-    // A form step whose outputs only the page sets: none listed yet, and no fields to type in.
     await expect(picker).toHaveAttribute("data-status", "NeedsInput")
     await expect(listed).toHaveCount(0)
     await expect(picker.getByRole("textbox")).toHaveCount(0)
@@ -248,7 +209,6 @@ test.describe("Iframe in the window", () => {
     await expect(outputs).not.toContainText("zone")
     await expect(picker).toHaveAttribute("data-status", "NeedsInput")
 
-    // The last output the page sets submits the form, with no click on Submit.
     await pick('[data-zone="b"]')
     await expect(status).toHaveText("Done")
     await expect(outputs).toContainText("zone")
@@ -258,20 +218,17 @@ test.describe("Iframe in the window", () => {
     await expect(show).toHaveAttribute("data-outcome", "success")
     await expect(show).toContainText("Deploying to eu-west-1, zone b")
 
-    // The page gets the values again once they change.
     const config = blockOf(page, "deploy_config")
     await config.getByRole("textbox", { name: /^Environment/ }).fill("production")
     await config.getByRole("button", { name: "Submit" }).click()
     await expect
       .poll(sent, { message: "the values again, once they change" })
       .toBe('{"environment":"production","token":"<redacted>"}')
-    // And when it asks.
     await inPicker(
       'document.getElementById("inputs").textContent = "asked"; parent.postMessage({ type: "runbooks:get-inputs" }, "*")',
     )
     await expect.poll(sent).toBe('{"environment":"production","token":"<redacted>"}')
 
-    // A message the view can't take is refused whole, and why shows under the page.
     await inPicker(
       'parent.postMessage({ type: "runbooks:set-outputs", outputs: { region: "us-east-1", zone: 7 } }, "*")',
     )
@@ -280,7 +237,6 @@ test.describe("Iframe in the window", () => {
     )
     await expect(outputs).toContainText("eu-west-1")
 
-    // Reload withdraws the outputs, which the list shows none of, and the new page sets them again.
     await picker.getByRole("button", { name: "Reload" }).click()
     await expect(picker).toHaveAttribute("data-status", "Idle")
     await expect(picker.getByRole("alert")).toHaveCount(0)
@@ -320,7 +276,6 @@ test.describe("Iframe in the window", () => {
     await expect(errorsOf("not_a_list")).toContainText(
       "a list of the names of the outputs the page sets",
     )
-    // Nothing of a misconfigured frame is drawn: no gate, no link.
     await expect(blockOf(page, "plain_http").getByText(GATE)).toHaveCount(0)
 
     const fine = blockOf(page, "fine")

@@ -1,33 +1,31 @@
 import { describe, expect, it } from "bun:test"
-import { Clock, DateTime, Deferred, Effect, Result, Schema, Stream } from "effect"
+import { Clock, DateTime, Deferred, Effect, Result, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import {
   BlockView,
   DocumentView,
-  EventEnvelope,
   EventPage,
   Forbidden,
-  GetBlock,
   LIMITS,
   RunResult,
   SessionId,
-  SessionView,
   UnknownSession,
 } from "@runbooks/core/protocol"
+import {
+  type FakeSessionOptions,
+  type HeldLog,
+  SAVE_MILLIS,
+  savingFakeSession,
+} from "@runbooks/core/test-utils/fakeSession"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { statusOf } from "@runbooks/core/test-utils/views"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { boundTestFile, parseTestFile, targetsOf } from "./testFile.ts"
 import { type CaseClient, type Loaded, runCase, streamLogs } from "./testRun.ts"
 
-// One test case through `runCase`, over a client that answers as the
-// engine would at a moment a real session can't be made to hit on cue:
-// what testCommand.test.ts can't reach through the real engine.
-
 const FILE = "/rb/runbook.mdx"
 
-/** `mdx` and its `runbook_test.yml`, loaded as `runbooks test` loads them. */
 const loadedOf = (mdx: string, yaml: string, bound = true) =>
   Effect.gen(function* () {
     const parsed = parseRunbook(mdx, TOY_REGISTRY, { file: FILE, appVersion: "0.31.0" })
@@ -42,7 +40,6 @@ const loadedOf = (mdx: string, yaml: string, bound = true) =>
     return loaded
   })
 
-/** A document with no block misconfigured, as a case reads it for its blocks' errors. */
 const NO_MISCONFIGURED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: { type: "root", children: [] },
@@ -50,15 +47,8 @@ const NO_MISCONFIGURED = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
-/** A command the test case must not send. */
 const unsent = (command: string) => () => Effect.die(`${command} was sent`)
 
-/**
- * The report of a test case of one step, `block`, in a runbook of `<Run>`
- * blocks, over a client that shows the block as `shown` and answers its
- * run with `refusal`. With `answer`, the step gives it, in a test file
- * read unbound to the runbook's blocks, as one whose block changed since.
- */
 const reportOf = (block: string, shown: unknown, refusal: unknown, answer?: string) => {
   const client: CaseClient = {
     GetBlock: () => Effect.succeed(Schema.decodeUnknownSync(BlockView)(shown)),
@@ -70,7 +60,6 @@ const reportOf = (block: string, shown: unknown, refusal: unknown, answer?: stri
     GetOutputs: unsent("GetOutputs"),
     ActOnCredential: unsent("ActOnCredential"),
     ReadEvents: unsent("ReadEvents"),
-    // No block is misconfigured: the case reads the document for those only.
     GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
   }
   return caseReport(
@@ -85,7 +74,6 @@ const reportOf = (block: string, shown: unknown, refusal: unknown, answer?: stri
 
 const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
 
-/** The live clock, but for its monotonic time, which `nanos` gives, and its `sleep`. */
 const clockOf = (nanos: () => bigint, sleep: Clock.Clock["sleep"]): Clock.Clock => {
   const live = Effect.runSync(Clock.clockWith(Effect.succeed))
   return {
@@ -99,11 +87,6 @@ const clockOf = (nanos: () => bigint, sleep: Clock.Clock["sleep"]): Clock.Clock 
   }
 }
 
-/**
- * The report of a test case of one step, `block` of `mdx`, over `client`,
- * on Effect's clock or `clock`, stopped as Ctrl-C stops it when `stop` is
- * done.
- */
 const caseReport = (
   mdx: string,
   block: string,
@@ -146,7 +129,6 @@ const caseReport = (
 
 describe("a test case's step, as the engine answers", () => {
   it("is hidden, not failed, when its task hid between the look and the run", async () => {
-    // The look saw it shown, with Run; the engine then refused the run, as it had hidden by then.
     const report = await reportOf(
       "fix",
       {
@@ -166,7 +148,6 @@ describe("a test case's step, as the engine answers", () => {
   })
 
   it("passes as its task did when the task stays done and the engine refuses another run", async () => {
-    // A task that passed, as a Finish with no final check, has nothing more to run.
     const report = await reportOf(
       "finish",
       {
@@ -392,7 +373,6 @@ describe("a sign-in step, as the engine answers", () => {
   const detecting = viewOf({ _tag: "Detecting" }, { _tag: "Running" })
   const found = viewOf({ _tag: "Found", identity, source: "env" }, { _tag: "Idle" })
   const confirming = viewOf({ _tag: "Confirming", identity, source: "env" }, { _tag: "Running" })
-  // Starting over: no state, and Idle until the engine starts it again, as of event 5.
   const startingOver = Schema.decodeUnknownSync(BlockView)({
     block: "cloud",
     tag: "CloudLogin",
@@ -403,7 +383,6 @@ describe("a sign-in step, as the engine answers", () => {
     sequence: 5,
   })
 
-  /** A page of the session's events, `[sequence, event]` each, as ReadEvents answers it. */
   const pageOf = (next: number, ...events: ReadonlyArray<readonly [number, unknown]>) =>
     Schema.decodeUnknownSync(Schema.toCodecJson(EventPage))({
       events: events.map(([sequence, event]) => ({
@@ -415,7 +394,6 @@ describe("a sign-in step, as the engine answers", () => {
       next,
     })
 
-  /** A client that shows the block as `look` gives it, never running, and answers ReadEvents with `readEvents`. */
   const startingOverClient = (
     look: Effect.Effect<BlockView, UnknownSession>,
     readEvents: CaseClient["ReadEvents"],
@@ -431,7 +409,6 @@ describe("a sign-in step, as the engine answers", () => {
     GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
   })
 
-  /** Time stands still: a step moves only when the engine answers. */
   const still = clockOf(
     () => 0n,
     () => Effect.never,
@@ -439,13 +416,6 @@ describe("a sign-in step, as the engine answers", () => {
 
   const CLOUD = '<CloudLogin id="cloud" />'
 
-  /**
-   * A step over a block that shows `before` until confirmed, then
-   * `confirmed`, each still running at the end of every wait, on a clock
-   * that moves only by what the step waits. Gives the report, the
-   * milliseconds the step waited after its Confirm, if it sent one, and in
-   * all.
-   */
   const waitedOut = async (before: BlockView, confirmed: BlockView) => {
     let now = 0
     let confirmedAt: number | undefined
@@ -466,7 +436,6 @@ describe("a sign-in step, as the engine answers", () => {
         }),
       RunBlock: unsent("RunBlock"),
       SetValues: unsent("SetValues"),
-      // A credential block has no run to cancel: the engine refuses CancelBlock for it.
       CancelBlock: unsent("CancelBlock"),
       GetOutputs: unsent("GetOutputs"),
       ReadEvents: unsent("ReadEvents"),
@@ -500,14 +469,12 @@ describe("a sign-in step, as the engine answers", () => {
   it("looks again at a block that starts over once the engine logs its next event, with no time passing", async () => {
     const signedIn = { _tag: "Ready", identity, source: "env" }
     const ready = { ...viewOf(signedIn, { _tag: "Done", outcome: "success" }), sequence: 6 }
-    // The engine starts the block again while the step waits on its events, and logs that as event 6.
     let moved = false
     const asked: Array<number | undefined> = []
     const client = startingOverClient(
       Effect.sync(() => (moved ? ready : startingOver)),
       ({ after }) => {
         asked.push(after)
-        // None comes after event 6.
         if ((after ?? 0) >= 6) return Effect.never
         moved = true
         return Effect.succeed(
@@ -519,17 +486,11 @@ describe("a sign-in step, as the engine answers", () => {
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["cloud", "success", "It found a login: fake-key@example.com, from env."],
     ])
-    // After the look that showed it starting over, so no event logged since is missed.
     expect(asked).toEqual([5])
   })
 
-  // While a closing session's last save is held, the engine still finds it:
-  // each look shows the block as of SessionClosed, and a read after that
-  // answers at once with no event (engine.test.ts, "ends an event stream
-  // asked for after SessionClosed, and a page after it does not wait").
   const CLOSED = "Expected success, got idle: The session closed before the block started again."
 
-  /** A read that fails the step past the 10th, so a step that reads again and again fails at once. */
   const atMostTen = (asked: Array<number | undefined>, read: CaseClient["ReadEvents"]) =>
     ((payload) => {
       asked.push(payload.after)
@@ -559,7 +520,6 @@ describe("a sign-in step, as the engine answers", () => {
   it("ends, saying the session closed, when the engine has forgotten the session by the time the step's end is reported", async () => {
     let closed = false
     const client = startingOverClient(
-      // The last look is the one before the close: after it, the session is not found.
       Effect.suspend(() =>
         closed
           ? Effect.fail(new UnknownSession({ session: SESSION }))
@@ -595,7 +555,6 @@ describe("a sign-in step, as the engine answers", () => {
     let now = 0
     let sequence = 5
     const reads: Array<number | undefined> = []
-    // Each read takes a second and finds the block's status logged again, still Idle with no state.
     const client = startingOverClient(
       Effect.sync(() => ({ ...startingOver, sequence })),
       ({ after }) =>
@@ -659,7 +618,6 @@ describe("a sign-in step, as the engine answers", () => {
   it("ends at once on Ctrl-C or SIGTERM while it waits on the engine's events, and stops reading them", async () => {
     const stop = Effect.runSync(Deferred.make<void>())
     let interrupted = false
-    // Ctrl-C comes while the read waits, and no event ever does.
     const client = startingOverClient(Effect.succeed(startingOver), () =>
       Deferred.succeed(stop, undefined).pipe(
         Effect.andThen(Effect.never),
@@ -679,7 +637,6 @@ describe("a sign-in step, as the engine answers", () => {
 
   it("did not run after 30 seconds of the block starting over, if the engine logs nothing that moves it", async () => {
     let now = 0
-    // Each read waits out its time and finds no event.
     const client = startingOverClient(Effect.succeed(startingOver), ({ after, timeoutMillis }) =>
       Effect.sync(() => {
         now += timeoutMillis ?? 0
@@ -716,25 +673,11 @@ describe("a sign-in step, as the engine answers", () => {
 
 describe("--verbose's log, when a block's lines miss its events", () => {
   const AT = DateTime.makeUnsafe("2026-12-03T00:00:00Z")
-  const envelopeOf = Schema.decodeUnknownSync(EventEnvelope)
-  const blockViewOf = Schema.decodeUnknownSync(BlockView)
-  const sessionViewOf = Schema.decodeUnknownSync(SessionView)
 
-  /** A block's latest run's log as the session holds it: `lines` from place `start`, older ones dropped. */
-  interface Held {
-    readonly run: string
-    readonly start: number
-    readonly lines: ReadonlyArray<string>
-    /** Whether the run is still going. */
-    readonly running?: boolean
-  }
-
-  /** Every fiber's turn, a few times over. */
   const settle = Effect.gen(function* () {
     for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
   })
 
-  /** A `LogLines` event of `block`'s run `run`, its lines from place `offset`. */
   const logged = (block: string, run: string, offset: number, lines: ReadonlyArray<string>) => ({
     _tag: "LogLines",
     block,
@@ -743,7 +686,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     lines: lines.map((text) => ({ stream: "stdout", text, at: AT })),
   })
 
-  /** `count` lines of a run's log from place `from`, each naming its place. */
   const linesFrom = (from: number, count: number) =>
     Array.from({ length: count }, (_, at) => `line ${from + at}`)
 
@@ -752,11 +694,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     | { readonly dropped: number }
     | { readonly other: string }
 
-  /**
-   * What the log printed of `linesFrom` lines, in order: each run of lines
-   * whose places follow one another, as its first and last place; each note
-   * that the block's log dropped lines, as its count; anything else as is.
-   */
   const segmentsOf = (printed: ReadonlyArray<string>): ReadonlyArray<Segment> => {
     const segments: Segment[] = []
     for (const entry of printed) {
@@ -778,7 +715,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     return segments
   }
 
-  /** The lines `segments` printed or counted. */
   const totalOf = (segments: ReadonlyArray<Segment>) =>
     segments.reduce(
       (total, segment) =>
@@ -791,142 +727,15 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       0,
     )
 
-  /** What a fake session does besides keeping `events` and holding its blocks' logs. */
-  interface Fake {
-    /** The events it logs once closed, before SessionClosed. */
-    readonly closing?: ReadonlyArray<unknown>
-    /** Whether a block's log can be read while the session is open. */
-    readonly readable?: boolean
-    /** The sequence `GetSession` gives: by default, the last of `events`. */
-    readonly sequence?: number
-    /** Whether its events stop, with an error, after `events`. */
-    readonly fails?: boolean
-    /**
-     * Events it logs once the log starts a read of lines. The read answers
-     * once the log has them in hand.
-     */
-    readonly duringRead?: ReadonlyArray<readonly [number, unknown]>
-  }
-
-  /**
-   * A fake engine's session for the log: it kept `events` (each with its
-   * sequence: one left out was dropped), and logs `closing` and then
-   * SessionClosed once it is closed; its blocks hold `held`, and a closed
-   * session's can't be read. `reads` counts the reads that asked for
-   * lines. A read the engine's schema refuses kills the log, as it does
-   * over the in-process client.
-   */
-  const fakeSession = (
-    events: ReadonlyArray<readonly [number, unknown]>,
-    held: Readonly<Record<string, Held>>,
-    fake: Fake = {},
-  ) =>
-    Effect.gen(function* () {
-      const closed = yield* Deferred.make<void>()
-      const reading = yield* Deferred.make<void>()
-      const inHand = yield* Deferred.make<void>()
-      const envelopesOf = (kept: ReadonlyArray<readonly [number, unknown]>) =>
-        kept.map(([sequence, event]) => envelopeOf({ session: SESSION, sequence, at: AT, event }))
-      const last = [...events, ...(fake.duringRead ?? [])].at(-1)?.[0] ?? 0
-      const late = [...(fake.closing ?? []), { _tag: "SessionClosed" }].map((event, at) =>
-        envelopeOf({ session: SESSION, sequence: last + 1 + at, at: AT, event }),
-      )
-      const summary = (block: string) => ({
-        block,
-        tag: "Run",
-        class: "task",
-        status:
-          held[block]?.running === true
-            ? { _tag: "Running" }
-            : { _tag: "Done", outcome: "success" },
-        actions: [],
-      })
-      let reads = 0
-      const kept = Stream.fromIterable(envelopesOf(events))
-      const whileReading = Stream.unwrap(
-        Effect.as(
-          Deferred.await(reading),
-          Stream.fromIterable(envelopesOf(fake.duringRead ?? [])).pipe(
-            Stream.tap(() => Deferred.succeed(inHand, undefined)),
-          ),
-        ),
-      )
-      // As over a transport, the events after the close come on a later turn than the close's answer.
-      const closing = Stream.unwrap(
-        Deferred.await(closed).pipe(
-          Effect.andThen(Effect.yieldNow),
-          Effect.as(Stream.fromIterable(late)),
-        ),
-      )
-      const client = {
-        Events: () =>
-          fake.fails === true
-            ? Stream.concat(kept, Stream.fail(new UnknownSession({ session: SESSION })))
-            : fake.duringRead === undefined
-              ? Stream.concat(kept, closing)
-              : kept.pipe(Stream.concat(whileReading), Stream.concat(closing)),
-        GetSession: () =>
-          Effect.succeed(
-            sessionViewOf({
-              session: SESSION,
-              name: "rb",
-              path: FILE,
-              sequence: fake.sequence ?? events.at(-1)?.[0] ?? 0,
-              trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-              blocks: Object.keys(held).map(summary),
-              shown: [],
-              warnings: [],
-            }),
-          ),
-        GetBlock: (payload: unknown) =>
-          Effect.gen(function* () {
-            const {
-              block,
-              logOffset = 0,
-              logLimit = LIMITS.defaultLogLimit,
-            } = Schema.decodeUnknownSync(GetBlock.payloadSchema)(payload)
-            if (logLimit > 0) {
-              reads++
-              if (fake.duringRead !== undefined) {
-                yield* Deferred.succeed(reading, undefined)
-                yield* Deferred.await(inHand)
-              }
-            }
-            if (fake.readable === false || (yield* Deferred.isDone(closed)))
-              return yield* new UnknownSession({ session: SESSION })
-            const log = held[block]!
-            const from = Math.max(logOffset, log.start)
-            return blockViewOf({
-              ...summary(block),
-              outputs: {},
-              log: {
-                run: log.run,
-                offset: from,
-                total: log.start + log.lines.length,
-                lines: log.lines
-                  .slice(from - log.start, from - log.start + logLimit)
-                  .map((text) => ({ stream: "stdout", text, at: AT })),
-              },
-            })
-          }),
-        CloseSession: () => Deferred.succeed(closed, undefined),
-      }
-      return { client, reads: () => reads, isClosed: Deferred.isDone(closed) }
-    })
-
-  /**
-   * What the log printed, as `block | text`, of a `fakeSession` by the time
-   * its close ended, to a consumer that takes a turn to print each line.
-   */
   const printedOf = (
     events: ReadonlyArray<readonly [number, unknown]>,
-    held: Readonly<Record<string, Held>>,
-    fake: Fake = {},
+    held: Readonly<Record<string, HeldLog>>,
+    fake: FakeSessionOptions = {},
   ) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client, reads } = yield* fakeSession(events, held, fake)
+          const { client, reads } = yield* savingFakeSession(SESSION, events, held, fake)
           const printed: string[] = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
             Effect.andThen(
@@ -935,7 +744,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
             ),
           )
           yield* log.close
-          // What it printed by the time the close ended: its fiber ends with the scope.
           return { printed: [...printed], reads: reads() }
         }),
       ),
@@ -1012,9 +820,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
   })
 
   it("says how many lines the block's log dropped before an event held them, with no event dropped, and reads none of them", async () => {
-    // A script that writes more than the block's log keeps between two of the engine's sends of
-    // its lines: the next event starts past them, though its sequence follows the last. The
-    // engine sends a run's lines from the oldest the block holds, so the block holds none of them.
     const { printed, reads } = await printedOf(
       [
         [0, logged("deploy", "r1", 0, ["one"])],
@@ -1097,9 +902,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
   })
 
   it("prints or counts each of a burst's lines in order, reading the block's in pages, when events are dropped", async () => {
-    // 30,000 lines; the block keeps the newest 10,000. The log takes three of the events: the
-    // gap before the second ends before the block's oldest line, and the block holds more of
-    // the gap before the third than one read takes.
+    // 30,000 lines; the block keeps 10,000, and holds more of the gap before the third event than one read takes.
     const { printed } = await printedOf(
       [
         [0, logged("deploy", "r1", 0, linesFrom(0, 100))],
@@ -1167,7 +970,8 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     const closed = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client } = yield* fakeSession(
+          const { client } = yield* savingFakeSession(
+            SESSION,
             [[0, logged("deploy", "r1", 0, ["one"])]],
             { deploy: { run: "r1", start: 0, lines: ["one"] } },
             { sequence: 3, fails: true },
@@ -1197,25 +1001,17 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     ])
   })
 
-  /** How long the slow consumer of `slowlyPrintedOf` takes to print a line. */
   const PRINT_MILLIS = 1500
 
-  /**
-   * What a consumer that takes PRINT_MILLIS to print each line printed of a
-   * `fakeSession`, on a test clock from the start of the log's close: each
-   * line it finished, as `[millis it started, "block | text"]`, when the
-   * close ended, and whether the session was closed by then. It looks every
-   * 100 milliseconds, for a minute.
-   */
   const slowlyPrintedOf = (
     events: ReadonlyArray<readonly [number, unknown]>,
-    held: Readonly<Record<string, Held>>,
-    fake: Fake = {},
+    held: Readonly<Record<string, HeldLog>>,
+    fake: FakeSessionOptions = {},
   ) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const { client, isClosed } = yield* fakeSession(events, held, fake)
+          const { client, isClosed } = yield* savingFakeSession(SESSION, events, held, fake)
           const printed: Array<readonly [number, string]> = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
             Effect.gen(function* () {
@@ -1236,7 +1032,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       ).pipe(Effect.provide(TestClock.layer())),
     )
 
-  /** The note the log prints for a block in place of `count` lines it stopped waiting for, if it knows how many. */
   const stoppedFor = (block: string, count?: number) =>
     expect.stringMatching(
       new RegExp(
@@ -1247,7 +1042,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       ),
     )
 
-  it("stops waiting 5 seconds into the close, and says for each block how many lines it did not print", async () => {
+  it("stops waiting 5 seconds into the close, and once the session's last save ends says for each block how many lines it did not print", async () => {
     const { printed, closedAt, sessionClosed } = await slowlyPrintedOf(
       [
         [0, logged("a", "r1", 0, linesFrom(0, 10))],
@@ -1263,10 +1058,10 @@ describe("--verbose's log, when a block's lines miss its events", () => {
         [0, "a | line 0"],
         [1500, "a | line 1"],
         [3000, "a | line 2"],
-        [5000, stoppedFor("a", 7)],
-        [6500, stoppedFor("b", 3)],
+        [5000 + SAVE_MILLIS, stoppedFor("a", 7)],
+        [6500 + SAVE_MILLIS, stoppedFor("b", 3)],
       ],
-      closedAt: 8000,
+      closedAt: 8000 + SAVE_MILLIS,
       sessionClosed: true,
     })
   })
@@ -1282,7 +1077,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
         b: { run: "r2", start: 0, lines: ["b0"] },
       },
     )
-    expect(printed.at(-1)).toEqual([6500, stoppedFor("b", 1)])
+    expect(printed.at(-1)).toEqual([6500 + SAVE_MILLIS, stoppedFor("b", 1)])
   })
 
   it("stops waiting 5 seconds into the close for the events the session logs as it closes too", async () => {
@@ -1318,9 +1113,9 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       [0, "d | d0"],
       [1500, "a | line 0"],
       [3000, "a | line 1"],
-      [5000, stoppedFor("a", 8)],
-      [6500, stoppedFor("c")],
-      [8000, stoppedFor("d")],
+      [5000 + SAVE_MILLIS, stoppedFor("a", 8)],
+      [6500 + SAVE_MILLIS, stoppedFor("c")],
+      [8000 + SAVE_MILLIS, stoppedFor("d")],
     ])
   })
 
@@ -1349,7 +1144,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
 })
 
 describe("a test case the engine's answer ends", () => {
-  /** A client that sends no command but those in `commands`, and finds no block misconfigured. */
   const clientOf = (commands: Partial<CaseClient>): CaseClient => ({
     GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
     GetBlock: unsent("GetBlock"),
@@ -1368,7 +1162,6 @@ describe("a test case the engine's answer ends", () => {
     const report = await caseReport(
       '<Run id="fix" command="fix" />',
       "fix",
-      // 7 ms pass, then the engine dies.
       clientOf({
         GetDocument: () =>
           Effect.suspend(() => {

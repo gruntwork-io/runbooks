@@ -6,10 +6,6 @@ import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
 import type { Trusting } from "./trust.ts"
 
-// The window asking the engine to trust the session it follows, against a
-// main that answers `GetSession` with an untrusted session and every other
-// command as a test says. Each value is the JSON main sends.
-
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const SHOWN = `sha256:${"1".repeat(64)}`
 const NOW = `sha256:${"2".repeat(64)}`
@@ -27,7 +23,6 @@ const SETTINGS = Schema.decodeUnknownSync(Settings)({
   hiddenInRunbooks: [],
 })
 
-/** The runbook the window opened, whose hash is SHOWN. */
 const OPENED = Schema.decodeUnknownSync(DocumentView)({
   hash: SHOWN,
   tree: { type: "root", children: [] },
@@ -35,7 +30,6 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
-/** A block the runbook holds once it changed, as `GetDocument` gives it. */
 const ADDED = {
   _tag: "Configured",
   index: 0,
@@ -48,12 +42,6 @@ const ADDED = {
   effects: ["network"],
 }
 
-/**
- * A main whose session is untrusted for the hash `trusting` gives, SHOWN
- * unless a test says, and which answers the rest with `answer`, but for the
- * window's first read of the runbook, as it starts following: that gives
- * the runbook the session's view has.
- */
 const untrusted = (
   answer: (tag: string, payload: unknown) => unknown,
   trusting: () => string = () => SHOWN,
@@ -75,7 +63,6 @@ const untrusted = (
   })
 }
 
-/** The runbook as `GetDocument` gives it with `hash`, holding `blocks`. */
 const held = (hash: string, blocks: ReadonlyArray<unknown> = []) => ({
   hash,
   tree: { type: "root", children: [] },
@@ -84,7 +71,6 @@ const held = (hash: string, blocks: ReadonlyArray<unknown> = []) => ({
 })
 
 let sequence = 0
-/** The session reloading its runbook, untrusted, for `hash`: its events, as the engine logs them. */
 const reloadedTo = (hash: string) =>
   [
     { _tag: "DocumentChanged", hash },
@@ -96,10 +82,6 @@ const reloadedTo = (hash: string) =>
     event,
   }))
 
-/**
- * Follows the session `main` serves, and runs `body` once the window has
- * read it, with the window and a queue that gets each change it shows.
- */
 const followed = <A>(
   main: FakeMain,
   body: (following: ReturnType<typeof followingOf>, changes: Queue.Queue<void>) => Effect.Effect<A>,
@@ -121,15 +103,9 @@ const followed = <A>(
     ).pipe(Effect.timeout("2 seconds")),
   )
 
-/** The payload of each `TrustSession` the window sent `main`. */
 const sentTo = (main: FakeMain) =>
   main.asked.flatMap(({ tag, payload }) => (tag === "TrustSession" ? [payload] : []))
 
-/**
- * Follows the session `main` serves, asks to trust it `asks` times in turn,
- * and gives what the window kept after each ask, and the hash each
- * `TrustSession` sent.
- */
 const asking = (main: FakeMain, asks = 1) =>
   followed(main, (following) =>
     Effect.gen(function* () {
@@ -312,7 +288,6 @@ describe("the window asking the engine to trust the session", () => {
   })
 
   it("sends the hash of the runbook the page draws once the session reloaded it, not the trust's", async () => {
-    // A second reload was taken after the window read the session the first one gave, before its runbook.
     let trusting = SHOWN
     const main = untrusted(
       (tag) =>

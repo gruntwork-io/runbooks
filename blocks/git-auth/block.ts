@@ -1,58 +1,3 @@
-/**
- * GitAuth: signs in to GitHub or GitLab, and gives the blocks that name it
- * in `envFrom` (or `gitAuthId` on a block with no git credential prop of
- * its own) the token's environment, and a block whose `gitAuthId` names it
- * its git credential (`gitCredential`). A credential block: it does no
- * I/O, and turns its props into one request for the in-process `git`
- * provider, whose answers the engine moves the block through. The common
- * auth view draws it. GitHubAuth and GitLabAuth are aliases that lock the
- * provider.
- *
- * - It must have a `title` (`requiredTitle`): today's default, "Git
- *   Authentication", is gone, and the aliases' too.
- * - The provider and the host are chosen before signing in (`levels`), as
- *   targets: GitHub or GitLab, then the host. `hideProviderSelect` pins
- *   the provider to `provider` (github by default); `host`, or GitLab's
- *   `instanceUrl`, pins the host and with it the provider. A token is held
- *   by provider and host, never matched to a remote by its host name.
- *   `provider` may be one value alone, `{{ .inputs.GitProvider }}`, and
- *   `host` and `instanceUrl` may read values: the block fails until it has
- *   them, starts over on the provider it names when it changes, and
- *   refuses any other.
- *   A GitLab instance over plain http:// gets the token unencrypted, so
- *   the block pins one only with `allowPlainHttp`: without it, an
- *   http:// `instanceUrl` or GitLab `host` is a configuration error. A
- *   detection source's http:// instance gives no token unless it is the
- *   one the block pins (the provider's `overPlainHttp`).
- *   A block that pins its provider and not its host asks the host in its
- *   sign-in form, above the tabs, as today's host picker (`levelLooks`):
- *   the hosts the provider knows, each badged where it was found, a Reload
- *   that looks again, and on GitLab today's Instance URL field, whose host
- *   is refused over http:// as any typed host is.
- *   A signed-in block that pins no host has Switch host, which opens that
- *   form again, at the provider it signed in at, and keeps the login until
- *   the sign-in there is accepted (`Ready.switch`).
- * - Its sign-in methods: "Sign in with GitHub" (GitHub's device flow, with
- *   the OAuth app `oauthClientId` names for an enterprise host, asking for
- *   `oauthScopes`, `repo` by default) and Personal Access Token. GitLab has
- *   no OAuth sign-in. `methods` lists those it offers, in its order, and
- *   none offers both. `defaultTab` names the one it opens on, which
- *   `methods` must list (`methodsIssues`).
- * - GitLab signs in with a Personal Access Token only (`gitLabIssues`): a
- *   block that may sign in to GitLab, locked to it or letting the person
- *   choose it, must list `pat`, and one locked to GitLab lists nothing
- *   else. A block locked to a `provider` that reads a value is checked
- *   once filled, when the provider it is locked to is known.
- * - `detectCredentials` lists where to look for a login first: the
- *   environment (`"env"`, or under a prefix), the provider's CLI (`"cli"`:
- *   gh or glab), and a block's outputs (`{ block }`, at most one), which
- *   must be a block that runs. `false` turns detection off. By default it
- *   looks in the environment, then the CLI.
- * - `oauthScopes` is what the device flow asks for, not a requirement: a
- *   token without them is still taken, as today.
- * - Its outputs are identity: the provider, the user and the host. The
- *   token reaches a run only through `envFrom`, or a task's `gitAuthId`.
- */
 import { Option, Redacted, Result, Schema } from "effect"
 import {
   type Alias,
@@ -115,13 +60,10 @@ import {
   TOKEN_FIELD,
 } from "@runbooks/core/domain/gitAuth/request"
 
-/** Where today's block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", CLI_SOURCE] as const
 
-/** The provider the block starts on without `provider` or `instanceUrl`. */
 const DEFAULT_PROVIDER: GitProvider = "github"
 
-/** What instruction mode asks a GitLab login to have when the block names no scopes: today's. */
 const GITLAB_INSTRUCTION_SCOPES = ["read_repository", "write_repository"]
 
 const Prefix = Schema.String.check(
@@ -131,39 +73,27 @@ const Prefix = Schema.String.check(
   }),
 )
 
-/** Each method's tab, by its id. */
 const LABELS = {
   [METHODS.oauth]: "Sign in with GitHub",
   [METHODS.pat]: "Personal Access Token",
 }
 
-/** Today's token prefixes, by provider, as its placeholder shows them. */
 const TOKEN_PREFIXES = { github: ["github_pat_...", "ghp_..."], gitlab: ["glpat-..."] } as const
 
-/** `items`, joined with commas and a last "or". */
 const eitherOf = (items: ReadonlyArray<string>): string =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`
 
-/**
- * Where `provider` serves its pages at `host`, as `pinnedHost` gives it (a
- * GitHub host, a GitLab instance's base URL), or at its public host.
- */
 const originOf = (provider: GitProvider, host: string | undefined): string =>
   provider === "github"
     ? githubWebBase(host ?? DEFAULT_GITHUB_HOST)
     : (host ?? DEFAULT_GITLAB_BASE_URL)
 
-/** The host gh or glab and the environment name for `host`: undefined for the provider's public one. */
 const ownHost = (provider: GitProvider, host: string | undefined): string | undefined =>
   host === undefined || host === DEFAULT_HOSTS[provider]
     ? undefined
     : host.replace(/^https?:\/\//i, "")
 
-/**
- * Today's "How do I create a token?" for `provider` at `host` (its public
- * host when undefined): GitLab's scopes, GitHub's fine-grained token, and
- * a classic one on Enterprise Server, which may not have fine-grained ones.
- */
+/** GitHub Enterprise Server may lack fine-grained tokens, so its steps make a classic one. */
 const createSteps = (provider: GitProvider, host: string | undefined): string => {
   const origin = originOf(provider, host)
   const link = (url: string) => `[${url.replace(/^https?:\/\//, "")}](${url})`
@@ -184,7 +114,6 @@ const createSteps = (provider: GitProvider, host: string | undefined): string =>
 4. Generate and copy the token, and paste it above. Fine-grained tokens start with \`github_pat_\`.`
 }
 
-/** The variable that holds a token for `provider` at `host`, and the one naming the host, when it isn't the public one. */
 const tokenVariables = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
   if (provider === "gitlab")
@@ -196,19 +125,11 @@ const tokenVariables = (provider: GitProvider, host: string | undefined): string
   return `Set \`${variable}\` to your access token there, and \`GH_HOST\` to \`${own}\`.`
 }
 
-/** The CLI's sign-in for `provider` at `host`, naming a host that isn't its public one, as gh and glab take it. */
 const loginCommand = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
   return `${provider === "github" ? "gh" : "glab"} auth login${own === undefined ? "" : ` --hostname ${own}`}`
 }
 
-/**
- * Today's "How can I authenticate to GitLab automatically?", for `provider`
- * at `host`. `reload`: the block asks its host above its tabs, whose
- * Reload looks again, as today's GitLab block said; else Check again does.
- * The picker shows on GitHub too, with one host: its Other instance… is a
- * choice.
- */
 const autoQuestion = (provider: GitProvider, host: string | undefined, reload = false) => {
   const label = PROVIDER_LABELS[provider]
   return {
@@ -223,18 +144,11 @@ Then click **${reload ? "Reload" : "Check again"}**, and Runbooks finds them: no
   }
 }
 
-/** The variable today's hint names for each provider's token. */
 const TOKEN_VARIABLES: Record<GitProvider, string> = {
   github: "GITHUB_TOKEN",
   gitlab: "GITLAB_TOKEN",
 }
 
-/**
- * The hint when detection found nothing, after "No existing credentials
- * found.": each provider's token variable and CLI sign-in, at the host the
- * block pins, and to install the CLI first. It holds whether or not the CLI
- * is installed, so nothing probes for it.
- */
 const nothingFoundHintOf = (p: GitAuthProps): string => {
   const offered = providersOf(p)
   const host = offered.length === 1 ? pinnedHost(p) : undefined
@@ -243,31 +157,15 @@ const nothingFoundHintOf = (p: GitAuthProps): string => {
   return `Sign in below, set ${eitherOf(offered.map((provider) => TOKEN_VARIABLES[provider]))}, or run ${eitherOf(logins)} (install ${eitherOf(clis)} first if you don't have it).`
 }
 
-/** Today's GitLab Instance URL field, in the token's form under the host picker. */
 const INSTANCE_URL_FIELD: NonNullable<LevelLook["typed"]> = {
   label: "GitLab Instance URL",
   placeholder: "https://gitlab.com",
   help: "Leave blank for the GitLab host above. Set this to validate a token for a self-hosted instance (e.g. `https://gitlab.example.com`).",
 }
 
-/**
- * Whether the sign-in form asks the host, as today's host picker above the
- * tabs: on a block that pins its provider and not its host. One that pins
- * neither asks the provider first, then the host, once the person signs in
- * (the form of a switch asks its host: `levelLooksOf`).
- */
 const asksHost = (p: Written): boolean =>
   pinnedProvider(p) !== undefined && writtenHost(p) === undefined
 
-/**
- * The host picker's words, on a block that asks the host in its form:
- * "GitLab host", with GitLab's Instance URL field always shown. GitHub's
- * picker has none, and its Other instance… opens one, as the engine's
- * typed host does. A block that pins no provider and no host asks no host
- * in its signed-out form, but gives a look for the form of a switch, which
- * asks the host at the provider the block signed in at: "Host", and the
- * field Other instance… opens.
- */
 const levelLooksOf = (p: GitAuthProps): { readonly [level: string]: LevelLook } | undefined => {
   const provider = pinnedProvider(p)
   if (writtenHost(p) !== undefined) return undefined
@@ -280,7 +178,6 @@ const levelLooksOf = (p: GitAuthProps): { readonly [level: string]: LevelLook } 
   }
 }
 
-/** How each method's tab is drawn, in today's words: the token's, for the providers and host the block pins. */
 const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => {
   const offered = providersOf(p)
   const host = pinnedHost(p)
@@ -340,14 +237,13 @@ const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => 
   }
 }
 
-/** Where to look for a login. */
 const Source = Schema.Union([
   Schema.Literals(["env", CLI_SOURCE]),
   Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
   Schema.Struct({ block: BlockId }),
 ])
 
-/** Text with something in it, trimmed, or undefined for none: a blank prop sets nothing, as today. */
+/** A copy of azure-auth's and google-auth's given(), which trim as Rust does; this one trims as JavaScript does. */
 const given = (text: string | undefined): string | undefined => {
   const trimmed = text?.trim()
   return trimmed === undefined || trimmed === "" ? undefined : trimmed
@@ -360,46 +256,25 @@ interface Written {
   readonly instanceUrl?: string
 }
 
-/**
- * The provider the block starts on: GitLab's with an `instanceUrl`, else
- * `provider`, `DEFAULT_PROVIDER` by default. Undefined while `provider`
- * reads a value it isn't filled with yet, `{{ .inputs.GitProvider }}`:
- * the props as written, whose checks that need the provider wait for the
- * fill, as a host's that reads a value does. Filled props name one, or
- * the fill refuses them (`Provider`).
- */
 const startOf = (p: Written): GitProvider | undefined => {
   if (given(p.instanceUrl) !== undefined) return "gitlab"
   if (p.provider === undefined) return DEFAULT_PROVIDER
   return isGitProvider(p.provider) ? p.provider : undefined
 }
 
-/** The host the block pins, as written: GitLab's `instanceUrl` over `host`. */
 const writtenHost = (p: Written): string | undefined => given(p.instanceUrl) ?? given(p.host)
 
-/** The provider the block pins, if any: a host is one provider's, so pinning one pins both. */
 const pinnedProvider = (p: Written): GitProvider | undefined =>
   p.hideProviderSelect === true || writtenHost(p) !== undefined ? startOf(p) : undefined
 
-/** The host the block pins, normalized, if any (the props check refuses one that doesn't parse). */
 const pinnedHost = (p: Written): string | undefined => {
   const host = writtenHost(p)
   const start = startOf(p)
   return host === undefined || start === undefined ? undefined : normalizeHost(start, host)
 }
 
-/** A scheme of plain http, as written, in any case. */
 const PLAIN_HTTP = /^http:\/\//i
 
-/**
- * `written`'s scheme and host, for a configuration error to name, and
- * none of what a URL may carry beside them: a user and password, a path,
- * a query or a fragment, any of which may hold a credential the author
- * wrote. Undefined, so the error names no instance, when it has no scheme,
- * or its host is neither a name nor a value the prop reads (`{{ … }}`),
- * with a port or none. Text with no value in its host is the URL parser's
- * (`normalizeHost`), which names the host it reads.
- */
 const schemeAndHost = (written: string): string | undefined => {
   const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(written)
   if (match === null) return undefined
@@ -408,35 +283,15 @@ const schemeAndHost = (written: string): string | undefined => {
   return /^(?:[a-z0-9.-]|\{\{[^{}]*\}\})+(?::\d+)?$/i.test(host) ? `${scheme}${host}` : undefined
 }
 
-/**
- * An instance as a configuration error names it: its first `MAX_TARGET_CHARS`
- * characters, a DNS name's longest, then "…", with each character a reader
- * doesn't see as its code point (`namedWord`). A pin that reads a value is
- * named as written, and what it holds between `{{ }}` is the author's text.
- */
 const namedInstance = (instance: string | undefined): string | undefined =>
   instance === undefined ? undefined : namedWord(instance, MAX_TARGET_CHARS)
 
-/**
- * A GitLab instance the block pins over http:// gets the token unencrypted,
- * so the runbook has to opt in with `allowPlainHttp`. A GitHub host is
- * reached over https whatever its scheme. The scheme is read as the prop has
- * it: one that reads a value with its scheme written, such as
- * `http://{{ .inputs.Host }}`, is refused as written; one whose scheme is the
- * value's, such as `{{ .inputs.Url }}`, is checked once filled. The issue
- * names the instance, as it reads, so a filled one says which: normalized,
- * or for one that reads a value, its scheme and host alone (`schemeAndHost`).
- */
 const plainHttpIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
-  // A provider that reads a value is checked once filled: GitLab's
-  // instance may then be pinned, or GitHub's host, which this refuses.
   if (startOf(p) === undefined) return []
   const written = writtenHost(p)
   const pinsGitLab = written !== undefined && startOf(p) === "gitlab"
-  // allowPlainHttp allows only a GitLab instance the block pins: anywhere
-  // else it would allow nothing, which a reader of the runbook can't tell.
   if (p.allowPlainHttp === true && !pinsGitLab)
     return [
       {
@@ -449,7 +304,6 @@ const plainHttpIssues = (
     ]
   if (p.allowPlainHttp === true || !pinsGitLab) return []
   const normalized = normalizeHost("gitlab", written)
-  // A text that is no instance, and reads no value, is the URL check's.
   const plain =
     normalized === undefined
       ? isTemplateString(written) && PLAIN_HTTP.test(written)
@@ -464,34 +318,13 @@ const plainHttpIssues = (
   ]
 }
 
-/** A scheme of https, as written, in any case. */
 const HTTPS = /^https:\/\//i
 
-/**
- * Whether `written`, a GitLab pin as the author wrote it, names an instance
- * over https:// whatever fills it: a literal that parses as one, a bare
- * host among them, or text that reads a value with https:// written before
- * it. One that leaves the scheme to a value, such as `{{ .inputs.Url }}`
- * or `http{{ .inputs.S }}://...`, may fill to http://; so may text before
- * a value with no scheme, such as `gitlab.{{ .inputs.Domain }}`, which the
- * check leaves alone rather than guess.
- */
 const httpsWhateverFills = (written: string): boolean =>
   isTemplateString(written)
     ? HTTPS.test(written)
     : normalizeHost("gitlab", written)?.startsWith("https://") === true
 
-/**
- * `allowPlainHttp` beside a GitLab instance the block pins over https://
- * whatever fills it, which it allows nothing for: a reader of the runbook
- * can't tell, as with `allowPlainHttp` on a block that pins none
- * (`plainHttpIssues`). Only the props as written show it, so it is one of
- * the block's `writtenChecks`: beside `{{ .inputs.Url }}` the prop allows a
- * value that fills to http://, and the fill must not refuse one that fills
- * to https://. A `provider` that reads a value is judged too: on GitLab
- * the flag allows nothing for an instance over https://, and on GitHub
- * nothing at all, which the fill refuses (`plainHttpIssues`).
- */
 const httpsPinIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
@@ -512,16 +345,8 @@ const httpsPinIssues = (
   ]
 }
 
-/** The most of a value `provider` refuses that its error shows. */
 const SHOWN_VALUE_CHARS = 40
 
-/**
- * A value `provider` refuses, as its error quotes it: in double quotes,
- * cut at SHOWN_VALUE_CHARS on a character's boundary (`cutText`), and
- * each invisible character written as its escape, `\u202e`, so none can
- * hide in the message or reorder it. `provider` names a provider: it
- * holds no secret.
- */
 const shownValue = (value: string): string =>
   Array.from(
     JSON.stringify(
@@ -536,13 +361,6 @@ const shownValue = (value: string): string =>
         : character,
   ).join("")
 
-/**
- * Whether `text` is one value and nothing else, `{{ .inputs.GitProvider }}`
- * or `{{ .outputs.<block>.<key> }}`, as the value grammar reads it
- * (`parseValueTemplate`). The fill leaves any other action as written, a
- * function or a typo such as `{{ .input.GitProvider }}`, and text beside
- * the value makes it no provider.
- */
 const isOneValue = (text: string): boolean => {
   const parsed = parseValueTemplate(text)
   return (
@@ -552,13 +370,6 @@ const isOneValue = (text: string): boolean => {
   )
 }
 
-/**
- * `provider`, as today's app takes it: "github" or "gitlab", or one value
- * that names one, `{{ .inputs.GitProvider }}`, checked once filled, as
- * `host` is. Anything else is refused, naming it: as written, a
- * configuration error; filled, the block's PropError, a value that itself
- * holds `{{ }}` among them.
- */
 const Provider = Schema.String.check(
   Schema.makeFilter((provider: string) => {
     if (isGitProvider(provider) || isOneValue(provider)) return undefined
@@ -569,12 +380,6 @@ const Provider = Schema.String.check(
   }),
 )
 
-/**
- * A `host` written as text, which pins the provider the block starts on:
- * refused when it is no host of that provider. While `provider` reads a
- * value, the provider is not known: refused only when it is neither
- * provider's, and checked again once filled.
- */
 const hostIssues = (
   start: GitProvider | undefined,
   host: string,
@@ -688,9 +493,6 @@ const GitAuthProps = Schema.Struct({
             },
           ]
         : instanceUrl !== undefined &&
-            // A prop that reads a value, `{{ .inputs.Host }}`, is checked once
-            // filled, when the engine decodes the filled props: a value that
-            // fails is the block's PropError, not a configuration error.
             !isTemplateString(instanceUrl) &&
             normalizeHost("gitlab", instanceUrl) === undefined
           ? [
@@ -728,7 +530,6 @@ const sourceOf = (source: typeof Source.Type): DetectSource => {
   return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
 }
 
-/** The providers the block offers, the one it starts on first: both, as written, while `provider` reads a value. */
 const providersOf = (p: Written): ReadonlyArray<GitProvider> => {
   const pinned = pinnedProvider(p)
   if (pinned !== undefined) return [pinned]
@@ -738,18 +539,11 @@ const providersOf = (p: Written): ReadonlyArray<GitProvider> => {
     : [start, ...GIT_PROVIDERS.filter((provider) => provider !== start)]
 }
 
-/**
- * Where `methods` leaves GitLab, a provider the block offers, no method:
- * GitLab signs in with a Personal Access Token only, so a block locked to
- * it lists `pat` alone, and one the person may switch to GitLab lists
- * `pat` too.
- */
 const gitLabIssues = (
   p: Written & { readonly methods?: ReadonlyArray<string> },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
   const listed = p.methods
   if (listed === undefined || listed.length === 0 || !providersOf(p).includes("gitlab")) return []
-  // Locked, as written, to a provider that reads a value: the fill names it, and the rule waits for it.
   const locked = p.hideProviderSelect === true || writtenHost(p) !== undefined
   if (locked && startOf(p) === undefined) return []
   const PAT = `"${METHODS.pat}" (${LABELS[METHODS.pat]})`
@@ -772,12 +566,6 @@ const gitLabIssues = (
       ]
 }
 
-/**
- * The method the block opens on: `defaultTab`, else the first it offers,
- * that can start where the block starts. Sign in with GitHub can start
- * only on GitHub with an app for its host (`offersOAuth`); a block that
- * offers it alone opens on it, which then says why it can't start.
- */
 const startingMethod = (p: GitAuthProps): string => {
   const offered = p.methods ?? [METHODS.oauth, METHODS.pat]
   const starts = (method: string) =>
@@ -786,17 +574,11 @@ const startingMethod = (p: GitAuthProps): string => {
   return [...tab, ...offered].find(starts) ?? offered[0] ?? METHODS.pat
 }
 
-/**
- * The GitHub host a string `oauthClientId` is the app for, as today's block
- * reads it: the host the block pins to GitHub, else github.com. A host
- * chosen from the list or typed has an app only in the map.
- */
 const stringAppHost = (p: GitAuthProps): string => {
   const host = pinnedHost(p)
   return host !== undefined && startOf(p) === "github" ? host : DEFAULT_GITHUB_HOST
 }
 
-/** The OAuth app settings, one per host, each by its normalized host. */
 const clientIdSettings = (p: GitAuthProps): Readonly<Record<string, string>> => {
   const ids = p.oauthClientId
   if (ids === undefined) return {}
@@ -815,7 +597,6 @@ const clientIdSettings = (p: GitAuthProps): Readonly<Record<string, string>> => 
   )
 }
 
-/** Whether the device flow can start for the block as it stands: GitHub offered, with an app for a pinned enterprise host. */
 const offersOAuth = (p: GitAuthProps): boolean => {
   if (!providersOf(p).includes("github")) return false
   const host = pinnedHost(p)
@@ -827,11 +608,6 @@ const offersOAuth = (p: GitAuthProps): boolean => {
   )
 }
 
-/**
- * The scopes the block names, trimmed: what the device flow asks for and a
- * token is warned about lacking. None named gives the provider nothing to
- * set, and it asks GitHub for `repo`, as today.
- */
 const scopesOf = (p: GitAuthProps): ReadonlyArray<string> =>
   (p.oauthScopes ?? []).flatMap((scope) => given(scope) ?? [])
 
@@ -862,7 +638,6 @@ export const request = (p: GitAuthProps): CredentialRequest => {
   }
 }
 
-/** Its outputs, by the provider it pins: both providers' when it pins none. */
 const outputs = (p: GitAuthProps): OutputDecls<string> => {
   const provider = pinnedProvider(p)
   const names = [
@@ -874,14 +649,6 @@ const outputs = (p: GitAuthProps): OutputDecls<string> => {
   return Object.fromEntries(names.map((name) => [name, { sensitive: false }] as const))
 }
 
-/**
- * A run's git credential, from the values the provider gives it: the
- * GitHub token for GITHUB_HOST, else the GitLab token for GITLAB_HOST.
- * `host` is where the provider's API is: a GitHub host, or a GitLab
- * instance URL (GITLAB_HOST is a bare host, as glab reads it, or a URL for
- * an instance reached over http). Each is the provider's default when the
- * values name none.
- */
 export const gitCredential = (
   values: ReadonlyMap<string, Redacted.Redacted<string>>,
 ): Option.Option<Omit<GitCredentialRef, "block">> => {
@@ -901,15 +668,6 @@ export const gitCredential = (
     : Option.some({ provider: "gitlab", host: hostOf("gitlab", "GITLAB_HOST"), token: gitlab })
 }
 
-/**
- * Instruction mode's "Log into GitHub" (or GitLab), as today's block words
- * it: the scopes the login needs, and for GitLab, glab's login command.
- * A block that pins no provider starts on `provider`, as today's did.
- * While `provider` reads a value that has none, "Log into GitHub or
- * GitLab." alone, as main's block says (#1498): the scopes and the
- * command are each provider's. A scope that can't be pasted
- * (`unsafeShellWord`) is left out, and the step says why.
- */
 export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => {
   const provider = startOf(p)
   if (provider === undefined)
@@ -955,8 +713,6 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
           {
             kind: "code" as const,
             language: "bash",
-            // The host passed the props check's URL parse, so it holds no control or
-            // invisible character; only an IPv6 address's brackets need quotes.
             code:
               glabHost === undefined || at === ""
                 ? "glab auth login"
@@ -977,7 +733,6 @@ export const gitAuth = defineCredential({
   writtenChecks: [Schema.makeFilter((p: GitAuthProps) => httpsPinIssues(p))],
   children: { kind: "none" },
   references: {
-    // A source reads the block's outputs once it has run, as `{{ .outputs }}` does.
     detectCredentials: {
       capability: "run",
       ids: (sources) =>
@@ -993,7 +748,6 @@ export const gitAuth = defineCredential({
   effects: ["network", "browser"],
   scope: "git",
   provider: "git",
-  // The account and the repositories its token reaches change at the host between sessions.
   outsideState: true,
   envNames: ALL_NAMES,
   outputs,
@@ -1003,7 +757,6 @@ export const gitAuth = defineCredential({
   cosmetic: ["title"],
 })
 
-/** GitHubAuth: GitAuth for GitHub, its provider locked. */
 export const gitHubAuth: Alias<typeof GitAuthProps> = {
   name: "GitHubAuth",
   since: "0.4.1",
@@ -1011,7 +764,6 @@ export const gitHubAuth: Alias<typeof GitAuthProps> = {
   locked: { provider: "github", hideProviderSelect: true },
 }
 
-/** GitLabAuth: GitAuth for GitLab, its provider locked. */
 export const gitLabAuth: Alias<typeof GitAuthProps> = {
   name: "GitLabAuth",
   since: "0.17.0",

@@ -1,14 +1,3 @@
-/**
- * A question a task's run meets before it starts (`TaskBlock.question`):
- * the engine starts nothing and the block asks the person
- * (`BlockSummary.question`) until a run answers, CancelBlock withdraws it,
- * or it no longer holds. The run is told the answer (`TaskInput.answer`).
- * The toy Clone asks, as GitClone does, when the folder it makes is
- * already there, and deletes it when told to. A reply holds only while
- * the block asks about its subject. An agent never gives a choice only
- * the person gives, and a question its run met says so. A question whose
- * subject is past the limit is the block's fault: nothing runs.
- */
 import { describe, expect, it } from "bun:test"
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect"
 import { BlockId, defineTask, PathOutsideRoot, TaskFailed } from "@runbooks/blocks-core/contract"
@@ -32,10 +21,8 @@ const done: BlockStatus = { _tag: "Done", outcome: "success" }
 const gone: RunResult = { _tag: "Refused", reason: { _tag: "QuestionGone" } }
 const unchecked: RunResult = { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } }
 
-/** What RunBlock answers when the run meets the question about `subject`. */
 const asked = (subject: string): RunResult => ({ _tag: "Asked", subject })
 
-/** The toy Clone's question about `folder`, as `origin`'s run met it. */
 const questionAbout = (folder: string, origin: Origin) => ({
   subject: folder,
   heading: CLONE_QUESTION.heading,
@@ -44,24 +31,15 @@ const questionAbout = (folder: string, origin: Origin) => ({
   origin,
 })
 
-/** What an approval says of a run that uses the folder already there. */
 const USES = { choice: "use", does: CLONE_QUESTION.choices[1].does }
 
-/**
- * A trusted session of `runbook`, over an in-memory file system the test
- * reaches too (`reach` gives the engine another view of it), with agent
- * access on, and an agent's runs approved first only when
- * `confirmAgentRuns` says so.
- */
 const withSession = <A, E>(
   runbook: string,
   use: (rb: RootsSession, fs: FileSystemShape) => ReturnType<UseRootsSession<A, E>>,
   options: {
     readonly confirmAgentRuns?: boolean
     readonly reach?: (fs: FileSystemShape) => FileSystemShape
-    /** What each Clone run does before it ends, to hold it running. */
     readonly cloning?: Effect.Effect<void>
-    /** The test's own blocks, beside the toy ones. */
     readonly blocks?: Registry
   } = {},
 ) => {
@@ -79,13 +57,11 @@ const withSession = <A, E>(
   )
 }
 
-/** Sends `command` as an agent. */
 const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 
 const FRESH = '<Clone id="clone" label="clone" fresh />'
 
-/** Makes `folder` with a file in it that no run makes, and gives that file's path. */
 const marked = (fs: FileSystemShape, folder: string) =>
   Effect.gen(function* () {
     yield* fs.mkdir(folder, { recursive: true })
@@ -93,7 +69,6 @@ const marked = (fs: FileSystemShape, folder: string) =>
     return `${folder}/marker.txt`
   }).pipe(Effect.orDie)
 
-/** The session's `QuestionChanged` events, each its question's subject and origin, or undefined once withdrawn. */
 const questionsOf = (rb: RootsSession, block = "clone") =>
   Effect.map(rb.events, (events) =>
     events.flatMap(({ event }) =>
@@ -124,7 +99,6 @@ describe("a run whose folder is already there", () => {
         expect(view.actions).toContain("run")
         expect(rb.seen.size).toBe(0)
         expect(yield* questionsOf(rb)).toEqual([{ subject: folder, origin: "person" }])
-        // Asked again, the same: one question, logged once.
         expect(yield* rb.ask("clone")).toEqual(asked(folder))
         expect(yield* questionsOf(rb)).toHaveLength(1)
       }),
@@ -202,7 +176,6 @@ describe("a run whose folder is already there", () => {
         yield* rb.reload
         expect(asTask(yield* rb.view("clone")).question).toBeUndefined()
         expect(yield* questionsOf(rb)).toEqual([{ subject: folder, origin: "person" }, undefined])
-        // Asked again, the block asks again, and the answer to that question holds.
         expect(yield* rb.ask("clone")).toEqual(asked(folder))
         expect((yield* rb.ask("clone", "use", folder))._tag).toBe("Started")
         expect(statusOf((yield* rb.wait("clone")).block)).toEqual(done)
@@ -500,7 +473,6 @@ describe("a Cancel on the question about a folder", () => {
           const folder = `${rb.working}/repo`
           yield* marked(fs, folder)
           expect((yield* rb.ask("clone"))._tag).toBe("Asked")
-          // One window's Use existing starts the run; the other's Cancel, still on the question, comes after.
           expect((yield* rb.ask("clone", "use", folder))._tag).toBe("Started")
           expect(yield* rb.cancel("clone", folder)).toBe("notAsked")
           expect(statusOf(yield* rb.view("clone"))?._tag).toBe("Running")
@@ -583,7 +555,6 @@ describe("an agent and a folder already there", () => {
       Effect.gen(function* () {
         const folder = `${rb.working}/repo`
         yield* fs.mkdir(folder, { recursive: true }).pipe(Effect.orDie)
-        // Its review first: a review changes what the run reads, which withdraws a question.
         yield* asAgent(rb.confirm("clone"))
         expect((yield* rb.ask("clone"))._tag).toBe("Asked")
         expect((yield* asAgent(rb.ask("clone")))._tag).toBe("Asked")
@@ -664,7 +635,6 @@ describe("an agent and a folder already there", () => {
           })
           expect(view.question).toBeUndefined()
           expect(rb.seen.size).toBe(0)
-          // The window hears the question went, then the approval in its place.
           const asking = (yield* rb.events).flatMap(({ event }) =>
             event._tag === "QuestionChanged" || event._tag === "ApprovalRequested"
               ? [event._tag]
@@ -690,7 +660,6 @@ describe("an agent and a folder already there", () => {
           if (first._tag !== "AwaitingApproval")
             throw new Error(`Expected an approval: ${first._tag}`)
           expect(asTask(yield* rb.view("clone")).approval?.answer).toBeUndefined()
-          // Another request: the person approves what it says, so it replaces the first.
           const awaiting = yield* asAgent(rb.ask("clone", "use"))
           if (awaiting._tag !== "AwaitingApproval")
             throw new Error(`Expected an approval: ${awaiting._tag}`)
@@ -733,7 +702,6 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
       outputs: () => ({}),
       instruction: () => [],
     } as const
-    /** Its run holds the session's lock, as a Cancel stops it, until `stopped`. */
     const Hold = defineTask({
       ...shell,
       name: "Hold",
@@ -745,7 +713,6 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
           ),
         ),
     })
-    /** Offers an agent `delete`, saying what it does, and deletes nothing. */
     const Keep = defineTask({
       ...shell,
       name: "Keep",
@@ -756,7 +723,6 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
       },
       run: () => Stream.empty,
     })
-    /** Offers `delete` to the person only, and deletes the working folder's repo with it. */
     const Wipe = defineTask({
       ...shell,
       name: "Wipe",
@@ -782,16 +748,13 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
         Effect.gen(function* () {
           const marker = yield* marked(fs, `${rb.working}/repo`)
           expect((yield* rb.ask("hold"))._tag).toBe("Started")
-          // The Cancel holds the lock while the run stops.
           const cancelling = yield* Effect.forkChild(rb.cancel("hold"))
           yield* Deferred.await(stopping)
-          // The reload waits for the lock behind it, then puts Wipe in Keep's place.
           yield* fs.writeFile(RUNBOOK, runbook("Wipe")).pipe(Effect.orDie)
           reading = true
           const reloading = yield* Effect.forkChild(rb.reload)
           yield* Deferred.await(reread)
           yield* Effect.sleep("50 millis")
-          // The agent's delete passes the look before the lock: the block it finds is Keep.
           const agent = yield* Effect.forkChild(
             Effect.match(asAgent(rb.ask("x", "delete")), {
               onFailure: (refused) => refused,
@@ -802,7 +765,6 @@ describe("an agent's choice only the person gives, and a reload that swaps the b
           expect(yield* Fiber.join(cancelling)).toBe("cancelled")
           expect((yield* Fiber.join(reloading))._tag).toBe("Reloaded")
           const answered = yield* Fiber.join(agent)
-          // A run it started ends before the folder is looked at.
           yield* rb.wait("x")
           expect({ answered, kept: yield* fs.exists(marker) }).toEqual({
             answered: new Forbidden({
@@ -955,7 +917,6 @@ describe("a question whose subject is past the limit", () => {
       ASKS(5_000),
       (rb) =>
         Effect.gen(function* () {
-          /** Each status the block's view went through, in order. */
           const statuses = Effect.map(rb.events, (events) =>
             events.flatMap(({ event }) =>
               event._tag === "BlockStatusChanged" && event.block === blockId("asks")
@@ -968,7 +929,6 @@ describe("a question whose subject is past the limit", () => {
             const awaiting = yield* asAgent(rb.ask("asks", "go"))
             if (awaiting._tag !== "AwaitingApproval")
               throw new Error(`Expected an approval: ${awaiting._tag}`)
-            // It says nothing of the answer: none is taken for this question.
             expect(asTask(yield* rb.view("asks")).approval).toEqual({
               approval: awaiting.approval,
               block: blockId("asks"),
@@ -981,7 +941,6 @@ describe("a question whose subject is past the limit", () => {
             _tag: "Failed",
             error: tooLongOf("5,000"),
           })
-          // The denied request started nothing: the one run is the approved one.
           expect((yield* statuses).slice(before.length).filter((s) => s === "Running")).toEqual([
             "Running",
           ])
@@ -1026,8 +985,7 @@ describe("a question whose subject is past the limit", () => {
   })
 
   it("cuts a subject's label, a heading or a message far past the limit before it redacts it, so its time is bounded: the run the cut splits goes too", async () => {
-    // One run of three times the limit, with no whitespace: the redaction reads only the start, twice the
-    // limit, so the run that cut splits goes, and none of it shows. Read whole, it would show, cut.
+    // One run of three times the limit, with no whitespace: the redaction reads only the start, twice the limit.
     const long = "x".repeat(LIMITS.maxQuestionChars * 3)
     await withSession(
       ASKS(1, ` subjectLabel="${long}" heading="${long}" message="${long}"`),
@@ -1046,12 +1004,6 @@ describe("a question whose subject is past the limit", () => {
 })
 
 describe("a question that offers some of its block's choices, one of which does more than the block", () => {
-  /**
-   * Asks, as GitClone does, about the folder its run makes: Delete & Clone
-   * or Use existing while a folder is there, and Delete & Clone or Create
-   * default branch, which pushes, once that folder holds `empty`. Each run
-   * notes the answer it was told.
-   */
   const told: Array<string | undefined> = []
   const Seed = defineTask({
     name: "Seed",
@@ -1111,7 +1063,6 @@ describe("a question that offers some of its block's choices, one of which does 
     effects: ["push"],
   } as const
 
-  /** Makes the folder the run makes, holding `empty` when `empty` says so, and gives its path. */
   const folderOf = (rb: RootsSession, fs: FileSystemShape, empty: boolean) =>
     Effect.gen(function* () {
       const folder = `${rb.working}/repo`
@@ -1166,7 +1117,6 @@ describe("a question that offers some of its block's choices, one of which does 
   })
 
   it("asks anew when only the choices a question offers change, its words the same: a second QuestionChanged", async () => {
-    // Seed's words, whatever the folder holds: only the choices it offers tell its two questions apart.
     const Same = defineTask({
       ...Seed,
       name: "Same",
@@ -1193,7 +1143,6 @@ describe("a question that offers some of its block's choices, one of which does 
         Effect.gen(function* () {
           const folder = yield* folderOf(rb, fs, false)
           expect(yield* rb.ask("x")).toEqual(asked(folder))
-          // Asked again as it was: no new event.
           expect(yield* rb.ask("x")).toEqual(asked(folder))
           expect(yield* questionsOf(rb, "x")).toEqual([{ subject: folder, origin: "person" }])
           yield* fs.writeFile(`${folder}/empty`, "").pipe(Effect.orDie)
@@ -1216,7 +1165,6 @@ describe("a question that offers some of its block's choices, one of which does 
         Effect.gen(function* () {
           const folder = yield* folderOf(rb, fs, false)
           expect(yield* rb.ask("x")).toEqual(asked(folder))
-          // The folder becomes an empty repository: the question met now offers Create default branch.
           yield* fs.writeFile(`${folder}/empty`, "").pipe(Effect.orDie)
           expect(yield* rb.ask("x", "seed", folder)).toEqual(notOffered(["delete", "use"]))
           expect(asTask(yield* rb.view("x")).question?.choices).toEqual([DELETE, USE])
@@ -1275,7 +1223,6 @@ describe("a question that offers some of its block's choices, one of which does 
 })
 
 describe("a question that offers a key its block has no choice for", () => {
-  /** Asks a question that offers `offers`, which its block's types rule out. */
   const offering = (offers: ReadonlyArray<string>) =>
     defineTask({
       name: "Odd",

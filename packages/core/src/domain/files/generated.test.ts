@@ -8,7 +8,6 @@ import { GENERATED_WALK_LIMIT, hashOf, readGeneratedFiles } from "./generated.ts
 
 const FOLDER = "/work/s1/generated"
 
-/** The folder holding `files`, by their paths in it, on `change`d filesystem. */
 const read = (
   files: Record<string, string | Uint8Array>,
   change: (fs: FileSystemShape) => Partial<FileSystemShape> = () => ({}),
@@ -26,7 +25,6 @@ const read = (
   )
 }
 
-/** Each file's path and its content's tag. */
 const tags = (generated: GeneratedFiles) =>
   generated.files.map(({ path, content }) => [path, content._tag])
 
@@ -53,9 +51,7 @@ describe("reading the generated folder", () => {
         text("vpc/variables.tf", 0, ""),
       ],
     })
-    // The SHA-256 of the text, in lowercase hex.
     expect(hashOf("z")).toBe("594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06")
-    // What the engine gives, the protocol takes.
     expect(Schema.decodeUnknownSync(GeneratedFiles)(generated)).toEqual(generated)
   })
 
@@ -75,7 +71,6 @@ describe("reading the generated folder", () => {
       "big.log": large,
       "max.log": largest,
     })
-    // A file read has its hash, binary or not; one too large to read has none.
     expect(generated.files).toEqual([
       { path: "big.log", size: large.length, content: { _tag: "TooLarge" } },
       {
@@ -171,7 +166,6 @@ describe("reading the generated folder", () => {
       ["c-over.txt", "Skipped"],
       ["d-fits.txt", "Text"],
     ])
-    // Left out of the answer, but read: it has its hash.
     expect(generated.files[filling]?.hash).toBe(hashOf("zz"))
     expect(Schema.decodeUnknownSync(GeneratedFiles)(generated).files).toHaveLength(filling + 2)
   })
@@ -183,7 +177,6 @@ describe("reading the generated folder", () => {
           ? Effect.fail(new FileReadError({ path, cause: "permission denied" }))
           : fs.readFileUpTo(path.endsWith("/gone.txt") ? `${path}.removed` : path, maxBytes),
     }))
-    // One not read has no hash.
     expect(generated.files.map(({ path, content, hash }) => [path, content, hash])).toEqual([
       ["a.txt", { _tag: "Text", text: "a" }, hashOf("a")],
       ["gone.txt", { _tag: "Unreadable", reason: "It is no longer there." }, undefined],

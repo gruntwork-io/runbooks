@@ -2,9 +2,7 @@ import { describe, expect, it } from "bun:test"
 import type { Runbooks } from "./runbooksBinary.ts"
 import { vendoredBoilerplate, vendoredWasm } from "./vendoredBoilerplate.ts"
 
-/** A compiled `runbooks` at `execPath`: its entry module is in Bun's embedded file system. */
 const compiled = (execPath: string): Runbooks => ({ execPath, main: "/$bunfs/root/runbooks" })
-/** `runbooks` from source: Bun runs main.ts. */
 const FROM_SOURCE: Runbooks = {
   execPath: "/usr/local/bin/bun",
   main: "/src/runbooks/packages/cli/src/main.ts",

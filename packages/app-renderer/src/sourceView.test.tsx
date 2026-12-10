@@ -5,9 +5,6 @@ import { ScriptFiles } from "@runbooks/core/protocol"
 import type { ScriptFilesShown } from "./scriptFiles.ts"
 import { linesIn, ScriptFacts, SourceCode } from "./sourceView.tsx"
 
-// A block's source view, "View Source Code", rendered to the markup the
-// page would hold: closed, and open with what the window read.
-
 const READ = Schema.decodeUnknownSync(ScriptFiles)({
   document: `sha256:${"1".repeat(64)}`,
   files: [
@@ -23,21 +20,19 @@ const [UTIL, GREET] = READ.files
 if (GREET === undefined || UTIL === undefined) throw new Error("READ names two files")
 const GREET_SH = GREET.path
 
-/** A script's path that holds a right-to-left override, a tab and a line break. */
 const TRICKY = Schema.decodeUnknownSync(ScriptFiles)({
   document: `sha256:${"1".repeat(64)}`,
   files: [{ path: "de\u202Eploy\tit\nnow.sh", language: "bash", text: "echo\n" }],
 }).files[0]?.path
 if (TRICKY === undefined) throw new Error("TRICKY names a file")
 
-/** The text of `markup`, its tags left out: a mark's code point name stands where its character was. */
 const textOf = (markup: string) => markup.replace(/<[^>]+>/g, "")
 
 const drawn = (open: boolean, shown: ScriptFilesShown | undefined, path = GREET_SH) =>
   renderToStaticMarkup(<SourceCode path={path} open={open} shown={shown} onToggle={() => {}} />)
 
 describe("a block's source view", () => {
-  it("is closed at first: today's bar, its toggle and the file's path, and none of its text", () => {
+  it("is closed at first: a bar, its toggle and the file's path, and none of its text", () => {
     const shown = drawn(false, { _tag: "Read", files: READ.files })
     expect(shown).toContain('<section class="source-view" aria-label="Source of greet.sh">')
     expect(shown).toMatch(
@@ -57,7 +52,6 @@ describe("a block's source view", () => {
     expect(shown).toContain(
       '<pre class="source-view-code" aria-label="Source code"><code class="language-bash">#!/bin/bash\necho &quot;{{ .inputs.token }}&quot; &lt;done&gt;\n</code></pre>',
     )
-    // The block's other file is not this one.
     expect(shown).not.toContain("echo util")
   })
 
@@ -77,7 +71,7 @@ describe("a block's source view", () => {
     )
   })
 
-  it("says the block no longer names the file when what the window read lacks it", () => {
+  it('says "The block no longer names this file." when what the window read lacks it', () => {
     const shown = drawn(true, { _tag: "Read", files: [UTIL] })
     expect(shown).toContain('<p class="source-view-note">The block no longer names this file.</p>')
   })

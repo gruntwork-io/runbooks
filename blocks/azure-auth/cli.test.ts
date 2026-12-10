@@ -4,19 +4,12 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// AzureAuth's tenants through the `runbooks test` entry point, as an author
-// runs it from source: the real registry, the fake Azure provider
-// (RUNBOOKS_FAKE_CREDENTIALS=1), a real bash and the real file system. Only
-// PATH comes from this process's environment, with a home and temporary
-// folder of its own.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-azure-auth-cli-"),
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on a runbook folder holding `files`. */
 const runbooksTest = (name: string, files: Record<string, string>) => {
   const runbook = nodePath.join(folder, name)
   for (const [file, text] of Object.entries(files)) {
@@ -41,13 +34,11 @@ const runbooksTest = (name: string, files: Record<string, string>) => {
   return { code: ran.status, out: ran.stdout + ran.stderr }
 }
 
-/** The runbook of the tenants fixture, which the test files below run. */
 const RUNBOOK = nodeFs.readFileSync(
   nodePath.join(import.meta.dirname, "testdata/tenants/runbook.mdx"),
   "utf8",
 )
 
-/** A test case that expects the last step, billing's, to end as `expectBilling`. */
 const TEST_FILE = (expectBilling: string) => `version: 1
 settings:
   timeout: 1m
@@ -86,7 +77,6 @@ describe("runbooks test, on a runbook that lists tenants", () => {
 })
 
 describe("runbooks test, on a runbook whose sign-in is a service principal", () => {
-  // A service principal has no user to sign in again, so its tenants are not checked, as today's runner left them.
   const fixture = (file: string) =>
     nodeFs.readFileSync(
       nodePath.join(import.meta.dirname, "testdata/service-principal-tenants", file),

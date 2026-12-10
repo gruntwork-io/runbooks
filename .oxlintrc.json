@@ -84,7 +84,8 @@
     "runbooks/no-test-import-in-core-or-blocks": "error",
     "runbooks/die-outside-bug-in-runbooks": "error",
     "runbooks/no-focused-tests": "error",
-    "runbooks/clipboard-outside-owner": "error"
+    "runbooks/clipboard-outside-owner": "error",
+    "runbooks/invisible-class-outside-owner": "error"
   },
   "overrides": [
     {
@@ -117,6 +118,232 @@
               {
                 "name": "electron",
                 "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/platform-node/**"],
+      "excludeFiles": [
+        "**/*.test.ts",
+        "packages/platform-node/src/fixtures/credentialFake.ts",
+        "packages/platform-node/src/fixtures/pluginStub.ts",
+        "packages/platform-node/src/layers/NodeCliEnvironment.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "process",
+                "importNames": ["stdout"],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              },
+              {
+                "name": "node:process",
+                "importNames": ["stdout"],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              },
+              {
+                "name": "effect/Console",
+                "importNames": [
+                  "log",
+                  "info",
+                  "debug",
+                  "table",
+                  "dir",
+                  "dirxml",
+                  "group",
+                  "time",
+                  "timeLog",
+                  "count",
+                  "trace",
+                  "withGroup",
+                  "withTime"
+                ],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/app-main/src/**"],
+      "excludeFiles": [
+        "packages/app-main/src/**/*.test.ts",
+        "packages/app-main/src/main.ts",
+        "packages/app-main/src/preload.ts",
+        "packages/app-main/src/embedPreload.ts",
+        "packages/app-main/src/system/applicationMenu.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "allowTypeImports": true,
+                "message": "bun tests app-main's files with stand-ins, outside Electron, so they import no Electron value: take what Electron gives as an argument, typed by `import type`. Only main.ts, preload.ts, embedPreload.ts and system/applicationMenu.ts import its values."
+              },
+              {
+                "name": "electron-updater",
+                "allowTypeImports": true,
+                "message": "bun tests app-main's files with stand-ins, outside Electron, so they import no Electron value: take what Electron gives as an argument, typed by `import type`. Only main.ts, preload.ts, embedPreload.ts and system/applicationMenu.ts import its values."
+              },
+              {
+                "name": "process",
+                "importNames": ["stdout"],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              },
+              {
+                "name": "node:process",
+                "importNames": ["stdout"],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              },
+              {
+                "name": "effect/Console",
+                "importNames": [
+                  "log",
+                  "info",
+                  "debug",
+                  "table",
+                  "dir",
+                  "dirxml",
+                  "group",
+                  "time",
+                  "timeLog",
+                  "count",
+                  "trace",
+                  "withGroup",
+                  "withTime"
+                ],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["electron/*"],
+                "allowTypeImports": true,
+                "message": "bun tests app-main's files with stand-ins, outside Electron, so they import no Electron value: take what Electron gives as an argument, typed by `import type`. Only main.ts, preload.ts, embedPreload.ts and system/applicationMenu.ts import its values."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/app-main/src/bridge.ts",
+        "packages/app-main/src/dropped.ts",
+        "packages/app-main/src/devServerNonce.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["*"],
+                "message": "This file imports nothing: preload.ts bundles bridge.ts and dropped.ts, and a sandboxed preload requires only electron; the build's config, electron.vite.app.config.ts, imports devServerNonce.ts and resolves no package name."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/app-main/src/main.ts",
+        "packages/app-main/src/preload.ts",
+        "packages/app-main/src/embedPreload.ts",
+        "packages/app-main/src/system/applicationMenu.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "process",
+                "importNames": ["stdout"],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              },
+              {
+                "name": "node:process",
+                "importNames": ["stdout"],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              },
+              {
+                "name": "effect/Console",
+                "importNames": [
+                  "log",
+                  "info",
+                  "debug",
+                  "table",
+                  "dir",
+                  "dirxml",
+                  "group",
+                  "time",
+                  "timeLog",
+                  "count",
+                  "trace",
+                  "withGroup",
+                  "withTime"
+                ],
+                "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/cli/src/**"],
+      "excludeFiles": [
+        "packages/cli/src/**/*.test.ts",
+        "packages/cli/src/main.ts",
+        "packages/cli/src/writeTestFileSchema.ts"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "process",
+            "message": "Only the CLI's programs, main.ts and writeTestFileSchema.ts, read the process: main.ts hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+          },
+          {
+            "name": "Bun",
+            "message": "Only the CLI's programs, main.ts and writeTestFileSchema.ts, read the process: main.ts hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+          }
+        ],
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "process",
+                "message": "Only the CLI's programs, main.ts and writeTestFileSchema.ts, read the process: main.ts hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+              },
+              {
+                "name": "node:process",
+                "message": "Only the CLI's programs, main.ts and writeTestFileSchema.ts, read the process: main.ts hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+              },
+              {
+                "name": "bun",
+                "message": "Only the CLI's programs, main.ts and writeTestFileSchema.ts, read the process: main.ts hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
               }
             ]
           }
@@ -175,6 +402,102 @@
       "files": ["packages/app-renderer/**/*.test.ts", "packages/app-renderer/**/*.test.tsx"],
       "rules": {
         "no-restricted-properties": "off"
+      }
+    },
+    {
+      "files": ["packages/app-renderer/**"],
+      "excludeFiles": [
+        "packages/app-renderer/**/*.test.ts",
+        "packages/app-renderer/**/*.test.tsx",
+        "packages/app-renderer/src/testDom.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo", "default"],
+                "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@runbooks/ui/test-dom",
+                "message": "@runbooks/ui/test-dom gives a test a page of jsdom's, a Node package the window never loads: only tests and their support import it, and the window's through packages/app-renderer/src/testDom.ts."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "./**/test-dom",
+                  "./**/test-dom.*",
+                  "./**/testDom",
+                  "./**/testDom.*",
+                  "../**/test-dom",
+                  "../**/test-dom.*",
+                  "../**/testDom",
+                  "../**/testDom.*"
+                ],
+                "message": "@runbooks/ui/test-dom gives a test a page of jsdom's, a Node package the window never loads: only tests and their support import it, and the window's through packages/app-renderer/src/testDom.ts."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/ui/**"],
+      "excludeFiles": ["packages/ui/**/*.test.ts", "packages/ui/**/*.test.tsx"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "@runbooks/ui/test-dom",
+                "message": "@runbooks/ui/test-dom gives a test a page of jsdom's, a Node package the window never loads: only tests and their support import it, and the window's through packages/app-renderer/src/testDom.ts."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "./**/test-dom",
+                  "./**/test-dom.*",
+                  "./**/testDom",
+                  "./**/testDom.*",
+                  "../**/test-dom",
+                  "../**/test-dom.*",
+                  "../**/testDom",
+                  "../**/testDom.*"
+                ],
+                "message": "@runbooks/ui/test-dom gives a test a page of jsdom's, a Node package the window never loads: only tests and their support import it, and the window's through packages/app-renderer/src/testDom.ts."
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -400,6 +723,10 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@runbooks/ui/test-dom",
+                "message": "@runbooks/ui/test-dom gives a test a page of jsdom's, a Node package the window never loads: only tests and their support import it, and the window's through packages/app-renderer/src/testDom.ts."
               }
             ],
             "patterns": [
@@ -511,8 +838,8 @@
       }
     },
     {
-      "files": ["blocks/*/block.ts", "blocks/core/**"],
-      "excludeFiles": ["blocks/**/*.test.ts"],
+      "files": ["blocks/**/*.ts", "blocks/core/**"],
+      "excludeFiles": ["blocks/**/*.test.ts", "blocks/**/testdata/**", "blocks/**/use[A-Z]*.ts"],
       "rules": {
         "no-restricted-globals": [
           "error",
@@ -773,6 +1100,134 @@
                 "message": "Only packages/platform-node imports an SDK: wrap it in a layer behind a service in packages/core (scripts/packages.ts)."
               }
             ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/**", "blocks/**"],
+      "excludeFiles": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "packages/platform-node/src/fixtures/previewParserUnderNode.ts"
+      ],
+      "rules": {
+        "no-console": [
+          "error",
+          {
+            "allow": ["error", "warn"]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/platform-node/**", "packages/app-main/**"],
+      "excludeFiles": [
+        "**/*.test.ts",
+        "packages/platform-node/src/fixtures/credentialFake.ts",
+        "packages/platform-node/src/fixtures/pluginStub.ts",
+        "packages/platform-node/src/layers/NodeCliEnvironment.ts"
+      ],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "process",
+            "property": "stdout",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Bun",
+            "property": "stdout",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "log",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "info",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "debug",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "table",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "dir",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "dirxml",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "group",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "withGroup",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "time",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "timeLog",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "withTime",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "count",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Console",
+            "property": "trace",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/cli/**"],
+      "excludeFiles": [
+        "**/*.test.ts",
+        "packages/cli/src/main.ts",
+        "packages/cli/src/writeTestFileSchema.ts"
+      ],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "process",
+            "property": "stdout",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
+          },
+          {
+            "object": "Bun",
+            "property": "stdout",
+            "message": "runbooks mcp speaks JSON-RPC on stdout, and runbooks test writes its report there, so a log line goes to stderr. The CLI writes stdout through Effect's Stdio and Terminal, which NodeCliEnvironment.ts serves; main.ts hands stdout to runCli, and writeTestFileSchema.ts prints a schema."
           }
         ]
       }

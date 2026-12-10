@@ -1,7 +1,3 @@
-/**
- * `withInProcess`: the providers an entry point serves in process (GitAuth's
- * `git`), beside the ones it starts or fakes.
- */
 import { describe, expect, it } from "bun:test"
 import { Context, Effect, Layer, Option, Stream } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
@@ -21,7 +17,6 @@ const CONFIG: ProviderConfig = {
   settings: { region: "here" },
 }
 
-/** A provider that describes itself by `name`, so a test can tell which one opened. */
 const named = (name: string): CredentialProvider => {
   const info: ProviderInfo = {
     methods: [],
@@ -43,7 +38,6 @@ const named = (name: string): CredentialProvider => {
   }
 }
 
-/** The plugins an entry point starts: `aws` and `git`, any other name refused as the plugin layer refuses it. */
 const REST = Layer.succeed(
   CredentialProviders,
   CredentialProviders.of({
@@ -56,7 +50,6 @@ const REST = Layer.succeed(
   }),
 )
 
-/** A service an in-process provider reads, as GitAuth's reads its HTTP clients. */
 class Greeting extends Context.Service<Greeting, { readonly word: string }>()("test/Greeting") {}
 
 const describedBy = (provider: string, layer: Layer.Layer<CredentialProviders>) =>

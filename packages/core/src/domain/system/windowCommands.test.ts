@@ -19,16 +19,10 @@ import {
 
 const as = (origin: Origin) => Effect.provideService(Caller, { origin })
 
-/** Lets every fiber that can go on run. */
 const settle = Effect.gen(function* () {
   for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow
 })
 
-/**
- * A person's watch of `relay`, which records each command it hears in
- * `heard`. Once it hears its first, it stops reading until `reading` is
- * done, when one is given.
- */
 const watching = (relay: WindowCommandRelay, reading?: Deferred.Deferred<void>) =>
   Effect.gen(function* () {
     const heard: WindowCommand[] = []
@@ -41,7 +35,6 @@ const watching = (relay: WindowCommandRelay, reading?: Deferred.Deferred<void>) 
     return { heard, fiber }
   })
 
-/** Sends `probe` until the watch hears it: the watch is then open. */
 const untilHeard = (
   relay: WindowCommandRelay,
   heard: ReadonlyArray<WindowCommand>,
@@ -191,7 +184,6 @@ describe("the app command relay", () => {
           const relay = yield* makeAppCommandRelay
           const reading = yield* Deferred.make<void>()
           const watched: AppCommand[] = []
-          // Once it hears its first, it stops reading until `reading` is done.
           yield* Stream.runForEach(relay.watch, ({ command }) =>
             Effect.suspend(() => {
               watched.push(command)
@@ -204,7 +196,6 @@ describe("the app command relay", () => {
           }
           for (const command of sent) yield* relay.send(command).pipe(as("person"))
           yield* Deferred.succeed(reading, undefined)
-          // A bounded wait: a relay that holds fewer fails below, not by timing out.
           for (let turn = 0; turn < 1_000 && watched.length < 1 + APP_COMMANDS_HELD; turn++)
             yield* Effect.yieldNow
           yield* settle

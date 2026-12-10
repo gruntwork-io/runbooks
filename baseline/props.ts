@@ -1,13 +1,6 @@
-/**
- * The props each block's docs page lists today, read from the page's
- * "Props" sections: bullet lists (`- \`name\` (type): ...`) and tables
- * (`| \`name\` | ...`). The frozen copy is `props.json`; regenerate it on
- * purpose with `bun baseline/props.ts`, never to make a check pass.
- */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
-/** A block's docs page is blocks/<folder>/docs.mdx, which the docs site serves. */
 export const DOCS_DIR = path.resolve(import.meta.dir, "../blocks")
 export const FROZEN = path.resolve(import.meta.dir, "props.json")
 
@@ -15,7 +8,6 @@ const HEADING = /^(#{2,6})\s+(.*)$/
 const BULLET = /^\s*-\s+`([A-Za-z][A-Za-z0-9]*)`\s+\(/
 const ROW = /^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|/
 
-/** The props one page documents, in the order it lists them. */
 export function propsOnPage(markdown: string): string[] {
   const props: string[] = []
   let inProps = false
@@ -35,10 +27,6 @@ export function propsOnPage(markdown: string): string[] {
   return props
 }
 
-/**
- * Aliases, which their block's page documents in a sentence: "They take
- * every other prop of GitAuth's".
- */
 const SAME_PROPS_AS: Record<
   string,
   { readonly as: string; readonly except: ReadonlyArray<string> }
@@ -49,10 +37,8 @@ const SAME_PROPS_AS: Record<
   GitLabMergeRequest: { as: "GitPullRequest", except: ["provider"] },
 }
 
-/** The tag a page documents: `title: <AwsAuth>`. */
 const TITLE = /^title: <(\w+)>$/mu
 
-/** Every documented tag and its props, keyed by tag. */
 export function documentedProps(dir: string = DOCS_DIR): Record<string, string[]> {
   const pages: Record<string, string[]> = {}
   for (const folder of readdirSync(dir).sort((a, b) => a.localeCompare(b))) {

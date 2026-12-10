@@ -3,7 +3,6 @@ import { useState } from "react"
 import { installDom } from "../testDom.ts"
 import type { Scroll } from "./review.ts"
 
-// The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { USER_SCROLL_WINDOW_MS, useUserScrolls } = await import("./userScrolls.ts")
@@ -23,7 +22,6 @@ function Page({ onScroll }: { readonly onScroll: (scroll: Scroll) => void }) {
   )
 }
 
-/** The page, each scroll it reports, and a way to scroll its pane as layout or the person would. */
 const setUp = () => {
   const scrolls: Scroll[] = []
   render(<Page onScroll={(scroll) => scrolls.push(scroll)} />)
@@ -86,7 +84,6 @@ describe("the scrolls of an element the person makes", () => {
     const { scrolls, pane, scrollTo } = setUp()
     fireEvent.wheel(pane)
     fireEvent.keyDown(screen.getByRole("button", { name: "Inside" }), { key: "Tab" })
-    // Focus moved to something far down: the scroll that shows it isn't the person's.
     scrollTo(400)
     expect(scrolls).toEqual([])
   })

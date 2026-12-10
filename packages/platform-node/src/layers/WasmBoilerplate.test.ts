@@ -12,7 +12,6 @@ import { ERROR_TEXT_BOUNDS, type OutputLine } from "@runbooks/core/services/Proc
 import { makeControlledSpawner, makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { varFileContent, wasmBoilerplate } from "./WasmBoilerplate.ts"
 
-/** The vendored CLI the entry point names, and what it says to do when the CLI isn't there. */
 const BINARY = "/app/resources/bin/boilerplate"
 const CLI = { path: BINARY, whenMissing: "Reinstall the test app." }
 
@@ -26,8 +25,6 @@ async function until(condition: () => boolean, timeoutMs = 2000): Promise<void> 
   }
 }
 
-// renderTemplate is the cold path: it writes a var file and shells out to
-// the boilerplate CLI. WASM is never touched.
 describe("wasmBoilerplate's renderTemplate", () => {
   function makeRenderer(files: Record<string, string> = {}, opts: { deferSpawn?: boolean } = {}) {
     const spawner = makeControlledSpawner(opts)
@@ -56,8 +53,6 @@ describe("wasmBoilerplate's renderTemplate", () => {
   it("kills the subprocess when the render is interrupted while the spawn is completing", async () => {
     const { spawner, renderer } = makeRenderer({}, { deferSpawn: true })
 
-    // The child already exists, but `spawn` has not handed it back yet. The
-    // interrupt must wait for it and then kill it, not abandon it.
     const render = Effect.runFork(renderer.renderTemplate("/tpl", "/out", { Name: "a" }))
     await until(() => spawner.processes.length === 1)
     const interrupted = Effect.runPromise(Fiber.interrupt(render))
@@ -75,9 +70,6 @@ describe("wasmBoilerplate's renderTemplate", () => {
     await Effect.runPromise(Fiber.interrupt(render))
   })
 
-  // A value reaches the CLI as text: boilerplateCli.test.ts renders shell
-  // and include values as typed. --no-shell stops a `shell` call the
-  // template itself makes, which --non-interactive runs without asking.
   it("turns the CLI's shell helper off", async () => {
     const { spawner, renderer } = makeRenderer()
     const render = Effect.runFork(renderer.renderTemplate("/tpl", "/out", {}))
@@ -91,7 +83,6 @@ describe("wasmBoilerplate's renderTemplate", () => {
       wasmBoilerplate(CLI),
       Layer.mergeAll(
         makeTestFileSystem(),
-        // Every spawn fails, as one of a missing binary does.
         makeTestSpawner(),
         Layer.succeed(WasmRuntime, {} as WasmRuntimeShape),
       ),
@@ -107,8 +98,7 @@ describe("wasmBoilerplate's renderTemplate", () => {
     expect(message).not.toContain("just fetch-boilerplate")
   })
 
-  // A template that repeats its text takes the CLI to 3.7 GB in under a
-  // second: the spawner stops it at the limit it is given.
+  // A template that repeats its text takes the CLI to 3.7 GB in under a second.
   it("gives the CLI the memory limit of a render", async () => {
     const { spawner, renderer } = makeRenderer()
     const render = Effect.runFork(renderer.renderTemplate("/tpl", "/out", {}))
@@ -173,8 +163,6 @@ describe("wasmBoilerplate's renderTemplate", () => {
     }
   })
 
-  // boilerplate prints nothing on success, and nothing reads what it prints
-  // on standard output: a CLI that prints without end holds memory for good.
   it("stops a CLI that prints more than 65,536 characters on standard output, and fails the render saying so", async () => {
     const { spawner, renderer } = makeRenderer()
 
@@ -232,7 +220,6 @@ describe("wasmBoilerplate's renderTemplate", () => {
       )
       await until(() => spawner.processes.length === 1)
 
-      // The value really does reach the CLI through the var file...
       const args = spawner.processes[0]!.args
       const varFile = args[args.indexOf("--var-file") + 1]
       expect(varFile).toBeDefined()
@@ -241,8 +228,6 @@ describe("wasmBoilerplate's renderTemplate", () => {
       spawner.processes[0]!.finish(0)
       await render
 
-      // ...but never stdout, where a sensitive input would leak, and where
-      // `runbooks mcp` speaks JSON-RPC: any other line there breaks it.
       expect(JSON.stringify(log.mock.calls)).not.toContain("hunter2-s3cret")
       expect(log.mock.calls).toEqual([])
     } finally {
@@ -251,9 +236,6 @@ describe("wasmBoilerplate's renderTemplate", () => {
   })
 })
 
-// renderFile is the lenient preview render; renderFileStrict backs Command/
-// Check execution and must never hand back a `[template error: ...]` marker
-// as if it were the rendered script.
 describe("wasmBoilerplate's single-string renders", () => {
   function rendererOver(renderTemplate: WasmRuntimeShape["renderTemplate"]) {
     const notImplemented = (name: string) =>
@@ -328,8 +310,7 @@ describe("wasmBoilerplate's single-string renders", () => {
   })
 })
 
-// boilerplate reads --var-file with a YAML 1.1 parser, which turns an unquoted
-// ISO date into a timestamp, `yes` into a bool and `0123` into an octal number.
+// boilerplate reads --var-file as YAML 1.1: an unquoted ISO date is a timestamp, `yes` a bool, `0123` octal.
 describe("varFileContent", () => {
   it("quotes every string, so a YAML 1.1 reader keeps each value's type", async () => {
     const YAML = await import("yaml")

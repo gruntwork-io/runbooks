@@ -28,12 +28,6 @@ const clone = TOY_REGISTRY.Clone
 if (clone === undefined || !("class" in clone) || clone.class !== "task")
   throw new Error("no toy Clone")
 
-/**
- * The toy registry, with an external task, which declares `push`. `Fresh`
- * is a Clone that asks, as GitClone does, what to do with its folder.
- * `Seeding` asks too, and offers a choice that pushes (`Choice.effects`),
- * as GitClone's Create default branch does.
- */
 const REGISTRY: Registry = {
   ...TOY_REGISTRY,
   Fresh: {
@@ -82,7 +76,6 @@ const document = (() => {
 })()
 const bound = boundTestFile(targetsOf(document))
 
-/** `text` decoded against the test runbook, or the error's message. */
 function decode(text: string, schema: Schema.Codec<TestFile, unknown> = bound) {
   const result = Effect.runSync(Effect.result(parseTestFile("runbook_test.yml", text, schema)))
   return result._tag === "Success"
@@ -90,14 +83,12 @@ function decode(text: string, schema: Schema.Codec<TestFile, unknown> = bound) {
     : { file: undefined, message: result.failure.message }
 }
 
-/** A test file with one test case whose steps are `steps`, as YAML. */
 const withSteps = (steps: string) =>
   `version: 1\ntests:\n  - name: one\n    steps:\n${steps
     .split("\n")
     .map((line) => `      ${line}`)
     .join("\n")}\n`
 
-/** A test file with one test case whose env sets X to `value`, single-quoted. */
 const withEnvValue = (value: string) => `tests: [{ name: a, env: { X: '${value}' } }]\n`
 
 const FULL = `version: 1
@@ -212,7 +203,6 @@ describe("runbook_test.yml", () => {
     expect(file?.tests[0]?.inputs?.["config.name"]).toEqual({
       fuzz: { type: "string", minLength: 3, maxLength: 9 },
     })
-    // A fuzz setting left empty is unset, as the docs say.
     expect(file?.tests[0]?.inputs?.["config.size"]).toEqual({
       fuzz: { type: "int", min: 1, max: null },
     })
@@ -312,7 +302,6 @@ describe("runbook_test.yml", () => {
     expect(decode(withSteps("- block: fresh\n  answer: keep")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].answer: <Fresh> "fresh" offers "delete" | "use", not "keep"',
     )
-    // The value of the step it is written in, not the first step's.
     expect(
       decode(withSteps("- block: fresh\n  answer: use\n- block: fresh\n  answer: remove")).message,
     ).toBe(
@@ -324,12 +313,10 @@ describe("runbook_test.yml", () => {
     expect(decode(withSteps("- block: config\n  answer: use")).message).toContain(
       'A step for <Form> "config" cannot have answer',
     )
-    // A choice that pushes is never a test's to give, though the block runs.
     expect(decode(withSteps("- block: seeding\n  answer: use")).message).toBeUndefined()
     expect(decode(withSteps("- block: seeding\n  answer: seed")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].answer: <Seeding> "seeding"\'s choice "seed" declares push, so a test never gives it: what it does, a test can\'t undo. Give "delete" | "use", or leave answer out',
     )
-    // The key a clone's folder already there was answered with before: it names the one now.
     expect(decode(withSteps("- block: fresh\n  existing_folder: use")).message).toBe(
       "runbook_test.yml:6:9: tests[0].steps[0].existing_folder: there is no key existing_folder here: use answer:, as answer: delete or answer: use",
     )
@@ -373,7 +360,6 @@ describe("runbook_test.yml", () => {
       "a",
       { b: [1, true] },
     ])
-    // Left empty, it is not given.
     expect(input("").file?.tests[0]?.inputs?.["config.region"]).toBeNull()
     expect(input("[a, ~]").message).toContain(
       'runbook_test.yml:5:26: tests[0].inputs["config.region"][1]: Expected string | number | boolean | array | object',
@@ -428,10 +414,8 @@ describe("runbook_test.yml", () => {
       decode(
         `version: 1\ntests:\n  - name: a\n    inputs:\n      config.region:\n${line(settings)}\n`,
       )
-    /** Where `key` is on line 6, and the path to it. */
     const at = (key: string, settings: string) =>
       `runbook_test.yml:6:${line(settings).indexOf(`${key}: `) + 1}: tests[0].inputs["config.region"].fuzz.${key}: `
-    // The caps: 1024 characters or words, 100 items, entries or names.
     const caps = [
       ...["length", "minLength", "maxLength", "wordCount", "minWordCount", "maxWordCount"].map(
         (key) => [key, 1024] as const,
@@ -459,7 +443,6 @@ describe("runbook_test.yml", () => {
     )
     expect(message).toContain("runbook_test.yml:7:7: tests[0].env.PORT: Expected string")
     expect(message).toContain('tests[0].inputs["config.region"].fuzz.type: Expected "string"')
-    // A map with a `fuzz` key is a fuzz configuration: no second problem says `fuzz` is not a key.
     expect(message).not.toContain("there is no key fuzz")
   })
 
@@ -528,15 +511,12 @@ describe("a test case's env value", () => {
     expect(expandEnvValue("$${RUNBOOKS_TEST_DIR} and $${HOME}", dir)).toBe(
       "${RUNBOOKS_TEST_DIR} and ${HOME}",
     )
-    // A `$` before the escape stays: `$`, then `$${`.
     expect(expandEnvValue("$$${RUNBOOKS_TEST_DIR}", dir)).toBe("$${RUNBOOKS_TEST_DIR}")
     expect(expandEnvValue("$HOME costs $5, $$ and a$b {x}", dir)).toBe(
       "$HOME costs $5, $$ and a$b {x}",
     )
     expect(expandEnvValue("", dir)).toBe("")
-    // Another `${`, which the format refuses before any run, stays as written.
     expect(expandEnvValue("${HOME}:${RUNBOOKS_TEST_DIR}", dir)).toBe("${HOME}:/real/rb")
-    // The folder goes in as it is, never read for `$` again.
     expect(expandEnvValue("${RUNBOOKS_TEST_DIR}/x", "/a/$${b}/$&")).toBe("/a/$${b}/$&/x")
   })
 })
@@ -571,13 +551,11 @@ describe("the JSON Schema for editors", () => {
     readonly $defs?: JsonSchema.Definitions
   }
   const { $defs = {}, ...root } = file
-  /** The emitted file, read back into an Effect schema, as an editor reads it. */
   const fromFile = SchemaRepresentation.fromJsonSchemaDocument(
     { dialect: "draft-2020-12", schema: root, definitions: $defs },
     { patterns: "apply" },
   ) as Schema.Codec<unknown, unknown>
 
-  /** Accepted or refused, by `TestFile` and by the emitted file. */
   const verdicts = (text: string) => {
     const value: unknown = YAML.parse(text)
     const options = { onExcessProperty: "error" } as const

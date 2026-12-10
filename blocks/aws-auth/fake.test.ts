@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { type FakeAnswer, openFake, refusalOf } from "@runbooks/core/test-utils/fakePluginCalls"
 import { AWS_FAKE } from "./fake.ts"
+import { AWS_REGIONS } from "./regions.ts"
 
 // What the AWS fake answers to a call a block never sends, in the words of
 // the AWS plugin's refusals.
@@ -231,7 +232,6 @@ describe("the AWS fake's refusal of a sign-in's fields", () => {
 })
 
 describe("the AWS fake's values for a run", () => {
-  /** What `env` gives a run, by name: its value, whether it is sensitive, and where it goes. */
   const runOf = async (answer: Promise<FakeAnswer>) => {
     const answered = await answer
     if (!("result" in answered)) throw new Error(`refused: ${answered.refusal.message}`)
@@ -253,7 +253,6 @@ describe("the AWS fake's values for a run", () => {
     expect(await runOf(session.call("env", {}))).toEqual({
       AWS_ACCESS_KEY_ID: { value: "AKIATYPED", sensitive: false, to: BOTH },
       AWS_SECRET_ACCESS_KEY: { value: SECRET, sensitive: true, to: BOTH },
-      // The variable is left unset; the output is empty.
       AWS_SESSION_TOKEN: { value: "", sensitive: true, to: ["output"] },
       AWS_REGION: { value: "us-east-1", sensitive: false, to: BOTH },
     })
@@ -389,5 +388,16 @@ describe("the AWS fake's words for a block that is not signed in", () => {
         kind: "notSignedIn",
         message: "not signed in to AWS: sign in first",
       })
+  })
+})
+
+describe("AwsAuth's regions", () => {
+  it("lists each region once, each a region name the fake takes as a default region", async () => {
+    const values = AWS_REGIONS.map(({ value }) => value)
+    expect(new Set(values).size).toBe(values.length)
+    for (const value of values) {
+      const { configured } = await openFake(AWS_FAKE, { settings: { defaultRegion: value } })
+      expect([value, "result" in configured]).toEqual([value, true])
+    }
   })
 })

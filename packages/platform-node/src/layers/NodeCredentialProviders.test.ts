@@ -13,9 +13,6 @@ import {
 } from "./NodeCredentialProviders.ts"
 import { NodeFileSystemLive } from "./NodeFileSystem.ts"
 
-// The vendored plugins' providers over a bin folder and a lock file of the
-// test's own, through the real transport owner.
-
 let root = ""
 beforeEach(() => {
   root = realpathSync(mkdtempSync(path.join(tmpdir(), "runbooks-node-providers-")))
@@ -39,7 +36,6 @@ const config = (
   ...overrides,
 })
 
-/** `provider`'s description, as the engine asks for it first, or why it failed. */
 const describeWith = (provider: string, options: NodeCredentialProvidersConfig) =>
   Effect.runPromise(
     Effect.scoped(
@@ -67,7 +63,6 @@ describe("the vendored plugins' providers", () => {
     const entry = installFake(path.join(root, "bin"))
     writeFileSync(path.join(root, "plugins.lock"), JSON.stringify({ plugins: [entry] }))
     const described = await describeWith("fake", config())
-    // The fake plugin's own script describes it: two levels, account and role.
     expect(
       described._tag === "Success" ? described.success.levels.map(({ name }) => name) : [],
     ).toEqual(FAKE_SCRIPT.levels.map(({ name }) => name))
@@ -98,7 +93,6 @@ describe("the vendored plugins' providers", () => {
         return described._tag === "Failure" ? described.failure.message : ""
       }),
     )
-    // With no lock, a host plugins are built for gets as far as reading it.
     expect(messages.map((message) => message.includes("could not read the lock file"))).toEqual([
       true,
       true,

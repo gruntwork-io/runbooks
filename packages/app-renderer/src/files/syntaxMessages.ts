@@ -1,22 +1,12 @@
-/**
- * What the window and its syntax worker (syntaxWorker.ts) say to each
- * other, and how the window reads what the worker said: a message crosses
- * threads as data, typed by nothing. Only types come from the worker's
- * modules, so the window's bundle holds no grammar.
- */
+/** Import only types from the worker's modules, or the window's bundle takes Prism's grammars. */
 import type { Language, Token } from "./syntaxTokens.ts"
 
-/** A card's text to colour, in its language: the colourer numbers each. */
 export interface ColourRequest {
   readonly id: number
   readonly text: string
   readonly language: Language
 }
 
-/**
- * What the worker says: that it started, once, before it takes a request;
- * and for each request in turn, its tokens, or that Prism failed on it.
- */
 export type ColourReply =
   | { readonly _tag: "Started" }
   | { readonly _tag: "Coloured"; readonly id: number; readonly tokens: ReadonlyArray<Token> }
@@ -31,7 +21,6 @@ const isToken = (value: unknown): value is Token =>
   typeof value[0] === "string" &&
   typeof value[1] === "string"
 
-/** `value` as a reply the worker sends, or undefined: the worker sends no such thing. */
 export function replyOf(value: unknown): ColourReply | undefined {
   if (!isRecord(value)) return undefined
   if (value._tag === "Started") return { _tag: "Started" }

@@ -6,74 +6,33 @@ import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
+import { DRAG_THRESHOLD, KEY_STEP, MIN_RUNBOOK_WIDTH, PANEL_ROOM } from "./width.ts"
 
-// The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { FilesSplit } = await import("./filesPanel.tsx")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 
-// The divider's saves, over the steps each seed draws: the person's
-// gestures (a press, its moves, its release or cancel, a double-click
-// reset, an arrow key, a reset or key during a press) between the engine
-// taking an ask (keeping its width, refusing it, or keeping it and losing
-// the answer), its watch reading the settings once for any number of
-// changes, main sending the window its oldest message, and another window
-// changing the width. A seed draws the same steps on every run, and each
-// step runs to its end before the next: the test waits for every message
-// main sent, then for the window's scheduled work. Each rule is a test.
-//
-// Main sends in order here. An answer and a `WatchSettings` chunk sent out
-// of order have a known counterexample, left to its own fix: a settings
-// answer that reaches the window after a newer chunk.
-
-/** The seeds drawn: a failure names its seed, which draws its steps again. */
 const SEEDS = Array.from({ length: 200 }, (_, n) => n + 1)
-/** The person's and the engine's steps a seed draws, at the least and the most, before the engine answers what is left. */
 const FEWEST_STEPS = 6
 const MOST_STEPS = 14
-/** The engine steps after those that answer every ask left, at most: each ask takes four at most. */
 const MOST_ENGINE_STEPS = 4 * (MOST_STEPS + 1)
 
-/**
- * The divider's rules in the test's own numbers, so a change to the
- * window's fails it: a press drags once it moves past 4px, an arrow key
- * moves 16px, and in the 1280px split the runbook is 400 to 848px wide.
- */
-const THRESHOLD = 4
-const KEY = 16
 const SPLIT = 1280
-const NARROWEST = 400
-const WIDEST = SPLIT - 432
+const WIDEST = SPLIT - PANEL_ROOM
 /** The pane's width while the split shows the layout's own: jsdom lays nothing out, so the test gives it. */
 const LAYOUT = 600
-/** Where each press starts. */
 const PRESS_X = 600
-/**
- * How far past its last move a release is reported: the pointer can go on
- * between the last move the divider heard and the button coming up. The
- * divider keeps the width of its last drag, as today's does.
- */
+// Not 0, or a divider that kept the release's x would pass.
 const RELEASE_PAST = 40
-const clamp = (width: number) => Math.round(Math.max(NARROWEST, Math.min(width, WIDEST)))
+const clamp = (width: number) => Math.round(Math.max(MIN_RUNBOOK_WIDTH, Math.min(width, WIDEST)))
 
-/** How far a move goes from its press: within the threshold, just past it, and to either bound. */
 const MOVES: ReadonlyArray<number> = [
   0, 1, 2, -2, 3, 4, -4, 5, -5, 10, -10, 50, -50, 120, -300, 400,
 ]
 
-/**
- * The timer turns main's message may take to reach the window: `fakeMain`
- * sends each on a timer of its own, which an answer sets only once its
- * promise settles.
- */
 const MOST_WAITS = 20
-/**
- * The immediate turns the window gets once main's messages arrived, past
- * the one act takes: Effect's scheduler resumes fibers, and React's act
- * flushes renders, on `setImmediate`. A margin: with none, each seed draws
- * the steps it draws with 32.
- */
+/** Immediate turns past act's own: Effect's scheduler and React's act both flush on `setImmediate`. */
 const TURNS = 8
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
@@ -88,7 +47,6 @@ const SETTINGS = {
   confirmAgentRuns: true,
   hiddenInRunbooks: [],
 }
-/** The runbook the window follows: the split reads nothing of it. */
 const OPENED = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: { type: "root", children: [] },
@@ -98,22 +56,18 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)({
 
 type Width = Settings["runbookWidth"]
 
-/** The settings the engine holds with the runbook `width`, as main sends them. */
 const settingsWith = (width: Width) => ({
   settings: { ...SETTINGS, runbookWidth: width },
   file: "/s.json",
   problems: [],
 })
 
-/** The width a `ChangeSettings` from the divider asks for. */
 const askedWidth = Schema.decodeUnknownSync(
   Schema.Struct({ changes: Schema.Struct({ runbookWidth: Settings.fields.runbookWidth }) }),
 )
 
-/** What the engine makes of an ask it takes. */
 type Outcome = "applied" | "refused" | "lost"
 
-/** Main's answer to an ask the engine took, which holds `holds` after it. */
 const answerOf = (outcome: Outcome, holds: Width) => {
   switch (outcome) {
     case "applied":
@@ -129,7 +83,6 @@ const answerOf = (outcome: Outcome, holds: Width) => {
   }
 }
 
-/** What a step says the engine did with an ask, by its outcome. */
 const TOOK = {
   applied: "keeps",
   refused: "refuses",
@@ -143,20 +96,15 @@ type Step =
   | { readonly _tag: "Cancel" }
   | { readonly _tag: "Reset" }
   | { readonly _tag: "Key"; readonly key: "ArrowLeft" | "ArrowRight" }
-  /** The engine takes the ask at `index`, counted around those main has taken. */
   | { readonly _tag: "Take"; readonly outcome: Outcome; readonly index: number }
-  /** The engine's watch reads the settings it holds, once for every change since it last read. */
   | { readonly _tag: "Watch" }
-  /** Main sends the window its oldest message. */
   | { readonly _tag: "Send" }
   | { readonly _tag: "Elsewhere"; readonly width: Width }
 
-/** A message main has for the window: an ask's answer, or the settings the watch read. */
 type Message =
   | { readonly _tag: "Answer"; readonly width: Width; readonly send: () => void }
   | { readonly _tag: "Settings"; readonly width: Width }
 
-/** A source of 32-bit numbers, the same for a seed (mulberry32). */
 function numbers(seed: number): () => number {
   let state = seed >>> 0
   return () => {
@@ -178,23 +126,20 @@ const nextImmediate = () =>
 
 const scopes: Scope.Closeable[] = []
 const stops: Array<() => void> = []
-afterEach(async () => {
+const teardown = async () => {
   cleanup()
   for (const stop of stops.splice(0)) stop()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
-})
+}
+afterEach(teardown)
 
-/** What a seed's steps did, and how each rule broke, if it did. */
 interface Played {
   readonly steps: ReadonlyArray<string>
-  /** The first time an ask was out, no press on, and the window showed another width than the last ask's. */
   readonly whileOut: string | undefined
-  /** The width the window showed, and the engine held, once settled, when they differ. */
   readonly settled: string | undefined
 }
 
-/** Draws and runs `seed`'s steps against a split whose settings start at the layout's width. */
-async function play(seed: number): Promise<Played> {
+async function play(seed: number, newestFirst = false): Promise<Played> {
   const draw = numbers(seed)
   const below = (count: number) => draw() % count
   const one = <A,>(items: ReadonlyArray<A>): A => {
@@ -202,20 +147,15 @@ async function play(seed: number): Promise<Played> {
     if (item === undefined) throw new Error("Nothing to draw from.")
     return item
   }
-  /** The engine keeps an ask 7 times in 10, refuses it 2, and keeps it and loses the answer 1. */
   const outcome = (): Outcome => {
     const tenth = below(10)
     return tenth < 7 ? "applied" : tenth < 9 ? "refused" : "lost"
   }
 
   let holds: Width = LAYOUT
-  /** The asks main took and the engine has not, oldest first. */
   const taken: Array<{ readonly width: Width; readonly answer: (value: unknown) => void }> = []
-  /** The engine holds a change its watch has not read. */
   let unread = false
-  /** What main has for the window and has not sent, oldest first. */
   const outbox: Message[] = []
-  /** The messages main sent, and those the window heard. */
   let said = 0
   let heard = 0
 
@@ -245,7 +185,6 @@ async function play(seed: number): Promise<Played> {
         listener(message)
       }),
   }
-  /** Lets every message main sent reach the window, then the window run what they and the step set off. */
   const settle = () =>
     act(async () => {
       for (let wait = 0; heard < said; wait++) {
@@ -276,7 +215,6 @@ async function play(seed: number): Promise<Played> {
   const runbook = split?.querySelector<HTMLElement>(".app-main")
   if (split === null || runbook === null || runbook === undefined) throw new Error("no split")
   const divider = screen.getByRole("separator", { name: "Resize the runbook" })
-  /** The width the split shows, as its CSS says: null for the layout's own. */
   const shown = (): Width =>
     split.dataset.sized === undefined
       ? null
@@ -293,9 +231,7 @@ async function play(seed: number): Promise<Played> {
   const watches = main.asked.filter(({ tag }) => tag === "WatchSettings").length
   if (watches !== 1) throw new Error(`The window opened ${watches} settings watches.`)
 
-  /** What each step did, for a failure to name. */
   const steps: string[] = []
-  /** The widths the gestures asked for, in order. */
   const asks: Width[] = []
   let answered = 0
   let press:
@@ -308,7 +244,6 @@ async function play(seed: number): Promise<Played> {
     return `asks for ${px(width)}`
   }
 
-  /** Runs `step`, and gives what it did. */
   const run = (step: Step): string => {
     switch (step._tag) {
       case "Press":
@@ -318,7 +253,7 @@ async function play(seed: number): Promise<Played> {
       case "Move": {
         if (press === undefined) throw new Error("A move with no press.")
         fireEvent.pointerMove(divider, { pointerId: 1, clientX: PRESS_X + step.dx })
-        const drags = press.dragged !== undefined || Math.abs(step.dx) > THRESHOLD
+        const drags = press.dragged !== undefined || Math.abs(step.dx) > DRAG_THRESHOLD
         press = { ...press, dx: step.dx, dragged: drags ? clamp(press.pane + step.dx) : undefined }
         return `move ${step.dx}`
       }
@@ -342,7 +277,7 @@ async function play(seed: number): Promise<Played> {
       case "Key": {
         const from = shown() ?? LAYOUT
         fireEvent.keyDown(divider, { key: step.key })
-        return `${step.key}, ${ask(clamp(from + (step.key === "ArrowLeft" ? -KEY : KEY)))}`
+        return `${step.key}, ${ask(clamp(from + (step.key === "ArrowLeft" ? -KEY_STEP : KEY_STEP)))}`
       }
       case "Take": {
         const [took] = taken.splice(step.index % taken.length, 1)
@@ -360,7 +295,7 @@ async function play(seed: number): Promise<Played> {
         outbox.push({ _tag: "Settings", width: holds })
         return `the watch reads ${px(holds)}`
       case "Send": {
-        const message = outbox.shift()
+        const message = newestFirst ? outbox.pop() : outbox.shift()
         if (message === undefined) throw new Error("Main has nothing to send.")
         if (message._tag === "Answer") {
           said++
@@ -383,7 +318,6 @@ async function play(seed: number): Promise<Played> {
     }
   }
 
-  /** Runs `step` to its end, then checks that the window shows the width asked for last while an ask is out. */
   const take = async (step: Step) => {
     steps.push(run(step))
     await settle()
@@ -393,7 +327,6 @@ async function play(seed: number): Promise<Played> {
   }
   const length = FEWEST_STEPS + below(MOST_STEPS - FEWEST_STEPS + 1)
   for (let n = 0; n < length; n++) {
-    // Each step that can come next, with its weight.
     const choices: Array<readonly [number, Step]> = []
     if (press === undefined) choices.push([15, { _tag: "Press" }])
     else
@@ -420,7 +353,6 @@ async function play(seed: number): Promise<Played> {
       at -= weight
     }
   }
-  // The press ends, then the engine answers every ask and main sends all it has.
   if (press !== undefined) await take(below(4) === 0 ? { _tag: "Cancel" } : { _tag: "Release" })
   for (let n = 0; taken.length > 0 || unread || outbox.length > 0; n++) {
     if (n === MOST_ENGINE_STEPS) throw new Error(`The engine had work left after ${n} steps.`)
@@ -439,10 +371,8 @@ async function play(seed: number): Promise<Played> {
   return { steps, whileOut, settled }
 }
 
-/** Each seed's steps, run once for both rules. */
 const plays = new Map<number, Promise<Played>>()
 
-/** How `rule` broke in `seed`'s steps, naming the seed and the steps, or undefined. */
 const broke = async (seed: number, rule: "whileOut" | "settled") => {
   const playing = plays.get(seed) ?? play(seed)
   plays.set(seed, playing)
@@ -462,4 +392,17 @@ describe("the divider's saves, in sequences of gestures and engine steps drawn f
   it.each(SEEDS)("when settled, the window shows the engine's width: seed %d", async (seed) => {
     expect(await broke(seed, "settled")).toBeUndefined()
   })
+})
+
+describe("the divider's saves, when main sends the newest message first", () => {
+  it.failing(
+    "the window shows the engine's width once settled, for every seed: a settings answer that reaches it after a newer chunk is the known counterexample",
+    async () => {
+      for (const seed of SEEDS) {
+        const { settled } = await play(seed, true)
+        await teardown()
+        expect(settled).toBeUndefined()
+      }
+    },
+  )
 })

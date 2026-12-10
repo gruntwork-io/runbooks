@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { lineSplitter } from "./lineSplitter.ts"
 
-/** The lines `chunks` split into, written one after another, then ended. */
 function split(chunks: ReadonlyArray<string | Buffer>, maxLength?: number): string[] {
   const lines: string[] = []
   const splitter = lineSplitter((line) => lines.push(line), maxLength)

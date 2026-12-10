@@ -1,15 +1,3 @@
-/**
- * The `runbooks` command line: the contract's commands (`makeCli`) with
- * their handlers, run over an argument list, ending in an exit code from
- * `EXIT`. The entry point reads the process and passes it in, so a test runs
- * the whole command line in process.
- *
- * - Help a person asks for goes to stdout; help and errors for a command
- *   line that is refused go to stderr, so stdout holds only a report.
- * - With `--output json`, a refused command line still writes its report,
- *   with the failure `BadFlag`.
- * - Logs go to stderr.
- */
 import {
   ConfigProvider,
   Console,
@@ -51,45 +39,25 @@ import { validate } from "./validate.ts"
 
 export interface CliOptions<R extends Registry = Registry> {
   readonly registry: R
-  /** This build's version: `--version`, and what a runbook's `runbooks:` requirement is checked against. */
   readonly appVersion: string
-  /** Where relative paths resolve. */
   readonly cwd: string
-  /** The process's environment. The `RUNBOOKS_` variables are read from it. */
   readonly env: Readonly<Record<string, string>>
-  /**
-   * Completes on the first Ctrl-C or SIGTERM. `runbooks test` then cancels
-   * what is running and ends with its report; `runbooks mcp` stops serving
-   * and stops what runs. The entry point stops the process at once on the
-   * next one.
-   */
   readonly interrupted: Effect.Effect<void>
-  /**
-   * What each command signs its credential blocks in with. GitAuth's `git`
-   * provider is served in process: `runbooks test` takes a token at face
-   * value, opens no browser and asks no host, as today's test runner;
-   * `runbooks mcp` signs in as the app does. The others are the plugins,
-   * or the fakes behind `fakeCredentialsOn` (`credentialProviders.ts`).
-   */
   readonly credentialProviders: {
     readonly test: Layer.Layer<CredentialProviders, never, FileSystem>
     readonly mcp: Layer.Layer<CredentialProviders, never, FileSystem>
   }
-  /** The process's stdin and stdout: `runbooks mcp` serves the agent on them. */
   readonly stdio: StdioStreams
 }
 
 export type ExitCode = (typeof EXIT)[keyof typeof EXIT]
 
-/** The command ran, wrote its report, and the report says it failed. */
 class CommandFailed extends Data.TaggedError("CommandFailed")<{}> {}
 
 const failUnless = (passed: boolean) => (passed ? Effect.void : Effect.fail(new CommandFailed()))
 
-/** `runbooks mcp` closed its connection on a message over 4 MiB. */
 class McpMessageTooLarge extends Data.TaggedError("McpMessageTooLarge")<{}> {}
 
-/** How `runbooks mcp` ended, as the failure that gives its exit code. */
 const mcpEnded = (end: McpEnd): Effect.Effect<void, CommandFailed | McpMessageTooLarge> => {
   switch (end) {
     case "served":
@@ -101,22 +69,14 @@ const mcpEnded = (end: McpEnd): Effect.Effect<void, CommandFailed | McpMessageTo
   }
 }
 
-/** The arguments before `--`, where the parser reads flags. */
 const flagsIn = (argv: ReadonlyArray<string>): ReadonlyArray<string> => {
   const end = argv.indexOf("--")
   return end === -1 ? argv : argv.slice(0, end)
 }
 
-/** What effect writes of a schema's refusal, as its `expected`: `SchemaError(<what it expected> at ["VARIABLE"])`. */
 const SCHEMA_REFUSAL = /^SchemaError\(([\s\S]*?)\s+at \[[^\]]*\]\)$/u
 
-/**
- * A refused variable, said of the variable. effect reads a flag's variable
- * only when the flag is not on the command line, and when the variable's
- * value is refused it words that as `Invalid value for flag --output:
- * "config"`, with "config" for the value and "flag" for what it is, and not
- * the value. `undefined` for any other refusal.
- */
+/** effect reports a refused fallback variable as InvalidValue of the flag, its value "config". */
 function ofVariable(
   error: CliError.CliError,
   argv: ReadonlyArray<string>,
@@ -140,7 +100,6 @@ function ofVariable(
   }
 }
 
-/** Help a person asked for on stdout, anything else the parser presents on stderr. */
 const presenterFor = (
   argv: ReadonlyArray<string>,
   env: Readonly<Record<string, string>>,
@@ -161,13 +120,7 @@ const presenterFor = (
     }),
 })
 
-/**
- * The machine-format command a refused command line asked for: the command
- * the parser read, when it is `test` or `validate`, and `json` from
- * `--output` or `RUNBOOKS_OUTPUT`. The parser gives no flag's value on a line
- * it refused, so `--output` is read from the arguments before `--`, where the
- * parser reads flags.
- */
+/** effect's parser gives no flag's value on a line it refused, so --output is read from argv. */
 function jsonCommand(
   commandPath: ReadonlyArray<string>,
   argv: ReadonlyArray<string>,
@@ -184,7 +137,6 @@ function jsonCommand(
   return output === "json" ? command : undefined
 }
 
-/** The flag or argument a parse error is about, as the command line writes it. */
 export function refusedName(error: CliError.CliError): string {
   switch (error._tag) {
     case "UnrecognizedOption":
@@ -232,14 +184,8 @@ const refusedReport = (command: "test" | "validate", failure: CliFailure): unkno
         failure,
       })
 
-/**
- * effect/cli's built-in flags, less `--wizard`: it builds a command by reading
- * the keyboard, which the CLI never reads, so it is a flag the CLI does not
- * have until it is built.
- */
 const BUILT_IN_FLAGS = GlobalFlag.BuiltIns.filter((flag) => flag !== GlobalFlag.Wizard)
 
-/** `runbooks test`, stopped by the first Ctrl-C or SIGTERM. */
 const testUntilInterrupted = <R extends Registry>(
   args: Parameters<typeof test>[0],
   options: CliOptions<R>,
@@ -262,7 +208,6 @@ const testUntilInterrupted = <R extends Registry>(
     })
   }).pipe(Effect.scoped)
 
-/** Runs `runbooks <argv>`, writes what it reports, and gives the exit code. */
 export const runCli = <R extends Registry>(
   argv: ReadonlyArray<string>,
   options: CliOptions<R>,
@@ -292,8 +237,6 @@ export const runCli = <R extends Registry>(
     Effect.catchTags({
       CommandFailed: () => Effect.succeed(EXIT.failure),
       McpMessageTooLarge: () => Effect.succeed(EXIT.messageTooLarge),
-      // The parser has presented the help and the errors. A refused command
-      // line that asked for json still gets its report.
       ShowHelp: ({ commandPath, errors }) =>
         Effect.gen(function* () {
           const command = jsonCommand(commandPath, argv, options.env)

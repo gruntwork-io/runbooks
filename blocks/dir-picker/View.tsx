@@ -1,27 +1,3 @@
-/**
- * DirPicker's view: today's cascading dropdowns, one for each level of
- * folders the engine listed for the block's path (its view data,
- * `DirPickerFolders`), labelled by `dirLabels`, or "Level N" past them.
- * Picking a folder sets the path to the folders picked above it and that
- * one, through `SetValues`: the engine lists the levels again for it, and
- * the form's Path box, which the frame draws below this view, shows it.
- * Picking a level's "Select ..." sets the path to the levels above it.
- * Until the engine lists the levels for a pick, the view shows the pick,
- * and no level below it.
- *
- * A level the engine could not list says why in its place, and so does a
- * listing the engine did not keep. Under the dropdowns, `pathLabel` and
- * `pathLabelDescription` caption the Path box, as today's label and
- * description of it. Before the session is trusted the engine lists no
- * folders, and the view says it lists them once the runbook is trusted;
- * in instruction mode, which asks for no trust, that they are listed only
- * in a session trusted before. While the first listing is under way, and
- * while the repository it waits for is not made, there are no folders,
- * and the view draws only the caption.
- *
- * It draws with today's classes (web/src/components/mdx/DirPicker), in
- * the theme's colours.
- */
 import { type ReactNode, useId, useState } from "react"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
 import { markedOneLine } from "@runbooks/core/document/invisible"
@@ -31,45 +7,30 @@ import type { dirPicker, DirPickerFolders, FolderLevel } from "./block.ts"
 type Props = ViewPropsOf<typeof dirPicker>
 type Level = FolderLevel
 
-/** The levels the engine listed for a path (`DirPickerFolders`' `Folders`). */
 export interface Listing {
   readonly path: string
   readonly levels: ReadonlyArray<Level>
 }
 
-/** The levels the engine listed, when its view data holds them. */
 export const listingOf = (
   viewData: ViewDataDecoded<DirPickerFolders> | undefined,
 ): Listing | undefined =>
   viewData?._tag === "Read" && viewData.data._tag === "Folders" ? viewData.data : undefined
 
-/** A path's folders: its parts between `/`, as the engine follows them. */
 const namesOf = (path: string): ReadonlyArray<string> =>
   path.split("/").filter((name) => name !== "")
 
-/** How many folders `a` and `b` share from their start. */
 function sharedLength(a: ReadonlyArray<string>, b: ReadonlyArray<string>): number {
   let shared = 0
   while (shared < a.length && shared < b.length && a[shared] === b[shared]) shared++
   return shared
 }
 
-/** What the person last picked, until the engine lists the levels for it. */
 export interface Pick {
   readonly path: string
-  /**
-   * The listings it supersedes: the path the levels were listed for when
-   * they picked, and, for a pick made while another waited, what that one
-   * superseded and its own path.
-   */
   readonly over: ReadonlyArray<string | undefined>
 }
 
-/**
- * The pick of `path`, made with the view's `folders` and the pick that
- * waits, if one does: a listing for that earlier pick, which may come
- * after this one is made, doesn't take this one's place.
- */
 export const pickOf = (
   path: string,
   folders: Listing | undefined,
@@ -79,19 +40,9 @@ export const pickOf = (
   over: earlier === undefined ? [folders?.path] : [...earlier.over, earlier.path],
 })
 
-/**
- * Whether `pick` still waits for its levels: no listing came since it, for
- * it or for a later path, as one the person typed. A listing for what it
- * supersedes is not one.
- */
 export const waiting = (pick: Pick, folders: Listing | undefined): boolean =>
   folders?.path !== pick.path && pick.over.includes(folders?.path)
 
-/**
- * What the view shows: the folders of the path, the pick's while it waits,
- * and the levels listed for the folders it shares with the listing's path,
- * each the folders in the one above it.
- */
 export function shownOf(
   folders: Listing | undefined,
   pick: Pick | undefined,
@@ -101,16 +52,9 @@ export function shownOf(
   return { names, levels: (folders?.levels ?? []).slice(0, sharedLength(listed, names) + 1) }
 }
 
-/** The path picking `name` at level `index` sets: the folders above it, and it, or none for "Select ...". */
 export const pickedPath = (names: ReadonlyArray<string>, index: number, name: string): string =>
   [...names.slice(0, index), ...(name === "" ? [] : [name])].join("/")
 
-/**
- * What the view says in place of the dropdowns, when the engine's view
- * data holds no levels to draw: before trust, or a listing it did not
- * keep. Nothing while the first listing is under way, or while there is
- * no repository yet.
- */
 function NoLevels({
   viewData,
   instructionMode,
@@ -164,22 +108,17 @@ export function DirPickerView({
   instructionMode = false,
 }: {
   readonly props: Props
-  /** `pathLabelDescription` drawn as markdown, where the window has a tree of it. */
   readonly markdown: { readonly pathLabelDescription?: ReactNode }
-  /** The folders as the engine last listed them (`ViewProps.viewData`). Absent before trust. */
   readonly viewData?: ViewDataDecoded<DirPickerFolders>
-  /** Sets the block's path. */
   readonly act: (request: {
     readonly _tag: "SetValues"
     readonly values: { readonly path: string }
   }) => void
-  /** Whether the window is in instruction mode: `ViewProps.instructionMode`. */
   readonly instructionMode?: boolean
 }) {
   const id = useId()
   const folders = listingOf(viewData)
   const [pick, setPick] = useState<Pick>()
-  // A listing for the pick, or for any later path, takes the pick's place.
   if (pick !== undefined && !waiting(pick, folders)) setPick(undefined)
   const { names, levels } = shownOf(folders, pick)
   const labelOf = (index: number) => markedOneLine(props.dirLabels?.[index] ?? `Level ${index + 1}`)
@@ -221,11 +160,6 @@ export function DirPickerView({
   )
 }
 
-/**
- * What a level that holds more than it lists says under its dropdown: how
- * many it lists, or, for a level below names that took all the read lists,
- * that it lists none.
- */
 const truncatedNote = (listed: number): string =>
   listed === 0
     ? "None of its folders are listed: the folders above use up the names Runbooks lists. Type a path for one."
@@ -233,7 +167,6 @@ const truncatedNote = (listed: number): string =>
       ? "Only the first folder is listed: type a path for another."
       : `Only the first ${listed} folders are listed: type a path for another.`
 
-/** One level: its dropdown, with a note when it holds more than it lists, or why it could not be listed. */
 function LevelView({
   id,
   level,
@@ -244,7 +177,6 @@ function LevelView({
   readonly id: string
   readonly level: Level
   readonly label: string
-  /** The folder the path names at this level, when it names one. */
   readonly picked: string | undefined
   readonly choose: (name: string) => void
 }) {
@@ -268,7 +200,6 @@ function LevelView({
             >
               <option value="">{`Select ${label.toLowerCase()}...`}</option>
               {level.folders.map((name) => (
-                // Picked, it is the name as it is on disk; drawn, each character a reader doesn't see is marked.
                 <option key={name} value={name}>
                   {markedOneLine(name)}
                 </option>

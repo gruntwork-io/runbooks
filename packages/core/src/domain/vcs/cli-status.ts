@@ -1,11 +1,3 @@
-/**
- * VCS CLI diagnostics (the `vcs:cli-status` channel): which provider CLIs
- * are installed, their versions, and, on Windows, which TLS backend git is
- * configured with.
- *
- * Pure probe helpers; result caching lives with the caller
- * (VcsCredentialsLive).
- */
 import { Effect } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
@@ -15,14 +7,11 @@ export interface CliStatus {
   readonly version?: string | undefined
 }
 
-/** `gh version 2.40.1 (2023-12-13)` */
 const GH_VERSION_PATTERN = /gh version (\d+\.\d+\.\d+)/
-/** `glab 1.55.0` and older `glab version 1.22.0` — loose on purpose. */
 const GLAB_VERSION_PATTERN = /glab (?:version )?(\d+\.\d+\.\d+)/
 
 const PROBE_TIMEOUT_MS = 5_000
 
-/** Run a command and collect combined output; undefined on spawn failure/timeout. */
 const runForOutput = (
   command: string,
   args: string[],
@@ -53,35 +42,14 @@ const probeCliStatus = (
     return { installed: true, version: pattern.exec(result.output)?.[1] }
   })
 
-/**
- * `env` is the child env for the spawn — the caller passes the gh/glab
- * hygiene env (buildCliEnv with GH_/GLAB_ENV_OVERRIDES) so the version probe
- * follows the same no-prompt/no-update-check rules as every other CLI spawn.
- */
 export const probeGhStatus = (env?: Record<string, string | undefined>) =>
   probeCliStatus("gh", GH_VERSION_PATTERN, env)
 export const probeGlabStatus = (env?: Record<string, string | undefined>) =>
   probeCliStatus("glab", GLAB_VERSION_PATTERN, env)
 
-/**
- * Sentinel sslBackend value for "git is present but the key is unset": git is
- * running on its compiled-in default, which is NOT schannel, so the
- * suggestion still applies. The renderer only ever tests `!== "schannel"`, but
- * the value crosses the vcs:cli-status channel — this const is its one owner.
- */
 export const GIT_SSL_BACKEND_DEFAULT = "default"
 
-/**
- * Read git's configured HTTPS backend (Windows): the Git-for-Windows
- * default is OpenSSL with its own CA bundle, which ignores the Windows
- * certificate store; only the opt-in `schannel` backend consults it. A cheap
- * read (GitClient's `configValue`): Runbooks never writes git config
- * without the user's consent.
- *
- * An UNSET key (`git config --get` exit 1 — portable/MSYS2 gits with no
- * configured backend) returns GIT_SSL_BACKEND_DEFAULT. Undefined means no
- * signal at all (git absent or the read itself failed).
- */
+/** Git for Windows defaults to OpenSSL's own CA bundle; only `schannel` reads the Windows store. */
 export const probeGitSslBackend = (): Effect.Effect<string | undefined, never, GitClient> =>
   Effect.gen(function* () {
     const value = (yield* (yield* GitClient).configValue("http.sslBackend"))?.trim() ?? ""

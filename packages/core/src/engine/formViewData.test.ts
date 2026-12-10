@@ -3,6 +3,7 @@ import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   type MemorySessionDatabase,
@@ -25,13 +26,8 @@ import {
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** Each folder a read listed, in order. */
 type Reads = string[]
 
-/**
- * Holds a read's listing of one folder until `open`: `done` once the
- * listing returned, `stopped` once the read was interrupted where it waited.
- */
 interface Gate {
   readonly open: Deferred.Deferred<void>
   readonly done: Deferred.Deferred<void>
@@ -44,12 +40,6 @@ const makeGate = (): Gate => ({
   stopped: Deferred.makeUnsafe(),
 })
 
-/**
- * Runs `program` against an engine over an in-memory file system holding
- * `runbook` and `files`, with `links` as symbolic links, saving to
- * `database`. Each folder listed is noted in `reads`; a read of a folder
- * `gates` holds when it is read waits for it.
- */
 const withFolders = <A, E>(
   runbook: string,
   files: Readonly<Record<string, string>>,
@@ -104,24 +94,6 @@ const withFolders = <A, E>(
   )
 }
 
-/** What `get` gives once `done` holds of it, polling each millisecond. Dies after five seconds. */
-const eventually = <A, B extends A, E, R>(
-  get: Effect.Effect<A, E, R>,
-  done: (got: A) => got is B,
-): Effect.Effect<B, E, R> =>
-  Effect.gen(function* () {
-    for (let tries = 0; tries < 5000; tries++) {
-      const got = yield* get
-      if (done(got)) return got
-      yield* Effect.sleep("1 millis")
-    }
-    return yield* Effect.die(new Error("It never came."))
-  })
-
-/**
- * The view data of `view`, which the test made a display block's, a form's
- * or a task's: a credential block reads none.
- */
 const viewDataOf = (view: BlockView) => {
   if (view.class === "credential")
     throw new Error(`Expected ${view.block} to read view data, not to be a credential block.`)
@@ -145,7 +117,6 @@ const commandsFor = (view: SessionView) =>
         engine.setValues({ ...target(block), values: { path } }),
       document: engine.getDocument({ session }),
       viewData,
-      /** The block's view data once it lists the folders of `path`. */
       listed: (block: string, path: string) =>
         eventually(
           viewData(block),
@@ -156,7 +127,6 @@ const commandsFor = (view: SessionView) =>
             "path" in got.data &&
             got.data["path"] === path,
         ),
-      /** Collects the whole event log; join it after `close`. */
       record: Effect.forkChild(Stream.runCollect(engine.events({ session }))),
       close: engine.closeSession({ session }),
     }
@@ -169,7 +139,6 @@ const open = Effect.gen(function* () {
   return yield* commandsFor(result.session)
 })
 
-/** What the toy Picker's read gives for `path`: the folders it lists there. */
 const listed = (
   path: string,
   folders: ReadonlyArray<string>,
@@ -178,13 +147,11 @@ const listed = (
   data: { _tag: "Listed", path, folders },
 })
 
-/** The view data each `ShownChanged` of a recorded log says the block at `index` has, in order. */
 const viewDataChanged = (log: Iterable<EventEnvelope>, index: number) =>
   Array.from(log).flatMap(({ event }) =>
     event._tag === "ShownChanged" && event.shown.index === index ? [event.shown.viewData] : [],
   )
 
-/** A runbook folder whose `envs` holds environments, regions and stacks. */
 const ENVS = {
   "/rb/envs/prod/us-east-1/vpc/main.tf": "",
   "/rb/envs/prod/us-west-2/app.tf": "",
@@ -251,7 +218,6 @@ describe("a form's view data", () => {
             ),
           ).toEqual(none)
           yield* rb.close
-          // Reading, no repository, the repository's folders, then none again.
           expect(viewDataChanged(yield* Fiber.join(recording), 1)).toEqual([
             { _tag: "Reading" },
             none,
@@ -273,7 +239,6 @@ describe("a form's view data", () => {
           const recording = yield* rb.record
           yield* rb.trust
           yield* rb.listed("pick", "")
-          // Its read waits at prod, while the field moves on to dev.
           yield* rb.set("pick", "prod")
           yield* eventually(
             Effect.sync(() => reads.includes("/rb/envs/prod")),
@@ -282,14 +247,12 @@ describe("a form's view data", () => {
           yield* rb.set("pick", "dev")
           const dev = listed("dev", [])
           expect(yield* rb.listed("pick", "dev")).toEqual(dev)
-          // Prod's read was interrupted where it waited: let go, its listing never ends.
           yield* Deferred.await(gate.stopped)
           yield* Deferred.succeed(gate.open, undefined)
           yield* Effect.sleep("10 millis")
           expect(yield* Deferred.isDone(gate.done)).toBe(false)
           expect(yield* rb.viewData("pick")).toEqual(dev)
           yield* rb.close
-          // The root's folders, then dev's: never prod's.
           expect(viewDataChanged(yield* Fiber.join(recording), 0)).toEqual([
             { _tag: "Reading" },
             listed("", [".git", "Zeta", "dev", "prod"]),
@@ -318,21 +281,18 @@ describe("a form's view data", () => {
             Effect.sync(() => reads.includes("/rb/envs/prod")),
             (read): read is true => read,
           )
-          // The field moves on to dev, and its save waits on a slow disk, so
-          // dev's read has not begun when prod's ends: the session drops it.
           database.holding.set("putEvent", saving)
           const moving = yield* Effect.forkChild(rb.set("pick", "dev"))
           yield* Deferred.await(saving.reached)
           database.holding.delete("putEvent")
           yield* Deferred.succeed(gate.open, undefined)
           yield* Deferred.await(gate.done)
-          // Prod's read has only to send, which a timer's turn gives it room to.
+          // A timer's turn lets prod's ended read send before dev's begins; without it only the interruption is checked.
           yield* Effect.sleep("10 millis")
           yield* Deferred.succeed(saving.release, undefined)
           yield* Fiber.join(moving)
           expect(yield* rb.listed("pick", "dev")).toEqual(listed("dev", []))
           yield* rb.close
-          // Never prod's.
           const paths = viewDataChanged(yield* Fiber.join(recording), 0).flatMap((shown) =>
             shown?._tag === "Read" &&
             typeof shown.data === "object" &&

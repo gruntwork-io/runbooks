@@ -1,8 +1,3 @@
-/**
- * GitHub Enterprise (GHES / ghe.com) host handling in the GitHub auth domain:
- * env-token host binding, multi-host hosts.yml, OAuth client selection and
- * the session-env credential contract.
- */
 import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
 import {
@@ -28,14 +23,9 @@ import { Layer } from "effect"
 const GHES = "ghes.example.com"
 const GHEC = "acme.ghe.com"
 
-// ---------------------------------------------------------------------------
-// Env binding
-// ---------------------------------------------------------------------------
-
 describe("githubEnvBindings", () => {
   it("no GH_HOST → standard tokens bound to github.com, no enterprise binding", () => {
     expect(githubEnvBindings({})).toEqual({ standard: "github.com" })
-    // blank counts as unset
     expect(githubEnvBindings({ GH_HOST: "  " })).toEqual({ standard: "github.com" })
   })
 
@@ -73,7 +63,6 @@ describe("githubEnvBindings", () => {
     })
     expect(githubEnvBindings({ MYAPP_GH_HOST: GHEC }, "MYAPP_")).toEqual({ standard: GHEC })
     expect(githubEnvBindings({ MYAPP_GH_HOST: "ftp://x" }, "MYAPP_")).toEqual({})
-    // ...and the unprefixed binding ignores <PREFIX>GH_HOST
     expect(githubEnvBindings({ MYAPP_GH_HOST: GHES })).toEqual({ standard: "github.com" })
   })
 
@@ -112,11 +101,9 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
       token: "ghp_enterprise",
       envVar: "GH_ENTERPRISE_TOKEN",
     })
-    // never GITHUB_TOKEN for a GHES host
     expect(
       githubEnvCredentialForHost(GHES, { GITHUB_TOKEN: "ghp_dotcom", GH_HOST: GHES }),
     ).toBeUndefined()
-    // never GH_ENTERPRISE_TOKEN for github.com
     expect(githubEnvCredentialForHost("github.com", env)?.envVar).toBe("GITHUB_TOKEN")
     expect(
       githubEnvCredentialForHost("github.com", {
@@ -124,9 +111,7 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
         GH_HOST: GHES,
       }),
     ).toBeUndefined()
-    // never to a DIFFERENT GHES host (no harvesting via an authored host)
     expect(githubEnvCredentialForHost("other-ghes.example.com", env)).toBeUndefined()
-    // nor to a ghe.com tenant
     expect(githubEnvCredentialForHost(GHEC, env)).toBeUndefined()
   })
 
@@ -136,7 +121,6 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
       token: "ghp_e2",
       envVar: "GITHUB_ENTERPRISE_TOKEN",
     })
-    // no GITHUB_TOKEN/GH_TOKEN divergence hint on the enterprise pair
     const both = { GH_HOST: GHES, GH_ENTERPRISE_TOKEN: "a", GITHUB_ENTERPRISE_TOKEN: "b" }
     expect(githubEnvCredentialForHost(GHES, both)).toEqual({
       token: "a",
@@ -148,9 +132,7 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
     const env = { ...ALL, GH_HOST: GHEC }
     expect(githubEnvCredentialForHost(GHEC, env)?.token).toBe("ghp_dotcom")
     expect(githubEnvCredentialForHost("github.com", env)).toBeUndefined()
-    // another tenant gets nothing
     expect(githubEnvCredentialForHost("other.ghe.com", env)).toBeUndefined()
-    // enterprise tokens are never bound for a ghe.com GH_HOST
     expect(
       githubEnvCredentialForHost(GHEC, { GH_HOST: GHEC, GH_ENTERPRISE_TOKEN: "e" }),
     ).toBeUndefined()
@@ -207,7 +189,6 @@ describe("githubEnvTokenVarsForHost / githubEnvCredentialForHost — scoping mat
         token: "p_ent",
         envVar: "MYAPP_GH_ENTERPRISE_TOKEN",
       })
-      // never the prefixed github.com token for the GHES host, nor the reverse
       expect(githubEnvCredentialForHost("github.com", env, "MYAPP_")?.token).toBe("p_dotcom")
       expect(
         githubEnvCredentialForHost(
@@ -293,10 +274,6 @@ describe("detectEnvCredentials(host, prefix)", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// gh CLI (per host)
-// ---------------------------------------------------------------------------
-
 describe("detectCliCredentials(host)", () => {
   it("pins --hostname to the requested host and strips every token/host env var", async () => {
     const spawner = makeRecordingSpawner(() => ({
@@ -328,10 +305,6 @@ describe("detectCliCredentials(host)", () => {
     }
   })
 })
-
-// ---------------------------------------------------------------------------
-// hosts.yml (multi-host)
-// ---------------------------------------------------------------------------
 
 const MULTI_HOST_YML = `
 github.com:
@@ -403,7 +376,6 @@ describe("parseGhHostsToken (per host)", () => {
       entryExists: true,
       token: "gho_tenant",
     })
-    // api.<sub>.ghe.com normalizes to the tenant
     expect(parseGhHostsToken(MULTI_HOST_YML, "api.acme.ghe.com").token).toBe("gho_tenant")
   })
 
@@ -471,10 +443,6 @@ describe("detectHostsYmlCredentials / detectGhConfigHosts", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// OAuth client ID
-// ---------------------------------------------------------------------------
-
 describe("resolveOAuthClientId", () => {
   it("github.com falls back to the Gruntwork default", () => {
     expect(resolveOAuthClientId("github.com")).toBe(DEFAULT_GITHUB_OAUTH_CLIENT_ID)
@@ -507,10 +475,6 @@ describe("resolveOAuthClientId", () => {
     expect(unsafe).not.toContain("gh auth login")
   })
 })
-
-// ---------------------------------------------------------------------------
-// Session env
-// ---------------------------------------------------------------------------
 
 describe("githubSessionEnv", () => {
   it("github.com: token, user, host vars; no GH_ENTERPRISE_TOKEN", () => {

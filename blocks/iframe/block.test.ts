@@ -18,36 +18,20 @@ import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asDisplay, asForm, statusOf } from "@runbooks/core/test-utils/views"
 import { cssHeight, iframe, iframeForm, iframePage, type IframeProps } from "./block.ts"
 
-// Iframe through the engine, as a window sees it: the real parser and the
-// real session, over an in-memory file system. Without outputs it is a
-// display block, which gives the runbook nothing and has no lifecycle, so
-// what there is to see is what the document says of it, the props it sends
-// the view, and its errors. With them it is a form whose fields its view
-// sets, as the window does with what the page sets.
-
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, Iframe: iframe }
 const blockId = Schema.decodeSync(BlockId)
 
 interface Opened {
   readonly document: DocumentView
-  /** What the window is sent for the block with id `block`. */
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** The session as the window is sent it. */
   readonly session: Effect.Effect<SessionView, unknown>
-  /** The window's client, and the session's id. */
   readonly client: Effect.Success<ReturnType<typeof makeInProcessClient>>
   readonly id: SessionView["session"]
-  /** Trusts the runbook, as the person does. */
   readonly trust: Effect.Effect<void, unknown>
-  /** Saves `runbook` as the runbook, and waits until the session reloads it: in a session opened with `watch`. */
   readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
-/**
- * An untrusted session of `runbook`: a display block needs no trust to be
- * drawn. It opens in `watch` mode: none, so it never reloads, by default.
- */
 const opened = <A>(
   runbook: string,
   use: (s: Opened) => Effect.Effect<A, unknown>,
@@ -96,7 +80,6 @@ const opened = <A>(
   )
 }
 
-/** Each misconfigured block's errors: its code, line and message. */
 const errorsIn = (runbook: string) =>
   opened(runbook, ({ document }) =>
     Effect.succeed(
@@ -108,7 +91,6 @@ const errorsIn = (runbook: string) =>
     ),
   )
 
-/** The errors of one `<Iframe>` with these attributes, each message alone. */
 const refusals = async (attributes: string) =>
   (await errorsIn(`<Iframe ${attributes} />`)).map(([, , message]) => message)
 
@@ -300,7 +282,6 @@ describe("Iframe", () => {
       region: { field: "region" },
       zone: { field: "zone" },
     })
-    // The chooser takes `[]` to the page, and the form's schema holds to it too.
     expect(() =>
       Schema.decodeUnknownSync(iframeForm.props)({ src: "./assets/p.html", outputs: [] }),
     ).toThrow()
@@ -359,7 +340,6 @@ describe("Iframe", () => {
           _tag: "Refused",
           reason: { _tag: "NeedsInput", fields: ["zone"] },
         })
-        // The page's empty value is no value: today's app took it as one.
         yield* client.SetValues({ ...picker, values: { zone: "" } })
         expect(statusOf(yield* view("picker"))).toMatchObject({ _tag: "NeedsInput" })
         yield* client.SetValues({ ...picker, values: { zone: "b" } })
@@ -370,10 +350,8 @@ describe("Iframe", () => {
           region: { _tag: "Shown", value: "eu-west-1" },
           zone: { _tag: "Shown", value: "b" },
         })
-        // Once done, what the page sets again is its outputs at once.
         yield* client.SetValues({ ...picker, values: { zone: "c" } })
         expect((yield* outputs)?.["zone"]).toEqual({ _tag: "Shown", value: "c" })
-        // The view's Reload resets it: its outputs go, and the values stay for the page to set again.
         yield* client.ResetBlock(picker)
         expect(yield* outputs).toBeUndefined()
         const reset = asForm(yield* view("picker"))
@@ -410,7 +388,6 @@ describe("Iframe", () => {
           expect([kept.status, kept.fields]).toEqual([submitted.status, submitted.fields])
           expect(yield* outputs).toEqual(region)
 
-          // Another page may set other values: the values typed stay, unreviewed, and the Submit goes.
           yield* save(written("Pick the region to deploy to", "./assets/q.html"))
           expect(statusOf(yield* view("picker"))).toEqual({ _tag: "Idle" })
           expect(yield* outputs).toBeUndefined()

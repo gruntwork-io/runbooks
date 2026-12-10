@@ -1,15 +1,20 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { useState, useSyncExternalStore } from "react"
-import { BlockId, type BlockView, FieldView, ValueLine } from "@runbooks/core/protocol"
+import {
+  BlockId,
+  type BlockView,
+  FieldView,
+  LIMITS,
+  MAX_MARKS,
+  ValueLine,
+} from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
 import type { Previewed } from "./previewMarkdown.ts"
 import { installDom } from "./testDom.ts"
+import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 
-// The form as a person uses it: they type and click in a jsdom page, and the
-// test reads the controls and what the form sent. React DOM and Testing
-// Library load once the page is there (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const {
@@ -33,7 +38,6 @@ const described = (text: string): TreeNode => ({
   children: [{ type: "paragraph", children: [{ type: "text", value: text }] }],
 })
 
-/** The view of a field whose type is `T`: the member of the union it is one of. */
 type ViewOf<T extends FieldView["type"]> = FieldView extends infer V
   ? V extends { readonly type: infer U }
     ? [T] extends [U]
@@ -42,13 +46,8 @@ type ViewOf<T extends FieldView["type"]> = FieldView extends infer V
     : never
   : never
 
-/** What a view of a field of the type `T` has beside its name and type, each part optional. */
 type Rest<T extends FieldView["type"]> = Partial<Omit<ViewOf<T>, "name" | "type">>
 
-/**
- * A view of the field `name`, of the type `type`, as the engine sends it:
- * decoded, so a key its type lacks fails the test that writes it.
- */
 const field = <T extends FieldView["type"]>(name: string, type: T, rest: Rest<T> = {}) =>
   Schema.decodeUnknownSync(FieldView)(
     {
@@ -67,14 +66,6 @@ const field = <T extends FieldView["type"]>(name: string, type: T, rest: Rest<T>
   )
 const shown = (value: FieldValue) => ({ _tag: "Shown" as const, value })
 
-/**
- * An engine that answers late: it holds each `SetValues` the form sends
- * until the test answers it, and the form shows the view of the fields the
- * test last published, as the window's store does. Each answer logs one
- * event, so the answers' sequences are 1, 2, 3 and on. A view is read at
- * the sequence the test gives it, or before any event when it gives none.
- * The page draws a frame for the blocks `onPage` names, none unless given.
- */
 function lateEngine(
   first: ReadonlyArray<FieldView>,
   sections: ReadonlyArray<Section> = [],
@@ -89,15 +80,11 @@ function lateEngine(
   const sent: Array<Readonly<Record<string, FieldValue>>> = []
   const partsSent: Array<unknown> = []
   const waiting: Array<(effect: Effect.Effect<number | undefined>) => void> = []
-  // What the OS's dialog gives the next Browse…, and what each Browse… asked for.
   let picked: Picked = { _tag: "Cancelled" }
   const browsed: Array<PathBrowse> = []
-  // The dialog on screen, while the test holds it open.
   let dialog: Promise<void> | undefined
-  // What the engine gives each Preview, and the text each asked it to preview.
   let previewAnswer: Previewed = { _tag: "Previewed", tree: { type: "root", children: [] } }
   const previewed: Array<string> = []
-  // The previews the engine is slow to answer, while the test holds them.
   let held: Promise<void> | undefined
   const preview = (text: string) =>
     Effect.suspend(() => {
@@ -123,7 +110,6 @@ function lateEngine(
       else partsSent.push(parts)
       waiting.push(resume)
     })
-  // The fields the person left, as the frame keeps them.
   function Page({ asked }: { readonly asked: boolean }) {
     const now = useSyncExternalStore(subscribe, () => view)
     const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
@@ -149,18 +135,13 @@ function lateEngine(
     })
   return {
     sent,
-    /** What was typed over parts, each `SetValues.parts` sent. */
     partsSent,
     waiting: () => waiting.length,
-    /** What each Browse… asked the dialog for. */
     browsed,
-    /** The text of each Preview the form asked the engine for. */
     previewed,
-    /** Has the engine give `answer` to each Preview from now on. */
     previews: (answer: Previewed) => {
       previewAnswer = answer
     },
-    /** Keeps the engine from answering a Preview from now on, until the function it gives is called. */
     holdsPreviews: () => {
       let release = () => {}
       held = new Promise<void>((resolve) => {
@@ -168,11 +149,9 @@ function lateEngine(
       })
       return release
     },
-    /** Has the OS's dialog give `answer` to each Browse… from now on. */
     picks: (answer: Picked) => {
       picked = answer
     },
-    /** Keeps the OS's dialog on screen from now on, until the function it gives is called. */
     holdsDialog: () => {
       let close = () => {}
       dialog = new Promise<void>((resolve) => {
@@ -180,22 +159,18 @@ function lateEngine(
       })
       return close
     },
-    /** Draws the form; `asked`: the person pressed the block's run (Submit, Clone or Run). */
     page: (asked = false) => render(<Page asked={asked} />),
-    /** Answers the oldest `SetValues` not yet answered, with the event its values logged. */
     answer: () =>
       act(async () => {
         logged += 1
         waiting.shift()?.(Effect.succeed(logged))
         await settle()
       }),
-    /** Ends the oldest `SetValues` not yet answered with a defect, as a call that dies does. */
     die: () =>
       act(async () => {
         waiting.shift()?.(Effect.die(new Error("the engine's call died")))
         await settle()
       }),
-    /** Publishes a view of the fields read at `sequence`, as a `GetBlock` answer does. */
     show: (next: ReadonlyArray<FieldView>, sequence?: number) =>
       act(async () => {
         view = { fields: next, sequence }
@@ -248,7 +223,6 @@ describe("FormView", () => {
     expect(hint("subscription")).toBe(
       "From an earlier run of read_landing_zone. Run it again to refresh.",
     )
-    // A block the page draws no frame for is named, not linked.
     expect(hint("tags")).toBe(
       "From an earlier run of read_landing_zone, read_owner. Run it again to refresh.",
     )
@@ -276,7 +250,6 @@ describe("FormView", () => {
     ).page()
     const name = screen.getByTestId("field-Name")
     const size = screen.getByTestId("field-Size")
-    // The value a text box holds has its note; the hint says the same words under each field.
     expect(inside(name).getByRole("note").textContent).toBe(
       "This value holds characters no one can see: web[U+202E]s",
     )
@@ -288,14 +261,13 @@ describe("FormView", () => {
         (option) => option.value,
       ),
     ).toEqual(["s[U+200B]m", "xl"])
-    // No text of either field, hint included, is a character no one sees.
     expect([name, size].map((card) => /[\u202E\u200B]/u.test(card.textContent ?? ""))).toEqual([
       false,
       false,
     ])
   })
 
-  it("marks a field's control invalid while the field has an error, for today's red border, and a valid one not", () => {
+  it("marks a field's control invalid while the field has an error, and a valid one not", () => {
     lateEngine([
       field("repoOrg", "string", { error: "Repo Org is required" }),
       field("notes", "string", { multiline: true, error: "Notes is required" }),
@@ -324,7 +296,7 @@ describe("FormView", () => {
     ])
   })
 
-  it("shows each field's error, a rule's too, only once the person leaves the field or presses the block's run, as today's", async () => {
+  it("shows each field's error, a rule's too, only once the person leaves the field or presses the block's run", async () => {
     const user = userEvent.setup()
     const fields = [
       field("gitUrl", "string", { required: true, error: "Git URL is required" }),
@@ -337,13 +309,11 @@ describe("FormView", () => {
       screen.getByTestId(`field-${name}`).querySelector("input")?.getAttribute("aria-invalid")
     const each = () => ["gitUrl", "ref", "port"].map((name) => [shownError(name), invalid(name)])
     lateEngine(fields).page()
-    // A fresh form: no red for a field nobody has left, a rule's error neither; the asterisk says what's needed.
     expect(each()).toEqual([
       [undefined, "false"],
       [undefined, "false"],
       [undefined, "false"],
     ])
-    // Leaving a field shows its error; one never entered still shows none.
     await user.click(screen.getByRole("textbox", { name: /^Git URL/ }))
     await user.click(screen.getByRole("spinbutton", { name: "Port" }))
     await user.click(globalThis.document.body)
@@ -353,7 +323,6 @@ describe("FormView", () => {
       ["Must be between 1 and 10", "true"],
     ])
     cleanup()
-    // Once the person pressed the block's run, every one shows.
     lateEngine(fields).page(true)
     expect(each()).toEqual([
       ["Git URL is required", "true"],
@@ -393,7 +362,7 @@ describe("FormView", () => {
     expect(box("Ref").placeholder).toBe("")
   })
 
-  it("draws today's Browse… beside the box of a field that takes a path, and none beside another", () => {
+  it("draws Browse… beside the box of a field that takes a path, and none beside another", () => {
     lateEngine([
       field("localCheckout", "string", { browse: { kind: "folder", relativeTo: "working" } }),
       field("ref", "string"),
@@ -402,7 +371,6 @@ describe("FormView", () => {
       name: "Browse for Local Checkout",
     })
     expect(browse.textContent).toBe("Browse…")
-    // Beside the box, in one row with it.
     expect(browse.parentElement).toBe(box("Local Checkout").parentElement)
     expect(inside(screen.getByTestId("field-ref")).queryByRole("button")).toBeNull()
   })
@@ -526,7 +494,6 @@ describe("FormView", () => {
     const description = box("PR Description")
     expect(description.tagName).toBe("TEXTAREA")
     expect(description.value).toBe("## Summary\n- a VPC")
-    // A string without it is still one line.
     expect(box("PR Title").tagName).toBe("INPUT")
 
     await user.type(description, "{Enter}- its subnets")
@@ -564,14 +531,12 @@ describe("FormView", () => {
     fireEvent.change(ratio, { target: { value: "0.50" } })
     await user.click(screen.getByRole("checkbox", { name: "Add Additional Common Variables" }))
     await user.selectOptions(region, "Ireland")
-    // A number box sends a number once what it holds reads as one, and nothing ("") when emptied.
     const last = (name: string) => engine.sent.filter((values) => name in values).at(-1)?.[name]
     expect(
       ["Name", "Replicas", "Ratio", "AddAdditionalCommonVariables", "DefaultRegion"].map(last),
     ).toEqual(["webs", 3, 0.5, true, "eu-west-1"])
     expect(engine.sent.slice(0, 3)).toEqual([{ Name: "webs" }, { Replicas: "" }, { Replicas: 3 }])
     expect(engine.sent.every((values) => typeof (values["Ratio"] ?? 0) === "number")).toBe(true)
-    // While the box holds the value sent, it keeps the text typed for it.
     expect(ratio.value).toBe("0.50")
     expect(replicas.value).toBe("3")
   })
@@ -583,7 +548,6 @@ describe("FormView", () => {
     const engine = lateEngine([name()])
     engine.page()
     await user.type(box("Name"), "abc")
-    // An answer and a view from before the last keystrokes.
     await engine.answer()
     await engine.show([name("a")], 1)
     expect(box("Name").value).toBe("abc")
@@ -593,21 +557,18 @@ describe("FormView", () => {
     await engine.answer()
     await engine.answer()
     await engine.answer()
-    // Every value sent is answered, the last at 4, and the view, from 2, lags.
     await engine.show([name("ab")], 2)
     expect(box("Name").value).toBe("abXc")
     await user.keyboard("Y")
     expect(box("Name").value).toBe("abXYc")
     expect(box("Name").selectionStart).toBe(4)
     await engine.answer()
-    // Every value is answered, the last at 5, and a read that started before it brings a view from 4.
     await engine.show([name("abXc")], 4)
     expect(box("Name").value).toBe("abXYc")
     await engine.show([name("abXYc")], 5)
     expect(box("Name").value).toBe("abXYc")
     expect(box("Name").selectionStart).toBe(4)
     expect(engine.sent.map((values) => values["Name"])).toEqual(["a", "ab", "abc", "abXc", "abXYc"])
-    // Once the engine caught up, the field shows what it holds.
     await engine.show([name("set elsewhere")], 6)
     expect(box("Name").value).toBe("set elsewhere")
   })
@@ -620,7 +581,6 @@ describe("FormView", () => {
     await user.type(box("Name"), "b")
     await engine.answer()
     await user.keyboard("{Backspace}")
-    // The engine still holds "ab" while "a" is unanswered: the view shows "a" from before "ab".
     await engine.show([name("a")])
     await engine.show([name("ab")], 1)
     expect(box("Name").value).toBe("a")
@@ -640,10 +600,8 @@ describe("FormView", () => {
       engine.page()
       await user.type(box("Name"), "bar")
       while (engine.waiting() > 0) await engine.answer()
-      // Every value is answered, the last at 3. A read that started before it brings a view from 2.
       await engine.show([name("ba")], 2)
       expect(box("Name").value).toBe("bar")
-      // An agent's SetValues: the engine holds its value, and the view says so.
       await engine.show([name("foo")], at)
       expect(box("Name").value).toBe("foo")
     },
@@ -656,7 +614,6 @@ describe("FormView", () => {
     engine.page()
     await user.type(box("Name"), "b")
     await engine.die()
-    // No answer, so no view to wait for: the field shows the view it has.
     expect(box("Name").value).toBe("a")
     await engine.show([name("ab")])
     await engine.show([name("set elsewhere")])
@@ -672,7 +629,6 @@ describe("FormView", () => {
     await engine.answer()
     await user.type(box("Name"), "c")
     await engine.die()
-    // A view from before the answer at 1.
     await engine.show([name("a")])
     expect(box("Name").value).toBe("abc")
     await engine.show([name("ab")], 1)
@@ -689,7 +645,6 @@ describe("FormView", () => {
     await user.clear(box("Name"))
     await user.type(box("Region"), "x")
     while (engine.waiting() > 0) await engine.answer()
-    // The engine holds no value in an emptied field, and imports the region from another block.
     await engine.show([
       field("Name", "string"),
       field("Region", "string", { readOnly: "inherited", value: shown("eu-west-1") }),
@@ -793,12 +748,9 @@ describe("FormView", () => {
     await user.type(screen.getByLabelText("Plain"), "-5")
     await user.type(screen.getByLabelText("Pin"), "-5")
     await user.type(screen.getByLabelText("Rate"), "-.5e-1")
-    // Too big for a number: as the box writes it, but it reads as none.
     await user.type(screen.getByLabelText("Big"), "2.5e999")
-    // A number after other text is not one.
     await user.type(screen.getByLabelText("Code"), "5-5")
     while (engine.waiting() > 0) await engine.answer()
-    // Each text as typed, then what it reads as.
     const read = (name: string, typed: ReadonlyArray<readonly [string, number | ""]>) =>
       typed.map(([, value]) => ({ [name]: value }))
     expect(engine.sent).toEqual([
@@ -945,7 +897,6 @@ describe("FormView", () => {
       "true",
     )
     cleanup()
-    // A view that names no tablist: the field's label names it.
     lateEngine([field("source", "enum", { options: ["clone"], tabs: { icons: {} } })]).page()
     expect(screen.getByRole("tablist", { name: "Source" })).toBeDefined()
   })
@@ -985,7 +936,6 @@ describe("FormView's options from a block's output that has not run", () => {
     engine.page()
     expect(waits("Region")?.textContent).toBe(WORDS)
     expect(inside(waits("Region")!).getByRole("link", { name: "list_regions" })).toBeDefined()
-    // Nothing to pick: no drop-down, not even an empty one.
     expect(screen.queryByRole("combobox")).toBeNull()
     expect(screen.getByTestId("field-Region").textContent).toContain("Region")
     await engine.show([field("Region", "enum", { options: ["eastus", "westus2"] })])
@@ -1039,7 +989,6 @@ describe("FormView's options from a block's output that has not run", () => {
     expect(waits("Size")).toBeNull()
     expect(screen.queryByRole("tablist")).toBeNull()
     expect(globalThis.document.querySelector("input[type=password]")).toBeNull()
-    // Only the field whose options are listed draws a control.
     expect(screen.getAllByRole("combobox")).toHaveLength(1)
   })
 
@@ -1093,7 +1042,6 @@ describe("FormView's Write and Preview", () => {
     _tag: "Previewed",
     tree: { type: "root", children },
   })
-  /** What the engine gives for "## Summary\n- Adds the VPC module". */
   const SUMMARY = root(
     { type: "heading", depth: 2, children: [words("Summary")] },
     {
@@ -1112,7 +1060,6 @@ describe("FormView's Write and Preview", () => {
     },
   )
   const TEXT = "## Summary\n- Adds the VPC module"
-  /** A pull request's description, as its block gives it: several lines of markdown. */
   const description = (rest: Rest<"string"> = {}) =>
     field("PRDescription", "string", { multiline: true, markdown: true, ...rest })
   const tab = (name: string) => screen.getByRole("tab", { name })
@@ -1123,7 +1070,7 @@ describe("FormView's Write and Preview", () => {
       .map((each) => each.textContent)
   const panel = () => screen.getByRole("tabpanel")
 
-  it("draws Write and Preview over the box of a multiline markdown string, Write chosen, and the box is still named by its label", () => {
+  it("draws Write and Preview over the box of a multiline markdown string, Write chosen, and the box is named by its label", () => {
     const engine = lateEngine([description({ value: shown(TEXT) })])
     engine.page()
     expect(
@@ -1134,7 +1081,6 @@ describe("FormView's Write and Preview", () => {
     expect(chosen()).toEqual(["Write"])
     expect(box("PR Description").tagName).toBe("TEXTAREA")
     expect(box("PR Description").value).toBe(TEXT)
-    // Nothing is previewed until Preview is clicked.
     expect(engine.previewed).toEqual([])
   })
 
@@ -1176,7 +1122,6 @@ describe("FormView's Write and Preview", () => {
     expect(inside(panel()).getByRole("listitem").textContent).toBe("Adds the VPC module")
     expect(screen.queryByRole("textbox", { name: "PR Description" })).toBeNull()
     expect(engine.previewed).toEqual([TEXT])
-    // A second click on the chosen tab asks nothing more.
     await user.click(tab("Preview"))
     expect(engine.previewed).toEqual([TEXT])
   })
@@ -1209,7 +1154,6 @@ describe("FormView's Write and Preview", () => {
   it("previews what a value with {{ }} comes to, as the run sends it, a linked default's and a typed one's, until the person types over it", async () => {
     const user = userEvent.setup()
     const written = "Fixes {{ .inputs.ticket }}"
-    // A linked default, which the form draws as chips in place of its box.
     const linked = lateEngine([
       description({
         default: written,
@@ -1335,7 +1279,6 @@ describe("FormView's Write and Preview", () => {
       ["Preview", 0],
     ])
     expect(await screen.findByRole("heading", { name: "Summary" })).toBeDefined()
-    // Past the last tab is the first, and before the first is the last.
     await user.keyboard("{ArrowRight}")
     expect(chosen()).toEqual(["Write"])
     expect(document.activeElement).toBe(tab("Write"))
@@ -1345,12 +1288,11 @@ describe("FormView's Write and Preview", () => {
     expect(chosen()).toEqual(["Write"])
     await user.keyboard("{End}")
     expect(chosen()).toEqual(["Preview"])
-    // A tab names the panel it controls only while that panel is drawn.
     expect(tab("Preview").getAttribute("aria-controls")).toBe(panel().id)
     expect(tab("Write").hasAttribute("aria-controls")).toBe(false)
   })
 
-  it("draws Preview as tall as the box it takes the place of, as today's", async () => {
+  it("draws Preview as tall as the box it takes the place of", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([description({ value: shown(TEXT) })])
     engine.previews(SUMMARY)
@@ -1361,7 +1303,7 @@ describe("FormView's Write and Preview", () => {
     expect(panel().style.height).toBe("180px")
   })
 
-  it("draws a task list's boxes ticked or not, and not to be ticked, as today's preview does", async () => {
+  it("draws a task list's boxes ticked or not, and not to be ticked, in the preview", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([description({ value: shown("- [x] done\n- [ ] to do") })])
     const item = (checked: boolean, value: string): TreeNode => ({
@@ -1408,7 +1350,6 @@ describe("FormView's lists and maps", () => {
   const within = (name: string) => screen.getByTestId(`field-${name}`)
   const entries = (name: string) =>
     [...within(name).querySelectorAll("li")].map((li) => li.textContent)
-  /** The name of each entry's remove button, which is today's X, with no text. */
   const removes = (name: string) =>
     [...within(name).querySelectorAll("li button")].map((button) =>
       button.getAttribute("aria-label"),
@@ -1462,7 +1403,6 @@ describe("FormView's lists and maps", () => {
     ])
     expect(entries("AllowedRegions")).toEqual(["Ireland"])
     expect(removes("AllowedRegions")).toEqual(["Remove Ireland"])
-    // The picker and the chips are one group, the field's label its name.
     const group = screen.getByRole("group", { name: "Allowed Regions" })
     expect([group.contains(picker), group.querySelectorAll("li").length]).toEqual([true, 1])
     expect(screen.queryByRole("option")).toBeNull()
@@ -1482,7 +1422,6 @@ describe("FormView's lists and maps", () => {
       ["ap-south-1", "false"],
     ])
     expect(screen.getByRole("listbox", { name: "Allowed Regions" })).toBeTruthy()
-    // The search matches a label, or a value.
     await user.type(search, "irel")
     expect(options()).toEqual([["✓Ireland", "true"]])
     await user.clear(search)
@@ -1493,7 +1432,6 @@ describe("FormView's lists and maps", () => {
     await user.type(search, "nowhere")
     expect(screen.queryByRole("option")).toBeNull()
     expect(dialog.textContent).toContain("No match found.")
-    // By keyboard: the search's best match is the one Enter chooses.
     await user.clear(search)
     await user.type(search, "us-east{Enter}")
     expect(sent()).toEqual([
@@ -1507,13 +1445,11 @@ describe("FormView's lists and maps", () => {
       "Remove Ireland",
       "Remove ap-south-1",
     ])
-    // Escape closes it, and the picker has the focus again.
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("dialog")).toBeNull()
     expect(document.activeElement).toBe(picker)
     await user.click(screen.getByRole("button", { name: "Remove Ireland" }))
     expect(sent().at(-1)).toEqual(["us-east-1", "ap-south-1"])
-    // Opened again, it searches for nothing: every option shows.
     await user.click(picker)
     expect(
       (screen.getByRole("combobox", { name: "Search Allowed Regions" }) as HTMLInputElement).value,
@@ -1659,7 +1595,6 @@ describe("FormView's lists and maps", () => {
       expect(within("SubscriptionIds").querySelector("[data-state]")).toBeNull()
       expect(entries("SubscriptionIds")).toEqual(["app_dev: 1111", "app_prod: 2222"])
       expect(removes("SubscriptionIds")).toEqual(["Remove app_dev", "Remove app_prod"])
-      // It still holds its default, so it has no Reset.
       expect(
         screen.queryByRole("button", { name: "Reset Subscription Ids to its default" }),
       ).toBeNull()
@@ -1675,7 +1610,6 @@ describe("FormView's lists and maps", () => {
       expect(engine.sent).toEqual([{ SubscriptionIds: { app_dev: "3333", app_prod: "2222" } }])
       expect(entries("SubscriptionIds")).toEqual(["app_dev: 3333", "app_prod: 2222"])
       await engine.answer()
-      // The output moves: the field keeps the value the person changed.
       const edited = { app_dev: "3333", app_prod: "2222" }
       await engine.show(
         [
@@ -1769,7 +1703,6 @@ describe("FormView's lists and maps", () => {
       [...within(name).querySelectorAll("p")].map((line) => line.textContent)
     expect(said("AllowedIPs")).toEqual(["2 entries"])
     expect(said("Zones")).toEqual(["1 entry"])
-    // A list says nothing while empty, as today; its box asks for an entry.
     expect(said("Ports")).toEqual([])
     expect(said("Tags")).toEqual([`${NONE_YET} Add key-value pairs above to get started.`])
     expect(said("AWSAccounts")).toEqual([`${NONE_YET} Click "Add" above to get started.`])
@@ -1802,7 +1735,7 @@ describe("FormView's lists and maps", () => {
     expect(engine.sent[0]).toEqual({ Endpoint: ["d", "", false] })
   })
 
-  it("draws an element typed `number` as a number box, as today's form does, in a map's entry and a tuple", async () => {
+  it("draws an element typed `number` as a number box, in a map's entry and a tuple", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("Accounts", "map", { schema: { count: "number" } }),
@@ -1911,7 +1844,6 @@ describe("FormView's sections and resets", () => {
     expect(screen.queryByRole("button", { name: "Network" })).toBeNull()
     expect(screen.getByRole("spinbutton", { name: "Port" })).toBeTruthy()
     const advanced = screen.getByRole("button", { name: "Advanced" })
-    // Today's toggle: a chevron that points right while folded and down while open.
     const chevron = () => advanced.querySelector("svg")?.getAttribute("class")
     expect(advanced.getAttribute("aria-expanded")).toBe("false")
     expect(chevron()).toContain("lucide-chevron-right")
@@ -1926,7 +1858,7 @@ describe("FormView's sections and resets", () => {
     expect(screen.queryByRole("spinbutton", { name: "Timeout" })).toBeNull()
   })
 
-  it("draws a section that folds but starts open (`foldable`) as today's open toggle, which folds it", async () => {
+  it("draws a section that folds but starts open (`foldable`) with an open toggle, which folds it", async () => {
     const user = userEvent.setup()
     lateEngine(
       [field("Name", "string"), field("Ref", "string", { section: "Additional Settings" })],
@@ -1956,7 +1888,6 @@ describe("FormView's sections and resets", () => {
     engine.page()
     const reset = (label: string) =>
       screen.queryByRole("button", { name: `Reset ${label} to its default` })
-    // An emptied field holds no value, which is not its default.
     expect([reset("Bucket Name"), reset("Region"), reset("Owner")]).toEqual([null, null, null])
     expect(reset("Replicas")).not.toBeNull()
     await user.type(box("Bucket Name"), "-old")
@@ -1980,11 +1911,9 @@ describe("FormView's sections and resets", () => {
     const label = (inField: HTMLElement) => inField.querySelector("label") as HTMLElement
     const resetBucket = screen.getByRole("button", { name: "Reset Bucket Name to its default" })
     const resetPublic = screen.getByRole("button", { name: "Reset Public to its default" })
-    // Each Reset comes right after its label, a box's in a row that holds no control.
     expect(label(bucket).nextElementSibling).toBe(resetBucket)
     expect(resetBucket.parentElement?.querySelector("input")).toBeNull()
     expect(label(screen.getByTestId("field-Public")).nextElementSibling).toBe(resetPublic)
-    // So Tab reaches a box's Reset before the box, and a check box's after the check box.
     const reached: Array<Element | null> = []
     for (let step = 0; step < 4; step += 1) {
       await user.tab()
@@ -2000,9 +1929,7 @@ describe("FormView's sections and resets", () => {
 })
 
 describe("FormView's labels", () => {
-  /** A field's name, `word` then a U+202E, a U+200B, a tab and a line break. */
   const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
-  /** Its label as a name or a tooltip says it, each of those marked as the frame marks a field's name. */
   const said = (word: string) => `${word}[U+202E]a[U+200B]b[U+0009]c[U+000A]d`
 
   it("marks each invisible character, tab and line break in a field's label, wherever the form draws or names it", async () => {
@@ -2017,12 +1944,10 @@ describe("FormView's labels", () => {
       field("kind", "enum", { options: ["clone"], tabs: { icons: {}, label: odd("Repo") } }),
       field(odd("zones"), "list", { items: { _tag: "Choices", options: ["us-east-1a"] } }),
     ]).page()
-    // The id has each invisible character, tab and line break as its mark: it is no text a reader sees, and none reorders it.
     const region = screen.getByTestId(`field-${said("region")}`)
     const label = region.querySelector("label")
     const named = (role: string) => screen.getByRole(role).getAttribute("aria-label")
     const tablists = screen.getAllByRole("tablist").map((tabs) => tabs.getAttribute("aria-label"))
-    // The label draws a mark for each, as the frame draws a field's name.
     expect([label?.textContent, label?.querySelectorAll("mark").length]).toEqual([
       "RegionU+202EaU+200BbU+0009cU+000Ad",
       4,
@@ -2036,7 +1961,6 @@ describe("FormView's labels", () => {
       [`More information about ${said("Region")}`, `Reset ${said("Region")} to its default`],
       [said("Source"), said("Repo")],
     ])
-    // The options' popover, their list and its search.
     await user.click(screen.getByRole("combobox", { name: /^Zones/ }))
     expect([named("dialog"), named("listbox")]).toEqual([said("Zones"), said("Zones")])
     expect(screen.getByRole("combobox", { name: `Search ${said("Zones")}` })).toBe(
@@ -2045,8 +1969,7 @@ describe("FormView's labels", () => {
   })
 
   it("says at most 1,000 marks of a label in a name, then a note, as it draws at most 1,000", () => {
-    // 100,000 characters, every other one invisible: 50,000 marks, which each name would say whole.
-    const long = "a\u200B".repeat(50_000)
+    const long = "a\u200B".repeat(50 * MAX_MARKS)
     lateEngine([
       field(long, "string", {
         default: "us-east-1",
@@ -2055,14 +1978,11 @@ describe("FormView's labels", () => {
       }),
       field("kind", "enum", { options: ["clone"], tabs: { icons: {}, label: long } }),
     ]).page()
-    const note =
-      "[The rest isn't shown: it holds more invisible characters than are marked, 1,000.]"
-    // 1,000 marks of 8 characters, a letter before each, the note and the words around it.
-    const most = 1_000 * "a[U+200B]".length + note.length + 100
+    const note = `[The rest isn't shown: it holds more invisible characters than are marked, ${MAX_MARKS.toLocaleString("en-US")}.]`
+    const most = MAX_MARKS * "a[U+200B]".length + note.length + 100
     const names = Array.from(document.body.querySelectorAll("[aria-label]"), (element) =>
       element.getAttribute("aria-label"),
     ).filter((name): name is string => name?.includes("[U+200B]") === true)
-    // Its Reset's, its (i)'s and the tabs'.
     expect(names.map((name) => [name.length <= most, name.includes(note)])).toEqual([
       [true, true],
       [true, true],
@@ -2070,9 +1990,7 @@ describe("FormView's labels", () => {
     ])
   })
 
-  /** As the form draws it, where a mark can draw: each mark's text is the code point's name. */
   const drawn = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
-  /** Each text the page draws, and each name, tooltip and placeholder it gives an element. */
   const readable = (): ReadonlyArray<string> => {
     const texts: string[] = []
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
@@ -2128,7 +2046,6 @@ describe("FormView's labels", () => {
         ],
       },
     ])
-    // A locked field's chip, which can't be pressed.
     const zone = Schema.decodeUnknownSync(Schema.Array(ValueLine))([
       {
         value: [
@@ -2183,9 +2100,7 @@ describe("FormView's labels", () => {
           parts: zone,
         }),
       ],
-      // One section that folds, whose name is a button's.
       [{ name: odd("Advanced"), collapsed: false, foldable: true }],
-      // The block one part waits for has its frame on the page, so its chip is a link to it.
       new Set(["deploy"]),
     ).page()
     const within = (name: string) => screen.getByTestId(`field-${name}`)
@@ -2213,8 +2128,6 @@ describe("FormView's labels", () => {
       [[`${drawn("k")}: ${drawn("v")}`], [`Remove ${said("k")}`]],
       [[`${drawn("a")}: ${drawn("email")}: ${drawn("m")}`], [`Remove ${said("a")}`]],
     ])
-    // A template's parts: one that can't come to a value, one that waits for a block, one typed
-    // over, and one that waits for a block on the page; and a locked field's part.
     const chip = within("bucket")
     const link = chip.querySelector('a[href="#runbook-block-deploy"]')
     expect([
@@ -2222,7 +2135,6 @@ describe("FormView's labels", () => {
       inside(chip).getByRole("button", {
         name: `${said("Project")}: It has no value: the field's error says why.`,
       }).title,
-      // Its block isn't on the page, so it is text, not a link.
       chip.querySelector('[data-state="waiting"] [title]')?.getAttribute("title"),
       inside(chip).getByRole("button", {
         name: `Enter a value in place of ${said("make_id.account")}`,
@@ -2245,14 +2157,12 @@ describe("FormView's labels", () => {
       `${said("deploy.url")}: Waiting for deploy to run.`,
       `${said("Region")}: The value of ${said("Region")}.`,
     ])
-    // Sections' names, and placeholders: a box of several lines keeps its tab and line break.
     const several = "one per line[U+202E]a[U+200B]b\tc\nd"
     expect([
       Array.from(document.querySelectorAll(".form-section-name"), (name) => name.textContent),
       screen.getByRole("textbox", { name: "Note" }).getAttribute("placeholder"),
       screen.getByRole("textbox", { name: "Notes" }).getAttribute("placeholder"),
     ]).toEqual([[drawn("Where"), drawn("Advanced")], said("e.g."), several])
-    // The options' list, and a new entry's name and fields.
     await user.click(screen.getByRole("combobox", { name: "Zones" }))
     const list = screen.getByRole("dialog", { name: "Zones" })
     expect(
@@ -2267,13 +2177,11 @@ describe("FormView's labels", () => {
         (label) => label.textContent,
       ),
     ).toEqual([`${drawn("Account")} *`, `${drawn("email")} (string)`])
-    // Nothing the page draws or names holds one of them as it is, but that box's tab and line break.
     expect(
       readable().filter((text) => text !== several && /[\u202E\u200B\t\n]/u.test(text)),
     ).toEqual([])
   })
 
-  /** As prose draws it: the U+202E and the U+200B marks, its tab and line break kept. */
   const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
 
   it("marks each invisible character in a field's description and a default's text, keeping their line breaks, and in a part's value as one line", () => {
@@ -2321,18 +2229,17 @@ describe("FormView's labels", () => {
 
   it("draws at most 1,000 marks of a field's description, then says the rest isn't drawn", () => {
     lateEngine([
-      field("region", "string", { description: described("a\u200B".repeat(50_000)) }),
+      field("region", "string", { description: described("a\u200B".repeat(50 * MAX_MARKS)) }),
     ]).page()
     const description = screen.getByTestId("field-region").querySelector(".form-description")
     expect([
       description?.querySelectorAll("mark").length,
       description?.querySelector(".next-run-cut") !== null,
-    ]).toEqual([1_000, true])
+    ]).toEqual([MAX_MARKS, true])
   })
 })
 
-describe("FormView's templates as today's chips", () => {
-  /** A field that holds its linked default as written, as the engine sends it. */
+describe("FormView's templates as chips", () => {
   const linked = <T extends FieldView["type"]>(
     name: string,
     type: T,
@@ -2340,7 +2247,6 @@ describe("FormView's templates as today's chips", () => {
     rest: Rest<T> = {},
   ) => field(name, type, { default: written, linkedDefault: true, value: shown(written), ...rest })
   const group = (name: string) => screen.getByRole("group", { name })
-  /** A template's lines, as the engine sends them (`FieldView.parts`). */
   const lines = (...each: ReadonlyArray<unknown>): NonNullable<FieldView["parts"]> =>
     Schema.decodeUnknownSync(Schema.Array(ValueLine))(each)
   const text = (value: string) => ({ _tag: "Text", text: value })
@@ -2368,7 +2274,6 @@ describe("FormView's templates as today's chips", () => {
       parts: lines({ value: [project(state), text("-state")] }),
       ...rest,
     })
-  /** A chip: the button, link or box a part draws, by its look (`data-state`). */
   const chips = (name: string) =>
     Array.from(group(name).querySelectorAll("[data-state]"), (chip) => [
       chip.getAttribute("data-state"),
@@ -2383,17 +2288,14 @@ describe("FormView's templates as today's chips", () => {
     expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
     const chip = inside(value).getByRole("button", { name: "Project Name: acme" })
     expect(chip.title).toBe("Project Name: The value of Project Name. Click to enter a value.")
-    // Today's look: a mono chip with the link icon, in a box a text box's size.
     expect(chip.className).toContain("font-mono")
     expect(chip.className).toContain("bg-muted")
     expect(chip.querySelector("svg")).not.toBeNull()
     expect(screen.queryByRole("textbox", { name: "Bucket Name" })).toBeNull()
-    // It holds its default, so it has no Reset.
     expect(screen.queryByRole("button", { name: "Reset Bucket Name to its default" })).toBeNull()
   })
 
   const ALIAS = "acme-{{ .outputs.make_id.account_id }}"
-  /** Account Alias, whose default reads make_id's output account_id. */
   const alias = (
     state: unknown,
     rest: Partial<Omit<FieldView, "name" | "type">> = {},
@@ -2422,8 +2324,6 @@ describe("FormView's templates as today's chips", () => {
     const link = goTo()
     expect(link.getAttribute("href")).toBe("#runbook-block-make_id")
     expect(link.title).toBe("make_id.account_id: Waiting for make_id to run. Click to go to it.")
-    // Today's yellow chip, which reads as a link: a pointer, and a ring when it has focus,
-    // with no underline on hover, as the runbook's prose gives a link.
     expect(link.className).toContain("bg-warning-muted")
     expect(link.className).toContain("font-mono")
     expect(link.className).toContain("cursor-pointer")
@@ -2460,9 +2360,7 @@ describe("FormView's templates as today's chips", () => {
       await user.keyboard("{Enter}")
       expect(scrolled).toEqual([toBlock, toBlock])
       expect(globalThis.document.activeElement).toBe(frame)
-      // Following it types nothing.
       expect(engine.partsSent).toEqual([])
-      // The pencil puts a box, empty, in the chip's place; Escape puts the link back.
       await user.click(
         screen.getByRole("button", { name: "Enter a value in place of make_id.account_id" }),
       )
@@ -2506,7 +2404,6 @@ describe("FormView's templates as today's chips", () => {
     const user = userEvent.setup()
     const engine = lateEngine([bucket(ready("acme"))])
     engine.page()
-    // Escape drops what was typed.
     await user.click(
       inside(group("Bucket Name")).getByRole("button", { name: "Project Name: acme" }),
     )
@@ -2515,7 +2412,6 @@ describe("FormView's templates as today's chips", () => {
     await user.keyboard("zzz{Escape}")
     expect(engine.partsSent).toEqual([])
     expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
-    // Enter keeps it: sent as that part's, and shown in its place before the engine answers.
     await user.click(
       inside(group("Bucket Name")).getByRole("button", { name: "Project Name: acme" }),
     )
@@ -2528,13 +2424,11 @@ describe("FormView's templates as today's chips", () => {
     const fieldReset = () =>
       screen.queryByRole("button", { name: "Reset Bucket Name to its default" })
     expect(fieldReset()).not.toBeNull()
-    // A view from before the answer keeps it.
     await engine.answer()
     await engine.show([bucket(ready("acme"))])
     expect(chips("Bucket Name")).toEqual([["entered", "web"]])
     await engine.show([bucket(typedIn("web"))], 1)
     expect(chips("Bucket Name")).toEqual([["entered", "web"]])
-    // Its own reset links the part again.
     await user.click(screen.getByRole("button", { name: "Reset Project Name" }))
     expect(engine.partsSent.at(-1)).toEqual({
       BucketName: [{ key: "inputs.ProjectName", value: null }],
@@ -2542,7 +2436,6 @@ describe("FormView's templates as today's chips", () => {
     await engine.answer()
     await engine.show([bucket(ready("acme"))], 2)
     expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
-    // The field's Reset links the whole value again, as its default as written.
     await engine.show([bucket(typedIn("web"))], 2)
     await user.click(fieldReset()!)
     expect(engine.sent.at(-1)).toEqual({ BucketName: BUCKET })
@@ -2603,21 +2496,24 @@ describe("FormView's templates as today's chips", () => {
         (note) => note.textContent,
       )
     expect(notes()).toEqual(["This value holds characters no one can see: we[U+202E]b"])
-    // Typed over, the note follows what the box holds.
     await user.click(box("Value for Project Name"))
     await user.keyboard("{End}{Backspace}")
     expect(notes()).toEqual(["This value holds characters no one can see: we[U+202E]"])
     await user.keyboard("{Backspace}")
     expect(notes()).toEqual([])
-    // A value over the cap as JSON stays in the box, with why, and nothing is sent.
-    await user.paste("\\".repeat(600_000))
+    const pasted = overAsJson("\\")
+    expect([
+      pasted.length < LIMITS.maxValuesChars,
+      JSON.stringify(pasted).length > LIMITS.maxValuesChars,
+    ]).toEqual([true, true])
+    await user.paste(pasted)
     await user.keyboard("{Enter}")
     expect(engine.partsSent).toEqual([])
     expect(inside(group("Bucket Name")).getByRole("alert").textContent).toStartWith(
       "Too long to enter: it comes to ",
     )
     expect(inside(group("Bucket Name")).getByRole("alert").textContent).toEndWith(
-      " characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.",
+      ` characters as JSON, more than the ${CAP_SAID} Runbooks takes at once. A quote or a backslash counts as two.`,
     )
   })
 
@@ -2640,7 +2536,6 @@ describe("FormView's templates as today's chips", () => {
     const engine = lateEngine([endpoint()])
     const { container } = engine.page()
     await user.click(inside(group("Endpoint")).getByRole("button", { name: /^mint\.key: / }))
-    // A password box has no textbox role: it is the field's one input.
     const typing = () => group("Endpoint").querySelector("input")
     expect([typing()?.type, typing()?.value, typing()?.getAttribute("aria-label")]).toEqual([
       "password",
@@ -2650,11 +2545,9 @@ describe("FormView's templates as today's chips", () => {
     expect(globalThis.document.activeElement).toBe(typing())
     await user.keyboard(`${SECRET}{Enter}`)
     expect(engine.partsSent).toEqual([{ Endpoint: [{ key: "outputs.mint.key", value: SECRET }] }])
-    // Shown as typed over, in a password box that holds none of it.
     expect(chips("Endpoint")).toEqual([["entered", ""]])
     expect(typing()?.type).toBe("password")
     expect(container.innerHTML).not.toContain(SECRET)
-    // A view that locks the field before the engine answers draws the typed-over chip, its label alone.
     await engine.show([endpoint({ readOnly: "locked" })])
     expect(chips("Endpoint (locked)")).toEqual([["entered", "mint.key"]])
     expect(container.innerHTML).not.toContain(SECRET)
@@ -2690,9 +2583,7 @@ describe("FormView's templates as today's chips", () => {
     )
     await user.keyboard("web{Enter}")
     await engine.answer()
-    // A view read before the answer shows the value typed: the engine has it.
     await engine.show([region, bucket(typedIn("web"))])
-    // So its next, the part linked again by another writer, shows.
     await engine.show([region, bucket(ready("acme"))])
     expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
   })
@@ -2799,12 +2690,10 @@ describe("FormView's templates as today's chips", () => {
     expect(engine.sent).toEqual([{ Greeting: typed }])
     await engine.answer()
     await engine.show([rendered, hosts], 1)
-    // Still in the box: it stays one.
     expect(box("Greeting").value).toBe(typed)
     await user.tab()
     expect(group("Greeting").textContent).toBe("Hello WORLD")
     expect(chips("Greeting")).toEqual([["linked", "Hello WORLD"]])
-    // Its X clears it for a value of the person's own, in a box.
     await user.click(inside(group("Greeting")).getByRole("button", { name: "Clear linked value" }))
     expect(engine.sent.at(-1)).toEqual({ Greeting: "" })
     expect(box("Greeting").value).toBe("")
@@ -2858,7 +2747,6 @@ describe("FormView's templates as today's chips", () => {
     expect(engine.sent.at(-1)).toEqual({ Replicas: "" })
     await user.click(inside(group("Hosts")).getByRole("button", { name: "Clear linked value" }))
     expect(engine.sent.at(-1)).toEqual({ Hosts: [] })
-    // The engine's view of the person's value: it comes to nothing linked.
     const own = field("BucketName", "string", {
       default: BUCKET,
       linkedDefault: true,
@@ -2868,7 +2756,6 @@ describe("FormView's templates as today's chips", () => {
     await engine.show([own, emptied])
     await user.click(screen.getByRole("button", { name: "Reset Bucket Name to its default" }))
     expect(engine.sent.at(-1)).toEqual({ BucketName: BUCKET })
-    // Linked again before the engine answers, with no part to draw until its view holds it.
     expect(screen.queryByRole("textbox", { name: "Bucket Name" })).toBeNull()
     expect(group("Bucket Name").textContent).toBe("")
     await engine.show([bucket(ready("acme"))])
@@ -2903,7 +2790,6 @@ describe("FormView's templates as today's chips", () => {
         },
       ),
     ]).page()
-    // From the keyboard: the Clear button has the focus, and Enter presses it.
     const clear = async (name: string) => {
       inside(group(name)).getByRole("button", { name: "Clear linked value" }).focus()
       await user.keyboard("{Enter}")
@@ -2918,7 +2804,6 @@ describe("FormView's templates as today's chips", () => {
     expect(globalThis.document.activeElement).toBe(box("Hosts"))
     await clear("Tags")
     expect(globalThis.document.activeElement).toBe(box("Tags"))
-    // A control that is a group: the first thing in it a person presses.
     await clear("AWS Accounts")
     expect(globalThis.document.activeElement).toBe(
       inside(group("AWS Accounts")).getByRole("button", { name: "Add" }),
@@ -2951,7 +2836,6 @@ describe("FormView's templates as today's chips", () => {
     expect(box("Project Name").value).toBe("acme")
     expect(group("Region (locked)").textContent).toBe("eu-west-1")
     expect(screen.queryByRole("button", { name: "Clear linked value" })).toBeNull()
-    // Its chip can't be typed over.
     expect(chips("Region (locked)")).toEqual([["linked", "eu-west-1"]])
     expect(inside(group("Region (locked)")).queryByRole("button")).toBeNull()
   })

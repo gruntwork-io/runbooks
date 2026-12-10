@@ -1,9 +1,3 @@
-/**
- * The cold render against the vendored boilerplate CLI itself
- * (`just fetch-boilerplate`, resources/bin): what a template may do, and
- * what it may not, is the CLI's behaviour, so only the real CLI can show it.
- * Each test renders in a temp folder of its own and removes it.
- */
 import { afterEach, describe, expect, it } from "bun:test"
 import {
   existsSync,
@@ -32,16 +26,11 @@ const BINARY = path.resolve(
   process.platform === "win32" ? "boilerplate.exe" : "boilerplate",
 )
 
-/** The cold render touches no WASM. */
 const noWasm: WasmRuntimeShape = {
   renderTemplate: () => Effect.die("the cold render does not use WASM"),
   renderPreview: () => Effect.die("the cold render does not use WASM"),
 }
 
-/**
- * The real spawner, with every proxy at a closed port: a template the CLI
- * would fetch, were the check to let one through, fails without the network.
- */
 const offlineSpawner = Layer.effect(
   ProcessSpawner,
   Effect.gen(function* () {
@@ -72,11 +61,7 @@ const renderer = wasmBoilerplate({
   ),
 )
 
-/**
- * `renderer`, whose CLI is stopped past 256 MiB, so that a render the
- * template makes outgrow that is stopped in the first tenth of a second it
- * takes, not once it has the 4 GB it takes to finish.
- */
+/** The CLI is stopped past 256 MiB, so a runaway render stops in 0.1 s, not after the 4 GB it takes to finish. */
 const lowLimitRenderer = wasmBoilerplate({
   path: BINARY,
   whenMissing: "Run `just fetch-boilerplate` before these tests.",
@@ -104,7 +89,6 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-/** Each file under `folder`, by its path in it, with its text. */
 const filesIn = (folder: string): Record<string, string> =>
   existsSync(folder)
     ? Object.fromEntries(
@@ -118,34 +102,21 @@ const filesIn = (folder: string): Record<string, string> =>
     : {}
 
 interface Rendered {
-  /** The temp folder that holds the template, the output folder and nothing else. */
   readonly root: string
   readonly out: string
   readonly result: Result.Result<void, RenderError | OutputFolderNotEmptyError>
 }
 
-/**
- * Renders a template of `files` (each by its path in the template's folder)
- * into an empty output folder, both in a temp folder of the test's own.
- */
 async function render(
   files: Record<string, string> | ((root: string) => Record<string, string>),
   variables: Record<string, unknown> = {},
-  /** Runs before the render, with the temp folder and the output folder's path. */
   prepare?: (root: string, out: string) => void,
-  /**
-   * Whether the render is given a folder it may read that holds the
-   * template's, as the `<Template>` block gives its copy of the runbook's
-   * files: `read/` in the temp folder, with the template at `read/template`.
-   */
   withReadRoot = false,
-  /** The renderer to render with. */
   using: typeof renderer = renderer,
 ): Promise<Rendered> {
   if (!existsSync(BINARY))
     throw new Error(`${BINARY} is missing: run \`just fetch-boilerplate\` before these tests.`)
-  // A `.` in the folder's path, as a home folder's may hold: a template-url
-  // from `{{ templateFolder }}` is local whatever the folder is called.
+  // A `.` in the folder's path, as a home folder's may hold: a template-url from templateFolder stays local.
   const root = mkdtempSync(path.join(os.tmpdir(), "boilerplate.cli-"))
   roots.push(root)
   const read = withReadRoot ? path.join(root, "read") : root
@@ -168,9 +139,6 @@ async function render(
 }
 
 describe("the cold render, against the vendored boilerplate CLI", () => {
-  // `repeat` builds a gigabyte in one call, and the CLI holds it whole
-  // while it renders: the memory limit stops it, which no folder
-  // measure or time limit can in time.
   it("stops a render that holds more memory than it may, and fails saying so, with nothing written", async () => {
     const { out, result } = await render(
       { "boilerplate.yml": "variables: []\n", "big.txt": '{{ repeat 1000000 (repeat 1000 "x") }}' },
@@ -197,8 +165,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(filesIn(out)).toEqual({ "hello.txt": "Hello, world!\n" })
   })
 
-  // The cold path passed --no-shell but not --no-hooks, so a `hooks:`
-  // command ran.
   it("never runs a template's hooks, before or after", async () => {
     const config = [
       "variables: []",
@@ -242,12 +208,9 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     }
     const { out, result } = await render(files)
     if (Result.isFailure(result)) throw new Error(result.failure.message)
-    // Each hook would make its marker: sub/dep-before and dep-after.
     expect(filesIn(out)).toEqual({ "a.txt": "a\n", "sub/d.txt": "d\n" })
   })
 
-  // The check reads only the names that
-  // hold `{{`, so a link already in the output folder led a plain name out.
   describe("renders only into an output folder that is empty or not there yet", () => {
     it("refuses one that holds a link, naming it, before a plain name is written through the link", async () => {
       const { root, out, result } = await render(
@@ -281,14 +244,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
   })
 
   describe("keeps every file a dependency writes inside the output folder", () => {
-    // A dependency's `output-folder: ../x` escapes the output folder: the
-    // CLI joins a dependency's output-folder
-    // to its parent's and writes there, wherever that is.
-    /**
-     * A template whose one dependency, `dep`, writes into `outputFolder`. It
-     * is inside the template's folder, as the `<Template>` block's copy of
-     * that folder holds it, and the template's own render skips it.
-     */
     const withDependency = (outputFolder: string, more: Record<string, string> = {}) => ({
       "boilerplate.yml": [
         "variables:",
@@ -359,7 +314,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
     })
 
-    /** `withDependency`'s template, writing into `./sub`, whose dependency's own dependency writes into `{{ .Name }}`. */
     const withDeeper = () =>
       withDependency("./sub", {
         "parts/dep/boilerplate.yml": [
@@ -417,12 +371,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect([existsSync(out), existsSync(path.join(root, "escaped"))]).toEqual([false, false])
     })
 
-    /**
-     * `withDependency`'s template, its dependency writing into
-     * `{{ .__each__ }}` once for each of `items`: listed in its `for_each`, or
-     * the value of the list variable `Items` its `for_each_reference` names.
-     * The template and the values to render it with.
-     */
     const forEach = (by: "for_each" | "for_each_reference", items: ReadonlyArray<string>) => {
       const files = withDependency("{{ .__each__ }}")
       if (by === "for_each") {
@@ -459,7 +407,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       },
     )
 
-    /** `withDependency`'s template, writing into `./src`, with its dependency rendered from `url`. */
     const fromUrl = (url: string) => {
       const files = withDependency("./src")
       files["boilerplate.yml"] = files["boilerplate.yml"].replace(
@@ -469,10 +416,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       return files
     }
 
-    // The CLI fetches each of these (probed offline through a closed proxy:
-    // a clone, a Bitbucket API lookup, an S3 or a GCS request). Its own
-    // dependencies cannot be read before it is fetched. The refusal quotes
-    // each as written, but for a query value (see the redaction cases below).
     it.each([
       [
         "git::https://example.invalid/templates.git//dep?ref=v1",
@@ -513,9 +456,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect(existsSync(out)).toBe(false)
     })
 
-    // A template-url may hold a token as its userinfo (`x-access-token:…@`),
-    // and go-getter takes credentials in the query (`sshkey`,
-    // `aws_access_key_secret`, a signed URL's signature).
     it.each([
       [
         "https://user:FAKESECRET1234@github.com/o/r?sshkey=FAKESECRET5678",
@@ -537,13 +477,11 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
         "a url it cannot fill in",
         'renders "https://<redacted>@{{ .Host }}/o/r?sshkey=<redacted>", which Runbooks cannot check',
       ],
-      // The userinfo ends at the last `@`: a password may hold one.
       [
         "https://user:FAKESECRET1234@FAKESECRET5678@github.com/o/r",
         "a url whose password holds a `@`",
         'renders "https://<redacted>@github.com/o/r", which the boilerplate CLI may fetch',
       ],
-      // A `@` after the first `?` is in the query: all after the `@` is query too.
       [
         "https://github.com/o/r?sshkey=FAKESECRET1234@FAKESECRET5678",
         "a url whose query holds a `@`",
@@ -569,10 +507,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect(existsSync(out)).toBe(false)
     })
 
-    /**
-     * `fromUrl`'s template, and another `dep` beside the template's folder:
-     * outside it, where the `<Template>` block's copy of the folder has none.
-     */
     const besideIt = (url: string) => ({
       ...fromUrl(url),
       "../dep/boilerplate.yml": "variables: []\n",
@@ -592,7 +526,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     })
 
     it("refuses an absolute template-url outside the template's folder", async () => {
-      // A folder name with no `.`, which the CLI reads as local.
       const elsewhere = mkdtempSync(path.join(os.tmpdir(), "boilerplate-outside-"))
       roots.push(elsewhere)
       writeFileSync(path.join(elsewhere, "boilerplate.yml"), "variables: []\n")
@@ -660,9 +593,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect(filesIn(out)).toEqual({ "a.txt": "a\n", [at]: "d\n" })
     })
 
-    // The <Template> block gives the render its copy of the folders Runbooks
-    // read, each at its path in the runbook's folder: a dependency beside the
-    // template renders from there, and one outside it or not there doesn't.
     describe("given the folder Runbooks read", () => {
       it.each(["../dep", "{{ templateFolder }}/../dep", "parts/../../dep"])(
         "renders %p, a dependency beside the template in it",
@@ -710,13 +640,7 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     })
   })
 
-  // A file's or folder's name is a template too: the CLI renders its path,
-  // joins it to the output folder and writes there, `..` and all.
   describe("keeps every file and folder a name writes inside the output folder", () => {
-    /**
-     * Expects the render refused, with `says` in its message, before writing
-     * anything: no output folder, and nothing beside it.
-     */
     const expectRefused = ({ root, result }: Rendered, says: string) => {
       expect(readdirSync(root)).toEqual(["template"])
       const message = Result.isFailure(result) ? result.failure.message : "rendered"
@@ -725,17 +649,11 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect(message).not.toContain("escaped")
     }
 
-    /** A template of one file, named `name`. */
     const named = (name: string, config = "variables: []\n") => ({
       "boilerplate.yml": config,
       [name]: "x\n",
     })
 
-    /**
-     * A template whose one dependency, `dep` in `parts`, which the template
-     * skips, writes into `sub` and holds the file `name`. `entry` is more of
-     * the dependency's entry, `config` its boilerplate.yml.
-     */
     const withNamed = (name: string, { entry = "", config = "variables: []\n" } = {}) => ({
       "boilerplate.yml": `variables: []\nskip_files:\n  - path: "parts/**"\ndependencies:\n  - name: dep\n    template-url: ./parts/dep\n    output-folder: sub\n${entry}`,
       "parts/dep/boilerplate.yml": config,
@@ -791,9 +709,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expectRefused(await render(named(name, config), variables), "cannot check before rendering")
     })
 
-    // Probed: the CLI skips every file under `parts/**` or `./parts/**`, at
-    // any depth, and renders no name there. By `parts` or `parts/` it skips
-    // the folder but not its files, and an `if` that is false skips nothing.
     it.each([
       ['  - path: "parts"', "a bare folder"],
       ['  - path: "parts/"', "a folder and a slash"],
@@ -882,7 +797,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     )
 
     it("writes each name as the CLI fills it in, inside the output folder", async () => {
-      // `..` leaves the dependency's own folder, `sub`, but not the output folder.
       const files = withNamed("{{ .Up }}/{{ .__each__ }}.txt", {
         entry: '    for_each: ["i1", "i2"]\n',
       })
@@ -910,12 +824,7 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     }, 60_000)
   })
 
-  // A block output's value holding `{{ }}` was evaluated: the CLI renders
-  // every var-file value and map key as a
-  // template, and `outputs` reached it verbatim, so a value a script
-  // published could call `env` or `include` any file.
   describe("gives a template every value as data, never as a template", () => {
-    /** The file a `shell` value would make, were it run. */
     const MARKER = path.join(os.tmpdir(), `runbooks-shell-marker-${process.pid}`)
     const SHELL = `{{ shell "touch" "${MARKER}" }}`
     const INCLUDE = '{{ include "/etc/hosts" }}'
@@ -963,8 +872,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       )
     })
 
-    // A name a value holding `{{` fills in is one the check can't know the
-    // CLI's rendering of, so it is refused before the CLI runs.
     it.each([
       ["{{ .A }}.txt", SHELL],
       ["{{ .A }}.txt", INCLUDE],

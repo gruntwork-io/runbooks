@@ -7,9 +7,6 @@ import { fakeMain, type FakeMain } from "../fakeMain.ts"
 import { makeWindowCommands } from "../palette/windowCommands.ts"
 import { installDom } from "../testDom.ts"
 
-// The logs package's commands (commands.ts) in the window (app.tsx): the
-// Header menu's and the palette's Download logs items, over a main with no
-// runbook open, or with one open whose one block's run wrote `lines`.
 const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("../app.tsx")
@@ -82,7 +79,6 @@ const welcomeMain = () =>
     return undefined
   }, STREAMS)
 
-/** A main with a runbook open, whose one block, `setup`, ran and wrote `lines`. */
 const runbookMain = (lines: ReadonlyArray<string>) =>
   fakeMain((tag) => {
     if (tag === "ListSessions") return [OPEN]
@@ -97,7 +93,6 @@ const runbookMain = (lines: ReadonlyArray<string>) =>
           run: "run-setup",
           offset: 0,
           total: lines.length,
-          // When each line was taken, as main sends it.
           lines: lines.map((text) => ({ stream: "stdout", text, at: "2026-12-03T22:00:14.000Z" })),
         },
       }
@@ -110,7 +105,6 @@ const engineOf = async (main: FakeMain): Promise<EngineClient> => {
   return Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
 }
 
-/** The window over `main`, with its own commands, as the page makes it. */
 async function windowOver(main: FakeMain) {
   const engine = await engineOf(main)
   const Window = () => {
@@ -120,7 +114,6 @@ async function windowOver(main: FakeMain) {
   render(<Window />)
 }
 
-/** The Header menu's items and separators, opened, as their text says them. */
 const menuItems = () =>
   [...screen.getByRole("menu").querySelectorAll("[role=menuitem], [role=separator]")].map((each) =>
     each.getAttribute("role") === "separator"
@@ -128,7 +121,6 @@ const menuItems = () =>
       : `${each.textContent}${each.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
   )
 
-/** The palette's rows, as their text says them, a disabled one marked. */
 const paletteRows = () =>
   within(screen.getByRole("dialog", { name: "Command Palette" }))
     .queryAllByRole("option")
@@ -137,10 +129,6 @@ const paletteRows = () =>
         `${option.textContent}${option.getAttribute("aria-disabled") === "true" ? " (disabled)" : ""}`,
     )
 
-/**
- * Runs `run`, and gives what the page handed the browser to download
- * meanwhile: each file's name, type and bytes.
- */
 async function downloading(run: () => Promise<void>) {
   const saved: { name: string; type: string; bytes: Promise<ArrayBuffer> }[] = []
   const blobs = new Map<string, Blob>()
@@ -172,7 +160,6 @@ async function downloading(run: () => Promise<void>) {
   }
 }
 
-/** The names of the files in the zip `bytes` hold. */
 const filesIn = async (bytes: Promise<ArrayBuffer>) =>
   Object.keys((await JSZip.loadAsync(await bytes)).files)
 
@@ -210,7 +197,6 @@ describe("the logs' Download logs items", () => {
       "Download logs (Raw) (disabled)",
       "Download logs (JSON) (disabled)",
     ])
-    // The runbook's places stay published beside its logs.
     expect(rows).toContain("Find in page…Ctrl+F")
   })
 

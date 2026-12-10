@@ -1,15 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
+import { numberDeclared } from "../e2e/declared.ts"
 
-/**
- * The rules every workflow in .github/workflows keeps, read from the files:
- * what a job may hold, and what a step leaves behind.
- */
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** `value`'s `key`, when `value` is a map. */
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
 
 const DIR = path.join(import.meta.dir, "../.github/workflows")
@@ -19,13 +15,11 @@ const FILES = readdirSync(DIR)
 
 const parse = (file: string): unknown => Bun.YAML.parse(readFileSync(path.join(DIR, file), "utf8"))
 
-/** Each job of a workflow, by its id. */
 const jobsOf = (file: string): ReadonlyArray<readonly [string, unknown]> => {
   const jobs = at(parse(file), "jobs")
   return isRecord(jobs) ? Object.entries(jobs) : []
 }
 
-/** A job's steps. */
 const stepsOf = (job: unknown): ReadonlyArray<unknown> => {
   const steps = at(job, "steps")
   return Array.isArray(steps) ? steps : []
@@ -46,8 +40,32 @@ describe("the workflows' jobs", () => {
   })
 })
 
+describe("the workflows' step limits", () => {
+  it("fit in their job's limit, which is more than the steps' own add up to", () => {
+    const stepLimit = (step: unknown) => {
+      const limit = at(step, "timeout-minutes")
+      return typeof limit === "number" ? limit : 0
+    }
+    const limits = FILES.flatMap((file) =>
+      jobsOf(file).map(([name, job]) => ({
+        job: `${file} ${name}`,
+        limit: Number(at(job, "timeout-minutes")),
+        steps: stepsOf(job).reduce((sum: number, step) => sum + stepLimit(step), 0),
+      })),
+    )
+    expect(limits.some(({ steps }) => steps > 0)).toBe(true)
+    expect(limits.filter(({ limit, steps }) => !(limit > steps)).map(({ job }) => job)).toEqual([])
+  })
+
+  it("give the runbook tests' job longer than the baseline gate gives its own run of them", () => {
+    const job = jobsOf("test.yml").find(([name]) => name === "test-runbooks")?.[1]
+    expect(Number(at(job, "timeout-minutes")) * 60_000).toBeGreaterThan(
+      numberDeclared("baseline/gate/fixtures.ts", "RUN_TIMEOUT_MILLIS"),
+    )
+  })
+})
+
 describe("the workflows' checkouts", () => {
-  /** Each checkout step, as `<file> <job>`, with whether it keeps the token in .git/config. */
   const checkouts = FILES.flatMap((file) =>
     jobsOf(file).flatMap(([job, body]) =>
       stepsOf(body)

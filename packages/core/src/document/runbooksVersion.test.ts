@@ -7,11 +7,9 @@ describe("versionProblem", () => {
     [">= 0.28", "1.0.0"],
     ["~> 0.28", "0.31.2"],
     [">= 0.28, < 1", "0.29.0"],
-    // A pre-release or build counts as its release.
     [">= 0.28", "0.28.0-rc.1"],
     [">= 0.36", "0.36.0-beta.1"],
     [">= 0.36", "0.36.0-beta.12"],
-    // A version that isn't numbers, which no release has, meets any requirement.
     [">= 0.28", "dev"],
   ])("is undefined when %s is met by %s", (requirement, version) => {
     expect(versionProblem(requirement, version)).toBeUndefined()

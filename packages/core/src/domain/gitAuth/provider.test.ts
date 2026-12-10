@@ -26,13 +26,6 @@ import {
 } from "./provider.ts"
 import { type GitProvider, normalizeHost } from "./request.ts"
 
-// The in-process git provider over services of the test's own: a check that
-// records where each token went and answers as a host would, a scripted
-// device flow, and the CLIs' logins as data. What reaches the network or a
-// CLI is the services' (live.ts), tested over stand-ins in
-// packages/platform-node/src/integration/credential/git.test.ts.
-
-/** A token the fake hosts take, and who it is. */
 const TOKENS: Readonly<Record<string, string>> = {
   "fake-github-token-0001": "octocat",
   "fake-ghes-token-0001": "hubber",
@@ -41,12 +34,10 @@ const TOKENS: Readonly<Record<string, string>> = {
 }
 
 interface Seen {
-  /** Each check: provider, host and token. */
   readonly checks: Array<readonly [GitProvider, string, string]>
   readonly polls: Array<number>
   readonly started: Array<readonly [string, ReadonlyArray<string>, string]>
   readonly cli: Array<readonly [GitProvider, string]>
-  /** Each provider whose CLI was asked which hosts it is logged into. */
   readonly hosts: Array<GitProvider>
 }
 
@@ -54,18 +45,14 @@ interface Options {
   readonly settings?: Readonly<Record<string, string>>
   readonly environment?: Readonly<Record<string, string>>
   readonly polls?: ReadonlyArray<OAuthPollResult>
-  /** What the host answers as the device flow starts: its poll interval and the code's expiry, in seconds. */
   readonly started?: { readonly interval?: number; readonly expiresIn?: number }
   readonly cliTokens?: Readonly<Record<string, string>>
   readonly cliHosts?: Partial<Record<GitProvider, ReadonlyArray<string>>>
-  /** The host each CLI uses when none is named, as glab's config says. */
   readonly cliDefaultHost?: Partial<Record<GitProvider, string>>
-  /** glab's config.yml, which says the hosts glab reaches over http (`api_protocol`). */
   readonly glabConfig?: string
   readonly expired?: boolean
   readonly scopes?: ReadonlyArray<string>
   readonly faceValue?: boolean
-  /** How long each check takes before the host answers, on the clock. */
   readonly checkTakes?: Duration.Input
 }
 
@@ -79,10 +66,8 @@ const config = (options: Options): ProviderConfig => ({
   settings: options.settings ?? {},
 })
 
-/** The polls after which the fake host declines. */
 const MAX_FAKE_POLLS = 1_000
 
-/** A provider over the test's services, and what it asked of them. */
 const open = async (options: Options = {}) => {
   const seen: Seen = { checks: [], polls: [], started: [], cli: [], hosts: [] }
   const polls = [...(options.polls ?? [])]
@@ -119,7 +104,6 @@ const open = async (options: Options = {}) => {
       poll: () =>
         Effect.gen(function* () {
           seen.polls.push(yield* Clock.currentTimeMillis)
-          // A host that declines once polled this often, so a loop that doesn't wait still ends.
           if (seen.polls.length > MAX_FAKE_POLLS) return { _tag: "Denied" as const }
           return polls.shift() ?? { _tag: "Pending" }
         }),
@@ -129,7 +113,6 @@ const open = async (options: Options = {}) => {
         seen.cli.push([provider, host])
         return Option.map(Option.fromUndefinedOr(options.cliTokens?.[host]), Redacted.make)
       }),
-    // The app's own gate (live.ts), over glab's config as the test gives it.
     glabMaySend: (target, host) =>
       mayAutoSendGlabToken(target, host).pipe(
         Effect.provide(
@@ -181,7 +164,6 @@ const pins = (given: Record<string, string>): Constraints => ({ pins: given, req
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect))
 
-/** Where detect found a login, and the identity's provider, host and principal; or none. */
 const found = async (
   provider: CredentialProvider,
   sources: ReadonlyArray<ResolvedSource>,
@@ -201,7 +183,6 @@ const found = async (
   })
 }
 
-/** What env gives, by name: each value, revealed, with where it goes. */
 const envOf = async (provider: CredentialProvider) => {
   const env = await Effect.runPromise(provider.env)
   return Object.fromEntries(
@@ -466,7 +447,6 @@ describe("the git provider's detection", () => {
     expect(first.seen.cli).toEqual([["github", "github.com"]])
   })
 
-  /** gitlab.com and the next `count - 1` hosts glab is logged into, each holding a token GitLab refuses. */
   const refusingHosts = (count: number) => {
     const others = Array.from({ length: count - 1 }, (_, i) => `gitlab${i + 1}.corp.example`)
     const tokens = Object.fromEntries(
@@ -483,7 +463,6 @@ describe("the git provider's detection", () => {
     }
   }
 
-  /** The error detection fails with: it must fail. */
   const failureOf = async (provider: CredentialProvider) => {
     const result = await run(provider.detect([CLI], NONE))
     if (result._tag === "Success")
@@ -509,7 +488,6 @@ describe("the git provider's detection", () => {
     expect(failure.kind).toBe("accessDenied")
     expect(failure.checked).toEqual({ refused: hosts, unchecked: [] })
     expect(seen.checks.map(([, host]) => host)).toEqual(hosts)
-    // The first refusal in its own words, ended, then each other host named.
     expect(failure.message).toStartWith(`${hosts[0]} refused it. `)
     for (const host of hosts) expect(failure.message).toContain(host)
     for (const token of tokens) expect(Bun.inspect(failure)).not.toContain(token)
@@ -554,8 +532,6 @@ describe("the git provider's detection", () => {
   })
 
   it("names at most MAX_CHECKED_TARGETS hosts refused, counting the rest, and every one a source refuses for both providers", async () => {
-    // The CLI is logged into github.com, gitlab.com and four more hosts of
-    // each, and every host refuses its token: ten refusals at one source.
     const ghes = Array.from({ length: MAX_HOSTS_PER_SOURCE - 1 }, (_, i) => `ghes${i + 1}.example`)
     const gitlab = refusingHosts(MAX_HOSTS_PER_SOURCE)
     const options = {
@@ -570,7 +546,6 @@ describe("the git provider's detection", () => {
     const github = ["github.com", ...ghes]
     const both = await failureOf((await open(options)).provider)
     expect(both.checked).toEqual({ refused: [...github, ...gitlab.hosts], unchecked: [] })
-    // A refused GITHUB_TOKEN before them makes eleven.
     const eleven = await open({ ...options, environment: { GITHUB_TOKEN: "fake-revoked-env" } })
     const result = await run(eleven.provider.detect([ENV, CLI], NONE))
     if (result._tag === "Success") throw new Error("detection did not fail")
@@ -613,7 +588,6 @@ describe("the git provider's detection", () => {
   })
 
   it("cuts an instance URL longer than MAX_TARGET_CHARS where it names it, refused or unchecked", async () => {
-    // Labels of 60 characters: a name of 251, within DNS's 253, whose instance URL is 259.
     const long = (tag: string) => `${`${tag}`.padEnd(60, "x")}.`.repeat(4) + "example"
     const others = [
       "gitlab1.corp.example",
@@ -640,8 +614,6 @@ describe("the git provider's detection", () => {
   })
 
   it("stops at its 2-minute deadline, and names the hosts it left unchecked, the one it was checking first", async () => {
-    // Each host takes 50 seconds to refuse: two are refused by 100 seconds, and the
-    // third is still being checked at 120.
     const { options, hosts } = refusingHosts(4)
     const { provider, seen } = await open({ ...options, checkTakes: "50 seconds" })
     const timed = await Effect.runPromise(
@@ -714,9 +686,6 @@ describe("the git provider's detection", () => {
     })
   })
 
-  // A host the person picks in the form, which the engine pins for a lookup there, binds no token the
-  // runbook's author sent elsewhere: each source's token goes only to the host it is bound to. Fails if a
-  // block's values with no host, which are the public host's, are sent to the host picked.
   it("sends each source's token only to the host it is bound to at a host picked: values that name none are the public host's, unless the block pins that host", async () => {
     const token = "fake-gitlab-token-0001"
     const corp = "gitlab.corp.example"
@@ -726,17 +695,13 @@ describe("the git provider's detection", () => {
       environment: { GITLAB_TOKEN: token },
       cliTokens: { "gitlab.com": token },
     })
-    // At the host picked, neither the values' token nor the environment's, which name no host, nor
-    // glab's for gitlab.com: glab is asked of the host picked alone.
     expect(await found(provider, [bare, ENV, CLI], pins({ host: corp }))).toBe("none")
     expect(seen.checks).toEqual([])
     expect(seen.cli).toEqual([["gitlab", corp]])
-    // At the public host, each is.
     for (const source of [bare, ENV, CLI])
       expect(await found(provider, [source], pins({ host: "gitlab.com" }))).toMatchObject({
         host: "https://gitlab.com",
       })
-    // Values that name the host picked send it there.
     expect(
       await found(
         provider,
@@ -750,13 +715,11 @@ describe("the git provider's detection", () => {
       "https://gitlab.com",
       `https://${corp}`,
     ])
-    // The block pins the host: its values' token goes there, as the author sent it.
     const pinned = await open({ settings: { providers: "gitlab", host: corp } })
     expect(await found(pinned.provider, [bare], pins({ host: corp }))).toMatchObject({
       source: "mint",
       host: `https://${corp}`,
     })
-    // GitHub's the same: values with no host are github.com's.
     const github = await open({ settings: { providers: "github" } })
     expect(
       await found(
@@ -768,8 +731,6 @@ describe("the git provider's detection", () => {
     expect(github.seen.checks).toEqual([])
   })
 
-  // A token sent over http:// goes unencrypted, so only the instance a block
-  // pins, with the runbook's opt-in, gets one.
   it("takes no token from a block's values for a GitLab instance over http://, in any case of the scheme, but at the instance the block pins", async () => {
     const token = "fake-gitlab-token-0001"
     for (const host of [
@@ -783,7 +744,6 @@ describe("the git provider's detection", () => {
       ).toBe("none")
       expect(seen.checks).toEqual([])
     }
-    // The block pins it, which it can over http:// only with allowPlainHttp.
     const lab = "http://gitlab.lab.example"
     const pinned = await open({ settings: { providers: "gitlab", host: lab } })
     expect(
@@ -794,7 +754,6 @@ describe("the git provider's detection", () => {
       ),
     ).toMatchObject({ source: "mint", host: lab })
     expect(pinned.seen.checks).toEqual([["gitlab", lab, token]])
-    // Over https, the values' instance is where the token goes.
     const secure = await open({ settings: { providers: "gitlab" } })
     expect(
       await found(secure.provider, [
@@ -829,8 +788,6 @@ describe("the git provider's detection", () => {
     expect(ci.seen.checks).toEqual([])
   })
 
-  // A refusal that read GITLAB_HOST alone
-  // passed, as no test set glab's other host variables over http://.
   it("reads each of glab's host variables for that refusal, prefixed or not, the first one set winning", async () => {
     const token = "fake-gitlab-token-0001"
     const lab = "gitlab.lab.example"
@@ -839,8 +796,7 @@ describe("the git provider's detection", () => {
       [{ GITLAB_TOKEN: token, GL_HOST: `HTTP://${lab}` }, ENV],
       [{ CI_GITLAB_TOKEN: token, CI_GITLAB_URI: `http://${lab}` }, prefixed("CI_")],
       [{ CI_GITLAB_TOKEN: token, CI_GL_HOST: `http://${lab}` }, prefixed("CI_")],
-      // glab's precedence: the https GITLAB_HOST names the instance, so
-      // the http:// GITLAB_URI under it changes nothing; and the other way.
+      // glab's precedence: an https GITLAB_HOST names the instance, so an http:// GITLAB_URI under it changes nothing.
       [{ GITLAB_TOKEN: token, GITLAB_HOST: lab, GITLAB_URI: `http://${lab}` }, ENV],
       [{ GITLAB_TOKEN: token, GITLAB_URI: `http://${lab}`, GL_HOST: lab }, ENV],
       [{ GITLAB_TOKEN: token, GL_HOST: lab }, ENV],
@@ -920,7 +876,6 @@ describe("the git provider's sign-in", () => {
       GITLAB_HOST: ["gitlab.com", "shown", "env+output"],
       GIT_PROVIDER: ["gitlab", "shown", "output"],
     })
-    // The block pins the instance, which it can over http:// only with allowPlainHttp.
     const http = await open({ settings: { providers: "gitlab", host: "http://gitlab.local:8080" } })
     await kindOf(
       signInWith(
@@ -964,10 +919,6 @@ describe("the git provider's sign-in", () => {
     expect(signedIn?._tag === "SignedIn" ? signedIn.identity.warnings : "none").toBeUndefined()
   })
 
-  /**
-   * Runs Sign in with GitHub on the test clock, moving it a minute at a
-   * time until the sign-in ends: its result, and the minutes it took.
-   */
   const oauthTimed = (provider: CredentialProvider, constraints: Constraints = NONE) =>
     Effect.runPromise(
       Effect.gen(function* () {
@@ -1029,7 +980,6 @@ describe("the git provider's sign-in", () => {
   it("waits for the code no longer than 15 minutes, whatever expiry the host gives", async () => {
     const { provider, seen } = await open({ started: { expiresIn: 1_000_000_000 } })
     expect(await oauth(provider)).toMatchObject({ failure: { kind: "timedOut" } })
-    // A poll every 5 seconds until the 15th minute, which ends it unpolled.
     expect(seen.polls).toHaveLength(179)
     expect(seen.polls.at(-1)).toBe(895_000)
   })
@@ -1140,7 +1090,6 @@ describe("the git provider's targets and login", () => {
     })
   })
 
-  /** The hosts listed under `under`, each as `[name, badges, whether it is the default]`. */
   const listing = async (under: GitProvider, options: Options) =>
     (
       await Effect.runPromise(
@@ -1148,11 +1097,9 @@ describe("the git provider's targets and login", () => {
       )
     ).map((host) => [host.name, host.foundIn ?? [], host.default === true] as const)
 
-  it("marks the host today's picker starts on: the environment's, else the CLI's own default, else the public host", async () => {
-    // Nothing names one.
+  it("marks the host the picker starts on: the environment's, else the CLI's own default, else the public host", async () => {
     expect(await listing("gitlab", {})).toEqual([["gitlab.com", [], true]])
     expect(await listing("github", {})).toEqual([["github.com", [], true]])
-    // The only login is a self-hosted instance, which the CLI uses by default: gitlab.com is not preselected.
     expect(
       await listing("gitlab", {
         cliHosts: { gitlab: ["gitlab.corp.example"] },
@@ -1162,7 +1109,6 @@ describe("the git provider's targets and login", () => {
       ["gitlab.com", [], false],
       ["gitlab.corp.example", ["glab"], true],
     ])
-    // The CLI's default is gitlab.com, though it is logged into another host too.
     expect(
       await listing("gitlab", {
         cliHosts: { gitlab: ["gitlab.com", "gitlab.corp.example"] },
@@ -1172,7 +1118,6 @@ describe("the git provider's targets and login", () => {
       ["gitlab.com", ["glab"], true],
       ["gitlab.corp.example", ["glab"], false],
     ])
-    // The environment's host comes before the CLI's default.
     expect(
       await listing("gitlab", {
         environment: { GITLAB_HOST: "gitlab.env.example" },
@@ -1193,7 +1138,6 @@ describe("the git provider's targets and login", () => {
       ["github.com", ["gh"], false],
       ["ghes.example.com", ["env"], true],
     ])
-    // A default the CLI names and does not list, or that is no host, leaves the public host.
     expect(
       await listing("gitlab", { cliDefaultHost: { gitlab: "gitlab.unlisted.example" } }),
     ).toEqual([["gitlab.com", [], true]])
@@ -1208,7 +1152,7 @@ describe("the git provider's targets and login", () => {
     ])
   })
 
-  it("lists the host a GITLAB_HOST over http:// names as the https one it is signed in at, badged env and the default, as today's picker lists the bare host", async () => {
+  it("lists the host a GITLAB_HOST over http:// names as the https one it is signed in at, badged env and the default", async () => {
     expect(
       await listing("gitlab", { environment: { GITLAB_HOST: "http://gitlab.plain.example" } }),
     ).toEqual([
@@ -1221,7 +1165,6 @@ describe("the git provider's targets and login", () => {
     const plain = "http://gitlab.plain.example"
     const token = "fake-gitlab-token-0001"
     const listed = await open({ settings: { providers: "gitlab" }, cliHosts: { gitlab: [plain] } })
-    // The CLI lists it, as a hand-edited glab configuration may.
     expect(await listing("gitlab", { cliHosts: { gitlab: [plain] } })).toContainEqual([
       "http://gitlab.plain.example",
       ["glab"],
@@ -1240,7 +1183,6 @@ describe("the git provider's targets and login", () => {
     )
     expect(Bun.inspect(result.failure)).not.toContain(token)
     expect(listed.seen.checks).toEqual([])
-    // The block pins it, and has opted in.
     const pinned = await open({ settings: { providers: "gitlab", host: plain } })
     expect(
       await kindOf(
@@ -1292,7 +1234,6 @@ describe("the git provider's targets and login", () => {
 describe("a host typed at the host level", () => {
   const typed = (provider: CredentialProvider, under: GitProvider, text: string) =>
     run(provider.targets("host", Option.some(under), Option.some(text)))
-  /** The host a typed one names, as the engine then pins it: its id. */
   const hostOf = async (provider: CredentialProvider, under: GitProvider, text: string) => {
     const answer = await typed(provider, under, text)
     if (answer._tag === "Failure") throw new Error(`${text}: ${answer.failure.message}`)
@@ -1300,7 +1241,6 @@ describe("a host typed at the host level", () => {
     if (only === undefined || more.length > 0) throw new Error(`${text}: not one host`)
     return only
   }
-  /** Signs in with a token at the host the engine pins once `text` was typed under `under`. */
   const signedInAt = async (
     provider: CredentialProvider,
     under: GitProvider,
@@ -1342,7 +1282,6 @@ describe("a host typed at the host level", () => {
     const cases = [
       ["github", "GHES.Example.com", { id: "ghes.example.com", name: "ghes.example.com" }],
       ["github", "https://acme.ghe.com/org/repo", { id: "acme.ghe.com", name: "acme.ghe.com" }],
-      // GitHub's client reaches every host over https, as it does a host pin written so.
       ["github", "http://ghes.example.com", { id: "ghes.example.com", name: "ghes.example.com" }],
       ["gitlab", "gitlab.acme.dev", { id: "https://gitlab.acme.dev", name: "gitlab.acme.dev" }],
       [
@@ -1353,7 +1292,6 @@ describe("a host typed at the host level", () => {
     ] as const
     for (const [under, text, host] of cases) {
       expect(await hostOf(provider, under, text)).toEqual(host)
-      // A host pin of the same text names the same host.
       expect(normalizeHost(under, text)).toBe(host.id)
     }
     expect(seen).toEqual({ checks: [], polls: [], started: [], cli: [], hosts: [] })
@@ -1393,8 +1331,6 @@ describe("a host typed at the host level", () => {
     ])
     expect(JSON.stringify(refusals)).not.toContain("SECRET")
     expect(JSON.stringify(refusals).toLowerCase()).not.toContain("gitlab.internal")
-    // The http:// refusal names the two props an author
-    // sets to reach such an instance, and no other refusal names a prop.
     expect(refusals.filter((r) => JSON.stringify(r).includes("instanceUrl"))).toEqual([
       ["invalidParams", OVER_HTTP],
       ["invalidParams", OVER_HTTP],
@@ -1402,7 +1338,6 @@ describe("a host typed at the host level", () => {
     expect(seen.checks).toEqual([])
   })
 
-  // Each was a host, so the token typed next went to it.
   it("refuses a token pasted as a host, a dotless host but localhost, and one over DNS's limits, quoting none of it", async () => {
     const { provider, seen } = await open()
     // Built here, so no secret scanner reads a token in the source.
@@ -1442,7 +1377,6 @@ describe("a host typed at the host level", () => {
       `That looks like a token, ${NOT_GITHUB}${TOKEN}`,
       `That looks like a token, ${NOT_GITLAB}${TOKEN}`,
       `That looks like a token, ${NOT_GITLAB}${TOKEN}`,
-      // No shape tells 64 hex digits from a host, but its one label is over 63.
       `That is ${NOT_GITLAB}.`,
       `That is ${NOT_GITLAB}${DOTLESS}`,
       `That is ${NOT_GITHUB}${DOTLESS}`,
@@ -1450,7 +1384,6 @@ describe("a host typed at the host level", () => {
       `That is ${NOT_GITHUB}.`,
       `That is ${NOT_GITLAB}.`,
     ])
-    // localhost, by name, and an IPv6 literal have no dot and are still hosts.
     expect([
       await hostOf(provider, "github", "localhost:8443"),
       await hostOf(provider, "gitlab", "https://localhost:8443"),
@@ -1466,13 +1399,11 @@ describe("a host typed at the host level", () => {
   it("never gets an environment token that belongs to another host: only the token typed for it goes there", async () => {
     const { provider, seen } = await open({
       settings: { providers: "gitlab" },
-      // Bound to gitlab.com, the default: GITLAB_HOST names no other.
       environment: {
         GITLAB_TOKEN: "fake-gitlab-token-0001",
         GITLAB_ACCESS_TOKEN: "fake-github-token-0001",
       },
     })
-    // The engine detects first, from the block's own sources and pins, then the person types a host.
     expect(await found(provider, [ENV], NONE)).toMatchObject({ host: "https://gitlab.com" })
     expect(await signedInAt(provider, "gitlab", "gitlab.acme.dev", "fake-scoped-token-0001")).toBe(
       "succeeded",
@@ -1501,7 +1432,6 @@ describe("a host typed at the host level", () => {
     expect(await signedInAt(provider, "github", "ghes.acme.dev", "fake-ghes-token-0001")).toBe(
       "succeeded",
     )
-    // glab was asked for gitlab.com's token alone, and gh for none.
     expect(seen.cli).toEqual([["gitlab", "gitlab.com"]])
     expect(seen.checks).toEqual([
       ["gitlab", "https://gitlab.com", "fake-gitlab-token-0001"],
@@ -1532,10 +1462,6 @@ describe("a host typed at the host level", () => {
       first: ["OpenUrl"],
       started: [["Iv1.own", ["repo"], "ghes.acme.dev"]],
     })
-    // Another host's app, github.com's own (a string oauthClientId on a
-    // block that pins no host), and none are not this host's. The words
-    // hold for each, where they named the block's
-    // oauthClientId as what was missing.
     const refused = {
       first: [
         "invalidParams",
@@ -1554,7 +1480,6 @@ describe("a host typed at the host level", () => {
     const saved = Object.fromEntries(
       Object.entries(await envOf(before.provider)).map(([name, [value]]) => [name, value ?? ""]),
     )
-    // A resumed session opens the block's provider anew, and detects from its saved values.
     const after = await open({
       settings: { providers: "gitlab" },
       environment: { GITLAB_TOKEN: "fake-gitlab-token-0001" },
@@ -1573,7 +1498,7 @@ describe("a host typed at the host level", () => {
 })
 
 describe("runbooks test's git provider, at face value", () => {
-  it("takes RUNBOOKS_GITHUB_TOKEN first for github.com, as today's test runner, and names no user", async () => {
+  it("takes RUNBOOKS_GITHUB_TOKEN first for github.com, and names no user", async () => {
     const { provider } = await open({
       faceValue: true,
       environment: {

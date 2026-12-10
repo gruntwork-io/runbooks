@@ -17,11 +17,7 @@ const SECRET = "s3cr3t-value"
 const outputs: OutputValues = { user: "alice", token: sensitiveOutput(SECRET) }
 
 describe("a sensitive output", () => {
-  // Every way a consumer might print or serialize the outputs, without
-  // knowing any of them is sensitive
   it("never shows its value when the outputs are printed or serialized", () => {
-    // A consumer that doesn't know the value is sensitive holds it as unknown.
-    // A template literal converts it as String() does.
     const seen: unknown = outputs.token
     expect(String(seen)).toBe("<redacted>")
     expect([seen].join("")).toBe("<redacted>")
@@ -47,7 +43,6 @@ describe("a sensitive output", () => {
     expect(maskOutputs(outputs)).toEqual({ user: "alice", token: "<redacted>" })
   })
 
-  // An empty value reveals nothing, and a masked `{{ if }}` then takes the same branch as the real one
   it("shows as empty through maskOutput when its value is empty", () => {
     const empty = sensitiveOutput("")
     expect(isSensitiveOutput(empty)).toBe(true)

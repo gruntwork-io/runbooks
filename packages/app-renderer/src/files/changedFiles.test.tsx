@@ -1,18 +1,14 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { markedOneLine, RepositoryChanges } from "@runbooks/core/protocol"
-import { installDom } from "../testDom.ts"
+import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
 
-// The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
 const { ChangedFiles } = await import("./changedFiles.tsx")
 const { proportionOf } = await import("./diffCard.tsx")
 const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-
-// A repository's Changed files view, from what the engine read, decoded as
-// the window decodes main's answer.
 
 afterEach(cleanup)
 
@@ -24,7 +20,6 @@ const context = (text: string) => ({ kind: "context", text })
 const addition = (text: string) => ({ kind: "addition", text })
 const deletion = (text: string) => ({ kind: "deletion", text })
 
-/** The checkout the e2e spec edits: one file added, one modified, one deleted. */
 const EDITED = [
   {
     path: "added.txt",
@@ -58,7 +53,6 @@ const EDITED = [
 ]
 
 const card = (path: string) => screen.getByTestId(`diff-file-${path}`)
-/** Each row of a card's diff: its cells' texts. */
 const rows = (path: string) =>
   within(card(path))
     .queryAllByRole("row")
@@ -83,7 +77,6 @@ describe("a repository's changed files", () => {
       "diff-file-main.tf",
       "diff-file-old.txt",
     ])
-    // Each line numbered in the committed version and on disk, as it is in them.
     expect(rows("main.tf")).toEqual([
       ["1", "1", " ", 'provider "aws" {'],
       ["2", "", "-", '  region = "us-east-1"'],
@@ -119,7 +112,6 @@ describe("a repository's changed files", () => {
     expect(card("old.txt").dataset.selected).toBeUndefined()
     expect(rows("main.tf")).toHaveLength(4)
 
-    // Enter picks a file too.
     const old = screen.getByRole("treeitem", { name: "old.txt" })
     old.focus()
     await userEvent.keyboard("{Enter}")
@@ -127,8 +119,6 @@ describe("a repository's changed files", () => {
     expect(item.getAttribute("aria-selected")).toBe("false")
   })
 
-  // An id is never drawn, but the guard reads each one, and a path may hold a tab or a line
-  // break, which an id can't: the id is the path as one line, the invisible characters marked.
   it("gives a card the id of its file's path as one line with each hidden character marked, which its tree item scrolls to", async () => {
     const odd = "in\u202Efra\ty\nz.tf"
     render(
@@ -148,18 +138,9 @@ describe("a repository's changed files", () => {
     expect(id).toBe("diff-file-in[U+202E]fra[U+0009]y[U+000A]z.tf")
     const found = document.getElementById(id)
     expect(found?.tagName).toBe("ARTICLE")
-    // Element's, as testDom.ts stubs it: another prototype's would hide later tests' stubs.
-    const prototype = globalThis.window.Element.prototype
-    const own = prototype.scrollIntoView
-    const scrolled: string[] = []
-    prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this.id)
-    }
-    try {
-      await userEvent.click(screen.getByRole("treeitem", { name: markedOneLine(odd) }))
-    } finally {
-      prototype.scrollIntoView = own
-    }
+    const scrolled = await scrolledTo(() =>
+      userEvent.click(screen.getByRole("treeitem", { name: markedOneLine(odd) })),
+    )
     expect(scrolled).toEqual([id])
   })
 
@@ -207,7 +188,6 @@ describe("a repository's changed files", () => {
       "line 11",
       "line 12",
     ])
-    // Numbered as in each version: one line deleted, one added before it.
     expect(rows("long.txt").at(-1)).toEqual(["13", "13", " ", "line 12"])
   })
 
@@ -244,7 +224,6 @@ describe("a repository's changed files", () => {
     const modules = screen.getByRole("treeitem", { name: "modules" })
     await userEvent.click(modules)
     expect(items()).toEqual(["modules@1:"])
-    // Space opens it again.
     modules.focus()
     await userEvent.keyboard(" ")
     expect(items()).toHaveLength(27)
@@ -297,28 +276,19 @@ describe("a repository's changed files", () => {
   })
 
   it("copies a file's path from its card", async () => {
-    const copied: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: (text: string) => (copied.push(text), Promise.resolve()) },
-    })
-    try {
-      render(<ChangedFiles changes={changesOf(EDITED)} />)
-      await userEvent.click(within(card("main.tf")).getByRole("button", { name: "Copy file path" }))
-      expect(copied).toEqual(["main.tf"])
-      expect((await within(card("main.tf")).findByRole("status")).textContent).toBe("Copied")
-      // As today's: the button's icon is a check mark for a moment, and no word shows.
-      const icon = () =>
-        within(card("main.tf"))
-          .getByRole("button", { name: "Copy file path" })
-          .querySelector("svg")
-          ?.getAttribute("class")
-      expect(icon()).toContain("lucide-check")
-      expect(within(card("main.tf")).getByRole("status").classList.contains("sr-only")).toBe(true)
-      await waitFor(() => expect(icon()).toContain("lucide-copy"), { timeout: 3_000 })
-    } finally {
-      Reflect.deleteProperty(navigator, "clipboard")
-    }
+    const copied = installClipboard()
+    render(<ChangedFiles changes={changesOf(EDITED)} />)
+    await userEvent.click(within(card("main.tf")).getByRole("button", { name: "Copy file path" }))
+    expect(copied).toEqual(["main.tf"])
+    expect((await within(card("main.tf")).findByRole("status")).textContent).toBe("Copied")
+    const icon = () =>
+      within(card("main.tf"))
+        .getByRole("button", { name: "Copy file path" })
+        .querySelector("svg")
+        ?.getAttribute("class")
+    expect(icon()).toContain("lucide-check")
+    expect(within(card("main.tf")).getByRole("status").classList.contains("sr-only")).toBe(true)
+    await waitFor(() => expect(icon()).toContain("lucide-copy"), { timeout: 3_000 })
   })
 })
 

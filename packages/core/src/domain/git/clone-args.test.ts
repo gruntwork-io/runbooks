@@ -3,11 +3,10 @@ import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import { REAL_GIT_TEST_TIMEOUT_MS } from "../../test-utils/realProcessTimeout.ts"
 import { gitCloneArgs } from "./clone-args.ts"
 
-// These tests spawn real git/ssh processes, which a loaded full-suite run can
-// stall past bun's 5 s default; 30 s matches the other real-git tests.
-setDefaultTimeout(30_000)
+setDefaultTimeout(REAL_GIT_TEST_TIMEOUT_MS)
 
 describe("gitCloneArgs", () => {
   it("ends option parsing before the URL and destination", () => {
@@ -62,7 +61,6 @@ describe("gitCloneArgs for a checkout on disk", () => {
   })
 })
 
-// Real git: an option-like URL or ref must never run the command it smuggles.
 describe("gitCloneArgs (real git)", () => {
   let tmp: string
   let source: string
@@ -72,6 +70,7 @@ describe("gitCloneArgs (real git)", () => {
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], {
       cwd,
       stdio: "pipe",
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
     })
 
   beforeEach(() => {
@@ -91,8 +90,6 @@ describe("gitCloneArgs (real git)", () => {
     ["--upload-pack", (m: string) => `--upload-pack=touch ${m}; git-upload-pack`],
     ["-u", (m: string) => `-utouch ${m}; git-upload-pack`],
   ])("takes a %s URL as the repository, not an option", (_label, makeUrl) => {
-    // Without `--` the URL is an option and `source` becomes the repository,
-    // cloned by running the smuggled upload-pack command.
     expect(() => git(tmp, ...gitCloneArgs(makeUrl(marker), source))).toThrow(/does not exist/)
     expect(fs.existsSync(marker)).toBe(false)
   })

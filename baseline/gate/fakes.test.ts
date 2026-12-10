@@ -38,7 +38,6 @@ afterAll(() => {
   for (const root of trees) rmSync(root, { recursive: true, force: true })
 })
 
-/** A tree of `files`, by path, with the tsconfig.packages.json the import graph reads. */
 function treeOf(files: Readonly<Record<string, string>>): string {
   const root = mkdtempSync(path.join(tmpdir(), "baseline-fakes-"))
   trees.push(root)
@@ -190,7 +189,6 @@ describe("the fakes gate's proofs", () => {
     const title = "trusts the CA (the system one)"
     expect(proofHolds(proof(title, "expect(on(true)).toBe(false)"), () => tagged)).toBe(true)
     expect(proofHolds(proof(title, "expect(on(false)).toBe(true)"), () => tagged)).toBe(false)
-    // bun's it( too.
     const itTagged = tagged
       .replace("test(\n", "it(\n")
       .replace('test("removes it"', 'it("removes it"')
@@ -384,8 +382,6 @@ describe("the fakes gate's test cases", () => {
       expect(skipsIn(around)?.length, around).toBeGreaterThan(0)
   })
 
-  // A test focused with `only` runs alone, in Playwright and in `bun test --only`, and leaves each
-  // other test in the file unrun: a case that holds beside it is not one that runs.
   it("flags a test focused with only anywhere in the file, as it leaves this case unrun", () => {
     const flagged = (source: string) => caseFaultOf(source, "holds")?.includes("focused") === true
     for (const focused of [
@@ -400,8 +396,6 @@ describe("the fakes gate's test cases", () => {
       expect(flagged(`${focused}\n${CASE}`), focused).toBe(true)
     }
     expect(caseFaultOf(`${CASE}\n${CASE.replace("holds", "other")}`, "holds")).toBeUndefined()
-    // A word that only ends in `only`, or a call on something else, is none: a receiver that ends
-    // in `it`, another object, an array, and a call in a comment, a block comment or a string.
     for (const other of [
       'const a = [].only("x")',
       'const a = [1].only("x")',
@@ -420,7 +414,6 @@ describe("the fakes gate's test cases", () => {
     expect(why).toContain("focused")
     expect(why).not.toContain("skipped")
     expect(why).toContain('line 4: it.only("other", () => {})')
-    // A skip beside it is still said to be one.
     const both =
       caseFaultOf(`describe.skip("a", () => {\n${CASE}\n})\nit.only("other", () => {})`, "holds") ??
       ""
@@ -476,11 +469,6 @@ describe("the fakes gate's test cases", () => {
 })
 
 describe("the fakes gate's scanner", () => {
-  /**
-   * What codeOf does with each source: "read", the error it throws, or "no
-   * end". Each scans in a bun of its own, killed at `within` ms, so a scan
-   * that never ends fails the test rather than hold it.
-   */
   const scanned = (sources: ReadonlyArray<{ source: string; file?: string }>, within = 5_000) => {
     const fakes = JSON.stringify(path.join(import.meta.dir, "fakes.ts"))
     const script = `const { codeOf } = await import(${fakes}); try { codeOf(process.env.SOURCE ?? "", process.env.FILE || undefined); console.log("read") } catch (error) { console.log(String(error)) }`

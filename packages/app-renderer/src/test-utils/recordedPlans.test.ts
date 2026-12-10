@@ -16,7 +16,6 @@ describe("recordedSummaries", () => {
       'No summary is recorded for the plan folder [{"relativePath":"big/tfplan.json"',
     )
     expect(message).toContain("summaries.json")
-    // The folder's start, and … where it is cut: a whole one is 60 KB.
     expect(message.length).toBeLessThan(1_000)
     expect(message).toContain("…")
   })

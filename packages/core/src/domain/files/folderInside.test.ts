@@ -3,7 +3,6 @@ import path from "node:path"
 import { Result } from "effect"
 import { folderIn, NAME_MAX_BYTES, refusalClause } from "./folderInside.ts"
 
-/** The names `written` lands in below `working`, or its refusal's tag (`Outside`, with `:absolute` for an absolute path). */
 const landed = (working: string, written: string) => {
   const placed = folderIn(working, written)
   if (Result.isSuccess(placed)) return placed.success
@@ -72,7 +71,6 @@ describe("a folder as a Unix working folder reads it", () => {
     expect(landed(UNIX, "..\0")).toBe("HoldsNul")
     expect(landed(UNIX, "x".repeat(NAME_MAX_BYTES))).toEqual(["x".repeat(NAME_MAX_BYTES)])
     expect(landed(UNIX, "x".repeat(NAME_MAX_BYTES + 1))).toBe("NameTooLong")
-    // Bytes, not characters: 85 euro signs are 255 bytes, 86 are 258.
     expect(landed(UNIX, "\u20ac".repeat(85))).toEqual(["\u20ac".repeat(85)])
     expect(landed(UNIX, "\u20ac".repeat(86))).toBe("NameTooLong")
     expect(folderIn(UNIX, "\u20ac".repeat(86))).toEqual(
@@ -131,7 +129,6 @@ describe("a folder as a Windows working folder reads it", () => {
 
 describe("the same rule as the system's own path.resolve, where they agree on what a path is", () => {
   const PARTS = ["a", "b", ".", "..", "", ".git", "x\\y"]
-  /** Every path of up to three of `parts`, joined by `separator`. */
   const paths = (parts: ReadonlyArray<string>, separator: string): ReadonlyArray<string> => {
     const each = parts.map((part) => [part])
     const two = parts.flatMap((a) => parts.map((b) => [a, b]))

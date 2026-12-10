@@ -5,7 +5,6 @@ import { runbookFilesContract, type Tree, treeEntries } from "../test-utils/runb
 
 const FOLDER = "/w/rb"
 
-/** Each folder `file` is in, up to the root. */
 const ancestors = (file: string): ReadonlyArray<string> => {
   const dirs: string[] = []
   for (let dir = path.posix.dirname(file); dir !== "/"; dir = path.posix.dirname(dir))
@@ -24,7 +23,6 @@ runbookFilesContract("in memory", {
     )
     const fileSystem = testFileSystem({}, [], links)
     const made = Effect.gen(function* () {
-      // A mode applies when a file or folder is made, so the folders the tree names come first.
       for (const [relative, entry] of entries) {
         if (entry.kind === "folder") {
           yield* fileSystem.mkdir(

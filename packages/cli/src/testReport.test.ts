@@ -172,7 +172,6 @@ describe("the text report, given words that hold hidden characters", () => {
     expect(text).toContain(`block ${marked}`)
     expect(text).toContain(`said ${marked}`)
     expect(text).toContain(`no ${marked}`)
-    // Each color sequence left is the log's.
     const colours = new RegExp(`${"\u001b"}\\[[0-9;]*m`, "gu")
     expect([...text.matchAll(colours)].map((found) => found[0])).toEqual([
       "\u001b[31m",

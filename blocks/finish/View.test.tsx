@@ -4,10 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { celebrates, FinishView, passedIn } from "./View.tsx"
 
-// What Finish's view draws from its status and props, and when it
-// celebrates. The celebration in a page, and the frame's task view below
-// it, are e2e/finish.spec.ts's.
-
 type Props = Parameters<typeof FinishView>[0]["props"]
 type Markdown = Parameters<typeof FinishView>[0]["markdown"]
 
@@ -36,14 +32,13 @@ describe("Finish's view", () => {
       expect(drawn(status)).toBe("")
   })
 
-  it("once it passes, draws today's success message above its next steps", () => {
-    // The message in today's green; the next steps in their own box, in the text colour.
+  it("once it passes, draws its default success message above its next steps", () => {
     expect(drawn(PASSED)).toMatch(
       /^<div class="mb-3"><p class="mt-0 mb-3 text-sm font-semibold text-success">You finished this runbook!<\/p><div class="[^"]* text-foreground"><p>Next: tell your team.<\/p><\/div><\/div>$/,
     )
   })
 
-  it("says its successMessage in place of today's, as markdown where the window has a tree of it", () => {
+  it("says its successMessage in place of the default, as markdown where the window has a tree of it", () => {
     expect(drawn(PASSED, { successMessage: "Deployed **web**" })).toContain(
       '<p class="mt-0 mb-3 text-sm font-semibold text-success">Deployed **web**</p>',
     )
@@ -63,7 +58,6 @@ describe("when Finish's view celebrates", () => {
 
   it("celebrates going from a status that did not pass to one that does, and for nothing else: not for the first status it draws, a pass among them", () => {
     expect(celebrates(false, true)).toBe(true)
-    // The first status it knows: a block the window finds passed, or draws again passed.
     expect(celebrates(undefined, true)).toBe(false)
     expect(celebrates(true, true)).toBe(false)
     expect(celebrates(false, false)).toBe(false)

@@ -1,18 +1,3 @@
-/**
- * Sets the application menu from every package's entries (`menuEntries`),
- * once the engine serves, with the system items' actions in main:
- *
- * - Open Runbook… asks for a runbook file or folder in the OS's dialog,
- *   starting in the shown runbook's folder, then opens it as a later
- *   launch does, in place of the runbook the window shows: the engine
- *   opens it and closes the one shown before, and main reloads the page,
- *   which shows it (`askToOpenRunbook`).
- * - Close Runbook closes the session the window shows, as the person,
- *   then reloads the page (`closeRunbook`), as the window's Close Runbook
- *   does through main.
- * - An item with a window command sends it to the page, as the person
- *   (`SendWindowCommand`).
- */
 import { app, type BrowserWindow, dialog, Menu } from "electron"
 import { Effect, FiberSet, type Queue, type Scope } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -24,18 +9,13 @@ import { menuEntries } from "./menuEntries.ts"
 import { askToOpenRunbook, closeRunbook } from "./systemMenu.ts"
 
 export interface ApplicationMenuOptions {
-  /** The app's window: the dialog's parent, and the page Close Runbook reloads. */
   readonly window: BrowserWindow
-  /** The runbooks waiting to open, which Open Runbook… adds to. */
   readonly later: Queue.Enqueue<Launch>
   readonly openInBrowser: (url: string) => void
-  /** Main's standard error, one line at a time. */
   readonly log: (line: string) => void
-  /** Installing and uninstalling the `runbooks` command, as the window's buttons do. */
   readonly cli: CliActions
 }
 
-/** Sets the menu, whose actions run until the scope closes. */
 export const serveApplicationMenu = (
   options: ApplicationMenuOptions,
 ): Effect.Effect<void, never, Scope.Scope | EngineServed> =>

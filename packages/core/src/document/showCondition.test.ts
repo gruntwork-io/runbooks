@@ -39,7 +39,6 @@ const result = (...endings: ReadonlyArray<"success" | "warn" | "fail">): ShowCon
   endings: [endings[0] ?? "fail", ...endings.slice(1)],
 })
 
-/** Reads that give the output `value` and no status. */
 const reading = (value: OutputValue | undefined): ConditionReads => ({
   status: () => undefined,
   output: () => value,

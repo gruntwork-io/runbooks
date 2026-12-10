@@ -10,7 +10,6 @@ import { NodeFileSystemLive } from "./NodeFileSystem.ts"
 import { nodeSettingsFile } from "./NodeSettingsFile.ts"
 
 let root = ""
-/** The data folder the entry point would pass: missing until something is written. */
 let data = ""
 let file = ""
 
@@ -95,7 +94,6 @@ describe("the settings file", () => {
   })
 
   it("leaves no temporary file behind when a write fails", async () => {
-    // A folder where the file goes: the rename into place fails.
     nodeFs.mkdirSync(nodePath.join(file, "in-the-way"), { recursive: true })
     const failed = await run((settings) =>
       Effect.flip(settings.replace('{"version":1,"settings":{}}')),
@@ -171,14 +169,14 @@ describe("the settings store over the file", () => {
     })
   })
 
-  it("keeps today's settings on the first start, leaves today's files as they were, and marks them imported, so they aren't read again", async () => {
+  it("keeps 0.35's settings on the first start, leaves 0.35's files as they were, and marks them imported, so they aren't read again", async () => {
     const legacy = nodePath.join(root, "legacy")
     nodeFs.mkdirSync(legacy)
-    const today = {
+    const legacyFiles = {
       "custom-ca.json": JSON.stringify({ path: "/etc/corp/ca.pem" }),
       "theme.json": JSON.stringify({ theme: "dark" }),
     }
-    for (const [name, text] of Object.entries(today))
+    for (const [name, text] of Object.entries(legacyFiles))
       nodeFs.writeFileSync(nodePath.join(legacy, name), text)
     const before = nodeFs.readdirSync(legacy).map((name) => {
       const stat = nodeFs.statSync(nodePath.join(legacy, name))
@@ -211,17 +209,16 @@ describe("the settings store over the file", () => {
         return [name, stat.mtimeMs, stat.mode]
       }),
     ).toEqual(before)
-    for (const [name, text] of Object.entries(today))
+    for (const [name, text] of Object.entries(legacyFiles))
       expect(nodeFs.readFileSync(nodePath.join(legacy, name), "utf8")).toBe(text)
     expect(modeOf(nodePath.join(data, "settings.imported"))).toBe(0o600)
 
-    // A person deletes the settings file: the next start has the defaults, not today's settings.
     nodeFs.rmSync(file)
     expect((await start()).settings).toEqual(DEFAULT_SETTINGS)
     expect(nodeFs.existsSync(file)).toBe(false)
   })
 
-  it("writes nothing while today's files hold only the defaults, and imports them at a later start once they hold a setting", async () => {
+  it("writes nothing while 0.35's files hold only the defaults, and imports them at a later start once they hold a setting", async () => {
     const legacy = nodePath.join(root, "legacy")
     nodeFs.mkdirSync(legacy)
     nodeFs.writeFileSync(nodePath.join(legacy, "theme.json"), JSON.stringify({ theme: "system" }))
@@ -242,7 +239,6 @@ describe("the settings store over the file", () => {
     expect(nodeFs.existsSync(file)).toBe(false)
     expect(nodeFs.existsSync(nodePath.join(data, "settings.imported"))).toBe(false)
 
-    // Today's app, run again, saves a dark theme: the next start imports it.
     nodeFs.writeFileSync(nodePath.join(legacy, "theme.json"), JSON.stringify({ theme: "dark" }))
     expect((await start()).settings).toEqual({ ...DEFAULT_SETTINGS, theme: "dark" })
     expect(JSON.parse(nodeFs.readFileSync(file, "utf8"))).toEqual({

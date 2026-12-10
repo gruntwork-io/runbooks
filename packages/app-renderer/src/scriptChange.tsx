@@ -1,32 +1,3 @@
-/**
- * A block's "Script changed" notice: how the files it names differ on disk
- * from the text the session holds, which the block keeps until they are
- * reloaded (`BlockView.filesOnDisk`), as the old app's `ScriptChangeNotice`
- * showed a script's. The frame draws it in any block that has them,
- * whatever its class, a misconfigured one too, and in instruction mode,
- * where an instruction shows the text the session holds. It folds with its
- * block, as the old app's did.
- *
- * The diff (`script-change-diff`, as the old app's) is each file's hunks,
- * each under the line it starts at on either side, and each line signed as
- * a unified diff signs it: `-` for the text the session holds, `+` for the
- * text on disk, a space for context. A file the session can't take as it
- * is shows why. A file with no hunks differs only in line endings, a final
- * newline or its mode, or is empty, unless a cut diff ends in it.
- *
- * "Reload script" asks the engine, as the person, to take the files at the
- * hash the notice shows (`Following.reload`). It is off while the engine is
- * asked, and once it took them, until the page draws the runbook that holds
- * them, which the session's `DocumentChanged` brings and in which the
- * block shows no notice. Under it, the last answer, while the notice shows
- * the files it was for: they changed again (`NotShown`), and a newer diff
- * follows; the blocks that were running (`Running`), each a link to its
- * frame, since the engine reloads nothing while a block runs and keeps no
- * ask for later; or why the ask failed. A cut diff says beside the button
- * that the button takes the whole change. Instruction mode runs nothing
- * and changes nothing, whatever the block's class: the notice shows its
- * diff with no button, and says how to reload.
- */
 import { Effect } from "effect"
 import { useContext } from "react"
 import type { BlockView, FilesOnDisk } from "@runbooks/core/protocol"
@@ -46,7 +17,6 @@ export function ScriptChange({
 }: {
   readonly block: BlockView["block"]
   readonly onDisk: FilesOnDisk
-  /** The blocks the page draws a frame for, which a running block's id links to. */
   readonly onPage: ReadonlySet<string>
 }) {
   const following = useContext(FollowingContext)
@@ -94,7 +64,6 @@ export function ScriptChange({
   )
 }
 
-/** What the notice says of the last answer, under its button. */
 function Answer({
   answer,
   onPage,
@@ -103,7 +72,6 @@ function Answer({
   readonly onPage: ReadonlySet<string>
 }) {
   switch (answer._tag) {
-    // The button is off until the page draws the runbook that took them.
     case "Asking":
     case "Reloaded":
       return null
@@ -137,7 +105,6 @@ function Answer({
   }
 }
 
-/** One file's part of the diff. `cut`: the diff was cut in it. */
 function FileDiff({ file, cut }: { readonly file: FileOnDisk; readonly cut: boolean }) {
   if (file._tag === "Unreadable")
     return (
@@ -167,7 +134,6 @@ function FileDiff({ file, cut }: { readonly file: FileOnDisk; readonly cut: bool
   )
 }
 
-/** What happened to a file, after its path. */
 function changed(change: Changed["change"]): string {
   switch (change) {
     case "modified":
@@ -183,7 +149,6 @@ function changed(change: Changed["change"]): string {
   }
 }
 
-/** A line as a unified diff shows it. */
 function signed(line: DiffLine): string {
   switch (line.kind) {
     case "context":

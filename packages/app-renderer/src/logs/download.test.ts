@@ -3,13 +3,8 @@ import { DateTime } from "effect"
 import type { LogLine } from "@runbooks/core/protocol"
 import { logFile, logFileName, structuredLog } from "./download.ts"
 
-// The files a run's log downloads as. Today's tests (web/src/lib/logs.test.ts)
-// are their specification; logView.test.tsx saves them from the view.
-
-/** When the engine took the line at `index`: a second after the one before it. */
 const at = (index: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 4, 10, 0, index))
 
-/** `at(index)` as the JSON download writes it. */
 const time = (index: number) => `2026-12-04T10:00:0${index}.000Z`
 
 const lines = (...texts: string[]): ReadonlyArray<LogLine> =>
@@ -56,7 +51,6 @@ describe("structuredLog", () => {
       "Starting process\n  Additional detail line 1\n  Additional detail line 2",
       "Next entry",
     ])
-    // An entry keeps the time of the line that started it.
     expect(entries.map((e) => e.timestamp)).toEqual([time(0), time(3)])
   })
 

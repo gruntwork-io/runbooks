@@ -7,37 +7,24 @@ export interface DeviceFlowStart {
   readonly userCode: string
   readonly verificationUri: string
   readonly interval: number
-  /** Seconds until the device code expires (GitHub's default is 900). */
   readonly expiresIn: number
 }
 
-/**
- * What one poll of the device flow answered (RFC 8628 §3.5). A closed set:
- * the person's refusal and an expired device code are answers, not
- * failures. Any other error code fails the call.
- */
 export type OAuthPollResult =
-  /** authorization_pending: the person has not answered yet. */
   | { readonly _tag: "Pending" }
-  /** slow_down: poll less often, every `interval` seconds when GitHub sent one. */
   | { readonly _tag: "SlowDown"; readonly interval?: number }
   | { readonly _tag: "Granted"; readonly token: Redacted.Redacted<string> }
-  /** access_denied: the person declined. */
   | { readonly _tag: "Denied" }
-  /** expired_token: the device code ran out before the person answered. */
   | { readonly _tag: "Expired" }
 
 export interface GitHubOrg {
-  /** GitHub numeric database ID — stable across renames. */
   readonly id: number
   readonly login: string
   readonly name?: string | undefined
 }
 
 export interface GitHubRepo {
-  /** GitHub numeric database ID — stable across renames and transfers. */
   readonly id: number
-  /** Numeric database ID of the owning user or organization. */
   readonly ownerId: number
   readonly name: string
   readonly fullName: string
@@ -52,13 +39,6 @@ export type GitHubTokenType =
   | "github_app"
   | "unknown"
 
-/**
- * Every method takes an optional trailing `host` — the GitHub host to target
- * (`github.com`, a GHES host, or a `<sub>.ghe.com` tenant; a bare host or a
- * URL). It defaults to github.com. A `host` that is given but unparseable
- * FAILS the call rather than falling back to github.com, so a token is never
- * sent to a host other than the one the caller named.
- */
 export interface GitHubClientShape extends ForgeClientShape<GitHubApiError> {
   readonly startOAuthDeviceFlow: (
     clientId: string,

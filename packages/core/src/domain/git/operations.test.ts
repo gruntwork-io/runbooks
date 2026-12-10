@@ -1,6 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { isValidGitURL, deleteBranch, createPullRequest, createMergeRequest } from "./operations.ts"
+import { repositoryChangeSummary } from "../files/changes.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import {
   GitError,
@@ -9,10 +10,6 @@ import {
   PullRequestAlreadyOpen,
 } from "../../errors/index.ts"
 import type { PushAuth, PushOptions } from "../../services/GitClient.ts"
-
-// ---------------------------------------------------------------------------
-// isValidGitURL
-// ---------------------------------------------------------------------------
 
 describe("isValidGitURL", () => {
   it.each([
@@ -34,18 +31,15 @@ describe("isValidGitURL", () => {
     "https://github.com/owner",
     "ftp://github.com/owner/repo",
     "gitlab@gitlab.corp.net:proj.git",
-    // Option-like and remote-helper strings must never reach `git clone`.
     "--upload-pack=x@h:a/b",
     "-oProxyCommand=x@h:a/b",
     "ext::sh@h:a/b",
-    // Option-like or malformed hosts and users
     "-u@github.com:owner/repo",
     "git@-oProxyCommand=evil:owner/repo",
     "https://-evil.example.com/owner/repo",
     "git@github.com@evil.example:owner/repo",
     "git@[evil:owner/repo",
     "git@github.com]:owner/repo",
-    // The scp-like form needs a user (any user, not only git@)
     "github.com:owner/repo",
   ])("returns false for %s", (url) => {
     expect(isValidGitURL(url)).toBe(false)
@@ -59,10 +53,6 @@ describe("isValidGitURL", () => {
     expect(isValidGitURL(url)).toBe(true)
   })
 })
-
-// ---------------------------------------------------------------------------
-// deleteBranch — protected branch guard
-// ---------------------------------------------------------------------------
 
 describe("deleteBranch", () => {
   const protectedBranches = [
@@ -125,10 +115,6 @@ describe("deleteBranch", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// createMergeRequest
-// ---------------------------------------------------------------------------
-
 describe("createMergeRequest", () => {
   const params = {
     owner: "group/subgroup",
@@ -173,12 +159,9 @@ describe("createMergeRequest", () => {
       createMergeRequest("tok", params).pipe(Effect.provide(layer)),
     )
 
-    // git half ran in order, then the MR was opened
     expect(steps).toEqual(["stageAll", "createBranch", "commit", "push"])
-    // iid surfaces as the user-facing number
     expect(result.number).toBe(7)
     expect(result.url).toContain("/merge_requests/7")
-    // labels are passed to the MR create itself, not a follow-up call
     expect(mrLabels).toEqual(["enhancement"])
   })
 
@@ -213,10 +196,8 @@ describe("createMergeRequest", () => {
   })
 
   it.each([
-    // An SSH port is not the API port
     ["git@[gitlab.acme.com:2222]:group/subgroup/project.git", "https://gitlab.acme.com"],
     ["ssh://git@gitlab.acme.com:2222/group/subgroup/project.git", "https://gitlab.acme.com"],
-    // git pushes to this URL, so its MR must not go to gitlab.com
     ["https://gitlab.acme.com/group/subgroup\\project.git", "https://gitlab.acme.com"],
   ])("targets the MR for a %s remote at %s", async (remoteUrl, expected) => {
     let mrBaseUrl: string | undefined
@@ -244,8 +225,6 @@ describe("createMergeRequest", () => {
     expect(mrBaseUrl).toBe(expected)
   })
 
-  // With no instance to read from origin the token has nowhere safe to go:
-  // gitlab.com is not a default, it is somebody else's server.
   it.each([
     ["can't be read", undefined],
     ["is a local path", "/srv/git/group/subgroup/project.git"],
@@ -256,7 +235,6 @@ describe("createMergeRequest", () => {
 
     const layer = makeTestLayer({
       git: {
-        // undefined leaves getRemoteUrl at the test layer's default, which fails.
         ...(remoteUrl === undefined ? {} : { getRemoteUrl: () => Effect.succeed(remoteUrl) }),
         status: () => Effect.succeed([]),
         createBranch: () => Effect.sync(() => void used.push("createBranch")),
@@ -336,11 +314,9 @@ describe("createMergeRequest", () => {
     const logs: string[] = []
 
     const layer = makeTestLayer({
-      // The nested .git makes detectEmbeddedRepos flag `sub/` as an embedded repo.
       files: { "/repo/sub/.git": "gitdir: ..." },
       git: {
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
-        // stageAll adds file.txt; the embedded repo stays untracked.
         status: () =>
           Effect.sync(() => [
             { path: "file.txt", status: stagedExcludes ? "A" : "??" },
@@ -372,16 +348,52 @@ describe("createMergeRequest", () => {
     expect(result.number).toBe(9)
     expect(logs.some((l) => /Skipping 1 embedded git repository/.test(l))).toBe(true)
   })
+
+  it("skips the repositories of its own that the summary of its changes leaves out", async () => {
+    let stagedExcludes: string[] | undefined
+    const layer = makeTestLayer({
+      files: {
+        "/repo/file.txt": "line\n",
+        "/repo/sub/.git": "gitdir: ...",
+        "/repo/tools/cli/.git": "gitdir: ...",
+      },
+      git: {
+        getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
+        status: () =>
+          Effect.sync(() => [
+            { path: "file.txt", status: stagedExcludes ? "A" : "??" },
+            { path: "sub/", status: "??" },
+            { path: "tools/cli/", status: "??" },
+          ]),
+        createBranch: () => Effect.void,
+        stageAll: (_repoPath, excludePaths) =>
+          Effect.sync(() => {
+            stagedExcludes = excludePaths
+          }),
+        commit: () => Effect.void,
+        push: () => Effect.void,
+      },
+      gitlab: {
+        createPullRequest: (_token, p) =>
+          Effect.succeed({
+            url: "https://gitlab.com/g/p/-/merge_requests/9",
+            number: 9,
+            branch: p.headBranch,
+          }),
+      },
+    })
+    const summary = await Effect.runPromise(
+      createMergeRequest("tok", params, () => {}).pipe(
+        Effect.andThen(repositoryChangeSummary("/repo", undefined)),
+        Effect.provide(layer),
+      ),
+    )
+    expect(summary.nested).toEqual(["sub", "tools/cli"])
+    expect([...(stagedExcludes ?? [])].sort()).toEqual([...summary.nested])
+  })
 })
 
-// ---------------------------------------------------------------------------
-// Nothing new to open a request with
-// ---------------------------------------------------------------------------
-
 describe("a new branch with nothing new", () => {
-  // The block's run again with an empty Branch Name after a request was
-  // opened: HEAD is on the request's branch, every commit of it is on
-  // origin, and no file changed.
   it("refuses, and says to run the block again with the open request's branch as the Branch Name", async () => {
     const steps: string[] = []
     const layer = makeTestLayer({
@@ -423,14 +435,7 @@ describe("a new branch with nothing new", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The commit's fallback author
-// ---------------------------------------------------------------------------
-
 describe("the commit's fallback author", () => {
-  // Looked up with the token, so the token goes only where the request goes:
-  // a GitHub Enterprise token never to github.com, a GitLab one only to the
-  // instance origin is on.
   const checkedAt: string[] = []
   const git = {
     getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
@@ -503,8 +508,6 @@ describe("the commit's fallback author", () => {
 })
 
 describe("the commit's fallback author, when the token's check fails", () => {
-  // What each flow did, in order, when GitHub's and GitLab's check of the
-  // token fails with `status` (and `kind`).
   const flowWith = async (
     flow: "a pull request" | "a merge request",
     status: number,
@@ -561,9 +564,6 @@ describe("the commit's fallback author, when the token's check fails", () => {
     ["a merge request", "GitLabApiError"],
   ] as const
 
-  // A token the forge refuses would be refused by the request too, and on a
-  // machine with no git identity the commit would fail first, in git's
-  // words: the forge's 401 is what the caller is given.
   it.each(flows)(
     "for %s, a token the forge refuses (401) fails the flow with its %s, before anything is committed or pushed",
     async (flow, tag) => {
@@ -588,15 +588,8 @@ describe("the commit's fallback author, when the token's check fails", () => {
   )
 })
 
-// ---------------------------------------------------------------------------
-// Push credential username
-// ---------------------------------------------------------------------------
-
 describe("push credential username, and the URL its token is for", () => {
-  // Every PR/MR/seed push authenticates with its provider's username, the same
-  // one git:clone uses: GitLab 16.x and older reject an OAuth token sent with
-  // any username but `oauth2`. Its token is for origin's URL as the caller
-  // read it, which GitClient sends it to only (`PushAuth.url`).
+  // GitLab 16.x and older reject an OAuth token sent with any username but `oauth2`.
   const prParams = {
     owner: "acme",
     repo: "infra",

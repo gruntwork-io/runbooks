@@ -23,7 +23,6 @@ describe("a field's value note", () => {
       expect(renderToStaticMarkup(<ValueNote value={value} />)).toBe("")
   })
 
-  // A joiner in a recommended emoji sequence draws as one emoji, so it is nothing to note; between two faces it is.
   it("is nothing for a family or England's flag, and says the joiner between two faces", () => {
     const zwj = String.fromCodePoint(0x200d)
     const smile = String.fromCodePoint(0x1f600)

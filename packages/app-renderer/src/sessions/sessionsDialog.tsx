@@ -1,31 +1,3 @@
-/**
- * The saved sessions, as today's Sessions dialog has them
- * (web/src/components/layout/SessionsDialog.tsx). File > Switch Session…
- * (`SessionRequests.switchSession`) opens it, and so does a new session's notice after a
- * finished one, with a session open or none:
- *
- * - Every saved session, grouped by runbook, the runbook the window shows
- *   first, each with when it was last used, and Finished when a run or a
- *   mark finished it. A filter narrows them by name or runbook.
- * - A click opens one in place of the session the window shows
- *   (`ResumeSession`), which closes and stays saved. The window then asks
- *   again what is shown (`onOpened`): the one that opened, which the
- *   engine lists last. One whose runbook file is gone can't
- *   be opened, nor can one that is open: the window's own, or one an agent
- *   opened.
- * - Any session that isn't open can be deleted: its files go to the trash
- *   (`DeleteSavedSession`).
- *
- * File > Reset Session (`SessionRequests.resetSession`), and a resumed
- * session's notice,
- * start the session the window shows over, in a new session in its place
- * (`ResetSession`). A switch or a reset closes that session, which stops a
- * script running in it, so either asks first while the engine says one is.
- * It sends one switch or reset of the shown session at a time: another,
- * asked before the window shows the session the first opened, does nothing.
- * What the engine says instead of opening one shows here: in the dialog,
- * or above the runbook for a reset.
- */
 import { DateTime, Effect } from "effect"
 import { CheckCircle2, Loader2, Trash2, X } from "lucide-react"
 import { type ReactNode, useEffect, useRef, useState } from "react"
@@ -52,16 +24,11 @@ import {
   scriptRunning,
 } from "./savedSessions.ts"
 
-/** What waits for the person to agree to stop the running script. */
 type Stopping =
   | {
       readonly _tag: "Switch"
       readonly target: SavedSessionSummary
-      /**
-       * What had the focus as the switch was asked, its row: the ask gives
-       * it back there. The row is disabled while the engine answers, and a
-       * browser moves the focus off a disabled element at its next frame.
-       */
+      /** A browser moves the focus off the row, disabled during the ask, at its next frame. */
       readonly from: Element | null
     }
   | { readonly _tag: "Reset" }
@@ -73,26 +40,16 @@ export function Sessions({
   requests,
 }: {
   readonly engine: EngineClient
-  /** The session the window shows, if any: a switch or a reset replaces it. */
   readonly current: SessionSummary | undefined
-  /** Shows `session`, which the engine opened in place of `current`. */
   readonly onOpened: (session: SessionId) => void
-  /** The window's: what its menus ask of the sessions. */
   readonly requests: SessionRequests
 }) {
-  // Each time the dialog opens, it lists the sessions afresh: its list mounts.
   const [open, setOpen] = useState(false)
   const [stopping, setStopping] = useState<Stopping | undefined>(undefined)
   const [switching, setSwitching] = useState<SessionId | undefined>(undefined)
   const [said, setSaid] = useState<string | undefined>(undefined)
   const [resetSaid, setResetSaid] = useState<string | undefined>(undefined)
-  // Counts the list's closes: a switch's answer that switched nothing is
-  // not shown once the list it was asked from closed.
   const asked = useRef(0)
-  // The shown session a reset or a switch is replacing, from its ask until
-  // the window shows another: a second reset or switch of it meanwhile, as
-  // a double click sends, does nothing. The engine would refuse it as busy,
-  // and the window would say so.
   const beingReplaced = useRef<SessionId | undefined>(undefined)
 
   useEffect(() => {
@@ -124,7 +81,6 @@ export function Sessions({
     Effect.runFork(
       Effect.flatMap(ask, (result) =>
         Effect.sync(() => {
-          // The engine has switched, so the window shows what it opened, the list open or not.
           if (result !== "running" && result._tag === "Switched") {
             close()
             return onOpened(result.session)
@@ -209,7 +165,6 @@ export function Sessions({
   )
 }
 
-/** The dialog's list: read from the engine as it opens, and kept as rows are deleted. */
 function SessionsList({
   engine,
   current,
@@ -222,22 +177,14 @@ function SessionsList({
 }: {
   readonly engine: EngineClient
   readonly current: SessionSummary | undefined
-  /** The session being opened, while the engine opens it. */
   readonly switching: SessionId | undefined
-  /** What the engine said instead of doing what the dialog asked, if it did. */
   readonly said: string | undefined
   readonly onSay: (message: string | undefined) => void
   readonly onSwitch: (target: SavedSessionSummary) => void
   readonly onClose: () => void
-  /**
-   * A dialog over this one, which asks before a switch or a reset stops a
-   * script. Drawn inside this one, Radix counts a press or the focus in it
-   * as in this one, so this one stays open under it and after it.
-   */
   readonly children: ReactNode
 }) {
   const [listed, setListed] = useState<SavedSessions | undefined>(undefined)
-  // Read once: each row says how long ago as of when the list was read.
   const [now, setNow] = useState(0)
   const [query, setQuery] = useState("")
   const [confirming, setConfirming] = useState<SessionId | undefined>(undefined)
@@ -288,8 +235,6 @@ function SessionsList({
   const groups = groupByRunbook(listed?.sessions ?? [], query, current?.path)
   return (
     <AppModal
-      // The dialog's own width, as today's: it asked for max-w-2xl, which
-      // the dialog's sm:max-w-lg overrode from a small window up.
       className="sessions-dialog"
       backdrop="sessions-backdrop"
       onClose={onClose}
@@ -301,7 +246,6 @@ function SessionsList({
           Open a saved session to pick up where it left off, or delete one you no longer need.
         </DialogDescription>
       </DialogHeader>
-      {/* The first control, so it takes the focus as the dialog opens. */}
       <input
         type="search"
         className="sessions-filter"
@@ -377,7 +321,6 @@ function SessionRow({
 }: {
   readonly session: SavedSessionSummary
   readonly now: number
-  /** Whether another switch or delete is under way. */
   readonly busy: boolean
   readonly switching: boolean
   readonly confirming: boolean
@@ -393,7 +336,6 @@ function SessionRow({
       <button
         type="button"
         className="sessions-row-open"
-        // An open one is the window's, or an agent's: the window takes neither from there.
         disabled={open || !runbookFound || busy}
         onClick={onSwitch}
       >
@@ -460,13 +402,6 @@ function SessionRow({
   )
 }
 
-/**
- * Asks before a switch or a reset stops the script running in the session
- * the window shows. Drawn in the Sessions dialog for a switch, so Radix
- * counts a press in it as in that dialog, and Escape closes this one alone.
- * Keep running, first, takes the focus as it opens, and a switch's ask
- * gives it back to the session's row.
- */
 function StopConfirm({
   stopping,
   onKeep,

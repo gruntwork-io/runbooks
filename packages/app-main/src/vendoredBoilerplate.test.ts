@@ -4,7 +4,6 @@ import path from "node:path"
 import { Schema } from "effect"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
 
-/** electron-builder's config, in package.json: what it copies beside app.asar. */
 const Config = Schema.Struct({
   build: Schema.Struct({
     extraResources: Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String })),
@@ -16,7 +15,6 @@ const { build } = Schema.decodeUnknownSync(Config)(
   JSON.parse(readFileSync(path.join(REPOSITORY, "package.json"), "utf8")),
 )
 
-/** Where electron-builder puts `file`, a path in the repository, under a packaged app's resources: none if it ships none. */
 const packagedAt = (file: string) => {
   const relative = path.relative(REPOSITORY, file)
   const shipped = build.extraResources.find(
@@ -39,9 +37,6 @@ describe("the boilerplate the app renders with", () => {
       expect(whenMissing).toContain("just fetch-boilerplate")
   })
 
-  // A packaged app looks in its resources where electron-builder put the
-  // repository's: the installed 0.31.0 has Contents/Resources/wasm beside
-  // Contents/Resources/bin/boilerplate.
   it("is where electron-builder ships them in a packaged app, and if they are missing the person reinstalls Runbooks", () => {
     const unpackaged = appBoilerplate(path.join(REPOSITORY, "resources"), "darwin", false, WORKER)
     const packaged = appBoilerplate(

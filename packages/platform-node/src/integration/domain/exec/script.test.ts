@@ -23,10 +23,6 @@ function runFs<A, E>(effect: Effect.Effect<A, E, FileSystem>, files: Record<stri
   return Effect.runPromise(effect.pipe(Effect.provide(makeTestFileSystem(files))))
 }
 
-// ---------------------------------------------------------------------------
-// detectInterpreter
-// ---------------------------------------------------------------------------
-
 describe("detectInterpreter", () => {
   it("returns provided language when specified", () => {
     expect(detectInterpreter("#!/bin/bash\necho hi", "python3")).toEqual(["python3", []])
@@ -64,10 +60,6 @@ describe("detectInterpreter", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// isBashInterpreter
-// ---------------------------------------------------------------------------
-
 describe("isBashInterpreter", () => {
   it.each(["bash", "sh", "/bin/bash", "/bin/sh", "/usr/bin/bash", "/usr/bin/sh"])(
     "returns true for %s",
@@ -83,10 +75,6 @@ describe("isBashInterpreter", () => {
     },
   )
 })
-
-// ---------------------------------------------------------------------------
-// resolveScriptRunner
-// ---------------------------------------------------------------------------
 
 describe("resolveScriptRunner", () => {
   it("runs a #!/bin/sh script under bash with sh's echo behavior", () => {
@@ -145,10 +133,6 @@ describe("resolveScriptRunner", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// wrapBashScript
-// ---------------------------------------------------------------------------
-
 describe("wrapBashScript", () => {
   it("includes user script", () => {
     const wrapped = wrapBashScript("echo hello", "/tmp/env", "/tmp/pwd")
@@ -181,10 +165,6 @@ describe("wrapBashScript", () => {
     expect(wrapped.startsWith("#!/bin/bash")).toBe(true)
   })
 })
-
-// ---------------------------------------------------------------------------
-// parseEnvCapture
-// ---------------------------------------------------------------------------
 
 describe("parseEnvCapture", () => {
   it("parses NUL-delimited env output", async () => {
@@ -250,8 +230,6 @@ describe("parseEnvCapture", () => {
   })
 })
 
-// The pure parser the test CLI calls directly (it runs scripts synchronously,
-// so it can't go through the FileSystem service).
 describe("parseEnvCaptureContent", () => {
   it("parses a NUL-delimited capture", () => {
     expect(parseEnvCaptureContent("A=1\0B=line1\nline2\0")).toEqual({ A: "1", B: "line1\nline2" })
@@ -262,10 +240,6 @@ describe("parseEnvCaptureContent", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// isValidEnvVarName
-// ---------------------------------------------------------------------------
-
 describe("isValidEnvVarName", () => {
   it.each(["PATH", "HOME", "_PRIVATE", "__DOUBLE", "FOO_BAR_BAZ", "x", "A1", "_"])(
     "accepts %s",
@@ -274,43 +248,23 @@ describe("isValidEnvVarName", () => {
     },
   )
 
-  it.each([
-    "", // empty
-    "1FOO", // leading digit
-    "foo.bar", // dot
-    "foo-bar", // dash
-    "FOO BAR", // space
-    "FOO=BAR", // equals
-    "FÖÖ", // unicode
-    "café", // unicode
-  ])("rejects %s", (name) => {
-    expect(isValidEnvVarName(name)).toBe(false)
-  })
+  it.each(["", "1FOO", "foo.bar", "foo-bar", "FOO BAR", "FOO=BAR", "FÖÖ", "café"])(
+    "rejects %s",
+    (name) => {
+      expect(isValidEnvVarName(name)).toBe(false)
+    },
+  )
 })
-
-// ---------------------------------------------------------------------------
-// wrapBashScript — behavioural tests
-//
-// String-matching the wrapped template only catches typos. These tests spawn
-// real bash against the wrapper to verify the *runtime contract* — trap
-// chaining, log-level filtering, and env capture — that production blocks
-// depend on. Skipped on Windows (no /bin/bash) and when bash isn't on PATH.
-// ---------------------------------------------------------------------------
 
 const bashAvailable = process.platform !== "win32" && nodeFs.existsSync("/bin/bash")
 
 const skipIfNoBash = bashAvailable ? describe : describe.skip
 
 skipIfNoBash("wrapBashScript (real bash)", () => {
-  // Per-test temp dir for env / pwd / script files.
   function makeTmp() {
     return nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "script-wrap-test-"))
   }
 
-  /**
-   * process.env without what a developer's shell may have set: a BASH_ENV
-   * that loads their own logging.sh, its load guard, and log file variables.
-   */
   function cleanEnv(): Record<string, string | undefined> {
     const env: Record<string, string | undefined> = { ...process.env }
     delete env.BASH_ENV
@@ -319,12 +273,8 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     return env
   }
 
-  /**
-   * Empty log files under `dir`, as the executor makes them, in a directory
-   * whose name has a space so the helpers must quote the path. `read` returns
-   * RUNBOOK_LOG's contents, and the per-level files' contents joined.
-   */
   function makeLogFiles(dir: string) {
+    // A space in the name, so a helper that doesn't quote $RUNBOOK_LOG fails.
     const logDir = nodePath.join(dir, "log files")
     nodeFs.mkdirSync(logDir)
     const files = logChannelFiles(logDir, LOG_CHANNELS)
@@ -340,12 +290,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     }
   }
 
-  /**
-   * Run `userScript` in the wrapper under real bash. The log file variables
-   * are set, as in the app, unless `logFiles` is false. `log` holds what the
-   * script wrote to RUNBOOK_LOG, and `levelLogs` what it wrote to the
-   * per-level files.
-   */
   function runWrapped(
     userScript: string,
     extraEnv: Record<string, string> = {},
@@ -415,7 +359,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("running")
     expect(result.stdout).toContain("USER_CLEANUP")
-    // Env capture ran (file exists and contains user var).
     expect(result.capturedEnv).not.toBeNull()
     expect(result.capturedEnv!.MY_VAR).toBe("hello")
   })
@@ -519,9 +462,7 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(result.capturedEnv!.MY_VAR).toBe("hello")
   })
 
-  // bash resets traps in a subshell, so the wrapper's EXIT handler is not
-  // installed there. A trap set in a subshell must be the real one, or it
-  // never runs.
+  // bash resets traps in a subshell, so the wrapper's EXIT handler is not installed there.
   it("an EXIT trap set in a ( ) subshell runs when the subshell exits", () => {
     const result = runWrapped(
       `set -euo pipefail
@@ -549,14 +490,11 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(result.capturedEnv!.MY_VAR).toBe("hello")
   })
 
-  /** Prepare `content` and spawn exactly what the executor would. */
   function runPrepared(content: string) {
     return Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const setup = yield* prepareScript(content, "")
-          // The resolved interpreter and args, not the wrapper's own
-          // #!/bin/bash line.
           const res = yield* Effect.sync(() =>
             spawnSync(setup.interpreter, [...setup.args, setup.scriptPath], {
               encoding: "utf8",
@@ -596,8 +534,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(stdout).toBe("a\\nb\n")
   })
 
-  // Log lines start with "[<ISO-8601 zulu timestamp>] ". logLines checks
-  // that every line does and drops it, so tests can compare whole lines.
   const LOG_TIMESTAMP = /^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\] /
   const logLines = (text: string) =>
     text
@@ -660,8 +596,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(logLines(result.log)).toEqual(["[DEBUG] debug-msg"])
   })
 
-  // Regression for #269: a function that logs and then prints a value must
-  // return only the value through $(...).
   it("log_* calls inside a function don't leak into its $(...) capture", () => {
     const result = runWrapped(
       `set -euo pipefail
@@ -700,8 +634,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(logLines(result.stderr)).toEqual(["[INFO]  info-msg", "[ERROR] err-msg"])
   })
 
-  // Once a run ends, Runbooks deletes the log files. A background job that
-  // keeps logging must not die on the failed append under an inherited set -e.
   it("the helpers write to stderr when RUNBOOK_LOG can't be written, even under set -e", () => {
     const result = runWrapped(
       `set -euo pipefail
@@ -712,7 +644,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     )
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toBe("still running\n")
-    // Only the log lines: the failed redirect's own message is suppressed.
     expect(logLines(result.stderr)).toEqual(["[INFO]  info-msg", "[ERROR] err-msg"])
   })
 
@@ -722,10 +653,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(result.stderr).toBe("err\n")
   })
 
-  // scripts/logging.sh is the copy authors load through BASH_ENV for local
-  // development. It must write the same lines as the injected helpers: to
-  // RUNBOOK_LOG when it is set, and to stderr when it isn't or can't be
-  // written.
   it("scripts/logging.sh writes the same lines as the injected helpers", () => {
     const calls = `set -euo pipefail
        log_info "info 100%s"
@@ -788,8 +715,7 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     try {
       const result = runWrapped(`cd ${JSON.stringify(tmp)}\necho here`)
       expect(result.exitCode).toBe(0)
-      // bash's pwd may return either the symlink path or its realpath
-      // depending on the platform; normalize both ends.
+      // bash's pwd may return either the symlink path or its realpath, depending on the platform.
       expect(nodeFs.realpathSync(result.capturedPwd!)).toBe(tmp)
     } finally {
       nodeFs.rmSync(tmp, { recursive: true, force: true })
@@ -799,7 +725,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
   it("preserves the user's exit code through the EXIT trap chain", () => {
     const result = runWrapped(`exit 42`)
     expect(result.exitCode).toBe(42)
-    // Env capture still ran despite the non-zero exit.
     expect(result.capturedEnv).not.toBeNull()
   })
 })

@@ -1,7 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { SESSION_NAME_MAX_LENGTH, sessionNameCandidates, sessionNameProblem } from "./names.ts"
 
-/** A `random` that returns `values` in turn, then repeats the last one. */
 function sequence(values: number[]): () => number {
   let next = 0
   return () => values[Math.min(next++, values.length - 1)]!
@@ -9,7 +8,6 @@ function sequence(values: number[]): () => number {
 
 describe("sessionNameCandidates", () => {
   it("starts with random adjective-noun pairs", () => {
-    // adjective, noun, adjective, noun, ...
     const [first, second] = sessionNameCandidates(sequence([0, 0, 0.999, 0.999]), "id")
 
     expect(first).toBe("agile-acorn")

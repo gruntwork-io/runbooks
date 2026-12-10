@@ -4,19 +4,12 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 
-// Command with a real bash, the real file system and the real engine, through
-// the `runbooks test` entry point, as an author runs it: no window. The
-// command runs with only PATH from this process's environment, a home and a
-// temporary folder of its own, and no bun cache, so the test sees whether it
-// wrote there.
-
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-command-cli-"),
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on a runbook folder holding `files`, with `flags`. */
 const runbooksTest = (
   name: string,
   files: Record<string, string>,
@@ -46,7 +39,6 @@ const runbooksTest = (
   return { code: ran.status, out: ran.stdout + ran.stderr, home }
 }
 
-/** A value that runs a command, splits and globs, if bash reads it as code. */
 const HOSTILE = "it's $(touch pwned) * `touch pwned`"
 
 const TEST_FILE = `version: 1
@@ -82,7 +74,6 @@ describe("runbooks test, on a runbook of commands", () => {
       ].join("\n"),
       "scripts/use.sh": [
         "#!/bin/bash",
-        // Another tool's `{{ }}` reaches bash as written.
         `format='{{.Names}}'; [ "\${#format}" = 10 ] || exit 1`,
         `[ "$VALUE" = ${shellQuoted(HOSTILE)} ] || exit 1`,
         `[ "$COUNT" = 2 ] || exit 1`,
@@ -99,7 +90,6 @@ describe("runbooks test, on a runbook of commands", () => {
   })
 
   it("shows a 100 MB line with no newline as its start, and says how much of it was cut", () => {
-    // --verbose prints each log line as it comes.
     const { code, out } = runbooksTest(
       "long-line",
       {
@@ -128,25 +118,25 @@ describe("runbooks test, on a runbook of commands", () => {
   })
 
   it("fails a block whose environment no process can be started with, before it starts, naming its largest sources", () => {
-    // Each writer gives 7 variables of 120,000 bytes, so the three give
-    // 2.5 MB: past macOS's 1 MiB and Linux's 2 MiB at its default stack.
+    const writers = ["m1", "m2", "m3"]
+    const variables = 7
+    const bytes = 120_000
+    expect(writers.length * variables * bytes).toBeGreaterThan(2 * 1024 * 1024)
     const writer = (prefix: string) =>
       [
         "#!/bin/bash",
-        "v=$(head -c 120000 /dev/zero | tr '\\0' v)",
-        `for i in 1 2 3 4 5 6 7; do echo "${prefix}_$i=$v" >> "$RUNBOOK_ENV"; done`,
+        `v=$(head -c ${bytes} /dev/zero | tr '\\0' v)`,
+        `for i in ${Array.from({ length: variables }, (_, i) => i + 1).join(" ")}; do echo "${prefix}_$i=$v" >> "$RUNBOOK_ENV"; done`,
       ].join("\n")
     const { code, out } = runbooksTest("large-env", {
       "runbook.mdx": [
-        ...["m1", "m2", "m3"].map((id) => `<Command id="${id}" path="scripts/${id}.sh" />`),
-        '<Command id="use" command="echo ok" envFrom={["m1", "m2", "m3"]} />',
+        ...writers.map((id) => `<Command id="${id}" path="scripts/${id}.sh" />`),
+        `<Command id="use" command="echo ok" envFrom={${JSON.stringify(writers)}} />`,
       ].join("\n\n"),
-      "scripts/m1.sh": writer("M1"),
-      "scripts/m2.sh": writer("M2"),
-      "scripts/m3.sh": writer("M3"),
+      ...Object.fromEntries(writers.map((id) => [`scripts/${id}.sh`, writer(id.toUpperCase())])),
       "runbook_test.yml":
         "version: 1\ntests:\n  - name: large\n    steps:\n" +
-        ["m1", "m2", "m3", "use"]
+        [...writers, "use"]
           .map((block) => `      - block: ${block}\n        expect: success\n`)
           .join(""),
     })
@@ -159,7 +149,6 @@ describe("runbooks test, on a runbook of commands", () => {
   })
 })
 
-/** `text` in single quotes, for bash. */
 function shellQuoted(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`
 }

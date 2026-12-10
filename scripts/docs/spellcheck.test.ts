@@ -1,11 +1,3 @@
-/**
- * The docs spellcheck runs two ways: CI's `just test-docs` runs
- * docs/package.json's "spellcheck" script, and the pre-commit hook runs the
- * same cspell with `bunx`, with no `bun install` in docs/. Both check the
- * files docs/cspell.json's "files" globs name. These tests hold the two the
- * same, the globs to every docs page, and the hook's trigger to every file
- * the globs name.
- */
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
@@ -38,7 +30,6 @@ if (hook === undefined) throw new Error(".pre-commit-config.yaml has no docs-spe
 const docsPackage = Schema.decodeUnknownSync(DocsPackage)(JSON.parse(read("docs/package.json")))
 const cspellConfig = Schema.decodeUnknownSync(CSpellConfig)(JSON.parse(read("docs/cspell.json")))
 
-/** The files `glob` names from `cwd`, relative to the repository. */
 function filesOf(glob: string, cwd: string): string[] {
   const up = glob.match(/^(?:\.\.\/)*/u)?.[0] ?? ""
   const base = path.join(cwd, up)
@@ -58,7 +49,7 @@ describe("the docs spellcheck", () => {
   })
 
   it("checks the files docs/cspell.json names: the site's pages and each block's", () => {
-    // A file named on cspell's command line replaces the config's "files"
+    // A file named on cspell's command line replaces the config's "files".
     expect(docsPackage.scripts.spellcheck.split(" ").filter((arg) => !arg.startsWith("-"))).toEqual(
       ["cspell"],
     )

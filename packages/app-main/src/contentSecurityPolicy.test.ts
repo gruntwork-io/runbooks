@@ -60,9 +60,7 @@ describe("the window's CSP", () => {
   })
 
   it("hashes the webview's style as Chromium does: the base64 of the SHA-256 of its text", () => {
-    // The <style> Electron's <webview> appends to its shadow root, in
-    // WEBVIEW_STYLE_CHECKED_ON (WebViewImpl's constructor,
-    // lib/renderer/web-view/web-view-impl.ts).
+    // The <style> Electron's <webview> appends to its shadow root (WEBVIEW_STYLE_CHECKED_ON, web-view-impl.ts).
     expect(WEBVIEW_STYLE).toBe(":host { display: flex; }")
     const digest = createHash("sha256").update(WEBVIEW_STYLE, "utf8").digest("base64")
     expect(WEBVIEW_STYLE_HASH).toBe(`'sha256-${digest}'`)

@@ -1,13 +1,5 @@
-/**
- * A task's next files (`ShownView.nextFiles`, `GetNextFiles`) through the
- * engine: when a task that renders its output shows them, what they list
- * against its output folder, that an Update that names them writes what
- * they list and nothing else, that a person's edit there is read again
- * before it is written over, where the render goes, and what an agent may
- * read and do.
- */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -17,6 +9,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { eventually } from "../test-utils/eventually.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   type MemorySessionDatabase,
@@ -43,25 +36,12 @@ import {
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-/** Each folder a `Writer` rendered into, in order. */
 const rendersInto: string[] = []
 
-/** While set, each render waits for it, so a test sees its next files `Rendering`. */
 let renderGate: Deferred.Deferred<void> | undefined
 
-/** While set, the next render fails with its text, and only that one: the next after it renders. */
 let failNextRender: string | undefined
 
-/**
- * A task that renders, for each value it reads that is not empty, the file
- * `<name>.txt` holding it, into the session's generated folder, as
- * Template renders its template; `fail` fails each render with its text,
- * `many` renders that many files more, `bytes` renders `big.bin` of that many
- * bytes, `blank` renders `blank.txt` of that many empty lines and then the value
- * of `main`, `hang` makes its run wait, once it wrote, until it is stopped, and `stamp` renders `stamp.txt`
- * holding how many renders there have been, so no two renders are the same. Its run writes what the engine
- * rendered (`TaskInput.rendered`), and removes what it says to.
- */
 const writer = defineTask({
   name: "Writer",
   since: "0.1.0",
@@ -100,7 +80,6 @@ const writer = defineTask({
         yield* Effect.orDie(fs.writeFile(`${into}/many/${i}.txt`, "x"))
       if (p.stamp === true)
         yield* Effect.orDie(fs.writeFile(`${into}/stamp.txt`, `${rendersInto.length}\n`))
-      // So many empty lines, then the value `main` holds, which a change to it moves to another line.
       if (p.blank !== undefined)
         yield* Effect.orDie(
           fs.writeFile(
@@ -130,7 +109,6 @@ const writer = defineTask({
           yield* Effect.orDie(fs.rm(at))
           events.push({ _tag: "File", path: at, change: "deleted" })
         }
-        // A run that never ends after it wrote: a test stops it.
         return p.hang === true
           ? Stream.concat(Stream.fromIterable(events), Stream.never)
           : Stream.fromIterable(events)
@@ -139,10 +117,6 @@ const writer = defineTask({
   instruction: () => [],
 })
 
-/**
- * A task that renders its output but, against its contract, names no `output`
- * path: a fault in Runbooks, which no runbook can cause.
- */
 const unplaced = defineTask({
   name: "Unplaced",
   since: "0.1.0",
@@ -162,11 +136,9 @@ const unplaced = defineTask({
 
 const REGISTRY = { ...TOY_REGISTRY, Writer: writer, Unplaced: unplaced }
 
-/** A toy form's block, its fields written as YAML lines. */
 const form = (open: string, fields: ReadonlyArray<string>) =>
   [open, "```yaml", ...fields, "```", "</Form>"].join("\n")
 
-/** `main` and `extra`, both with a default, and a sensitive `token` with none. */
 const CONFIG = form('<Form id="cfg">', [
   "- name: main",
   "  type: string",
@@ -182,22 +154,16 @@ const CONFIG = form('<Form id="cfg">', [
 
 const RUNBOOK_TEXT = [CONFIG, '<Writer id="gen" inputsId={["cfg"]} />'].join("\n\n")
 
-/** A machine whose files and sessions outlive one start of the engine, as the app's do. */
 interface Machine {
   readonly files: FileSystemShape
   readonly database: MemorySessionDatabase
 }
 
-/** A machine holding `runbook`. */
 const machineOf = (runbook: string): Machine => ({
   files: testFileSystem({ [RUNBOOK]: runbook }, ["/rb"]),
   database: memorySessionDatabase(),
 })
 
-/**
- * `program` against an engine over `runbook`, with `settings` as a person set
- * them: on a machine of its own, or one a test starts the engine on again.
- */
 const withEngine = <A, E>(
   runbook: string,
   program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
@@ -225,24 +191,9 @@ const withEngine = <A, E>(
     ),
   )
 
-/** What `get` gives once `done` holds of it, polling each millisecond. Dies after five seconds. */
-const eventually = <A, E, R>(get: Effect.Effect<A, E, R>, done: (got: A) => boolean) =>
-  Effect.gen(function* () {
-    for (let tries = 0; tries < 5000; tries++) {
-      const got = yield* get
-      if (done(got)) return got
-      yield* Effect.sleep("1 millis")
-    }
-    return yield* Effect.die(new Error(`It never came: ${JSON.stringify(yield* get)}`))
-  })
-
 const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 
-/**
- * The runbook's session, opened and, unless `trusted` is false, trusted
- * with its form submitted, and the commands a test sends it.
- */
 const opened = (trusted = true) =>
   Effect.gen(function* () {
     const engine = yield* Engine
@@ -251,7 +202,6 @@ const opened = (trusted = true) =>
     const { session, trust } = result.session
     if (trusted) {
       yield* engine.trustSession({ session, hash: trust.hash })
-      // Submitted, the form's values reach `gen` live, as a Template's own form's do.
       yield* engine.runBlock({ session, block: blockId("cfg") })
     }
     return yield* commandsFor(session, trust.hash)
@@ -266,13 +216,11 @@ const commandsFor = (
     const fs = yield* FileSystem
     const target = (block: string) => ({ session, block: blockId(block) })
     const output = `/work/${session}/generated`
-    /** The next files `gen` shows now. */
     const state = Effect.map(
       engine.getSession({ session }),
       (view): NextFilesState | undefined =>
         view.shown.find((shown) => shown.index === 1)?.nextFiles,
     )
-    /** `gen`'s next files once they are rendered at a version other than `not`'s. */
     const rendered = (not?: NextFilesState) =>
       Effect.andThen(
         eventually(
@@ -288,7 +236,6 @@ const commandsFor = (
       trust: engine.trustSession({ session, hash }),
       state,
       rendered,
-      /** Each file `gen`'s next files list, as `[path, change, lines as "kind text"]`. */
       listed: (next: NextFiles) =>
         next.files.map((file) => [
           file.path,
@@ -299,9 +246,7 @@ const commandsFor = (
         ]),
       set: (values: Readonly<Record<string, string>>) =>
         engine.setValues({ ...target("cfg"), values }),
-      /** Counts the form's values as an agent reviewed them. */
       confirm: engine.confirmValues(target("cfg")),
-      /** Runs `gen`, sending `nextFilesVersion` if given, and gives what RunBlock answered. */
       start: (nextFilesVersion?: NextFilesVersion) =>
         engine.runBlock({
           ...target("gen"),
@@ -312,11 +257,9 @@ const commandsFor = (
         ({ block }) => asTask(block),
       ),
       reset: engine.resetBlock(target("gen")),
-      /** The approval `gen` awaits, if any. */
       approval: Effect.map(engine.getBlock(target("gen")), (view) => asTask(view).approval),
       resolve: (approval: ApprovalId, approve: boolean) =>
         engine.resolveApproval({ session, approval, approve }),
-      /** Each approval answered or withdrawn, and whether it was approved. */
       resolved: Effect.map(engine.readEvents({ session, timeoutMillis: 0 }), (page) =>
         page.events.flatMap(({ event }) =>
           event._tag === "ApprovalResolved" ? [[event.approval, event.approved] as const] : [],
@@ -329,10 +272,10 @@ const commandsFor = (
       getSession: engine.getSession({ session }),
       close: engine.closeSession({ session }),
       folderExists: (folder: string) => fs.exists(folder),
+      modeOf: (folder: string) => Effect.map(fs.stat(folder), ({ mode }) => mode),
     }
   })
 
-/** A version no next files were given. */
 const NEVER = Schema.decodeSync(NextFilesVersion)("0".repeat(32))
 
 describe("a task's next files", () => {
@@ -343,14 +286,11 @@ describe("a task's next files", () => {
         const rb = yield* opened()
         expect(yield* rb.state).toBeUndefined()
         expect(yield* Effect.flip(rb.getNextFiles)).toMatchObject({ _tag: "NoNextFiles" })
-        // Generate: no version, the run renders as it starts.
         expect((yield* rb.start())._tag).toBe("Started")
         expect((yield* rb.wait).status).toEqual({ _tag: "Done", outcome: "success" })
         expect(yield* rb.read("main.txt")).toBe("one\n")
-        // Nothing to change: every file is there as Update would write it.
         const same = yield* rb.rendered()
         expect([same.files, same.total, same.folder]).toEqual([[], 0, rb.output])
-        // A value changes: the next files say what Update would write, and nothing is written.
         yield* rb.set({ main: "two", extra: "more" })
         const next = yield* rb.rendered(yield* rb.state)
         expect(rb.listed(next)).toEqual([
@@ -362,14 +302,12 @@ describe("a task's next files", () => {
           "one\n",
           false,
         ])
-        // Update writes them, and then there is nothing to change again.
         expect((yield* rb.start(next.version))._tag).toBe("Started")
         expect((yield* rb.wait).status).toEqual({ _tag: "Done", outcome: "success" })
         expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual([
           "two\n",
           "more\n",
         ])
-        // WaitForBlock waits out the render after the run too: they show, and there is nothing to change.
         expect((yield* rb.state)?._tag).toBe("Rendered")
         expect((yield* rb.getNextFiles).files).toEqual([])
       }),
@@ -414,7 +352,6 @@ describe("a task's next files", () => {
           _tag: "Refused",
           reason: { _tag: "NextFilesChanged" },
         })
-        // Nothing was written, and the edit shows as what Update would write over.
         expect(yield* rb.read("main.txt")).toBe("one\nmine\n")
         const again = yield* rb.getNextFiles
         expect(again.version).not.toBe(shown.version)
@@ -460,7 +397,6 @@ describe("a task's next files", () => {
         yield* rb.set({ main: "two" })
         const was = yield* rb.rendered(yield* rb.state)
         yield* rb.set({ main: "three" })
-        // While it renders again, and once it has.
         const rendering = yield* rb.start(was.version)
         const now = yield* rb.rendered(yield* rb.state)
         const stale = yield* rb.start(was.version)
@@ -543,7 +479,6 @@ describe("a task's next files", () => {
         yield* rb.start()
         yield* rb.wait
         yield* rb.rendered()
-        // The check fails once, as a render that takes too long does under load: the next render would succeed.
         failNextRender = "The template took over 2 seconds to render, so Runbooks stopped it."
         yield* rb.set({ main: "two" })
         const failed = yield* eventually(rb.state, (got) => got?._tag === "Failed")
@@ -551,7 +486,6 @@ describe("a task's next files", () => {
           _tag: "Failed",
           message: "The template took over 2 seconds to render, so Runbooks stopped it.",
         })
-        // The window offers Update with no version then. It must not write what nobody saw.
         expect((yield* rb.start())._tag).toBe("Started")
         expect((yield* rb.wait).status).toMatchObject({
           _tag: "Failed",
@@ -561,7 +495,6 @@ describe("a task's next files", () => {
           },
         })
         expect(yield* rb.read("main.txt")).toBe("one\n")
-        // The run renewed the check: it shows what Update would write now, and Update at that version writes it.
         const next = yield* rb.rendered()
         expect(rb.listed(next)).toEqual([
           ["main.txt", "modified", ["deletion one", "addition two"]],
@@ -599,10 +532,8 @@ describe("a task's next files", () => {
   })
 
   it("fail a render of more than `maxRenderedBytes` bytes, its run's and its next files', naming the limit and the size", async () => {
-    // The render also gives main.txt, so it is a few bytes more.
     const size = LIMITS.maxRenderedBytes + 1
     const text = (bytes: number) => bytes.toLocaleString("en-US")
-    /** The size a message says the render reached, and the limit it names. */
     const said = (message: string | undefined) => {
       const [, reached, limit] =
         /at least ([\d,]+) bytes, more than the ([\d,]+) bytes/.exec(message ?? "") ?? []
@@ -643,7 +574,6 @@ describe("a task's next files", () => {
         expect(lines).toBe(LIMITS.maxNextFileLines)
         expect(diff?._tag === "Lines" && diff.more).toBe(blank + 2 - LIMITS.maxNextFileLines)
         expect(JSON.stringify(next).length).toBeLessThan(1_048_576)
-        // The protocol takes the reply as it is.
         expect(Schema.decodeUnknownSync(NextFiles)(next).total).toBe(next.total)
       }),
     )
@@ -660,7 +590,6 @@ describe("a task's next files", () => {
         yield* rb.rendered()
         yield* rb.set({ main: "two" })
         yield* rb.rendered(yield* rb.state)
-        // The run's render, the render after it, and the one after the change.
         expect(rendersInto).toHaveLength(3)
         for (const folder of rendersInto)
           expect(folder.startsWith(`/state/${rb.session}/renders/`)).toBe(true)
@@ -670,6 +599,10 @@ describe("a task's next files", () => {
           yield* rb.folderExists(first ?? ""),
           yield* rb.folderExists(last ?? ""),
         ]).toEqual([false, false, true])
+        expect([
+          yield* rb.modeOf(last ?? ""),
+          yield* rb.modeOf(`/state/${rb.session}/renders`),
+        ]).toEqual([Option.some(0o700), Option.some(0o700)])
         yield* rb.close
         expect(yield* rb.folderExists(last ?? "")).toBe(false)
       }),
@@ -686,7 +619,6 @@ describe("a task's next files", () => {
         yield* rb.wait
         expect(yield* rb.exists("extra.txt")).toBe(true)
         yield* rb.reset
-        // The block is idle again, and what it wrote is still there to compare with.
         yield* rb.set({ extra: "" })
         const next = yield* rb.rendered()
         expect(rb.listed(next)).toEqual([["extra.txt", "deleted", ["deletion more"]]])
@@ -710,7 +642,6 @@ describe("a task's next files", () => {
         yield* rb.start()
         yield* rb.wait
         yield* rb.reset
-        // A person's edit, which the block that wrote the file must meet again.
         yield* rb.write("extra.txt", "more\nmine\n")
         return rb.session
       }),
@@ -742,7 +673,6 @@ describe("a task's next files", () => {
         yield* rb.start()
         yield* rb.wait
         yield* rb.rendered()
-        // An Update's run: the step it starts in shows none, and the step it ends in renders again.
         yield* rb.set({ main: "two" })
         const shown = yield* rb.rendered(yield* rb.state)
         const after = (yield* rb.getSession).sequence
@@ -786,7 +716,6 @@ describe("a task's next files", () => {
           expect(rb.listed(changed)).toEqual([["token.txt", "created", ["addition s3cret"]]])
           const seen = yield* asAgent(rb.getSession)
           const shown = seen.shown.find((one) => one.index === 1)
-          // The same shape whether a file differs or none does.
           expect([nothing, shown?.nextFiles]).toEqual([
             { _tag: "Rendered", version: expect.any(String) },
             { _tag: "Rendered", version: changed.version },
@@ -815,7 +744,6 @@ describe("a task's next files", () => {
           const lines = stamp?.diff._tag === "Lines" ? stamp.diff.lines : []
           expect((yield* asAgent(rb.start()))._tag).toBe("Started")
           yield* rb.wait
-          // The render the person could see, not one made as it started.
           expect([yield* rb.read("main.txt"), yield* rb.read("stamp.txt")]).toEqual([
             "two\n",
             `${lines.at(-1)?.text}\n`,
@@ -852,7 +780,6 @@ describe("a task's next files", () => {
           yield* rb.wait
           expect(yield* rb.read("main.txt")).toBe("two\n")
         }).pipe(
-          // No later test's render waits for a gate this one left shut.
           Effect.ensuring(
             Effect.sync(() => {
               renderGate = undefined
@@ -872,13 +799,11 @@ describe("a task's next files", () => {
           yield* asAgent(rb.start())
           yield* rb.wait
           const refused = { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
-          // Changed before the next files rendered.
           yield* rb.write("main.txt", "one\nmine\n")
           yield* asAgent(rb.set({ main: "two" }))
           yield* rb.wait
           expect(yield* asAgent(rb.start())).toEqual(refused)
           expect(yield* rb.read("main.txt")).toBe("one\nmine\n")
-          // Changed after: read again, it is shown at a new version, and the agent is refused the same.
           const shown = yield* rb.getNextFiles
           yield* rb.write("main.txt", "one\nmine, again\n")
           expect(yield* asAgent(rb.start())).toEqual(refused)
@@ -888,7 +813,6 @@ describe("a task's next files", () => {
           expect(rb.listed(again)).toEqual([
             ["main.txt", "modified", ["deletion one", "deletion mine, again", "addition two"]],
           ])
-          // The person sees it and updates: what the agent writes over next is the block's own.
           expect((yield* rb.start(again.version))._tag).toBe("Started")
           yield* rb.wait
           yield* asAgent(rb.set({ main: "three" }))
@@ -910,7 +834,6 @@ describe("a task's next files", () => {
           yield* asAgent(rb.start())
           yield* rb.wait
           const refused = { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
-          // A person's own file, where the render now gives one.
           yield* rb.write("extra.txt", "theirs\n")
           yield* asAgent(rb.set({ extra: "more" }))
           yield* rb.wait
@@ -919,7 +842,6 @@ describe("a task's next files", () => {
           ])
           expect(yield* asAgent(rb.start())).toEqual(refused)
           expect(yield* rb.read("extra.txt")).toBe("theirs\n")
-          // Once the block wrote it, a change to it before the render no longer gives it.
           expect((yield* rb.start((yield* rb.getNextFiles).version))._tag).toBe("Started")
           yield* rb.wait
           yield* rb.write("extra.txt", "more, and mine\n")
@@ -943,15 +865,12 @@ describe("a task's next files", () => {
           yield* asAgent(rb.confirm)
           yield* asAgent(rb.start())
           yield* rb.wait
-          // A person's edit to what the block wrote, then the agent resets the block and runs it again.
           yield* rb.write("main.txt", "one\nmine\n")
           yield* asAgent(rb.reset)
-          // As for an Update, the agent waits for the block to check what it would write.
           yield* rb.wait
           const refused = { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
           expect(yield* asAgent(rb.start())).toEqual(refused)
           expect(yield* rb.read("main.txt")).toBe("one\nmine\n")
-          // Nothing the agent did let it past: the person's Generate shows the edit, and writes over it once they have.
           const shown = yield* rb.rendered()
           expect(rb.listed(shown)).toEqual([
             ["main.txt", "modified", ["context one", "deletion mine"]],
@@ -989,7 +908,6 @@ describe("a task's next files", () => {
           const rb = yield* opened()
           yield* asAgent(rb.confirm)
           expect((yield* asAgent(rb.start()))._tag).toBe("Started")
-          // It has written main.txt and waits; the person stops it.
           yield* eventually(rb.exists("main.txt"), (there) => there)
           yield* engine.cancelBlock({ session: rb.session, block: blockId("gen") })
           yield* rb.wait
@@ -1000,7 +918,6 @@ describe("a task's next files", () => {
             reason: { _tag: "OutputChanged" },
           })
           expect(yield* rb.read("main.txt")).toBe("one\n")
-          // The person's Update names what they see, and writes it.
           const shown = yield* rb.getNextFiles
           expect((yield* rb.start(shown.version))._tag).toBe("Started")
         }),
@@ -1089,7 +1006,6 @@ describe("a task's next files", () => {
             const asked = yield* asAgent(rb.start())
             if (asked._tag !== "AwaitingApproval")
               throw new Error(`Expected an approval: ${asked._tag}`)
-            // The person's own Update reads the edit, and shows it at a new version.
             yield* rb.write("main.txt", "one\nmine\n")
             expect((yield* rb.start(shown.version))._tag).toBe("Refused")
             expect(yield* rb.approval).toBeUndefined()

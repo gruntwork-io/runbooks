@@ -1,7 +1,17 @@
 import { describe, expect, it } from "bun:test"
 import { DateTime, Deferred, Effect, Fiber, Logger, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, RunbookPath, TaskFailed } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  PathOutsideRoot,
+  PropError,
+  RunbookPath,
+  TaskBlocked,
+  TaskCancelled,
+  TaskError,
+  TaskFailed,
+  TaskTimedOut,
+} from "@runbooks/blocks-core/contract"
 import type { DocumentHash, RunbookDocument } from "../document/document.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { type FileFact, fileHash } from "../document/files.ts"
@@ -18,8 +28,10 @@ import {
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { shapeOf } from "../test-utils/schemaShape.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { GeneratedHash, LIMITS, SessionId, SessionsUnreadable } from "./protocol.ts"
+import { MAX_RUN_LOG_CHARS } from "./session.ts"
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
@@ -30,6 +42,7 @@ import {
   MAX_SAVED_LOG_LINES,
   MAX_SAVED_PAYLOAD_CHARS,
   MAX_SAVED_REVIEWED_CHARS,
+  MAX_SAVED_PLAN_CHARS,
   MAX_SAVED_REVIEWED_TEXT_CHARS,
   MAX_SESSION_AGE_MILLIS,
   fileHashesOf,
@@ -38,9 +51,16 @@ import {
   SAVED_SESSION_VERSION,
   SEQUENCE_RESERVE,
   type Saved,
+  SavedCredential,
+  SavedEntered,
   type SavedEvent,
+  type SavedKind,
+  SavedMarkedDone,
+  SavedRun,
+  SavedValues,
   savedFilesOf,
   savedLogOf,
+  SavedReview,
   savedReviewIn,
   savedReviewOf,
   type SavedSession,
@@ -55,11 +75,9 @@ const blockId = Schema.decodeSync(BlockId)
 const contentHash = Schema.decodeSync(ContentHash)
 const hashOf = (digit: string) => contentHash(`sha256:${digit.repeat(64)}`)
 
-/** A session id as the engine makes one, numbered. */
 const idOf = (n: number) => sessionId(`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`)
 const ID = idOf(1)
 
-/** Runs `program` against a store over `database` on the test clock, and gives every warning it logged. */
 const withStore = async <A, E>(
   program: Effect.Effect<A, E, SessionStore>,
   options: { readonly database?: MemorySessionDatabase; readonly cipher?: TestCipherOptions } = {},
@@ -79,7 +97,6 @@ const withStore = async <A, E>(
   return { result, warnings }
 }
 
-/** The session `latest` gives to resume, if it gives one. */
 const resumable = (latest: LatestSession): Option.Option<SavedSession> =>
   latest._tag === "Resumable" ? Option.some(latest.session) : Option.none()
 
@@ -100,7 +117,6 @@ const values = (named: Record<string, string | null>): Saved => ({
   payload: { values: named },
 })
 
-/** When the saved runs' lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe(86_400_000)
 
 const DONE: Saved = {
@@ -148,7 +164,6 @@ const LOGIN: Saved = {
   },
 }
 
-/** Whether `text` shows in any saved payload as it lies in the database. */
 const inClear = (database: MemorySessionDatabase, text: string) =>
   database.events().some((row) => new TextDecoder("latin1").decode(row.payload).includes(text))
 
@@ -365,7 +380,6 @@ describe("saving a session", () => {
       database.failing.add(call)
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
-        // The session opens all the same, its row not saved, and says nothing of it yet.
         const saver = yield* keep()
         const failed = yield* Effect.all([
           Effect.flip(saver.saveRow),
@@ -402,7 +416,6 @@ describe("saving a session", () => {
       Effect.gen(function* () {
         const saver = yield* keep()
         database.failing.delete("putSession")
-        // A state needs its session's row.
         const before = yield* Effect.flip(saver.put(blockId("form"), values({ a: "1" }), {}))
         yield* saver.saveRow
         yield* saver.put(blockId("form"), values({ a: "1" }), {})
@@ -608,7 +621,6 @@ describe("a session's name", () => {
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
         const store = yield* SessionStore
-        // Another Runbooks took the name after the engine checked it.
         yield* store.keep({
           id: idOf(2),
           name: "prod-deploy",
@@ -641,7 +653,6 @@ describe("a session's name", () => {
         const trusting = yield* Effect.forkChild(saver.trust(hashOf("d")))
         yield* Deferred.await(saving.reached)
         database.holding.delete("putSession")
-        // Started at once, the rename goes as far as it can before the trust's save ends.
         const renaming = yield* Effect.forkChild(saver.rename("prod-deploy"), {
           startImmediately: true,
         })
@@ -703,7 +714,6 @@ describe("the saved sessions", () => {
         yield* TestClock.setTime(3_000)
         yield* keepAs(3, RUNBOOK, "/work/app")
         yield* TestClock.setTime(4_000)
-        // Launched from no folder: the most recent of all.
         yield* keepAs(4)
         const found = {
           empty,
@@ -713,7 +723,6 @@ describe("the saved sessions", () => {
           latest: yield* ask(),
           read: Option.map(yield* store.saved(idOf(2)), ({ launchedFrom }) => launchedFrom),
         }
-        // A row the engine did not make is none to resume.
         yield* store.keep({
           id: sessionId("../elsewhere"),
           name: "elsewhere",
@@ -753,7 +762,6 @@ describe("the saved sessions", () => {
         yield* TestClock.setTime(3_000)
         yield* keepAs(3)
         const page = yield* store.list(2)
-        // A row whose id the engine did not make is no session to list.
         yield* store.keep({
           id: sessionId("../elsewhere"),
           name: "elsewhere",
@@ -811,7 +819,6 @@ describe("the saved sessions", () => {
         yield* saver.finish(1_500)
         const found = yield* store.find(idOf(1))
         const saved = yield* store.saved(idOf(1))
-        // Resumed by the person, it is kept again with its finish.
         yield* store.keep({
           id: idOf(1),
           name: "session-1",
@@ -932,7 +939,6 @@ describe("a finished session", () => {
     )
     expect(Option.map(result.before, ({ id }) => id)).toEqual(Option.some(idOf(1)))
     expect(result.afterFinish).toEqual({ _tag: "Finished", at: 2_500, name: "session-2" })
-    // The unfinished one, used since, is the most recently used again.
     expect(Option.map(result.afterUse, ({ id }) => id)).toEqual(Option.some(idOf(1)))
   })
 
@@ -954,6 +960,405 @@ describe("a finished session", () => {
   })
 })
 
+describe("the saved-state budgets", () => {
+  it("leave the plan, log, files and findings half of a saved state, and the reviewed files' paths and texts within it", () => {
+    expect(
+      MAX_SAVED_PLAN_CHARS + MAX_SAVED_LOG_CHARS + MAX_SAVED_FILES_CHARS + LIMITS.maxFindingsChars,
+    ).toBeLessThanOrEqual(MAX_SAVED_PAYLOAD_CHARS / 2)
+    expect(MAX_SAVED_REVIEWED_CHARS + MAX_SAVED_REVIEWED_TEXT_CHARS).toBeLessThanOrEqual(
+      MAX_SAVED_PAYLOAD_CHARS,
+    )
+  })
+
+  it("keep a run's log in 128 lines of the longest a log line may be, and in no fewer characters than are saved", () => {
+    expect(MAX_RUN_LOG_CHARS).toBe(128 * LIMITS.maxLogLineLength)
+    expect(MAX_RUN_LOG_CHARS).toBeGreaterThanOrEqual(MAX_SAVED_LOG_CHARS)
+  })
+})
+
+describe("the saved state's schemas", () => {
+  const SCHEMAS: { readonly [kind in SavedKind]: Schema.Top } = {
+    values: SavedValues,
+    entered: SavedEntered,
+    markedDone: SavedMarkedDone,
+    run: SavedRun,
+    credential: SavedCredential,
+    review: SavedReview,
+  }
+  const SHAPES: Readonly<Record<number, { readonly [kind in SavedKind]: string }>> = {
+    2: {
+      values: "fd67b3080ea25d3f",
+      entered: "5d894f8721d4677c",
+      markedDone: "1ff7f89240b7ae65",
+      run: "cf624ab7faf0b8e9",
+      credential: "d516b932eca4cddd",
+      review: "b7afed120cf31e3f",
+    },
+  }
+
+  it("match the shapes listed for SAVED_SESSION_VERSION: a change to one is listed with a new version, or as an addition an older save reads the same", () => {
+    expect(Object.hasOwn(SHAPES, SAVED_SESSION_VERSION)).toBe(true)
+    expect(
+      Object.fromEntries(Object.entries(SCHEMAS).map(([kind, schema]) => [kind, shapeOf(schema)])),
+    ).toEqual(SHAPES[SAVED_SESSION_VERSION]!)
+  })
+})
+
+describe("the rows version 2 saved", () => {
+  interface Golden {
+    readonly title: string
+    readonly json: string
+    readonly run?: SavedRun
+  }
+
+  const UNCHECKED = { disableChecks: true } as const
+  const LONG = "x".repeat(20_000)
+  const AT = '"at":"1970-01-02T00:00:00.000Z"'
+  const DATES = new Set(["at", "expiresAt"])
+  const parsed = (json: string): unknown =>
+    JSON.parse(json, (key, value: unknown) =>
+      DATES.has(key) && typeof value === "string" ? DateTime.makeUnsafe(value) : value,
+    )
+  const EXIT_CODES = [
+    0, 1, 2, 126, 127, 128, 130, 137, 143, 255, 256, -1, -128, 2_147_483_647, -2_147_483_648,
+    9_007_199_254_740_991, -9_007_199_254_740_991,
+  ]
+  const CREDENTIAL_KINDS = [
+    "notConfigured",
+    "unsupportedProtocolVersion",
+    "invalidParams",
+    "notSignedIn",
+    "expired",
+    "pinMismatch",
+    "requirementNotMet",
+    "accessDenied",
+    "interactionRequired",
+    "cancelled",
+    "timedOut",
+    "network",
+    "tlsError",
+    "toolMissing",
+    "internal",
+    "providerFailed",
+    "unknown",
+  ] as const
+  const IDENTITY_KINDS = ["user", "guest", "servicePrincipal", "serviceAccount", "role"]
+  const JSONS = [
+    "null",
+    '"text"',
+    "0",
+    "-1.5",
+    "true",
+    "false",
+    "[]",
+    "{}",
+    '{"a":{"b":[1,{"c":null}]}}',
+  ]
+  const FOUND_IN = JSON.stringify(Array.from({ length: 10 }, (_, n) => String(n).padStart(32, "f")))
+  const WARNINGS = JSON.stringify(
+    Array.from({ length: 10 }, (_, n) => ({ message: `warning ${n}` })),
+  )
+
+  const state = (tag: string): Golden => ({ title: `${tag} alone`, json: `{"_tag":"${tag}"}` })
+  const done = (title: string, extra: string): Golden => ({
+    title: `Done with ${title}`,
+    json: `{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":null,"log":{"omitted":0,"lines":[]}${extra}}`,
+  })
+  const failed = (title: string, error: string, caught: TaskError): Golden => ({
+    title: `Failed with ${title}`,
+    json: `{"_tag":"Failed","error":${error},"log":{"omitted":0,"lines":[]}}`,
+    run: { _tag: "Failed", error: caught, log: { omitted: 0, lines: [] } },
+  })
+  const files = (count: number) =>
+    Array.from({ length: count }, (_, n) => `{"path":"/work/${n}","change":"created"}`).join(",")
+
+  const GOLDEN: { readonly [kind in SavedKind]: ReadonlyArray<Golden> } = {
+    values: [
+      { title: "no values", json: '{"values":{}}' },
+      {
+        title: "each kind of value, an empty one and null",
+        json: '{"values":{"":"","blank":"","null":null,"text":"two\\nlines, \\"quoted\\", a \\\\, \\u00e9, \\ud83d\\ude00 and 文","zero":0,"negative":-42,"fraction":0.5,"largest":9007199254740991,"smallest":-9007199254740991,"yes":true,"no":false,"none":[],"mixed":["a",1,true,[2],{"k":"v"}],"empty":{},"nested":{"a":{"b":[{"c":"d"}]}}}}',
+      },
+      {
+        title: "arrays nested as deep as a value may be",
+        json: `{"values":{"deep":${"[".repeat(32)}"x"${"]".repeat(32)}}}`,
+      },
+      {
+        title: "objects nested as deep as a value may be",
+        json: `{"values":{"deep":${'{"k":'.repeat(32)}"x"${"}".repeat(32)}}}`,
+      },
+      {
+        title: "parts and unedited names, empty and long",
+        json: `{"values":{"a":"1"},"parts":{"a":{"x":"1","y":"","z":"${LONG}"},"":{}},"unedited":["a","","${LONG}"]}`,
+      },
+      { title: "empty parts and unedited", json: '{"values":{},"parts":{},"unedited":[]}' },
+      {
+        title: "a name and a value of 20,000 characters",
+        json: `{"values":{"${LONG}":"${LONG}"}}`,
+      },
+      {
+        title: "as many characters as a saved state may hold",
+        json: `{"values":{"a":"${"x".repeat(1_048_576 - '{"values":{"a":""}}'.length)}"}}`,
+      },
+    ],
+    entered: [
+      { title: "no outputs", json: '{"outputs":{}}' },
+      {
+        title: "a block with none, and values sensitive, plain, empty and unnamed",
+        json: '{"outputs":{"empty":{},"mint":{"token":{"value":"typed","sensitive":true},"region":{"value":"","sensitive":false},"":{"value":"x","sensitive":false}},"":{}}}',
+      },
+      {
+        title: "names and a value of 20,000 characters",
+        json: `{"outputs":{"${LONG}":{"${LONG}":{"value":"${LONG}","sensitive":true}}}}`,
+      },
+    ],
+    markedDone: [{ title: "the mark", json: "{}" }],
+    run: [
+      state("Submitted"),
+      state("ResetAfterSubmit"),
+      state("Running"),
+      state("Reset"),
+      {
+        title: "Reset with files of each change, the truncation and what it wrote",
+        json: '{"_tag":"Reset","files":[{"path":"/a","change":"created"},{"path":"C:\\\\b","change":"modified"},{"path":"\\\\\\\\host\\\\c","change":"deleted"}],"filesTruncated":true,"written":{"output":"","digest":""}}',
+      },
+      { title: "Reset with files alone", json: '{"_tag":"Reset","files":[]}' },
+      { title: "Reset with the truncation alone", json: '{"_tag":"Reset","filesTruncated":true}' },
+      {
+        title: "Reset with what it wrote alone, 20,000 characters of it",
+        json: `{"_tag":"Reset","written":{"output":"${LONG}","digest":"${LONG}"}}`,
+      },
+      done("only what it needs", ""),
+      ...EXIT_CODES.map((code) => done(`exit code ${code}`, `,"exitCode":${code}`)),
+      ...JSONS.map((findings, n) =>
+        done(
+          `findings ${findings} and plan ${JSONS[(n + 1) % JSONS.length]}`,
+          `,"findings":${findings},"plan":${JSONS[(n + 1) % JSONS.length]}`,
+        ),
+      ),
+      {
+        title: "Done with a warning, everything optional set, and each date",
+        json: `{"_tag":"Done","outcome":"warning","exitCode":130,"outputs":[{"key":"secretUrl","value":"https://out-SECRET","sensitive":true},{"key":"","value":"","sensitive":false}],"env":{"DEPLOY_TOKEN":"env-SECRET","":""},"repository":{"path":"/work/repo","remoteUrl":"https://example.com/org/repo.git","branch":"release/1.2"},"log":{"omitted":9007199254740991,"lines":[{"stream":"stdout","text":"deployed",${AT}},{"stream":"stderr","text":"","at":"2026-12-07T12:00:00.000Z"},{"stream":"stdout","text":"last","at":"9999-12-31T23:59:59.999Z"}]},"findings":{"a":[1,null,"b"]},"plan":[{"step":1}],"files":[{"path":"/work/a.tf","change":"created"},{"path":"C:\\\\work\\\\b.tf","change":"modified"},{"path":"/work/c.tf","change":"deleted"}],"filesTruncated":true,"written":{"output":"o","digest":"d"}}`,
+      },
+      {
+        title: "Done with a repository of no remote and no branch",
+        json: '{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":{"path":"/r","remoteUrl":null},"log":{"omitted":0,"lines":[]}}',
+      },
+      {
+        title: "Done with a repository of empty strings",
+        json: '{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":{"path":"","remoteUrl":"","branch":""},"log":{"omitted":0,"lines":[]}}',
+      },
+      {
+        title: "Done with outputs, an environment and a repository of 20,000 characters",
+        json: `{"_tag":"Done","outcome":"success","outputs":[{"key":"${LONG}","value":"${LONG}","sensitive":true}],"env":{"${LONG}":"${LONG}"},"repository":{"path":"${LONG}","remoteUrl":"${LONG}","branch":"${LONG}"},"log":{"omitted":0,"lines":[]},"written":{"output":"${LONG}","digest":"${LONG}"}}`,
+      },
+      done(
+        "the longest findings and plan a saved state keeps",
+        `,"findings":"${"f".repeat(65_536)}","plan":"${"p".repeat(262_144)}"`,
+      ),
+      done("the most files a run lists", `,"files":[${files(10_000)}]`),
+      {
+        title: "Done with 500 lines of log",
+        json: `{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":null,"log":{"omitted":0,"lines":[${Array.from({ length: 500 }, (_, n) => `{"stream":"${n % 2 === 0 ? "stdout" : "stderr"}","text":"line ${n}",${AT}}`).join(",")}]}}`,
+      },
+      {
+        title: "Done with the longest log lines a saved log keeps",
+        json: `{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":null,"log":{"omitted":0,"lines":[${Array.from({ length: 4 }, () => `{"stream":"stdout","text":"${"l".repeat(16_384)}",${AT}}`).join(",")}]}}`,
+      },
+      failed(
+        "a task that failed with no exit code",
+        '{"_tag":"TaskFailed","message":""}',
+        new TaskFailed({ message: "" }, UNCHECKED),
+      ),
+      ...EXIT_CODES.map((exitCode) =>
+        failed(
+          `a task that exited ${exitCode}`,
+          `{"_tag":"TaskFailed","message":"exit ${exitCode}","exitCode":${exitCode}}`,
+          new TaskFailed({ message: `exit ${exitCode}`, exitCode }, UNCHECKED),
+        ),
+      ),
+      ...CREDENTIAL_KINDS.map((kind) =>
+        failed(
+          `a ${kind} credential`,
+          `{"_tag":"TaskFailed","message":"m","credential":{"block":"cloud","kind":"${kind}"}}`,
+          new TaskFailed(
+            { message: "m", credential: { block: blockId("cloud"), kind } },
+            UNCHECKED,
+          ),
+        ),
+      ),
+      failed(
+        "a task that failed with a message, an exit code and a credential of 20,000 characters",
+        `{"_tag":"TaskFailed","message":"${LONG}","exitCode":130,"credential":{"block":"${"b".repeat(20_000)}","kind":"expired"}}`,
+        new TaskFailed(
+          {
+            message: LONG,
+            exitCode: 130,
+            credential: { block: blockId("b".repeat(20_000)), kind: "expired" },
+          },
+          UNCHECKED,
+        ),
+      ),
+      failed(
+        "a task blocked by none",
+        '{"_tag":"TaskBlocked","by":[]}',
+        new TaskBlocked({ by: [] }, UNCHECKED),
+      ),
+      failed(
+        "a task blocked by two",
+        '{"_tag":"TaskBlocked","by":["a","b_c"]}',
+        new TaskBlocked({ by: [blockId("a"), blockId("b_c")] }, UNCHECKED),
+      ),
+      failed("a cancelled task", '{"_tag":"TaskCancelled"}', new TaskCancelled({}, UNCHECKED)),
+      failed(
+        "a task timed out at once",
+        '{"_tag":"TaskTimedOut","afterMillis":0}',
+        new TaskTimedOut({ afterMillis: 0 }, UNCHECKED),
+      ),
+      failed(
+        "a task timed out after the most milliseconds",
+        '{"_tag":"TaskTimedOut","afterMillis":9007199254740991}',
+        new TaskTimedOut({ afterMillis: 9_007_199_254_740_991 }, UNCHECKED),
+      ),
+      ...(["runbook", "working", "generated", "repository"] as const).map((root) =>
+        failed(
+          `a path outside the ${root} root`,
+          `{"_tag":"PathOutsideRoot","root":"${root}","path":"${LONG}","message":"${LONG}"}`,
+          new PathOutsideRoot({ root, path: LONG, message: LONG }, UNCHECKED),
+        ),
+      ),
+      failed(
+        "a prop error with no place",
+        '{"_tag":"PropError","prop":"","message":""}',
+        new PropError({ prop: "", message: "" }, UNCHECKED),
+      ),
+      failed(
+        "a prop error at the first place of an unnamed file",
+        '{"_tag":"PropError","prop":"p","message":"m","at":{"file":"","line":1,"column":1}}',
+        new PropError({ prop: "p", message: "m", at: { file: "", line: 1, column: 1 } }, UNCHECKED),
+      ),
+      failed(
+        "a prop error at the last place of a file named in 20,000 characters",
+        `{"_tag":"PropError","prop":"${LONG}","message":"${LONG}","at":{"file":"${LONG}","line":9007199254740991,"column":9007199254740991}}`,
+        new PropError(
+          {
+            prop: LONG,
+            message: LONG,
+            at: { file: LONG, line: 9_007_199_254_740_991, column: 9_007_199_254_740_991 },
+          },
+          UNCHECKED,
+        ),
+      ),
+      {
+        title: "Failed with everything optional set",
+        json: `{"_tag":"Failed","error":{"_tag":"TaskFailed","message":"exit 130","exitCode":130},"kept":[{"key":"k","value":"v","sensitive":false},{"key":"","value":"","sensitive":true}],"log":{"omitted":7,"lines":[{"stream":"stderr","text":"boom",${AT}}]},"findings":null,"plan":"p","files":[{"path":"/a","change":"modified"}],"filesTruncated":true,"written":{"output":"o","digest":"d"}}`,
+        run: {
+          _tag: "Failed",
+          error: new TaskFailed({ message: "exit 130", exitCode: 130 }, UNCHECKED),
+          kept: [
+            { key: "k", value: "v", sensitive: false },
+            { key: "", value: "", sensitive: true },
+          ],
+          log: { omitted: 7, lines: [{ stream: "stderr", text: "boom", at: LOGGED_AT }] },
+          findings: null,
+          plan: "p",
+          files: [{ path: "/a", change: "modified" }],
+          filesTruncated: true,
+          written: { output: "o", digest: "d" },
+        },
+      },
+      {
+        title: "Failed with nothing kept",
+        json: '{"_tag":"Failed","error":{"_tag":"TaskCancelled"},"kept":[],"log":{"omitted":0,"lines":[]}}',
+        run: {
+          _tag: "Failed",
+          error: new TaskCancelled({}, UNCHECKED),
+          kept: [],
+          log: { omitted: 0, lines: [] },
+        },
+      },
+    ],
+    credential: [
+      ...IDENTITY_KINDS.map((kind) => ({
+        title: `a ${kind} identity with nothing else set`,
+        json: `{"provider":"","source":"","identity":{"principal":"","kind":"${kind}","method":"","targets":{}},"values":{}}`,
+      })),
+      {
+        title:
+          "every optional field, a target found in ten places, ten warnings and each way a value is kept",
+        json: `{"provider":"cloud","source":"sso","identity":{"principal":"arn:cloud::111:role/Admin","kind":"role","method":"sso","targets":{"account":{"id":"111","name":"acct-111","foundIn":${FOUND_IN},"default":true},"role":null,"region":{"id":"","name":"","foundIn":[]}},"noTarget":["region",""],"expiresAt":"2026-12-07T12:00:00.000Z","warnings":${WARNINGS}},"values":{"A":{"value":"v","secret":true,"to":["env","output"],"file":false},"B":{"value":"","secret":false,"to":[],"file":true},"C":{"value":"x","secret":false,"to":["output"],"file":false},"D":{"value":"y","secret":true,"to":["env"],"file":true},"E":{"value":"z","secret":false,"to":["output","env"],"file":false},"":{"value":"","secret":false,"to":[],"file":false}}}`,
+      },
+      {
+        title: "names and values of 20,000 characters",
+        json: `{"provider":"${LONG}","source":"${LONG}","identity":{"principal":"${LONG}","kind":"user","method":"${LONG}","targets":{"${LONG}":{"id":"${LONG}","name":"${LONG}"}},"noTarget":["${LONG}"],"warnings":[{"message":"${LONG}"}]},"values":{"${LONG}":{"value":"${LONG}","secret":true,"to":["env"],"file":false}}}`,
+      },
+    ],
+    review: [
+      { title: "no files", json: '{"files":[]}' },
+      {
+        title: "a path alone, with a hash, with a text, with both, and unnamed",
+        json: `{"files":[{"path":"a.tf"},{"path":"/work/b.tf","hash":"${"0".repeat(64)}"},{"path":"c.tf","text":""},{"path":"d.tf","hash":"${"f".repeat(64)}","text":"line\\nline"},{"path":"","hash":"${"0123456789abcdef".repeat(4)}"}]}`,
+      },
+      {
+        title: "a path of 20,000 characters and the longest text a saved state keeps",
+        json: `{"files":[{"path":"${LONG}","hash":"${"a".repeat(64)}","text":"${"t".repeat(524_288)}"}]}`,
+      },
+      {
+        title: "three thousand files",
+        json: `{"files":[${Array.from({ length: 3000 }, (_, n) => `{"path":"/work/f${n}.tf","hash":"${"b".repeat(64)}"}`).join(",")}]}`,
+      },
+    ],
+  }
+
+  const savedOf = (kind: SavedKind, { json, run }: Golden): Saved =>
+    run === undefined ? ({ kind, payload: parsed(json) } as Saved) : { kind: "run", payload: run }
+
+  const readBack = async (kind: SavedKind, rows: ReadonlyArray<Golden>) => {
+    const database = memorySessionDatabase()
+    await withStore(keep(), { database })
+    rows.forEach(({ json }, n) =>
+      database.put(row({ block: `row${n}`, kind, version: 2, payload: testCiphertext(json) })),
+    )
+    const { result } = await withStore(
+      Effect.flatMap(SessionStore, (store) => Effect.map(store.latest(RUNBOOK), resumable)),
+      { database },
+    )
+    const events = Option.isSome(result) ? result.value.events : []
+    return rows.map((_, n) => events.find(({ block }) => block === `row${n}`)?.content)
+  }
+
+  for (const kind of Object.keys(GOLDEN) as ReadonlyArray<SavedKind>) {
+    const rows = GOLDEN[kind]
+    it(`still read every ${kind} state of a save at version 2, as the state its JSON holds`, async () => {
+      const read = await readBack(kind, rows)
+      expect(rows.map(({ title }, n) => [title, read[n]?._tag])).toEqual(
+        rows.map(({ title }) => [title, "Read"]),
+      )
+      rows.forEach((golden, n) =>
+        expect([golden.title, read[n]]).toEqual([
+          golden.title,
+          { _tag: "Read", saved: savedOf(kind, golden) },
+        ]),
+      )
+    })
+  }
+
+  it("hold a row of every state a run saves and of every error a failed run keeps", () => {
+    const tags = (union: {
+      readonly members: ReadonlyArray<{
+        readonly fields: { readonly _tag: { readonly ast: { readonly literal: unknown } } }
+      }>
+    }) => new Set(union.members.map(({ fields }) => String(fields._tag.ast.literal)))
+    const runs = GOLDEN.run.map(
+      ({ json }) => JSON.parse(json) as { _tag: string; error?: { _tag: string } },
+    )
+    expect(new Set(runs.map(({ _tag }) => _tag))).toEqual(tags(SavedRun))
+    expect(new Set(runs.flatMap(({ error }) => (error === undefined ? [] : [error._tag])))).toEqual(
+      tags(TaskError),
+    )
+  })
+})
+
 describe("a run's saved log", () => {
   const out = (text: string) => ({ stream: "stdout" as const, text, at: LOGGED_AT })
 
@@ -965,17 +1370,17 @@ describe("a run's saved log", () => {
   })
 
   it(`keeps no more than ${MAX_SAVED_LOG_CHARS} characters, whole lines from the end`, () => {
-    // Five lines as long as a log line may be, then one character.
-    const wide = ["a", "b", "c", "d", "e"].map((c) => out(c.repeat(16_384)))
+    const wide = ["a", "b", "c", "d", "e"].map((c) => out(c.repeat(LIMITS.maxLogLineLength)))
     const saved = savedLogOf([...wide, out("f")], 6)
     expect(saved).toEqual({ omitted: 2, lines: [...wide.slice(2), out("f")] })
   })
 
   it("counts characters as JavaScript counts a string's length, in UTF-16 code units: an emoji is two", () => {
-    // Five lines of 16,384 code units each, 8,193 characters to a person: four come to the bound, and the fifth is over it.
     const emoji = String.fromCodePoint(0x1f600)
-    const wide = ["a", "b", "c", "d", "e"].map((c) => out(`${emoji.repeat(8_191)}${c}${c}`))
-    expect(wide.map(({ text }) => text.length)).toEqual(wide.map(() => 16_384))
+    const wide = ["a", "b", "c", "d", "e"].map((c) =>
+      out(`${emoji.repeat(LIMITS.maxLogLineLength / 2 - 1)}${c}${c}`),
+    )
+    expect(wide.map(({ text }) => text.length)).toEqual(wide.map(() => LIMITS.maxLogLineLength))
     expect(savedLogOf(wide, 5)).toEqual({ omitted: 1, lines: wide.slice(1) })
   })
 })
@@ -992,7 +1397,6 @@ describe("the files a run touched, saved", () => {
   })
 
   it(`keep the first that come to at most ${MAX_SAVED_FILES_CHARS} characters of JSON, and say there were more`, () => {
-    // Four files of a quarter of the bound each, as saved: their JSON and a comma.
     const saved = JSON.stringify(file("/")).length + 1
     const quarter = (c: string) => file(`/${c.repeat(MAX_SAVED_FILES_CHARS / 4 - saved)}`)
     const four = ["a", "b", "c", "d"].map(quarter)
@@ -1007,7 +1411,7 @@ describe("the files a run touched, saved", () => {
   })
 
   it("count characters as JavaScript counts a string's length, in UTF-16 code units: an emoji is two", () => {
-    // Four files of a quarter of the bound each, made mostly of emoji: counted as people count, they would take half of it, and a fifth would fit.
+    // Four files of a quarter of the bound each, mostly emoji: counted as people count, a fifth would fit.
     const emoji = String.fromCodePoint(0x1f600)
     const saved = JSON.stringify(file("/")).length + 1
     const left = MAX_SAVED_FILES_CHARS / 4 - saved
@@ -1101,14 +1505,12 @@ describe("the generated files a person reviewed, saved", () => {
   })
 
   it(`keep the first files whose paths and hashes come to at most ${MAX_SAVED_REVIEWED_CHARS} characters of JSON`, () => {
-    // Four files of a quarter of the bound each, as saved: their JSON and a comma.
     const quarter = (c: string) => c.repeat(MAX_SAVED_REVIEWED_CHARS / 4 - '{"path":""}'.length - 1)
     const four = new Map(["a", "b", "c", "d"].map((c) => [quarter(c), {}] as const))
     const paths = (reviewed: ReadonlyMap<string, object>) =>
       savedReviewOf(reviewed).files.map(({ path }) => path)
     expect(paths(four)).toEqual(Array.from(four.keys()))
     expect(paths(new Map([...four, ["e", {}]]))).toEqual(Array.from(four.keys()))
-    // The commas count: four whose JSON alone is a quarter each don't fit.
     const tight = ["a", "b", "c", "d"].map((c) =>
       c.repeat(MAX_SAVED_REVIEWED_CHARS / 4 - '{"path":""}'.length),
     )
@@ -1116,7 +1518,6 @@ describe("the generated files a person reviewed, saved", () => {
   })
 
   it(`keep their texts while those come to at most ${MAX_SAVED_REVIEWED_TEXT_CHARS} characters of JSON, a file past that without its text`, () => {
-    // Two texts of half the bound each, as saved: their JSON and its key.
     const half = "x".repeat(MAX_SAVED_REVIEWED_TEXT_CHARS / 2 - 2 - ',"text":'.length)
     const texts = (reviewed: ReadonlyMap<string, { text?: string }>) =>
       savedReviewOf(reviewed).files.map(({ path, text }) => [path, text?.length])
@@ -1275,7 +1676,6 @@ describe("retention", () => {
   const DAY = 24 * 60 * 60 * 1000
   const NOW = 1_000 * DAY
 
-  /** The sessions retention drops, with `used` sessions saved, each used at the time given. */
   const expiredAmong = async (used: ReadonlyArray<readonly [string, number]>) => {
     const database = memorySessionDatabase()
     const { result } = await withStore(
@@ -1329,10 +1729,6 @@ describe("retention", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// What a resumed session takes back
-// ---------------------------------------------------------------------------
-
 const RESUMED_RUNBOOK = [
   ['<Form id="form">', "```yaml", "- name: region", "  type: string", "```", "</Form>"].join("\n"),
   '<Run id="deploy" path="deploy.sh" />',
@@ -1343,7 +1739,6 @@ const RESUMED_RUNBOOK = [
 const documentOf = async (runbook: string, script = "echo deploy") => {
   const parsed = await Effect.runPromise(
     Effect.gen(function* () {
-      // A script is read only from inside the runbook's folder.
       yield* (yield* FileSystem).mkdir("/rb")
       return yield* loadRunbook(RUNBOOK, TOY_REGISTRY, { appVersion: "0.31.0" })
     }).pipe(Effect.provide(makeTestFileSystem({ [RUNBOOK]: runbook, "/rb/deploy.sh": script }))),
@@ -1352,7 +1747,6 @@ const documentOf = async (runbook: string, script = "echo deploy") => {
   return parsed.document
 }
 
-/** A state read back as saved by `version` for `document` as it is, `deploy`'s with its script's hash. */
 const readEvent = (
   document: RunbookDocument,
   block: string,
@@ -1466,7 +1860,6 @@ describe("resuming a saved session", () => {
     )
     expect(untouched.resumed.problems).toEqual([{ _tag: "RunbookChanged", blocks: [] }])
 
-    // Trust saved for a hash that differs from the document's only in its last character is lost too.
     const held = textChanged.hash.combined
     const nearly = Option.some(contentHash(`${held.slice(0, -1)}${held.endsWith("0") ? "1" : "0"}`))
     const formOnly = [readEvent(textChanged, "form", values({}))]
@@ -1483,7 +1876,6 @@ describe("resuming a saved session", () => {
     if (run === undefined || !("class" in run) || run.class !== "task")
       throw new Error("no toy Run")
     const toPath = Schema.decodeSync(RunbookPath)
-    // As a template's config names its dependencies.
     const registry = {
       ...TOY_REGISTRY,
       Bundle: { ...run, runbookFilesFrom: () => [toPath("shared")] },
@@ -1510,7 +1902,6 @@ describe("resuming a saved session", () => {
   })
 
   it("takes back the run of the first of two blocks with one id, by its own files", async () => {
-    // The second is misconfigured (duplicateId) and names no file; the id is the first's.
     const document = await documentOf(
       `${RESUMED_RUNBOOK}\n\n<Run id="deploy" command="echo again" />`,
     )

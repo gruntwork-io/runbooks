@@ -9,19 +9,14 @@ import {
   Settings,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
-import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
+import { dies, type FakeMain, fails, fakeMain, streamBuffer } from "./fakeMain.ts"
 import { EVENTS_AHEAD, follow, type Live } from "./live.ts"
 import { makeSettingsStore, type SettingsStore } from "./settings.ts"
-
-// The window following a session, against a main that answers the engine's
-// commands from `engine` below and streams the events a test sends. Each
-// value is the JSON main sends.
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const HASH = `sha256:${"0".repeat(64)}`
 const RELOADED = `sha256:${"1".repeat(64)}`
 
-/** A runbook as `GetDocument` gives it: its hash, a heading, and a task block for each id. */
 const documentOf = (hash: string, heading: string, ids: ReadonlyArray<string> = []) => ({
   hash,
   tree: {
@@ -45,11 +40,9 @@ const documentOf = (hash: string, heading: string, ids: ReadonlyArray<string> = 
   warnings: [],
 })
 
-/** The runbook the window opened, as `GetDocument` gives it: the session's, unless a test says. */
 const OPENED_JSON = { hash: HASH, tree: { type: "root", children: [] }, blocks: [], warnings: [] }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
 
-/** What the engine holds of each block, which `GetBlock` answers and a test changes. */
 type Engine = Record<string, Record<string, unknown>>
 
 const task = (block: string, fields: Record<string, unknown> = {}) => ({
@@ -62,7 +55,6 @@ const task = (block: string, fields: Record<string, unknown> = {}) => ({
   ...fields,
 })
 
-/** The last event the session's view reflects, unless a test says otherwise. */
 const VIEW_SEQUENCE = 4
 
 const sessionView = (engine: Engine, fields: Record<string, unknown> = {}) => ({
@@ -109,13 +101,10 @@ const answering =
     }
   }
 
-/** The sequence of the last event `event` gave: each test starts at its view's (`following`). */
 let sequence = VIEW_SEQUENCE
-/** The next event `event` gives is `next`: past a jump, events main dropped. */
 const nextEventIs = (next: number) => {
   sequence = next - 1
 }
-/** An event as main sends it, with the next sequence. */
 const event = (value: Record<string, unknown>) => ({
   session: SESSION,
   sequence: ++sequence,
@@ -123,7 +112,6 @@ const event = (value: Record<string, unknown>) => ({
   event: value,
 })
 
-/** The settings as the engine sends them, with instruction mode `on`. */
 const settingsWith = (on: boolean, fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(Settings)({
     theme: "system",
@@ -138,12 +126,6 @@ const settingsWith = (on: boolean, fields: Record<string, unknown> = {}) =>
     ...fields,
   })
 
-/**
- * Follows the session `main` answers for, in the settings `settings` hold
- * (none read, by default), running `test` with each state the follower
- * shows, in turn, and stops following when it returns. `shown` is called
- * with each state as the follower shows it.
- */
 const following = (
   main: FakeMain,
   test: (next: Effect.Effect<Live>) => Effect.Effect<void>,
@@ -171,17 +153,11 @@ const following = (
   )
 }
 
-/** A block's view of class `C`, which holds only what that class has. */
 type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
 
 const isOf = <C extends BlockView["class"]>(kind: C, view: BlockView): view is ViewOf<C> =>
   view.class === kind
 
-/**
- * `block`'s view in `live`, which the test made a `kind` block, so what it
- * reads is what that class has: a view of another class fails the test.
- * None while the window has none.
- */
 const viewIn = <C extends BlockView["class"]>(
   live: Live,
   block: string,
@@ -192,7 +168,6 @@ const viewIn = <C extends BlockView["class"]>(
   throw new Error(`Expected ${block} to be a ${kind} block, not a ${view.class} one.`)
 }
 
-/** The kind of `block`'s status in `live`, which the test made a block with one: a display block fails the test. */
 const statusOf = (live: Live, block: string) => {
   const view = live.blocks.get(block)
   if (view?.class === "display")
@@ -200,13 +175,11 @@ const statusOf = (live: Live, block: string) => {
   return view?.status._tag
 }
 
-/** Each block the window asked the engine for (`GetBlock`), in turn. */
 const blocksRead = (main: FakeMain) =>
   main.asked.flatMap(({ tag, payload }) =>
     tag === "GetBlock" ? [(payload as { block: string }).block] : [],
   )
 
-/** What `count` gives once it has given the same number five times running, 10 ms apart. */
 const steady = (count: () => number) =>
   Effect.gen(function* () {
     let last = count()
@@ -271,7 +244,6 @@ describe("the window following a session", () => {
           event({ _tag: "BlockStatusChanged", block: "greet", status: { _tag: "Running" } }),
         ])
         expect(statusOf(yield* next, "greet")).toBe("Running")
-        // The first event follows the view: nothing was dropped, so the session is not read again.
         expect(main.asked.filter(({ tag }) => tag === "GetSession")).toHaveLength(1)
       }),
     )
@@ -290,9 +262,6 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect(viewIn(yield* next, "deploy", "task")?.approval).toBeUndefined()
-        // What events 5 and 6 said, which main dropped: the session reloaded its
-        // runbook, was renamed, held a reload back, stopped watching, showed a
-        // block hidden, and an agent's request waits on deploy.
         document = documentOf(RELOADED, "After", ["deploy", "other"])
         engine.deploy = task("deploy", { approval, actions: ["run", "cancel"] })
         engine.other = task("other", { status: { _tag: "Running" }, actions: ["cancel"] })
@@ -322,7 +291,6 @@ describe("the window following a session", () => {
           { index: 1, hidden: true },
         ])
         expect(caught.ended).toBeUndefined()
-        // Event 8 follows 7: the window reads the block it names, and the session no more.
         engine.other = task("other", {
           status: { _tag: "Done", outcome: "success" },
           actions: ["run"],
@@ -352,7 +320,6 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect((yield* next).reloadHeld).toBeUndefined()
-        // Event 6, dropped, cleared the held reload that 5 says: no later event says so again.
         session = { sequence: 7 }
         const held = event({ _tag: "ReloadHeldChanged", held: running })
         nextEventIs(7)
@@ -369,7 +336,6 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect((yield* next).name).toBe("deploy")
-        // 5 and 6 were dropped; 8 and 9 renamed the session before the window read its view again.
         session = { sequence: 9, name: "prod-deploy-2" }
         nextEventIs(7)
         main.stream("Events", [
@@ -380,7 +346,6 @@ describe("the window following a session", () => {
         expect((yield* next).name).toBe("prod-deploy-2")
         main.stream("Events", [event({ _tag: "SessionRenamed", name: "prod-deploy-2" })])
         expect((yield* next).name).toBe("prod-deploy-2")
-        // Neither is taken as a jump, nor reads anything.
         expect(main.asked.filter(({ tag }) => tag === "GetSession")).toHaveLength(2)
         expect(blocksRead(main)).toEqual(["greet", "greet"])
       }),
@@ -413,7 +378,6 @@ describe("the window following a session", () => {
         ])
         const done = yield* next
         expect(statusOf(done, "greet")).toBe("Done")
-        // A block no event named is not read again.
         expect(
           main.asked.filter(
             ({ tag, payload }) =>
@@ -494,7 +458,6 @@ describe("the window following a session", () => {
           { index: 0, title: "Hi Lin" },
           { index: 2, title: "Ship /out" },
         ])
-        // Places moved: what the batch said before the reload is the old runbook's.
         session = {
           trust: { trusted: true, hash: RELOADED },
           shown: [{ index: 1, title: "Hi Lin" }],
@@ -523,9 +486,7 @@ describe("the window following a session", () => {
         expect((yield* next).blocks.get("fix")?.actions).toEqual([])
         engine.fix = task("fix")
         main.stream("Events", [
-          // Shown again: read again, for its run.
           event({ _tag: "ShownChanged", shown: { index: 0 } }),
-          // Filled text alone, still shown: nothing to read.
           event({ _tag: "ShownChanged", shown: { index: 1, title: "Apply now" } }),
         ])
         expect((yield* next).blocks.get("fix")?.actions).toEqual(["run"])
@@ -538,7 +499,6 @@ describe("the window following a session", () => {
   })
 
   it("re-reads a block whose log grows, and shows the last page of a long log", async () => {
-    // When the lines were taken, as main sends it and as the window reads it.
     const AT = "2026-12-03T22:00:14.000Z"
     const lines = (count: number) =>
       Array.from({ length: count }, (_, n) => ({
@@ -582,7 +542,6 @@ describe("the window following a session", () => {
     const engine: Engine = { greet: task("greet", { status: { _tag: "Running" } }) }
     let readsAnswer = true
     const main = fakeMain((tag, payload) =>
-      // Once the follower is reading, a block's read waits, as a slow engine's does.
       !readsAnswer && tag === "GetBlock" ? undefined : answering(engine)(tag, payload),
     )
     const logLine = (offset: number) =>
@@ -594,10 +553,10 @@ describe("the window following a session", () => {
         lines: [{ stream: "stdout", text: `line ${offset + 1}` }],
       })
     // Each chunk here is one event, and each place an event can wait takes all
-    // the one before it holds: the client's buffer (effect's default, 16), the
+    // the one before it holds: the client's buffer, the
     // piece taken from it, the window's queue, the piece the merge holds, and
     // the batch being read.
-    const CLIENT_BUFFER = 16
+    const CLIENT_BUFFER = await Effect.runPromise(streamBuffer)
     const MOST_HELD = 2 * CLIENT_BUFFER + 3 * EVENTS_AHEAD
     // Twice what the window can hold, so a window that holds more is seen.
     const SENT = 2 * MOST_HELD
@@ -605,7 +564,6 @@ describe("the window following a session", () => {
       Effect.gen(function* () {
         yield* next
         readsAnswer = false
-        // The first chunk starts a round of reads that waits; the rest arrive meanwhile.
         for (let offset = 0; offset < SENT; offset++) main.stream("Events", [logLine(offset)])
         expect(yield* steady(() => main.acked("Events"))).toBeLessThanOrEqual(MOST_HELD)
       }),
@@ -627,7 +585,6 @@ describe("the window following a session", () => {
       Effect.gen(function* () {
         expect(viewIn(yield* next, "aws", "credential")?.credential).toBeUndefined()
         engine.aws = { ...engine.aws, credential: ready }
-        // The event says only that it changed: the window reads the block for its state.
         main.stream("Events", [event({ _tag: "CredentialChanged", block: "aws", state: ready })])
         const changed = yield* next
         expect(viewIn(changed, "aws", "credential")?.credential?._tag).toBe("Ready")
@@ -658,7 +615,6 @@ describe("the window following a session", () => {
           event({ _tag: "ApprovalResolved", approval: "a-1", approved: false }),
         ])
         expect(viewIn(yield* next, "deploy", "task")?.approval).toBeUndefined()
-        // An approval no block the window holds waits on reads nothing.
         main.stream("Events", [
           event({ _tag: "ApprovalResolved", approval: "a-2", approved: true }),
         ])
@@ -823,7 +779,6 @@ describe("the window following a session", () => {
   })
 
   describe("each block's instruction", () => {
-    /** A task whose instruction reads the form `config`, and a task with none. */
     const instructed = (): Engine => ({
       deploy: task("deploy", { instruction: code("echo us-east-1") }),
       config: { ...task("config"), tag: "Survey", class: "form" },
@@ -847,7 +802,6 @@ describe("the window following a session", () => {
             expect(viewIn(yield* next, "deploy", "task")?.instruction).toEqual(
               code("echo ap-south-1"),
             )
-            // The start's reads, then the value's, then the output's.
             expect(blocksRead(main)).toEqual([
               "deploy",
               "config",
@@ -889,7 +843,6 @@ describe("the window following a session", () => {
         (next) =>
           Effect.gen(function* () {
             yield* next
-            // Out of the mode, the window keeps deploy's instruction as it read it.
             engine.deploy = { ...engine.deploy, instruction: code("echo eu-west-1") }
             main.stream("Events", [event({ _tag: "FieldsChanged", block: "config", fields: [] })])
             expect(viewIn(yield* next, "deploy", "task")?.instruction).toEqual(
@@ -968,7 +921,6 @@ describe("the window following a session", () => {
       const settings = makeSettingsStore(settingsWith(false))
       let flipping = false
       const main = fakeMain((tag, payload) => {
-        // While the window reads for the mode turning on, the person turns it off and on again.
         if (flipping && tag === "GetBlock") {
           flipping = false
           settings.set(settingsWith(false))
@@ -1032,7 +984,6 @@ describe("the window following a session", () => {
             main.stream("Events", [
               event({ _tag: "BlockStatusChanged", block: "build", status: { _tag: "Running" } }),
             ])
-            // The next state shown is the event's.
             expect(statusOf(yield* next, "build")).toBe("Running")
             expect(blocksRead(main)).toEqual(["deploy", "config", "build", "build"])
           }),
@@ -1059,7 +1010,6 @@ describe("the window following a session", () => {
           "later",
         ])
         expect([...before.blocks.keys()].sort()).toEqual(["greet", "later"])
-        // The reload keeps greet, whose instruction reads a prop that changed, drops later and adds added.
         delete engine.later
         engine.greet = task("greet", {
           instruction: [{ kind: "code", language: "bash", code: "echo hello" }],
@@ -1086,7 +1036,6 @@ describe("the window following a session", () => {
   })
 
   it("reads the runbook again at the start when the session reloaded it after the window read it", async () => {
-    // A reload between the window's read and the session's view logs no event after the view.
     const main = fakeMain((tag, payload) =>
       tag === "GetDocument"
         ? documentOf(RELOADED, "After", ["greet"])
@@ -1103,9 +1052,6 @@ describe("the window following a session", () => {
   })
 
   it("reads the runbook again at the start, after the session's view, though its hash is the opened one's", async () => {
-    // A reload can keep the hash, which covers only the files it read: a named
-    // file that goes from missing to over the size limit leaves it, though the
-    // runbook says another thing of that file.
     const main = fakeMain((tag, payload) =>
       tag === "GetDocument"
         ? documentOf(HASH, "After", ["greet"])
@@ -1137,7 +1083,6 @@ describe("the window following a session", () => {
         expect<unknown>((yield* next).reloadHeld).toEqual(running)
         main.stream("Events", [event({ _tag: "ReloadHeldChanged", held: unreadable })])
         expect<unknown>((yield* next).reloadHeld).toEqual(unreadable)
-        // An event that says nothing of it keeps it.
         main.stream("Events", [
           event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } }),
         ])
@@ -1182,7 +1127,6 @@ describe("the window following a session", () => {
         expect(yield* next).not.toHaveProperty("notSaved")
         main.stream("Events", [event({ _tag: "NotSavedChanged", notSaved: { message } })])
         expect(yield* next).toMatchObject({ notSaved: { message } })
-        // An event that says nothing of it keeps it.
         main.stream("Events", [
           event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } }),
         ])
@@ -1201,7 +1145,6 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect(yield* next).not.toHaveProperty("notSaved")
-        // Event 5 or 6, dropped, said the session is not saved.
         session = { sequence: 7, notSaved: { message } }
         nextEventIs(7)
         main.stream("Events", [
@@ -1222,7 +1165,6 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect(yield* next).toMatchObject({ notSaved: { message } })
-        // Event 5 or 6, dropped, said the session is saved again.
         session = { sequence: 7 }
         nextEventIs(7)
         main.stream("Events", [
@@ -1338,7 +1280,6 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         expect([...(yield* next).blocks.keys()].sort()).toEqual(["greet", "other"])
-        // greet is done, and the reload it held back removes it before the window reads it.
         removed = true
         main.stream("Events", [
           event({

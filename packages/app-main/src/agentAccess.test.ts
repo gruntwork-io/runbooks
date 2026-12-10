@@ -27,11 +27,6 @@ import {
 import { agentPort, serveAgentAccess } from "./agentAccess.ts"
 import { appEngine } from "./engine.ts"
 
-// The app's engine over a real user data folder, with its listener
-// following the setting, driven by an MCP client over HTTP as an agent
-// drives it, and by the person's client.
-
-/** Inputs' end-to-end testdata: a runbook the person opens, whose events an agent reads. */
 const FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/inputs/testdata/end-to-end")
 
 let folder: string
@@ -45,7 +40,6 @@ const userData = () => path.join(folder, "user data")
 const endpointFile = () => path.join(userData(), ENDPOINT_FILE)
 const headersFile = () => path.join(userData(), HEADERS_FILE)
 
-/** Waits until `holds`, or fails after two seconds. */
 async function until(holds: () => boolean, what: string) {
   for (let i = 0; i < 200; i++) {
     if (holds()) return
@@ -54,7 +48,6 @@ async function until(holds: () => boolean, what: string) {
   throw new Error(`Still not ${what} after two seconds`)
 }
 
-/** The endpoint the app's file names, once it names one. */
 async function endpoint(): Promise<AgentEndpoint> {
   await until(() => existsSync(endpointFile()), "listening")
   return JSON.parse(readFileSync(endpointFile(), "utf8")) as AgentEndpoint
@@ -66,12 +59,6 @@ const connected = async ({ url, headers }: AgentEndpoint) => {
   return mcp
 }
 
-/**
- * Runs `use` with the person's client of an app engine serving agent
- * access on `port`, logging to `logs`, and keeping in `views` each change
- * of where the person's client says agents reach the app
- * (`WatchAgentListener`).
- */
 const withApp = (
   use: (
     person: <A, E>(command: (client: EngineClient) => Effect.Effect<A, E>) => Promise<A>,
@@ -90,7 +77,6 @@ const withApp = (
         yield* Effect.forkScoped(
           Stream.runForEach(person.WatchAgentListener(), ({ listener }) =>
             Effect.sync(() => {
-              // Each change of the listener: an agent's command says the listener again.
               if (JSON.stringify(views.at(-1)) !== JSON.stringify(listener)) views.push(listener)
             }),
           ),
@@ -144,21 +130,17 @@ describe("the app's agent access", () => {
     const views: Array<AgentListenerView> = []
     await withApp(
       async (person) => {
-        // Access is off, as it is by default: what the crash left is gone, and nothing listens.
         expect([existsSync(endpointFile()), existsSync(headersFile())]).toEqual([false, false])
         await Bun.sleep(100)
         expect(existsSync(endpointFile())).toBe(false)
-        // Off.
         expect(views).toEqual([{ _tag: "NotListening" }])
         const off = views.length
 
         await person(access(true))
         const first = await endpoint()
         expect(first.url).toStartWith("http://127.0.0.1:")
-        // Logged once the endpoint's files are written, so not always by the time the test reads them.
         await until(() => logs.length > 0, "logged")
         expect(logs).toEqual([`Agent access is on: agents reach the app at ${first.url}.`])
-        // The window is told where, and which file holds the token, but not the token.
         await until(() => views.length > off, "told it listens")
         expect(views.slice(off)).toEqual([
           { _tag: "Listening", url: first.url, headersFile: headersFile() },
@@ -175,7 +157,6 @@ describe("the app's agent access", () => {
       },
       { logs, views },
     )
-    // Quitting stops it, and takes its files.
     expect([existsSync(endpointFile()), existsSync(headersFile())]).toEqual([false, false])
   })
 
@@ -192,15 +173,12 @@ describe("the app's agent access", () => {
         const first = await endpoint()
         const mcp = await connected(first)
         try {
-          // Another setting's change leaves the listener as it is.
           await person((client) => client.ChangeSettings({ changes: { theme: "dark" } }))
           await Bun.sleep(100)
           const page = await mcp.callTool({ name: "read_events", arguments: { session } })
           const { next } = (page.structuredContent as { result: { next?: number } }).result
-          // The window hears an agent is acting: its call came through the app's engine.
           const now = await person((client) => Stream.runHead(client.WatchAgentListener()))
           expect(Option.getOrThrow(now).agent).toEqual({ lastAction: null })
-          // No event comes, so this waits for one, up to a minute.
           const waiting = mcp
             .callTool(
               { name: "read_events", arguments: { session, after: next, timeoutMillis: 60_000 } },
@@ -215,7 +193,6 @@ describe("the app's agent access", () => {
           expect(await waiting).toBe("ended")
           await until(() => !existsSync(endpointFile()), "stopped")
           expect(existsSync(headersFile())).toBe(false)
-          // Said once it has stopped.
           await until(() => views.at(-1)?._tag === "NotListening", "told it stopped")
           const refused = await fetch(first.url, { method: "POST", headers: first.headers }).catch(
             (error: { readonly code?: string }) => error.code,
@@ -255,16 +232,14 @@ describe("the app's agent access", () => {
           await until(() => logs.length > 0, "logged")
           expect(logs[0]).toStartWith("Agent access is on, but no agent can reach the app:")
           expect(existsSync(endpointFile())).toBe(false)
-          // The engine still answers the person, and tells the window why.
           const settings = await person((client) => client.GetSettings())
           expect(settings.settings.agentAccess).toBe(true)
           await until(() => views.at(-1)?._tag === "CannotListen", "told it cannot listen")
           expect(views.at(-1)).toMatchObject({
             _tag: "CannotListen",
-            // The platform's words: Node's and Bun's differ, but each names the port.
+            // Node's and Bun's words differ, but each names the port.
             reason: expect.stringContaining(String(port)),
           })
-          // Off again, nothing listens, and nothing is wrong.
           await person(access(false))
           await until(() => views.at(-1)?._tag === "NotListening", "told it is off")
         },

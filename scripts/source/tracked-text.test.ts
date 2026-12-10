@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { trackedText, unreadText } from "./tracked-text.ts"
 
-/** A scratch folder, with git's config emptied for the commands run in it, removed after `check`. */
 function inScratch(check: (root: string, env: Record<string, string>) => void): void {
   const root = mkdtempSync(path.join(tmpdir(), "runbooks-tracked-"))
   try {
@@ -54,7 +53,6 @@ describe("unreadText", () => {
 
       const read = trackedText(root, env)
       expect(unreadText(root, read, env)).toEqual([])
-      // A subfolder skipped, and a kind of file: each file is named, not its top folder.
       expect(
         unreadText(
           root,

@@ -17,7 +17,6 @@ const NAMING: Naming = {
   shown: (path) => path.replaceAll("s3cret", "<redacted>"),
 }
 
-/** The events a run that writes `rendered` gives, or its failure, over `fs`. */
 const write = (fs: FileSystemShape, removed: ReadonlyArray<string> = []) => {
   const rendered: RenderedOutput = { folder: RENDERED, removed }
   return Effect.runPromise(
