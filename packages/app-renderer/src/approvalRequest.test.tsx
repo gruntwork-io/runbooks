@@ -71,12 +71,10 @@ function page(
   {
     block = placed("task"),
     shown,
-    instructionMode = false,
     answer = () => Effect.succeed(undefined),
   }: {
     readonly block?: DocumentBlock
     readonly shown?: ShownView
-    readonly instructionMode?: boolean
     readonly answer?: () => Effect.Effect<string | undefined>
   } = {},
 ) {
@@ -85,7 +83,6 @@ function page(
   live.set({
     blocks: new Map([[view.block, view]]),
     ...(shown === undefined ? {} : { shown: new Map([[shown.index, shown]]) }),
-    instructionMode,
   })
   const following: Following = {
     live,
