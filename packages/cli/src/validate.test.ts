@@ -412,10 +412,11 @@ describe("a temporary folder that can't be made", () => {
 
   it("marks a character a reader doesn't see in the OS's reason, as TMPDIR may hold one", async () => {
     runbook("good", GOOD)
-    const hidden = "ENOTDIR: not a directory, mkdtemp '/cfg/a‮b/runbooks-open-x1Y2z3'"
+    const override = String.fromCodePoint(0x202e)
+    const hidden = `ENOTDIR: not a directory, mkdtemp '/cfg/a${override}b/runbooks-open-x1Y2z3'`
     const run = await ran("validate", ["good"], noTempFolder(hidden).layer, "text")
     expect(run.stderr).toContain("/cfg/a[U+202E]b/runbooks-open-x1Y2z3")
-    expect(run.stderr).not.toMatch(/‮/u)
+    expect(run.stderr).not.toContain(override)
   })
 
   it.each(["validate", "test"] as const)(
