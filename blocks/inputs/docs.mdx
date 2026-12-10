@@ -124,7 +124,7 @@ Each setting in the YAML is checked when Runbooks opens the runbook. A malformed
 - A variable without a `name`, or with one that isn't text: Boilerplate refuses a number or `true`/`false` as a name, so `name: 7` is an error at the `name`, and says to write `name: "7"`. Or two variables with the same `name`. A `variables` that isn't a list.
 - A [`prefilledVariables`](#prefilled-variables) name the form doesn't have.
 
-An `<Inputs>` checks the config's `variables` and what its form reads, and no `dependencies` or `skip_files`: a [`<Template>`](/authoring/blocks/template/) reads those, and each dependency's `boilerplate.yml`, when the runbook opens or, for a dependency whose folder it doesn't read then, when it renders.
+An `<Inputs>` checks the config's `variables` and what its form reads, and no `dependencies` or `skip_files`: a [`<Template>`](/authoring/blocks/template/) reads those, and the `boilerplate.yml` of each dependency whose `template-url` names its folder without a value, such as `./shared` or `{{ templateFolder }}/../shared`, when the runbook opens. A dependency whose `template-url` holds a value, such as `{{ .Folder }}/shared`, is checked when the template renders.
 
 One setting is read leniently, and is not an error: a validation Runbooks doesn't know is never checked, `Length(1, 5)` in another case from Boilerplate's among them. A config with no `variables` is a form with no fields.
 
