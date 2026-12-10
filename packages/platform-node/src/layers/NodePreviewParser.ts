@@ -79,7 +79,6 @@ const WORKER_HEAP = { maxOldGenerationSizeMb: 512, maxYoungGenerationSizeMb: 64 
 /** What a worker said, or how it failed before it could. */
 type Heard<A> = A | { readonly _tag: "Failed"; readonly message: string }
 
-/** A worker reading one text. */
 interface Reading {
   readonly worker: Worker
   /** Settles once the worker has the text, or once it fails first. */

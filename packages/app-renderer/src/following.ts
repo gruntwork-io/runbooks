@@ -1,20 +1,8 @@
 /**
  * The session the window follows, as each block's frame and the trust
- * prompt read it: the block's view and the session's trust now
- * (`live.ts`), the settings now (`settings.ts`), what came of asking to
- * trust the session (`trust.ts`) or to reload a block's files
- * (`reload.ts`), the script files of each block whose source view is open
- * (`scriptFiles.ts`), the session's folder, which a value in it is shown
- * from (`sessionFolder.ts`), what each task whose view shows its next files would
- * write on Update (`nextFiles.ts`), and a way to ask the engine to act on a block, enter a
- * form's values, answer what an agent asked of a block, trust the session,
- * reload a block's files, keep a key hidden in a runbook (`hidden.ts`),
- * keep the runbook's width, show the OS's dialog for a form's Browse…
- * (`pickPath.ts`), or preview the markdown a form's field holds
- * (`previewMarkdown.ts`).
- * The app provides it (`app.tsx`).
- * With none, as a page rendered on its own, no block has a view, no trust
- * or setting is read, and nothing is asked.
+ * prompt read it. The app provides it (`app.tsx`). With none, as a page
+ * rendered on its own, no block has a view, no trust or setting is read, and
+ * nothing is asked.
  */
 import { Effect, type Schema, Semaphore } from "effect"
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react"
@@ -516,7 +504,6 @@ export function followingOf(
 
 type BlockId = BlockView["block"]
 
-/** Sends `request` for `block`, and gives what to tell the person about the answer. */
 const ask = (
   engine: EngineClient,
   session: SessionId,
@@ -583,10 +570,6 @@ const ask = (
   return answered(asked, block, (said) => said)
 }
 
-/**
- * Enters `values` in `block`'s form, then `parts`, and gives what to tell
- * the person and the answer's sequence.
- */
 const enterValues = (
   engine: EngineClient,
   session: SessionId,
@@ -606,10 +589,6 @@ const enterValues = (
     (said) => ({ said, sequence: undefined }),
   )
 
-/**
- * What asking the engine for a view's request, or to answer an agent's,
- * fails with: what it refuses, and a call it never answered.
- */
 type AskFailure = Effect.Error<
   ReturnType<EngineClient[ViewRequest["_tag"] | "ResolveApproval" | "EnterOutputs" | "MarkDone"]>
 >
@@ -617,7 +596,6 @@ type AskFailure = Effect.Error<
 /** A failed ask's lines here say only the failure: the view the person asked from shows what came of it. */
 const SAID = failureLines("")
 
-/** What `asked` gives, or, when it failed, what to tell the person, as `failed` gives it. */
 const answered = <A>(
   asked: Effect.Effect<A, AskFailure>,
   block: BlockId,
@@ -671,7 +649,6 @@ function ran(result: RunResult, naming: boolean): string | undefined {
  */
 const named = (field: string): string => markedOneLine(fieldLabel(field))
 
-/** Why the engine didn't run a block, each field by its label, as the form shows it. */
 function refused(reason: Refusal): string {
   switch (reason._tag) {
     case "Blocked":
@@ -714,7 +691,6 @@ function refused(reason: Refusal): string {
   }
 }
 
-/** What a cancel's answer says, when it cancelled nothing. */
 function cancelled(result: CancelResult): string | undefined {
   switch (result) {
     case "cancelled":
@@ -759,7 +735,6 @@ export const tooLongToEnter = (sent: unknown): string | undefined => {
 const valuesTooLong = (values: unknown, parts: unknown): string | undefined =>
   tooLongToEnter(values) ?? (parts === undefined ? undefined : tooLongToEnter(parts))
 
-/** What entering a value in place of an output says, when it was not entered. */
 function enteredOutputs(result: EnterOutputsResult): string | undefined {
   const [first] = result.rejected
   if (first === undefined) return undefined
@@ -776,7 +751,6 @@ function enteredOutputs(result: EnterOutputsResult): string | undefined {
   }
 }
 
-/** What a credential action's answer says, when it was not taken. */
 function acted(result: ActResult): string | undefined {
   switch (result._tag) {
     case "Accepted":

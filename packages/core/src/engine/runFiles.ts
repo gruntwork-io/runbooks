@@ -5,8 +5,7 @@
  * of the run's own, reads them once the run has ended well (exit 0 or 2),
  * and removes the folder when the run ends.
  *
- * Both take one format (the plan: `$RUNBOOK_ENV` takes the same format as
- * `$RUNBOOK_OUTPUT`):
+ * Both take one format:
  *
  * - `NAME=value`. The line is trimmed, so the value keeps its leading
  *   spaces and loses its trailing ones. The value runs to the line's end,

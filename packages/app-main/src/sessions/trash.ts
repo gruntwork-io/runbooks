@@ -1,13 +1,12 @@
 /**
  * The system's trash, where the engine moves a session's folder when the
  * person deletes the session or retention drops it (`Trash`): Electron's
- * `shell.trashItem`, as today's app (electron/main/session-storage.ts).
+ * `shell.trashItem`, as today's app.
  *
  * Unpackaged, with RUNBOOKS_TEST_TRASH_DIR naming a folder, it moves each
  * folder into that one instead, keeping its name, so an e2e run leaves
  * nothing in the person's trash and runs where the system has none
- * (`testTrashFolderOn`). A packaged app never does, whatever its
- * environment says.
+ * (`testTrashFolderOn`).
  */
 import fs from "node:fs/promises"
 import path from "node:path"

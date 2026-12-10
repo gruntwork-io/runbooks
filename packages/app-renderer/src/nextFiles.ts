@@ -49,7 +49,6 @@ export const NO_NEXT_FILES: NextFilesStore = {
   open: () => () => {},
 }
 
-/** A block's next files at a version, as the store keys them. */
 const keyOf = (block: BlockId, version: NextFilesVersion) => `${block}\u0000${version}`
 
 /**

@@ -1,6 +1,5 @@
 /**
- * The text behind a log's Copy prompt for LLM, as today's
- * (web/src/components/mdx/_shared/lib/llmPrompt.ts): a prompt to paste into
+ * The text behind a log's Copy prompt for LLM, as today's: a prompt to paste into
  * an assistant that names the block and the runbook file the log comes
  * from, holds the log's last lines, and asks what the block's status asks.
  */
@@ -21,7 +20,6 @@ const INSTRUCTIONS = {
   pending: "Analyze the logs and point out any errors or warnings, with steps to address them.",
 } as const
 
-/** What the prompt asks of a block with `status`. */
 function instructionFor(status: BlockStatus | undefined): string {
   switch (status?._tag) {
     case "Failed":

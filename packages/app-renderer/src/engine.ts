@@ -53,7 +53,6 @@ const ServerMessage = Schema.Union([
 ])
 const decodeServerMessage = Schema.decodeUnknownOption(ServerMessage)
 
-/** The message `text` holds, when it is one main sends. */
 function readServerMessage(text: string): RpcMessage.FromServerEncoded | undefined {
   let parsed: unknown
   try {

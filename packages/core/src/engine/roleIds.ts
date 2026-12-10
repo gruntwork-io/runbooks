@@ -37,7 +37,6 @@ export interface RoleRead {
   readonly id: RoleId
 }
 
-/** The most of an id a message about it quotes. */
 const MAX_QUOTED = 40
 
 /** The start of `id`, in quotes, with "…" where it was cut, never in half a character. */

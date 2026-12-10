@@ -1,12 +1,11 @@
 /**
- * A task's run log, as the frame draws it under the task's actions, built
- * as today's log view (web/src/components/mdx/_shared/components/ViewLogs.tsx,
- * LogSearchBar.tsx):
+ * A task's run log, as the frame draws it under the task's actions, built as
+ * today's log view:
  *
- * - A View Logs bar, with the log's tools, that opens and closes the log.
- *   It opens when a run starts, as today's Command and Check open theirs;
- *   a log the window finds already written stays closed until opened.
- *   Closing it closes the search; opening the search opens it.
+ * - A View Logs bar, with the log's tools, that opens and closes the log. It
+ *   opens when a run starts, as today's Command and Check open theirs; a log
+ *   the window finds already written stays closed until opened. Closing it
+ *   closes the search; opening the search opens it.
  * - Every line the session keeps of the latest run, read and followed as
  *   the run writes (`runLog.ts`), over the page the window follows
  *   (`live.ts`) until it is read. It says which lines it shows when they
@@ -43,8 +42,8 @@
  *
  * The log's lines stay text in the page (`terminalText.tsx`), so find in page
  * searches them as it searches the runbook; the view's own words (its
- * buttons, the search strip, its notes) carry `data-find-ignore`, as
- * today's. The log is named "Log output", as today's; the buttons with
+ * buttons, the search strip, its notes) carry `data-find-ignore`, as today's.
+ * The log is named "Log output", as today's; the buttons with
  * "log" in their names are named by their text, not `aria-label`, so the
  * log is the only element in a block labelled with the word.
  */
@@ -219,8 +218,8 @@ export function LogView({
 }
 
 /**
- * The View Logs bar of a block that hasn't run, as today's shows it before
- * a run: open, it says there are no logs yet.
+ * The View Logs bar of a block that hasn't run, as today's shows it before a
+ * run: open, it says there are no logs yet.
  */
 function NoRunLog({
   open,
@@ -278,7 +277,6 @@ function ViewLogsToggle({
   )
 }
 
-/** A run's log, open or closed under its View Logs bar. */
 function RunLog({
   block,
   named,
@@ -342,7 +340,6 @@ function RunLog({
         : matchAtOrAfter(matches, find.anchor)
   const filtering = find.open && find.pattern !== null && find.onlyMatching
 
-  /** The log body on screen: the maximized one while it is open. */
   const activeBody = () => (maximized ? maximizedBody : inlineBody).current
 
   /**
@@ -373,7 +370,6 @@ function RunLog({
     setRevealRequest((n) => n + 1)
   }
 
-  /** Opens the search, or focuses its input again. */
   const openSearch = () => {
     // Opens a closed log, and searches again for the kept query, starting
     // where the reader is.
@@ -531,7 +527,6 @@ function RunLog({
     />
   ) : null
 
-  // The log as plain text, as Copy logs and the prompt take it.
   const plain = () => shown.lines.map((line) => stripAnsi(line.text))
   const tools = (
     <>
@@ -626,7 +621,6 @@ function RunLog({
         </p>
       ) : null}
       {open ? lines("inline") : null}
-      {/* In the window's dialog, in Radix's portal, over the page. */}
       {maximized ? (
         <Maximized
           dialogRef={dialogRef}

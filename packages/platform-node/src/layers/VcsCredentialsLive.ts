@@ -1,6 +1,4 @@
 /**
- * Live implementation of the VcsCredentials service.
- *
  * Owns: the per-(binary,host) 5-minute CLI read cache + its invalidation
  * rules, and the CLI version-probe cache. Per-host glab spawn serialization
  * and child-env hygiene live in the domain modules this layer composes.
@@ -83,7 +81,7 @@ const glabOAuthStaleWarning = (host: string) =>
   `GitLab CLI token for ${host} has expired. To refresh it, run: glab auth login --hostname ${shellWord(host)}`
 const glabInvalidWarning = (host: string) => `glab token for ${host} is invalid or expired`
 
-/** shortened from golang's process-lifetime cache — glab OAuth tokens rot in 2h. */
+/** glab OAuth tokens rot in 2h. */
 const CLI_READ_TTL_MS = 5 * 60_000
 
 interface CacheEntry<T> {
@@ -192,8 +190,6 @@ export const VcsCredentialsLive = Layer.effect(
       effect: Effect.Effect<A, E, Environment | ProcessSpawner | FileSystem>,
     ): Effect.Effect<A, E> => Effect.provide(effect, domainContext)
 
-    // --- Caches (closure state) ---------------------------------------------
-
     const cliReadCache = new Map<string, CacheEntry<unknown>>()
     let cliStatusCache: CacheEntry<VcsCliStatusInfo> | undefined
 
@@ -213,7 +209,6 @@ export const VcsCredentialsLive = Layer.effect(
         return value
       })
 
-    /** invalidation: any auth failure flushes the relevant entry. */
     const flushOnAuthFailure = (key: string) => Effect.sync(() => cliReadCache.delete(key))
 
     // Keyed per host: a token gh stored for one host is never served for
@@ -252,8 +247,6 @@ export const VcsCredentialsLive = Layer.effect(
         return status
       })
 
-    // --- Direct validation (one transport: global fetch via the clients) ---
-
     const validateWith = (
       client: ForgeClientShape<ForgeApiError>,
       token: string,
@@ -283,8 +276,6 @@ export const VcsCredentialsLive = Layer.effect(
     // and refuses (status 400) one that doesn't parse, sending nothing.
     const validateGitLabDirect = (token: string, host: string) =>
       validateWith(gitlabClient, token, host)
-
-    // --- Detection legs -----------------------------------------
 
     const detectGitHubEnv = (rawHost: string, prefix?: string): Effect.Effect<DetectionResult> =>
       Effect.gen(function* () {
@@ -422,8 +413,6 @@ export const VcsCredentialsLive = Layer.effect(
         return toDetection(validation, { token }, [])
       })
 
-    // --- provider detection (names + the user's own config, no network) --
-
     const enumerateGitHubHosts = (): Effect.Effect<GitHubHostsInfo> =>
       Effect.gen(function* () {
         const configHosts = yield* run(detectGhConfigHosts())
@@ -466,8 +455,6 @@ export const VcsCredentialsLive = Layer.effect(
         if (yield* isKnownGitLab(host)) return "gitlab" as const
         return undefined
       })
-
-    // --- read-only host→token (golang semantics, no network) ----------
 
     const tokenForHost = (rawHost: string): Effect.Effect<string | undefined> =>
       Effect.gen(function* () {

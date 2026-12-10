@@ -145,7 +145,6 @@ export function showWhenProblems(variables: ReadonlyArray<Field>): ShowWhenProbl
     }
   }
 
-  // A cycle: a field whose conditions lead back to it
   const done = new Set<string>()
   const path: string[] = []
   const visit = (name: string): void => {

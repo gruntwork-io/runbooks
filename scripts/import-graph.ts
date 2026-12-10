@@ -34,7 +34,6 @@ export interface ImportGraph {
 
 type Paths = Readonly<Record<string, ReadonlyArray<string>>>
 
-/** The aliases `tsconfig.packages.json` under `root` maps to files. */
 function pathsOf(root: string): Paths {
   const config = Bun.JSONC.parse(
     readFileSync(path.join(root, "tsconfig.packages.json"), "utf8"),

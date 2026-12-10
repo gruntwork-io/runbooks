@@ -10,15 +10,6 @@
  * - The path is relative, with no `..` part, by either separator, nor a
  *   part Windows reads as one: a typed path, or one an agent sets, that
  *   would leave the root is the field's error, and never reaches a reader.
- * - A path that holds a mark, such as `[U+202E]`, is the field's error too:
- *   an agent is given a name with a character no one sees marked, and such
- *   a name can't be typed, so it is picked in the window. A folder whose
- *   own name holds such text can't be used: it is renamed.
- * - With `gitCloneId` it waits, as any reference does, for that block to
- *   make its repository.
- * - The root is checked when the runbook opens: `rootDir` stays inside the
- *   runbook's folder as written, and one of `rootDir` and `gitCloneId` is
- *   set, not both.
  * - Its view picks the path from the root's folders, one level at a time,
  *   as today's dropdowns do: one level per `dirLabels` label, unless
  *   `dirLabelsExtra` or no labels let it go deeper. They are its view data
@@ -83,7 +74,6 @@ const isRunbookFolder = (written: string): boolean =>
 const DirPickerProps = Schema.Struct({
   /** Its heading, which it must have (`requiredTitle`): today's default, "Select Directory", is gone. */
   title: requiredTitle('name it, such as title="Pick the environment folder"'),
-  /** The root: a folder relative to the runbook's folder, such as `.`. */
   rootDir: Schema.optionalKey(
     Schema.NonEmptyString.check(
       Schema.makeFilter((written) =>
@@ -96,25 +86,18 @@ const DirPickerProps = Schema.Struct({
         "The root: a folder relative to the runbook's folder, such as `.` for the runbook's folder itself, or `envs`. An absolute path, or one that leaves the runbook's folder, such as `../shared`, is a configuration error. Write `rootDir` or `gitCloneId`, not both.",
     }),
   ),
-  /** The root: the repository this block makes (capability `repository`). */
   gitCloneId: Schema.optionalKey(
     BlockId.annotate({
       description:
         "The root: ID of the block whose repository the block lists, such as a GitClone. The block waits until that block has made its repository. Write `rootDir` or `gitCloneId`, not both.",
     }),
   ),
-  /**
-   * Each folder level's label, in order, the root's first: "Environment",
-   * "Region". It bounds the levels too, unless `dirLabelsExtra`. A level
-   * with no label is "Level N".
-   */
   dirLabels: Schema.optionalKey(
     Schema.Array(Schema.String).annotate({
       description:
         'A label for each dropdown, in order, the root\'s first, such as `dirLabels={["Environment", "Region"]}`. A dropdown with no label is "Level 1", "Level 2" and so on. There is one dropdown per label, unless `dirLabelsExtra`.',
     }),
   ),
-  /** Levels below the labelled ones, each "Level N", as deep as the folders go. */
   dirLabelsExtra: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
@@ -128,7 +111,6 @@ const DirPickerProps = Schema.Struct({
       description: "A caption over the Path box, such as `Target Path`.",
     }),
   ),
-  /** Markdown under the caption. */
   pathLabelDescription: Schema.optionalKey(
     Schema.String.annotate({ description: "Text under the caption, in markdown." }),
   ),
@@ -151,7 +133,6 @@ const DirPickerProps = Schema.Struct({
 )
 type DirPickerProps = typeof DirPickerProps.Type
 
-/** What the path is relative to, as the field's description says it. */
 const rootOf = (p: DirPickerProps): string =>
   p.gitCloneId !== undefined
     ? `the repository ${inlineCode(p.gitCloneId)} makes`
@@ -182,7 +163,6 @@ export const MAX_LISTED_CHARS = 262_144
 const listedChars = (name: string): number =>
   Math.max(JSON.stringify(name).length, JSON.stringify(markedInvisible(name)).length)
 
-/** Whether `path` is `base` or in it, both spelled alike, by either separator. */
 const isWithin = (path: string, base: string): boolean =>
   path === base || path.startsWith(`${base}/`) || path.startsWith(`${base}\\`)
 
@@ -367,11 +347,6 @@ const listLevels = Effect.fnUntraced(function* (
   return levels
 })
 
-/**
- * Reads DirPicker's view data (`DirPickerFolders`): the levels for the
- * path its own field holds, in `rootDir` in the runbook's folder, or in
- * the repository `gitCloneId` names once that block made it.
- */
 const readFolders = (p: DirPickerProps, input: ViewInput) =>
   Effect.gen(function* () {
     const value = input.values.get(PATH_FIELD)

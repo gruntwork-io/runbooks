@@ -81,7 +81,6 @@ export interface BoundedRead {
   readonly failure?: string
 }
 
-/** A defect's message: an Error's own, a string as it is, or what it is otherwise. */
 const messageOf = (defect: unknown): string =>
   defect instanceof Error
     ? defect.message

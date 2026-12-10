@@ -1,6 +1,6 @@
 /**
  * Find in page's matching, highlighting and scrolling, over the page as it
- * is drawn, as today's app does them (web/src/lib/findInPage.ts).
+ * is drawn, as today's app does them.
  *
  * Electron's webContents.findInPage can't back an in-page find bar: Chromium
  * counts the text in the bar's own input as a match, and every call clears
@@ -265,7 +265,6 @@ function covered(rect: Box, obstruction: Box | undefined): boolean {
   )
 }
 
-/** A stretch of the window's height. */
 interface Span {
   readonly top: number
   readonly bottom: number
@@ -318,7 +317,6 @@ export function firstMatchInView(ranges: readonly Range[], obstruction?: Box): n
   return Math.max(hidden, 0)
 }
 
-/** Whether a scroll container scrolls along `axis`. */
 function scrolls(el: Element, axis: "x" | "y"): boolean {
   const style = getComputedStyle(el)
   const overflow = axis === "x" ? style.overflowX : style.overflowY

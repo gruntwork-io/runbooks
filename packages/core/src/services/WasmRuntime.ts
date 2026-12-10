@@ -29,9 +29,9 @@ export interface RenderedText {
 }
 
 /**
- * Service surface. Methods accept already-JSON-encoded strings rather than
- * parsed objects because the WASM bridge does the parsing internally — we
- * would just be re-serializing.
+ * Methods accept already-JSON-encoded strings rather than parsed objects
+ * because the WASM bridge does the parsing internally — we would just be
+ * re-serializing.
  */
 export interface WasmRuntimeShape {
   /**
@@ -43,7 +43,6 @@ export interface WasmRuntimeShape {
    * The WASM build hard-codes `OnMissingKey=ExitWithError`, so an unresolved
    * `{{ .typo }}` surfaces as a `WasmError` with `kind="internal"`. Callers
    * that need a permissive UX should map that to a placeholder string.
-   *
    */
   readonly renderTemplate: (
     templateStr: string,

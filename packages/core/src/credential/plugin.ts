@@ -193,7 +193,6 @@ const MAX_KNOWN_SECRETS = 256
 
 type Session = PluginSession<Wire.ErrorKind, Wire.ConfigureResult>
 
-/** A session, with the scope that ends it and what it described. */
 interface Running {
   readonly session: Session
   readonly scope: Scope.Closeable
@@ -340,7 +339,6 @@ export const openPluginProvider = (
       secrets.push(Redacted.make(value))
       if (secrets.length > MAX_KNOWN_SECRETS) secrets.shift()
     }
-    /** Whether any string in `value` holds a secret the client knows. */
     const holdsSecret = (value: unknown) => {
       const strings = stringsIn(value)
       return secrets.some((known) => strings.some((text) => text.includes(Redacted.value(known))))
@@ -535,7 +533,6 @@ export const openPluginProvider = (
       }
     }
 
-    /** Checks a value marked `file`: an absolute path inside the state directory, owner-only. */
     const checkFile = (value: Wire.EnvValue) =>
       Effect.gen(function* () {
         const where = `${name} named ${value.name} a credential file`

@@ -198,10 +198,6 @@ export interface Loaded {
   readonly testFile: TestFile
 }
 
-// ---------------------------------------------------------------------------
-// Limits
-// ---------------------------------------------------------------------------
-
 /** A step's time limit when `settings.timeout` sets none: today's. */
 const DEFAULT_TIMEOUT_MILLIS = 5 * 60 * 1000
 /** How long a cancelled run has to end before the step reports it still running. */
@@ -221,10 +217,6 @@ function timeoutMillis(timeout: string | undefined): number {
   if (match === null) return DEFAULT_TIMEOUT_MILLIS
   return Number(match[1]) * UNITS[match[2] as keyof typeof UNITS]
 }
-
-// ---------------------------------------------------------------------------
-// What this build does not run yet
-// ---------------------------------------------------------------------------
 
 /**
  * Why `runbooks test` cannot run the runbook's tests as the file asks, or
@@ -251,10 +243,6 @@ function notBuiltForCase(test: TestCase): string | undefined {
     return "cleanup is not built yet: runbooks test runs no command of its own."
   return undefined
 }
-
-// ---------------------------------------------------------------------------
-// One step
-// ---------------------------------------------------------------------------
 
 const toBlockId = Schema.decodeSync(BlockId)
 const isBlockId = Schema.is(Schema.NonEmptyString)
@@ -1144,10 +1132,6 @@ const runStep = (
     return yield* report(ended, passed, message, log)
   })
 
-// ---------------------------------------------------------------------------
-// Assertions
-// ---------------------------------------------------------------------------
-
 const assertion = (type: string, failure: string | undefined): AssertionResult =>
   failure === undefined ? { type, passed: true } : { type, passed: false, message: failure }
 
@@ -1289,10 +1273,6 @@ const checkAll = (s: Session, assertions: ReadonlyArray<Assertion>) =>
     }
     return reports
   })
-
-// ---------------------------------------------------------------------------
-// One test case
-// ---------------------------------------------------------------------------
 
 /**
  * The prefix each step's `env_prefix` gives its block, which the test file

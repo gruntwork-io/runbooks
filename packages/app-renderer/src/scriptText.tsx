@@ -40,7 +40,6 @@ const COUNT = new Intl.NumberFormat("en-US")
 /** The characters one line of text marks besides `INVISIBLE_CHARACTER`'s: a script keeps them. */
 const LINE_BREAK = /[\t\n\r]/u
 
-/** The characters one line of text marks: `INVISIBLE_CHARACTER`'s and `LINE_BREAK`'s. */
 const ONE_LINE = new RegExp(`${INVISIBLE_CHARACTER.source}|${LINE_BREAK.source}`, "u")
 
 /** The class of the note where a text stops past its marks (app.css). */
@@ -60,7 +59,6 @@ interface Run {
   readonly column: number
 }
 
-/** The mark for `run`: its code point, and how many when more than one. */
 function Mark({ run }: { readonly run: Run }) {
   const name = codePointName(run.codePoint)
   const where =

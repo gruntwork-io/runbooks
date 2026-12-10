@@ -310,8 +310,8 @@ export const IconName = Schema.Literals([
 export type IconName = typeof IconName.Type
 
 /**
- * An enum drawn as tabs, one per option, the chosen one underlined, as
- * GitClone's Source is: each option's icon, by value, where it has one,
+ * An enum drawn as tabs, one per option, the chosen one underlined: each
+ * option's icon, by value, where it has one,
  * and the name a screen reader gives the tabs, the field's label where it
  * has none. Absent: a drop-down.
  */

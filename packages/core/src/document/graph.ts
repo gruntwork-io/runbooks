@@ -273,7 +273,6 @@ function tagsWhere(registry: Registry, test: (block: AnyBlock) => boolean): Read
     .map((tag) => `<${tag}>`)
 }
 
-/** Whether `block` is a credential block of `scope`. */
 function fills(block: AnyBlock, scope: string): boolean {
   return block.class === "credential" && block.scope === scope
 }

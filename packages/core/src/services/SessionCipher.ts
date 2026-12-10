@@ -2,7 +2,7 @@
  * Encrypts what a saved session holds before it reaches the sessions
  * database, with a key the system keeps: Keychain on macOS, DPAPI on
  * Windows, a secret service on Linux. The app's layer, over Electron's
- * `safeStorage`, comes with the app's main (phase 5); tests use
+ * `safeStorage`, comes with the app's main; tests use
  * `../test-utils/TestSessionCipher.ts`.
  *
  * Form values, outputs, logs and credentials can each hold a secret, so the

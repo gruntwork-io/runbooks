@@ -1,11 +1,9 @@
 /**
- * A changed repository file's card in the Files panel, as today's
- * (web/src/components/artifacts/workspace/ChangedFilesView.tsx and
- * code/DiffTable.tsx): a header that folds the card, with how the file
- * changed, its path, a button that copies the path, and its counts of
- * added and deleted lines; and under it the file's diff against the
- * commit, its unchanged runs folded behind "Expand N hidden lines", or why
- * it has none.
+ * A changed repository file's card in the Files panel, as today's: a header
+ * that folds the card, with how the file changed, its path, a button that
+ * copies the path, and its counts of added and deleted lines; and under it
+ * the file's diff against the commit, its unchanged runs folded behind
+ * "Expand N hidden lines", or why it has none.
  */
 import {
   ArrowDownToLine,
@@ -44,7 +42,6 @@ export function ChangeIcon({ change }: { readonly change: Change }) {
   return <Icon aria-hidden className="files-change-icon" data-change={change} />
 }
 
-/** Each of the five boxes, by its place. */
 const BOXES = ["first", "second", "third", "fourth", "fifth"] as const
 
 /**

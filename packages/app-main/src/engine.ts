@@ -27,9 +27,6 @@
  * - `v1/plugins`: where the transport owner copies each credential plugin
  *   it starts, a folder of its own per start, removed when it stops.
  *
- * It also gives the store of where agents reach the app (`AgentListener`),
- * which the engine serves and the app's listener sets (`agentAccess.ts`).
- *
  * The providers in `@runbooks/blocks/inProcess` run in process, live:
  * GitAuth's `git` checks each token with its host, reads gh's and glab's
  * logins, and offers Sign in with GitHub. Every other credential block
@@ -176,8 +173,7 @@ export const FAKE_CREDENTIALS = "RUNBOOKS_FAKE_CREDENTIALS"
  * The dev mode: whether credential blocks sign in against the fakes. Only
  * an app that is not packaged (Electron's `app.isPackaged`, which
  * ELECTRON_FORCE_IS_PACKAGED sets true, and such an app never has the dev
- * mode), started with RUNBOOKS_FAKE_CREDENTIALS=1. A packaged app never
- * does, whatever its environment says.
+ * mode), started with RUNBOOKS_FAKE_CREDENTIALS=1.
  */
 export const fakeCredentialsOn = (
   packaged: boolean,

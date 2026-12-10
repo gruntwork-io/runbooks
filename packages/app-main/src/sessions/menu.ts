@@ -1,7 +1,7 @@
 /**
  * The sessions package's menu entries: File's Switch Session…, Rename
- * Session… and Reset Session, with today's ids and places
- * (electron/main/menu.ts). The window runs each (`command`):
+ * Session… and Reset Session, with today's ids and places. The window
+ * runs each (`command`):
  * packages/app-renderer/src/sessions/windowCommands.ts.
  */
 import type { MenuEntry } from "../system/menu.ts"

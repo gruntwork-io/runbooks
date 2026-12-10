@@ -1,8 +1,6 @@
 /**
- * A log's search strip, as today's LogSearchBar.tsx
- * (web/src/components/mdx/_shared/components/LogSearchBar.tsx), and the
- * icon buttons of the log's bars. The log view owns the search's state and
- * handles Escape.
+ * A log's search strip, as today's LogSearchBar.tsx, and the icon buttons of
+ * the log's bars. The log view owns the search's state and handles Escape.
  */
 import {
   CaseSensitive,

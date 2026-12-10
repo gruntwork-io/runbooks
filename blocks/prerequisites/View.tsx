@@ -3,8 +3,8 @@
  * constraint, whether it is optional, its description and install hint,
  * and, for a tool whose version it reads, the command it runs to read it,
  * as it runs it (`versionCommand`). An `anyOf` list's tools are under
- * "Any one of these". It draws them before the session is trusted, so the
- * person sees what the block will run before they trust it.
+ * "Any one of these". It draws the tools before the session is trusted, so
+ * the person sees what the block will run before they trust it.
  *
  * Once a check has ended, failed too, it marks each tool from what the
  * check found (`CheckFindings`, the block's findings): found, missing,
@@ -20,13 +20,12 @@
  * Above them, a line says how the check stands, in the words of the
  * message props, or today's: running, passed, warned or failed. The line
  * is there in every status, empty before a run, so the list never moves.
- * The frame's task view below draws the button, the log and the outputs.
  * When PATH couldn't be read again before a check, the frame says so
  * under the block's description (`BlockView.notices`).
  *
- * It looks as today's (Prerequisites.tsx, ToolList.tsx): the line in small
- * bold type, blue while it runs, then green, amber or red, and the list in
- * the theme's colours, so the view follows dark mode.
+ * It looks as today's: the line in small bold type, blue while it runs,
+ * then green, amber or red, and the list in the theme's colours, so the
+ * view follows dark mode.
  */
 import { Check as Tick, Dot, Minus, X } from "lucide-react"
 import type { ReactNode } from "react"
@@ -107,7 +106,7 @@ const textAt = (
   written: string,
 ): ReactNode => drawing.markdown[nestedMarkdownKey<Props>("yaml", textKey(place, text))] ?? written
 
-// The markup follows today's ToolList (web/src/components/mdx/Prerequisites/ToolList.tsx).
+// The markup follows today's ToolList.
 
 function OptionalBadge() {
   return <span className="rounded-sm bg-muted px-1.5 text-xs text-muted-foreground">optional</span>

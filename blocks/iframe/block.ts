@@ -4,8 +4,7 @@
  * `assets/` folder with the files it references. One tag, two blocks
  * (`defineChooser`), by `outputs` as written:
  *
- * - Without outputs (`iframePage`), a display block: it gives the runbook
- *   nothing, is never a progress step, and the session saves nothing of it.
+ * - Without outputs (`iframePage`), a display block.
  * - With a non-empty list of them (`iframeForm`), a form whose page sets
  *   them: a required field for each, which only its view sets
  *   (`Field.setBy`), from the page's `runbooks:set-outputs` messages
@@ -19,10 +18,6 @@
  *   `127.0.0.1`, or a path in the runbook's assets folder that starts with
  *   `./assets/`, as today's app takes. It is literal: a `{{ }}` in it is a
  *   configuration error, so a value cannot choose the site the frame loads.
- * - `height` is a number of pixels, as a number or a string of digits, or a
- *   CSS length: a number and a unit, such as `"70vh"`.
- * - `title` names the frame in its title bar, and is filled as a display
- *   block's text is (the block contract's Filling).
  * - `outputs` names the values a page from `./assets/` gives the runbook,
  *   each by Command's output names' rule, and each once. A site's page
  *   sets none: an Iframe of a site with outputs is a configuration error.
@@ -36,7 +31,6 @@ import { assetPath } from "@runbooks/core/document/assetUrl"
 /** The plain-http hosts a frame may load: their traffic never leaves the machine. */
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"])
 
-/** How a path in the runbook's assets folder starts. */
 const IN_ASSETS = "./assets/"
 
 /** A name a page's output may have: Command's output names' rule. */
@@ -76,7 +70,6 @@ function srcProblem(src: string): string | undefined {
     : "use an https:// URL, an http:// URL on localhost or 127.0.0.1, or a path that starts with ./assets/ for a page in the runbook's assets folder"
 }
 
-/** Where a `src` that `srcProblem` takes loads from. */
 function frameSourceOf(src: string): FrameSource {
   if (src.startsWith(IN_ASSETS)) return { kind: "assets", src, location: src }
   // `srcProblem` takes only a URL that URL.parse reads, so `?? src` is never used.
@@ -96,7 +89,6 @@ const IframeSrc = Schema.String.check(Schema.makeFilter(srcProblem)).pipe(
 const CSS_LENGTH =
   /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ex|ch|lh|vh|vw|vmin|vmax|svh|lvh|dvh|cm|mm|in|pt|pc|%)$/
 
-/** Whether the number a height starts with is greater than 0. */
 const positive = (text: string): boolean => Number.parseFloat(text) > 0
 
 const HEIGHT_EXPECTED =
@@ -138,7 +130,6 @@ const NoOutputs = Schema.Unknown.check(
   ),
 )
 
-/** A name an output may have. */
 const OutputName = Schema.String.check(
   Schema.isPattern(OUTPUT_NAME, {
     message:
@@ -146,11 +137,9 @@ const OutputName = Schema.String.check(
   }),
 )
 
-/** The first name `names` holds twice, if any. */
 const twice = (names: ReadonlyArray<string>): string | undefined =>
   names.find((name, index) => names.indexOf(name) !== index)
 
-/** The outputs a page sets: at least one, each named once. */
 const Outputs = Schema.NonEmptyArray(OutputName).check(
   Schema.makeFilter((names) => {
     const repeated = twice(names)
@@ -160,7 +149,6 @@ const Outputs = Schema.NonEmptyArray(OutputName).check(
   }),
 )
 
-/** A `src` of a page that may set outputs: one in the runbook's assets folder. */
 const LocalSrc = IframeSrc.check(
   Schema.makeFilter((source: FrameSource) =>
     source.kind === "assets"
@@ -175,7 +163,6 @@ const IframePageProps = Schema.Struct({
     description:
       "The page to load, as written: an `https://` URL, an `http://` URL on `localhost` or `127.0.0.1`, such as a local dev server, or a path that starts with `./assets/`, for a file in the runbook's `assets/` folder. A `{{ }}` in it is a configuration error: a value can't choose the page.",
   }),
-  /** Names the frame in its title bar, and for a screen reader. */
   title: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -198,7 +185,6 @@ const IframeFormProps = Schema.Struct({
   src: LocalSrc,
   title: Schema.optionalKey(Schema.String),
   height: Schema.optionalKey(Height),
-  /** The outputs the page sets, by name: each is the value of the field of its name. */
   outputs: Outputs.annotate({
     description:
       "The names of the values a page from `assets/` sets, such as `outputs={[\"region\"]}`, which later blocks read as `{{ .outputs.<id>.<name> }}`. A name is letters, digits and `_`, doesn't start with a digit, and is written once. A site's page sets none, so with outputs `src` is a `./assets/` path. `outputs={[]}` is the same as none.",
@@ -227,7 +213,6 @@ export const iframePage = defineDisplay({
   viewValues: (p) => p.src.kind === "assets",
 })
 
-/** A field per output, which only the view sets, from what the page sends. */
 const formOf = (p: IframeFormProps): FormSpec => ({
   fields: p.outputs.map((name) => ({
     name,

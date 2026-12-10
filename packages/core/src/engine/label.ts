@@ -1,10 +1,9 @@
 /**
- * A field's label, from its name, as today's form writes it
- * (web/src/components/mdx/_shared/lib/formatVariableLabel.ts): `AwsAccountName`
+ * A field's label, from its name, as today's form writes it: `AwsAccountName`
  * and `aws_account_name` are "AWS Account Name". The window draws it, and
- * the engine's messages about a field (form.ts) name the field by it. Words split at case changes,
- * underscores and digits; IT acronyms are upper case, a few proper nouns
- * keep their own case, and any other word starts upper case.
+ * the engine's messages about a field (form.ts) name the field by it. Words
+ * split at case changes, underscores and digits; IT acronyms are upper case,
+ * a few proper nouns keep their own case, and any other word starts upper case.
  */
 
 const ACRONYMS: ReadonlySet<string> = new Set(

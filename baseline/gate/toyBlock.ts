@@ -286,7 +286,6 @@ export function passedIn(junit: string, fixtures: ReadonlyArray<string>): Readon
   )
 }
 
-/** How a Playwright test ended, or was marked to end. */
 const PlaywrightStatus = Schema.Literals(["passed", "failed", "timedOut", "skipped", "interrupted"])
 
 /** A test in Playwright's JSON report, of what the window step reads: how it was marked to end, and how each try ended, in order. */
@@ -635,7 +634,6 @@ export function withoutLine(text: string, line: string): string {
 /** What putting a toy in a tree, and taking it out, reads of it. */
 export type Placed = Pick<Toy, "patch" | "folder" | "lines">
 
-/** A toy's folder, its part of its patch, as `git apply` takes it. */
 const includeOf = ({ folder }: Placed) => `--include=${folder}*`
 
 const gitIn = (root: string, ...args: ReadonlyArray<string>) =>
@@ -657,7 +655,6 @@ function filesUnder(root: string, folder: string): ReadonlyArray<string> {
     .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)))
 }
 
-/** The files `patch`, a toy's patch's text, adds under `folder`. */
 const filesAddedUnder = (patch: string, folder: string): ReadonlySet<string> =>
   new Set(
     [...patch.matchAll(/^diff --git a\/\S+ b\/(\S+)$/gmu)].flatMap(([, file = ""]) =>
@@ -681,7 +678,6 @@ function ownFilesIn(root: string, toy: Placed): ReadonlyArray<string> | undefine
   return asAdded.exitCode === 0 ? present : undefined
 }
 
-/** `files`, each by its whole path, as `git apply` takes them. */
 const includesOf = (files: ReadonlyArray<string>) => files.map((file) => `--include=${file}`)
 
 /**
@@ -726,7 +722,6 @@ function rewrite(at: string, change: (text: string) => string): void {
   if (changed !== text) writeFileSync(at, changed)
 }
 
-/** What a thrown value says: an error's message, or the value. */
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
@@ -753,7 +748,6 @@ const linkedFolder = (root: string, toy: Placed): string | undefined =>
     ? `${toy.folder} is a symlink, which the gate never puts there, so it takes nothing in or out through it. \`${removal(toy)}\` removes the link alone.`
     : undefined
 
-/** How to take `toy` out of a tree by hand: its folder, and each of its lines still in a registry file. */
 const byHand = (toy: Placed): string =>
   [
     `To take it out by hand: \`${removal(toy)}\`, and delete each of its lines still in the registry's files:`,
@@ -885,10 +879,6 @@ export function putToysIn(root: string, toys: ReadonlyArray<Placed>): Refused | 
   return undefined
 }
 
-/**
- * What a run says when a check with the toys in fails: a toy may be out of
- * date with the tree, and these remake its patch.
- */
 const REMAKE =
   "A toy that no longer passes may be out of date with the tree. `just gate-toy-block-put <name>` puts blocks/<name>/ in from its patch; once it passes, `just gate-toy-block-patch <name>` remakes the patch and takes the toy out."
 
@@ -917,7 +907,6 @@ type StopSignal = (typeof STOP_SIGNALS)[number]
  */
 type StepKind = "toys" | "covered" | "check"
 
-/** How a step of a run ended. */
 interface StepResult {
   readonly name: string
   readonly kind: StepKind
@@ -1036,7 +1025,6 @@ async function run(window: boolean): Promise<number> {
   return failed.length === 0 ? 0 : 1
 }
 
-/** The patch of the toy whose folder is blocks/`name`/. */
 const patchNamed = (name: string): string => path.join(TOYS_FOLDER, `${name}.patch`)
 
 /** Puts the toy blocks/`name`/ in the tree from its patch, to change it. */

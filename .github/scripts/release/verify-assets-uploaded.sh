@@ -31,12 +31,10 @@ function main {
 
 	echo "Verifying all assets are accessible..."
 
-	# Names of assets currently attached to the release.
 	local assets
 	assets=$(gh release view "$VERSION" --json 'assets' --jq '.assets[].name')
 	echo "Found $(grep -c . <<<"$assets" || true) assets in release"
 
-	# Expected files = every regular file we have locally.
 	local -a expected_files=()
 	local f
 	for f in "$bin_dir"/*; do

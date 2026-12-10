@@ -1,8 +1,7 @@
 /**
  * The window's agent access, as today's app draws it: the AI Agent Access
- * dialog (web/src/components/layout/AgentAccessDialog.tsx), which the
- * menu's "AI Agent Access…" opens (`AgentAccessControl.open`), and the
- * indicator at the bottom left (AgentBridgeContext.tsx's).
+ * dialog, which the menu's "AI Agent Access…" opens
+ * (`AgentAccessControl.open`), and the indicator at the bottom left.
  *
  * - The dialog's two switches are the `agentAccess` and `confirmAgentRuns`
  *   settings. While access is on, it says where agents reach the app, with
@@ -31,8 +30,8 @@ import type { CommandSource } from "../palette/commands.ts"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
 
 /**
- * The Header menu's AI Agent Access… item, as today's (Header.tsx): it
- * opens the dialog. Today's palette doesn't list it, nor does this one.
+ * The Header menu's AI Agent Access… item, as today's: it opens the dialog.
+ * Today's palette doesn't list it, nor does this one.
  */
 export const agentAccessCommands =
   (control: AgentAccessControl): CommandSource =>
@@ -68,7 +67,7 @@ interface Shown {
   readonly control: AgentAccessControl
 }
 
-/** What an agent last did, in today's words where today's app has them (AgentBridgeContext.tsx). */
+/** What an agent last did, in today's words where today's app has them. */
 export function actionWords({ command, block }: AgentAction): string {
   const named = block ?? "a block"
   switch (command) {
@@ -133,10 +132,6 @@ function Indicator({ view, control }: Shown) {
   )
 }
 
-/**
- * Whether an agent waits for the person, as "Ask me before an agent runs a
- * block or uses a login" says: nothing until the settings are read.
- */
 function approvalSentence(confirmAgentRuns: boolean | undefined): string {
   switch (confirmAgentRuns) {
     case undefined:
@@ -210,7 +205,6 @@ function AgentAccessDialog({ view, control }: Shown) {
   )
 }
 
-/** Where agents reach the app, while access is on. */
 function Reached({ listener }: { readonly listener: AgentListenerView | undefined }) {
   if (listener === undefined) return null
   switch (listener._tag) {
@@ -229,8 +223,7 @@ function Reached({ listener }: { readonly listener: AgentListenerView | undefine
 
 /**
  * A command or configuration with a copy icon at its box's top right. The
- * box leaves room for the icon, so it covers none of the text; a copy the
- * clipboard refuses says why under the box.
+ * box leaves room for the icon, so it covers none of the text.
  */
 function CopyBox({
   text,

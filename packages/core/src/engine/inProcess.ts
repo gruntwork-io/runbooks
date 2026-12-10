@@ -31,7 +31,6 @@ import {
   type Origin,
 } from "./protocol.ts"
 
-/** The id the one client of each server has. */
 const CLIENT = 0
 
 const { codecFor } = RpcSerialization.json

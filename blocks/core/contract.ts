@@ -3,16 +3,11 @@
  * React and does no I/O of its own. It asks for Effect services, so the app,
  * the CLI and MCP run the same code.
  *
- * This file imports `effect` only. Status, blockers and the form live beside
- * it in `status.ts` and `form.ts`.
+ * This file imports `effect` only.
  */
 import type { Array as Arr, Option, Redacted, SchemaAST } from "effect"
 import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec, IconName, PathKind } from "./form.ts"
-
-// ---------------------------------------------------------------------------
-// Closed sets
-// ---------------------------------------------------------------------------
 
 /**
  * How a block gets to done. A closed set: where a choice by class is a
@@ -47,25 +42,23 @@ export const ChoiceEffect = MachineEffect.pick(["push"])
 export type ChoiceEffect = typeof ChoiceEffect.Type
 
 /**
- * A task's own words for its run, where "Run" doesn't say what it does:
- * Check's "Check". The frame draws `run` on its run button and `running` as
- * its status while a run goes, in place of its own "Run" and "Running".
- * Once a run has ended, done or failed, its run button says `again`, as
- * Prerequisites' "Check again", or `run` when it has none. A run done with
- * a pass says `done` in place of "Done", as Template's "Up to date"; one
- * done with a warning says the frame's own words. Its run button is drawn
- * at the window's small size unless `size` says `default`, the kit's
- * default size, one step larger, as Template's Generate is.
+ * A task's own words for its run, where "Run" doesn't say what it does. The
+ * frame draws `run` on its run button and `running` as its status while a
+ * run goes, in place of its own "Run" and "Running". Once a run has ended,
+ * done or failed, its run button says `again`, or `run` when it has none. A
+ * run done with a pass says `done` in place of "Done"; one done with a
+ * warning says the frame's own words. Its run button is drawn at the
+ * window's small size unless `size` says `default`, the kit's default size,
+ * one step larger.
  *
  * `reset` is the words of the button that sends the engine's reset once a
  * run has ended, and the window draws it only while the engine offers a
  * reset. A task with no form of its own draws it as a quiet button after
- * its stop, once a run has ended, done or failed, as Command's "Reset". One
- * with a form of its own draws it as an outline button in place of its run
- * once it is done, as GitClone's "Clone again". A block without it draws no
- * such button, and the engine's reset stays what an agent, the CLI or its
- * view (`ViewProps.act`) can do. While its form is folded (`TaskFold`),
- * the run button is not drawn either way.
+ * its stop, once a run has ended. One with a form of its own draws it as an
+ * outline button in place of its run once it is done. A block without it
+ * draws no such button, and the engine's reset stays what an agent, the CLI
+ * or its view (`ViewProps.act`) can do. While its form is folded
+ * (`TaskFold`), the run button is not drawn either way.
  */
 export const TaskLabels = Schema.Struct({
   run: Schema.String,
@@ -84,9 +77,7 @@ export type TaskLabels = typeof TaskLabels.Type
  *
  * - in the block's words, when a resumed run's check finds what the run
  *   left gone or changed (`TaskBlock.checkResumed`): gone also starts the
- *   block over, as a GitClone's repository gone from disk since the
- *   session closed; changed keeps the run, as its repository on another
- *   branch;
+ *   block over, changed keeps the run;
  * - in the engine's, when a `freshPath` run's PATH is the one from before
  *   (`TaskBlock.freshPath`), as the run starts.
  *
@@ -165,10 +156,6 @@ export type TaskFold = typeof TaskFold.Type
 export type TaskMessagesOf<P, S extends keyof P & string> = {
   readonly [K in keyof TaskMessages]?: StringPropOf<P> & S
 }
-
-// ---------------------------------------------------------------------------
-// Identifiers and references
-// ---------------------------------------------------------------------------
 
 /**
  * The one id comparison: a hyphen and an underscore are the same, and case
@@ -339,10 +326,6 @@ export type ScriptSource<P> =
   | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }
   | { readonly _tag: "File"; readonly path: RunbookPath }
 
-// ---------------------------------------------------------------------------
-// Show conditions
-// ---------------------------------------------------------------------------
-
 /**
  * How a task's latest run ended, as a show condition reads it: Done with
  * success, Done with a warning (exit 2), or Failed, a time limit included.
@@ -379,10 +362,6 @@ export const ShowCondition = Schema.Union([
   }),
 ])
 export type ShowCondition = typeof ShowCondition.Type
-
-// ---------------------------------------------------------------------------
-// What a block declares
-// ---------------------------------------------------------------------------
 
 /** An output of a task or credential block, which its run or provider gives. */
 export interface OutputDecl {
@@ -519,10 +498,6 @@ interface BlockBase<P> {
    */
   readonly runbookFileNoun?: string
 }
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
 
 /** A 1-based line or column. */
 const Place = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
@@ -669,10 +644,6 @@ export const TaskError = Schema.Union([
   PathOutsideRoot,
 ])
 export type TaskError = typeof TaskError.Type
-
-// ---------------------------------------------------------------------------
-// Running a task
-// ---------------------------------------------------------------------------
 
 /** A run's environment. The engine builds it per run; every value is treated as a secret. */
 export type RunEnv = { readonly [name: string]: Redacted.Redacted<string> }
@@ -849,9 +820,7 @@ export interface Question<C extends string = string> {
   readonly message: string
   /**
    * The keys of the block's choices this question offers, as a block that
-   * asks more than one question offers each its own: GitClone's folder
-   * already there takes Delete & Clone or Use existing, its repository
-   * with no commits Create default branch or Delete & Clone. The window
+   * asks more than one question offers each its own. The window
    * draws them in the block's order. A reply that names another, or one
    * the question the person was shown didn't offer, is refused (the
    * protocol's `NotOffered`, listing the shown question's). A key that is
@@ -1051,14 +1020,12 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
  * (`TaskBlock.checkResumed`), each with the notice the engine posts under
  * the block (`Notice`):
  *
- * - `Gone`: what the run left is gone, as a GitClone's repository deleted
- *   from disk. The engine starts the block over, as a reset does: its
- *   outputs and repository withdrawn, and the blocks that wait for it
- *   waiting again.
- * - `Changed`: what the run left is there but not as the run left it, as a
- *   GitClone's repository now on another branch. The engine keeps the run,
- *   its outputs and repository, and the blocks after it read them as
- *   before: the notice tells the person what to put back.
+ * - `Gone`: what the run left is gone. The engine starts the block over,
+ *   as a reset does: its outputs and repository withdrawn, and the blocks
+ *   that wait for it waiting again.
+ * - `Changed`: what the run left is there but not as the run left it. The
+ *   engine keeps the run, its outputs and repository, and the blocks after
+ *   it read them as before: the notice tells the person what to put back.
  */
 export type ResumedCheck =
   | { readonly _tag: "Gone"; readonly notice: Notice }
@@ -1131,7 +1098,6 @@ export type TaskEvent<K extends string, F = never> =
    */
   | { readonly _tag: "CheckedOut"; readonly branch: string }
 
-/** The exit code that makes a run a warning. */
 const WARNING_EXIT_CODE = 2
 
 /**
@@ -1160,9 +1126,7 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
   }
 }
 
-// ---------------------------------------------------------------------------
 // Filling
-// ---------------------------------------------------------------------------
 //
 // The engine fills a display block's props (but those its `asWritten`
 // names), a block's shown props (`ShownProps`), a credential block's
@@ -1174,8 +1138,7 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // CredentialBlock), a field the task inherits being the `inputsId` form's
 // (`TaskBlock.inheritsFields`), and each output the text names, as its
 // block last published it. It evaluates what today's app evaluates in the
-// text a block shows (web/src/lib/templateUtils.ts,
-// `resolveTemplateReferences`):
+// text a block shows:
 //
 // - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
 //   List or a Map field's value is its JSON.
@@ -1221,10 +1184,6 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // image is part of that URL, which the window's link and asset rules
 // check as any URL. A reference with no value is a hole for its text as
 // written, so the tree has one shape with the value and without.
-
-// ---------------------------------------------------------------------------
-// View data
-// ---------------------------------------------------------------------------
 
 /**
  * What a read of a block's view data gets (`ViewData.read`): what the block
@@ -1413,10 +1372,6 @@ export const defineLookup = <P, Q, A, R>(lookup: {
       ),
     ),
 })
-
-// ---------------------------------------------------------------------------
-// The four block types
-// ---------------------------------------------------------------------------
 
 /**
  * Gives the runbook nothing. Never a progress step; nothing saved. Its view
@@ -1690,9 +1645,8 @@ export interface TaskBlock<
    */
   readonly listsRepository?: (p: P) => boolean
   /**
-   * What its run may need answered before it starts (`TaskQuestion`), as
-   * GitClone asks what to do with a folder its clone would make that is
-   * already there. Absent: it asks nothing, and the engine refuses an
+   * What its run may need answered before it starts (`TaskQuestion`).
+   * Absent: it asks nothing, and the engine refuses an
    * answer (the protocol's `NotOffered`).
    */
   readonly question?: TaskQuestion<P, N, C, R>
@@ -1751,10 +1705,9 @@ export interface TaskBlock<
    */
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   /**
-   * For a task that writes files into its `output` path, as Template's
-   * Generate does: renders the files a run would write there now into
-   * `into`, at the paths it would write them, and writes nothing else.
-   * `into` is an empty folder of the engine's own, never `output`. It gets
+   * For a task that writes files into its `output` path: renders the files a
+   * run would write there now into `into`, at the paths it would write them,
+   * and writes nothing else. `into` is an empty folder of the engine's own, never `output`. It gets
    * its block's services, as `run` does, and the values and outputs a run
    * reads, each in clear.
    *
@@ -1807,11 +1760,8 @@ export interface TaskBlock<
   readonly instruction: (p: P, reads: TaskReads, view?: InstructionView) => Instruction
   /**
    * Its own words for its run (`TaskLabels`), or a function of its props
-   * and its own form's values that gives them, as a pull request block's
-   * provider picks "Create Pull Request" or "Create Merge Request", and
-   * GitClone's source field picks Clone or Use This Repo. It is pure and
-   * called before trust, as `outputs` is, each time its block's view is
-   * read. The engine gives it the values of its own `fields` only, and none
+   * and its own form's values that gives them. It is pure and called
+   * before trust, as `outputs` is, each time its block's view is read. The engine gives it the values of its own `fields` only, and none
    * of a sensitive field: a change to its own fields re-reads its view in
    * the window (the protocol's `FieldsChanged`), and one to another block's
    * would not; and every client is sent the words. It reads a value only
@@ -1821,19 +1771,18 @@ export interface TaskBlock<
    */
   readonly labels?: TaskLabelsOf<P>
   /**
-   * Whether a run of it finishes the session, as Finish's does: the
-   * session's first run of such a task to end Done with outcome `success`
-   * does (the protocol's `SessionFinished`), and so does a person's mark
-   * that it is done (`MarkDone`). A warning, a failure, a cancel or a time
-   * limit finishes nothing, and once the session is finished, no re-run,
+   * Whether a run of it finishes the session: the session's first run of
+   * such a task to end Done with outcome `success` does (the protocol's
+   * `SessionFinished`), and so does a person's mark that it is done
+   * (`MarkDone`). A warning, a failure, a cancel or a time limit finishes
+   * nothing, and once the session is finished, no re-run,
    * reset or mark of any block changes that. A finished session is never
    * resumed: the runbook's next open starts a new one. Absent: its runs and
    * its mark finish nothing.
    */
   readonly finishesSession?: true
   /**
-   * The parts of its frame it folds (`TaskFold`), as GitClone folds its
-   * form once a clone is done, and its outputs. Absent: none, and its form
+   * The parts of its frame it folds (`TaskFold`). Absent: none, and its form
    * and outputs show open.
    */
   readonly folds?: ReadonlyArray<TaskFold>
@@ -1884,13 +1833,11 @@ export interface TaskBlock<
   /** The roles it needs of the credential block in its `envFrom` (`RoleNeeds`). Absent: none. */
   readonly reaches?: RoleNeeds<P>
   /**
-   * As a display block's: what it reads for its view (`ViewData`), as the
-   * file TemplateInline shows rendered before a run. Absent: none.
+   * As a display block's: what it reads for its view (`ViewData`). Absent: none.
    */
   readonly viewData?: ViewData<P, V, R>
   /**
-   * What a person asks it while its form is open (`Lookup`), as GitClone's
-   * repository browsers ask what an account can see. Absent: none.
+   * What a person asks it while its form is open (`Lookup`). Absent: none.
    */
   readonly lookup?: Lookup<P, R>
 }
@@ -1944,13 +1891,12 @@ export interface CredentialRequest {
   readonly methodLooks?: { readonly [method: string]: MethodLook }
   /**
    * By level name, the sign-in field that takes the id of a target at that
-   * level, as AzureAuth's Tenant ID takes a tenant's. When a detection
-   * fails with the provider's `interactionRequired` for a target at the
-   * level, the block is signed out with that field filled in, in each method
-   * that has it, with the target's id: the person signs in to it there. A
-   * level the block pins keeps its field as the block wrote it, since the
-   * pin may name the target another way than by its id. Never sent to the
-   * provider. None when absent.
+   * level. When a detection fails with the provider's `interactionRequired`
+   * for a target at the level, the block is signed out with that field
+   * filled in, in each method that has it, with the target's id: the person
+   * signs in to it there. A level the block pins keeps its field as the
+   * block wrote it, since the pin may name the target another way than by
+   * its id. Never sent to the provider. None when absent.
    */
   readonly levelFields?: { readonly [level: string]: string }
   /**
@@ -1984,9 +1930,7 @@ export interface CredentialRequest {
   readonly levelLooks?: { readonly [level: string]: LevelLook }
   /**
    * What the person can do instead, in the block's words, after "No
-   * existing credentials found." when detection found no login, as
-   * GitAuth's "Sign in below, set GITLAB_TOKEN, or run 'glab auth login'
-   * (install the GitLab CLI first if you don't have it).". Plain text.
+   * existing credentials found." when detection found no login. Plain text.
    * Never sent to the provider. Absent: "Sign in below."
    */
   readonly nothingFoundHint?: string
@@ -2451,10 +2395,6 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly outsideState?: true
 }
 
-// ---------------------------------------------------------------------------
-// Trust
-// ---------------------------------------------------------------------------
-
 /** Stands for the services a block asks for, so the types below can tell which functions get them. */
 interface AskedServices {
   readonly askedServices: "the services a block asks for"
@@ -2552,10 +2492,6 @@ export const BEFORE_TRUST = {
     ? true
     : false
 }
-
-// ---------------------------------------------------------------------------
-// Definitions
-// ---------------------------------------------------------------------------
 
 /**
  * Each `define*` is the identity function. It exists so the compiler infers

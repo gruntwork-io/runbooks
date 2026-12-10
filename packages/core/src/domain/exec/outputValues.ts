@@ -1,7 +1,6 @@
 /**
  * Block output values, shared by the main process, the test CLI and the
- * renderer (which re-exports this module from web/src/lib/outputValues.ts).
- * The renderer bundles it directly, so it must stay free of Node and Electron
+ * renderer. The renderer bundles it directly, so it must stay free of Node and Electron
  * imports.
  *
  * An output the script marked `sensitive:`, and the secret credentials an auth
@@ -74,17 +73,13 @@ export function maskOutputs(values: OutputValues): Record<string, string> {
   return mapValues(values, maskOutput)
 }
 
-// ---------------------------------------------------------------------------
-// IPC encoding
-// ---------------------------------------------------------------------------
-
 /**
  * One output as it crosses IPC. Structured clone copies only an object's own
  * properties, and a `Redacted` keeps its value elsewhere, so a `Redacted` sent
  * as is arrives as `{}`. The main process sends this flat form instead, and
  * the renderer rebuilds the `Redacted` on receipt. The renderer sends a run's
  * outputs back in the same form for the session's history, which the main
- * process encrypts (web/src/lib/sessionHistory.ts).
+ * process encrypts.
  */
 export interface EncodedOutputValue {
   value: string

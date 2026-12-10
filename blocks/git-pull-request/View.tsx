@@ -23,13 +23,7 @@
  *
  * What the request would commit: after the folded "Customize commit", outside
  * its fold (`ViewProps.sectionSlot`), a disclosure "What files will be
- * committed?" folded to start with. Opened, it asks the lookup for the
- * repository's changes, then again 3 seconds after each answer, one ask at a
- * time, and when the form's Base Branch has stayed as typed for 300 ms: it
- * says how many files the commit carries, with the lines added and deleted
- * and the commits already on the branch that the base doesn't have, the
- * folders that are repositories of their own, which the run leaves out, and
- * what to do when there are no changes. It is drawn while the block is
+ * committed?" folded to start with. It is drawn while the block is
  * neither waiting nor running (nor misconfigured), and not in instruction
  * mode; an agent is not given it.
  *
@@ -78,14 +72,11 @@ import { usePolled, useSettled } from "./useLookup.ts"
 
 type Props = ViewPropsOf<typeof gitPullRequest>
 
-/** What the box says while the labels are on their way, and when they are a dropdown. */
 const LOADING = "Loading labels..."
 const SELECT = "Select labels..."
 
-/** What it asks for: the repository's labels. */
 const LABELS: PullRequestAsk = { _tag: "Labels" }
 
-/** The disclosures' names, which say what each tells. */
 const DISCLOSURE = "What files will be committed?"
 const PUSH_DISCLOSURE = "What will Git Push commit?"
 
@@ -93,10 +84,8 @@ const PUSH_DISCLOSURE = "What will Git Push commit?"
 const BRANCH_NAME = fieldsFor("PR").branchName
 const REPLACE_BRANCH = fieldsFor("PR").replaceExistingBranch
 
-/** How long the Base Branch stays as typed before the summary asks for it. */
 const BASE_SETTLE_MILLIS = 300
 
-/** The form's Base Branch as typed: none when it holds nothing the view can read. */
 const baseOf = (fields: ReadonlyArray<FieldView> | undefined): string | undefined => {
   const field = fields?.find(({ name }) => name === fieldsFor("PR").baseBranch)
   return field?.type === "string" &&
@@ -114,7 +103,6 @@ const changesAsk = (base: string | undefined): PullRequestAsk => {
     : { _tag: "Changes", base: written }
 }
 
-/** The view's own note under a field: a muted line with an icon, then what it says and its action. */
 function Note({ children, action }: { readonly children: ReactNode; readonly action?: ReactNode }) {
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -125,7 +113,6 @@ function Note({ children, action }: { readonly children: ReactNode; readonly act
   )
 }
 
-/** What the card asks the engine for: Branch Name entered, then a run or a reset (`ViewProps.act`). */
 type Request =
   | { readonly _tag: "SetValues"; readonly values: Readonly<Record<string, string | boolean>> }
   | { readonly _tag: "RunBlock" }
@@ -248,7 +235,6 @@ type Slot = (
   },
 ) => ReactNode
 
-/** What the view gives the Labels field's slot, from what the lookup answered. */
 function labelsSlot(
   labels: Listing<LabelsReply>,
   {
@@ -320,7 +306,6 @@ function labelsSlot(
   }
 }
 
-/** A disclosure: a toggle with a chevron, a help icon and `label`, and, opened, what it tells. */
 function Disclosure({
   label,
   open,
@@ -357,18 +342,15 @@ function Disclosure({
   )
 }
 
-/** A number the summary says, set apart. */
 const figure = (text: string | number, tone?: string): ReactNode => (
   <span className={tone === undefined ? "font-medium" : `font-medium ${tone}`}>{text}</span>
 )
 
 const CHANGED_FILES = <span className="font-semibold">Changed files</span>
 
-/** The classes that colour the lines added and the lines deleted. */
 const ADDITIONS_TONE = "text-success-muted-foreground"
 const DELETIONS_TONE = "text-destructive"
 
-/** `count` and its noun, one or many. */
 const counted = (count: number, one: string, many: string): ReactNode => (
   <>
     {figure(count)} {count === 1 ? one : many}
@@ -401,7 +383,6 @@ const lineCounts = (additions: number, deletions: number, counting: number | und
   )
 }
 
-/** What the request would commit, from the lookup's answer: the three wordings, then the folders it leaves out. */
 function Summary({
   changes,
   noun,
@@ -445,7 +426,6 @@ function Summary({
   )
 }
 
-/** The folders that are repositories of their own, which a commit leaves out, and how many more. */
 function LeftOut({
   nested,
   nestedCount,
@@ -474,7 +454,6 @@ function LeftOut({
   )
 }
 
-/** What the summary says when nothing changed and no commit is ahead. */
 function Nothing() {
   return (
     <>
@@ -484,7 +463,6 @@ function Nothing() {
   )
 }
 
-/** What the card's headline says of the request: a run opened it, or pushed to it. */
 type Headline = "opened successfully" | "updated"
 
 /** What a run's findings say of the request: none when it was open and the run changed nothing. */
@@ -612,7 +590,6 @@ function PushSummary({
   readonly changes: Listing<ChangesReply>
   /** What the block opened: "pull request" or "merge request". */
   readonly noun: string
-  /** The request's branch, drawn. */
   readonly branch: ReactNode
   readonly oneLine: (text: string) => ReactNode
 }) {
@@ -649,7 +626,6 @@ function PushSummary({
 /** How each change is said, as git says it of a commit's files. */
 const CHANGE_WORD = { created: "added", modified: "modified", deleted: "deleted" } as const
 
-/** The files a commit takes, each with how it changed, then how many more there are. */
 function Listed({
   listed,
   files,

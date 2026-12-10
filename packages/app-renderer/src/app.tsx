@@ -1,25 +1,19 @@
 /**
  * The window: its title bar (`titleBar.tsx`), with the Header menu, the
  * runbook of the session the engine lists last, or a welcome screen when
- * none is open,
- * and the command palette (`palette/`), which Cmd+K on macOS and Ctrl+K
- * elsewhere opens and closes. Main opens a runbook the command line names before it
- * answers the page (packages/app-main/src/launch.ts), so `ListSessions`
- * finds it. A later launch's runbook opens while the page is up, and main
- * then reloads it. Each window command main sends (`system/windowCommands.ts`) runs the window's
- * command of its id (`WindowCommands.run`), and one it has none for does
- * nothing. The window shows the session the engine says is shown
+ * none is open, and the command palette (`palette/`). Main opens a
+ * runbook the command line names before it answers the page
+ * (packages/app-main/src/launch.ts), so `ListSessions` finds it. A later
+ * launch's runbook opens while the page is up, and main then reloads it.
+ * Each window command main sends (`system/windowCommands.ts`) runs the
+ * window's command of its id (`WindowCommands.run`), and one it has none
+ * for does nothing. The window shows the session the engine says is shown
  * (`shownSession`), and nothing of its own: a switch or a reset in the
  * Sessions dialog opens a session the engine lists last, and the window
  * then asks again. So Close Runbook, from the Header menu or the palette,
  * asks main to close it (the `closeRunbook` app command,
  * sessions/windowCommands.ts), as File > Close Runbook does, and main
- * reloads the page, which shows what is open then. The Open from URL dialog (`system/openFromUrl.tsx`) shows over it while
- * `WindowCommands.openFromUrl` says so. While main can't read PATH again
- * from the login shell, a notice at the top of the pane says so
- * (`system/pathNotice.tsx`), on the welcome screen too. Over it, when the
- * runbook the app's own launch named did not open, a notice says why
- * (`system/launchNotice.tsx`).
+ * reloads the page, which shows what is open then.
  */
 import { Effect } from "effect"
 import { type ReactNode, useEffect, useState } from "react"
@@ -146,8 +140,6 @@ export function App({
     <WindowCommandsContext value={commands}>
       <div className="app">
         {shown._tag === "Runbook" ? (
-          // The title bar with the runbook's part, and the runbook's pane
-          // with the Files panel beside it (`Followed`).
           <Content
             engine={engine}
             shown={shown}
@@ -239,10 +231,6 @@ function Content({
   }
 }
 
-/**
- * The title bar with the runbook's part, and the runbook, and each block in
- * it, as the engine has them now, beside the Files panel.
- */
 function Followed({
   engine,
   session,

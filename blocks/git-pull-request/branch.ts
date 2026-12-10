@@ -8,7 +8,6 @@
 /** Characters no ref name holds besides ASCII control characters and space. */
 const FORBIDDEN: ReadonlySet<string> = new Set(["~", "^", ":", "?", "*", "[", "\\"])
 
-/** Whether `name` holds an ASCII control character, a space, or one of FORBIDDEN. */
 const holdsForbidden = (name: string): boolean => {
   for (let index = 0; index < name.length; index++) {
     const code = name.charCodeAt(index)

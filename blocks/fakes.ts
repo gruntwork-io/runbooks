@@ -4,9 +4,7 @@
  * app's dev mode and `runbooks` from source sign credential blocks in with
  * when RUNBOOKS_FAKE_CREDENTIALS=1 (`fakeCredentialsOn`), in place of the
  * plugins. Nothing here starts a binary. One line per provider, its block's
- * fake re-exported under the provider's name:
- *
- *   export { AWS_FAKE as aws } from "./aws-auth/fake.ts"
+ * fake re-exported under the provider's name.
  *
  * `import * as fakeScripts from "@runbooks/blocks/fakes"` is the
  * provider-to-script map.

@@ -1,9 +1,3 @@
-/**
- * What the window keeps for React to read (`useSyncExternalStore`): a
- * value, and the listeners told of each change to it. Each of the window's
- * stores is one of these.
- */
-
 /** Listeners, each called after each change until the function `add` gave for it is called. */
 export interface Listeners {
   readonly add: (listener: () => void) => () => void

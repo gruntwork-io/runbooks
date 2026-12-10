@@ -48,7 +48,6 @@ export function FinishView({
   /** `successMessage` drawn as markdown, where the window has a tree of it. */
   readonly markdown: { readonly successMessage?: ReactNode }
   readonly status: BlockStatus | undefined
-  /** The next steps, rendered. */
   readonly children?: ReactNode
 }) {
   const passed = passedIn(status)

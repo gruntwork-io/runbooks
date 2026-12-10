@@ -27,10 +27,6 @@ import { errorMessage } from "@runbooks/core/errors/message"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ExpectedStatus } from "./contract.ts"
 
-// ---------------------------------------------------------------------------
-// What each kind of block allows
-// ---------------------------------------------------------------------------
-
 /**
  * A block's kind, for a test: its class, unless it is external. A block that
  * declares the `push` effect is external: a test cannot reach what it
@@ -100,10 +96,6 @@ export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
 
 /** What a step that says no `expect` expects. An external block's step must say `skip`, `blocked` or `ready`. */
 export const DEFAULT_EXPECT: ExpectedStatus = "success"
-
-// ---------------------------------------------------------------------------
-// The format
-// ---------------------------------------------------------------------------
 
 const Text = Schema.NonEmptyString
 /** A block's id as the runbook writes it. */
@@ -303,7 +295,6 @@ const STEP_FIELDS = {
   answer: Schema.String,
 } satisfies { readonly [K in StepKey]: Schema.Top }
 
-/** Every key some kind of block allows, from `KIND_RULES`. */
 const allowedKeys: ReadonlyArray<StepKey> = [
   ...new Set(Object.values(KIND_RULES).flatMap(({ keys }) => keys)),
 ]
@@ -316,7 +307,6 @@ const optionalFields = Object.fromEntries(
 ) as { readonly [K in StepKey]: Schema.optionalKey<(typeof STEP_FIELDS)[K]> }
 
 export const Step = Schema.Struct({
-  /** The block's id. */
   block: BlockName,
   expect: Schema.optionalKey(Schema.Literals(allowedExpects)),
   ...optionalFields,
@@ -344,7 +334,6 @@ const ENV_VALUE_PART = /\$\$\{|\$\{[^}]*\}?|[^$]+|\$/gu
 /** What `EnvValue` takes, as one pattern, for the editor's JSON Schema. */
 const ENV_VALUE_PATTERN = /^(?:[^$]|\$\$\{|\$\{RUNBOOKS_TEST_DIR\}|\$(?!\{))*$/u
 
-/** Each `${` part of `value` other than the token, as written. */
 const unknownTokens = (value: string): ReadonlyArray<string> =>
   Array.from(value.matchAll(ENV_VALUE_PART), ([part]) => part).filter(
     (part) => part.startsWith("${") && part !== TEST_DIR_TOKEN,
@@ -430,10 +419,6 @@ const KNOWN_KEYS: ReadonlyArray<string> = [
     ].flatMap((struct) => Object.keys(struct.fields)),
   ),
 ]
-
-// ---------------------------------------------------------------------------
-// The binding to one runbook
-// ---------------------------------------------------------------------------
 
 /** What a test file may say about one block of a runbook. */
 export interface Target {
@@ -618,10 +603,6 @@ function bindingIssues(file: TestFile, targets: ReadonlyMap<string, Target>): Is
 /** `TestFile` bound to a runbook's blocks. */
 export const boundTestFile = (targets: ReadonlyMap<string, Target>) =>
   TestFile.check(Schema.makeFilter((file: TestFile) => bindingIssues(file, targets)))
-
-// ---------------------------------------------------------------------------
-// Reading one
-// ---------------------------------------------------------------------------
 
 /** The largest `runbook_test.yml` the CLI reads. */
 export const MAX_TEST_FILE_BYTES = 1024 * 1024

@@ -500,10 +500,6 @@ interface Credential {
   looking: boolean
 }
 
-// ---------------------------------------------------------------------------
-// Rules
-// ---------------------------------------------------------------------------
-
 /**
  * The provider's methods the block offers: those its request names, in its
  * order, each once, or every one, in the provider's order, when it names
@@ -857,7 +853,6 @@ const signInFields = (method: MethodView, request: CredentialRequest, given: Fie
   }
 }
 
-/** The methods a sign-in may use (`canSignInWith`). */
 const available = (methods: ReadonlyArray<MethodView>): ReadonlyArray<MethodView> =>
   methods.filter(canSignInWith)
 
@@ -988,10 +983,8 @@ type Fixable = ReachRow & { readonly id: string; readonly status: ReachStatus }
 
 const isFixable = (row: ReachRow): row is Fixable => row.id !== undefined && signInFixes(row.status)
 
-/** What a role's check is asking about: its key and the id. */
 const askKey = (role: string, id: string): string => `${roleKey(role)} ${id}`
 
-/** Text with something in it, trimmed, or undefined. */
 const present = (text: string | undefined): string | undefined => {
   const trimmed = text?.trim()
   return trimmed === undefined || trimmed === "" ? undefined : trimmed
@@ -1060,7 +1053,6 @@ function parentOf(
   return Option.fromUndefinedOr(target?.id ?? pins[before.name])
 }
 
-/** The first level chosen at `when` that is neither chosen yet nor pinned. */
 const nextLevel = (
   levels: ReadonlyArray<Level>,
   when: Level["chosen"],
@@ -1409,7 +1401,6 @@ const expiryOf = (identity: Identity, env: CredentialEnv): Option.Option<DateTim
 const isExpiring = (expiry: Option.Option<DateTime.Utc>, now: number): boolean =>
   Option.isSome(expiry) && DateTime.toEpochMillis(expiry.value) - now <= EXPIRY_WARNING_MILLIS
 
-/** The identity, showing when the credential expires. */
 const withExpiry = (identity: Identity, expiry: Option.Option<DateTime.Utc>): Identity =>
   Option.match(expiry, {
     onNone: () => identity,
@@ -1476,10 +1467,6 @@ const expiringError = (block: BlockId) =>
     kind: "expired",
     message: `${block}'s credential expires within ${EXPIRY_WARNING_MILLIS / 60_000} minutes, so it was not used.`,
   })
-
-// ---------------------------------------------------------------------------
-// The blocks
-// ---------------------------------------------------------------------------
 
 export interface Credentials {
   /** The block's state, or none until its lifecycle starts. */
@@ -1900,11 +1887,6 @@ export function makeCredentials(
       if (credential.turn === turn) move(credential, next, emit)
     })
 
-  /**
-   * The sign-in methods, the block's default if it is one available, the
-   * levels its form asks and its words for finding nothing, and why the
-   * last attempt failed.
-   */
   const signedOut = (credential: Credential, opened: Opened, lastError?: CredentialError): Move => {
     const request = requestOf(credential)
     return {
@@ -3754,7 +3736,6 @@ export function makeCredentials(
       return accepted
     })
 
-  /** Closes `credential`'s provider, if it has one open. */
   const closeOpened = (credential: Credential) =>
     Effect.suspend(() => {
       const { opened } = credential
@@ -3921,7 +3902,6 @@ export function makeCredentials(
     taken: (index) => {
       const credential = at(index)
       const { state, waiting } = credential
-      // Waiting for a source's block, it takes CheckAgain.
       if (waiting !== undefined) return ["CheckAgain"]
       if (state === undefined) return []
       return ACTIONS.filter((action) => takes(state, action, requestOf(credential)))

@@ -6,8 +6,8 @@
  * as 0.35 and earlier did; a form's waiting chip moves focus to the frame
  * too (`focus`), this app's own choice, so a person at the keyboard goes on
  * from the block the chip waits for. A frame on a page of the runbook the
- * window hides (`pages.tsx`) shows its page first, and takes focus: the
- * page the link was on is hidden by it, and focus would fall to nothing.
+ * window hides (`pages.tsx`) shows its page first, and takes focus: the page
+ * the link was on is hidden by it, and focus would fall to nothing.
  */
 import { createContext, type ReactNode, useContext } from "react"
 import { tellJumped } from "./jumps.ts"

@@ -4,10 +4,6 @@
  * changed file shows, in the files a block names, a repository's changes
  * and the files a run gave. Pure, and it loads nothing but the protocol's
  * types, so a block's code may use it, as the files it reads are no I/O.
- *
- * The line diff is Myers' algorithm, ported from the app's
- * `web/src/lib/unifiedDiff.ts`, with the same bound on the edits it
- * searches for.
  */
 import type { DiffHunk, DiffLine } from "../../engine/protocol.ts"
 

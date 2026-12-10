@@ -1,6 +1,3 @@
-/**
- * GitHub authentication logic.
- */
 import { Effect } from "effect"
 import YAML from "yaml"
 import { join } from "node:path"
@@ -21,10 +18,6 @@ import {
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { shellWord, unsafeShellWord } from "../exec/blockEnv.ts"
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 /**
  * Default OAuth client ID for the Gruntwork GitHub OAuth app. Registered on
  * github.com ONLY — it does not exist on a GHES or ghe.com instance, so it is
@@ -32,7 +25,6 @@ import { shellWord, unsafeShellWord } from "../exec/blockEnv.ts"
  */
 export const DEFAULT_GITHUB_OAUTH_CLIENT_ID = "Ov23liDbtds8EmGws3np"
 
-/** Timeout in milliseconds for the `gh auth token` CLI command. */
 const GH_CLI_TIMEOUT_MS = 5_000
 
 /** Timeout for `gh auth status` scope supplementation (best-effort network call). */
@@ -53,13 +45,8 @@ export const GH_ENV_OVERRIDES: CliEnvOverrides = {
   set: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
 }
 
-// The `{env:{prefix}}` allowlist is shared by every auth block; re-exported
-// here so existing importers keep working.
+// Re-exported here so existing importers keep working.
 export { ENV_PREFIX_PATTERN }
-
-// ---------------------------------------------------------------------------
-// Token Type Detection
-// ---------------------------------------------------------------------------
 
 /**
  * Determine the type of a GitHub token by inspecting its prefix.
@@ -77,10 +64,6 @@ export const detectTokenType = (token: string): GitHubTokenType => {
   if (token.startsWith("ghs_") || token.startsWith("ghu_")) return "github_app"
   return "unknown"
 }
-
-// ---------------------------------------------------------------------------
-// OAuth Device Flow
-// ---------------------------------------------------------------------------
 
 /**
  * Pick the OAuth app client ID for a device flow against `host`, or
@@ -109,10 +92,6 @@ export const oauthUnavailableMessage = (host: string): string =>
   (unsafeShellWord(host) === undefined
     ? `, or run: gh auth login --hostname ${shellWord(host)}`
     : ".")
-
-// ---------------------------------------------------------------------------
-// Credential Detection
-// ---------------------------------------------------------------------------
 
 export interface GitHubEnvCredential {
   readonly token: string
@@ -232,11 +211,6 @@ export const detectEnvCredentials = (host: string = DEFAULT_GITHUB_HOST, prefix?
 export const detectCliCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
   detectCliToken("gh", ["auth", "token", "--hostname", host], GH_CLI_TIMEOUT_MS, GH_ENV_OVERRIDES)
 
-// ---------------------------------------------------------------------------
-// gh CLI scopes (supplemental, advisory)
-// ---------------------------------------------------------------------------
-
-/** Golang-proven tolerant scopes-line regex (beta-v0.9.0 api/github_auth.go). */
 const GH_CLI_SCOPE_PATTERN = /Token scopes?:\s*(.+)/
 
 /**
@@ -285,10 +259,6 @@ export const cliScopes = (host: string = DEFAULT_GITHUB_HOST) =>
 
     return result._tag === "Failure" ? undefined : result.success
   })
-
-// ---------------------------------------------------------------------------
-// gh hosts.yml (binary-absent-only fallback)
-// ---------------------------------------------------------------------------
 
 /**
  * Resolve gh's hosts.yml path. Unlike glab's multi-candidate probe, gh uses

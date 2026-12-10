@@ -81,10 +81,6 @@ export const LIMITS = {
   exitGraceMillis: 5_000,
 } as const
 
-// ---------------------------------------------------------------------------
-// Transport errors: a closed set
-// ---------------------------------------------------------------------------
-
 /**
  * The plugin has no binary for this platform: the lock file pins none, or
  * `binary`, the file the owner runs it from, is not there. `whenMissing`
@@ -199,10 +195,6 @@ export interface PluginRemoteError<K extends string> {
   /** `data` beyond `kind`: unmet scopes, the missing tool's install link. */
   readonly data: { readonly [field: string]: unknown }
 }
-
-// ---------------------------------------------------------------------------
-// Sessions
-// ---------------------------------------------------------------------------
 
 /** A method of a kind: its name and the schemas its params and result decode with. */
 export interface Method<P, R> {

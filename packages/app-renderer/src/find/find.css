@@ -1,7 +1,6 @@
 /*
  * The find bar (findBar.tsx) and the matches it paints with the CSS Custom
- * Highlight API (matches.ts), as today's app draws them
- * (web/src/components/layout/FindBar.tsx, FindBar.css).
+ * Highlight API (matches.ts), as today's app draws them.
  */
 @layer components {
   /*

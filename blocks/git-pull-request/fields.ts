@@ -1,5 +1,4 @@
 /**
- * GitPullRequest's form: its fields' names, and how a run reads them.
  * The title and description fields are named for the provider's noun, as
  * today's form labels them ("PR Title", "MR Title").
  */

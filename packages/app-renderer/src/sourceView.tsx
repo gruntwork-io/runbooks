@@ -1,11 +1,9 @@
 /**
- * A block's source view, "View Source Code", as the old app's Command
- * showed it for a script file (`web/src/components/mdx/_shared/components/
- * ScriptBlock.tsx`, `ViewSourceCode.tsx`): a full-width bar at the block's
- * foot with a toggle and the file's path, closed at first, and once open
- * the script's language, its lines and its text. The frame draws one for
- * each script file a block names (`DocumentBlock.scriptFiles`); an inline
- * script has none, as in the old app.
+ * A block's source view, "View Source Code", as the old app's Command showed
+ * it for a script file: a full-width bar at the block's foot with a toggle and
+ * the file's path, closed at first, and once open the script's language, its
+ * lines and its text. The frame draws one for each script file a block names
+ * (`DocumentBlock.scriptFiles`); an inline script has none, as in the old app.
  *
  * The text is what the session holds, the text a run runs, as the author
  * wrote it: a `{{ }}` in it is text. A closed view reads nothing, so the

@@ -1,8 +1,7 @@
 /**
- * What main and the window's preload agree on: the IPC channels the engine
- * protocol's messages travel on, the longest message the page may send, and
- * the bridge the preload gives the page. Each message is one JSON-encoded
- * RPC envelope (`effect/rpc`'s `RpcSerialization.json`), sent as a string.
+ * What main and the window's preload agree on. Each message is one
+ * JSON-encoded RPC envelope (`effect/rpc`'s `RpcSerialization.json`), sent
+ * as a string.
  *
  * The preload bundles this file, and a sandboxed preload may require
  * nothing but electron, so it imports nothing.

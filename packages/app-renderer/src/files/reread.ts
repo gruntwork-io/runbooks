@@ -10,7 +10,6 @@ import type { BlockStatus } from "@runbooks/core/protocol"
 import type { LiveStore } from "../live.ts"
 import { makeStore, type Store } from "../store.ts"
 
-/** The files a task's latest run wrote, changed or removed. */
 type Files = NonNullable<Extract<BlockView, { readonly class: "task" }>["files"]>
 
 /**

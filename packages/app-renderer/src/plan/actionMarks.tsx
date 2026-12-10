@@ -19,7 +19,6 @@ import { cn } from "@runbooks/ui/cn"
 import type { PlanAction } from "@runbooks/core/protocol"
 import type { ResultKind, TabKey } from "./planView.ts"
 
-/** Each action's icon, and the outputs', as a unit's tabs show them. */
 const ICON: Record<TabKey, LucideIcon> = {
   create: Plus,
   update: Pencil,

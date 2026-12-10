@@ -1,10 +1,9 @@
 /**
- * The Files panel's Repository context, as today's
- * (web/src/components/artifacts/workspace/Workspace.tsx): the repository
- * the panel shows, what it has checked out, or with two or more, the
- * dropdown of them (checkout.tsx), its folder, which a button copies, and
- * its tabs: All files, the repository as it is on disk, and Changed
- * files, with their count, what changed since the commit.
+ * The Files panel's Repository context, as today's: the repository the panel
+ * shows, what it has checked out, or with two or more, the dropdown of them
+ * (checkout.tsx), its folder, which a button copies, and its tabs: All
+ * files, the repository as it is on disk, and Changed files, with their
+ * count, what changed since the commit.
  */
 import type { EngineClient, Repository, SessionId } from "@runbooks/core/protocol"
 import { changedKey } from "./allFiles.ts"

@@ -28,11 +28,10 @@ interface Page {
   trail: string[];
 }
 
-// Build a map from sidebar href to route entry for O(1) lookup. Sidebar links
-// carry an href that is a pathname (e.g. "/intro/overview/"), so we key on the
-// same pathname Starlight derives from each route. Note: a route exposes its
-// slug as `id` (this was `slug` before Starlight 0.39), and slugToPathname maps
-// the root route ("") to "/" for us.
+// Sidebar links carry an href that is a pathname (e.g. "/intro/overview/"), so
+// we key on the same pathname Starlight derives from each route. Note: a route
+// exposes its slug as `id`, and slugToPathname maps the root route ("") to "/"
+// for us.
 const routesByPath = new Map(routes.map((r) => [slugToPathname(r.id), r]));
 
 // <SourceFile> paths are relative to the repo root, one level above the docs
@@ -76,7 +75,6 @@ function fenceFor(text: string): string {
  */
 function toMarkdown(body: string, pageId: string): string {
   const out: string[] = [];
-  // The fence of the code block being copied, if any
   let fence: string | undefined;
   // The <Aside>s, ::: directives and <TabItem>s the line is in, innermost
   // last. An Aside or directive is a blockquote. `indent` is how far the
@@ -172,7 +170,6 @@ function toMarkdown(body: string, pageId: string): string {
         emit(`${indent}**\`${attrs.get("title") || path.basename(file)}\`**`);
         emit("");
       }
-      // Emit the file as a code block, so it's copied as is
       fence = fenceFor(content);
       emit(`${indent}${fence}${attrs.get("lang") ?? ""}`);
       for (const fileLine of content.split("\n")) emit(fileLine === "" ? "" : indent + fileLine);
@@ -221,7 +218,6 @@ function pageHeading({ route, trail }: Page): string {
 }
 
 export async function generateLlmsTxt(): Promise<string> {
-  // Get the fully resolved sidebar in the exact order Starlight uses.
   const sidebar = getSidebar("/", undefined);
   const pages: Page[] = [];
   collectPages(sidebar, [], pages);

@@ -96,25 +96,6 @@ export async function canonicalizePath(inputPath: string): Promise<string> {
 }
 
 /**
- * Like {@link isContainedIn}, but dereferences symlinks in both paths before
- * comparing. A symlink planted inside `container` that points outside it
- * therefore fails the check, closing the lexical-vs-realpath gap that lets
- * renderer-supplied paths escape the session root via symlink-following fs
- * ops. Fails closed (returns `false`) if either path can't be canonicalized.
- *
- * A `..` in `filePath` has two readings, and callers use both: some hand the
- * raw path to fs, where the kernel applies `..` after dereferencing the prefix
- * (`<link>/..` is the link target's parent), while others normalize it
- * lexically first (`path.join`/`path.resolve`, where `<link>/..` is the
- * link's own parent) and read that instead. The two can land in different
- * places, so `filePath` must be contained under both readings.
- *
- * When `filePath` already exists, the OS's own `realpath` must agree too. It
- * backstops the platform semantics the walk models by hand, such as Windows'
- * handling of `..` in link targets. A path that is there but has no real
- * path fails closed (`osRealpath`).
- */
-/**
  * The OS's real path of `filePath`, or null when it has none because it is
  * not there: a missing tail, or a dangling link, which the walk reads
  * lexically. One that is there (`stat` follows it) with no real path
@@ -135,6 +116,25 @@ async function osRealpath(filePath: string): Promise<string | null> {
   }
 }
 
+/**
+ * Like {@link isContainedIn}, but dereferences symlinks in both paths before
+ * comparing. A symlink planted inside `container` that points outside it
+ * therefore fails the check, closing the lexical-vs-realpath gap that lets
+ * renderer-supplied paths escape the session root via symlink-following fs
+ * ops. Fails closed (returns `false`) if either path can't be canonicalized.
+ *
+ * A `..` in `filePath` has two readings, and callers use both: some hand the
+ * raw path to fs, where the kernel applies `..` after dereferencing the prefix
+ * (`<link>/..` is the link target's parent), while others normalize it
+ * lexically first (`path.join`/`path.resolve`, where `<link>/..` is the
+ * link's own parent) and read that instead. The two can land in different
+ * places, so `filePath` must be contained under both readings.
+ *
+ * When `filePath` already exists, the OS's own `realpath` must agree too. It
+ * backstops the platform semantics the walk models by hand, such as Windows'
+ * handling of `..` in link targets. A path that is there but has no real
+ * path fails closed (`osRealpath`).
+ */
 export async function isContainedInReal(filePath: string, container: string): Promise<boolean> {
   try {
     const lexical = path.resolve(filePath)

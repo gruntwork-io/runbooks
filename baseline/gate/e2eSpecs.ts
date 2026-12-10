@@ -1697,13 +1697,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
 
 type Counterparts = { readonly [spec: string]: Counterpart }
 
-/** A credit or citation, with the old spec it is for. */
 interface SpecProof {
   readonly spec: string
   readonly proof: Proof
 }
 
-/** A credit or citation that doesn't hold, and why (`faultOf`). */
 interface Stale extends SpecProof {
   readonly why: string
 }
@@ -1731,7 +1729,6 @@ export async function playwrightRuns(): Promise<(file: string) => boolean> {
   }
 }
 
-/** Where ASSERTION_HELPERS are. */
 const FIXTURES = "e2e/fixtures.ts"
 
 /** Whether `fixtures` exports a function `helper`, as code. */

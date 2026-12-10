@@ -2,8 +2,7 @@
  * What a <Prerequisites> check found for each tool, what that makes the
  * check, the lines its log says, and the outputs it gives. Pure: the run
  * (`check.ts`) looks the tools up and runs their version commands, and
- * works out the rest here. Ported from today's
- * src/domain/prerequisites/results.ts.
+ * works out the rest here.
  */
 import { Schema } from "effect"
 import { cutText } from "@runbooks/core/cut-text"
@@ -87,7 +86,6 @@ export const CheckFindings = Schema.Struct({
 })
 export type CheckFindings = typeof CheckFindings.Type
 
-/** A tool's result as its view gets it (`ToolFinding`). */
 function findingOf(result: ToolResult): ToolFinding {
   switch (result.status) {
     case "found":
@@ -135,7 +133,6 @@ export interface LogEntry {
   readonly text: string
 }
 
-/** The longest part of a tool's output a log line quotes. */
 const MAX_QUOTED_OUTPUT = 200
 
 /**
@@ -147,7 +144,6 @@ const MAX_QUOTED_ERROR_LINES = 3
 const quoted = (line: string): string =>
   line.length > MAX_QUOTED_OUTPUT ? `${cutText(line, MAX_QUOTED_OUTPUT)}…` : line
 
-/** The result for `tool` found at `path` that printed `version`, against its constraint. */
 function evaluate(tool: Tool, path: string, version: string | undefined): ToolResult {
   const constraint = tool.version === undefined ? undefined : parseConstraint(tool.version)
   if (constraint === undefined || !constraint.ok)
@@ -204,7 +200,6 @@ export function checkTool(
   }
 }
 
-/** What a version command printed when no version could be read from it. */
 function printed(command: string, lines: ReadonlyArray<string>): string {
   const first = lines.find((line) => line.trim() !== "")?.trim()
   return first === undefined
@@ -212,7 +207,6 @@ function printed(command: string, lines: ReadonlyArray<string>): string {
     : `"${command}" printed: ${quoted(first)}`
 }
 
-/** How a version command that exited with an error failed, with the first lines it printed. */
 function failedProbe(
   command: string,
   probe: { readonly lines: ReadonlyArray<string>; readonly exitCode: number },
@@ -228,7 +222,6 @@ function failedProbe(
     : `${failed}. It printed:\n${lines.join("\n")}`
 }
 
-/** The names of the tools the check found. */
 const foundNames = (results: ReadonlyArray<ToolResult>): ReadonlySet<string> =>
   new Set(results.filter(({ status }) => status === "found").map(({ tool }) => tool.name))
 
@@ -333,10 +326,6 @@ export function checkLog(
   ]
 }
 
-/**
- * The requirements as a list of tools: an `anyOf` list's joined with "or",
- * and each optional one marked when `markOptional`.
- */
 function requirementNames(requirements: ReadonlyArray<Requirement>, markOptional: boolean): string {
   return requirements
     .map((requirement) => {

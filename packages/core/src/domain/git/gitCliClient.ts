@@ -71,11 +71,6 @@ import { redactSecrets } from "../vcs/redact.ts"
 import { type GitFailure, gitFailureOf } from "./failure.ts"
 import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } from "./cloneBounds.ts"
 
-// ---------------------------------------------------------------------------
-// The config and gitlinks a git's environment is built from (gitSpawnEnvIn),
-// read with git. The pure half (what the reads mean, the bounds) is env.ts's.
-// ---------------------------------------------------------------------------
-
 /**
  * git with `args` in `cwd`, run with `env` and read by `read`. A
  * SpawnError when git can't start there, a GitError when `read` runs past
@@ -354,7 +349,6 @@ const isSparseUnsupported = (failure: GitFailure): boolean => {
   }
 }
 
-/** What the owner runs git with: the spawner, the file system, and the environment git inherits. */
 interface Deps {
   readonly spawner: ProcessSpawnerShape
   readonly files: FileSystemShape
@@ -465,7 +459,6 @@ const REMOTE: GitLimits = { deadlineMs: undefined, stdout: GIT_ANSWER_BOUNDS }
 const subcommandOf = (args: ReadonlyArray<string>): string =>
   args.find((arg, at) => !arg.startsWith("-") && args[at - 1] !== "-c") ?? "git"
 
-/** A duration as a failure says it: seconds under 2 minutes, minutes after. */
 const durationText = (ms: number): string =>
   ms < 120_000 ? `${ms / 1_000} seconds` : `${ms / 60_000} minutes`
 
@@ -976,7 +969,6 @@ function makeGitClient(deps: Deps): GitClientShape {
         // A clone that ends between two measures is measured once more.
         yield* refuseOverSize(deps, dest)
       }).pipe(
-        // Whichever ends first: the clone, or a measure over the bound.
         Effect.raceFirst(watchSize(deps, dest)),
         Effect.timeoutOrElse({
           duration: CLONE_DEADLINE_MS,
@@ -1202,7 +1194,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         const commitSha = head.commit
         let branch = head.branch
 
-        // Determine ref type. A named branch is a branch even when its tip is
+        // A named branch is a branch even when its tip is
         // tagged. Checking out a tag always detaches HEAD (abbrev-ref prints
         // "HEAD"), so only then ask whether HEAD sits exactly on a tag, and
         // report the tag name as the ref.

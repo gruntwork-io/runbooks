@@ -11,7 +11,6 @@ export function ShowWhenView({
   children,
 }: {
   readonly props: ShowWhenProps
-  /** The markdown and blocks written inside it, rendered. */
   readonly children?: ReactNode
 }) {
   return <>{children}</>

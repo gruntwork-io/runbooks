@@ -58,7 +58,6 @@ export interface Options {
 const WAIT_MS = 10 * 60 * 1000
 const GRACE_MS = 5 * 1000
 
-/** How often a waiting run looks at the lock again. */
 const POLL_MS = 100
 
 const NAME = "[_bun-install]"
@@ -120,7 +119,6 @@ function holderOf(lock: string): Holder | undefined {
   return { key: `${stat.ino}:${stat.mtimeMs}`, ageMs: Date.now() - stat.mtimeMs }
 }
 
-/** Whether the lock was left by an install that no longer runs. */
 function isStale(holder: Holder, graceMs: number): boolean {
   return "pids" in holder ? !holder.pids.some(runs) : holder.ageMs > graceMs
 }
@@ -142,7 +140,6 @@ function took(lock: string): boolean {
   return true
 }
 
-/** Whether this process holds the lock. */
 function holds(lock: string): boolean {
   const holder = holderOf(lock)
   return holder !== undefined && "pids" in holder && holder.pids[0] === process.pid
@@ -166,7 +163,6 @@ function addToLock(lock: string, pid: number): void {
   }
 }
 
-/** Lets the lock go, if it is still this process's. */
 function release(lock: string): void {
   if (holds(lock)) rmSync(lock, { force: true })
 }

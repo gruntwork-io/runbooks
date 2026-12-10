@@ -264,7 +264,6 @@ function classTakes(block: AnyBlock): {
   }
 }
 
-/** Whether `block` must have an `id` (`classTakes`). */
 const needsId = (block: AnyBlock): boolean => classTakes(block).id
 
 /** The prop `block`'s YAML or fenced children fill, which is read only from them. */
@@ -1180,10 +1179,6 @@ class Parse {
     if (typeof suggestion === "function") this.searches.set(warning, suggestion)
   }
 
-  // -------------------------------------------------------------------------
-  // Front matter
-  // -------------------------------------------------------------------------
-
   private frontMatter(yaml: string): FrontMatter {
     const {
       doc,
@@ -1237,10 +1232,6 @@ class Parse {
     return frontMatter
   }
 
-  // -------------------------------------------------------------------------
-  // The tree
-  // -------------------------------------------------------------------------
-
   /** `node` as the document's tree holds it: none, one, or a fragment's children. */
   private node(node: MdxNode): TreeNode[] {
     switch (node.type) {
@@ -1282,10 +1273,6 @@ class Parse {
     }
     return { type: node.type, name, props, children: this.children(node) }
   }
-
-  // -------------------------------------------------------------------------
-  // Blocks
-  // -------------------------------------------------------------------------
 
   private block(node: MdxNode, tag: string): TreeNode[] {
     const span = spanOf(node)
@@ -1605,7 +1592,6 @@ class Parse {
     }
   }
 
-  /** The props as written, in order. A later duplicate wins, as in JSX. */
   /**
    * Each prop as written, by name, for a chooser to pick a variant by
    * (`Chooser.choose`): the value `written` reads, without its checks,
@@ -1622,6 +1608,7 @@ class Parse {
     return props
   }
 
+  /** The props as written, in order. A later duplicate wins, as in JSX. */
   private written(node: MdxNode, tag: string, index: number): Map<string, Written> {
     const written = new Map<string, Written>()
     for (const attribute of node.attributes ?? []) {
@@ -2098,7 +2085,6 @@ function blocksIn(node: MdxNode): MdxNode[] {
 /** The children of the shared props, which take none. */
 const NO_CHILDREN: AnyBlock["children"] = { kind: "none" }
 
-/** Whether `node` is a block written as a JSX element. */
 const isBlockElement = (node: MdxNode): boolean =>
   (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") &&
   typeof node.name === "string" &&

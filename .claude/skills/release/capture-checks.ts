@@ -1,10 +1,7 @@
 /**
  * The parts of capture.ts that run without the app, apart from it so that
  * the release skill's tests (scripts/release-skill/) load them without
- * Playwright: the app's environment, how long a run button may stay
- * disabled, the text a picture must not show, the watch that reads the
- * page for it, the check for the tools a picture is made with, the
- * scratch folders any exit removes, and what a stop does.
+ * Playwright.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"

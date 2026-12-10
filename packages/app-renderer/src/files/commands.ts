@@ -1,12 +1,11 @@
 /**
- * The files package's palette command, as today's has it
- * (web/src/components/layout/CommandPalette.tsx): "Show generated files"
- * or "Hide generated files", under Navigate while a runbook is open,
+ * The files package's palette command, as today's has it: "Show generated
+ * files" or "Hide generated files", under Navigate while a runbook is open,
  * whichever the layout calls for. From 1250px wide it shows or hides the
- * Files panel beside the runbook; narrower, it shows the files in place
- * of the runbook, or the runbook back, as the Code and Markdown toggle
- * does (filesPanel.tsx). The palette's moves to a place in the runbook
- * bring it back first (`revealRunbook`).
+ * Files panel beside the runbook; narrower, it shows the files in place of
+ * the runbook, or the runbook back, as the Code and Markdown toggle does
+ * (filesPanel.tsx). The palette's moves to a place in the runbook bring it
+ * back first (`revealRunbook`).
  */
 import { Code } from "lucide-react"
 import type { CommandSource } from "../palette/commands.ts"

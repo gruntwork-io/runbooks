@@ -1,9 +1,8 @@
 /**
  * The window's one way to the clipboard, and the feedback each copy button
- * gives, as today's `useCopyToClipboard` (web/src/hooks/useCopyToClipboard.ts):
- * a copy says it copied for a moment, then the button is as it was. Where
- * today's says nothing when the clipboard refuses, this says why, for the
- * button to show.
+ * gives, as today's `useCopyToClipboard`: a copy says it copied for a
+ * moment, then the button is as it was. Where today's says nothing when the
+ * clipboard refuses, this says why, for the button to show.
  *
  * It writes through the page's `navigator`. In the tests' page that is
  * Bun's, which a test gives a clipboard of its own, as user-event replaces

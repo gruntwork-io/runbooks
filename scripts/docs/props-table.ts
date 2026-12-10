@@ -71,7 +71,6 @@ export function problemMessage(problem: PropsProblem): string {
 const ID_DESCRIPTION =
   "The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it."
 
-/** A deprecated name's description: what the parser reads it as. */
 const deprecatedDescription = (readAs: string): string =>
   readAs === "envFrom"
     ? "Deprecated: write its block in `envFrom` instead. Read as one more `envFrom` source, with a warning."
@@ -113,7 +112,6 @@ function fieldsOf(
 
 const SHARED_FIELDS = fieldsOf(SharedProps.ast)!
 
-/** A field's annotations that the table reads. */
 function documented(ast: SchemaAST.AST): {
   readonly description: string | undefined
   readonly default: string | undefined
@@ -324,7 +322,6 @@ export const TABLE_START =
 /** The line after it. */
 export const TABLE_END = "{/* End of the props table. */}"
 
-/** A table cell's text, its pipes escaped. */
 const cell = (text: string): string => text.replaceAll("|", "\\|")
 
 /** `rows` as the table a docs page shows, between `TABLE_START` and `TABLE_END`. */

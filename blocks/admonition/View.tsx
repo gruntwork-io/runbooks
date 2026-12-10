@@ -2,11 +2,9 @@
  * Admonition's view: the callout box in its type's colors, with its
  * heading, its description or else the markdown written inside it, and the
  * buttons that dismiss it, as today's app draws it. The frame draws
- * nothing around it (`drawsItself`), so closing or confirming takes all of
- * it off the page once the box has faded out, until the runbook is drawn
- * again. Confirmed with "Don't show me this again" ticked, it asks the
- * window to keep its `storageKey` hidden in its runbook (`hidden`), and
- * draws nothing while it is.
+ * nothing around the box (`drawsItself`), so closing or confirming takes
+ * all of it off the page once it has faded out, until the runbook is drawn
+ * again.
  */
 import { AlertCircle, AlertTriangle, CheckCircle, Info, type LucideIcon, X } from "lucide-react"
 import { createElement, type ReactNode, useEffect, useState } from "react"
@@ -28,9 +26,8 @@ interface Hidden {
 
 /**
  * Each type's name, its icon, and the theme's colors for its box, its icon
- * and its button, as today's (web/src/components/mdx/Admonition). A
- * warning's button is red, as a danger's is: white text on amber is hard
- * to read.
+ * and its button, as today's. A warning's button is red, as a danger's is:
+ * white text on amber is hard to read.
  */
 const LOOK: {
   readonly [T in AdmonitionType]: {
@@ -71,11 +68,6 @@ const LOOK: {
   },
 }
 
-/**
- * Where a box is in its dismissal: shown; confirmed, its button disabled;
- * fading out, as a closed one does at once; or gone, until the runbook is
- * drawn again.
- */
 type Phase = "shown" | "confirmed" | "fading" | "gone"
 
 /** How long a confirmed box waits before it fades, and how long it fades for, as today's. */
@@ -92,7 +84,6 @@ export function AdmonitionView({
   /** Its title and description drawn as markdown, each where the window has a tree of it. */
   readonly markdown: { readonly title?: ReactNode; readonly description?: ReactNode }
   readonly hidden: Hidden
-  /** The markdown written inside it, rendered. */
   readonly children?: ReactNode
 }) {
   const [phase, setPhase] = useState<Phase>("shown")

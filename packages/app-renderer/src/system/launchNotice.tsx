@@ -5,9 +5,8 @@
  * PATH notice is drawn (pathNotice.tsx). It says it in the words main's
  * box gives a later launch's (packages/app-main/src/launch.ts `noticeOf`),
  * its message the heading and each line of its detail a line, in today's
- * colors for a runbook that couldn't open
- * (web/src/components/layout/RunbookOpenError.tsx), until the person
- * dismisses it. The welcome screen under it opens another.
+ * colors for a runbook that couldn't open, until the person dismisses it. The
+ * welcome screen under it opens another.
  *
  * - Main gives it once, so the page asks once: React draws the window
  *   twice in development, and an ask cut short would lose it. A page main

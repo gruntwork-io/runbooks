@@ -75,7 +75,6 @@ const notStarted = (...lines: ReadonlyArray<string>) => Effect.fail(new NotStart
  */
 export type McpEnd = "served" | "messageTooLarge" | "failed"
 
-/** Serves until `serving` ends or the first Ctrl-C, and gives how it ended. */
 const servedUntil = (
   serving: Effect.Effect<StdioEnd>,
   interrupted: Effect.Effect<void>,
@@ -85,7 +84,6 @@ const servedUntil = (
     Effect.as(interrupted, "served" as const),
   )
 
-/** The engine, over `folder`, with no settings file and no saved sessions. */
 const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =>
   serveEngine({
     registry: options.registry,

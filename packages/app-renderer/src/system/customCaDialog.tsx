@@ -1,6 +1,5 @@
 /**
- * The Custom CA Certificate dialog, as today's
- * (web/src/components/layout/CustomCaDialog.tsx): the file the custom CA
+ * The Custom CA Certificate dialog, as today's: the file the custom CA
  * setting names, and its certificates or why they aren't trusted
  * (`GetCustomCa`, read again after each change to the settings). The
  * `customCa` window command opens it.
@@ -67,7 +66,7 @@ export function makeDialogOpener(): DialogOpener {
  * The `customCa` window command, which opens the dialog: the application
  * menu's Custom CA Certificate… item runs it, and the palette lists it in
  * its Certificates group and the Header menu in its Connections section,
- * as today's do (CommandPalette.tsx, Header.tsx).
+ * as today's do.
  */
 export const customCaCommands =
   (opener: DialogOpener): CommandSource =>

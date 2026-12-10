@@ -1,8 +1,7 @@
 /**
  * What GitPullRequest's form and its lookup say to each other, as JSON
- * (`TaskBlock.lookup`): the window encodes a request and decodes the reply
- * with these schemas, and the block does the same on its side. The replies
- * hold names and counts and the block's own words, never a token.
+ * (`TaskBlock.lookup`). The replies hold names and counts and the block's own
+ * words, never a token.
  */
 import { Schema } from "effect"
 import {

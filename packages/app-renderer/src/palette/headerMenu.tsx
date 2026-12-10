@@ -1,12 +1,11 @@
 /**
- * The Header menu, as today's app draws it at the header's right
- * (Header.tsx): Command Palette… first, as the one place on Windows and
- * Linux, whose menu bar is hidden, that shows the palette's shortcut; then
- * each action of the window's commands that names a Header menu section
- * (`headerMenu`), by section, in the menu's order, without the shortcut
- * the palette shows; then the theme and instruction mode, which are settings the engine keeps
- * (`ChangeSettings`). An item runs once the menu has closed. The
- * Preferences… menu item opens it.
+ * The Header menu, as today's app draws it at the header's right: Command
+ * Palette… first, as the one place on Windows and Linux, whose menu bar is
+ * hidden, that shows the palette's shortcut; then each action of the window's
+ * commands that names a Header menu section (`headerMenu`), by section, in the
+ * menu's order, without the shortcut the palette shows; then the theme and
+ * instruction mode, which are settings the engine keeps (`ChangeSettings`). An
+ * item runs once the menu has closed. The Preferences… menu item opens it.
  *
  * The menu is not modal, as Contents is not (pages.tsx): a modal one
  * locks the page's scroll with a `<style>` element, which the CSP refuses.

@@ -1,9 +1,9 @@
 /**
- * A run's log as today's log view downloads it (web/src/lib/logs.ts): the
- * lines as plain text (`.log`), or as structured entries (`.json`), each
- * with its ANSI escape codes taken out. The page hands the file to the
- * browser's download, and Electron's main process asks the person where to
- * save it (`app-main/src/logs/downloads.ts`).
+ * A run's log as today's log view downloads it: the lines as plain text
+ * (`.log`), or as structured entries (`.json`), each with its ANSI escape codes
+ * taken out. The page hands the file to the browser's download, and Electron's
+ * main process asks the person where to save it
+ * (`app-main/src/logs/downloads.ts`).
  */
 import { DateTime } from "effect"
 import type { LogLine } from "@runbooks/core/protocol"

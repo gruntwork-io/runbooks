@@ -1,10 +1,9 @@
 /**
- * A line of a run's output as a terminal shows it, as today's TerminalText
- * and LinkifiedText draw it (web/src/components/shared/TerminalText,
- * LinkifiedText): a line with colour through ansi-to-react, with its
- * classes (app.css colours them), its backspaces and carriage returns
- * applied; any other line as text without its escape sequences. URLs are
- * links either way, which main opens in the browser.
+ * A line of a run's output as a terminal shows it, as today's TerminalText and
+ * LinkifiedText draw it: a line with colour through ansi-to-react, with its
+ * classes (app.css colours them), its backspaces and carriage returns applied;
+ * any other line as text without its escape sequences. URLs are links either
+ * way, which main opens in the browser.
  *
  * `shownText` (`ansi.ts`) is the text this draws, which a log search
  * matches; change the two together.
@@ -21,7 +20,6 @@ const Ansi = (ansiToReact as unknown as { default?: typeof ansiToReact }).defaul
 /** A URL in a line without colour, as today's LinkifiedText finds one. */
 const URL_TEXT = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi
 
-/** A line without colour: its text, each URL a link. */
 function Linked({ text }: { readonly text: string }) {
   const parts: (string | ReactElement)[] = []
   let done = 0

@@ -49,7 +49,6 @@ const SAME_PROPS_AS: Record<
   GitLabMergeRequest: { as: "GitPullRequest", except: ["provider"] },
 }
 
-/** The tag a page documents: `title: <AwsAuth>`. */
 const TITLE = /^title: <(\w+)>$/mu
 
 /** Every documented tag and its props, keyed by tag. */

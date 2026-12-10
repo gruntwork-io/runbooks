@@ -1,7 +1,6 @@
 /**
  * The Custom CA Certificate menu item, and its dialog's Choose File…, in
- * main, as today's app has them (electron/main/menu.ts
- * buildSettingsMenuItems, electron/main/ipc/custom-ca.ts):
+ * main, as today's app has them:
  *
  * - The item opens the window's dialog: it sends the `customCa` window
  *   command. It is in the app menu's settings on macOS, and Help's

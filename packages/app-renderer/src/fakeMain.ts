@@ -14,7 +14,6 @@ export interface Asked {
 
 const FAILURE: unique symbol = Symbol("failure")
 
-/** A cause as main encodes it: a failure with a typed error, or a defect. */
 type EncodedCause = ReadonlyArray<
   | { readonly _tag: "Fail"; readonly error: unknown }
   | { readonly _tag: "Die"; readonly defect: unknown }
@@ -34,7 +33,6 @@ const failureOf = (value: unknown): { readonly cause: unknown } | undefined =>
     ? { cause: value[FAILURE] }
     : undefined
 
-/** What a stream command opened: its request, to send chunks down. */
 interface Opened {
   readonly tag: string
   readonly requestId: string

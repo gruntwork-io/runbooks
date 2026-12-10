@@ -1,6 +1,4 @@
 /**
- * GitHub host helpers.
- *
  * GitHub comes in three shapes, each with its own API origin:
  *
  *   - github.com                       → https://api.github.com

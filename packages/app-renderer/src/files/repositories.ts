@@ -56,7 +56,6 @@ const NO_INFO = failureLines(", so the panel can't show what the repository has 
 const gone = (block: Repository["block"]) =>
   `${block} has no repository now: it was reset, or runs again.`
 
-/** The repositories the session's blocks registered, as the panel shows them. */
 const listRepositories = (engine: EngineClient, session: SessionId) =>
   engine.GetRepositories({ session }).pipe(
     Effect.map((repositories) => ({ _tag: "Listed", repositories }) as const),
@@ -119,7 +118,6 @@ export const readInfo = (
     }),
   )
 
-/** How many repositories' checkouts the window asks for at once. */
 const INFO_READS = 4
 
 /**

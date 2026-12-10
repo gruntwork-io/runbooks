@@ -3,19 +3,6 @@
  * the one definition the run and the lookup share (`lookup.ts`), so the
  * lookup calls the provider only where the run would send its token.
  *
- * - The provider: the block's own (an alias locks it), else the provider
- *   of the git credential `gitAuthId` names (`providerOf`). The run adds
- *   the one provider whose token its variables hold, or of two, the one
- *   whose token is for origin's host (`providerByOrigin`), which a lookup,
- *   given no variables, never has.
- * - The token: the git credential's. A credential of another provider
- *   than the block's is refused, not passed over for another token
- *   (`gitCredentialOf`).
- * - The token goes only to the host of the repository's origin, and never
- *   over plain http (`boundCredential`).
- * - The owner and repository the request is for are the ones origin's URL
- *   names (`ownerRepoOf`).
- *
  * Each refusal is an `OriginRefused` with the words the run fails with. A
  * token is found by provider, never by the remote's host name: a
  * self-hosted instance has any host. The words quote origin's host or URL
@@ -91,7 +78,6 @@ export interface Credential {
 const hostFor = (provider: Provider, written: string): string | undefined =>
   provider === "github" ? tryNormalizeGitHubHost(written) : tryNormalizeGitLabHost(written)
 
-/** A provider's name, for a message: GitHub, GitLab, or the name a credential gave. */
 const providerName = (provider: string): string =>
   provider === "github" || provider === "gitlab" ? TOKEN_VARIABLES[provider].name : provider
 

@@ -1,9 +1,6 @@
 /**
- * GitLab authentication logic.
- *
- * Mirrors src/domain/github/auth.ts, but uses the `glab` CLI and the GitLab
- * token environment variables. GitLab has no OAuth device flow here (no
- * registered Gruntwork GitLab app), so authentication is PAT / CLI / env only.
+ * GitLab has no OAuth device flow here (no registered Gruntwork GitLab app),
+ * so authentication is PAT / CLI / env only.
  *
  * CLI reads are PER HOST: `glab config get token --host <H>` —
  * glab has no `auth token` subcommand.
@@ -20,10 +17,6 @@ import type { CliEnvOverrides } from "../git/cli-token.ts"
 import { DEFAULT_GITLAB_HOST, envTokenHost, tryNormalizeGitLabBaseUrl } from "../git/gitlab-host.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { errorMessage } from "../../errors/message.ts"
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
 
 /** Timeout in milliseconds for `glab config get token` (local read). */
 const GLAB_CLI_TIMEOUT_MS = 5_000
@@ -71,10 +64,6 @@ export const GLAB_ENV_OVERRIDES: CliEnvOverrides = {
   },
 }
 
-// ---------------------------------------------------------------------------
-// Per-host spawn serialization
-// ---------------------------------------------------------------------------
-
 // glab rewrites config.yml with no file locking, and the OAuth staleness path
 // deliberately triggers such a rewrite (`glab auth status`). Serializing OUR
 // spawns per host guarantees we never race glab's rewrite against our own
@@ -90,10 +79,6 @@ const glabSemaphoreFor = (host: string): Semaphore.Semaphore => {
   return semaphore
 }
 
-// ---------------------------------------------------------------------------
-// Token Type Detection
-// ---------------------------------------------------------------------------
-
 /**
  * Determine the type of a GitLab token by inspecting its prefix.
  *
@@ -102,10 +87,6 @@ const glabSemaphoreFor = (host: string): Semaphore.Semaphore => {
  */
 export const detectTokenType = (token: string): GitLabTokenType =>
   token.startsWith("glpat-") ? "pat" : "unknown"
-
-// ---------------------------------------------------------------------------
-// Credential Detection
-// ---------------------------------------------------------------------------
 
 export interface GitLabEnvCredential {
   readonly token: string
@@ -148,10 +129,6 @@ export const detectEnvCredentials = (prefix?: string) =>
 
     return undefined
   })
-
-// ---------------------------------------------------------------------------
-// Per-host glab CLI read (source #2) — the three exit contracts
-// ---------------------------------------------------------------------------
 
 export type GlabCliRead =
   /** Contract (a): exit 0 + token on stdout. */
@@ -226,7 +203,6 @@ const readTokenRun = (
     const { exitCode, stdout, stderr } = result.success
     const token = stdout.map((line) => line.trim()).find((line) => line.length > 0)
     if (exitCode === 0) {
-      // Contract (a) token / contract (b) empty-stdout = host not configured.
       return token ? ({ kind: "token", token } as const) : ({ kind: "absent" } as const)
     }
     if (exitCode === 1 && stderr.some((line) => line.includes("not found in keyring"))) {
@@ -286,10 +262,6 @@ export const readGlabTokenForHost = (
       }),
     )
   })
-
-// ---------------------------------------------------------------------------
-// glab CLI config file (config.yml)
-// ---------------------------------------------------------------------------
 
 /**
  * Whether the env token (read under `prefix`, if any) may be auto-validated
@@ -364,7 +336,6 @@ export function resolveGlabConfigPaths(opts: {
   }
   // (Linux's platform default is ~/.config, already added at step 2.)
 
-  // De-dupe while preserving order.
   return paths.filter((p, i) => paths.indexOf(p) === i)
 }
 
@@ -408,10 +379,6 @@ export function parseGlabToken(
   }
   return undefined
 }
-
-// ---------------------------------------------------------------------------
-// glab per-host metadata (OAuth staleness, keyring, api_protocol)
-// ---------------------------------------------------------------------------
 
 export interface GlabHostMeta {
   /** True when this host's stored credential is a glab OAuth2 login (2h expiry). */

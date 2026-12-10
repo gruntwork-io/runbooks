@@ -15,8 +15,7 @@ set -euo pipefail
 # A beta, vX.Y.Z-beta.N, is marked as a pre-release, so that publishing it
 # never makes it the latest release: an installed release is offered the
 # latest release only, and so never a beta. A reused draft of a beta that
-# isn't marked is marked. A release's draft is made, and reused, as it
-# always was.
+# isn't marked is marked.
 #
 # Usage: create-draft.sh
 # Environment variables:

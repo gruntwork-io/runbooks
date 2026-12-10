@@ -67,7 +67,6 @@ const ViewDataState = ViewDataView.mapMembers((members) =>
   ),
 ).annotate({ identifier: "ViewDataState" })
 
-/** `ShownView` with its view data's state only (`ViewDataState`), and no description tree. */
 const AgentShownView = ShownView.mapFields(
   (fields) => ({
     ...Struct.omit(fields, ["descriptionTree"]),
@@ -77,7 +76,6 @@ const AgentShownView = ShownView.mapFields(
   { unsafePreserveChecks: true },
 )
 
-/** `DocumentView` with each block's description as text only. */
 const AgentDocumentView = DocumentView.mapFields((fields) => ({
   ...fields,
   blocks: Schema.Array(
@@ -159,11 +157,6 @@ const viewDataForAgent = (viewData: ViewDataView): ViewDataView => {
     : { _tag: "TooLarge" }
 }
 
-/**
- * `block` with its view data marked (`viewDataForAgent`), and a task's plan
- * (`planForAgent`); a credential block's state with its provider's text
- * given as an agent reads it (`stateForAgent`).
- */
 const blockForAgent = (block: BlockView): BlockView => {
   switch (block.class) {
     case "credential":
@@ -188,26 +181,19 @@ const blockForAgent = (block: BlockView): BlockView => {
   }
 }
 
-/** `summary` with a sign-in block's approval given as an agent reads it (`credentialApprovalForAgent`). */
 const summaryForAgent = (summary: BlockSummary): BlockSummary =>
   summary.class === "credential" && summary.approval !== undefined
     ? { ...summary, approval: credentialApprovalForAgent(summary.approval) }
     : summary
 
-/** `session` with each block's approval given as an agent reads it (`summaryForAgent`). */
 const sessionForAgent = (session: SessionView): SessionView => ({
   ...session,
   blocks: session.blocks.map(summaryForAgent),
 })
 
-/** `result` with an opened session's blocks given as `sessionForAgent` gives them. */
 const openResultForAgent = (result: OpenResult): OpenResult =>
   result._tag === "Opened" ? { ...result, session: sessionForAgent(result.session) } : result
 
-/**
- * `event` with a credential block's state, and what an approval asks to act
- * on, given as an agent reads them (`stateForAgent`, `approvalForAgent`).
- */
 const eventForAgent = (event: EngineEvent): EngineEvent =>
   event._tag === "CredentialChanged"
     ? { ...event, state: stateForAgent(event.state) }
@@ -215,7 +201,6 @@ const eventForAgent = (event: EngineEvent): EngineEvent =>
       ? { ...event, approval: approvalForAgent(event.approval) }
       : event
 
-/** `page` with each event as `eventForAgent` gives it. */
 const eventPageForAgent = (page: EventPage): EventPage => ({
   ...page,
   events: page.events.map((envelope) => ({ ...envelope, event: eventForAgent(envelope.event) })),
@@ -236,7 +221,6 @@ const encodedAs = (schema: Schema.Top): AgentResult => ({
   schema: schema as Schema.Codec<unknown, unknown>,
 })
 
-/** A tool's result as `project` gives it. */
 const projected = <A>(project: (success: A) => unknown): AgentResult => ({
   // Each tool's success is its command's, as EngineProtocol has it.
   project: project as (success: unknown) => unknown,

@@ -18,16 +18,11 @@
  *   Reload loads `src` again; a site also has Open in browser. Both are
  *   today's icon buttons, named for what they do. The colours are the
  *   theme's, so the view follows dark mode.
- * - A local page talks to the view (`messages.ts`): it gets `values`, the
- *   values of the forms the block's `inputsId` names, once it has loaded,
- *   each time they change, and when it asks. An Iframe with outputs is a
- *   form whose fields only this view sets, from what the page sets; the
+ * - A local page talks to the view (`messages.ts`). An Iframe with outputs is
+ *   a form whose fields only this view sets, from what the page sets; the
  *   frame lists them below this view as outputs, as today's footer does,
  *   with no fields and no Submit. The view submits them once the page set
- *   every one, as today's app takes them with no Submit click. Reload
- *   resets the form first, so its outputs are withdrawn until the page
- *   sets them again. A message the view can't take is refused whole, and
- *   why shows under the page.
+ *   every one, as today's app takes them with no Submit click.
  */
 import { ExternalLink, FileCode, Globe, RotateCw } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -48,13 +43,11 @@ interface EmbedWebview extends HTMLElement {
 /** A webview's `ipc-message` event: what the guest's relay sent with sendToHost. */
 type IpcMessageEvent = Event & { readonly channel: string; readonly args: ReadonlyArray<unknown> }
 
-/** What the view asks the engine for: its form's values, a submit, or a reset. */
 type Request =
   | { readonly _tag: "SetValues"; readonly values: Readonly<Record<string, string>> }
   | { readonly _tag: "RunBlock" }
   | { readonly _tag: "ResetBlock" }
 
-/** The output names `names` holds, one per line. */
 const namesIn = (names: string): ReadonlyArray<string> => (names === "" ? [] : names.split("\n"))
 
 /** The guest's URL, or undefined before it has one. */
@@ -94,7 +87,6 @@ export function IframeView({
   // Each reload mounts a new guest, which loads `src` again.
   const [loads, setLoads] = useState(0)
   const [webview, setWebview] = useState<EmbedWebview | null>(null)
-  // What the page set since it loaded, and why the view refused a message.
   const [set, setSet] = useState<Readonly<Record<string, string>>>({})
   const [refused, setRefused] = useState<string>()
   // Whether a submit waits on what the page set, and whether a reset of a
@@ -110,7 +102,6 @@ export function IframeView({
   // Only a local page talks to the view: a site's guest has no relay.
   const page = source.kind === "assets" ? url : undefined
 
-  // The page gets the values once it has loaded, each time they change, and when it asks.
   useEffect(() => {
     if (webview === null || page === undefined || values === undefined) return
     const send = () => {
@@ -134,7 +125,6 @@ export function IframeView({
     }
   }, [webview, page, values, names])
 
-  // What the page sets goes in the form's fields, and is refused whole when the view can't take it.
   useEffect(() => {
     if (webview === null || page === undefined) return
     const onMessage = (event: Event) => {

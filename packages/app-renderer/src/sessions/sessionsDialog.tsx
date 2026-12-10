@@ -1,8 +1,7 @@
 /**
- * The saved sessions, as today's Sessions dialog has them
- * (web/src/components/layout/SessionsDialog.tsx). File > Switch Session…
- * (`SessionRequests.switchSession`) opens it, and so does a new session's notice after a
- * finished one, with a session open or none:
+ * The saved sessions, as today's Sessions dialog has them. File > Switch
+ * Session… (`SessionRequests.switchSession`) opens it, and so does a new
+ * session's notice after a finished one, with a session open or none:
  *
  * - Every saved session, grouped by runbook, the runbook the window shows
  *   first, each with when it was last used, and Finished when a run or a
@@ -17,14 +16,13 @@
  *   (`DeleteSavedSession`).
  *
  * File > Reset Session (`SessionRequests.resetSession`), and a resumed
- * session's notice,
- * start the session the window shows over, in a new session in its place
- * (`ResetSession`). A switch or a reset closes that session, which stops a
- * script running in it, so either asks first while the engine says one is.
- * It sends one switch or reset of the shown session at a time: another,
+ * session's notice, start the session the window shows over, in a new session
+ * in its place (`ResetSession`). A switch or a reset closes that session, which
+ * stops a script running in it, so either asks first while the engine says one
+ * is. It sends one switch or reset of the shown session at a time: another,
  * asked before the window shows the session the first opened, does nothing.
- * What the engine says instead of opening one shows here: in the dialog,
- * or above the runbook for a reset.
+ * What the engine says instead of opening one shows here: in the dialog, or
+ * above the runbook for a reset.
  */
 import { DateTime, Effect } from "effect"
 import { CheckCircle2, Loader2, Trash2, X } from "lucide-react"

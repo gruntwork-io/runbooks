@@ -32,7 +32,6 @@ const ENTRY_POINTS = [
   "packages/platform-node/src/layers/wasmWorker.ts",
 ] as const
 
-/** Bun's runtime for each platform the app is built for. */
 const BUN_TARGET: Readonly<Record<Platform, string>> = {
   "darwin-arm64": "bun-darwin-arm64",
   "darwin-amd64": "bun-darwin-x64",

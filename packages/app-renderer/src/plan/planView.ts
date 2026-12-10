@@ -36,7 +36,6 @@ const ACTION_ORDER: readonly PlanAction[] = [
 
 type CountKey = keyof PlanCounts
 
-/** Each count's action and phrase, most destructive first. */
 const COUNT_PHRASES: readonly { key: CountKey; action: PlanAction; phrase: string }[] = [
   { key: "destroy", action: "delete", phrase: "to destroy" },
   { key: "replace", action: "replace", phrase: "to replace" },
@@ -57,7 +56,6 @@ export interface CountPhrase {
   text: string
 }
 
-/** The counts `keep` keeps, most destructive first, in words. */
 const phrasesOf = (
   counts: PlanCounts,
   keep: (count: number, action: PlanAction) => boolean,

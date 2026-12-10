@@ -1,5 +1,5 @@
 /**
- * Today's row under Local Path (LocalPathRow.tsx): where the clone will go,
+ * The row under Local Path: where the clone will go,
  * as `session/<folder>` in the session's working folder, the whole path on
  * hover, and a button that copies the whole path. The label is drawn as the
  * frame draws one line (`ViewProps.oneLine`), and the tooltip says the path

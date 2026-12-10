@@ -8,16 +8,11 @@
  *   shared boilerplate reader (`formSpec.ts`), in the form's order. Each
  *   malformed setting is a configuration error naming the field, at its
  *   line, and the block never runs.
- * - `path` names the config itself, or a folder: its `boilerplate.yml`, or
- *   else its `boilerplate.yaml`. The file is the one the engine read and
- *   hashed when the runbook opened, never read again.
- * - `prefilledVariables` sets fields' starting values, over the config's
- *   defaults: what a field starts with and what its Reset puts back. A name
- *   the form lacks is a configuration error.
+ * - The file `path` names is the one the engine read and hashed when the
+ *   runbook opened, never read again.
  * - Until its first Submit its readers get each field's starting value;
  *   from then on, each valid change, live. Inside a task it has no
  *   Submit, so its values are always live. The engine keeps both rules.
- * - It publishes no outputs: its values reach other blocks as values.
  */
 import { Array as Arr, Effect, Result, Schema } from "effect"
 import { defineForm, PropError, type PropErrors, RunbookPath } from "@runbooks/blocks-core/contract"
@@ -32,14 +27,12 @@ import {
 } from "@runbooks/core/domain/boilerplate/formSpec"
 
 const InputsProps = Schema.Struct({
-  /** A boilerplate config in the runbook's folder, or the folder that holds one. */
   path: Schema.optionalKey(
     RunbookPath.annotate({
       description:
         "A boilerplate config, relative to the runbook's folder, such as `templates/vpc/variables.yml`, or the folder that holds one: its `boilerplate.yml`, or else its `boilerplate.yaml`. A path that leaves the folder, such as `../shared`, is a configuration error. Write `path` or the variables in a YAML code fence inside the block, not both.",
     }),
   ),
-  /** Starting values, by field name, over the config's defaults. */
   prefilledVariables: Schema.optionalKey(
     Schema.Record(Schema.String, FieldValue).annotate({
       description:
@@ -95,7 +88,6 @@ function fileForm(
       }),
     ])
   const read = readBoilerplateFile(found.file, found.text)
-  // Each problem is an error of its own, at its place in the file.
   if (Result.isFailure(read))
     return Effect.fail(
       Arr.map(

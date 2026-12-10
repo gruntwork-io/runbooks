@@ -13,7 +13,6 @@
 import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"
 
-/** How long `ps` has to answer. */
 const TOOL_TIMEOUT_MS = 2_000
 
 const KIB = 1024
@@ -56,7 +55,6 @@ export async function residentBytes(
   if (platform === "linux")
     return procStatusBytes(await readFile(`/proc/${pid}/status`, "utf8").catch(() => ""))
   if (!readsMemory(platform)) return undefined
-  // macOS, and any other Unix.
   const output = await printed("/bin/ps", ["-o", "rss=", "-p", String(pid)])
   return output === undefined ? undefined : psBytes(output)
 }

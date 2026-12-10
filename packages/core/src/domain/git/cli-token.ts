@@ -66,7 +66,6 @@ export const detectCliToken = (
       }).pipe(Effect.scoped),
     )
 
-    // If the command failed for any reason, return undefined
     if (result._tag === "Failure") {
       return undefined
     }

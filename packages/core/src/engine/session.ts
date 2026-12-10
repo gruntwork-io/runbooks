@@ -348,7 +348,6 @@ export const MAX_RUN_LOG_LINES = 10_000
  */
 export const MAX_RUN_LOG_CHARS = 2_097_152
 
-/** What a cut line ends with: how many characters of it were cut. */
 const cutNote = (cut: number): string =>
   ` … [Runbooks cut the rest of this line: ${cut} characters]`
 
@@ -406,7 +405,6 @@ const LOG_FLUSH_INTERVAL: Duration.Input = "250 millis"
  */
 const QUESTION_TIMEOUT: Duration.Input = "2 seconds"
 
-/** The task blocks among `B`. */
 type TaskOf<B> = Extract<B, { readonly class: "task" }>
 
 /**
@@ -523,10 +521,6 @@ type Trust =
   | { readonly _tag: "Untrusted" }
   | { readonly _tag: "Trusted"; readonly runner: Runner; readonly chosen: boolean }
 
-// ---------------------------------------------------------------------------
-// Logs
-// ---------------------------------------------------------------------------
-
 /**
  * Splits `items`, in order, into runs whose `size` adds up to at most
  * `limit`, each with the place of its first item. An item over `limit` is
@@ -574,10 +568,6 @@ const EVENT_LOG: WindowBounds<EventEnvelope> = {
   charsOf: envelopeChars,
 }
 
-// ---------------------------------------------------------------------------
-// Blocks and runs
-// ---------------------------------------------------------------------------
-
 /** A block another one waits for, and the capability it waits on. */
 interface Wait {
   readonly target: number
@@ -592,7 +582,6 @@ interface Wait {
 
 /** A task with no configuration errors: what running it needs. */
 interface Runnable {
-  /** Its node: its task block, and its props. */
   readonly node: ConfiguredNode<"task">
   readonly outputs: OutputDecls<string>
   /** It runs alone (`TaskBlock.exclusive`). */
@@ -877,7 +866,6 @@ const NEVER_SUBMITTED: Submit = { state: "never" }
 
 /** A block's form: a form block's, or a task's own. */
 interface BlockForm {
-  /** As it is now. */
   now: Form
   /** As it starts, from its defaults: what its readers get until its first Submit. */
   readonly start: Form
@@ -1628,7 +1616,6 @@ function keyedReadProblem(
  * that cannot encode what it decoded is a bug in the block, not in the
  * runbook; its block does not run, as the window could not show it.
  */
-/** A block's own props, encoded with its schema, as a client is sent them (`DocumentBlock`). */
 const sentProps = (block: AnyBlock, props: unknown) =>
   Result.flatMap(Schema.encodeUnknownResult(block.props)(props), (encoded) =>
     Schema.decodeUnknownResult(Schema.Json)(encoded),
@@ -2242,7 +2229,6 @@ const NOTHING_SAVED: SavedBlock = {
   markedDone: undefined,
 }
 
-/** The values entered in place of outputs, as the session saves them. */
 const savedEnteredOf = (entered: EnteredOutputs): SavedEntered => ({
   outputs: Object.fromEntries(
     Array.from(entered, ([block, keys]) => [
@@ -2257,7 +2243,6 @@ const savedEnteredOf = (entered: EnteredOutputs): SavedEntered => ({
   ),
 })
 
-/** The values entered in place of outputs a resumed session takes back (`savedEnteredOf`). */
 const restoredEntered = (saved: SavedEntered): EnteredOutputs =>
   new Map(
     Object.entries(saved.outputs).map(([block, keys]) => [
@@ -2368,7 +2353,6 @@ const restoredPlan = (saved: Schema.Json | undefined): PlanView | undefined =>
         })),
       )
 
-/** The files a run touched, as it is saved (`savedFilesOf`). */
 const savedFilesOfRun = (run: Run) =>
   savedFilesOf(
     Array.from(run.files, ([file, change]) => ({ path: file, change })),
@@ -2383,7 +2367,6 @@ const savedOutputsOf = (outputs: ReadonlyMap<string, Held<string>>): SavedOutput
     sensitive: output.sensitive,
   }))
 
-/** Outputs as a resumed session takes them back. */
 const restoredOutputs = (saved: SavedOutputs): ReadonlyMap<string, Held<string>> =>
   new Map(saved.map(({ key, value, sensitive }) => [key, hold(sensitive, value)]))
 
@@ -2596,10 +2579,6 @@ function keepKeyOf(node: BlockNode): string | undefined {
   return JSON.stringify([block.name, own, shared])
 }
 
-// ---------------------------------------------------------------------------
-// The session
-// ---------------------------------------------------------------------------
-
 /** A task's run as it was asked for, with what it was asked against. */
 interface RunAsked {
   readonly _tag: "run"
@@ -2657,7 +2636,6 @@ type PersonRequest =
   | { readonly _tag: "Approval"; readonly order: number; readonly pending: Pending }
   | { readonly _tag: "Asking"; readonly order: number; readonly asking: Asking }
 
-/** The approval `request` waits for, if it is one. */
 const approvalIn = (request: PersonRequest): ReadonlyArray<Pending> => {
   switch (request._tag) {
     case "Approval":
@@ -2667,7 +2645,6 @@ const approvalIn = (request: PersonRequest): ReadonlyArray<Pending> => {
   }
 }
 
-/** The question `request` asks, if it is one. */
 const askingIn = (request: PersonRequest): ReadonlyArray<Asking> => {
   switch (request._tag) {
     case "Approval":
@@ -3285,7 +3262,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * is not started again.
    */
   const valueRendersRunning = new Map<string, number>()
-  /** The renders of `field` of the form at `index` (`BlockRecord.fieldRenders`). */
   const fieldRendersOf = (index: number, field: string): FieldRenders => {
     const { fieldRenders } = recordAt(index)
     const known = fieldRenders.get(field)
@@ -3399,7 +3375,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ),
     )
 
-  /** Whether the form at `index` has a field of `names` the renderer still renders. */
   const rendersAmong = (index: number, names: ReadonlySet<string>): boolean => {
     const form = formNowAt(index)
     return (
@@ -3458,7 +3433,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * is logged, and nothing is logged after it.
    */
   let closeState: "open" | "closing" | "closed" = "open"
-  /** Whether the close has started: the session is closing or closed. */
   const closing = () => closeState !== "open"
   /**
    * What the session holds of each block of its document, by its place
@@ -3500,16 +3474,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     Array.from(records.values())
       .flatMap(({ request }) => (request === undefined ? [] : [request]))
       .sort((a, b) => a.order - b.order)
-  /** Each pending approval, in the order asked. */
   const approvalsAsked = (): ReadonlyArray<Pending> => requestsAsked().flatMap(approvalIn)
-  /** Each task's question that waits for the person, in the order asked. */
   const askingsAsked = (): ReadonlyArray<Asking> => requestsAsked().flatMap(askingIn)
-  /** What waits for the person about the block `block` names now, if anything. */
   const requestOf = (block: BlockId): PersonRequest | undefined => {
     const index = blockIndices.get(block)
     return index === undefined ? undefined : records.get(index)?.request
   }
-  /** The block's pending approval, if it has one. */
   const approvalOf = (block: BlockId): Pending | undefined => {
     const request = requestOf(block)
     switch (request?._tag) {
@@ -3520,7 +3490,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return undefined
     }
   }
-  /** The block's question, if it asks one now. */
   const askingOf = (block: BlockId): Asking | undefined => {
     const request = requestOf(block)
     switch (request?._tag) {
@@ -3592,13 +3561,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     trust: boolean
     readonly blocks: Map<number, SavedBlock>
   } = { trust: false, blocks: new Map() }
-  /** Where a form block is: never submitted, submitted, or reset after a Submit. */
   const submitStateOf = (index: number): SubmitState =>
     records.get(index)?.form?.submit.state ?? "never"
 
   /** What the person reviewed of the generated files, as the engine last gave it (`saveReview`). */
   let review: SavedReview | undefined
-  /** The review last saved. */
   let savedReview: SavedReview | undefined
   /** The runbook hash the saver records: the one the session opened with, until it reloads. */
   let savedRunbook = document.hash.runbook
@@ -3859,7 +3826,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   let readSoFar: ReadSoFar | undefined
 
-  /** What the current synchronous pass has worked out so far. */
   let currentPass: Pass | undefined
 
   /** Runs `work` in the current pass, or in a new one that ends with it. */
@@ -4619,7 +4585,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
-  /** Whether the block has a show condition the engine follows, or is written inside one. */
   const mayHide = (node: BlockNode): boolean =>
     conditionOf(node) !== undefined || enclosing.has(node.index)
 
@@ -4682,7 +4647,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return Object.fromEntries(values)
   }
 
-  /** Logs the block's form's fields, as a client is shown them. */
   const logFields = (
     slot: Slot,
     fields: ReadonlyArray<FieldView>,
@@ -4727,7 +4691,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     for (const { fieldRenders } of records.values()) giveTimeAgain(fieldRenders)
   }
 
-  /** Notes the place of the block whose outputs `event` publishes or withdraws, if it does. */
   const movedBy = (event: EngineEvent) => {
     if (event._tag !== "OutputsPublished" && event._tag !== "OutputsWithdrawn") return
     const at = blockIndices.get(event.block)
@@ -4766,7 +4729,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return read
   }
 
-  /** The scripts the task in `slot` runs, as its next run shows them (`nextRunScriptsOf`). */
   const scriptsOf = (slot: Slot): NextRunScripts | undefined => {
     const blockRecord = recordAt(slot.index)
     if (blockRecord.nextRunScripts === undefined) {
@@ -5295,7 +5257,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       finishedBy = { finished: { at, block: slot.id }, logged: false }
   }
 
-  /** `MarkedDoneChanged`, with the block's mark as it is now. */
   const markedDoneChanged = (slot: Slot): EngineEvent =>
     recordAt(slot.index).markedDone
       ? { _tag: "MarkedDoneChanged", block: slot.id, markedDone: true }
@@ -5416,7 +5377,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const readsViewData = (node: BlockNode): boolean =>
     trust._tag === "Trusted" && node._tag === "Configured" && viewDataOf(node.block) !== undefined
 
-  /** `node`'s props as one text (`propsKeys`). */
   const propsKeyOf = (node: ConfiguredNode): string => {
     const known = propsKeys.get(node)
     if (known !== undefined) return known
@@ -6908,7 +6868,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return yield* bugInRunbooks("a block was ready in an untrusted session")
       const { runner } = trust
       const previous = runAt(slot.index)
-      // What the block wrote before: its latest run's, or a reset's.
       const wrote = wroteAt(slot.index)
       const at: RunRoots = { roots, repository: repositoryFor(slot) }
       const reads = readsFor(slot)

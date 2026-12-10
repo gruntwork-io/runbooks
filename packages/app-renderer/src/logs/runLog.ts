@@ -87,7 +87,6 @@ export function useRunLog(block: BlockId, open: boolean): RunLogShown | undefine
 const READING: RunLogShown = { _tag: "Reading" }
 const NO_RUN: RunLogShown = { _tag: "NoRun" }
 
-/** Where `page`'s lines end in the run's log. */
 const endOf = (page: LogPage): number => page.offset + page.lines.length
 
 /** Whether `live`'s page of a block's log holds lines past what `held` holds. */

@@ -1,12 +1,10 @@
 /**
  * The one permission the window's page gets: writing text to the
- * clipboard, with `navigator.clipboard.writeText`, as a copy button does
- * (the Files panel's Copy full path, and the copy buttons of the logs, of
- * TemplateInline and of the command palette as they come). Chromium asks
- * it only of a page the person is using (a click), and it gives nothing to
- * read: the page gets no `clipboard-read`. Every other permission stays
- * refused, and so does this one for any page but the window's own (an
- * embed's frame, or a page a link navigated to).
+ * clipboard, with `navigator.clipboard.writeText`, as a copy button does.
+ * Chromium asks it only of a page the person is using (a click), and it
+ * gives nothing to read: the page gets no `clipboard-read`. Every other
+ * permission stays refused, and so does this one for any page but the
+ * window's own (an embed's frame, or a page a link navigated to).
  */
 
 /** Electron's name for writing to the clipboard from a page. */

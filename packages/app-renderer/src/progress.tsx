@@ -1,7 +1,6 @@
 /**
- * How far through the runbook the session is, in the title bar, as today's
- * (web/src/components/layout/RunbookProgress.tsx): a count, such as
- * "2 of 5 steps done", green with a check once every step is, and a bar
+ * How far through the runbook the session is, in the title bar, as today's: a
+ * count, such as "2 of 5 steps done", green with a check once every step is, and a bar
  * along the header's bottom edge, filled in proportion. Which blocks are
  * steps, and when one is done, is `step.ts`'s, as Contents counts them per
  * page. A runbook with no steps shows neither. While a step is left, the
@@ -67,13 +66,13 @@ const progressText = ({ done, total }: Progress) =>
   `${done} of ${total} ${total === 1 ? "step" : "steps"} done`
 
 /**
- * The count, which the title bar shows from 1250px up. Once every step is
- * done it is only text; before, it is a button that scrolls to the next
- * step not done: each click to the one after the step the last went to,
- * and from the last back to the first, as today's runbook-issues bar goes
- * from issue to issue. A step on a page the window hides shows its page
- * first, as a link to it does (`Navigation.showHidden`). The button keeps
- * focus, so Enter goes on to the next.
+ * The count, which the title bar shows from 1250px up. Once every step is done
+ * it is only text; before, it is a button that scrolls to the next step not
+ * done: each click to the one after the step the last went to, and from the
+ * last back to the first, as today's runbook-issues bar goes from issue to
+ * issue. A step on a page the window hides shows its page first, as a link to
+ * it does (`Navigation.showHidden`). The button keeps focus, so Enter goes on
+ * to the next.
  */
 export function ProgressCount({ progress }: { readonly progress: RunbookProgress }) {
   const commands = useContext(WindowCommandsContext)

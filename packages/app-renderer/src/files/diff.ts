@@ -2,8 +2,7 @@
  * How the Files panel draws a changed file's lines, as the engine gives
  * them (`RepositoryDiff`'s `Lines`): each numbered in the committed version
  * and the one on disk, and the runs of unchanged lines more than a few away
- * from a change folded, as today's panel folds them
- * (web/src/lib/unifiedDiff.ts, `buildDiffSections`).
+ * from a change folded, as today's panel folds them.
  */
 import type { DiffLine } from "@runbooks/core/protocol"
 

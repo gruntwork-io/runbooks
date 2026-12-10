@@ -5,20 +5,18 @@
  * - `path` names the template's folder. The engine reads and hashes every
  *   file in it when the runbook opens, and in each folder in the runbook's
  *   folder a dependency renders from (`dependencyFolders`), beside the
- *   template's too, refused as `path` is; the form is its `boilerplate.yml`,
- *   or else its `boilerplate.yaml`, read by the shared boilerplate reader
- *   (`formSpec.ts`), as an Inputs block's `path` is. A folder with neither,
- *   or a malformed config, is a configuration error at `path`.
+ *   template's too, refused as `path` is. A folder with no `boilerplate.yml`
+ *   or `boilerplate.yaml`, or a malformed config, is a configuration error
+ *   at `path`.
  * - Its form is its own (`TaskBlock.fields`), and it provides `values`, so
  *   another block's `inputsId` may name it and read its fields. A variable
  *   a form its `inputsId` names has too is that form's, read-only
  *   (`TaskBlock.inheritsFields`).
- * - It renders (`renderOutput`) those files, the bytes the person trusted
- *   with each one's permission bits (`TaskReads.fileBytes`), never the
- *   folder on disk, with the values it reads (each form its
- *   `inputsId` names, then its own) and the outputs its files read
- *   (`{{ .outputs.<id>.<key> }}`, which the engine waits for), into a
- *   folder the engine gives it, never its output folder.
+ * - It renders (`renderOutput`) the bytes the person trusted with each
+ *   one's permission bits (`TaskReads.fileBytes`), never the folder on
+ *   disk, with the values it reads and the outputs its files read (which
+ *   the engine waits for), into a folder the engine gives it, never its
+ *   output folder.
  * - A run, Generate the first time and Update after, writes the files the
  *   engine rendered into its output folder, the session's generated folder
  *   or, with `target="worktree"`, the repository `repository` names, and
@@ -71,16 +69,13 @@ import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 
-/** Where the files go without `target`: the session's generated folder. */
 const DEFAULT_TARGET = "generated"
 
 const TemplateProps = Schema.Struct({
-  /** The template's folder, in the runbook's folder. */
   path: RunbookPath.annotate({
     description:
       "The template's folder, relative to the runbook's folder, such as `templates/vpc`. It must hold a `boilerplate.yml`, or a `boilerplate.yaml`, which the form's fields come from. A folder with neither, a config with an error in it, or a `path` that names a file is a configuration error.",
   }),
-  /** Where its files go: the session's generated folder (the default), or a repository. */
   target: Schema.optionalKey(
     Schema.Literals(["generated", "worktree"]).annotate({
       description:
@@ -88,7 +83,6 @@ const TemplateProps = Schema.Struct({
       default: DEFAULT_TARGET,
     }),
   ),
-  /** The block that makes the repository `target="worktree"` writes into. */
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
@@ -150,7 +144,6 @@ function templateFiles(
 /** The mode of a config the block writes itself: the umask decides the rest, as for any file a run makes. */
 const DEFAULT_MODE = 0o644
 
-/** The form the template's config gives, or why there is none. */
 function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<FormSpec, PropErrors> {
   if (files.has(p.path))
     return Effect.fail([
@@ -168,8 +161,6 @@ function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<Form
       }),
     ])
   const read = readBoilerplateFile(found.file, found.text)
-  // Each problem is an error of its own, at its place in the file, as an
-  // Inputs block's.
   return Result.isFailure(read)
     ? Effect.fail(
         Arr.map(
@@ -183,7 +174,6 @@ function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<Form
 
 const failed = (message: string) => new TaskFailed({ message })
 
-/** The folder `file`, an absolute path written with `/`, is in. */
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
 
 /** A private folder of the run's own, removed when the run ends, however it ends. */
@@ -309,7 +299,6 @@ export const template = defineTask({
   effects: ["files"],
   outputs: () => ({}),
   fields: templateForm,
-  // A variable a form `inputsId` names has too is that form's, read-only.
   inheritsFields: true,
   paths: (p) => ({
     output:

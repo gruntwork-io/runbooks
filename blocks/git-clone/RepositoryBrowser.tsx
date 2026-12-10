@@ -1,6 +1,5 @@
 /**
- * GitClone's repository browser, today's (web/src/components/mdx/GitClone/
- * components/GitHubBrowser.tsx and GitLabBrowser.tsx) as one: a collapsed
+ * GitClone's repository browser, today's (GitHub's and GitLab's) as one: a collapsed
  * button under the Git URL, which opens a panel of three searchable lists.
  * The account's organizations (GitHub) or groups and personal namespace
  * (GitLab), the repositories (projects) of the one picked, and the picked
@@ -480,7 +479,7 @@ export function RepositoryBrowser({
   )
 }
 
-/** Today's Ref list (RefSelect.tsx): branches, then tags, the default branch badged. */
+/** Today's Ref list: branches, then tags, the default branch badged. */
 function RefPicker({
   refs,
   listing,

@@ -719,7 +719,6 @@ const ASSERTING_CALL = `(expect\\.poll|expect|${ASSERTION_HELPERS.join("|")})\\(
 /** Whether a test's body, as `codeOf`'s code, calls an assertion. */
 const ASSERTS = new RegExp(`(?<![\\w$.])${ASSERTING_CALL}`, "u")
 
-/** An assertion that starts a statement, awaited or not. */
 const ASSERTION = new RegExp(`^(?:await )?${ASSERTING_CALL}`, "u")
 
 /**
@@ -766,7 +765,6 @@ export function caseFaultOf(source: string, name: string, file?: string): string
 /** A test case's call: its callee, the quote that opens its title, and the title. */
 const CASE_CALL = /(?<![\w$])(it|test)\(\s*(["'`])((?:\\.|(?!\2)[^\\])*)\2/gu
 
-/** Each `it(` or `test(` call in code that has a title, with the span `caseIn` gives and its title. */
 function casesIn(code: Code): ReadonlyArray<{ readonly title: string; readonly span: Span }> {
   return [...code.text.matchAll(CASE_CALL)].flatMap((found) => {
     const callee = found[1] ?? ""
@@ -990,7 +988,6 @@ export function verdictOf(
   }
 }
 
-/** How many failures the verdict holds: each item of each of its lists. */
 const failuresOf = (verdict: Verdict): number =>
   verdict.unguarded.length +
   verdict.staleGuards.length +

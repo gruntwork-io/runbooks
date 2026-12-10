@@ -316,7 +316,6 @@ const start = <K extends string, P, C>(
     const exited = yield* Deferred.make<ChildExit>()
     const child = yield* spawnChild(plugin, binary, env, windows, exited)
 
-    /** A request waiting for its answer. */
     interface Pending {
       readonly method: string
       readonly timer: Fiber.Fiber<void>
@@ -383,7 +382,6 @@ const start = <K extends string, P, C>(
       child.stdin.end()
     })
 
-    /** Closes standard input, waits for the plugin to exit, then kills its group. */
     const stop = Effect.gen(function* () {
       yield* closeInput
       yield* Deferred.await(exited).pipe(Effect.timeoutOption(LIMITS.exitGraceMillis))

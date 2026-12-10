@@ -24,10 +24,6 @@ import type { FileFact } from "./files.ts"
 import { TreeNode } from "./tree.ts"
 import { parseValueTemplate } from "./valueTemplate.ts"
 
-// ---------------------------------------------------------------------------
-// Document hash
-// ---------------------------------------------------------------------------
-
 /**
  * What trust and resume are keyed by. A change to the runbook or to any file
  * a block names (its script, its template folder) changes `combined`.
@@ -40,10 +36,6 @@ export const DocumentHash = Schema.Struct({
   combined: ContentHash,
 })
 export type DocumentHash = typeof DocumentHash.Type
-
-// ---------------------------------------------------------------------------
-// Environment variable names
-// ---------------------------------------------------------------------------
 
 const ENV_NAME_PROBLEMS = {
   notExportable:
@@ -76,15 +68,6 @@ const EnvProp = Schema.Record(Schema.String, EnvValue).check(
   ),
 )
 
-// ---------------------------------------------------------------------------
-// Shared props
-// ---------------------------------------------------------------------------
-
-/**
- * The props the host owns for every block of a class, decoded by the parser
- * so no block repeats them. Which apply depends on the class and on the
- * block's effects; one that does not apply is an `unknownProp` warning.
- */
 /**
  * One block's id, or a list of them, decoded to the list. The docs give
  * `inputsId` and `dependsOn` as `string | string[]`, and runbooks write both
@@ -153,6 +136,11 @@ const ShowWhenBlock = Schema.Record(Schema.String, Schema.Unknown)
     ),
   )
 
+/**
+ * The props the host owns for every block of a class, decoded by the parser
+ * so no block repeats them. Which apply depends on the class and on the
+ * block's effects; one that does not apply is an `unknownProp` warning.
+ */
 export const SharedProps = Schema.Struct({
   /**
    * Text the block shows in its header, filled (the block contract's
@@ -225,10 +213,6 @@ export const SharedProps = Schema.Struct({
 })
 export type SharedProps = typeof SharedProps.Type
 
-// ---------------------------------------------------------------------------
-// The reference graph
-// ---------------------------------------------------------------------------
-
 /** How one block came to depend on another. */
 export const EdgeSource = Schema.Union([
   Schema.TaggedStruct("Prop", { prop: Schema.String, capability: Capability }),
@@ -261,10 +245,6 @@ export const Edge = Schema.Struct({
   span: Span,
 })
 export type Edge = typeof Edge.Type
-
-// ---------------------------------------------------------------------------
-// Nodes
-// ---------------------------------------------------------------------------
 
 /**
  * A registry block of class `C`, with the class beside it, so a node's
@@ -376,10 +356,6 @@ export const FrontMatter = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
 })
 export type FrontMatter = typeof FrontMatter.Type
-
-// ---------------------------------------------------------------------------
-// The document
-// ---------------------------------------------------------------------------
 
 export interface RunbookDocument {
   /** The runbook file. */

@@ -9,10 +9,9 @@
  * Going through bash, rather than searching PATH here, means bash's rules
  * apply: on Windows, for one, Git Bash finds `tofu.exe` for `tofu`. Only an
  * executable file on PATH counts. A function or alias from an rc file does
- * not: a script cannot use it either. Ported from today's
- * src/domain/prerequisites/{check,lookup}.ts. Today's check read PATH
- * again only when a tool was missing; the engine now reads it before every
- * check (`TaskBlock.freshPath`), and when it couldn't, the engine says so,
+ * not: a script cannot use it either. Today's check read PATH again only
+ * when a tool was missing; the engine now reads it before every check
+ * (`TaskBlock.freshPath`), and when it couldn't, the engine says so,
  * in a notice under the block's description: the run is told nothing.
  */
 import { Clock, Effect, Option, Redacted, Result, Stream } from "effect"
@@ -163,11 +162,9 @@ export const runBash = (
     }),
   )
 
-/** What a version command's run says of the tool. */
 const probeOutcome = (run: BashRun): ProbeOutcome =>
   run._tag === "Ran" ? { ...run, lines: run.lines.map(({ line }) => line) } : run
 
-/** Why the check could not look for the tools: it fails the run. */
 function lookupFailed(run: Exclude<BashRun, { readonly _tag: "Ran" }>): TaskFailed {
   return new TaskFailed({
     message:

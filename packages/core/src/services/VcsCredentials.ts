@@ -1,12 +1,4 @@
 /**
- * VcsCredentials — the single credential resolver.
- *
- * One service unifies what used to be two resolvers (the GitAuth IPC
- * detection flows in src/domain/{github,gitlab}/auth.ts and the weaker
- * remote-source getTokenForHost): per-source detection legs with direct
- * validation, the read-only host→token resolution, CLI diagnostics, and the
- * caches.
- *
  * Tri-state ORCHESTRATION (cold trust-refresh-and-retry on tls, session
  * writes) deliberately lives in the IPC handlers: the refresh needs the
  * Electron-side cold-read child, and this service must stay Bun-test-safe.
@@ -73,7 +65,7 @@ export interface VcsCliStatusInfo {
   readonly git?: { readonly sslBackend?: string }
 }
 
-/** Raw union; provenance and hasCredential annotation happen in electron/main/ipc/gitlab.ts. */
+/** Raw union. */
 export interface MergedGitLabHosts {
   readonly hosts: string[]
   readonly defaultHost: string
@@ -92,10 +84,10 @@ export interface GitHubHostsInfo {
 }
 
 export interface VcsCredentialsShape {
-  // --- Per-source detection legs (validated direct-fetch). The GitAuth IPC
-  //     handlers call them one at a time; the source chain itself (the
-  //     author's detectCredentials order — `invalid` continues, `unreachable`
-  //     stops) runs in the renderer (useGitAuth.ts) ---------------------------
+  // Per-source detection legs (validated direct-fetch). The GitAuth IPC
+  // handlers call them one at a time; the source chain itself (the
+  // author's detectCredentials order — `invalid` continues, `unreachable`
+  // stops) runs in the renderer.
   // The GitLab `instance` parameters take the instance origin
   // (tryNormalizeGitLabBaseUrl output — a manually-entered `http://` scheme must
   // survive through validation); the legs derive the bare host internally for
@@ -120,8 +112,7 @@ export interface VcsCredentialsShape {
   ) => Effect.Effect<DetectionResult>
 
   /**
-   * unified host→token resolution (replaces remote-source
-   * getTokenForHost). READ-ONLY: source reads with no network validation
+   * READ-ONLY: source reads with no network validation
    * (golang semantics — an absent result is silent fall-through and an empty
    * final result is NOT an error; the repo may be public). Session-env
    * precedence is composed by the caller (it lives Electron-side).

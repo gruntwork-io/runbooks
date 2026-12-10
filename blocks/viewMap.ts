@@ -181,8 +181,7 @@ export interface ViewProps<P, F = never, V = never> {
   /**
    * What the block reads for its view (`viewData` in the block contract),
    * as the engine has it now (`ShownView.viewData`), a `Read`'s data
-   * decoded with its block's schema: the folders DirPicker picks from, or
-   * the file TemplateInline renders. Absent before trust, so a view that
+   * decoded with its block's schema. Absent before trust, so a view that
    * declares it says what trust gives it, and for a block that declares
    * none.
    */

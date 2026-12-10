@@ -1,6 +1,3 @@
-/**
- * Live implementation of the ProcessSpawner service using child_process.spawn.
- */
 import { spawn as cpSpawn } from "node:child_process"
 import {
   closeSync,
@@ -182,8 +179,8 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
   // Effect.callback, not Effect.try: Node reports a missing binary (ENOENT)
   // asynchronously via the child's "error" event — cpSpawn itself returns
   // normally. The effect resolves only on the "spawn"/"error" race, so a
-  // missing binary FAILS the spawn effect (as every test spawner already
-  // simulates) instead of masquerading as a successful spawn that exited 1.
+  // missing binary FAILS the spawn effect instead of masquerading as a
+  // successful spawn that exited 1.
   Effect.callback<SpawnedProcess, SpawnError>((resume) => {
     try {
       const needsStdin = Boolean(options?.stdin)
@@ -321,7 +318,6 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         pending -= line.line.length + RECORD_COST
         if (pending <= PENDING_LIMIT / 2) unpause()
       }
-      /** Starts `discarding`: lets go of what is held and lets the pipes flow. */
       const discard = () => {
         discarding = true
         collectedLines.length = 0
@@ -403,9 +399,6 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       })
       proc.on("error", () => closed(1))
 
-      // Output: tail collectedLines live. Each pull emits the next buffered
-      // line; when none are pending it polls until more arrive, and once the
-      // process has closed it drains any remaining lines and then ends.
       const pullLine: Effect.Effect<OutputLine, Cause.Done> = Effect.gen(function* () {
         reading = true
         while (true) {

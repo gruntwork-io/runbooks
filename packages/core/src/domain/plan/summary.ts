@@ -1,7 +1,6 @@
 /**
  * Plan summaries: what a script's OpenTofu or Terraform plans will change,
  * read from the JSON a plan's `show -json` prints, for a task's View Plan.
- * Ported from today's src/domain/exec/planSummary.ts.
  *
  * Every run of a task that runs commands gets a folder named by
  * `$RUNBOOK_PLAN_DIR` (runFiles.ts). A script writes plans there as JSON:
@@ -211,10 +210,6 @@ const unplannedUnit = (name: string): PlanUnit => ({
 /** A unit whose plan file wasn't read, or couldn't be: `error` says why. */
 const unreadUnit = (name: string, error: string): PlanUnit => ({ ...unplannedUnit(name), error })
 
-// ---------------------------------------------------------------------------
-// Reading a plan
-// ---------------------------------------------------------------------------
-
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 const isObject = Predicate.isObject
@@ -272,7 +267,6 @@ function marked(mask: unknown, path: readonly (string | number)[]): boolean {
   return node === true
 }
 
-/** Whether a mask marks anything in it. */
 function marksAny(mask: unknown): boolean {
   if (mask === true) return true
   if (Array.isArray(mask)) return mask.some(marksAny)
@@ -567,13 +561,11 @@ function collectMarked(value: unknown, mask: unknown, out: Set<string>): void {
   }
 }
 
-/** `value[key]` when it is an object, else an empty one. */
 const objectAt = (value: unknown, key: string): { readonly [key: string]: unknown } => {
   const at = isObject(value) ? value[key] : undefined
   return isObject(at) ? at : {}
 }
 
-/** `value[key]` when it is an array, else an empty one. */
 const arrayAt = (value: { readonly [key: string]: unknown }, key: string): readonly unknown[] => {
   const at = value[key]
   return Array.isArray(at) ? at : []
@@ -760,10 +752,6 @@ export function summarizePlan(name: string, plan: { readonly [key: string]: unkn
   }
 }
 
-// ---------------------------------------------------------------------------
-// The run report
-// ---------------------------------------------------------------------------
-
 export interface ReportEntry {
   readonly name: string
   readonly result: UnitResult
@@ -821,10 +809,6 @@ export function parseRunReport(value: unknown): ReportEntry[] | null {
   const entries = Array.isArray(value) ? reportEntries(() => value) : null
   return entries === null ? null : [...entries]
 }
-
-// ---------------------------------------------------------------------------
-// The whole folder
-// ---------------------------------------------------------------------------
 
 /** A JSON file found in the plan folder. */
 export interface PlanDirFile {
@@ -1100,10 +1084,6 @@ export function mergeFileSummaries(parts: Iterable<FileSummary>): PlanSummary | 
  */
 export const summarizePlanDir = (files: readonly PlanDirFile[]): PlanSummary | null =>
   mergeFileSummaries(files.map(summarizeFile))
-
-// ---------------------------------------------------------------------------
-// The size the summary is held at
-// ---------------------------------------------------------------------------
 
 /** `unit` with no resource's attributes listed, each counted. */
 function withoutAttributes(unit: PlanUnit): PlanUnit {

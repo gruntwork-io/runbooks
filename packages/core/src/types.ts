@@ -1,7 +1,3 @@
-// ---------------------------------------------------------------------------
-// File types
-// ---------------------------------------------------------------------------
-
 export interface FileData {
   name: string
   path: string
@@ -18,10 +14,6 @@ export interface FileTreeNode {
   children: FileTreeNode[]
   file?: FileData
 }
-
-// ---------------------------------------------------------------------------
-// Remote source types
-// ---------------------------------------------------------------------------
 
 export interface ParsedRemoteSource {
   /** Lowercased, port kept. Keys credential lookup and error hints. */
@@ -41,10 +33,6 @@ export interface ParsedRemoteSource {
    */
   refAndPath?: string
 }
-
-// ---------------------------------------------------------------------------
-// Workspace types
-// ---------------------------------------------------------------------------
 
 export interface WorkspaceTreeNode {
   id: string

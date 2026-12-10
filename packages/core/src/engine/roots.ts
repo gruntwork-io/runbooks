@@ -19,7 +19,6 @@ import { folderIn, refusalClause } from "../domain/files/folderInside.ts"
 import { gitFolderPartReal } from "../domain/git/git-folder.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 
-/** The folder generated files go to, in the working folder. */
 const GENERATED_FOLDER = "generated"
 
 /** The roots of the session `session` for the runbook at `file`: its working folder is its own, in `workingFolders`. */
@@ -72,7 +71,6 @@ export const resolvePaths = Effect.fnUntraced(function* (
         : Option.some(at.roots[root])
     if (Option.isNone(base))
       return yield* outside(`${saidPath(written)} is in a repository, and the block names none.`)
-    // The text of the path, by the rule a clone's preview draws from too.
     const placed = folderIn(base.value, written)
     if (Result.isFailure(placed))
       return yield* outside(

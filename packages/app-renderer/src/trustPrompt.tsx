@@ -2,15 +2,14 @@
  * The trust prompt. While the session is untrusted it says what trusting it
  * allows, each effect in plain words: a row for each set of things a tag of
  * block may do, naming every tag that may do just those, and no block's id
- * or title.
- * Its button asks the engine to trust the session (`Following.trust`), and
- * it goes once the session's events say the session is trusted. Its
- * heading, first line and button are the old app's banner's. Below the
- * button, where the old app had "Don't show me this again", a checkbox,
- * unchecked each time the prompt shows, trusts the runbook until it
- * changes: each session that opens on it as it is now is trusted at once.
- * When the person chose that and the runbook changed since, the prompt
- * says so and names each file that changed (`TrustState.changed`).
+ * or title. Its button asks the engine to trust the session
+ * (`Following.trust`), and it goes once the session's events say the session
+ * is trusted. Its heading, first line and button are the old app's banner's.
+ * Below the button, where the old app had "Don't show me this again", a
+ * checkbox, unchecked each time the prompt shows, trusts the runbook until it
+ * changes: each session that opens on it as it is now is trusted at once. When
+ * the person chose that and the runbook changed since, the prompt says so and
+ * names each file that changed (`TrustState.changed`).
  *
  * It shows nothing:
  *

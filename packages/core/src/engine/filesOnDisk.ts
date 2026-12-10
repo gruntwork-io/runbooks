@@ -3,10 +3,6 @@
  * holds (`FilesOnDisk`): a line diff of each file, in hunks with a few lines
  * of context, bounded by `LIMITS.maxDiffChars`. Pure: the watcher reads the
  * files, and the session decides when a block shows them.
- *
- * The line diff is Myers' algorithm, ported from the app's
- * `web/src/lib/unifiedDiff.ts`, with the same bound on the edits it
- * searches for.
  */
 import { createHash } from "node:crypto"
 import { Schema } from "effect"

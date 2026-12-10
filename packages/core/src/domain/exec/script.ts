@@ -5,10 +5,6 @@ import { Effect, type Scope } from "effect"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type { FileWriteError } from "../../errors/index.ts"
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 /**
  * Logging functions injected into every bash script wrapper.
  * Provides log_info, log_warn, log_error, log_debug.
@@ -62,12 +58,7 @@ log_debug() {
 # --- End Runbooks Logging Functions ---
 `
 
-/** Valid shell/output identifier: starts with a letter or underscore, rest alphanumeric or underscore. */
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export interface ScriptSetup {
   readonly scriptPath: string
@@ -78,40 +69,32 @@ export interface ScriptSetup {
   readonly pwdCapturePath: string
 }
 
-// ---------------------------------------------------------------------------
-// Interpreter Detection
-// ---------------------------------------------------------------------------
-
 /**
  * Detect the interpreter from a shebang line or the provided language parameter.
  * Returns [interpreter, args].
  */
 export function detectInterpreter(script: string, providedLang: string): [string, string[]] {
-  // If language is explicitly provided, use it
   if (providedLang) {
     return [providedLang, []]
   }
 
-  // Parse shebang line. split always returns at least one element.
+  // split always returns at least one element.
   const firstLine = script.split("\n", 1)[0]!
   if (firstLine.startsWith("#!")) {
     const shebang = firstLine.slice(2).trim()
 
-    // Handle #!/usr/bin/env <interpreter> [args...]
     if (shebang.includes("/env ")) {
       const [, interpreter, ...args] = shebang.split(/\s+/)
       if (interpreter !== undefined) {
         return [interpreter, args]
       }
     } else {
-      // Handle #!/bin/bash or #!/usr/bin/python3 etc.
       const [interpreterPath, ...args] = shebang.split(/\s+/)
       const interpreter = interpreterPath!.slice(interpreterPath!.lastIndexOf("/") + 1)
       return [interpreter, args]
     }
   }
 
-  // Default to bash
   return ["bash", []]
 }
 
@@ -156,10 +139,6 @@ export function resolveScriptRunner(
   const isSh = detected.slice(detected.lastIndexOf("/") + 1) === "sh"
   return { interpreter: "bash", args: isSh ? ["-O", "xpg_echo", ...args] : args, wrap }
 }
-
-// ---------------------------------------------------------------------------
-// Bash Script Wrapping
-// ---------------------------------------------------------------------------
 
 /**
  * Wraps a user script with Runbooks infrastructure:
@@ -319,10 +298,6 @@ ${script}
 `
 }
 
-// ---------------------------------------------------------------------------
-// Script Preparation (Effectful)
-// ---------------------------------------------------------------------------
-
 /**
  * Prepare a script for execution. Writes a temp file, detects the interpreter,
  * and optionally wraps bash scripts with env capture and logging injection.
@@ -344,7 +319,6 @@ export const prepareScript = (
     let pwdCapturePath = ""
 
     if (isBash) {
-      // Create temp files for environment capture
       const envDir = yield* fs.mkdtemp("runbook-env-capture-")
       envCapturePath = `${envDir}/env.txt`
       yield* fs.writeFile(envCapturePath, "")
@@ -353,7 +327,6 @@ export const prepareScript = (
       pwdCapturePath = `${pwdDir}/pwd.txt`
       yield* fs.writeFile(pwdCapturePath, "")
 
-      // Register cleanup for env/pwd capture temp dirs
       yield* Effect.addFinalizer(() =>
         Effect.all([
           fs.rm(envDir, { recursive: true, force: true }).pipe(Effect.ignore),
@@ -361,16 +334,13 @@ export const prepareScript = (
         ]).pipe(Effect.asVoid),
       )
 
-      // Wrap the script with env capture and logging
       scriptToWrite = wrapBashScript(content, envCapturePath, pwdCapturePath)
     }
 
-    // Write the script to a temp file
     const scriptDir = yield* fs.mkdtemp("runbook-script-")
     const scriptPath = `${scriptDir}/script.sh`
     yield* fs.writeFile(scriptPath, scriptToWrite)
 
-    // Register cleanup for the script temp dir
     yield* Effect.addFinalizer(() =>
       fs.rm(scriptDir, { recursive: true, force: true }).pipe(Effect.ignore),
     )
@@ -385,14 +355,7 @@ export const prepareScript = (
     } satisfies ScriptSetup
   })
 
-// ---------------------------------------------------------------------------
-// Environment Capture Parsing
-// ---------------------------------------------------------------------------
-
-/**
- * Check if a string is a valid environment variable name.
- * Must start with a letter or underscore, rest alphanumeric or underscore.
- */
+/** Check if a string is a valid environment variable name. */
 export function isValidEnvVarName(name: string): boolean {
   return IDENT_RE.test(name)
 }
@@ -409,7 +372,6 @@ export function parseEnvCaptureContent(data: string): Record<string, string> | u
   const parsed: Record<string, string> = {}
 
   if (data.includes("\0")) {
-    // NUL-delimited: each entry is a complete KEY=VALUE pair
     for (const entry of data.split("\0")) {
       if (entry === "") continue
       const idx = entry.indexOf("=")
@@ -426,7 +388,6 @@ export function parseEnvCaptureContent(data: string): Record<string, string> | u
     for (const line of data.split("\n")) {
       const idx = line.indexOf("=")
       if (idx > 0 && isValidEnvVarName(line.slice(0, idx))) {
-        // Save previous key-value if any
         if (currentKey) {
           parsed[currentKey] = valueLines.join("\n")
         }
@@ -436,7 +397,6 @@ export function parseEnvCaptureContent(data: string): Record<string, string> | u
         valueLines.push(line)
       }
     }
-    // Don't forget the last key
     if (currentKey) {
       parsed[currentKey] = valueLines.join("\n")
     }
@@ -458,14 +418,12 @@ export const parseEnvCapture = (
   Effect.gen(function* () {
     const fs = yield* FileSystem
 
-    // Read environment capture
     let env: Record<string, string> | undefined = undefined
     const envResult = yield* fs.readFile(envCapturePath).pipe(Effect.option)
     if (envResult._tag === "Some") {
       env = parseEnvCaptureContent(envResult.value)
     }
 
-    // Read working directory capture
     let pwd = ""
     const pwdResult = yield* fs.readFile(pwdCapturePath).pipe(Effect.option)
     if (pwdResult._tag === "Some") {

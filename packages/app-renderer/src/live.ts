@@ -138,7 +138,6 @@ export interface Live {
  */
 export type Opened = Pick<SessionView, "resumed" | "previousFinished" | "finished">
 
-/** What one batch of events says to read again. */
 interface Stale {
   readonly blocks: Set<BlockId>
   /** A value or an output changed, so every block's instruction may have. */
@@ -175,7 +174,7 @@ const CLOSED = failureLines(", so the window shows it as it was left").closed
 
 const STOPPED = failureLines(", so the window stopped following this runbook")
 
-/** Marks what `event` changed in `stale`. `approvals` finds the block an approval is for. */
+/** `approvals` finds the block an approval is for. */
 function mark(
   event: EngineEvent,
   stale: Stale,
@@ -247,11 +246,9 @@ function mark(
   }
 }
 
-/** The blocks in `view` that have a lifecycle, which the window follows. */
 const withLifecycle = (view: SessionView): ReadonlyArray<BlockId> =>
   view.blocks.flatMap((block) => (hasLifecycle(block.class) ? [block.block] : []))
 
-/** Whether a block of `kind` has a lifecycle: a display block has none. */
 function hasLifecycle(kind: SessionView["blocks"][number]["class"]): boolean {
   switch (kind) {
     case "form":
@@ -267,11 +264,9 @@ function hasLifecycle(kind: SessionView["blocks"][number]["class"]): boolean {
   }
 }
 
-/** What each block in `view` shows, by its place. */
 const shownOf = (view: SessionView): ReadonlyMap<number, ShownView> =>
   new Map(view.shown.map((one) => [one.index, one]))
 
-/** A block's view, with its latest run's last page of log. */
 const readBlock = (engine: EngineClient, session: SessionId, block: BlockId) =>
   Effect.gen(function* () {
     const view = yield* engine.GetBlock({ session, block })
@@ -348,7 +343,6 @@ export const follow = (
   let notSaved: NotSaved | undefined
   let name: string | undefined
   let openedAs: Opened | undefined
-  /** Takes what `view` gives of the session itself, at the start and each time the window reads it again. */
   const take = (view: SessionView) => {
     shown = shownOf(view)
     trust = view.trust

@@ -64,10 +64,9 @@ export const COMMAND_GROUPS = [
 export type CommandGroup = (typeof COMMAND_GROUPS)[number]
 
 /**
- * The Header menu's sections, in its order, which is today's
- * (web/src/components/layout/Header.tsx): the logs, then the session's
- * items, then the dialogs for what reaches the app and what it trusts.
- * Today's palette orders its groups otherwise, Runbook before Logs.
+ * The Header menu's sections, in its order, which is today's: the logs, then
+ * the session's items, then the dialogs for what reaches the app and what it
+ * trusts. Today's palette orders its groups otherwise, Runbook before Logs.
  */
 export const HEADER_MENU_SECTIONS = ["Logs", "Session", "Connections"] as const
 export type HeaderMenuSection = (typeof HEADER_MENU_SECTIONS)[number]
@@ -251,7 +250,7 @@ function sectionLabels(sections: ReadonlyArray<Section>): ReadonlyArray<string> 
  * when it has any. Each choice brings the runbook back into view first,
  * where the narrow layout shows its files in its place
  * (`GeneratedFilesShown.revealRunbook`), as today's palette does
- * (`onRevealRunbook`, CommandPalette.tsx).
+ * (`onRevealRunbook`).
  */
 const navigationCommands: CommandSource = ({ navigation, files }) => {
   if (navigation === undefined) return []
@@ -353,7 +352,6 @@ const findCommands: CommandSource = ({ navigation }) => {
   return runbookOpen ? [open, ...moves, typed] : [open, ...moves]
 }
 
-/** The theme, and instruction mode, which are settings. */
 const appearanceCommands: CommandSource = ({ settings, changeSettings }) => [
   ...THEMES.map(({ value, name, icon, keywords }): Action => ({
     _tag: "Action",

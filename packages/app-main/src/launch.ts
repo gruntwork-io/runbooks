@@ -42,11 +42,10 @@
  *   app's standard error, and main tells the window why (`Launches.tell`).
  *   File > Open Runbook…, Open from URL… and a drop open later launches too.
  * - A launch that names a runbook shows the session it is open in, as
- *   today's app did (electron/main/ipc/runbook.ts `sameRunbook`, and
- *   src/domain/session/persistence.ts `findSaved`): the engine answers the
- *   session a person has open of it, one that no run or mark finished and that
- *   holds the file as it is on disk now, with that session as it is, and
- *   lists it last. A remote source's is the one open on a clone of the
+ *   today's app did: the engine answers the session a person has open of
+ *   it, one that no run or mark finished and that holds the file as it is
+ *   on disk now, with that session as it is, and lists it last. A remote
+ *   source's is the one open on a clone of the
  *   same source, whichever clone, that holds the new clone's file. A
  *   runbook with none, as one edited since it opened or written over by
  *   another file, opens a session of it, resumed or new, which reads the
@@ -130,9 +129,9 @@ const DISABLE_LIVE_FILE_RELOAD_FLAG = "--disable-live-file-reload"
 
 /**
  * The watch mode `argv` (`process.argv`) asks for, as the old app's flags
- * did. Each flag is a switch, matched whole, anywhere on the line. Any other
- * switch is Chromium's or Electron's, and ignored, as `launchArgument`
- * ignores it.
+ * did. Each flag is a switch, matched whole, anywhere on the line. Any
+ * other switch is Chromium's or Electron's, and ignored, as
+ * `launchArgument` ignores it.
  *
  * - No flags: `notice`. A session watches the files its blocks name, and a
  *   block whose files change says so until the person reloads them.

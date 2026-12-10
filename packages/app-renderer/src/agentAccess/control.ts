@@ -2,15 +2,14 @@
  * Agent access as the window shows it, with or without a runbook open: the
  * `agentAccess` and `confirmAgentRuns` settings, where agents reach the
  * app and whether an agent is acting, as the engine says them
- * (`WatchSettings`, `WatchAgentListener`), and
- * the person's changes to the two settings (`ChangeSettings`). The window
- * keeps none of it: the engine's settings store owns the settings, and the
- * app's listener says where it listens.
+ * (`WatchSettings`, `WatchAgentListener`), and the person's changes to the
+ * two settings (`ChangeSettings`). The window keeps none of it: the
+ * engine's settings store owns the settings, and the app's listener says
+ * where it listens.
  *
  * A change shows once the engine has saved it, and the switches are off
- * while it is asked. A change the engine does not make leaves the settings
- * as they were and says why (`said`), until the next change. When a watch
- * fails, the window keeps what it has, as `followSettings` does.
+ * while it is asked. When a watch fails, the window keeps what it has, as
+ * `followSettings` does.
  */
 import { Effect, Stream } from "effect"
 import type {
@@ -25,7 +24,6 @@ import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import { followSettings } from "../settings.ts"
 import { makeStore, type Store } from "../store.ts"
 
-/** The settings agent access is. */
 type AccessSettings = Pick<Settings, "agentAccess" | "confirmAgentRuns">
 
 /** A change to them the person asks for. */
@@ -65,7 +63,6 @@ const accessOf = ({ agentAccess, confirmAgentRuns }: Settings): AccessSettings =
   confirmAgentRuns,
 })
 
-/** Why the engine kept the settings file as it is. */
 function readOnlyLine(problem: Extract<ChangeSettingsResult, { _tag: "ReadOnly" }>["problem"]) {
   switch (problem._tag) {
     case "Unreadable":
@@ -79,7 +76,6 @@ function readOnlyLine(problem: Extract<ChangeSettingsResult, { _tag: "ReadOnly" 
   }
 }
 
-/** The settings the engine answered with, or why it made no change. */
 const answered = (result: ChangeSettingsResult): Partial<AgentAccessView> =>
   result._tag === "Changed"
     ? { settings: accessOf(result.settings.settings), said: undefined }

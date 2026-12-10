@@ -1,6 +1,6 @@
 /**
  * GitClone's view: its markdown, then, once a run is done, today's green
- * summary (CloneResult.tsx). A clone's has a check and "Clone complete", a
+ * summary. A clone's has a check and "Clone complete", a
  * folder and how many files it downloaded, and the local path in the
  * session's working folder. A local checkout's has a check and "Using local
  * checkout", a folder and how many files it tracks, its remote and its
@@ -179,7 +179,7 @@ const seedOf = (url: string | undefined, host: string): string | undefined => {
 }
 
 /**
- * Today's note under the Git URL (SshUrlNote.tsx): an SSH URL on the
+ * Today's note under the Git URL: an SSH URL on the
  * forge's host uses the person's SSH keys, not the sign-in, which the clone
  * sends a token only over HTTPS. The button puts the same repository's HTTPS
  * URL in the Git URL, where there is one.

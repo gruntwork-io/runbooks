@@ -1,7 +1,6 @@
 /**
- * Command: runs a script, written in its `command` prop or in the file its
- * `path` names, and ends by the script's exit code. It is a script task
- * (`@runbooks/core/domain/exec/scriptTask`), which says how the script runs.
+ * A script task (`@runbooks/core/domain/exec/scriptTask`), which says how the
+ * script runs.
  */
 import { Schema } from "effect"
 import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
@@ -22,7 +21,6 @@ import {
 const CommandProps = Schema.Struct({
   ...scriptProps,
   ...azureTenantsProp,
-  /** Its messages (`messages`): the window's status line says each in its status. */
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:

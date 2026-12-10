@@ -6,10 +6,8 @@
  * `GetCustomCa`), and the variables that hand main's trust on to the
  * processes runs start.
  *
- * Ported from today's src/domain/tls/customCa.ts and the reading half of
- * electron/main/custom-ca.ts, with today's sentences. node:crypto's
- * X509Certificate is only a parser here; the file is read through the
- * FileSystem service.
+ * node:crypto's X509Certificate is only a parser here; the file is read
+ * through the FileSystem service.
  */
 import { X509Certificate } from "node:crypto"
 import { Context, Duration, Effect, Layer, Option, Ref, Stream } from "effect"
@@ -217,10 +215,6 @@ export const trustedCustomCaView = (
       onNone: () => Ref.get(last),
     })
   })
-
-// ---------------------------------------------------------------------------
-// Spawned processes
-// ---------------------------------------------------------------------------
 
 /**
  * The variables that point a spawned process's TLS client at a CA bundle

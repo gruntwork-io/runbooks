@@ -27,8 +27,8 @@
  *   request leave focus where it is. A request the window has not seen is
  *   new, one it finds as it reads the session too.
  *
- * They look as today's chapter bar and pager do (ChapterNav.tsx), drawn
- * with today's Button and DropdownMenu (`@runbooks/ui`).
+ * They look as today's chapter bar and pager do, drawn with today's Button and
+ * DropdownMenu (`@runbooks/ui`).
  *
  * The window names no block: its words for a page are its block's noun.
  * The bar and the links are the window's, drawn in the runbook's box, as a
@@ -62,20 +62,16 @@ import { framedBlocksIn } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import { progressOf, type Step, stepsAmong } from "./step.ts"
 
-/** A page of the runbook, as the document places it. */
 interface Page {
   /** Its block's place in the document. */
   readonly index: number
   readonly noun: string
-  /** Its title as written. */
   readonly title: string | undefined
   /** The ids of the blocks framed in it, its own among them. */
   readonly ids: ReadonlySet<string>
-  /** Its blocks that are progress steps. */
   readonly steps: ReadonlyArray<Step>
 }
 
-/** The runbook's pages, in order. */
 function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray<Page> {
   return (document.tree.children ?? []).flatMap((node) => {
     const index = node.type === "block" ? node["index"] : undefined
@@ -95,7 +91,6 @@ function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray
   })
 }
 
-/** A page as the bar, Contents and the links show it. */
 interface Entry {
   readonly noun: string
   readonly name: string
@@ -120,7 +115,6 @@ export interface PageMoves {
   readonly goTo: (page: number) => void
 }
 
-/** `noun` as it starts a sentence. */
 const capitalized = (noun: string): string => noun.charAt(0).toUpperCase() + noun.slice(1)
 
 /** How the page shown came to show: absent for the first, as the session opened. */
@@ -185,7 +179,6 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   // pending, so a question that went and is asked again shows its page again.
   const requests = [...views.values()].flatMap((view) => {
     const approval = approvalOf(view)
-    // Only a task's run asks a question.
     const question = view.class === "task" ? view.question : undefined
     return [
       ...(approval === undefined
@@ -306,7 +299,6 @@ function PageSection({
   )
 }
 
-/** The bar at the start of the page shown: Contents, where the person is, and the previous and next pages. */
 function PageBar({
   entries,
   current,
@@ -365,7 +357,6 @@ function PageBar({
   )
 }
 
-/** Contents: a menu of every page, with how many of its steps are done, that goes to the one picked. */
 function Contents({
   entries,
   current,
@@ -417,7 +408,6 @@ function Contents({
   )
 }
 
-/** The links to the previous and next pages, at the end of the page shown. */
 function PageLinks({
   entries,
   current,
@@ -467,7 +457,6 @@ function PageLinks({
   )
 }
 
-/** The nearest ancestor of `element` that scrolls vertically. */
 function scrollParent(element: HTMLElement): HTMLElement | null {
   const view = element.ownerDocument.defaultView
   for (let at = element.parentElement; at !== null; at = at.parentElement) {

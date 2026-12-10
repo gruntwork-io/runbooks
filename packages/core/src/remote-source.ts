@@ -41,10 +41,6 @@ import { isGitLabHost } from "./domain/git/gitlab-host.ts"
 import { isGitHubHost } from "./domain/git/github-host.ts"
 import type { ParsedRemoteSource } from "./types.ts"
 
-// ---------------------------------------------------------------------------
-// Detection
-// ---------------------------------------------------------------------------
-
 /** Scheme-bearing sources: browser URLs, `git::` sources, ssh:// addresses. */
 const SCHEME_PREFIX = /^(git::|https?:\/\/|ssh:\/\/)/i
 
@@ -134,10 +130,6 @@ function isSshKeyParam(name: string): boolean {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Browser URL shapes (matched against the URL's pathname)
-// ---------------------------------------------------------------------------
-
 /**
  * GitHub tree/blob: /owner/repo/(tree|blob)/<ref>/<path>. The host may be
  * github.com, a GHES host or a ghe.com tenant — the shape (no GitLab `/-/`
@@ -151,10 +143,6 @@ const GITHUB_BROWSER_PATH = /^\/([^/]+)\/([^/]+)\/(?:tree|blob)\/(.+)$/
  * nested group path.
  */
 const GITLAB_BROWSER_PATH = /^\/(.+?)\/-\/(?:tree|blob)\/(.+)$/
-
-// ---------------------------------------------------------------------------
-// parseRemoteSource
-// ---------------------------------------------------------------------------
 
 export interface ParseRemoteSourceOptions {
   /**
@@ -230,7 +218,6 @@ function parseHttpSource(input: string, opts: ParseRemoteSourceOptions): ParsedR
     return parseGitSource(input)
   }
 
-  // Plain repo URLs: the repo root, on `?ref=` or the default branch.
   const segments = decodePath(url.pathname).split("/").filter(Boolean)
   if (segments.length === 2 && isGitHubHost(host, opts.githubHosts)) {
     return repoSource(host, segments.join("/"), { ref })
@@ -332,11 +319,6 @@ function parseGitSource(source: string): ParsedRemoteSource {
   return { host, owner, repo, cloneURL, ref, path: normalizeRepoPath(subdir) }
 }
 
-// ---------------------------------------------------------------------------
-// Builders and helpers
-// ---------------------------------------------------------------------------
-
-/** A GitHub/GitLab repo cloned over HTTPS. */
 function repoSource(
   host: string,
   ownerRepoPath: string,
@@ -403,13 +385,6 @@ function splitGoGetter(raw: string): {
   }
 }
 
-/**
- * Split a slash-delimited `owner/.../repo` path into its owner and repo parts.
- * The last segment is the repo (project, with any `.git` suffix stripped) and
- * everything before it is the owner. For GitLab nested groups the owner is the
- * full group path, e.g. `group/subgroup/project` → owner "group/subgroup",
- * repo "project".
- */
 function splitOwnerRepo(ownerRepoPath: string): { owner: string; repo: string } {
   const segments = ownerRepoPath.split("/").filter(Boolean)
   const repo = (segments[segments.length - 1] ?? "").replace(/\.git$/i, "")
@@ -451,10 +426,6 @@ function parseUrl(raw: string): URL {
   }
 }
 
-// ---------------------------------------------------------------------------
-// resolveRef
-// ---------------------------------------------------------------------------
-
 /**
  * Uses `git ls-remote` (GitClient's `listRemoteRefs`) to determine the
  * correct ref from a combined ref/path string. Tries longest match first so
@@ -475,7 +446,6 @@ export const resolveRef = (
   Effect.gen(function* () {
     const knownRefs = new Set(yield* (yield* GitClient).listRemoteRefs(cloneURL, auth))
 
-    // Split rawRefAndPath into segments and try longest ref match first
     const segments = rawRefAndPath.split("/")
     for (let i = segments.length; i >= 1; i--) {
       const candidateRef = segments.slice(0, i).join("/")

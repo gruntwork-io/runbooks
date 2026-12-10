@@ -60,16 +60,10 @@ import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { PlanSummary } from "../domain/plan/summary.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
-/**
- * Why main opened no runbook from a URL (`OpenFromUrl`): the window, which
- * reaches the core through this module only, says its message.
- */
+/** Why main opened no runbook from a URL (`OpenFromUrl`): the window says its message. */
 export { RemoteSourceError } from "../errors/index.ts"
 
-/**
- * Why main installed no `runbooks` command (`InstallCli`): the window says
- * its message.
- */
+/** Why main installed no `runbooks` command (`InstallCli`): the window says its message. */
 export { CliInstallError } from "../errors/index.ts"
 
 /** Why a person's text is not previewed (`PreviewMarkdown`): the window says its message. */
@@ -91,9 +85,8 @@ export {
 
 /**
  * A block's id, as a summary or view names it, and the status of a block
- * with a lifecycle (`BlockSummary.status`), which a window reads by name:
- * it reaches the block contract through this module only. The machine
- * effects too, whose order the trust prompt lists them in.
+ * with a lifecycle (`BlockSummary.status`), which a window reads by name.
+ * The machine effects too, whose order the trust prompt lists them in.
  */
 export { BlockId, MachineEffect } from "@runbooks/blocks-core/contract"
 export { BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
@@ -101,14 +94,13 @@ export { PathKind } from "@runbooks/blocks-core/form"
 
 /**
  * The window makes the URL of a file in a runbook's assets/ folder with the
- * core's rule, the one a block checks a path it takes with, for a walked
- * image and for a block's view (`ViewProps.assetUrl`).
+ * core's rule, for a walked image and for a block's view (`ViewProps.assetUrl`).
  */
 export { assetUrl } from "../document/assetUrl.ts"
 
 /**
  * The window says a block's show condition (`DocumentBlock.showWhen`) in
- * instruction mode with the core's words, as the test CLI does.
+ * instruction mode with the core's words.
  */
 export { describeShowCondition } from "../document/showCondition.ts"
 
@@ -121,8 +113,7 @@ export { fieldLabel } from "./label.ts"
 /**
  * A path's place in a folder, as the window shows it in the session's
  * working folder (`session/<label>`) and a form's Browse… enters a path
- * picked there: the core's rule, which a GitClone's summary labels its
- * clone with too.
+ * picked there: the core's rule.
  */
 export { labelInside } from "../relative-path.ts"
 
@@ -163,9 +154,8 @@ export { MAX_FORM_TARGETS } from "../credential/lifecycle.ts"
 /**
  * The characters a window marks in a script it draws, by their code points,
  * and never draws: the rule a next run lists them with
- * (`NextRunScript.invisible`), so the window marks each one past the
- * list's `LIMITS.maxInvisibleCharacters` too, and window and engine count
- * alike. A character on its own: a text is read with `charactersIn` and
+ * (`NextRunScript.invisible`), so window and engine count alike. A character
+ * on its own: a text is read with `charactersIn` and
  * `holdsInvisibleCharacter`, which pass the joiners and tags of a
  * recommended emoji sequence.
  */
@@ -194,10 +184,6 @@ export { markedInvisible } from "../document/invisible.ts"
 
 /** The marks one text gets, written out or drawn, at most: past them the rest is cut, and the text says so. */
 export { MAX_MARKS } from "../document/invisible.ts"
-
-// ---------------------------------------------------------------------------
-// Identifiers and limits
-// ---------------------------------------------------------------------------
 
 export const SessionId = Schema.NonEmptyString.pipe(Schema.brand("SessionId"))
 export type SessionId = typeof SessionId.Type
@@ -230,7 +216,7 @@ export const LIMITS = {
   /**
    * The characters a log line holds. The engine cuts a longer line where it
    * enters the run's log: it keeps the line's start, and ends it saying how
-   * many characters it cut, so a client shows a cut line as it shows any.
+   * many characters it cut.
    */
   maxLogLineLength: 16_384,
   /** `WaitForBlock` waits at most this long in one call, inside MCP clients' tool timeouts. */
@@ -420,25 +406,24 @@ export const LIMITS = {
   maxNextRunScripts: 4,
   /**
    * The variables a next run's `env` lists, and the parts one variable's
-   * value is written in (`EnvVariable.parts`). No limit counted either
-   * before; both take `maxValues`'s number, the values one `SetValues`
-   * enters. A block whose `env` holds more is a configuration error when
-   * the runbook opens.
+   * value is written in (`EnvVariable.parts`). Both take `maxValues`'s
+   * number, the values one `SetValues` enters. A block whose `env` holds
+   * more is a configuration error when the runbook opens.
    */
   maxNextRunEnv: 256,
   maxEnvParts: 256,
   /**
    * The characters of a task's next run as JSON (`NextRun`), as a
    * `LogLines` event's (`maxLogBatchChars`): a quarter of a `ReadEvents`
-   * page, and 128 of them fit what a session keeps (`keptEventChars`), as
-   * 128 full `LogLines` do. The rest of a `ShownView` has no cap of its
-   * own (its `values` may hold four pages, `maxValuesChars`), so the next
-   * run alone is bounded to a quarter page. A run's environment
-   * may hold far more (`RUN_ENV_LIMITS.totalBytes`, near a MiB), so the
-   * view leaves out what passes it: in the order written, each value from
-   * the first that would take the next run past it is `Skipped`, and the
-   * run still gets it. A block whose next run passes it with every value
-   * `Skipped` is a configuration error when the runbook opens.
+   * page, and 128 of them fit what a session keeps (`keptEventChars`). The
+   * rest of a `ShownView` has no cap of its own (its `values` may hold four
+   * pages, `maxValuesChars`), so the next run alone is bounded to a quarter
+   * page. A run's environment may hold far more
+   * (`RUN_ENV_LIMITS.totalBytes`, near a MiB), so the view leaves out what
+   * passes it: in the order written, each value from the first that would
+   * take the next run past it is `Skipped`, and the run still gets it. A
+   * block whose next run passes it with every value `Skipped` is a
+   * configuration error when the runbook opens.
    */
   maxNextRunChars: 65_536,
   /**
@@ -620,10 +605,6 @@ const LogLimit = Schema.Int.check(
 )
 const LogOffset = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-// ---------------------------------------------------------------------------
-// Who is calling
-// ---------------------------------------------------------------------------
-
 /**
  * The window and the CLI are a person; MCP is an agent. An agent cannot
  * trust a session or answer an approval, and the engine asks the person to
@@ -641,10 +622,6 @@ export class CallerMiddleware extends RpcMiddleware.Service<
   CallerMiddleware,
   { provides: Caller }
 >()("@runbooks/core/engine/CallerMiddleware") {}
-
-// ---------------------------------------------------------------------------
-// Views: what a client is shown
-// ---------------------------------------------------------------------------
 
 /** A value a client may or may not see. A sensitive one is `Hidden`. */
 const Visible = <S extends Schema.Top>(value: S) =>
@@ -1066,7 +1043,6 @@ export const RunApproval = Schema.Struct({
   nextFilesVersion: Schema.optionalKey(NextFilesVersion),
 })
 
-/** A text of an approval's target: a page's line at most (`MAX_ROW_NAME`). */
 const TargetText = Schema.String.check(Schema.isMaxLength(MAX_ROW_NAME))
 
 /**
@@ -1110,13 +1086,11 @@ export const BlockAction = Schema.Literals([
 ])
 export type BlockAction = typeof BlockAction.Type
 
-/** A text of a block's question (`QuestionView`), at most `LIMITS.maxQuestionChars`. */
 const QuestionText = Schema.String.check(Schema.isMaxLength(LIMITS.maxQuestionChars))
 
 /** What an answer, or a Cancel, names its question by: a question's subject, never empty. */
 const Subject = QuestionText.check(Schema.isMinLength(1))
 
-/** A text of a notice (`NoticeView`), at most `LIMITS.maxNoticeChars`. */
 const NoticeText = Schema.String.check(Schema.isMaxLength(LIMITS.maxNoticeChars))
 
 /**
@@ -1243,7 +1217,6 @@ export const Answer = Schema.Union([
 ])
 export type Answer = typeof Answer.Type
 
-/** What a block's summary starts with, whatever its class. */
 /**
  * `shown`, a union on a block's class, once it has a member for every
  * block class (`BlockClass`). A class without one fails the typecheck
@@ -1364,8 +1337,7 @@ const CredentialSummary = Schema.Struct({
 
 /**
  * A block of the session, as `SessionView.blocks` lists it: a union on its
- * class, each holding only what a block of that class has. A display
- * block has no status, and only a task has a question.
+ * class, each holding only what a block of that class has.
  */
 export const BlockSummary = everyClass(
   Schema.Union([DisplaySummary, FormSummary, TaskSummary, CredentialSummary]),
@@ -1474,7 +1446,6 @@ export const FilesOnDisk = Schema.Struct({
   .annotate({ identifier: "FilesOnDisk" })
 export type FilesOnDisk = typeof FilesOnDisk.Type
 
-/** A block's view data's JSON: at most `LIMITS.maxViewDataChars` characters. */
 const ViewDataJson = Schema.Json.check(
   Schema.makeFilter((data: Schema.Json) =>
     JSON.stringify(data).length <= LIMITS.maxViewDataChars
@@ -1552,13 +1523,6 @@ export type ViewDataDecoded<V> =
   | { readonly _tag: "Read"; readonly data: V }
 
 /**
- * What a block's view holds beside its summary (`BlockView`), each on the
- * classes that have it. Those more than one class has, and whose schemas
- * are longer than a reference to them, carry an identifier (`Sequence`,
- * `Outputs`, `Sections`, and those their own schemas carry), as
- * `FieldView`'s do: a JSON Schema of a view holds each once.
- */
-/**
  * A run's plan, as a task's view has it (`BlockView.plan`): its summary,
  * at most `LIMITS.maxPlanChars` characters of JSON (`fitPlan` in
  * domain/plan/summary.ts). The summary holds no value the plan marks
@@ -1582,6 +1546,13 @@ export const PlanView = Schema.Struct({
 })
 export type PlanView = typeof PlanView.Type
 
+/**
+ * What a block's view holds beside its summary (`BlockView`), each on the
+ * classes that have it. Those more than one class has, and whose schemas
+ * are longer than a reference to them, carry an identifier (`Sequence`,
+ * `Outputs`, `Sections`, and those their own schemas carry), as
+ * `FieldView`'s do: a JSON Schema of a view holds each once.
+ */
 const viewKeys = {
   /**
    * The last event this view reflects, as a session's view has it
@@ -1599,12 +1570,9 @@ const viewKeys = {
   /**
    * For a task whose block has its own words for its run, for an alias its
    * block's (`TaskBlock.labels` in the block contract), for its props and
-   * the values it reads now: what its run button says, before a run and
-   * once one has ended (`again`), what its status line says while one
-   * goes, the size the button is drawn at (`size`), and the words of the
-   * button that sends a reset once a run has ended (`reset`). Absent for a
-   * task whose block has none: the window says "Run" and "Running", on a
-   * small button, and draws no reset button.
+   * the values it reads now. Absent for a task whose block has none: the
+   * window says "Run" and "Running", on a small button, and draws no reset
+   * button.
    */
   labels: Schema.optionalKey(TaskLabels),
   log: Schema.optionalKey(LogPage),
@@ -1738,10 +1706,7 @@ const viewKeys = {
 /**
  * A block as `GetBlock` gives it: its summary (`BlockSummary`), and what
  * its view draws. A union on its class, each holding only what a block of
- * that class has: a run's log, files, findings, labels and notices are a
- * task's; a form's fields a form's or a task's; a sign-in's state a
- * credential block's; view data a display, form or task block's. A
- * display block publishes no outputs.
+ * that class has.
  */
 export const BlockView = everyClass(
   Schema.Union([
@@ -1802,14 +1767,12 @@ export type BlockView = typeof BlockView.Type
  * tree the window walks, by prop name, and each markdown text written
  * inside a prop it shows that is not text (`ShownProps.nestedMarkdown`),
  * by the prop's name, a dot and the key its block names
- * (`nestedMarkdownKey`): the
- * core parses it (`markdownTree`), as plain markdown, not MDX, as a
- * field's description and an instruction's text step are, and the
- * window only walks it. A value filled into one is text in the tree,
- * never markdown (the contract's Filling): it adds no link, image or
- * HTML. A prop the block's props leave out has none, and so does one
- * that nests more than `MAX_NESTING` levels deep, or is longer than
- * `MAX_BLOCK_MARKDOWN_CHARS` as written, which the window shows as its
+ * (`nestedMarkdownKey`): the core parses it (`markdownTree`), as plain
+ * markdown, not MDX, and the window only walks it. A value filled into one
+ * is text in the tree, never markdown (the contract's Filling): it adds no
+ * link, image or HTML. A prop the block's props leave out has none, and so
+ * does one that nests more than `MAX_NESTING` levels deep, or is longer
+ * than `MAX_BLOCK_MARKDOWN_CHARS` as written, which the window shows as its
  * text in `props`.
  */
 export const MarkdownTrees = Schema.Record(Schema.String, TreeNode)
@@ -2009,7 +1972,6 @@ export const EnvVariable = Schema.Struct({
         : "Expected a variable the block's env may set: letters, digits and _, not a reserved name.",
     ),
   ),
-  /** At most `LIMITS.maxEnvParts`. */
   parts: Schema.Array(EnvPart).check(Schema.isMaxLength(LIMITS.maxEnvParts)),
   /**
    * Present when a run would refuse the variable, by the run's own rule
@@ -2525,7 +2487,7 @@ const placedBlock = {
  * props: an untitled one is named by its noun and its number, and an
  * author who fixes its title renumbers no page. Absent for every other
  * display block, a page block written inside another (`nestedPage`) among
- * them. Only a display block has the key.
+ * them.
  */
 const pageKey = { page: Schema.optionalKey(Page.annotate({ identifier: "Page" })) }
 
@@ -2533,7 +2495,7 @@ const pageKey = { page: Schema.optionalKey(Page.annotate({ identifier: "Page" })
  * For a task whose block names one, for an alias its block's
  * (`TaskBlock.icon`): the picture its frame draws while it hasn't run, a
  * misconfigured one's too, as what is wrong is its props, not its block.
- * Absent for a task whose block names none. Only a task has the key.
+ * Absent for a task whose block names none.
  */
 const iconKey = { icon: Schema.optionalKey(IconName) }
 
@@ -2626,8 +2588,7 @@ const configuredKeys = {
 /**
  * What its block declares it may do to the machine, for an alias its
  * block's: what trusting the session lets it do, which the trust prompt
- * lists. A display or form block declares nothing (`effects: []` in the
- * block contract).
+ * lists.
  */
 const effectsKey = { effects: Schema.Array(MachineEffect).annotate({ identifier: "Effects" }) }
 const noEffects = { effects: Schema.Tuple([]) }
@@ -2766,10 +2727,6 @@ export const DocumentView = Schema.Struct({
   warnings: Schema.Array(ConfigWarning),
 })
 export type DocumentView = typeof DocumentView.Type
-
-// ---------------------------------------------------------------------------
-// Results: expected outcomes, as closed unions
-// ---------------------------------------------------------------------------
 
 /** The runbook opened in a session (`OpenResult`): the session as it is now. */
 export const Opened = Schema.TaggedStruct("Opened", { session: SessionView })
@@ -3167,10 +3124,6 @@ export const ReloadFilesResult = Schema.Union([
 ])
 export type ReloadFilesResult = typeof ReloadFilesResult.Type
 
-// ---------------------------------------------------------------------------
-// Settings
-// ---------------------------------------------------------------------------
-
 /**
  * The bounds of `Settings.hiddenInRunbooks`: the most runbooks it keeps, the
  * most keys for one runbook, a key's longest, and the longest runbook path.
@@ -3350,18 +3303,13 @@ export type AgentAction = typeof AgentAction.Type
 /**
  * Agent access as the app serves it: where agents reach it (`listener`),
  * and `agent`, while an agent sent a command in the last two minutes, with
- * what it last did (`lastAction`), null before it did anything. `agent` is
- * null when none has sent one for two minutes.
+ * what it last did (`lastAction`), null before it did anything.
  */
 export const AgentAccessState = Schema.Struct({
   listener: AgentListenerView,
   agent: Schema.NullOr(Schema.Struct({ lastAction: Schema.NullOr(AgentAction) })),
 })
 export type AgentAccessState = typeof AgentAccessState.Type
-
-// ---------------------------------------------------------------------------
-// Faults
-// ---------------------------------------------------------------------------
 
 export class UnknownSession extends Schema.TaggedError<UnknownSession>()("UnknownSession", {
   session: Schema.String,
@@ -3444,10 +3392,6 @@ const ClassError = Schema.Union([UnknownSession, UnknownBlock, WrongClass])
  * goes off, after `AgentAccessMiddleware` let it through, starts nothing.
  */
 const StartError = Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbidden])
-
-// ---------------------------------------------------------------------------
-// Events
-// ---------------------------------------------------------------------------
 
 /**
  * What a block shows changed, as a value or an output its text reads
@@ -3609,10 +3553,6 @@ export const EventEnvelope = Schema.Struct({
   event: EngineEvent,
 })
 export type EventEnvelope = typeof EventEnvelope.Type
-
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
 
 const session = { session: SessionId }
 const block = { session: SessionId, block: BlockId }
@@ -4149,9 +4089,9 @@ export class GeneratedFolderUnreadable extends Schema.TaggedError<GeneratedFolde
 
 /**
  * Person only. The files in the session's generated folder now, with their
- * text: what the window's Files panel shows. A file there may hold a value
- * a run wrote into it, a sensitive one too, which no protocol read
- * redacts, so an agent's is `Forbidden` and MCP has no tool for it.
+ * text. A file there may hold a value a run wrote into it, a sensitive one
+ * too, which no protocol read redacts, so an agent's is `Forbidden` and MCP
+ * has no tool for it.
  */
 export class GetGeneratedFiles extends Rpc.make("GetGeneratedFiles", {
   payload: session,
@@ -4308,7 +4248,7 @@ export class RepositoryUnreadable extends Schema.TaggedError<RepositoryUnreadabl
  * Person only, as `GetGeneratedFiles`: a repository's files may hold a
  * value a run wrote into them, which no protocol read redacts. The block's
  * repository's changed files now, each with its line diff against the
- * committed version: what the Files panel's Changed files shows.
+ * committed version.
  */
 export class GetRepositoryChanges extends Rpc.make("GetRepositoryChanges", {
   payload: block,
@@ -4456,10 +4396,8 @@ export type RepositoryInfo = typeof RepositoryInfo.Type
 
 /**
  * Person only, as the Files panel's other reads. What the block's
- * repository has checked out, and its `origin`: what the Repository
- * context's header shows, and the repository dropdown tells apart. A
- * repository with no commit yet gives the branch HEAD names, and no
- * commit.
+ * repository has checked out, and its `origin`. A repository with no
+ * commit yet gives the branch HEAD names, and no commit.
  */
 export class GetRepositoryInfo extends Rpc.make("GetRepositoryInfo", {
   payload: block,
@@ -4540,7 +4478,7 @@ export type RepositoryFile = typeof RepositoryFile.Type
 /**
  * Person only: a repository's file may hold a value a run wrote into it,
  * which no protocol read redacts. One file of the block's repository
- * now, with its text: what the All files tab shows of the file picked.
+ * now, with its text.
  */
 export class GetRepositoryFile extends Rpc.make("GetRepositoryFile", {
   payload: { ...block, path: RepositoryPath },
@@ -4584,7 +4522,6 @@ const LookupRequestJson = Schema.Json.check(
   ),
 )
 
-/** A lookup's reply: JSON of at most `LIMITS.maxLookupReplyChars` characters. */
 const LookupReplyJson = Schema.Json.check(
   Schema.makeFilter((reply: Schema.Json) =>
     JSON.stringify(reply).length <= LIMITS.maxLookupReplyChars
@@ -4654,11 +4591,7 @@ export class PreviewMarkdown extends Rpc.make("PreviewMarkdown", {
   error: Schema.Union([Forbidden, MarkdownNotPreviewed, PreviewFailed]),
 }) {}
 
-/**
- * At most `LIMITS.maxValues` values, of at most `LIMITS.maxValuesChars`
- * characters as JSON. The error names the limit, never a value, which may
- * be a secret.
- */
+/** The error names the limit, never a value, which may be a secret. */
 const Values = Schema.Record(Schema.String, FieldValue).check(
   Schema.makeFilter((values: Readonly<Record<string, unknown>>) => {
     const count = Object.keys(values).length
@@ -4675,8 +4608,6 @@ const Values = Schema.Record(Schema.String, FieldValue).check(
  * Values entered in place of parts of fields' templates
  * (`FieldView.parts`), by field name, each part by its `key`; `null` takes
  * the value entered out, so the part stands for what it comes to again.
- * At most `LIMITS.maxValues` parts, of at most `LIMITS.maxValuesChars`
- * characters as JSON.
  */
 const PartValues = Schema.Record(
   Schema.String,
@@ -4711,9 +4642,7 @@ export class SetValues extends Rpc.make("SetValues", {
 /**
  * Values entered in place of outputs a task's `env` reads, each by the
  * block and key its reference names (`ReferenceSource`'s `Output`); `null`
- * takes the value out, so the reference reads the output again. At most
- * `LIMITS.maxValues` outputs, of at most `LIMITS.maxValuesChars`
- * characters as JSON, as `SetValues` takes values.
+ * takes the value out, so the reference reads the output again.
  */
 const OutputValues = Schema.Array(
   Schema.Struct({ block: BlockId, key: Schema.String, value: Schema.NullOr(Schema.String) }),
@@ -5085,8 +5014,7 @@ export class WatchLoginPath extends Rpc.make("WatchLoginPath", {
  * what main's Help > Learn More and Report Issue open, and the command
  * palette's Open documentation and Report an issue, one link each for
  * both. Each is written as openInBrowser passes it to the OS
- * (`URL.parse(...).href`, which adds the root's slash). Today's menu and
- * palette (electron/main/menu.ts) open the old docs.gruntwork.io/runbooks.
+ * (`URL.parse(...).href`, which adds the root's slash).
  */
 export const DOCS_URL = "https://runbooks.gruntwork.io/"
 export const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
@@ -5237,7 +5165,6 @@ export class InstallCli extends Rpc.make("InstallCli", {
   error: Schema.Union([CliInstallError, Forbidden]),
 }) {}
 
-/** A path `PickPath` takes or gives: absolute, of at most `LIMITS.maxPickedPathLength` characters. */
 const PickedPathText = AbsolutePath.check(Schema.isMaxLength(LIMITS.maxPickedPathLength))
 
 /** What came of a person's pick (`PickPath`): the path picked, or that they cancelled. */
@@ -5384,23 +5311,7 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
 
 /**
  * The commands only a person sends. An agent's is `Forbidden`, whatever
- * the settings say, and MCP has no tool for it: trusting a session,
- * renaming one, listing, switching to, starting over and deleting saved
- * ones, opening what a launch of the app names, reading an open one's
- * folder, taking files a block names (which keeps its trust), answering an
- * approval, changing a setting, asking the window or main to act or
- * hearing either asked, opening a runbook from a URL, installing the
- * `runbooks` command, picking a path in the OS's dialog, asking a task
- * what its block lists for the person to choose from (`Lookup`), entering
- * a value in place of an output a task's `env` reads, which the block then
- * runs without waiting for (`EnterOutputs`), marking a block done by hand
- * (`MarkDone`), drawing a
- * text the person is writing as markdown for a preview (`PreviewMarkdown`),
- * reading the custom CA file's certificates, whether main reads PATH again, taking
- * why the app's own launch did not open, a task's next files, and the Files panel's: the generated files and a
- * repository's files, folders and changes, which no read redacts, the
- * repositories it lists, what each has checked out, and which generated
- * files the person reviewed.
+ * the settings say, and MCP has no tool for it.
  */
 export const PERSON_ONLY = [
   "TrustSession",

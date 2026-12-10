@@ -1,9 +1,8 @@
 /**
  * A text's tokens in a language a Files card colours, by Prism's grammars
- * through refractor, as today's cards colour it (CodeFileCollection.tsx,
- * RepositoryFileBrowser.tsx, through react-syntax-highlighter's PrismLight).
- * Only the languages runbooks generate are bundled. The syntax worker runs
- * it (syntaxWorker.ts), off the window's thread: on some texts Prism takes
+ * through refractor, as today's cards colour it. Only the languages
+ * runbooks generate are bundled. The syntax worker runs it
+ * (syntaxWorker.ts), off the window's thread: on some texts Prism takes
  * seconds (syntax.tsx).
  */
 import { refractor } from "refractor/core"

@@ -2,8 +2,6 @@
  * The views: one line per block with a view of its own, its folder's
  * View.tsx component re-exported under its MDX tag.
  *
- *   export { AdmonitionView as Admonition } from "./admonition/View.tsx"
- *
  * `import * as ownViews from "./views.ts"` is the tag-to-view map, which
  * blocks/viewMap.ts checks against the registry and the window draws from.
  * The lint holds this file to such lines (`block-name-outside-its-folder`),

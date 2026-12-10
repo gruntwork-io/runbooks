@@ -1,17 +1,16 @@
 /**
- * A log body, as today's log view's LogScroll draws one
- * (web/src/components/mdx/_shared/components/ViewLogs.tsx): a run's lines
- * on a dark box, each as a terminal shows it (`terminalText.tsx`), as text
- * find in page reads, after the time the engine took it, in the person's
- * locale ("10:00:14 PM"). The stylesheet draws the time (`data-time`), so
- * find in page, the log's search and a copy leave it out, as today's did.
- * While it `paints`, its search's matches are painted over the text
- * (`highlights.ts`), the current one as such, and marked along its right
- * edge; with only matching lines shown, those, and how many of the lines
- * show. It scrolls itself and keeps to its end as lines arrive while it is
- * there. Jump to top and Jump to bottom show when they would move it, as
- * Home and End do; while a run goes, the second counts the lines that
- * arrived since the person scrolled up.
+ * A log body, as today's log view's LogScroll draws one: a run's lines on a
+ * dark box, each as a terminal shows it (`terminalText.tsx`), as text find in
+ * page reads, after the time the engine took it, in the person's locale
+ * ("10:00:14 PM"). The stylesheet draws the time (`data-time`), so find in
+ * page, the log's search and a copy leave it out, as today's did. While it
+ * `paints`, its search's matches are painted over the text
+ * (`highlights.ts`), the current one as such, and marked along its right edge;
+ * with only matching lines shown, those, and how many of the lines show. It
+ * scrolls itself and keeps to its end as lines arrive while it is there. Jump
+ * to top and Jump to bottom show when they would move it, as Home and End do;
+ * while a run goes, the second counts the lines that arrived since the person
+ * scrolled up.
  */
 import { DateTime } from "effect"
 import { ArrowDown, ArrowDownToLine, ArrowUpToLine } from "lucide-react"

@@ -29,7 +29,6 @@ function main {
 	local -r bin_dir="${1:-artifacts}"
 	local -r clobber="${CLOBBER:-false}"
 
-	# Validate required environment variables
 	: "${VERSION:?ERROR: VERSION is a required environment variable}"
 	: "${COMMIT:?ERROR: COMMIT is a required environment variable}"
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"
@@ -101,7 +100,6 @@ function main {
 		gh release delete-asset --yes -- "$VERSION" "$name"
 	done
 
-	# Build upload command with optional --clobber flag
 	local clobber_flag=""
 	if [[ "$clobber" == "true" ]]; then
 		clobber_flag="--clobber"
@@ -115,7 +113,6 @@ function main {
 	# Use pushd/popd to avoid side effects on caller's working directory
 	pushd "$bin_dir" >/dev/null || return 1
 
-	# Upload all files using gh CLI
 	for file in *; do
 		[[ -f "$file" ]] || continue
 		echo "Uploading $file..."

@@ -5,19 +5,7 @@
  * (packages/core/src/domain/git/operations.ts), which push only through
  * GitCliClient.push.
  *
- * Before any of that, it checks without changing anything:
- * - the provider: the block's own, else the login's, else the one whose
- *   token the run holds, or of two, the one whose token is for origin's
- *   host;
- * - the token: the provider's (`variablesTokens` gives the rule), sent
- *   only when the host it is for is the host of the repository's origin,
- *   and never over plain http;
- * - on GitHub, that origin names a GitHub owner and repository
- *   (githubRepoProblem);
- * - the branch names, and the base branch: the form's, else the branch
- *   the block that made the repository checked out (`RepositoryRef.branch`);
- * - that no change it would commit is a symbolic link into a `.git`
- *   folder.
+ * Before any of that, it checks without changing anything.
  *
  * A request already open from the branch is not a failure: the run pushed
  * the new commits to its branch, so the request has them, and the run
@@ -165,7 +153,6 @@ const credentialFailed = (
 
 const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
 
-/** A refusal as the run fails with it, linking the login at fault, if one is. */
 const refusalFailed = (refused: OriginRefused): TaskFailed =>
   refused.credential === undefined
     ? failed(refused.message)
@@ -195,11 +182,6 @@ const runProviderOf = (
   return Effect.succeed<Provider | undefined>(two === undefined ? one : undefined)
 }
 
-/**
- * The token for `provider`: the git credential `gitAuthId` names
- * (`gitCredentialOf`), else the provider's among the run's variables
- * (`variablesTokens`) for origin's host (`variableTokenFor`).
- */
 const credentialOf = (
   provider: Provider,
   input: PullRequestInput,
@@ -223,7 +205,6 @@ const credentialOf = (
     return credential
   })
 
-/** The token the run sends, found, then bound to the repository's origin (`boundCredential`). */
 const credentialFor = (
   provider: Provider,
   input: PullRequestInput,
@@ -243,7 +224,6 @@ const credentialFor = (
     )
   })
 
-/** A git query's failure as the run reports it. */
 const queryFailed = (repo: string) => () =>
   failed(`Runbooks could not ask git about the repository at ${repo}.`)
 
@@ -283,7 +263,6 @@ const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =
     }
   })
 
-/** What opening a request can fail with, in the domain. */
 type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError | PullRequestAlreadyOpen
 
 /**
@@ -313,7 +292,6 @@ const reasonOf = (error: OpenError, secret: string): string => {
   }
 }
 
-/** A call to the provider's API after the push, for the words of its failure. */
 interface ApiCall {
   readonly provider: Provider
   /** The token sent, the host it went to, and the block that gave it (`Credential.source`). */

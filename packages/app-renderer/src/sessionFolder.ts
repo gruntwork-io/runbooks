@@ -1,8 +1,7 @@
 /**
- * The session's own folder, its working folder, as the window shows a path
- * in it: from `session`, as today's output values show one
- * (displayPath.ts): `session/infra` for the clone in it, `session` for the
- * folder itself. The window reads the folder once as it follows the session
+ * The session's own folder, its working folder, as the window shows a path in
+ * it: from `session`, as today's output values show one: `session/infra` for
+ * the clone in it, `session` for the folder itself. The window reads the folder once as it follows the session
  * (`GetSessionFolder`), and keeps it in a store React reads. Until then, or
  * when the engine gives none, every value shows whole.
  *
@@ -42,10 +41,9 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 /**
  * `text` with each whole path of `folder` in it shown from `session`, as
- * today's `abbreviatePaths` shows it: the folder counts only where nothing
- * of a name joins it before or after, so `<folder>-old` and `x<folder>`
- * stay whole. No folder, or a root, which every path is in, leaves the
- * text as it is.
+ * today's `abbreviatePaths` shows it: the folder counts only where nothing of a
+ * name joins it before or after, so `<folder>-old` and `x<folder>` stay whole.
+ * No folder, or a root, which every path is in, leaves the text as it is.
  */
 export const shortenedIn = (folder: string | undefined, text: string): string => {
   const root = folder?.replace(/[\\/]+$/, "")

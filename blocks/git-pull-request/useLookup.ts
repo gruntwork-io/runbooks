@@ -28,7 +28,6 @@ export const POLL_MILLIS = 3_000
  */
 const POLL_MAX_MILLIS = 30_000
 
-/** How long to wait after `failures` failed answers in a row: `POLL_MILLIS` after none. */
 const waitAfter = (failures: number): number =>
   Math.min(POLL_MILLIS * 2 ** failures, POLL_MAX_MILLIS)
 

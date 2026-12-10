@@ -121,10 +121,6 @@ export const MAX_REMEMBERED_HASHES_CHARS = 1_048_576
 /** The most sessions that go at one start, so a start does bounded work; the rest go at the next. */
 export const MAX_EXPIRED_PER_START = 50
 
-// ---------------------------------------------------------------------------
-// What is saved
-// ---------------------------------------------------------------------------
-
 export const SavedValues = Schema.Struct({
   /** By field name: null for a field left empty. */
   values: Schema.Record(Schema.String, Schema.NullOr(FieldValue)),
@@ -387,7 +383,6 @@ export type Saved =
   | { readonly kind: "review"; readonly payload: SavedReview }
 export type SavedKind = Saved["kind"]
 
-/** A JSON text holding `schema`'s value. */
 const jsonOf = <S extends Schema.Top>(schema: S) =>
   Schema.fromJsonString(Schema.toCodecJson(schema))
 
@@ -451,10 +446,6 @@ function decodePayload(kind: string, json: string): Option.Option<Saved> {
       return Option.none()
   }
 }
-
-// ---------------------------------------------------------------------------
-// What is read back
-// ---------------------------------------------------------------------------
 
 /** One block's saved state of one kind, as read back. */
 export interface SavedEvent {
@@ -691,10 +682,6 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
   }
 }
 
-// ---------------------------------------------------------------------------
-// The store
-// ---------------------------------------------------------------------------
-
 /**
  * Where one session saves what it holds. A call the database refuses fails
  * with its `SessionDatabaseError` and saves nothing of it, so the caller
@@ -881,7 +868,6 @@ export const sessionsUnreadable = (error: SessionDatabaseError): SessionsUnreada
 const make = Effect.gen(function* () {
   const db = yield* SessionDatabase
   const cipher = yield* SessionCipher
-  /** Warned once per run that nothing is saved encrypted. */
   let warnedUnencrypted = false
 
   const readEvent = (row: EventRow): Effect.Effect<SavedEvent> => {

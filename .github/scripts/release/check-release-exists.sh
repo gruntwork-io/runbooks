@@ -10,14 +10,12 @@ set -euo pipefail
 #   GITHUB_OUTPUT: Path to GitHub output file
 
 function main {
-	# Validate required environment variables
 	: "${VERSION:?ERROR: VERSION is a required environment variable}"
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"
 	: "${GITHUB_OUTPUT:?ERROR: GITHUB_OUTPUT is a required environment variable}"
 
 	printf 'Checking if release exists for tag: %s\n' "$VERSION"
 
-	# Check if release exists using gh CLI (only care about exit code)
 	if ! gh release view "$VERSION" >/dev/null 2>&1; then
 		{
 			printf 'exists=false\n'
@@ -28,7 +26,6 @@ function main {
 		return 0
 	fi
 
-	# Get release details
 	local release_json
 	release_json=$(gh release view "$VERSION" --json 'id,uploadUrl,isDraft')
 
@@ -40,7 +37,6 @@ function main {
 	upload_url=$(jq -r '.uploadUrl' <<<"$release_json")
 	is_draft=$(jq -r '.isDraft' <<<"$release_json")
 
-	# Write to GitHub output
 	{
 		printf 'exists=true\n'
 		printf 'release_id=%s\n' "$release_id"

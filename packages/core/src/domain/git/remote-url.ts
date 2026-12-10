@@ -1,7 +1,6 @@
 /**
  * Git remote URL parsing, shared by the main process, the test CLI and the
- * renderer (which re-exports it from web/src/lib/gitRemoteUrl.ts). The
- * renderer bundles this module directly, so it must stay free of Node and
+ * renderer. The renderer bundles this module directly, so it must stay free of Node and
  * Electron imports.
  *
  * git accepts two spellings of a remote, and so does this parser:

@@ -1,6 +1,5 @@
 /**
- * The Open from URL dialog, as today's
- * (web/src/components/layout/OpenUrlModal.tsx): a field for a runbook's
+ * The Open from URL dialog, as today's: a field for a runbook's
  * link, which Open or Enter sends main (`OpenFromUrl`). Main clones its
  * repository and opens the runbook in place of the one the window shows,
  * then reloads the page, which shows it. Why it couldn't shows under the

@@ -15,7 +15,7 @@
  * which set the PATH it looks on. Before each check the app reads PATH again
  * from the login shell (`freshPath`), so it finds a tool installed since; a
  * read that fails or is stopped leaves PATH as it was, and the engine says
- * so under the block and in its log. It must have a `title`.
+ * so under the block and in its log.
  */
 import { Schema } from "effect"
 import { defineTask, type Instruction, requiredTitle } from "@runbooks/blocks-core/contract"
@@ -36,7 +36,6 @@ const PrerequisitesProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Tools this runbook needs"'),
   /** The tools, from the ```yaml fence inside it: only there, as the parser reads it. */
   yaml: ToolListYaml,
-  /** Shown by the view (`shown`), each in the status it is for. */
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -64,7 +63,6 @@ const PrerequisitesProps = Schema.Struct({
 })
 type PrerequisitesProps = typeof PrerequisitesProps.Type
 
-/** One tool as a line of the instruction's list: its name, constraint, description and install hint. */
 function toolLine(tool: Tool): string {
   const version = tool.version === undefined ? "" : ` \`${tool.version}\``
   const description = tool.description === undefined ? "" : `: ${tool.description}`
@@ -72,7 +70,6 @@ function toolLine(tool: Tool): string {
   return `**${tool.name}**${version}${description}${install}`
 }
 
-/** One requirement as markdown list items: a tool, or an `anyOf` list's tools under it. */
 function requirementLines(requirement: Requirement): ReadonlyArray<string> {
   if (requirement._tag === "Tool")
     return [`- ${toolLine(requirement.tool)}${requirement.tool.optional ? " (optional)" : ""}`]
@@ -93,7 +90,6 @@ const instruction = (list: ToolList): Instruction => [
 
 export const prerequisites = defineTask({
   name: "Prerequisites",
-  // It first shipped in v0.28.0 (72bd37c0, #367).
   since: "0.28.0",
   class: "task",
   props: PrerequisitesProps,
@@ -106,7 +102,6 @@ export const prerequisites = defineTask({
   freshPath: true,
   outputs: (p: PrerequisitesProps) => toolOutputs(p.yaml),
   run: (p, input) => runCheck(p.yaml, input),
-  // What the check found of each tool, which the view marks, a failed check's too.
   findings: CheckFindings,
   instruction: (p) => instruction(p.yaml),
   // Today's button says "Check", which names another block here (the lint's block-name rule), so
@@ -115,8 +110,6 @@ export const prerequisites = defineTask({
   labels: { run: "Check the tools", running: "Checking the tools", again: "Check again" },
   // The tool list shows what the check found: the log and the outputs stay closed, and the block its size.
   folds: ["log", "outputs"],
-  // The tool list too: the view shows each tool, its texts as markdown, and the command that reads
-  // its version.
   shown: {
     props: ["yaml", "successMessage", "warnMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],

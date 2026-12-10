@@ -22,7 +22,6 @@
      so markdown content tracks the app's theme like the rest of the UI. */
   html.dark .markdown-body,
   .markdown-body[data-theme="dark"] {
-    /* dark */
     color-scheme: dark;
     --focus-outlineColor: #1f6feb;
     --fgColor-default: #f0f6fc;
@@ -77,7 +76,6 @@
   }
   html:not(.dark) .markdown-body:not([data-theme="dark"]),
   .markdown-body[data-theme="light"] {
-    /* light */
     color-scheme: light;
     --focus-outlineColor: #0969da;
     --fgColor-default: #1f2328;
@@ -428,7 +426,6 @@
     border-bottom: 1px solid var(--borderColor-muted);
   }
 
-  /* Remove bottom border from footnote section header */
   .markdown-body h2#footnote-label {
     border-bottom: none;
     padding-bottom: 0;

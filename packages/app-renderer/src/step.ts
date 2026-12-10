@@ -104,8 +104,7 @@ export const stepsLeft = (
  * `steps`, after the one gone to last (`last`): the first of `left` after
  * it, or the first of all when none is after it, or none was gone to, or
  * it is no step now, as today's runbook-issues bar goes from issue to
- * issue (web/src/components/layout/ErrorSummaryBanner.tsx). None when
- * every step is done.
+ * issue. None when every step is done.
  */
 export function nextStepAfter(
   steps: ReadonlyArray<Step>,

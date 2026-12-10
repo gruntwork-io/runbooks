@@ -12,9 +12,8 @@
 const JUMPED = "runbooks:jumped"
 
 /**
- * Where each jump's event landed. The event is made by the window it goes
- * to, as an event of another window's making is refused there, so it
- * carries nothing of its own.
+ * The event is made by the window it goes to, as an event of another window's
+ * making is refused there, so it carries nothing of its own.
  */
 const landedBy = new WeakMap<Event, Element>()
 

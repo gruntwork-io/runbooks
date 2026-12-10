@@ -1,7 +1,6 @@
 import { Data, Schema } from "effect"
 import { MarkdownRefusal } from "../document/tree.ts"
 
-// File system
 export class FileNotFoundError extends Data.TaggedError("FileNotFoundError")<{
   readonly path: string
 }> {}
@@ -29,7 +28,6 @@ export class FileWatchLimitError extends Data.TaggedError("FileWatchLimitError")
   readonly cause: unknown
 }> {}
 
-// Process
 export class SpawnError extends Data.TaggedError("SpawnError")<{
   readonly command: string
   readonly cause: unknown
@@ -44,7 +42,6 @@ export class OutputTooLarge extends Data.TaggedError("OutputTooLarge")<{
   readonly message: string
 }> {}
 
-// Path validation
 export class PathTraversalError extends Data.TaggedError("PathTraversalError")<{
   readonly path: string
   readonly message: string
@@ -63,7 +60,6 @@ export class PathTraversalError extends Data.TaggedError("PathTraversalError")<{
  */
 export type VcsTransportErrorKind = "tls" | "server-cert" | "network"
 
-// GitHub
 export class GitHubApiError extends Data.TaggedError("GitHubApiError")<{
   readonly status: number
   readonly message: string
@@ -88,7 +84,6 @@ export class GitHubApiError extends Data.TaggedError("GitHubApiError")<{
   readonly trustNotRead?: string | undefined
 }> {}
 
-// GitLab
 export class GitLabApiError extends Data.TaggedError("GitLabApiError")<{
   readonly status: number
   readonly message: string
@@ -128,7 +123,6 @@ export class PullRequestAlreadyOpen extends Data.TaggedError("PullRequestAlready
     | { readonly _tag: "Failed"; readonly error: GitHubApiError | GitLabApiError }
 }> {}
 
-// Git
 export class GitError extends Data.TaggedError("GitError")<{
   readonly command: string
   readonly stderr: string
@@ -142,7 +136,6 @@ export class GitError extends Data.TaggedError("GitError")<{
   readonly stoppedByRunbooks?: true
 }> {}
 
-// Boilerplate
 export class RenderError extends Data.TaggedError("RenderError")<{
   readonly message: string
   readonly cause?: unknown
@@ -183,22 +176,18 @@ export class WasmError extends Data.TaggedError("WasmError")<{
   readonly millis?: number
 }> {}
 
-// Session
-
 /** The sessions database could not be opened, or refused a read or write. `action` says which. */
 export class SessionDatabaseError extends Data.TaggedError("SessionDatabaseError")<{
   readonly action: string
   readonly cause: unknown
 }> {}
 
-// TLS
 /** The child process that reads the OS trust store exited non-zero or printed something other than a JSON array of PEMs. */
 export class SystemCaReadError extends Data.TaggedError("SystemCaReadError")<{
   readonly message: string
   readonly cause?: unknown
 }> {}
 
-// Remote source
 /**
  * A remote source that can't be opened: `url` is the source without the
  * credentials typed into it, and `message` says what to do. A schema, as
@@ -209,7 +198,6 @@ export class RemoteSourceError extends Schema.TaggedError<RemoteSourceError>()(
   { url: Schema.String, message: Schema.String },
 ) {}
 
-// The `runbooks` command
 /**
  * Why main installed no `runbooks` command: `message` says why, in words
  * a person reads as they are. A schema, as `InstallCli` answers it to the
@@ -219,7 +207,6 @@ export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliI
   message: Schema.String,
 }) {}
 
-// Picking a path
 /**
  * Why no path came of a person's pick in the OS's dialog: no dialog could
  * be shown, or what it gave is no path Runbooks takes. `message` says why,
@@ -230,7 +217,6 @@ export class PickPathError extends Schema.TaggedError<PickPathError>()("PickPath
   message: Schema.String,
 }) {}
 
-// A person's preview of markdown
 /**
  * A text the engine did not preview (`PreviewMarkdown`): `reason` for a
  * client to branch on, and `message` for the person, which says where the

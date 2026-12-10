@@ -1,6 +1,6 @@
 /**
- * The environment the app's scripts start from, as today's app makes it
- * (electron/main/shell-env.ts), and its PATH kept current.
+ * The environment the app's scripts start from, as today's app makes it, and
+ * its PATH kept current.
  *
  * - Launched from Finder, the Dock or a desktop entry, the app inherits the
  *   GUI session's minimal environment, whose PATH has only the system's
@@ -367,7 +367,7 @@ function runLoginShell(
  * `path` (a PATH value, entries separated by `delimiter`) with each of
  * `entries` it doesn't have added to its end, in order, and the entries
  * that were added. Entries already on it keep their place, so the tools a
- * PATH finds stay the ones it found. (Today's src/domain/session/manager.ts.)
+ * PATH finds stay the ones it found.
  */
 export function appendPathEntries(
   path: string,

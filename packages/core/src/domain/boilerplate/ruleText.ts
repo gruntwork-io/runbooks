@@ -23,7 +23,6 @@ export interface RuleTextProblem {
 
 const INTEGER = /^[+-]?\d+$/
 
-/** A bound of a `length` rule, or what is wrong with it. */
 function bound(which: "min" | "max", text: string): Result.Result<number, string> {
   if (!INTEGER.test(text)) return Result.fail(`${which} "${said(text)}" isn't an integer`)
   const value = Number(text)

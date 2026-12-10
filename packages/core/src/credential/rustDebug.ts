@@ -20,7 +20,6 @@
  * That is the one difference left: every class Rust escapes is matched.
  */
 
-/** What Rust writes for these characters by name. */
 const NAMED: { readonly [char: string]: string } = {
   "\n": "\\n",
   "\r": "\\r",

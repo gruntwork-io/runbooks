@@ -43,7 +43,6 @@ const MAIN = path.join(ROOT, "packages", "cli", "src", "main.ts")
 /** How long the run may take: the fixtures' own timeouts are 2 to 10 minutes each. */
 const RUN_TIMEOUT_MILLIS = 45 * 60_000
 
-/** The last lines of a failed step's log that the summary prints. */
 const LOG_TAIL_LINES = 40
 
 /** The folder of each fixture, from the root: its `runbook_test.yml`'s. */
@@ -253,7 +252,6 @@ export interface GateRun {
   readonly summary: string | undefined
 }
 
-/** `runbooks test` from source, as CI runs it, held to RUN_TIMEOUT_MILLIS. */
 function runCliFromSource(run: CliRun): CliExit {
   const ran = Bun.spawnSync(
     [

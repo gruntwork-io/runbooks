@@ -3,11 +3,7 @@
  * no other way, or shows without a reader hearing it: a polite status
  * region. A screen reader announces a change to a region it already has,
  * and may miss one drawn with its words, or drawn and given them a moment
- * later. `StatusRegion` is drawn once and kept, and only its words change:
- * for what the window says again and again, as the title bar does after a
- * jump in the runbook (`progress.tsx`). `Announced` is a region drawn as
- * something is posted, as a block's notice and question are, so a reader
- * may miss it.
+ * later.
  */
 import { type ReactNode, useEffect, useState } from "react"
 

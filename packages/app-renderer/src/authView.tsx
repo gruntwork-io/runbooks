@@ -22,25 +22,6 @@
  * the engine last sent: a block's props fill from forms, so a form's Submit
  * may send another.
  *
- * A Ready block whose state names a level to change (`Ready.change`) has a
- * button beside Sign out, "Change tenant", which sends ChangeTarget for it.
- * The picker that follows marks the target the block has (`current`), and
- * its Cancel goes back to the signed-in block. One whose state names a level
- * to switch (`Ready.switch`), as GitAuth's host, has "Switch host" there
- * too: it draws the sign-in form again (Switching), as a signed-out block
- * has it but for Reload, starting on the target the block has, with the
- * login it keeps on show and a Cancel that goes back to it. A sign-in that
- * fails comes back to the form, with why.
- *
- * A path field (its look's `browse`) has a Browse… beside its box, which
- * asks main for the OS's file dialog and enters the path picked as if it
- * were typed.
- *
- * At a level that takes a typed target (`Level.typed`), its label is the
- * last choice: it opens a field, labelled with the level, to type one the
- * engine does not list, as a self-hosted instance's host. What the engine
- * says of it, the provider's words when it refuses it, shows at the field.
- *
  * Secrets travel one way. A secret field is a password input the page
  * holds nothing of: its value goes into the sign-in action as a Redacted,
  * and the field is emptied once the action is sent. Nothing keeps what is
@@ -49,27 +30,23 @@
  *
  * A provider adds a view of its own only for what this one cannot draw.
  *
- * It looks as today's AwsAuth does (AuthTabs.tsx, CredentialsForm.tsx,
- * DetectedCredentialsPrompt.tsx, AuthSuccess.tsx): amber tabs, today's
- * fields, an amber Sign in, a found login in a blue box to confirm with a
- * blue button, "Confirming…" in that box while it is checked, a
- * signed-in card tinted green, warnings in amber, and
- * today's small outline Buttons for the rest (`@runbooks/ui/button`).
- * Signed out, the levels the block's form asks come first, as today's
- * GitAuth's host picker (`authChoices.tsx`), with Reload; without them,
- * Check again is today's blue text button above the tabs
- * (DetectionHint.tsx), after "No existing credentials found." and the
- * block's words for it, or "Sign in below.", when detection found
- * nothing. Each tab has the icon its block
- * gives it, the chosen one opens with the line saying what it does
- * (MethodGuide.tsx's `MethodLead`), each field has its block's
- * placeholder and line of help, a field its block lists values for is
- * today's region picker (`Picker`), the method's questions follow its button
- * as disclosures (`SetupGuide`), and a field the method doesn't need
- * says "(optional)", as today's GoogleAuth and AwsAuth forms do, but not a
- * picker the method fills with a default and that has no row to empty it,
- * as today's AwsAuth Default Region: a picker with one, as GoogleAuth's
- * has, is optional.
+ * It looks as today's AwsAuth does: amber tabs, today's fields, an amber Sign
+ * in, a found login in a blue box to confirm with a blue button,
+ * "Confirming…" in that box while it is checked, a signed-in card tinted
+ * green, warnings in amber, and today's small outline Buttons for the rest
+ * (`@runbooks/ui/button`). Signed out, the levels the block's form asks come
+ * first, as today's GitAuth's host picker (`authChoices.tsx`), with Reload;
+ * without them, Check again is today's blue text button above the tabs,
+ * after "No existing credentials found." and the block's words for it, or
+ * "Sign in below.", when detection found nothing. Each tab has the icon its
+ * block gives it, the chosen one opens with the line saying what it does,
+ * each field has its block's placeholder and line of help, a field its block
+ * lists values for is today's region picker (`Picker`), the method's
+ * questions follow its button as disclosures, and a field the method
+ * doesn't need says "(optional)", as today's GoogleAuth and AwsAuth forms
+ * do, but not a picker the method fills with a default and that has no row
+ * to empty it, as today's AwsAuth Default Region: a picker with one, as
+ * GoogleAuth's has, is optional.
  *
  * A field its provider lists choices for is a select, which shows what the
  * sign-in will use: the value the person picked or the block filled in (a
@@ -135,14 +112,12 @@ import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { ValueNote } from "./valueNote.tsx"
 
-/** A credential block's lifecycle state: only a credential block has one. */
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
 type Identity = Extract<State, { readonly _tag: "Ready" }>["identity"]
 type Row = NonNullable<Extract<State, { readonly _tag: "Ready" }>["reach"]>[number]
 type Method = Extract<State, { readonly _tag: "SignedOut" }>["methods"][number]
 type Action = Extract<ViewRequest, { readonly _tag: "ActOnCredential" }>["action"]
 type Choice = NonNullable<Extract<State, { readonly _tag: "SignedOut" }>["choices"]>[number]
-/** The text the person typed or picked in each method's fields, by method, then field. */
 type Typed = ReadonlyMap<string, ReadonlyMap<string, string>>
 
 export function AuthView({
@@ -173,7 +148,6 @@ export function AuthView({
     setTyped((before) => new Map(before).set(method, new Map(before.get(method)).set(field, text)))
   const send = (action: Action) => act({ _tag: "ActOnCredential", action })
   const formId = useId()
-  // What the person picked or typed at each level the form asks, and what the engine said of a typed one.
   const [picks, setPicks] = useState<Picks>(() => new Map())
   const [refused, setRefused] = useState<string>()
   const pick = (level: string, picked: Picked) => {
@@ -213,13 +187,8 @@ export function AuthView({
   }
   if (state === undefined) return null
   const checksAgain = takes.includes("CheckAgain")
-  /** Check again, while the engine takes it. */
   const checkAgain = checksAgain ? [["Check again", { _tag: "CheckAgain" }] as const] : []
-  /**
-   * A sign-in form: the levels it asks above its tabs, with Reload when
-   * `reload` is given, then the tabs. A typed target goes by `ask`, so what
-   * the engine says of it shows at its field.
-   */
+  /** A typed target goes by `ask`, so what the engine says of it shows at its field. */
   const signInForm = (
     methods: ReadonlyArray<Method>,
     first: string | undefined,
@@ -574,18 +543,14 @@ function FoundIn({
 
 /**
  * The filled button of every sign-in block, to sign in or to use a login it
- * found: today's blue (DetectedCredentialsPrompt.tsx, and GoogleAuth's,
- * AzureAuth's and GitAuth's sign-in), with the text colour that reads on it
- * at 4.5:1 light and dark, where today's white reads at 2.68:1 in dark
- * (theme.test.ts). Its fill stays on hover, where today's lightens, which
- * would read at 4.14:1 in light; a deeper shadow says it is under the pointer.
+ * found: today's blue, with the text colour that reads on it at 4.5:1 light
+ * and dark, where today's white reads at 2.68:1 in dark (theme.test.ts). Its
+ * fill stays on hover, where today's lightens, which would read at 4.14:1 in
+ * light; a deeper shadow says it is under the pointer.
  */
 const FILLED = "bg-info text-info-foreground hover:bg-info hover:shadow-md"
 
-/**
- * A row of buttons, each sending its action: today's small outline
- * Buttons, the first a filled one in `lead`'s colours when given.
- */
+/** Today's small outline Buttons, the first a filled one in `lead`'s colours when given. */
 function Buttons({
   buttons,
   send,
@@ -636,7 +601,6 @@ function Buttons({
 /** A level offering more targets than this has a search, which narrows them by name or id. */
 const SEARCH_FROM = 8
 
-/** Whether `target`'s name or id holds `query`, as typed: any case, no surrounding space. */
 const matchesQuery = (target: { readonly id: string; readonly name: string }, query: string) => {
   const wanted = query.trim().toLowerCase()
   return (
@@ -651,10 +615,11 @@ const matchesQuery = (target: { readonly id: string; readonly name: string }, qu
  * optional level, and last, at a level that takes a typed target, its
  * label, which opens a field to type one in. A level offering more than
  * `SEARCH_FROM` has a search above them, which narrows them by name or id
- * as today's SSO account and role pickers did, and the buttons drawn are
- * at most `MAX_FORM_TARGETS`, with a line saying how many more match. What the engine answers for a
- * typed one shows at the field until the person edits it, and nothing once
- * it takes it: the block moves on. Escape closes the field.
+ * as today's SSO account and role pickers did, and the buttons drawn are at
+ * most `MAX_FORM_TARGETS`, with a line saying how many more match. What the
+ * engine answers for a typed one shows at the field until the person edits
+ * it, and nothing once it takes it: the block moves on. Escape closes the
+ * field.
  */
 function Targets({
   id: groupId,
@@ -840,7 +805,6 @@ interface FormLevels {
   readonly key: string
 }
 
-/** One tab per sign-in method, and the chosen one's form. */
 function SignIn({
   methods,
   first,
@@ -919,7 +883,6 @@ function MethodForm({
 }: {
   readonly id: string
   readonly method: Method
-  /** What the person typed or picked in the method's fields, by field. */
   readonly typed: ReadonlyMap<string, string> | undefined
   readonly keep: (field: string, text: string) => void
   readonly send: (action: Action) => void
@@ -1277,11 +1240,10 @@ function Field({
 }
 
 /**
- * A field's picker (its look's `picker`), as today's AwsAuth and
- * GoogleAuth pick a Default Region (DefaultRegionPicker.tsx,
- * RegionPicker.tsx): a box showing the value picked, beside its name when
- * the picker lists it, or the field's placeholder while it holds none. It
- * opens a search over the values and their names, with a check by the one
+ * A field's picker (its look's `picker`), as today's AwsAuth and GoogleAuth
+ * pick a Default Region: a box showing the value picked, beside its name
+ * when the picker lists it, or the field's placeholder while it holds none.
+ * It opens a search over the values and their names, with a check by the one
  * picked. Once a value is picked, a picker whose look has a row that empties
  * it offers it, whatever the method fills in: a sign-in then holds the field
  * present and empty, which a provider may read as "none". The value picked
@@ -1459,7 +1421,6 @@ function SecretField({
   )
 }
 
-/** What a sign-in shows the person: the page to open, the code to give it, and that it waits. */
 function Prompt({
   url,
   code,
@@ -1496,7 +1457,6 @@ function Prompt({
   )
 }
 
-/** How each status of a row reads, with the icon and colour it has. */
 const ROW_STATUS = {
   reachable: { words: "Ready", icon: CheckCircle2, tone: "text-success" },
   needsMfa: { words: "Needs MFA", icon: KeyRound, tone: "text-warning" },
@@ -1509,27 +1469,19 @@ const ROW_STATUS = {
   invalid: { words: "Bad ID", icon: XCircle, tone: "text-destructive" },
 } satisfies Record<Row["status"], { words: string; icon: typeof CheckCircle2; tone: string }>
 
-/** How a row names its tenant: its name, else its id, else what the role is for. */
 const tenantName = (row: Row): string => row.name ?? row.id ?? row.label ?? row.role
 
-/** The target a sign-in to one more is for, as a sentence names it. */
 const signingInTo = (state: Extract<State, { readonly _tag: "SigningInTo" }>): string =>
   state.purpose._tag === "Role"
     ? tenantOfRole(state.reach, state.purpose.role)
     : state.purpose.target.name
 
-/** The tenant of the role `role` in `rows`, as a sentence names it: by its name, else the role. */
 const tenantOfRole = (rows: ReadonlyArray<Row> | undefined, role: string): string => {
   const row = rows?.find((candidate) => candidate.role === role)
   return row === undefined ? role : tenantName(row)
 }
 
-/**
- * The roles a block lists (`Reach`), one row each: what the role is for,
- * its tenant by name and id, how it stands, when the runbook needs it, and
- * why when it is not reachable. A role whose id waits for a block on the
- * page links to it.
- */
+/** A role whose id waits for a block on the page links to it. */
 function TenantRows({
   rows,
   onPage,
@@ -1595,7 +1547,6 @@ function TenantRows({
   )
 }
 
-/** Who signed in, what is selected at each level, and when it expires. */
 function IdentityCard({ identity }: { readonly identity: Identity }) {
   return (
     <>
@@ -1656,7 +1607,6 @@ function ToolLink({ name, url }: { readonly name: string; readonly url: string }
   )
 }
 
-/** A field of `method` as the person reads it: its label, or its name when the method has no such field. */
 const labelOf = (method: Method, name: string) =>
   method.fields.find((field) => field.name === name)?.label ?? name
 

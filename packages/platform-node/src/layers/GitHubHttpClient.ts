@@ -121,7 +121,6 @@ const deviceFlowAnswer = <A>(
     )
   })
 
-/** A request that takes JSON, with the token as Bearer when there is one. */
 const githubSend = (
   url: string,
   options: RequestInit & { readonly token?: string } = {},
@@ -324,7 +323,6 @@ const validateUserToken = (
     }
   })
 
-/** A POST of `body` as JSON. */
 const postJson = (body: unknown): RequestInit => ({
   method: "POST",
   headers: { "Content-Type": "application/json" },
@@ -342,7 +340,6 @@ export const makeGitHubHttpClient = (
   endpointsFor: (host: string) => GitHubEndpoints = githubEndpoints,
 ): GitHubClientShape => {
   const endpoints = (host?: string) => Effect.map(resolveHost(host), endpointsFor)
-  /** The REST API base for the caller's `host`. */
   const apiBaseFor = (host?: string) => Effect.map(endpoints(host), ({ api }) => api)
   return {
     validateToken: (token, host) =>
@@ -413,9 +410,8 @@ export const makeGitHubHttpClient = (
     listRepos: (token, owner, query, host) =>
       Effect.gen(function* () {
         const API_BASE = yield* apiBaseFor(host)
-        // Determine if owner is an org or user. Only a 404 means "not an
-        // org"; any other failure is reported rather than listing some other
-        // owner's repos under this one.
+        // Only a 404 means "not an org"; any other failure is reported rather
+        // than listing some other owner's repos under this one.
         const ownerPath = yield* ownerSegment(owner)
         const probe = yield* githubSend(`${API_BASE}/orgs/${ownerPath}`, { token })
         let repos: ReadonlyArray<typeof RepoOfOwner.Type>

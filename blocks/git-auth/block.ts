@@ -38,11 +38,6 @@
  *   no OAuth sign-in. `methods` lists those it offers, in its order, and
  *   none offers both. `defaultTab` names the one it opens on, which
  *   `methods` must list (`methodsIssues`).
- * - GitLab signs in with a Personal Access Token only (`gitLabIssues`): a
- *   block that may sign in to GitLab, locked to it or letting the person
- *   choose it, must list `pat`, and one locked to GitLab lists nothing
- *   else. A block locked to a `provider` that reads a value is checked
- *   once filled, when the provider it is locked to is known.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`, or under a prefix), the provider's CLI (`"cli"`:
  *   gh or glab), and a block's outputs (`{ block }`, at most one), which
@@ -50,8 +45,8 @@
  *   looks in the environment, then the CLI.
  * - `oauthScopes` is what the device flow asks for, not a requirement: a
  *   token without them is still taken, as today.
- * - Its outputs are identity: the provider, the user and the host. The
- *   token reaches a run only through `envFrom`, or a task's `gitAuthId`.
+ * - Its outputs are identity. The token reaches a run only through
+ *   `envFrom`, or a task's `gitAuthId`.
  */
 import { Option, Redacted, Result, Schema } from "effect"
 import {
@@ -118,7 +113,6 @@ import {
 /** Where today's block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", CLI_SOURCE] as const
 
-/** The provider the block starts on without `provider` or `instanceUrl`. */
 const DEFAULT_PROVIDER: GitProvider = "github"
 
 /** What instruction mode asks a GitLab login to have when the block names no scopes: today's. */
@@ -131,7 +125,6 @@ const Prefix = Schema.String.check(
   }),
 )
 
-/** Each method's tab, by its id. */
 const LABELS = {
   [METHODS.oauth]: "Sign in with GitHub",
   [METHODS.pat]: "Personal Access Token",
@@ -140,7 +133,6 @@ const LABELS = {
 /** Today's token prefixes, by provider, as its placeholder shows them. */
 const TOKEN_PREFIXES = { github: ["github_pat_...", "ghp_..."], gitlab: ["glpat-..."] } as const
 
-/** `items`, joined with commas and a last "or". */
 const eitherOf = (items: ReadonlyArray<string>): string =>
   items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`
 
@@ -184,7 +176,6 @@ const createSteps = (provider: GitProvider, host: string | undefined): string =>
 4. Generate and copy the token, and paste it above. Fine-grained tokens start with \`github_pat_\`.`
 }
 
-/** The variable that holds a token for `provider` at `host`, and the one naming the host, when it isn't the public one. */
 const tokenVariables = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
   if (provider === "gitlab")
@@ -340,7 +331,6 @@ const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => 
   }
 }
 
-/** Where to look for a login. */
 const Source = Schema.Union([
   Schema.Literals(["env", CLI_SOURCE]),
   Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
@@ -374,7 +364,6 @@ const startOf = (p: Written): GitProvider | undefined => {
   return isGitProvider(p.provider) ? p.provider : undefined
 }
 
-/** The host the block pins, as written: GitLab's `instanceUrl` over `host`. */
 const writtenHost = (p: Written): string | undefined => given(p.instanceUrl) ?? given(p.host)
 
 /** The provider the block pins, if any: a host is one provider's, so pinning one pins both. */
@@ -388,7 +377,6 @@ const pinnedHost = (p: Written): string | undefined => {
   return host === undefined || start === undefined ? undefined : normalizeHost(start, host)
 }
 
-/** A scheme of plain http, as written, in any case. */
 const PLAIN_HTTP = /^http:\/\//i
 
 /**
@@ -464,7 +452,6 @@ const plainHttpIssues = (
   ]
 }
 
-/** A scheme of https, as written, in any case. */
 const HTTPS = /^https:\/\//i
 
 /**
@@ -512,7 +499,6 @@ const httpsPinIssues = (
   ]
 }
 
-/** The most of a value `provider` refuses that its error shows. */
 const SHOWN_VALUE_CHARS = 40
 
 /**
@@ -796,7 +782,6 @@ const stringAppHost = (p: GitAuthProps): string => {
   return host !== undefined && startOf(p) === "github" ? host : DEFAULT_GITHUB_HOST
 }
 
-/** The OAuth app settings, one per host, each by its normalized host. */
 const clientIdSettings = (p: GitAuthProps): Readonly<Record<string, string>> => {
   const ids = p.oauthClientId
   if (ids === undefined) return {}
@@ -862,7 +847,6 @@ export const request = (p: GitAuthProps): CredentialRequest => {
   }
 }
 
-/** Its outputs, by the provider it pins: both providers' when it pins none. */
 const outputs = (p: GitAuthProps): OutputDecls<string> => {
   const provider = pinnedProvider(p)
   const names = [

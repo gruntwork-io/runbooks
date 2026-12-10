@@ -201,7 +201,6 @@ function contentOf(head: FileHead): Content {
   return { _tag: "Settings", held: { stored, chosen, problems, readOnly: Option.none() } }
 }
 
-/** The settings file's text for `stored`. */
 const textOf = (stored: Readonly<Record<string, unknown>>): string =>
   `${JSON.stringify({ version: SETTINGS_VERSION, settings: stored }, null, 2)}\n`
 
@@ -278,7 +277,6 @@ const make = <R>(
         problems: held.problems,
       })
 
-      /** The file's text with `changes` saved. */
       const textWith = (changes: SettingsChange) =>
         textOf({ ...held.stored, ...Schema.encodeSync(SettingsChange)(changes) })
       const fits = (text: string) => new TextEncoder().encode(text).length <= MAX_SETTINGS_BYTES

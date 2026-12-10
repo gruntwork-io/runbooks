@@ -107,11 +107,9 @@ const changeTarget = (words: { readonly listingAfterApproval: string }) =>
 const SWITCH =
   "Switch at the `level` of a Ready block's `switch` takes the block out of Ready to its sign-in form again: it is Switching, with the login it keeps (`identity`), the sign-in `methods`, and the targets listed at the level (`choices`), the one the login has marked `default`. SignIn then signs in at one of them (`targets`), and must name each level the form asks: a SignIn that names none is NotOffered. The block keeps its login until that sign-in is accepted: one that fails, one the block won't use (a token that expires within five minutes), and Cancel, leave it as it was, and nothing is signed out while it switches. An accepted sign-in replaces the login. It is refused with `InUse` while a run that uses the login is running, with `NotOffered` at a level the block doesn't offer, and with `ListingFailed` when the level's targets can't be listed, and the block stays Ready."
 
-/** What CheckAgain with `targets` does: a signed-out form's lookup at the targets picked. */
 const LOOK_AT =
   "CheckAgain with `targets`, on a SignedOut block whose `choices` list them (an `id` in a level's `options`, at each level it names), looks for a login at those targets alone, as picking a host in GitAuth's form does: the block is Detecting, then Found with what it found there, which Confirm takes into use and Decline gives up, or SignedOut with its form as it was. Elsewhere it is NotAllowed, and a target not listed NotOffered. An empty `targets` looks everywhere, as CheckAgain without it."
 
-/** What a signed-in block's rows are, and the action that fixes one. */
 const TENANT_ROWS =
   "A Ready block that lists roles (`reach`, as AzureAuth's `tenants`) has a row for each: its tenant, and whether the sign-in reaches it. SignInTo takes a role of a row that needs a sign-in or MFA, or that could not be checked: the block signs in to that tenant, the person finishes it in their browser, and every row is checked again. It is refused (InUse) while a run that uses the login is running. A ChoosingTarget with `needsSignIn` names the target the provider wants the person to sign in to before the choice can go on: SignInTo with that `level` and `id` signs in to it, and the choice goes on from there."
 
@@ -125,7 +123,6 @@ const RUNS_FOR_REAL =
  */
 const TAGGED_RESULT = "The result's `_tag` says what happened; the output schema lists each."
 
-/** What a block's `markedDone` tells an agent: what the person did is not in the block's status or outputs. */
 const MARKED_DONE =
   "A block the person marked done in instruction mode has `markedDone: true`: they did its step by hand, outside Runbooks, so its status and outputs are as they were. Only the person sets or clears `markedDone`, and a reset of the block clears it."
 /** What a run that meets its block's question answers, wherever the tools are served, for any block. */

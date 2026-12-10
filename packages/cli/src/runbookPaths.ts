@@ -70,7 +70,6 @@ const walk = (
     return found.sort()
   })
 
-/** The runbooks one path names. */
 const runbooksOf = (
   pattern: string,
   cwd: string,

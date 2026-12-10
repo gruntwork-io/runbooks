@@ -66,17 +66,15 @@ export function stripAnsi(text: string): string {
 }
 
 /**
- * `text` without what ansi-to-react can't draw, as today's
- * stripNonColorAnsi: character set designations (ESC ( B, from tput sgr0),
- * then OSC sequences (ESC ] ... BEL or ST, such as gh's background colour
- * queries), the ST optional.
+ * `text` without what ansi-to-react can't draw, as today's stripNonColorAnsi:
+ * character set designations (ESC ( B, from tput sgr0), then OSC sequences (ESC
+ * ] ... BEL or ST, such as gh's background colour queries), the ST optional.
  */
 export function stripNonColorAnsi(text: string): string {
   if (!text.includes(ESC)) return text
   return withoutEach(withoutEach(text, charsetEnd), oscEnd)
 }
 
-/** The end of ESC, one of `()*` `/+-`, and the character after it if any, at `at`; else -1. */
 function charsetEnd(text: string, at: number): number {
   const next = text[at + 1]
   if (next === undefined || !"()*/+-".includes(next)) return -1
@@ -92,7 +90,6 @@ function oscEnd(text: string, at: number): number {
   return text.startsWith(ST, end) ? end + ST.length : end
 }
 
-/** `text` without each sequence `endOf` finds at an ESC, in one pass. */
 function withoutEach(text: string, endOf: (text: string, at: number) => number): string {
   let kept = ""
   let at = 0

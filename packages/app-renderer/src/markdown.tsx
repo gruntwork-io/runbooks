@@ -56,11 +56,9 @@ import { ScriptCode, ScriptText } from "./scriptText.tsx"
 
 type TreeNode = DocumentView["tree"]
 
-/** A part as the walk reads it: the core's allowlist. */
 type Part = MarkdownPart
 const decodePart = Schema.decodeUnknownOption(MarkdownPart)
 
-/** HTML elements the walk creates as written, with the props `PROPS` allows. */
 const ELEMENTS: ReadonlySet<string> = new Set(
   [
     "div span p br hr blockquote pre code kbd samp var",
@@ -242,7 +240,6 @@ function authorStyle(value: unknown): Record<string, string | number> | undefine
   return kept.length === 0 ? undefined : Object.fromEntries(kept)
 }
 
-/** Whether `tree` holds a block at any depth. */
 function holdsBlock(tree: TreeNode): boolean {
   return (tree.children ?? []).some((child) => read(child).type === "block" || holdsBlock(child))
 }
@@ -286,16 +283,13 @@ export function unknownParts(tree: TreeNode): ReadonlyMap<string, number> {
   return counts
 }
 
-/** Where a reference link goes. */
 interface Definition {
   readonly url: string
   readonly title?: string | null
 }
 
-/** What the walk carries down the tree. */
 interface Walk {
   readonly blocks: DocumentView["blocks"]
-  /** Link definitions, by identifier, for references. */
   readonly definitions: ReadonlyMap<string, Definition>
   /**
    * The runbook file, which a block's errors are located in. Absent in a
@@ -773,7 +767,6 @@ function table(
   )
 }
 
-/** A link: clickable to a `linkTarget` when it holds no block, else its text and its URL. */
 function link(
   url: string,
   title: string | null | undefined,
@@ -828,14 +821,12 @@ function media(kind: string, alt: string | null | undefined, url: string, key: n
   )
 }
 
-/** An image the markdown names: created from its asset URL, or else its alt text and URL. */
 function image(alt: string | null | undefined, url: string, key: number, walk: Walk): ReactNode {
   const src = assetOf(url, walk)
   if (src === undefined) return media("Image", alt, url, key)
   return <img key={key} src={src} alt={typeof alt === "string" ? markedOneLine(alt) : undefined} />
 }
 
-/** Whether `tree` is a `<source>` whose `src` names an asset. */
 function isAssetSource(tree: TreeNode, walk: Walk): boolean {
   const part = read(tree)
   if (part.type !== "mdxJsxFlowElement" && part.type !== "mdxJsxTextElement") return false
@@ -928,7 +919,6 @@ function stringProp(props: Readonly<Record<string, unknown>>, name: string): str
   return undefined
 }
 
-/** An HTML element the author wrote, with the props `PROPS` allows. */
 function element(
   tree: TreeNode,
   name: string,

@@ -126,7 +126,6 @@ function numbers(config: FuzzConfig) {
 
 const drawInt = Effect.fnUntraced(function* (config: FuzzConfig) {
   const [min, max] = yield* numbers(config)
-  // Fractional bounds narrow to the whole numbers between them.
   const lo = Math.ceil(min)
   const hi = Math.floor(max)
   if (hi < lo) return yield* fail(config, `no integer between min (${min}) and max (${max})`)
@@ -140,7 +139,6 @@ const drawEnum = Effect.fnUntraced(function* (config: FuzzConfig) {
   return yield* Random.choice(options)
 })
 
-/** Its `domain`, or one of the example domains when it has none. */
 const domainOf = (config: FuzzConfig) => {
   const domain = setting(config, "domain")
   return domain === undefined || domain === "" ? Random.choice(DOMAINS) : Effect.succeed(domain)

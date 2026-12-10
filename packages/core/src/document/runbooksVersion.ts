@@ -1,7 +1,7 @@
 /**
  * Whether this version of Runbooks can use a runbook whose front matter
  * names the versions it needs, as in `runbooks: ">= 0.28"`, in the syntax of
- * a <Prerequisites> tool's version. Ported from src/runbooks-version.ts.
+ * a <Prerequisites> tool's version.
  */
 import {
   compareVersions,

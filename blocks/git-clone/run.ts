@@ -324,11 +324,9 @@ const listed = (args: ReadonlyArray<string>, env: GitEnvironment) =>
     Effect.orElseSucceed(() => undefined),
   )
 
-/** How many files the repository tracks, as git lists them. */
 const trackedFiles = (folder: string, env: GitEnvironment) =>
   listed(["-C", folder, "ls-files"], env)
 
-/** `: 1 file`, `: 4 files`, or nothing for a count git didn't give. */
 const counted = (files: number | undefined): string =>
   files === undefined ? "" : `: ${files} ${files === 1 ? "file" : "files"}`
 
@@ -1855,13 +1853,13 @@ const seeded = (
     }),
   )
 
-/** Today's heading for a repository gone from disk (web/src/components/mdx/GitClone/GitClone.tsx). */
+/** Today's heading for a repository gone from disk. */
 const GONE_HEADING = "This block's repository is gone"
 
 /**
  * Whether the repository a done run made or took is still there, as a
  * resumed session asks (`TaskBlock.checkResumed`), as today's block checks
- * a restored one (useGitClone.ts). It is gone when there is no folder
+ * a restored one. It is gone when there is no folder
  * there, a file is, git finds no repository in it, or git finds it inside
  * another checkout: it is no longer the checkout the run registered. Each
  * says why, in today's words. One still there that is no longer on the

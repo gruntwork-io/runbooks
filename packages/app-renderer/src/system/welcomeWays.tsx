@@ -1,16 +1,15 @@
 /**
- * The welcome screen's ways that main runs, as today's WelcomeScreen.tsx
- * has them: Open Runbook, which asks for a runbook in the OS's dialog as
- * File > Open Runbook… does, and Install command line tool, which installs
- * the `runbooks` command as the menu's item does. Open Runbook sends its
- * app command (`openRunbook`), and main runs the menu's own action: only a
- * command the engine did not take is said here. Install command line tool
- * asks main to install (`InstallCli`) and waits for its answer, as
- * today's did: main says an install in its own dialog, as the menu's item
- * does, and why it couldn't install shows here, under the button, as an
- * alert, in main's words, as today's showed it. And Open from URL, which
- * opens the window's dialog for a link (openFromUrl.tsx), as File > Open
- * from URL… does.
+ * The welcome screen's ways that main runs, as today's WelcomeScreen.tsx has
+ * them: Open Runbook, which asks for a runbook in the OS's dialog as File >
+ * Open Runbook… does, and Install command line tool, which installs the
+ * `runbooks` command as the menu's item does. Open Runbook sends its app
+ * command (`openRunbook`), and main runs the menu's own action: only a command
+ * the engine did not take is said here. Install command line tool asks main to
+ * install (`InstallCli`) and waits for its answer, as today's did: main says an
+ * install in its own dialog, as the menu's item does, and why it couldn't
+ * install shows here, under the button, as an alert, in main's words, as
+ * today's showed it. And Open from URL, which opens the window's dialog for a
+ * link (openFromUrl.tsx), as File > Open from URL… does.
  */
 import { Effect } from "effect"
 import type { RpcClientError } from "effect/rpc"

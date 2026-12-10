@@ -51,8 +51,7 @@ export const MAX_DOCUMENT_PROGRAM = 8 * MAX_PROGRAM_SIZE
  * in instructions times the value's length in characters. A match takes
  * time in proportion to the product, and for the slowest shapes measured,
  * `[ab]{1,1000}` four times and then `[bc]` against a value of one letter,
- * 4,000,000 took 68 to 122 ms in V8 over five runs, the slowest of the
- * shapes measured, and 800 million took seconds on the way to a minute. A pattern of 100 instructions checks a
+ * 4,000,000 took 68 to 122 ms in V8 over five runs, and 800 million took seconds on the way to a minute. A pattern of 100 instructions checks a
  * value of 40,000 characters, one of the largest 8,192 only 488.
  */
 export const MAX_MATCH_WORK = 4_000_000

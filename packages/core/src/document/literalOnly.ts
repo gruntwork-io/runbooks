@@ -4,8 +4,7 @@
  * the app's window, is refused at parse time, before any client shows the
  * runbook.
  *
- * The renderer no longer evaluates MDX, but it still renders HTML elements
- * and their props, so the element and prop checks still matter:
+ * The renderer renders HTML elements and their props, so the element and prop checks matter:
  * - `import` / `export` statements;
  * - spread props such as `<Command {...props} />`;
  * - `{...}` in text or between blocks, unless it is empty, a comment, or a
@@ -39,9 +38,6 @@
  * and prop checks are a denylist of the known routes from literal markup to
  * script: defense in depth on top of the renderer's sandbox, context
  * isolation, CSP and navigation guard, not a complete HTML sanitizer.
- *
- * Ported from src/remarkLiteralOnly.ts, which threw on the first problem.
- * This reports every one, as the parser reports all errors in one pass.
  */
 import type { Node as EstreeNode, Program } from "estree"
 import { cutText } from "../cut-text.ts"

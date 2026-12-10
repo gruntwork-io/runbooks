@@ -1,7 +1,6 @@
 /**
  * Main's TLS trust, and the trust it hands on to the processes runs start,
- * as today's app has them (electron/main/system-trust.ts and
- * custom-ca.ts): Node's bundled roots, the OS trust store, and the
+ * as today's app has them: Node's bundled roots, the OS trust store, and the
  * certificates of the custom CA file the `caBundleFile` setting names.
  * Verification is never turned off.
  *

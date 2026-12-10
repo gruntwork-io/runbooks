@@ -10,14 +10,6 @@
  *   request's), and origin is read from it through git. A block with no
  *   `gitAuthId` has no list: the token in its variables is the run's, which
  *   a lookup is never given.
- * - Where it may not ask, it says so (`NoLabels`) and asks nothing.
- * - The reply holds names alone, at most `MAX_LABELS` of them, sorted
- *   without regard to case, each once, and says when there are more (a
- *   repository whose labels fill more pages than the provider's client
- *   reads is `truncated` too, not a failure). A name over `MAX_LABEL_CHARS`
- *   characters, or blank, or with a control character or half a surrogate
- *   pair, is left out: the window draws the rest with their invisible
- *   characters marked.
  * - The provider's failure is its words, quoted with no token in them, and
  *   for a rate limit or a certificate what to do (`lookupFailureText`).
  */
@@ -64,7 +56,6 @@ const none = (why: NoLabelsWhy, said?: string): NoLabels => ({
   ...(said === undefined ? {} : { said }),
 })
 
-/** A refusal of `origin.ts` as the reply that says why there is no list. */
 const noLabelsOf = (refused: OriginRefused): NoLabels => {
   switch (refused.why) {
     case "otherProvider":
@@ -80,7 +71,6 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
   }
 }
 
-/** Where the labels are, and the token that may ask for them. */
 interface Located {
   readonly provider: Provider
   readonly token: string
@@ -155,7 +145,6 @@ const listed = (
       ).pipe(Effect.catch(failed))
 }
 
-/** Whether `name` is one the reply lists: text with no control character, of at most `MAX_LABEL_CHARS` characters. */
 const listable = (name: string): boolean =>
   name.trim() !== "" &&
   name.length <= MAX_LABEL_CHARS &&

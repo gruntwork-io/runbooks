@@ -1,8 +1,7 @@
 /**
- * A Files card's text, coloured by its language as today's cards colour it
- * (CodeFileCollection.tsx, RepositoryFileBrowser.tsx), with the language
- * from the file's name, as today's reads it (src/domain/workspace/file.ts).
- * A file in a language not bundled (syntaxTokens.ts) shows plain.
+ * A Files card's text, coloured by its language as today's cards colour it,
+ * with the language from the file's name, as today's reads it. A file in a
+ * language not bundled (syntaxTokens.ts) shows plain.
  *
  * The card shows its text plain at once, and asks the colourer
  * (colourer.ts) for its tokens, which a worker thread finds; once they
@@ -88,7 +87,6 @@ const MAX_COLOURED_LINE = 1_000
  */
 const MAX_COLOURED_IN_ALL = 32_768
 
-/** Whether no line of `text` is longer than `max` characters. */
 function linesWithin(text: string, max: number): boolean {
   let start = 0
   for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {

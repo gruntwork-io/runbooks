@@ -1,8 +1,5 @@
 /**
- * A dialog over the whole window, the window's one kind: AI Agent Access,
- * Open from URL, Custom CA Certificate, a maximized log, the command
- * palette (command.tsx's CommandDialog), and the Sessions dialog and its
- * ask to stop a running script.
+ * A dialog over the whole window, the window's one kind.
  *
  * It is modal to the person and says so to assistive technology
  * (`aria-modal`), but it is not modal to Radix: Radix's modal dialog locks

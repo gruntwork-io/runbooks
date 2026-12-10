@@ -1,19 +1,17 @@
 /**
- * The window's title bar, as today's app draws it (web/src/components/
- * layout/Header.tsx). The window has no frame (packages/app-main/src/
- * system/theme.ts), so the header is where the window is dragged from,
+ * The window's title bar, as today's app draws it. The window has no frame
+ * (packages/app-main/src/system/theme.ts), so the header is where the window is dragged from,
  * and each control in it, and the runbook's name, is not (`.app-header`
  * in app.css). Left to right:
  *
  * - the logo, past macOS's traffic lights (`logo.tsx`);
- * - for an open runbook (`RunbookTitle`): a button that copies the path
- *   of its file, its name (`runbookNameOf`), and the session's name,
- *   which a click renames (`sessions/sessionName.tsx`), between a button
- *   that copies it and one that copies the session's folder
- *   (`sessions/copyButton.tsx`), then how many of the runbook's steps are
- *   done, which goes to the next one not done (`progress.tsx`). The window's title is the session's name, the
- *   runbook's and the app's (`windowTitleOf`), so the OS's window list
- *   names both;
+ * - for an open runbook (`RunbookTitle`): a button that copies the path of its
+ *   file, its name (`runbookNameOf`), and the session's name, which a click
+ *   renames (`sessions/sessionName.tsx`), between a button that copies it and
+ *   one that copies the session's folder (`sessions/copyButton.tsx`), then how
+ *   many of the runbook's steps are done, which goes to the next one not done
+ *   (`progress.tsx`). The window's title is the session's name, the runbook's
+ *   and the app's (`windowTitleOf`), so the OS's window list names both;
  * - the Header menu (`palette/headerMenu.tsx`), clear of the window's
  *   controls that Windows and Linux draw at the right.
  *
@@ -72,9 +70,9 @@ export function TitleBar({
 }
 
 /**
- * The name of the folder that holds the runbook, as today's title bar names
- * the runbook. None for a runbook at the root, as in today's. The engine's
- * path is the system's: on Windows its separator is `\`.
+ * The name of the folder that holds the runbook, as today's title bar names the
+ * runbook. None for a runbook at the root, as in today's. The engine's path is
+ * the system's: on Windows its separator is `\`.
  */
 const folderName = (file: string): string | undefined => file.split(/[\\/]/).at(-2) || undefined
 

@@ -1,6 +1,3 @@
-/**
- * Git operations: clone, push, branch management, and pull request creation.
- */
 import { Effect, Option } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import type { GitIdentity } from "../../services/GitClient.ts"
@@ -21,10 +18,6 @@ import { gitCredentialUsername } from "./url.ts"
 import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "./remote-url.ts"
 import { withTrustReread } from "../vcs/forge-failure.ts"
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 /**
  * Branches that cannot be deleted via deleteBranch, nor used as the head branch
  * of a PR/MR (see runGitSteps).
@@ -39,10 +32,6 @@ const PROTECTED_BRANCHES = new Set([
   "prod",
   "production",
 ])
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export interface CreatePullRequestParams {
   readonly owner: string
@@ -68,10 +57,6 @@ export interface CreatePullRequestParams {
    */
   readonly host?: string
 }
-
-// ---------------------------------------------------------------------------
-// Branch Operations
-// ---------------------------------------------------------------------------
 
 /**
  * Delete a local branch. Refuses to delete protected branches (main, master,
@@ -104,10 +89,6 @@ export const deleteBranch = (repoPath: string, branch: string) =>
 
     return yield* gitClient.deleteBranch(repoPath, branch)
   })
-
-// ---------------------------------------------------------------------------
-// Pull Request Creation
-// ---------------------------------------------------------------------------
 
 /**
  * `rel`, a path git lists with `/` between its parts, in `repoPath`. Not
@@ -151,7 +132,6 @@ const detectEmbeddedRepos = (repoPath: string) =>
  */
 const FALLBACK_COMMIT_EMAIL = "runbooks-noreply@gruntwork.io"
 
-/** Build a commit identity from a validated provider user, with safe fallbacks. */
 const toCommitIdentity = (user: {
   readonly login: string
   readonly name?: string | undefined
@@ -211,7 +191,6 @@ export const gitlabInstanceForRemoteUrl = (remoteUrl: string, purpose: string) =
   )
 }
 
-/** gitlabInstanceForRemoteUrl for the repo at `repoPath`, reading its `origin` remote. */
 const gitlabInstanceForRepo = (repoPath: string, purpose: string) =>
   Effect.gen(function* () {
     const gitClient = yield* GitClient
@@ -318,7 +297,6 @@ const alreadyPushedMessage = (
   `Nothing to commit: no files changed, and the commits on ${branch} that ${baseBranch} doesn't have are already on origin, so a ${noun} from ${headBranch} would only repeat them. ` +
   `To add changes to the ${noun} open from ${branch}, make them, then run this block again with ${branch} as the Branch Name: that also opens a ${noun} from ${branch} if there is none yet.`
 
-/** Wrap an optional progress callback as an Effect-returning reporter. */
 const makeReport = (onProgress?: (line: string) => void) => (line: string) =>
   Effect.sync(() => onProgress?.(line))
 
@@ -566,7 +544,6 @@ export const createMergeRequest = (
     const author = yield* resolveAuthor(glClient, token, baseUrl)
     const changed = yield* runGitSteps(token, "gitlab", params, author, onProgress)
 
-    // Create the MR via GitLab API (labels applied inline)
     yield* report("Opening merge request…")
     const mrParams: PullRequestParams = {
       owner: params.owner,
@@ -598,10 +575,6 @@ export const createMergeRequest = (
       ),
     )
   })
-
-// ---------------------------------------------------------------------------
-// URL Parsing
-// ---------------------------------------------------------------------------
 
 /**
  * Validate whether a string is a git URL the clone handler accepts: an

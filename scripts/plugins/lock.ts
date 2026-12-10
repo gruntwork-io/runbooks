@@ -181,10 +181,6 @@ async function run(argv: ReadonlyArray<string>, context: Context): Promise<numbe
   }
 }
 
-// ---------------------------------------------------------------------------
-// Arguments
-// ---------------------------------------------------------------------------
-
 const HOST_OS: Readonly<Record<string, string>> = {
   darwin: "darwin",
   linux: "linux",
@@ -222,10 +218,6 @@ async function pinnedPlugins(context: Context): Promise<ReadonlyArray<PluginEntr
     : new UsageError(failure.error.message)
 }
 
-// ---------------------------------------------------------------------------
-// Names
-// ---------------------------------------------------------------------------
-
 /** What a release names a binary: `runbooks-credential-aws_0.1.0_darwin_arm64`, `.exe` on Windows. */
 function assetName(plugin: PluginEntry, platform: Platform): string {
   const [os, arch] = platform.split("-")
@@ -255,10 +247,6 @@ function parseAsset(name: string): Asset | undefined {
   if (os === undefined || arch === undefined) return undefined
   return { kind: decoded.value, name: plugin, version, os, arch, exe: exe !== undefined }
 }
-
-// ---------------------------------------------------------------------------
-// fetch
-// ---------------------------------------------------------------------------
 
 interface Wanted {
   /** The installed name, in the bin folder. */
@@ -478,10 +466,6 @@ export async function getText(
     : ({ kind: "failed", reason: failed } as const)
 }
 
-// ---------------------------------------------------------------------------
-// check
-// ---------------------------------------------------------------------------
-
 type Present =
   | { readonly kind: "missing" }
   | { readonly kind: "notAFile" }
@@ -563,10 +547,6 @@ async function checkPlugins(
   for (const binary of wanted) context.out(`${binary.sha256}  ${binary.file}`)
   return EXIT.ok
 }
-
-// ---------------------------------------------------------------------------
-// schemas
-// ---------------------------------------------------------------------------
 
 async function schemasIn(dir: string): Promise<ReadonlyArray<string>> {
   try {
@@ -654,10 +634,6 @@ async function checkSchemas(
   return EXIT.ok
 }
 
-// ---------------------------------------------------------------------------
-// pins
-// ---------------------------------------------------------------------------
-
 async function checkPins(context: Context, plugins: ReadonlyArray<PluginEntry>): Promise<number> {
   const problems: Array<string> = []
   const matched: Array<string> = []
@@ -701,10 +677,6 @@ async function checkPins(context: Context, plugins: ReadonlyArray<PluginEntry>):
   for (const line of matched) context.out(line)
   return EXIT.ok
 }
-
-// ---------------------------------------------------------------------------
-// bump
-// ---------------------------------------------------------------------------
 
 /** The fields of GitHub's release object this reads. `digest` is `sha256:<hex>`. */
 export const GitHubRelease = Schema.Struct({

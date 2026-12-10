@@ -161,7 +161,6 @@ export interface GitAuthServices {
   readonly runbooksGithubToken: boolean
 }
 
-/** A login the provider holds. */
 interface Login {
   readonly provider: GitProvider
   readonly host: string
@@ -231,7 +230,6 @@ interface Lookup {
   readonly pastLimit: boolean
 }
 
-/** A host whose token was refused, and why. */
 interface Refusal {
   readonly host: string
   readonly error: CredentialError
@@ -239,7 +237,6 @@ interface Refusal {
 
 type Limit = NonNullable<CredentialError["checked"]>["unchecked"][number]["limit"]
 
-/** A host left unchecked, and the limit that stopped it. */
 interface Unchecked {
   readonly host: string
   readonly limit: Limit
@@ -518,7 +515,6 @@ export const makeGitProvider =
           return { provider: owner, host }
         })
 
-      /** The identity a checked candidate has. */
       const identityOf = (candidate: Candidate, check: TokenCheck): Identity => {
         const asked =
           candidate.provider === "github" && scopes.length === 0 ? DEFAULT_OAUTH_SCOPES : scopes
@@ -672,7 +668,6 @@ export const makeGitProvider =
           }))
         })
 
-      /** `host` as `provider`'s hosts are named, if it is one. */
       const hostOf = (provider: GitProvider, host: string | undefined) =>
         host === undefined ? undefined : normalizeHost(provider, host)
 

@@ -227,9 +227,7 @@ export interface CommitOptions {
    * identity of its own (no user.name/user.email in any config scope). This is
    * what lets MR/PR creation succeed on a machine where the user never ran
    * `git config` — the commit is attributed to the authenticated GitLab/GitHub
-   * user instead of failing with "author identity unknown". When the user HAS
-   * configured an identity (local or global), theirs is respected and this is
-   * ignored.
+   * user instead of failing with "author identity unknown".
    */
   readonly author?: GitIdentity | undefined
 }

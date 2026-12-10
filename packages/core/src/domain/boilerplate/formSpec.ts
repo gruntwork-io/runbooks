@@ -83,7 +83,6 @@ const ELEMENT_TYPES: ReadonlySet<string> = new Set(ElementType.literals)
 const VALIDATION_KINDS: ReadonlySet<string> = new Set(ValidationKind.literals)
 const decodeValue = Schema.decodeUnknownResult(FieldValue)
 
-/** Notes a problem at a path. */
 type Report = (path: Path, message: string) => void
 
 /** A type as boilerplate spells it, in any case. Missing or unknown, it is text, as the docs say. */

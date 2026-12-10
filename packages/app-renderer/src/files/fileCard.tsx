@@ -1,13 +1,12 @@
 /**
- * A Files panel card of one file, as today's (CodeFileCollection.tsx and
- * CollapsibleFileHeader.tsx): a header with a file icon, its path, a
- * button that copies the path and its line count, and under it its text,
- * each line numbered, or why it has none. The generated files' tree shows
- * one for each file, and a chevron in its header folds it; a repository's
- * All files tab, one for the file picked. A generated file changed since
- * the person reviewed it says how in its header, with a button that
- * reviews it, and shows the lines that changed. Its text is coloured by its
- * language, as today's (syntax.tsx).
+ * A Files panel card of one file, as today's: a header with a file icon, its
+ * path, a button that copies the path and its line count, and under it its
+ * text, each line numbered, or why it has none. The generated files' tree
+ * shows one for each file, and a chevron in its header folds it; a
+ * repository's All files tab, one for the file picked. A generated file
+ * changed since the person reviewed it says how in its header, with a
+ * button that reviews it, and shows the lines that changed. Its text is
+ * coloured by its language, as today's (syntax.tsx).
  */
 import { CheckIcon, ChevronRight, FileCode } from "lucide-react"
 import {
@@ -124,7 +123,6 @@ export function FileCard({
   )
 }
 
-/** "Added", or "Modified" with its lines added and removed. */
 function ChangeSummary({ review }: { readonly review: GeneratedReview }) {
   const summary = summaryText(review)
   const [word, added, removed] = summary.split(" ")

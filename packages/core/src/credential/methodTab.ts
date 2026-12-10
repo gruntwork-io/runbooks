@@ -53,7 +53,6 @@ export const methodList = (methods: Readonly<Record<string, string>>) => {
     })
 }
 
-/** The props `methodsIssues` reads, as a block's schema has them. */
 interface NamesMethods {
   readonly methods?: ReadonlyArray<string>
   readonly defaultTab?: string

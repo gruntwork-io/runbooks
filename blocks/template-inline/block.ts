@@ -6,23 +6,17 @@
  * - The template is the runbook's own text, so trusting the runbook covers
  *   it; the block reads no file.
  * - The file rendered is its view data (`viewData` in the block contract):
- *   once the session is trusted, the engine reads it, which renders the
- *   template with the values the block reads, each as data and a sensitive
- *   one `<redacted>`, and again as they change. A template over
- *   `MAX_PREVIEW_CHARS` is not rendered, a text over it is cut where it
- *   says so, and a render that takes over the protocol's
- *   `previewTimeLimitMillis` is stopped.
- * - `generateFile` absent, `false` or `"false"`: a display block, the
- *   rendered file and nothing else.
- * - `generateFile` `true` or `"true"`: a task. It renders (`renderOutput`)
- *   the template with the values it reads, a sensitive one in clear, at
- *   `outputPath` in a folder the engine gives it. Its run, Generate the
- *   first time and Update after, writes that file into the session's
- *   generated folder or, with `target="worktree"`, the repository
- *   `repository` names, and removes the one its run before wrote when a
- *   value moved it, each as a `File` event (`writeRendered`). A path that
- *   leaves that folder, as written, once filled or through a symbolic
- *   link, or that goes into a folder git reads as `.git`, fails the run.
+ *   once the session is trusted, the engine renders the template with the
+ *   values the block reads, each as data and a sensitive one `<redacted>`,
+ *   and again as they change. A task's render (`renderOutput`) gets a
+ *   sensitive value in clear.
+ * - With `generateFile` true, the run, Generate the first time and Update
+ *   after, writes that file into the session's generated folder or, with
+ *   `target="worktree"`, the repository `repository` names, and removes the
+ *   one its run before wrote when a value moved it, each as a `File` event
+ *   (`writeRendered`). A path that leaves that folder, as written, once
+ *   filled or through a symbolic link, or that goes into a folder git reads
+ *   as `.git`, fails the run.
  * - Only a run writes: neither an open, a resume nor a change of a value
  *   does. Once it has run, the engine renders again as what it reads
  *   changes, and shows what Update would write, change and remove
@@ -98,7 +92,6 @@ export function filePathProblem(
   return undefined
 }
 
-/** Whether `written` leaves its folder as written: absolute, up out of it, or into `.git`. */
 const leaves = (written: string): boolean =>
   isAbsoluteAnywhere(written) || hasUpPart(written) || gitFolderPart(written) !== undefined
 
@@ -125,11 +118,9 @@ const OutputPath = Schema.String.check(
   default: DEFAULT_FILE,
 })
 
-/** What a `generateFile` that is neither true nor false is told, in either variant. */
 const GENERATE_FILE_MESSAGE =
   "true or false, as generateFile={true} or generateFile=\"true\": whether the block writes a file is the author's to say, not a value's"
 
-/** A prop of a block with no Generate: it says where Generate writes. */
 const onlyWithGenerate = (prop: string) =>
   Schema.Unknown.check(
     Schema.makeFilter(
@@ -138,14 +129,12 @@ const onlyWithGenerate = (prop: string) =>
     ),
   )
 
-/** Where Generate writes the file without `target`: the session's generated folder. */
 const DEFAULT_TARGET = "generated"
 
 const DisplayProps = Schema.Struct({
   /** The template: the text of the last code fence in its children. */
   template: Schema.String,
   outputPath: Schema.optionalKey(OutputPath),
-  /** Absent, `false` or `"false"` makes the block this display (the chooser reads it as written). */
   generateFile: Schema.optionalKey(
     Schema.Literals([false, "false"]).annotate({
       message: GENERATE_FILE_MESSAGE,
@@ -162,9 +151,7 @@ export type DisplayProps = typeof DisplayProps.Type
 const TaskProps = Schema.Struct({
   template: Schema.String,
   outputPath: Schema.optionalKey(OutputPath),
-  /** `true` or `"true"`, which made the block this task. */
   generateFile: Schema.Literals([true, "true"]).annotate({ message: GENERATE_FILE_MESSAGE }),
-  /** Where the file goes: the session's generated folder (the default), or a repository. */
   target: Schema.optionalKey(
     Schema.Literals(["generated", "worktree"]).annotate({
       description:
@@ -172,7 +159,6 @@ const TaskProps = Schema.Struct({
       default: DEFAULT_TARGET,
     }),
   ),
-  /** The block that makes the repository `target="worktree"` writes into. */
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
@@ -313,7 +299,6 @@ export const renderFile = (
       )
   })
 
-/** What the block reads for its view: the file, rendered (`renderFile`). */
 const viewData = {
   schema: RenderedFile,
   does: "render the file its template shows",
@@ -351,10 +336,8 @@ const runSources = (reads: TaskReads): FillSources => ({
   },
 })
 
-/** The folder `file`, an absolute path written with `/`, is in. */
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
 
-/** Where the file goes: the session's generated folder, or the repository. */
 const rootOf = (p: TaskProps) =>
   (p.target ?? DEFAULT_TARGET) === "worktree" ? ("repository" as const) : ("generated" as const)
 
@@ -371,9 +354,8 @@ const RENDER_BOUNDS = {
 
 /**
  * The file's render: its path, filled and checked as written, then the
- * template rendered strictly with the values it reads, within
- * `RENDER_BOUNDS`, written at that path in `into`, the folder the engine
- * gives it.
+ * template rendered strictly within `RENDER_BOUNDS`, into `into`, the
+ * folder the engine gives it.
  */
 const renderGenerated = Effect.fnUntraced(function* (
   p: TaskProps,

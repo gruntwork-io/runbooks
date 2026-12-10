@@ -54,7 +54,6 @@ const GATE_JOBS: ReadonlySet<string> = new Set(["Stack tip", "Cancel the runs be
 /** The statuses cancel-below lists runs by: those of a run that may still test. */
 const RUN_STATUSES = ["queued", "in_progress", "waiting", "requested"] as const
 
-/** A run's statuses before it completes. */
 const ACTIVE: ReadonlySet<string> = new Set([
   "queued",
   "in_progress",
@@ -218,7 +217,6 @@ export interface Report {
 const PR_LIMIT = 1000
 const RUN_LIMIT = 200
 
-/** A warning when gh's list `what` returned `count` items, its `limit`. */
 const atLimit = (what: string, count: number, limit: number): ReadonlyArray<string> =>
   count < limit ? [] : [`${what} returned ${count}, its --limit: any past it are left out`]
 

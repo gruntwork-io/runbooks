@@ -36,7 +36,7 @@ export const NOT_LISTENING: AgentListenerView = { _tag: "NotListening" }
 
 /**
  * How long after an agent's last command the window says one is connected,
- * as today's does (web/src/contexts/AgentBridgeContext.tsx's ACTIVE_FOR_MS).
+ * as today's does.
  */
 export const ACTIVE_FOR = Duration.minutes(2)
 

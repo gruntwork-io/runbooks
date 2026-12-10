@@ -1,6 +1,4 @@
 /**
- * Boilerplate variable validation.
- *
  * Enforces a field's validation rules, as readBoilerplateForm reads them or
  * a block gives them. The engine's form checks each value with this module,
  * so a value the window refuses also fails a runbook test.
@@ -212,7 +210,6 @@ export const applyValidationRule = (
   }
 }
 
-/** The error for a required value left empty, naming it by `label`. */
 const requiredMessage = (label: string): string => `${label} is required`
 
 /**
@@ -228,19 +225,16 @@ export const validateVariableValue = (
   value: unknown,
   label: string = variable.name,
 ): string | undefined => {
-  // Required field validation (checked first)
   if (variable.required) {
     const isBlank = (v: unknown) => v === "" || v === undefined || v === null
     const isEmpty =
       isBlank(value) ||
-      // For arrays (list/tuple), check if empty or all elements are empty. A
-      // tuple's bool element starts as false (what its select shows), so false
+      // A tuple's bool element starts as false (what its select shows), so false
       // next to blank elements doesn't fill it (['', false]). A tuple of only
       // bools ([false, false]) holds a complete value, and a scalar false is a value.
       (Array.isArray(value) &&
         (value.length === 0 ||
           (value.some(isBlank) && value.every((v) => isBlank(v) || v === false)))) ||
-      // For objects (map), check if no keys
       (typeof value === "object" &&
         value !== null &&
         !Array.isArray(value) &&
@@ -253,7 +247,6 @@ export const validateVariableValue = (
   const stringValue = stringForm(value)
   const isCollection = typeof value === "object" && value !== null
 
-  // Apply additional validation rules from the variable definition
   for (const rule of variable.validations ?? []) {
     const error =
       isCollection && (rule.kind === "length" || rule.kind === "regex")

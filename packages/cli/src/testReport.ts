@@ -19,7 +19,6 @@ const seconds = (millis: number) => `${(millis / 1000).toFixed(2)}s`
 
 const ICON = { passed: "✓", failed: "✗", skipped: "○" } as const
 
-/** Each line of `lines`, indented. */
 const indented = (lines: string, by: string) =>
   lines
     .split("\n")

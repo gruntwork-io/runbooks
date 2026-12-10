@@ -16,7 +16,6 @@ mkdir -p "$out"
 
 days=36500 # ~100 years
 
-# 1. Fixture CA (self-signed root).
 openssl req -x509 -newkey rsa:2048 -sha256 -nodes \
   -keyout "$out/ca-key.pem" -out "$out/ca.pem" \
   -days "$days" \
@@ -24,12 +23,10 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes \
   -addext "basicConstraints=critical,CA:TRUE" \
   -addext "keyUsage=critical,keyCertSign,cRLSign"
 
-# 2. Leaf key + CSR for localhost.
 openssl req -newkey rsa:2048 -sha256 -nodes \
   -keyout "$out/localhost-key.pem" -out "$out/localhost.csr" \
   -subj "/CN=localhost"
 
-# 3. Sign the leaf with the fixture CA, with localhost SANs.
 openssl x509 -req -sha256 \
   -in "$out/localhost.csr" \
   -CA "$out/ca.pem" -CAkey "$out/ca-key.pem" -CAcreateserial \

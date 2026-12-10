@@ -42,7 +42,6 @@ export function makeNotKeptStore(): NotKeptStore {
   }
 }
 
-/** What a window says when the app answered a hide as it never should. */
 const UNANSWERED = "The app did not answer as it should."
 
 /**

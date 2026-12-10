@@ -30,9 +30,6 @@
  * - `ssoAccountId` with `ssoRoleName` pins the account and role: a login
  *   that cannot reach them is refused, and one that can needs no
  *   confirmation. `ssoAccountId` alone pins nothing, as today.
- * - `ssoStartUrl` and `ssoRegion` fill in the SSO tab's fields, and
- *   `defaultRegion` every tab's Default Region, and is the region a run
- *   gets when the credential names none.
  * - Its outputs are the region and the credential's expiry: identity, not
  *   keys. The keys reach a run only through `envFrom`.
  */
@@ -65,16 +62,12 @@ const AWS_NAMES = [
   "AWS_CREDENTIAL_EXPIRATION",
 ] as const
 
-/** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["credentials", "sso", "profile"] as const
 
-/** The tab the block opens on without `defaultTab` or `methods`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "credentials"
 
-/** Where the block looks for a login without `detectCredentials`. */
 const DEFAULT_SOURCES = ["env"] as const
 
-/** Each method's tab, by its id. */
 const LABELS = {
   credentials: "Static Credentials",
   sso: "AWS SSO",

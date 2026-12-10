@@ -1,15 +1,15 @@
 /**
  * The Files panel beside the runbook, and the divider between them, as
- * today's (web/src/components/layout/, web/src/components/artifacts/):
+ * today's:
  *
  * - From 1250px wide the panel stands beside the runbook's pane. It starts
  *   hidden and shows itself once the session has generated files, until
  *   the person hides it ("Hide files workspace"); "Show generated files",
- *   a "<>" beside the runbook's card, brings it back. Narrower, a toggle shows the runbook ("Markdown") or
- *   the panel ("Code") (app.css). The palette's Show or Hide generated
- *   files does whichever the layout calls for (`GeneratedFilesShown`), and
- *   its moves to a place in the runbook show the runbook first
- *   (`revealRunbook`).
+ *   a "<>" beside the runbook's card, brings it back. Narrower, a toggle
+ *   shows the runbook ("Markdown") or the panel ("Code") (app.css). The
+ *   palette's Show or Hide generated files does whichever the layout calls
+ *   for (`GeneratedFilesShown`), and its moves to a place in the runbook
+ *   show the runbook first (`revealRunbook`).
  * - The divider drags the runbook's width once a press moves past
  *   `DRAG_THRESHOLD`, an arrow key moves it 16px, a click leaves it, and a
  *   double-click gives the layout's width back. The width is the engine's
@@ -444,7 +444,6 @@ function Mark({ review }: { readonly review: GeneratedReview | undefined }) {
   )
 }
 
-/** The generated folder's path, tree and files, with their review marks. */
 function Generated({
   generated,
   onReview,
@@ -480,7 +479,6 @@ function Generated({
     ),
     ...Array.from(marks, ([path, review]) => [path, <Mark key={path} review={review} />] as const),
   ])
-  /** Reviews the files at `paths` as the panel shows them now. */
   const review = (paths: ReadonlyArray<string>) =>
     onReview(
       paths.flatMap((path) => {

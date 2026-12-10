@@ -3,8 +3,8 @@
  * lists: the headings written in the runbook's markdown, `#` lines and
  * `<h1>` to `<h6>` elements, in document order, outside every block but a
  * page (`DocumentBlock.page`). A heading in any other block's markdown is
- * that block's, as one in a note is, and today's palette leaves it out
- * too. A heading with no text is no section.
+ * that block's, as one in a note is, and today's palette leaves it out too. A
+ * heading with no text is no section.
  *
  * Read from the document (`DocumentView.tree` and `blocks`), so it names
  * no block. Each section has an element id, which the walk gives its
@@ -40,7 +40,6 @@ const ELEMENT_LEVELS: ReadonlyMap<string, number> = new Map(
   [1, 2, 3, 4, 5, 6].map((level) => [`h${level}`, level]),
 )
 
-/** The level of the heading `node` is, if it is one the walk draws as a heading. */
 function levelOf(node: TreeNode): number | undefined {
   if (node.type === "heading") {
     const depth = node["depth"]

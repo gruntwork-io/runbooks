@@ -1,21 +1,9 @@
 /**
- * Live implementation of the GitLabClient service using fetch.
- *
- * Mirrors GitHubHttpClient, but targets GitLab's REST API. The instance
- * is per-call (each method's trailing `host`: gitlab.com when omitted, an
- * error when it doesn't parse: see resolveBaseUrl) so a self-hosted GitLab is
- * supported. The auth block supplies either a picked host or a manually-entered
- * instance URL, and operations on a cloned repo derive it from the repo's own
- * remote. A bare host or a full URL is accepted; the client normalizes it.
- * Auth is Bearer-FIRST: `Authorization: Bearer`
- * works for both `glpat-` PATs and glab's unprefixed OAuth tokens (which
- * `PRIVATE-TOKEN` rejects), so the common case is one round trip; we retry
- * once with `PRIVATE-TOKEN` on a 401 for old self-hosted instances.
- * Unlike GitHub, `GET /user` exposes no scope header, so a token's scopes and
- * expiry are introspected with a second, best-effort call keyed on token shape
- * (`glpat-` → `/personal_access_tokens/self`, otherwise `/oauth/token/info`).
- * Each request goes through `forgeHttp` (cancelled with its call, bounded in
- * time and size, its answer decoded by a schema).
+ * The instance is per-call (each method's trailing `host`: gitlab.com when
+ * omitted, an error when it doesn't parse: see resolveBaseUrl) so a
+ * self-hosted GitLab is supported. A bare host or a full URL is accepted; the
+ * client normalizes it. Each request goes through `forgeHttp` (cancelled with
+ * its call, bounded in time and size, its answer decoded by a schema).
  */
 import { Effect, Layer, Option, Schema } from "effect"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"

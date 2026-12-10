@@ -1,10 +1,10 @@
 /**
  * A log search's matches, painted with the CSS Custom Highlight API, as
- * today's log view paints them (web/src/lib/logSearch.ts): the log's text
- * stays as it is in the page, for find in page to read: a line's text
- * nodes, with its colours' and links' elements between them. app.css colours the two names; find in page's own tests read the
- * current match by `LOG_ACTIVE_HIGHLIGHT`. Without the API (jsdom), nothing
- * is painted.
+ * today's log view paints them: the log's text stays as it is in the page, for
+ * find in page to read: a line's text nodes, with its colours' and links'
+ * elements between them. app.css colours the two names; find in page's own
+ * tests read the current match by `LOG_ACTIVE_HIGHLIGHT`. Without the API
+ * (jsdom), nothing is painted.
  */
 
 /** Every match of the open log searches. */

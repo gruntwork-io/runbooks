@@ -1,6 +1,4 @@
 /**
- * GitLab host/instance helpers.
- *
  * The GitLab REST API client, token validation, and credential detection all
  * need to target the right GitLab instance — `gitlab.com` for SaaS, or an
  * arbitrary host for a self-hosted instance. These helpers turn a user-supplied

@@ -1,6 +1,3 @@
-/**
- * Live implementation of the FileSystem service using Node.js fs/promises and chokidar.
- */
 import { constants as fsConstants, createReadStream } from "node:fs"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
@@ -221,7 +218,6 @@ export async function folderUse(
     if (Predicate.hasProperty(error, "code") && error.code === "ENAMETOOLONG") tooLong ??= at
   }
 
-  /** Adds the sizes of `files`, statted at once. */
   const weigh = async (files: ReadonlyArray<string>) => {
     const sizes = await Promise.all(
       files.map((at) =>
@@ -473,7 +469,6 @@ const impl: FileSystemShape = {
           }
           return watcher
         }),
-        // Close the watcher when the stream terminates.
         // A watcher that fails to close is left to the process's end: nothing a person can act on.
         (watcher) =>
           Effect.tryPromise({

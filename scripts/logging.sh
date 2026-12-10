@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# =============================================================================
 # Runbooks Logging Library
 # https://runbooks.gruntwork.io/authoring/blocks/command#logging
 #
@@ -20,26 +19,17 @@
 # is captured with $(...).
 #
 # Compatible with Bash 3.2+ (macOS default version) and POSIX shells where possible.
-# =============================================================================
 
-# Guard against multiple sourcing
 if [ -n "${_RUNBOOKS_LOGGING_LOADED:-}" ]; then
   return 0 2>/dev/null || exit 0
 fi
 _RUNBOOKS_LOGGING_LOADED=1
 
-# -----------------------------------------------------------------------------
-# Helper: Get UTC timestamp in ISO-8601 format
-# -----------------------------------------------------------------------------
 _log_timestamp() {
   date -u +"%Y-%m-%dT%H:%M:%SZ"
 }
 
-# -----------------------------------------------------------------------------
-# Helper: Append a log line to $RUNBOOK_LOG, or write it to stderr if
-# RUNBOOK_LOG is unset or the append fails
 # Usage: _log_write TAG MESSAGE...
-# -----------------------------------------------------------------------------
 _log_write() {
   local tag="$1"
   shift
@@ -50,34 +40,22 @@ _log_write() {
   printf '[%s] %s %s\n' "$(_log_timestamp)" "$tag" "$*" >&2
 }
 
-# -----------------------------------------------------------------------------
-# log_info - Log an informational message
 # Usage: log_info "message"
-# -----------------------------------------------------------------------------
 log_info() {
   _log_write "[INFO] " "$@"
 }
 
-# -----------------------------------------------------------------------------
-# log_warn - Log a warning message
 # Usage: log_warn "message"
-# -----------------------------------------------------------------------------
 log_warn() {
   _log_write "[WARN] " "$@"
 }
 
-# -----------------------------------------------------------------------------
-# log_error - Log an error message
 # Usage: log_error "message"
-# -----------------------------------------------------------------------------
 log_error() {
   _log_write "[ERROR]" "$@"
 }
 
-# -----------------------------------------------------------------------------
-# log_debug - Log a debug message (only when DEBUG=true)
 # Usage: log_debug "message"
-# -----------------------------------------------------------------------------
 log_debug() {
   if [ "${DEBUG:-}" = "true" ]; then
     _log_write "[DEBUG]" "$@"

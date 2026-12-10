@@ -44,12 +44,8 @@
  *   zone a run gets, over the ones the login comes with. `defaultRegion`
  *   also fills in each tab's Default Region, picked from today's list of
  *   regions, in the field the Google plugin describes on each method.
- * - `gcloudConfiguration` fills in the gcloud Config tab's configuration,
- *   and the OAuth client props Google Sign-In's: an id with its secret, or
- *   a client file, never both and never half of the pair.
- * - Its outputs are identity: the project, the account, the region and
- *   zone, and the credential's type. The credential, and the file that
- *   holds it, reach a run only through `envFrom`.
+ * - Its outputs are identity. The credential, and the file that holds it,
+ *   reach a run only through `envFrom`.
  */
 import { Option, Schema } from "effect"
 import {
@@ -116,13 +112,10 @@ const IDENTITY_OUTPUTS = [
   "GOOGLE_AUTH_TYPE",
 ] as const satisfies ReadonlyArray<(typeof GOOGLE_NAMES)[number]>
 
-/** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["service_account", "oauth", "gcloud"] as const
 
-/** The tab the block opens on without `defaultTab` or `methods`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "service_account"
 
-/** Each method's tab, by its id. */
 const LABELS = {
   service_account: "Service Account Key",
   oauth: "Google Sign-In",
@@ -274,7 +267,6 @@ const Prefix = Schema.String.check(
   }),
 )
 
-/** Where to look for a login. */
 const Source = Schema.Union([
   Schema.Literals(["env", ...NAMED_SOURCES]),
   Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
@@ -397,7 +389,6 @@ const sourceOf = (source: typeof Source.Type): DetectSource => {
   return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
 }
 
-/** `fields` with each one that holds nothing left out. */
 const filledIn = (fields: { readonly [name: string]: string | undefined }) =>
   Object.fromEntries(
     Object.entries(fields).flatMap(([name, value]) => {

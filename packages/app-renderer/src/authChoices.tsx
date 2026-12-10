@@ -1,15 +1,13 @@
 /**
- * The levels a sign-in form asks (SignedOut's `choices`), as today's
- * GitAuth asks its host (HostSelect.tsx, PatForm.tsx): above the tabs,
- * "GitLab host:", a select of the targets the engine listed, then the
- * chosen one's badges, where it was found (gh, glab, env), and Reload,
- * which looks for a login again (CheckAgain). Signed out, picking a target
- * looks for a login there alone, as today's GitAuth did at a host picked
- * (CheckAgain with `targets`); in the method's form, above
- * its fields, the block's field for a typed target, as today's GitLab
- * Instance URL, which takes the place of the one picked when it holds
- * text. At a level that takes a typed target, the select's last choice is
- * the level's own ("Other instance…"): it focuses that field, or opens one
+ * The levels a sign-in form asks (SignedOut's `choices`), as today's GitAuth
+ * asks its host: above the tabs, a select of the targets the engine listed,
+ * then the chosen one's badges and Reload, which looks for a login again
+ * (CheckAgain). Signed out, picking a target looks for a login there alone,
+ * as today's GitAuth did at a host picked (CheckAgain with `targets`); in the
+ * method's form, above its fields, the block's field for a typed target, as
+ * today's GitLab Instance URL, takes the place of the one picked when it
+ * holds text. At a level that takes a typed target, the select's last choice
+ * is the level's own ("Other instance…"): it focuses that field, or opens one
  * labelled as the picker is when the block gives none.
  *
  * A level shows when it offers a choice: two targets or more, or one
@@ -46,10 +44,8 @@ const OTHER = "other"
 /** What a level shows when the text typed in its field is the target: with the text, in the form's key. */
 const TYPED = "typed"
 
-/** The select's value while no target is shown. */
 const NONE = ""
 
-/** Whether the level offers a choice, so the form shows it. */
 const shows = (choice: Choice): boolean =>
   choice.options.length > 1 || choice.level.typed !== undefined
 
@@ -66,7 +62,6 @@ const shownOf = (choice: Choice, picked: Picked | undefined): Target | undefined
   )
 }
 
-/** The field the form shows at the level for a typed target, if any: the block's, or one the person opened. */
 const typedFieldOf = (choice: Choice, picked: Picked | undefined) => {
   if (choice.look.typed !== undefined) return choice.look.typed
   if (picked?.typing === true && choice.level.typed !== undefined)
@@ -83,7 +78,6 @@ const moreWords = (choice: Choice): string => {
   return left
 }
 
-/** A target as the select lists it: its name, and its id too when another has that name. */
 const optionName = (choice: Choice, target: Target): string =>
   choice.options.filter((other) => other.name === target.name).length > 1 &&
   target.name !== target.id

@@ -12,9 +12,7 @@ import { versionCommands } from "./system/commands.ts"
 import { customCaCommands, type DialogOpener } from "./system/customCaDialog.tsx"
 
 export const pageSources = (page: {
-  /** Opens the Custom CA Certificate dialog. */
   readonly customCa: DialogOpener
-  /** The AI Agent Access dialog's. */
   readonly agentAccess: AgentAccessControl
   /** The app's version, which the page is built with. */
   readonly version: string

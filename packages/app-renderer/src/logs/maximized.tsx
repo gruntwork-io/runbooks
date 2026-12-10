@@ -1,10 +1,9 @@
 /**
- * A log over the page, as today's maximized log view
- * (web/src/components/mdx/_shared/components/ViewLogs.tsx): its bar, with
- * the log's tools and Minimize logs, its search and its body, in the
- * window's kind of dialog (`@runbooks/ui/app-modal`), with its backdrop,
- * until Minimize logs, Escape, a click outside it or focus leaving it.
- * Escape closes an open search first.
+ * A log over the page, as today's maximized log view: its bar, with the log's
+ * tools and Minimize logs, its search and its body, in the window's kind of
+ * dialog (`@runbooks/ui/app-modal`), with its backdrop, until Minimize logs,
+ * Escape, a click outside it or focus leaving it. Escape closes an open search
+ * first.
  */
 import { Minimize2, SquareTerminal } from "lucide-react"
 import type { ReactNode, RefObject } from "react"

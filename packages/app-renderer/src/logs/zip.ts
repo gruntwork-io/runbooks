@@ -1,14 +1,11 @@
 /**
- * Every block's run log as one zip, as today's command palette and Header
- * menu download them, "Download logs (Raw)" and "Download logs (JSON)"
- * (web/src/hooks/useDownloadLogs.ts, web/src/lib/logs.ts createLogsZipRaw
- * and createLogsZipJson): a file for each block whose latest run wrote a
- * line, `<block>.log` or `<block>.json`, as the block's own download
- * writes it (`download.ts`), in `runbook-logs-<when>.zip`. Each log is the
+ * Every block's run log as one zip, as today's command palette and Header menu
+ * download them, "Download logs (Raw)" and "Download logs (JSON)": a file for
+ * each block whose latest run wrote a line, `<block>.log` or `<block>.json`, as
+ * the block's own download writes it (`download.ts`), in
+ * `runbook-logs-<when>.zip`. Each log is the
  * whole log the session keeps, read as a block's download reads it
  * (`runLog.ts`).
- *
- * The palette's commands call these (palette/commands.ts, COMMAND_SOURCES).
  */
 import { Effect } from "effect"
 import JSZip from "jszip"

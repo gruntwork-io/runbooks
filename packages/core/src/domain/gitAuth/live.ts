@@ -71,11 +71,9 @@ const refusalOf =
     return new CredentialError({ kind: "internal", message: `${at}: ${said}` })
   }
 
-/** An ISO time a client gave, as the identity's expiry. */
 const expiryOf = (iso: string | undefined): Option.Option<DateTime.Utc> =>
   iso === undefined ? Option.none() : DateTime.make(iso)
 
-/** The checked login a client's validation gives. */
 const checked = (validation: {
   readonly user: { readonly login: string }
   readonly scopes?: ReadonlyArray<string> | undefined

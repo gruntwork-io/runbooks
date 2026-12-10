@@ -40,7 +40,6 @@ interface ViewPlanProps {
   readonly onShowInLogs: (unit: string) => void
 }
 
-/** The overview's chips: how many units ended each way. */
 const RESULT_CHIPS: readonly { kind: ResultKind; label: string }[] = [
   { kind: "planned", label: "with changes" },
   { kind: "unchanged", label: "with no changes" },
@@ -109,7 +108,6 @@ export function ViewPlan({
   // them, and a line under the list says the log has them.
   const omittedUnits = plan.omittedUnits ?? 0
   const unitCount = units.length + omittedUnits
-  // A plan of one unit opens on it.
   const openUnit = chosen === undefined ? (units.length === 1 ? units[0]!.name : null) : chosen
   const quiet = units.filter(isQuiet)
   const loud = units.filter((u) => !isQuiet(u))
@@ -125,7 +123,6 @@ export function ViewPlan({
     rows.current.get(name)?.focus()
   }
 
-  /** Open a unit on one action's tab, as a segment of its bar does. */
   const openOn = (name: string, tab: TabKey) => {
     setTabs({ ...tabs, [name]: tab })
     setChosen(name)

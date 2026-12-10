@@ -1,10 +1,8 @@
 /**
- * Check: runs a script that checks something, written in its `command` prop
- * or in the file its `path` names, and ends by the script's exit code: 0
- * passes, 2 is a warning, any other fails (`endWithExitCode`). It is a
- * script task (`@runbooks/core/domain/exec/scriptTask`), which says how the
- * script runs, as Command is; a Check differs from a Command only in its
- * words and its `warnMessage`.
+ * A script task (`@runbooks/core/domain/exec/scriptTask`), which says how the
+ * script runs, as Command is. It ends by the script's exit code: 0 passes, 2
+ * is a warning, any other fails (`endWithExitCode`). A Check differs from a
+ * Command only in its words and its `warnMessage`.
  */
 import { Schema } from "effect"
 import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
@@ -25,7 +23,6 @@ import {
 const CheckProps = Schema.Struct({
   ...scriptProps,
   ...azureTenantsProp,
-  /** Its messages (`messages`): the window's status line says each in its status. */
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:

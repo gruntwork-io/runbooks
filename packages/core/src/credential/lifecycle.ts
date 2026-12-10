@@ -577,7 +577,6 @@ export const withWords = (
     Partial<Pick<CredentialError, "unmet" | "unmetMore" | "interaction">>,
 ): CredentialError => decodeError({ ...encodeError(error), ...words })
 
-/** What a RequirementNotMet's status says in the engine's own words. */
 const LACKS = "The signed-in identity does not hold what the block requires."
 
 /**

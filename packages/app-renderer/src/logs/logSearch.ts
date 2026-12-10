@@ -1,10 +1,9 @@
 /**
- * Search in a run's log, as today's log view searches it
- * (web/src/lib/logSearch.ts): over each line's text as the view draws it
- * (`shownText`), colours and backspaces applied, so the count covers every
- * line the view holds, whatever is on screen.
- * Lines are named by their place in the run's log (`LogPage.offset` on),
- * so a match keeps its place while lines arrive or older ones are dropped.
+ * Search in a run's log, as today's log view searches it: over each line's
+ * text as the view draws it (`shownText`), colours and backspaces applied, so
+ * the count covers every line the view holds, whatever is on screen. Lines are
+ * named by their place in the run's log (`LogPage.offset` on), so a match keeps
+ * its place while lines arrive or older ones are dropped.
  */
 import type { LogLine } from "@runbooks/core/protocol"
 import { shownText } from "./ansi.ts"

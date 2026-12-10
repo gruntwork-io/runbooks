@@ -15,9 +15,6 @@
  *   list; none opens the first listed, else Azure CLI. An id it has no
  *   method for, or no method listed, is a configuration error
  *   (`methodTab`, `methodList`), where today's block opened Azure CLI.
- * - The `cli` source finds the person's own `az` login, an Azure CLI login
- *   (`TIES`): a block whose `methods` leaves out Azure CLI may not list
- *   it, and by default looks in the environment only.
  * - `detectCredentials` lists where to look for a login first: a service
  *   principal in the environment (`"env"`), the environment under a
  *   prefix, the person's own `az` login (`"cli"`), and a block's outputs
@@ -33,21 +30,8 @@
  *   form as of its latest Submit. A change to a value a sign-in prop reads
  *   starts the block over; one only its title or description reads does
  *   not.
- * - `tenantId` pins the tenant, by id or domain, and fills in each tab's
- *   Tenant ID; `subscriptionId` pins the subscription, by id or name. A
- *   login that can't reach a pinned one is refused, and one that can needs
- *   no confirmation. `requiredRoles` are the roles the principal must
- *   hold, each at an ARM scope or the chosen subscription (the plugin's
- *   rule when it names no scope).
- * - `cloud` names the Azure cloud, `public` or `usgovernment`, which the
- *   request sends as the plugin's `cloud` setting: the plugin runs `az
- *   cloud set` in the block's own `az` folder before it signs in, and in
- *   its copy of a detected `az login`. A blank one sets nothing, and one
- *   that reads a value is checked once filled, as `defaultTab` is.
- * - Its outputs are identity: the cloud, the tenant, the subscription, the
- *   client id of a service principal, the principal's name, object id and
- *   kind, and the sign-in method. The secret, the certificate, and the
- *   `az` login's folder reach a run only through `envFrom`.
+ * - Its outputs are identity. The secret, the certificate, and the `az`
+ *   login's folder reach a run only through `envFrom`.
  */
 import { Option, Schema } from "effect"
 import {
@@ -139,7 +123,6 @@ const OWN_TENANT_KEYS = ["ID", "NAME"]
 /** The provider's level whose targets the tenant roles name. */
 const TENANT_LEVEL = "tenant"
 
-/** A tenant ID: a GUID. */
 const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 
 /** A label of a domain name: letters, digits and hyphens, not starting or ending with one. */
@@ -156,13 +139,10 @@ export const tenantIdProblem = (id: string): string | undefined =>
     ? undefined
     : "is not a tenant ID or a domain name"
 
-/** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["cli", "device_code", "service_principal"] as const
 
-/** The tab the block opens on without `defaultTab` or `methods`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "cli"
 
-/** Each method's tab, by its id. */
 const LABELS = {
   cli: "Azure CLI",
   device_code: "Device Code",
@@ -224,7 +204,6 @@ const Prefix = Schema.String.check(
   }),
 )
 
-/** Where to look for a login. */
 const Source = Schema.Union([
   Schema.Literals(["env", "cli"]),
   Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Prefix) }) }),
@@ -337,7 +316,6 @@ const sourceOf = (source: typeof Source.Type): DetectSource => {
   return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
 }
 
-/** The roles it requires, each named, its scope trimmed; a role with no name requires nothing. */
 const rolesOf = (p: AzureAuthProps) =>
   (p.requiredRoles ?? []).flatMap(({ role, scope }) => {
     const name = given(role)

@@ -1,8 +1,7 @@
 /**
- * The session's name, as today's title bar has it (web/src/components/
- * layout/SessionName.tsx): a pill, which says "Rename session" on hover. A
- * click on it, or File > Rename Session… (`onRenameRequest`), turns it into
- * a field. Enter renames the session, and
+ * The session's name, as today's title bar has it: a pill, which says "Rename
+ * session" on hover. A click on it, or File > Rename Session…
+ * (`onRenameRequest`), turns it into a field. Enter renames the session, and
  * Escape or clicking elsewhere keeps the name. The field lowercases what is
  * typed, and says why a name is refused, in the engine's words
  * (`sessionNameProblem`) for one it can check itself.

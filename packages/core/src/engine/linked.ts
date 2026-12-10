@@ -275,10 +275,6 @@ function loopFrom(
   return walk(name, [])
 }
 
-// ---------------------------------------------------------------------------
-// A template's parts
-// ---------------------------------------------------------------------------
-
 /** What a part reads, which names it: a field, a block's output, or, for one that computes, the fields it uses. */
 export type PartSource =
   /** `.Name`, `.inputs.Name`, or a map field's key: `.Tags.env`. */
@@ -451,10 +447,6 @@ function outputsIn(
     ),
   ]
 }
-
-// ---------------------------------------------------------------------------
-// What a template comes to
-// ---------------------------------------------------------------------------
 
 /**
  * A value with each template string in it as its pieces, each part with
@@ -663,7 +655,6 @@ function readsSecret(part: Extract<NumberedPiece, { _tag: "Part" }>, reads: Read
   )
 }
 
-/** The part as it stands in the value: what was entered in its place, else what it comes to. */
 const standsFor = (part: PartRead): Linked<Held<string>> =>
   part.entered === undefined ? part.comesTo : { _tag: "Ready", value: part.entered }
 
@@ -717,7 +708,6 @@ const UNRENDERED: Extract<Linked<never>, { _tag: "Failed" }> = {
   cause: "unrendered",
 }
 
-/** What a template that would come to more than the most a form's values may hold comes to. */
 const TOO_LONG = failed(
   `would come to more than ${LIMITS.maxValuesChars} characters, the most a form's values may hold`,
 )
@@ -980,7 +970,6 @@ function shapeText(shape: Shape): FieldValue {
   }
 }
 
-/** Each template string of a shape, in order. */
 function templatesIn(shape: Shape): ReadonlyArray<Extract<Shape, { _tag: "Pieces" }>> {
   switch (shape._tag) {
     case "Plain":

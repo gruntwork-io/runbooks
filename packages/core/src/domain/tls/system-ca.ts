@@ -1,6 +1,4 @@
 /**
- * System-trust TLS domain module.
- *
  * `installSystemTrust` unions the launch-time bundled-defaults snapshot with
  * OS-installed roots plus any extra PEMs (the custom CA file's
  * certificates), dedupes, and installs the result as the process-default CA
@@ -30,10 +28,6 @@ import { VCS_TOKEN_ENV_VARS } from "../vcs/redact.ts"
 import { SpawnError, SystemCaReadError } from "../../errors/index.ts"
 import type { VcsTransportErrorKind } from "../../errors/index.ts"
 import { errorMessage } from "../../errors/message.ts"
-
-// ---------------------------------------------------------------------------
-// Trust installation
-// ---------------------------------------------------------------------------
 
 export interface CaSources {
   /** The startup snapshot of getCACertificates("default") — never re-read
@@ -83,10 +77,6 @@ export const installSystemTrust = (
     io.setCAs(dedupePems([...defaults, ...system, ...extraPems]))
     return { defaults: defaults.length, system: system.length, extra: extraPems.length }
   })
-
-// ---------------------------------------------------------------------------
-// Cold out-of-process system-store read (the mid-session refresh mechanism)
-// ---------------------------------------------------------------------------
 
 /**
  * How long the cold read's child has for its output, and again for its
@@ -230,10 +220,6 @@ export const coldReadSystemPems = (
     }
     return parsed
   })
-
-// ---------------------------------------------------------------------------
-// TLS / network error classification (the misdiagnosis fix's foundation)
-// ---------------------------------------------------------------------------
 
 /** Fixed by trusting the chain's authority: the message says where to add it ("tls"). */
 const TLS_TRUST_CODES = new Set([

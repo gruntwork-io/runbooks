@@ -84,7 +84,6 @@ export function blocksIn(registry: Registry): ReadonlyArray<AnyBlock> {
   return [...found.values()]
 }
 
-/** Each file under `folder`, by its path from it. */
 const filesUnder = (folder: string) =>
   readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((name) =>
     statSync(path.join(folder, name)).isFile(),

@@ -46,23 +46,19 @@ import { markedOneLine } from "@runbooks/core/document/invisible"
 import { bugInRunbooksError } from "@runbooks/core/errors/bug"
 import type { Approval, ApprovalTarget, CredentialApproval } from "@runbooks/core/protocol"
 
-/** `target`, its name a line (`shownTargetName`). */
 const targetForAgent = (target: Target): Target => ({
   ...target,
   name: shownTargetName(target.name),
 })
 
-/** `target`, as a level chose it: a target, or none. */
 const chosenForAgent = (target: Target | null): Target | null =>
   target === null ? null : targetForAgent(target)
 
-/** `chosen`, a target or none at each level by name, each target's name a line. */
 const chosenAtLevels = (
   chosen: Readonly<Record<string, Target | null>>,
 ): Record<string, Target | null> =>
   Object.fromEntries(Object.entries(chosen).map(([level, at]) => [level, chosenForAgent(at)]))
 
-/** `identity` with its principal and each target's name a line, and each warning cut to a page and marked as a line. */
 const identityForAgent = (identity: Identity): Identity => ({
   ...identity,
   principal: shownTargetName(identity.principal),
@@ -80,7 +76,6 @@ type Ready = Extract<CredentialState, { readonly _tag: "Ready" }>
 type SignedOut = Extract<CredentialState, { readonly _tag: "SignedOut" }>
 type Reach = NonNullable<Ready["reach"]>
 
-/** A sign-in's prompts: its page cut to a page and marked as a line, and its code a line (`shownTargetName`). */
 const promptsForAgent = <State extends { readonly url?: string; readonly code?: string }>(
   state: State,
 ): State => ({
@@ -89,7 +84,6 @@ const promptsForAgent = <State extends { readonly url?: string; readonly code?: 
   ...(state.code === undefined ? {} : { code: shownTargetName(state.code) }),
 })
 
-/** `rows`, each row's name a line. */
 const reachForAgent = (rows: Reach): Reach =>
   rows.map((row) => (row.name === undefined ? row : { ...row, name: shownTargetName(row.name) }))
 

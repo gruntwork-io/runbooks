@@ -152,28 +152,24 @@ const NOT_ABSOLUTE = Option.toArray(
 const GitCloneProps = Schema.Struct({
   /** Today's default title, "Clone Repository", is gone: every GitClone names itself. */
   title: requiredTitle('name it, such as title="Clone the infrastructure repository"'),
-  /** The git credential block whose token the clone sends to its host (capability `git-credential`). */
   gitAuthId: Schema.optionalKey(
     BlockId.annotate({
       description:
         "ID of a git credential block, such as a GitAuth, whose token the clone sends when it signed in to the URL's host: only to that host, and only over HTTPS. The block can't run until that block is done.",
     }),
   ),
-  /** The repository's URL, the form's starting Git URL. */
   prefilledUrl: Schema.optionalKey(
     Schema.String.annotate({
       description:
         "The form's starting Git URL: the repository to clone, such as `https://github.com/acme/infra` or `git@github.com:acme/infra.git`.",
     }),
   ),
-  /** The branch or tag to clone. Empty: the remote's default branch. */
   prefilledRef: Schema.optionalKey(
     Schema.String.annotate({
       description:
         "The form's starting Ref: the branch or tag to clone. Empty: the repository's default branch.",
     }),
   ),
-  /** One folder of the repository to check out (sparse checkout). Empty or `.`: all of it. */
   prefilledRepoPath: Schema.optionalKey(
     Schema.String.check(
       Schema.makeFilter((written: string) =>
@@ -186,21 +182,18 @@ const GitCloneProps = Schema.Struct({
         "The form's starting Repo Path: the one folder of the repository to check out, such as `modules/vpc`, in a sparse clone. Empty or `.`: all of it. An absolute path, or one with a `..` part, is a configuration error.",
     }),
   ),
-  /** Where the clone goes, in the working folder. Empty: a folder named for the repository. */
   prefilledLocalPath: Schema.optionalKey(
     WorkingFolderPath.annotate({
       description:
         "The form's starting Local Path: where the clone goes, relative to the session's working folder, such as `infra-live`. Empty: a folder named for the repository. An absolute path, one that leads out of the working folder or is the working folder itself, or one that names a `.git` folder is a configuration error.",
     }),
   ),
-  /** A checkout already in the working folder. It starts the block on the local source. */
   prefilledRepoDir: Schema.optionalKey(
     CheckoutFolderPath.annotate({
       description:
         "The form's starting Local Checkout: the top folder of a checkout already in the session's working folder, relative to it, refused as `prefilledLocalPath` is. One that holds a folder starts the block on the local source. A checkout anywhere else is adopted: the person sets Adopt Checkout to its full path.",
     }),
   ),
-  /** The source the block starts on. Absent: `local` with `prefilledRepoDir`, else `clone`. */
   source: Schema.optionalKey(
     Schema.Literals(SOURCES).annotate({
       description:
@@ -215,10 +208,6 @@ const GitCloneProps = Schema.Struct({
       default: false,
     }),
   ),
-  /**
-   * Whether the Files panel lists the repository (`listsRepository`). The
-   * engine registers the repository either way, for the blocks that name it.
-   */
   showFileTree: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
@@ -229,7 +218,6 @@ const GitCloneProps = Schema.Struct({
 })
 export type GitCloneProps = typeof GitCloneProps.Type
 
-/** The prop that names another block: `gitAuthId`, the git credential the clone sends. */
 const references = { gitAuthId: "git-credential" } as const
 
 /** What GitClone's run gets of the block its props name, as `defineTask` gives it. */
@@ -495,9 +483,7 @@ export const gitClone = defineTask({
     input,
   ): Stream.Stream<CloneEvent, TaskFailed, FileSystem | GitClient | LookupServices> =>
     runGitClone(input),
-  // What a run found, for the view's done summary: its files and its folder, and a local checkout's remote.
   findings: CloneFindings,
-  // What the repository browsers list, asked by the person's click.
   lookup: browseLookup,
   // The whole run, a sparse clone's steps and an adoption's clone included. A local checkout's
   // run asks git a few questions, each stopped at 30 seconds, so it ends long before.

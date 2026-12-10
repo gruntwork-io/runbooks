@@ -278,7 +278,6 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
   sensitive,
 }: RunEnvLayers) {
   const env = new Map(base)
-  /** The source that set each variable a source set. */
   const setBy = new Map<string, BlockId>()
   const conflicts: EnvConflict[] = []
   for (const source of sources) {
@@ -305,7 +304,6 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
     (name) => sensitive.has(name),
   )
   if (tooLarge !== undefined) return yield* Effect.fail(tooLarge)
-  // The block that gave each variable a source set, but one the block's own `env` set over.
   const givenBy: ReadonlyMap<string, BlockId> = new Map(
     [...setBy].filter(([name]) => !Object.hasOwn(own, name)),
   )
@@ -315,7 +313,6 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
 const BASE = { layer: "the base environment" } as const
 const OWN = { layer: "the block's env" } as const
 
-/** Where a variable of a run's environment came from: the block that gave it, or another layer. */
 type Origin = BlockId | typeof BASE | typeof OWN
 
 /**

@@ -692,12 +692,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         }
         /** Each session id's entry: the open sessions in the order they opened. */
         const entries = new Map<SessionId, SessionEntry>()
-        /** The open session `session`'s entry, being replaced or not. */
         const openOf = (session: SessionId): OpenEntry | undefined => {
           const entry = entries.get(session)
           return entry?._tag === "Open" || entry?._tag === "Replacing" ? entry.open : undefined
         }
-        /** Every open session's entry, in the order they opened. */
         const openEntries = (): ReadonlyArray<OpenEntry> =>
           Array.from(entries.values()).flatMap((entry) =>
             entry._tag === "Open" || entry._tag === "Replacing" ? [entry.open] : [],
@@ -845,11 +843,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }),
           )
 
-        /** What a session that replaces `replacing` opens in: its watch mode, or `off`. */
         const replacedWatch = (replacing: SessionId | undefined): WatchMode =>
           (replacing === undefined ? undefined : openOf(replacing)?.watch) ?? "off"
 
-        /** Closes `replaced`, which the session `opened` replaces, once it opened, and gives `opened`. */
         const replace = <A extends { readonly _tag: string }>(
           opened: A,
           replaced: { readonly id: SessionId; readonly found: Session } | undefined,
@@ -930,7 +926,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return repository.path
           })
 
-        /** Refuses an agent a command only a person sends (`PERSON_ONLY`). */
         const personOnly = (command: PersonOnly) =>
           Effect.gen(function* () {
             const { origin } = yield* Caller
@@ -952,7 +947,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             }),
           )
 
-        /** Reads the session's runbook from disk, and reloads the session with it. */
         const reloadOf = (session: Session, from: ReloadFilesFrom) =>
           Effect.flatMap(
             load(session.summary().path).pipe(
@@ -963,7 +957,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             (read) => session.reload(read, from),
           )
 
-        /** Reads `paths` from disk, and gives the session what it read. */
         const filesChangedOf = Effect.fnUntraced(function* (
           session: Session,
           paths: ReadonlyArray<RunbookPath>,
@@ -978,7 +971,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           yield* session.filesChanged(facts)
         })
 
-        /** What a session opened in `mode` runs to watch its runbook, if anything. */
         const watcherOf = (file: string, mode: WatchMode) =>
           mode === "off"
             ? {}

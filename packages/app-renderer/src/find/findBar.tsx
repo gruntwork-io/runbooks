@@ -1,6 +1,5 @@
 /**
- * The find bar: find in page, as today's app has it
- * (web/src/components/layout/FindBar.tsx).
+ * The find bar: find in page, as today's app has it.
  *
  * - Find… (Cmd/Ctrl+F, or `find` and `findInPage` in commands.ts) opens it,
  *   or puts focus back in its input, with its text selected. It keeps its
@@ -39,7 +38,6 @@ import {
   scrollRangeIntoView,
 } from "./matches.ts"
 
-/** How long a change to the page waits before the matches are counted again. */
 const RECOUNT_DELAY_MS = 150
 
 const WAITS_ATTRIBUTE = "data-find-bar-waits"

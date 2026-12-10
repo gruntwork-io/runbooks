@@ -5,7 +5,6 @@
 import { Function } from "effect"
 import type { BlockNode, EdgeSource, RunbookDocument } from "../document/document.ts"
 
-/** Whether `node`'s block declares that what it gives stands outside the session (`outsideState`). */
 const declaresOutsideState = (node: BlockNode): boolean => {
   switch (node.class) {
     case "task":

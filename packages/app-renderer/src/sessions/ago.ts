@@ -1,6 +1,5 @@
 /**
- * When something happened, as a person says it, as today's app's
- * web/src/lib/relativeTime.ts says it.
+ * When something happened, as a person says it, as today's app says it.
  */
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE

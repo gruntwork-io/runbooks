@@ -1,8 +1,7 @@
 /**
- * The system package's palette commands that main runs, as today's
- * palette has them (web/src/components/layout/CommandPalette.tsx): Open
- * Runbook…, and installing and uninstalling the `runbooks` command. Each
- * sends its app command (`openRunbook`, `installCli`, `uninstallCli`), and
+ * The system package's palette commands that main runs, as today's palette has
+ * them: Open Runbook…, and installing and uninstalling the `runbooks` command.
+ * Each sends its app command (`openRunbook`, `installCli`, `uninstallCli`), and
  * main runs its menu item's own action, which shows how it went in the
  * OS's dialogs. A command the engine didn't take goes to the console, as
  * today's does. Open from URL…, after Open Runbook…, opens the window's

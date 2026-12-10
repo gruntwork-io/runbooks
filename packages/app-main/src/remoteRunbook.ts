@@ -1,8 +1,7 @@
 /**
  * The runbook a remote source names (`isRemoteSource` in the core): a GitHub
  * or GitLab browser URL, or a go-getter source. It is cloned, and opened from
- * the clone. The old app's `electron/main/remote.ts`, with the same steps,
- * hints and failures.
+ * the clone, as the old app did it, with the same steps, hints and failures.
  *
  * - Each clone gets a folder of its own, readable by its owner only, in the
  *   clones folder under the app's user data folder (`clonesFolder`). A failed
@@ -38,10 +37,6 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
 import { LAYOUT_FOLDER } from "./system/userData.ts"
-
-// ---------------------------------------------------------------------------
-// Why a clone failed, and what the user can do about it
-// ---------------------------------------------------------------------------
 
 /**
  * The environment variables that give `host` a token and the CLI login that
@@ -102,9 +97,9 @@ type Transport = "https" | "http" | "ssh"
 
 /**
  * What a failed clone or ref lookup tells the user, from why git failed
- * (`gitFailureOf`, the reading every git caller shares). The auth hints are the
- * Go CLI's (beta-v0.9.0 cmd/remote_open.go classifyCloneError), but the
- * command ends the hint, in no quotes of its own: its host may be quoted
+ * (`gitFailureOf`, the reading every git caller shares). The auth hints are
+ * the Go CLI's, but the command ends the hint, in no quotes of its own: its
+ * host may be quoted
  * (`authHintForHost`), and a copy that took a quote around it with it
  * would leave the host bare.
  *
@@ -217,10 +212,6 @@ function stderrOf(failure: GitError | SpawnError): string {
   return `${failure.command} could not start: ${failure.cause instanceof Error ? failure.cause.message : String(failure.cause)}`
 }
 
-// ---------------------------------------------------------------------------
-// The clones folder
-// ---------------------------------------------------------------------------
-
 /** The folder, in the app's user data folder `userData`, that holds every clone. */
 export const clonesFolder = (userData: string): string =>
   path.join(userData, LAYOUT_FOLDER, "clones")
@@ -253,10 +244,6 @@ function cloneDirName(repo: string): string {
 
 /** Who reads a clone's folder: its owner only. The repo may be private. */
 const CLONE_FOLDER_MODE = 0o700
-
-// ---------------------------------------------------------------------------
-// Opening a remote source
-// ---------------------------------------------------------------------------
 
 /**
  * Clones the repository `source` names into a folder of its own in `clones`
@@ -350,7 +337,6 @@ export const resolveRemoteRunbook = (
         })
         .pipe(Effect.catch(failWithHint))
 
-      // A folder opens its runbook.mdx, a file opens as it is.
       const target = inRepo ? path.join(dest, inRepo) : dest
       if (!(yield* fs.exists(target))) {
         return yield* new RemoteSourceError({

@@ -7,7 +7,7 @@ import { markedOneLine } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { ScriptText } from "../scriptText.tsx"
 
-/** How long the check mark shows, as today's Files panel (LocalPathRow.tsx, CollapsibleFileHeader.tsx). */
+/** How long the check mark shows, as today's Files panel. */
 const COPIED_FOR = { copiedForMs: 1500 }
 
 /**
@@ -46,7 +46,7 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
 }
 
 /**
- * The folder, as today's panel shows it (LocalPathRow.tsx), beside a folder
+ * The folder, as today's panel shows it, beside a folder
  * icon: its name in the folder `within` names (`session/generated`), or
  * `./` when the caller names none (`./infra`); and a button that copies
  * its full path, as it is. A clone's folder is the runbook author's text,

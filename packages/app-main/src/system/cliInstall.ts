@@ -30,9 +30,8 @@
  * Electron app; the exported entry points take the app's `CliHost`, which
  * main.ts reads from `app` and `process`.
  *
- * Ported from the old app's electron/main/cli-install.ts. The launchers it
- * writes are the same, byte for byte, so either app takes the other's for
- * its own.
+ * The launchers it writes are the old app's, byte for byte, so either app
+ * takes the other's for its own.
  */
 import { execFile as execFileCb } from "node:child_process"
 import * as fs from "node:fs"
@@ -62,10 +61,6 @@ export const LAUNCHER_MARKER =
 // A launcher is a few hundred bytes. Anything much larger (the Go CLI is tens
 // of megabytes) is not ours, and is not worth reading to find that out.
 const MAX_LAUNCHER_BYTES = 64 * 1024
-
-// ---------------------------------------------------------------------------
-// What the launcher runs
-// ---------------------------------------------------------------------------
 
 export interface LaunchTargetInput {
   platform: NodeJS.Platform
@@ -114,10 +109,6 @@ export function resolveLaunchTarget(input: LaunchTargetInput): string {
 
   return input.execPath
 }
-
-// ---------------------------------------------------------------------------
-// Launcher contents
-// ---------------------------------------------------------------------------
 
 /** Quote a string for a POSIX shell: wrap in single quotes, escape embedded ones. */
 export function shellSingleQuote(value: string): string {
@@ -201,10 +192,6 @@ export function renderWindowsLauncher(target: string, localAppData?: string): st
   })
 }
 
-// ---------------------------------------------------------------------------
-// What is already at the launcher path
-// ---------------------------------------------------------------------------
-
 export interface LauncherProbe {
   /** False when nothing exists at the path. */
   present: boolean
@@ -253,10 +240,6 @@ export function classifyLauncher(probe: LauncherProbe, expected: string): Launch
   if (probe.content === expected) return "installed"
   return isRunbooksLauncher(probe) ? "stale" : "occupied"
 }
-
-// ---------------------------------------------------------------------------
-// macOS / Linux: writing into /usr/local/bin
-// ---------------------------------------------------------------------------
 
 /**
  * Quote a string as an AppleScript literal.
@@ -384,10 +367,6 @@ const launcherDirShell =
     await execFile(file, args)
   }
 
-// ---------------------------------------------------------------------------
-// Windows
-// ---------------------------------------------------------------------------
-
 /**
  * On Windows the launcher is written to a user-local directory and that
  * directory is added to the user's PATH.
@@ -396,10 +375,6 @@ function getWindowsInstallDir(env: NodeJS.ProcessEnv): string {
   const localAppData = env.LOCALAPPDATA || path.join(env.USERPROFILE || "", "AppData", "Local")
   return path.join(localAppData, "Runbooks", "bin")
 }
-
-// ---------------------------------------------------------------------------
-// Check
-// ---------------------------------------------------------------------------
 
 function currentLaunchTarget(host: CliHost): string {
   return resolveLaunchTarget(host)
@@ -449,10 +424,6 @@ export async function checkCliInstall(host: CliHost): Promise<CliInstallStatus> 
   }
 }
 
-// ---------------------------------------------------------------------------
-// Install
-// ---------------------------------------------------------------------------
-
 export async function installCli(host: CliHost): Promise<{ ok: true; symlinkPath: string }> {
   const target = currentLaunchTarget(host)
 
@@ -481,14 +452,12 @@ async function installWindows(
   fs.mkdirSync(installDir, { recursive: true })
   fs.writeFileSync(launcherPath, currentLauncherContent(host, target), "utf8")
 
-  // Add to user PATH if not already present
   await addToWindowsPath(installDir)
 
   return { ok: true as const, symlinkPath: launcherPath }
 }
 
 async function addToWindowsPath(dir: string): Promise<void> {
-  // Read current user PATH from the registry
   const { stdout } = await execFile("reg", ["query", "HKCU\\Environment", "/v", "Path"]).catch(
     () => ({ stdout: "" }),
   )
@@ -496,7 +465,7 @@ async function addToWindowsPath(dir: string): Promise<void> {
   const match = stdout.match(/Path\s+REG_(?:EXPAND_)?SZ\s+(.*)/i)
   const currentPath = match ? match[1]!.trim() : ""
 
-  // Check if already present (case-insensitive on Windows)
+  // Case-insensitive on Windows.
   const entries = currentPath.split(";").map((e) => e.toLowerCase())
   if (entries.includes(dir.toLowerCase())) {
     return
@@ -527,10 +496,6 @@ async function addToWindowsPath(dir: string): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Uninstall
-// ---------------------------------------------------------------------------
-
 /** `removed` is false when there was no launcher to remove. */
 export async function uninstallCli(host: CliHost): Promise<{ ok: true; removed: boolean }> {
   if (host.platform === "win32") {
@@ -544,13 +509,11 @@ async function uninstallWindows(host: CliHost): Promise<{ ok: true; removed: boo
   const installDir = getWindowsInstallDir(host.env)
   const launcherPath = path.join(installDir, WINDOWS_LAUNCHER_NAME)
 
-  // Remove the launcher
   const removed = fs.existsSync(launcherPath)
   if (removed) {
     fs.unlinkSync(launcherPath)
   }
 
-  // Remove from user PATH
   await removeFromWindowsPath(installDir)
 
   return { ok: true as const, removed }

@@ -164,10 +164,6 @@ async function run(argv: ReadonlyArray<string>, context: Context): Promise<numbe
   }
 }
 
-// ---------------------------------------------------------------------------
-// Arguments and the lock
-// ---------------------------------------------------------------------------
-
 const HOST_OS: Readonly<Record<string, string>> = {
   darwin: "darwin",
   linux: "linux",
@@ -219,15 +215,10 @@ const cliAsset = (platform: Platform) => {
   return `boilerplate_${os}_${arch}${os === "windows" ? ".exe" : ""}`
 }
 
-/** Each release asset the lock pins, with its hash. */
 const pinnedAssets = (lock: BoilerplateLock): ReadonlyArray<readonly [string, string]> => [
   ...Platform.literals.map((platform) => [cliAsset(platform), lock.cli[platform]] as const),
   ...WASM_FILES.map((file) => [file, lock.wasm[file]] as const),
 ]
-
-// ---------------------------------------------------------------------------
-// fetch
-// ---------------------------------------------------------------------------
 
 interface Wanted {
   readonly asset: string
@@ -307,10 +298,6 @@ async function fetchBoilerplate(
   }
 }
 
-// ---------------------------------------------------------------------------
-// The release, as GitHub's API describes it: pins and bump
-// ---------------------------------------------------------------------------
-
 type Digests =
   | {
       readonly kind: "done"
@@ -319,7 +306,6 @@ type Digests =
     }
   | { readonly kind: "failed"; readonly problem: string }
 
-/** Each asset of the release `version` names, with the digest the API gives for it. */
 async function releaseDigests(context: Context, version: string): Promise<Digests> {
   const tag = `v${version}`
   const release = `${REPO} ${tag}`

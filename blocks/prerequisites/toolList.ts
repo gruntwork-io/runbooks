@@ -74,13 +74,11 @@ const TOOL_KEYS = ["name", "description", "version", "versionArgs", "install", "
 
 const ANY_OF_KEYS = ["anyOf", "description", "optional"]
 
-/** A problem in the YAML, at its path from the YAML's root, as a schema filter reports one. */
 interface Issue {
   readonly path: ReadonlyArray<string | number>
   readonly issue: string
 }
 
-/** What the YAML holds: its list, of the entries that read, and each problem in it. */
 interface Read {
   readonly list: ToolList
   readonly issues: ReadonlyArray<Issue>
@@ -109,7 +107,6 @@ export type ListText = "description" | "install"
 export const textKey = (place: ReadonlyArray<number>, text: ListText): string =>
   [...place, text].join(".")
 
-/** A tool's markdown texts, at `place`, by `textKey`. */
 const toolTexts = (tool: Tool, place: ReadonlyArray<number>): ReadonlyArray<[string, string]> => [
   ...(tool.description === undefined
     ? []
@@ -194,7 +191,6 @@ export function checkCommands(list: ToolList): string {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** Reads the YAML's tools, and every problem in them, in one pass. */
 function readToolList(data: unknown): Read {
   const issues: Issue[] = []
   const requirements: Requirement[] = []
@@ -221,7 +217,6 @@ function readToolList(data: unknown): Read {
   return { list: { requirements }, issues }
 }
 
-/** The `tools:` list's entry at `path`: a tool, or an `anyOf` list of tools. */
 function readRequirement(
   entry: unknown,
   path: ReadonlyArray<string | number>,

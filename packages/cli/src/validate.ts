@@ -44,7 +44,6 @@ const check = (
     }),
   )
 
-/** The report as a person reads it. */
 function text(report: ValidateReport, cwd: string): string {
   const lines: string[] = []
   for (const { path, errors, warnings } of report.runbooks) {

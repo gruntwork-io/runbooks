@@ -1,7 +1,7 @@
 /**
  * Tool versions, and the constraints a <Prerequisites> block checks them
  * against, which a runbook's front matter also requires versions of Runbooks
- * with (src/runbooks-version.ts). Shared by the main process, the renderer and
+ * with. Shared by the main process, the renderer and
  * the test CLI, so it has no imports.
  *
  * A version is its numbers: 1.29.1 in "v1.29.1-eks-508b6b3". Anything after

@@ -51,7 +51,6 @@ const unavailable = (message: string) => faultAnswer({ _tag: "AppUnavailable", m
 
 const decodeEndpoint = Schema.decodeUnknownExit(AgentEndpoint)
 
-/** The endpoint `text` names, or undefined when it names none. */
 function endpointOf(text: string): AgentEndpoint | undefined {
   let json: unknown
   try {

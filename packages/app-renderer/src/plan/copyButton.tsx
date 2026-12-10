@@ -1,12 +1,12 @@
 /**
- * View Plan's copy buttons, as today's (CopyIconButton.tsx, which View Plan
- * shares with the title bar): an icon, named by what it copies. Hovering or
- * focusing it says what it copies, and a click copies it and says so, with
- * a check mark, for a moment, whether or not the pointer is still on it.
- * Where today's says nothing when the clipboard refuses, this one says why,
- * as the window's other copy buttons do. What it copies is the plan's own
- * text, so it says it with each invisible character marked, as one line
- * (`markedOneLine`), the start of it when it is long, and copies it as it is.
+ * View Plan's copy buttons, as today's, which View Plan shares with the title
+ * bar: an icon, named by what it copies. Hovering or focusing it says what it
+ * copies, and a click copies it and says so, with a check mark, for a moment,
+ * whether or not the pointer is still on it. Where today's says nothing when
+ * the clipboard refuses, this one says why, as the window's other copy buttons
+ * do. What it copies is the plan's own text, so it says it with each invisible
+ * character marked, as one line (`markedOneLine`), the start of it when it is
+ * long, and copies it as it is.
  */
 import { CheckIcon, Copy } from "lucide-react"
 import { useState } from "react"

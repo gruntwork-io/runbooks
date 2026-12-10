@@ -15,11 +15,6 @@
  *   e2e runs on one machine do not collide (`agentPort`).
  * - The endpoint's files an earlier run left, as a crash does, are removed
  *   when it starts, before access is read.
- * - A listener that cannot start, as when another app holds the port, is
- *   logged, and the app goes on without it.
- * - It says where agents reach the app (`AgentListener`), which the engine
- *   serves the window (`WatchAgentListener`): listening at its URL, unable
- *   to and why, or, once access is off and it has stopped, not listening.
  */
 import { randomBytes } from "node:crypto"
 import path from "node:path"

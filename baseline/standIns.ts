@@ -18,7 +18,6 @@ import {
 import type { Registry } from "@runbooks/blocks-core/registry"
 import * as registry from "@runbooks/blocks"
 
-/** Props as written: the stand-in takes any. */
 const AnyProps = Schema.Record(Schema.String, Schema.Unknown)
 type AnyProps = typeof AnyProps.Type
 

@@ -1,16 +1,10 @@
 /**
  * Finish: the end of a runbook. Its markdown children are the author's next
- * steps, and take no form of their own (`ownForm: false`): an `<Inputs>`
- * in them is a block of its own. A click on Finish runs its final check, a
- * script written in its `command` prop or in the file its `path` names, and
- * ends by the script's exit code, as a Check does: 0 passes, 2 is a
- * warning, any other fails (`endWithExitCode`). A Finish with neither runs
- * nothing, and is done at once, and then runs no more until a reset
- * (`staysDone`). Its first clean pass, or a person's mark that it is
- * done (`MarkDone`), finishes the session (`finishesSession`), so the
- * runbook's next open starts a new one; a warning does not. It must have a
- * `title`. It is a script task
- * (`@runbooks/core/domain/exec/scriptTask`), as Command and Check are.
+ * steps, and take no form of their own (`ownForm: false`): an `<Inputs>` in
+ * them is a block of its own. Its first clean pass, or a person's mark that
+ * it is done (`MarkDone`), finishes the session (`finishesSession`), so the
+ * runbook's next open starts a new one; a warning does not. It is a script
+ * task (`@runbooks/core/domain/exec/scriptTask`), as Command and Check are.
  */
 import { Schema, Stream } from "effect"
 import { defineTask, requiredTitle, type ScriptSource } from "@runbooks/blocks-core/contract"
@@ -39,14 +33,12 @@ const FinishProps = Schema.Struct({
   ...scriptProps,
   /** Its heading, which it must have (`requiredTitle`): today's default, "Finish this runbook", is gone. */
   title: requiredTitle('name it, such as title="Finish this runbook"'),
-  /** Shown by the view, once the block passes (`shown`), above the frame's "Done". */
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
         'What the block says above the next steps once the runbook is finished, in place of "You finished this runbook!". Inline markdown.',
     }),
   ),
-  /** Its other messages (`messages`): the window's status line says each in its status. */
   warnMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -72,7 +64,6 @@ type FinishProps = typeof FinishProps.Type
 
 export const finish = defineTask({
   name: "Finish",
-  // It first shipped in v0.28.0 (73cda10c).
   since: "0.28.0",
   class: "task",
   props: FinishProps,

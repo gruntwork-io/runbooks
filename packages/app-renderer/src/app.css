@@ -1,10 +1,10 @@
 /*
  * The window's styles: Tailwind 4 with today's theme and UI kit
  * (packages/ui), and the runbook prose's github-markdown.css, as the old app
- * has them (web/src/css), with the walk's classes styled here. Vite builds
- * this into a stylesheet the page links, which the CSP's style-src 'self'
- * allows; it allows no inline style but the one Electron's <webview> puts in
- * its shadow root (WEBVIEW_STYLE, packages/app-main/src/contentSecurityPolicy.ts).
+ * has them, with the walk's classes styled here. Vite builds this into a
+ * stylesheet the page links, which the CSP's style-src 'self' allows; it
+ * allows no inline style but the one Electron's <webview> puts in its shadow
+ * root (WEBVIEW_STYLE, packages/app-main/src/contentSecurityPolicy.ts).
  */
 @import "tailwindcss" source("./");
 @import "../../ui/src/theme.css";
@@ -24,18 +24,18 @@
 
 @layer components {
   /*
-   * The window as today's app draws it (web/src/App.tsx, Header.tsx,
-   * MDXContainer.tsx): the title bar, then a pane that scrolls, holding the
-   * runbook in a card as tall as the pane at least. The card is
-   * `markdown-body` (runbook.tsx), so github-markdown.css draws its prose.
+   * The window as today's app draws it: the title bar, then a pane that
+   * scrolls, holding the runbook in a card as tall as the pane at least. The
+   * card is `markdown-body` (runbook.tsx), so github-markdown.css draws its
+   * prose.
    */
   .app {
     @apply flex h-full flex-col;
   }
   /*
-   * The title bar (titleBar.tsx), as today's Header.tsx draws it. The window
-   * has no frame, so it is dragged by the header, and by nothing in it a
-   * click or a hover is for: its buttons, a field, the runbook's name.
+   * The title bar (titleBar.tsx), as today's draws it. The window has no
+   * frame, so it is dragged by the header, and by nothing in it a click or a
+   * hover is for: its buttons, a field, the runbook's name.
    */
   .app-header {
     @apply relative z-10 flex min-h-16 w-full flex-none border-b border-border bg-bg-default p-4 font-semibold text-muted-foreground select-none;
@@ -70,7 +70,7 @@
   .title-bar-session-label {
     @apply hidden shrink-0 text-xs font-normal lg:inline;
   }
-  /* How far through the runbook the session is (progress.tsx), as today's RunbookProgress.tsx. */
+  /* How far through the runbook the session is (progress.tsx), as today's. */
   .title-bar-steps {
     @apply ml-1.5 hidden items-center border-l border-border pl-3 lg:flex;
   }
@@ -107,7 +107,6 @@
   .header-menu {
     @apply flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground;
   }
-  /* The command palette's keys, under its list (palette/palette.tsx). */
   .palette-keys {
     @apply flex items-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground;
   }
@@ -138,9 +137,9 @@
   }
 
   /*
-   * The welcome (welcome.tsx), as today's WelcomeScreen.tsx: the logo and a
-   * line in the middle of the pane, over a card for each way to open a
-   * runbook, and the app's version under them.
+   * The welcome (welcome.tsx), as today's: the logo and a line in the middle
+   * of the pane, over a card for each way to open a runbook, and the app's
+   * version under them.
    */
   /*
    * Centred as today's, in the window's height less 5rem from its top: the
@@ -209,7 +208,7 @@
 
   /*
    * What the window says of the runbook, above its body: as today's
-   * banners, a note (InstructionModeBanner.tsx) or a warning (Admonition's).
+   * banners, a note or a warning.
    */
   .instruction-mode,
   .ended {
@@ -233,7 +232,7 @@
 
   /*
    * The trust prompt (trustPrompt.tsx), as today's: a warning Admonition
-   * (web/src/components/mdx/Admonition) with a red confirm button.
+   * with a red confirm button.
    */
   .trust {
     @apply flex items-start gap-2;
@@ -300,12 +299,10 @@
   }
 
   /*
-   * A block's frame (frame.tsx), as today's blocks draw theirs
-   * (web/src/components/mdx/_shared/components/ScriptBlock.tsx,
-   * BoilerplateInputsForm.tsx, AwsAuth.tsx): a card tinted by the block's
-   * status, from the class, status and outcome the section carries. The
-   * frame sits in the runbook's markdown-body, so each rule that meets one of
-   * github-markdown.css's names the block too, to outrank it.
+   * A block's frame (frame.tsx), as today's blocks draw theirs: a card tinted
+   * by the block's status, from the class, status and outcome the section
+   * carries. The frame sits in the runbook's markdown-body, so each rule that
+   * meets one of github-markdown.css's names the block too, to outrank it.
    */
   .block {
     @apply relative mb-5 rounded-sm border border-border bg-muted p-4;
@@ -316,8 +313,8 @@
   }
   /*
    * A task's own form, written inside it (frame.tsx's `nested`), has no
-   * card of its own: its fields sit in the task's column, as today's
-   * Command draws its inline Inputs.
+   * card of its own: its fields sit in the task's column, as today's Command
+   * draws its inline Inputs.
    */
   .block .block[data-class="form"] {
     @apply mx-0 mt-0 mb-4 rounded-none border-0 bg-transparent p-0 shadow-none;
@@ -344,10 +341,10 @@
     @apply border-destructive/30 bg-destructive-muted;
   }
   /*
-   * A step the person marked done in instruction mode (frame.tsx's
-   * `marked`) is green whatever its status, as today's Instruction.tsx:
-   * they did it by hand. `[data-status]`, which every step has, puts it
-   * over a warning's and a running sign-in's tint.
+   * A step the person marked done in instruction mode (frame.tsx's `marked`) is
+   * green whatever its status, as today's: they did it by hand.
+   * `[data-status]`, which every step has, puts it over a warning's and a
+   * running sign-in's tint.
    */
   .block[data-status][data-completed="true"] {
     @apply border-success/30 bg-success-muted;
@@ -392,18 +389,17 @@
 
   /*
    * The header: the title, in today's muted bold, clear of the corner. At
-   * the card's top right, as today's (ScriptBlock.tsx, BoilerplateInputsForm.tsx),
-   * the id badge (blockIdBadge.tsx) and the fold button beside it.
+   * the card's top right, as today's, the id badge (blockIdBadge.tsx) and the
+   * fold button beside it.
    */
   .block-header {
     @apply mr-10 mb-2 flex min-h-6 items-center;
   }
   /*
-   * With no title it holds at most the icon, drawn in its column: it takes
-   * no room. A task's or a sign-in's first row is then a full-width box (a
-   * script, its variables), which keeps clear of the corner, as today's
-   * does (ScriptBlock.tsx's `clearIdLabel`); a form's first row is a
-   * field's short label.
+   * With no title it holds at most the icon, drawn in its column: it takes no
+   * room. A task's or a sign-in's first row is then a full-width box (a script,
+   * its variables), which keeps clear of the corner, as today's does; a form's
+   * first row is a field's short label.
    */
   .block-header:not(:has(> .block-title)) {
     @apply mb-0 min-h-0;
@@ -439,9 +435,9 @@
     @apply max-w-96 min-w-0 truncate font-medium text-popover-foreground;
   }
   /*
-   * Today's Mark as done (CompletionCheckbox.tsx), first in the corner. The
-   * corner is wider with it: the title keeps clear of it, and a block with
-   * no title keeps its header's row, so what is under starts below it.
+   * Today's Mark as done, first in the corner. The corner is wider with it: the
+   * title keeps clear of it, and a block with no title keeps its header's row,
+   * so what is under starts below it.
    */
   .block-mark {
     @apply flex cursor-pointer items-center gap-1 rounded px-1 text-xs whitespace-nowrap text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
@@ -458,14 +454,14 @@
   .block:has(> .block-corner > .block-mark) > .block-header:not(:has(> .block-title)) {
     @apply mb-2 min-h-6;
   }
-  /* Today's fold button (AutoCollapse.tsx). */
+  /* Today's fold button. */
   .block-fold {
     @apply cursor-pointer rounded px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
   }
   .block[data-folded="true"] > .block-header {
     @apply mb-0;
   }
-  /* Today's instruction-mode line over a ShowWhen's content (ShowWhen.tsx). */
+  /* Today's instruction-mode line over a ShowWhen's content. */
   .block-condition {
     @apply mb-2 text-sm text-muted-foreground italic;
   }
@@ -489,7 +485,7 @@
   .runbook-page:focus {
     outline: none;
   }
-  /* Today's chapter bar (ChapterNav.tsx): the kit's ghost buttons on a translucent bar. */
+  /* Today's chapter bar: the kit's ghost buttons on a translucent bar. */
   .page-bar {
     position: sticky;
     /* The pane's top padding (.app-main). */
@@ -534,7 +530,7 @@
   .page-contents-item[data-done] .page-steps {
     @apply text-success;
   }
-  /* Today's pager (ChapterNav.tsx's ChapterPager): a card for each way, under a rule. */
+  /* Today's pager: a card for each way, under a rule. */
   .page-links {
     @apply mt-10 flex gap-3 border-t border-border pt-6;
   }
@@ -566,8 +562,8 @@
   }
 
   /*
-   * The status in words, coloured as today's status lines, and what a
-   * blocked block waits for, as today's UnmetDependenciesWarning.tsx.
+   * The status in words, coloured as today's status lines, and what a blocked
+   * block waits for, as today's.
    */
   .block > .block-status {
     @apply mb-3 text-sm font-semibold text-muted-foreground;
@@ -603,7 +599,7 @@
   .block .block-blockers ul {
     @apply m-0 list-none p-0;
   }
-  /* Today's hint under "Waiting for input values" (UnmetDependenciesWarning.tsx). */
+  /* Today's hint under "Waiting for input values". */
   .block .block-blockers p.block-blockers-hint {
     @apply text-xs font-normal;
   }
@@ -654,16 +650,16 @@
     @apply mb-2 text-sm text-muted-foreground;
   }
 
-  /* A run's log, as today's ViewLogs.tsx draws it: light text on a dark box, whatever the theme, stderr as stdout. */
+  /* A run's log, as today's draws it: light text on a dark box, whatever the theme, stderr as stdout. */
   .block .block-log {
     @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
   }
   /*
-   * The foot (frame.tsx's Foot), as today's ScriptBlock.tsx draws it: its
-   * bars span the card, under the icon column too, and the column's rule
-   * stops above them. The rule is the card's to its bottom padding, so the
-   * foot covers it with the card's own tint: its gap above is its padding,
-   * not a margin, which would leave the rule showing.
+   * The foot (frame.tsx's Foot), as today's draws it: its bars span the card,
+   * under the icon column too, and the column's rule stops above them. The
+   * rule is the card's to its bottom padding, so the foot covers it with the
+   * card's own tint: its gap above is its padding, not a margin, which would
+   * leave the rule showing.
    */
   .block-foot {
     @apply relative flex flex-col gap-2 bg-inherit pt-4;
@@ -677,7 +673,7 @@
   .block-foot > .source-view {
     @apply mt-0;
   }
-  /* A run's log under its View Logs bar (logs/logView.tsx), as today's ViewLogs.tsx: one bordered box. */
+  /* A run's log under its View Logs bar (logs/logView.tsx), as today's: one bordered box. */
   .block .block-logs {
     @apply rounded-sm border border-border;
   }
@@ -691,9 +687,8 @@
     @apply rounded-none border-0 border-t;
   }
   /*
-   * The issues bar (issues.tsx), as today's ErrorSummaryBanner.tsx: under
-   * the title bar, centred over the window, red with an error, amber with
-   * warnings only.
+   * The issues bar (issues.tsx), as today's: under the title bar, centred over
+   * the window, red with an error, amber with warnings only.
    */
   .issues {
     @apply fixed top-15 left-1/2 z-50 flex w-max max-w-[min(42rem,calc(100%-2rem))] -translate-x-1/2 items-center justify-center gap-6 rounded-lg border border-warning/30 bg-warning-muted p-4 text-warning-foreground shadow-md;
@@ -753,9 +748,8 @@
     @apply hidden;
   }
   /*
-   * A log search's matches (logs/highlights.ts), in find in page's colours,
-   * as today's ViewLogs.css: fixed, with black text, to read on the log's
-   * dark box.
+   * A log search's matches (logs/highlights.ts), in find in page's colours, as
+   * today's: fixed, with black text, to read on the log's dark box.
    */
   ::highlight(runbooks-log-match) {
     background-color: #fde047; /* yellow-300 */
@@ -766,8 +760,8 @@
     color: #000;
   }
   /*
-   * A log line's colours (logs/terminalText.tsx: ansi-to-react's classes),
-   * as today's TerminalText.css: One Dark, for the log's dark box.
+   * A log line's colours (logs/terminalText.tsx: ansi-to-react's classes), as
+   * today's: One Dark, for the log's dark box.
    */
   .terminal-text code {
     font: inherit;
@@ -825,7 +819,7 @@
     cursor: pointer;
   }
 
-  /* The badge of outputs from an earlier run (earlierRunBadge.tsx), as today's EarlierRunBadge.tsx: on a block under its status, and on its outputs' bar. */
+  /* The badge of outputs from an earlier run (earlierRunBadge.tsx), as today's: on a block under its status, and on its outputs' bar. */
   .earlier-run-badge {
     @apply inline-flex items-center gap-1 rounded-sm border border-warning/30 bg-warning-muted px-1.5 py-0.5 text-xs text-warning-foreground;
   }
@@ -836,7 +830,7 @@
     @apply mb-3;
   }
 
-  /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on the panel's tint. */
+  /* A run's outputs, as today's table: names, then values, on the panel's tint. */
   /* A task's outputs (frame.tsx's Outputs), as today's View Outputs: a bordered box, a bar that folds them, then the table. */
   .block-outputs-box {
     @apply rounded-sm border border-border;
@@ -864,7 +858,7 @@
   .block .block-outputs-not-copied {
     @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
   }
-  /* The list under today's table head (ViewOutputs.tsx), Name and Value, scrolling as one with the
+  /* The list under today's table head, Name and Value, scrolling as one with the
      head on top, on the panel's tint. Folded, the box shows neither. */
   .block .block-outputs-list {
     @apply max-h-96 overflow-y-auto border-t border-border bg-panel px-3 pb-3;
@@ -994,7 +988,7 @@
     @apply whitespace-pre-wrap;
   }
 
-  /* A block's "Script changed" notice (scriptChange.tsx): today's warning Admonition (ScriptChangeNotice.tsx). */
+  /* A block's "Script changed" notice (scriptChange.tsx): today's warning Admonition. */
   .script-change {
     @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
   }
@@ -1021,9 +1015,8 @@
   }
 
   /*
-   * A block's source view (sourceView.tsx), as today's ViewSourceCode.tsx:
-   * a bordered row that opens on the file's facts and text, on the panel's
-   * tint.
+   * A block's source view (sourceView.tsx), as today's: a bordered row that
+   * opens on the file's facts and text, on the panel's tint.
    */
   .source-view {
     @apply mt-3 rounded-sm border border-border;
@@ -1031,7 +1024,7 @@
   .source-view-head {
     @apply flex flex-wrap items-center gap-2 px-3 py-2 text-sm transition-colors hover:bg-accent;
   }
-  /* Today's bar (ViewSourceCode.tsx): the toggle spans it, a chevron and a file before its words, as View Logs. */
+  /* Today's bar: the toggle spans it, a chevron and a file before its words, as View Logs. */
   .source-view-head button {
     @apply flex min-h-6 flex-1 cursor-pointer items-center gap-2 text-left text-foreground;
   }
@@ -1068,12 +1061,11 @@
   }
 
   /*
-   * A task's next run above its actions (nextRun.tsx), as today's
-   * ScriptBlock.tsx draws a script before Run: its environment variables
-   * (EnvVars.tsx), each value a chip (ValueChip.tsx), then its script's
-   * metadata line and its code in today's dark box, capped in height. A
-   * variable's name takes at most 40% of the width, and wraps anywhere
-   * past it, so a long one leaves its value room.
+   * A task's next run above its actions (nextRun.tsx), as today's draws a
+   * script before Run: its environment variables, each value a chip, then its
+   * script's metadata line and its code in today's dark box, capped in height.
+   * A variable's name takes at most 40% of the width, and wraps anywhere past
+   * it, so a long one leaves its value room.
    */
   .block .next-run {
     @apply mb-3 space-y-3;
@@ -1152,10 +1144,10 @@
   }
 
   /*
-   * The common auth view (authView.tsx), as today's AwsAuth: tabs over an
-   * amber rule, the chosen one amber and underlined (AuthTabs.tsx). Its
-   * words are the dark amber, which reads at 4.5:1 on the block's amber
-   * surface (theme.test.ts); today's bright amber reads at 2.55:1 there.
+   * The common auth view (authView.tsx), as today's AwsAuth: tabs over an amber
+   * rule, the chosen one amber and underlined. Its words are the dark amber,
+   * which reads at 4.5:1 on the block's amber surface (theme.test.ts); today's
+   * bright amber reads at 2.55:1 there.
    */
   .auth-tabs {
     @apply mb-4 flex gap-1 border-b border-warning/30;
@@ -1169,7 +1161,7 @@
   .auth-tabs [role="tab"] svg {
     @apply mr-2 inline size-4;
   }
-  /* MethodGuide.tsx's MethodLead: what the chosen method does, above its fields. */
+  /* What the chosen method does, above its fields. */
   .block .auth-lead {
     @apply m-0 text-sm text-muted-foreground;
   }
@@ -1190,7 +1182,7 @@
   .block .auth-field-help {
     @apply m-0 text-xs text-muted-foreground;
   }
-  /* MethodGuide.tsx's SetupGuide: a question that opens its answer in a muted box. */
+  /* A question that opens its answer in a muted box. */
   .auth-helps {
     @apply grid gap-2;
   }
@@ -1223,7 +1215,7 @@
   .auth-field-help code {
     @apply rounded bg-accent px-1 text-foreground;
   }
-  /* Today's sign-in fields (CredentialsForm.tsx): smaller labels, a red mark, typed text in mono. */
+  /* Today's sign-in fields: smaller labels, a red mark, typed text in mono. */
   .auth-form {
     @apply gap-4;
   }
@@ -1241,8 +1233,8 @@
   }
   /*
    * A level the sign-in form asks (authChoices.tsx), as today's GitAuth host
-   * picker (HostSelect.tsx): a muted label, a bordered select, the chosen
-   * target's badges in small capitals, and Reload in muted text.
+   * picker: a muted label, a bordered select, the chosen target's badges in
+   * small capitals, and Reload in muted text.
    */
   .auth-choice {
     @apply mb-4 flex flex-wrap items-center gap-2 text-sm;
@@ -1334,9 +1326,8 @@
   }
   /*
    * Who a login is (authView.tsx's IdentityCard), as today's AwsAuth draws an
-   * account: each term muted, its value in mono. Tinted green once signed in
-   * (AuthSuccess.tsx); on the card colour in a found login's blue box
-   * (DetectedCredentialsPrompt.tsx).
+   * account: each term muted, its value in mono. Tinted green once signed in;
+   * on the card colour in a found login's blue box.
    */
   .block .auth-identity {
     @apply my-3 grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] items-baseline gap-x-2 gap-y-2 rounded border border-border bg-card p-3 text-sm;
@@ -1408,9 +1399,8 @@
   }
 
   /*
-   * A form's fields (formView.tsx), as today's BoilerplateInputsForm.tsx and
-   * FormControls.tsx draw them: each a label, a control on the card colour,
-   * a description and an error. The block is named where a rule meets one
+   * A form's fields (formView.tsx), as today's form draws them: each a label,
+   * a control on the card colour, a description and an error. The block is named where a rule meets one
    * of github-markdown.css's.
    *
    * A field's and a section's one column is `minmax(0, 1fr)`, the form's
@@ -1498,7 +1488,7 @@
   .form-label-row {
     @apply flex items-baseline gap-2;
   }
-  /* Today's source tabs (GitClone's SourceSelect.tsx): a row over a rule, the chosen tab underlined. */
+  /* Today's source tabs: a row over a rule, the chosen tab underlined. */
   .form-tabs {
     @apply mb-2 flex gap-1 border-b border-border;
   }
@@ -1537,7 +1527,7 @@
   .form-check {
     @apply flex items-center gap-2;
   }
-  /* Today's Browse… (GitClone's LocalRepoForm.tsx): the box, then the button, in one row. */
+  /* Today's Browse…: the box, then the button, in one row. */
   .form-browse {
     @apply flex items-center gap-2;
   }
@@ -1547,7 +1537,7 @@
   .form-check input[type="checkbox"] {
     @apply size-4 rounded border-input text-primary;
   }
-  /* Today's inputs (FormControls.tsx's getInputClassName). */
+  /* Today's inputs. */
   .form-field :where(input:not([type="checkbox"]), select, textarea) {
     @apply rounded-md border border-input bg-card px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring aria-invalid:border-destructive;
   }
@@ -1558,7 +1548,7 @@
   .form-field select {
     @apply w-fit max-w-full min-w-56;
   }
-  /* Today's description box (GitPullRequest's MarkdownEditor): its text, and taller as the person drags. */
+  /* Today's description box: its text, and taller as the person drags. */
   .form-field textarea {
     @apply min-h-36 w-full resize-y font-sans text-sm;
   }
@@ -1757,18 +1747,17 @@
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
   }
   /*
-   * As today's (App.tsx): a "<>" button beside the runbook's card, at its
-   * top, outside the pane that scrolls. The card is 55rem wide and
-   * centred in the pane (.runbook), which is the split's width while the
-   * panel is hidden.
+   * As today's: a "<>" button beside the runbook's card, at its top, outside
+   * the pane that scrolls. The card is 55rem wide and centred in the pane
+   * (.runbook), which is the split's width while the panel is hidden.
    */
   .files-show {
     @apply absolute top-3 left-[calc(50%+27.5rem+0.75rem)] z-20 hidden cursor-pointer rounded-lg border border-border p-3 text-muted-foreground transition-all duration-200 hover:bg-accent [&>svg]:size-5;
   }
   /*
-   * Centred in a row of its own above the pane it shows, as today's
-   * (App.tsx's mobile toggle): over the runbook's pane it would cover the
-   * chapter bar's buttons where the bar sticks to the pane's top.
+   * Centred in a row of its own above the pane it shows, as today's: over the
+   * runbook's pane it would cover the chapter bar's buttons where the bar
+   * sticks to the pane's top.
    */
   .files-narrow-toggle {
     @apply absolute top-3 left-1/2 z-20 flex -translate-x-1/2 rounded-full border border-border bg-bg-default p-0.5 text-xs shadow-sm;
@@ -1800,8 +1789,7 @@
   /*
    * A box of text with a copy button at its top right (the agent dialog's
    * command and configuration), over the box's padding on that side: the box
-   * leaves room for it, so it covers no text. A copy the clipboard refused
-   * says why under the box.
+   * leaves room for it, so it covers no text.
    */
   .copy-box {
     @apply relative;
@@ -1838,8 +1826,8 @@
     @apply shrink-0 text-muted-foreground;
   }
   /*
-   * As today's (CollapsibleFileHeader.tsx): a chevron that folds the card,
-   * when it folds, a file icon and the path, then a button that copies it.
+   * As today's: a chevron that folds the card, when it folds, a file icon and
+   * the path, then a button that copies it.
    */
   .files-card-name {
     @apply flex min-w-0 flex-1 items-center gap-1;
@@ -1860,11 +1848,10 @@
     @apply size-5 shrink-0 [&>svg]:size-3.5;
   }
   /*
-   * A file's text, and each line's number in a gutter beside it, as today's
-   * (prismStyles.ts): the stylesheet's own (`data-numbers`, fileCard.tsx),
-   * so it is no text to find or copy, and as wide as the last number. The
-   * lines don't wrap and the two share a line height, so each number stays
-   * beside its line.
+   * A file's text, and each line's number in a gutter beside it, as today's:
+   * the stylesheet's own (`data-numbers`, fileCard.tsx), so it is no text to
+   * find or copy, and as wide as the last number. The lines don't wrap and the
+   * two share a line height, so each number stays beside its line.
    */
   .files-card > pre {
     @apply m-0 max-h-[32rem] overflow-auto p-3 font-mono text-xs leading-4 whitespace-pre;
@@ -2118,10 +2105,9 @@
   }
 
   /*
-   * The open session's name in the title bar, a pill that a click turns
-   * into a field, as today's SessionName.tsx draws it (sessions/
-   * sessionName.tsx), and above the runbook the notice of how the session
-   * opened, as today's SessionResumedNotice.tsx.
+   * The open session's name in the title bar, a pill that a click turns into a
+   * field, as today's draws it (sessions/sessionName.tsx), and above the
+   * runbook the notice of how the session opened, as today's.
    */
   .session-notice {
     @apply mx-auto w-full max-w-[55rem];
@@ -2220,8 +2206,8 @@
 
   /*
    * The Sessions dialog and the ask to stop a running script
-   * (sessions/sessionsDialog.tsx), as today's SessionsDialog.tsx and the
-   * kit's Dialog and AlertDialog draw them, in the window's kind of dialog
+   * (sessions/sessionsDialog.tsx), as today's dialog and the kit's Dialog and
+   * AlertDialog draw them, in the window's kind of dialog
    * (@runbooks/ui/app-modal).
    */
   .sessions-filter {

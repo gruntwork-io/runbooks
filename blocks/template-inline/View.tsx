@@ -1,9 +1,8 @@
 /**
  * TemplateInline's view: the file the block shows, under a bar that names
- * it, as today's app draws it (web/src/components/artifacts/code/
- * CodeFile.tsx): its lines numbered, in mono, with no highlighting. The
- * engine renders it (the block's view data, `RenderedFile`), so the view
- * draws what the engine last sent:
+ * it, as today's app draws it: its lines numbered, in mono, with no
+ * highlighting. The engine renders it (the block's view data,
+ * `RenderedFile`), so the view draws what the engine last sent:
  *
  * - before trust, nothing is rendered: the box says so. Instruction mode
  *   asks for no trust, so there it says the file renders only in a
@@ -13,11 +12,11 @@
  * - rendering, and failed, with the template's error, the boxes today's
  *   app shows;
  * - rendered, the file, and under it how much a cut left out. Its bar
- *   has today's two copy buttons (CodeFileHeader.tsx): Copy local path,
- *   beside the name, and Copy raw file, at the right, for a file shown
- *   whole. Each copies what the block shows, a sensitive value
- *   `<redacted>`; Copy raw file copies an invisible character the file
- *   holds as itself (`RenderedFile.raw`), where the text drawn marks it;
+ *   has today's two copy buttons: Copy local path, beside the name, and
+ *   Copy raw file, at the right, for a file shown whole. Each copies what
+ *   the block shows, a sensitive value `<redacted>`; Copy raw file copies
+ *   an invisible character the file holds as itself (`RenderedFile.raw`),
+ *   where the text drawn marks it;
  * - took too long, too large to render or to show, or a fault in the
  *   render, a box that says so.
  *
@@ -187,7 +186,6 @@ function Waiting({
   )
 }
 
-/** The file as the engine last read it, in the state it is in. */
 function ShownFile({
   viewData,
   blockers,
@@ -236,7 +234,6 @@ function ShownFile({
   }
 }
 
-/** The file the engine rendered, or why it couldn't. */
 function Rendered({ preview }: { readonly preview: RenderedFile }) {
   switch (preview._tag) {
     case "Rendered":

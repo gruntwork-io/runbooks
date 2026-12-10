@@ -61,21 +61,18 @@ const OUTPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** The props every script task takes. A block adds its own, and checks the struct with `oneScript`. */
 export const scriptProps = {
-  /** The script itself. */
   command: Schema.optionalKey(
     Schema.String.annotate({
       description:
         "The script itself. It runs under bash, unless its shebang names another interpreter. Write `command` or `path`, not both.",
     }),
   ),
-  /** A script file in the runbook's folder. */
   path: Schema.optionalKey(
     RunbookPath.annotate({
       description:
         "A script file, relative to the runbook's folder, such as `scripts/deploy.sh`. A path that leaves the folder, such as `../deploy.sh`, is a configuration error. Write `command` or `path`, not both.",
     }),
   ),
-  /** The outputs the script writes to `$RUNBOOK_OUTPUT`, the only ones the engine keeps. */
   outputs: Schema.optionalKey(
     Schema.Array(
       Schema.String.check(
@@ -121,7 +118,6 @@ export const scriptProps = {
 /** The scope of the credential blocks that list the roles `azureTenants` names (`CredentialBlock.scope`). */
 const AZURE_SCOPE = "azure"
 
-/** The roles `azureTenants` names: one name or a list. */
 const AzureTenants = Schema.Union([Schema.String, Schema.Array(Schema.String)]).check(
   Schema.makeFilter((names: string | ReadonlyArray<string>) => {
     const bad = (typeof names === "string" ? [names] : names).find((name) => roleKey(name) === "")

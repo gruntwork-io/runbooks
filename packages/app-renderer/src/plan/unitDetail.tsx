@@ -171,7 +171,6 @@ export function UnitDetail({
     }
   }, [tabCount])
 
-  /** Arrows, Home and End move along the tabs, and open the one they reach. */
   const moveFrom = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const to = rovingMove(event.key, index, tabs.length)
     const next = to === null ? undefined : tabs[to]
@@ -223,7 +222,6 @@ export function UnitDetail({
                   )}
                 >
                   <ActionLabel action={key} text={text} strong={selected} />
-                  {/* The open tab's underline, in its action's fill. */}
                   {selected && (
                     <span
                       aria-hidden
@@ -408,7 +406,6 @@ function UnitMessage({
   )
 }
 
-/** That a unit's plan failed, and what Terragrunt reported. */
 function PlanFailed({ unit }: { unit: PlanUnit }) {
   return (
     <>
@@ -425,7 +422,6 @@ function PlanFailed({ unit }: { unit: PlanUnit }) {
   )
 }
 
-/** A tab's resources, with long runs of one resource's instances folded. */
 function ResourceList({
   ref,
   unit,
@@ -597,7 +593,6 @@ function OutputList({ unit }: { unit: PlanUnit }) {
   )
 }
 
-/** The outputs the plan lists, each signed. */
 function OutputItems({ unit }: { unit: PlanUnit }) {
   return (
     <ul aria-label={`Outputs of ${markedOneLine(unit.name)}`} className="py-1.5">
@@ -622,7 +617,6 @@ function OutputItems({ unit }: { unit: PlanUnit }) {
   )
 }
 
-/** The selected resource: its address, and its change in plan notation. */
 function ResourcePane({
   ref,
   resource,

@@ -1,7 +1,6 @@
 /**
  * Reading a run's plan folder (`$RUNBOOK_PLAN_DIR`) into a plan summary,
- * through the FileSystem service. Ported from today's
- * src/domain/exec/planDir.ts, with bounds on the folder as a whole: a
+ * through the FileSystem service, with bounds on the folder as a whole: a
  * script writes what it likes there, and the engine reads it as the run
  * ends.
  */

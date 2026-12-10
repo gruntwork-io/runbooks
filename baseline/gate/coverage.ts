@@ -123,13 +123,11 @@ export const INTERACTION_TEXT: {
 
 const effectsOf = (block: AnyBlock): ReadonlyArray<MachineEffect> => block.effects
 
-/** The capability each of a block's references asks of the block it names. */
 const referenceCapabilities = (block: AnyBlock): ReadonlyArray<unknown> =>
   Object.values(block.references).map((reference: unknown) =>
     Predicate.hasProperty(reference, "capability") ? reference.capability : reference,
   )
 
-/** Whether `block` can take part in `interaction`, as its class and what it declares allow. */
 function takesPart(block: AnyBlock, interaction: Interaction): boolean {
   const cls = block.class
   switch (interaction) {
@@ -186,7 +184,6 @@ export interface Clients {
   readonly window: boolean
 }
 
-/** A fixture's clients, and the root its folder is read under. */
 interface Surfaces extends Clients {
   readonly root: string
 }
@@ -624,7 +621,6 @@ export function totals(matrix: Matrix): { readonly [K in Cell["kind"]]: number }
   return counts
 }
 
-/** The interactions that aren't a client running a fixture. */
 const NOT_CLIENTS: ReadonlyArray<Interaction> = INTERACTIONS.filter(
   (interaction) => interaction !== "cli" && interaction !== "mcp" && interaction !== "window",
 )

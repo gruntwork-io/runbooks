@@ -138,7 +138,6 @@ function Read({ shown }: { readonly shown: NextFilesShown | undefined }) {
   )
 }
 
-/** One file Update would add, change or remove: a header that folds it, and its lines. */
 function NextFileCard({ file }: { readonly file: NextFile }) {
   const [folded, setFolded] = useState(false)
   return (

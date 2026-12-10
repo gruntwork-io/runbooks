@@ -1,6 +1,6 @@
 /**
- * Updates, as today's app has them (electron/main/updater.ts), through
- * electron-updater and the GitHub release feed electron-builder publishes:
+ * Updates, as today's app has them, through electron-updater and the GitHub
+ * release feed electron-builder publishes:
  *
  * - A packaged app checks once, 10 seconds after it starts, so the window
  *   has time to appear. An unpackaged one (`just dev`, the e2e tests)
@@ -10,7 +10,6 @@
  * - Downloaded, a message box offers Restart, which installs it now, or
  *   Later. It is installed when the app quits either way
  *   (`autoInstallOnAppQuit`).
- * - Each step, and each failure, goes to the log.
  *
  * Only `import type` from electron and electron-updater, so bun tests it
  * with stand-ins.

@@ -26,7 +26,6 @@ import { kindOf, parseTestFile, type TestFile } from "@runbooks/cli/testFile"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 
-/** Where the repository's own runbook tests are, from its root. */
 const TEST_FILE_FOLDERS: ReadonlyArray<string> = ["testdata", "blocks"]
 
 /** Where testing.mdx says how a test runs a block against stand-in tools and fakes. */

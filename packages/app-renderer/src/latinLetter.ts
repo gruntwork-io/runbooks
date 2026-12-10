@@ -1,10 +1,4 @@
 /**
- * The letter of a shortcut's key press, as the window's shortcuts read it:
- * find's Cmd/Ctrl+F and Cmd/Ctrl+G (find/commands.ts), and the command
- * palette's Cmd/Ctrl+K (palette/shortcut.ts).
- */
-
-/**
  * The letter a key press types, lower case: its `key` when that is a Latin
  * letter, else the letter of the key's place (`code`, KeyF for F), so the
  * shortcuts work on a layout such as Cyrillic, whose F key types "а". A

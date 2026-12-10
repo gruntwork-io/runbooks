@@ -196,7 +196,6 @@ const readBytes = (
 /** Why a path inside the runbook's folder can't be taken whole. */
 type Refusal = Extract<FileFact, { readonly _tag: "NotAFile" | "Unreadable" | "OverLimit" }>
 
-/** One file a folder holds, as read. */
 interface FolderFile {
   /** Relative to the folder, with `/` between names. */
   readonly path: string
@@ -295,7 +294,6 @@ function folderHash(files: ReadonlyArray<FolderFile>): ContentHash {
 /** What a file's permission bits are taken to be where the system keeps none: Windows. */
 const NO_PERMISSIONS = 0o644
 
-/** The permission bits of a file, `NO_PERMISSIONS` where the system keeps none. */
 function permissionsOf(stat: FileStat): number {
   return Option.getOrElse(stat.mode, () => NO_PERMISSIONS)
 }

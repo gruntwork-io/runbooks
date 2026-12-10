@@ -1,8 +1,7 @@
 /**
- * The Files panel's Changed files view of a repository, as today's
- * (web/src/components/artifacts/workspace/ChangedFilesView.tsx), from
- * what the engine read (`GetRepositoryChanges`): how many files changed
- * and their lines added and deleted, a tree of the changed files, and each
+ * The Files panel's Changed files view of a repository, as today's, from
+ * what the engine read (`GetRepositoryChanges`): how many files changed and
+ * their lines added and deleted, a tree of the changed files, and each
  * file's card with its diff. Picking a file in the tree opens its card and
  * scrolls to it.
  */

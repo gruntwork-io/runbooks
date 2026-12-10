@@ -74,7 +74,6 @@ export function refusal(
   return undefined
 }
 
-/** Whether the body says it is longer than `MCP_LIMITS.maxRequestBytes`. */
 const saysTooLarge = (request: http.IncomingMessage) =>
   Number(request.headers["content-length"] ?? 0) > MCP_LIMITS.maxRequestBytes
 
@@ -104,7 +103,6 @@ const text = (response: http.ServerResponse, status: number, message: string) =>
   response.writeHead(status, headers).end(message)
 }
 
-/** Answers one request that passed `refusal` with the MCP handler's answer. */
 async function answer(
   handler: McpHttpHandler,
   port: number,

@@ -54,10 +54,6 @@ export const EXIT = {
   messageTooLarge: 2,
 } as const
 
-// ---------------------------------------------------------------------------
-// Flags and arguments
-// ---------------------------------------------------------------------------
-
 /** The variable each flag falls back to, by the flag's name. A flag that sets no behavior has none. */
 const FLAG_VARIABLES = {
   verbose: "RUNBOOKS_VERBOSE",
@@ -76,7 +72,6 @@ const hasVariable = (flag: string): flag is FlagWithVariable => Object.hasOwn(FL
 export const variableOf = (flag: string): string | undefined =>
   hasVariable(flag) ? FLAG_VARIABLES[flag] : undefined
 
-/** The flag `--flag` falls back to its variable, which `config` reads. */
 const withEnv =
   <A>(flag: FlagWithVariable, config: (variable: string) => Config.Config<A>) =>
   (self: Flag.Flag<A>) =>
@@ -164,10 +159,6 @@ const fuzzSeed = Flag.String("fuzz-seed").pipe(
   Flag.optional,
 )
 
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
-
 export const testConfig = {
   paths,
   verbose,
@@ -246,10 +237,6 @@ export const makeCli = <E, R>(handlers: Handlers<E, R>) =>
       ),
     ]),
   )
-
-// ---------------------------------------------------------------------------
-// Machine output: --output json
-// ---------------------------------------------------------------------------
 
 /** Why a command could not do what it was asked, beyond a test failing. A closed set. */
 export const CliFailure = Schema.Union([

@@ -37,10 +37,8 @@ const client = Effect.runSync(
   Effect.flatMap(Scope.make(), (scope) => Scope.provide(makeEngineClient(window.engine), scope)),
 )
 
-/** The Custom CA Certificate dialog, which the `customCa` window command opens. */
 const customCa = makeDialogOpener()
 
-/** Agent access: the AI Agent Access dialog, and the indicator while access is on. */
 const agentAccess = agentAccessOf(client)
 
 /** What colours the Files cards' text, in a worker (`files/colourer.ts`). */
@@ -52,7 +50,6 @@ const commands = makeWindowCommands(
 )
 
 let rendered = false
-/** Renders the window, once. */
 const render = () => {
   if (rendered) return
   rendered = true

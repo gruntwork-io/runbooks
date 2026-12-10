@@ -14,7 +14,6 @@ import { charactersIn, INVISIBLE_CHARACTER } from "./invisible.ts"
 /** The scheme main serves a session's runbook's assets/ folder at, the session's id as host. */
 export const ASSET_SCHEME = "runbook-asset"
 
-/** How a URL that names a file in the runbook's assets/ folder starts. */
 const IN_ASSETS = /^(?:\.\/)?assets\//
 
 /**

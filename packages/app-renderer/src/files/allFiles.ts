@@ -126,7 +126,6 @@ export const shownFolders = (open: ReadonlySet<string>): ReadonlySet<string> =>
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   ])
 
-/** How many folders the tab asks the engine to list at once. */
 const FOLDER_READS = 4
 
 export type AllFilesStore = Store<AllFiles> & {

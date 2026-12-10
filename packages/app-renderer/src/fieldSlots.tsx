@@ -10,8 +10,6 @@
  * tree: its state, its context and its events are the view's, and the form
  * knows nothing of what it draws. A field's and a section's slots are
  * apart: a field and a section of one name do not share one.
- * GitClone's repository browsers are drawn under its Git URL so, with the
- * URL its sign-in's host suggests in the box.
  */
 import {
   createContext,
@@ -25,7 +23,6 @@ import { createPortal } from "react-dom"
 import { markedOneLine } from "@runbooks/core/protocol"
 import { makeStore, type Store } from "./store.ts"
 
-/** What the form's mounts and the views' slots have told each other, by field name. */
 interface Slots {
   /** Each field's mount, once the form drew it. */
   readonly mounts: ReadonlyMap<string, HTMLElement>

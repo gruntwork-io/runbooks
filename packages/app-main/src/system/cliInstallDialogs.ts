@@ -1,12 +1,12 @@
 /**
  * Installs or uninstalls the `runbooks` command and says how it went in the
- * OS's dialogs, as today's app does (electron/main/cli-install-dialogs.ts).
- * The menu's items and the window's app commands (`installCli`,
+ * OS's dialogs, as today's app does. The menu's items and the window's app
+ * commands (`installCli`,
  * `uninstallCli`: the command palette's rows) run these, so each reports
  * the same way. The welcome screen's Install command line tool
  * (`InstallCli`) installs the same way and says a success in the same
  * dialog, but answers why it couldn't, for the window to say, as today's
- * button did (web/src/components/layout/WelcomeScreen.tsx).
+ * button did.
  *
  * Only `import type` from electron, so bun tests it with stand-ins.
  */

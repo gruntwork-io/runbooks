@@ -19,9 +19,7 @@
  *
  * It shows on a block folded once done too, since nothing else answers it.
  * Instruction mode runs nothing, so there it offers Deny alone and says to
- * turn the mode off to approve. Both buttons are off while the engine is
- * asked, and once it took the answer, until the request goes from the
- * view. An ask that failed says why under them, and turns them on again.
+ * turn the mode off to approve.
  */
 import { Effect } from "effect"
 import { type ReactNode, useContext, useId, useState } from "react"
@@ -82,7 +80,6 @@ export function ApprovalRequest({
         <Target target={approval.target} />
       )}
       <p>{consequence(approval.action, switching)}</p>
-      {/* The answer the agent's run names to its block's question, in the block's words. */}
       {run?.answer === undefined ? null : <p>{run.answer.does}</p>}
       {run?.nextRunVersion === undefined ? null : changed ? (
         <p id={changedId} role="status">
@@ -173,7 +170,6 @@ function Target({ target }: { readonly target: ApprovalTarget }) {
   )
 }
 
-/** What the agent asks, in the person's words. */
 function asked(action: Approval["action"], switching: boolean): string {
   switch (action) {
     case "run":

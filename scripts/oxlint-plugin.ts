@@ -124,11 +124,8 @@ import { PACKAGES, packageOf, type PackageName } from "./packages.ts"
 
 const REPO = path.resolve(import.meta.dirname, "..")
 
-/** The registry: one line per block or alias. */
 const REGISTRY = "blocks/index.ts"
-/** The views: one line per block with a view of its own. */
 const VIEWS = "blocks/views.ts"
-/** The files a block adds its lines to. */
 const REGISTRY_FILES: ReadonlySet<string> = new Set([REGISTRY, VIEWS])
 
 /**
@@ -144,7 +141,6 @@ interface LineForm {
   readonly holds: string
 }
 
-/** Each file of one line per block, and its form. */
 const LINES: ReadonlyMap<string, LineForm> = new Map([
   [
     REGISTRY,

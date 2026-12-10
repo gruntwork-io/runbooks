@@ -1,6 +1,4 @@
 /**
- * BoilerplateRenderer implementation.
- *
  * Two concerns live here:
  *
  *  - `renderFile` / `renderFileStrict` / `renderPreview`: in-process Go text/template rendering
@@ -44,13 +42,7 @@ import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import { RenderError } from "@runbooks/core/errors"
 import { checkWrites } from "./boilerplateWrites.ts"
 
-// ---------------------------------------------------------------------------
-// Subprocess-backed renderTemplate
-// ---------------------------------------------------------------------------
-
 /**
- * Write the rendered variables for `--var-file`.
- *
  * Written as JSON, which is valid YAML: every string is quoted, so boilerplate
  * (whose YAML parser follows YAML 1.1) reads each value back with the type it
  * had. Plain YAML leaves a string like `2026-11-01T00:00:00Z`, `yes` or `0123`
@@ -146,8 +138,6 @@ const memoryText = (bytes: number): string =>
   bytes % 1024 ** 3 === 0 ? `${bytes / 1024 ** 3} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`
 
 /**
- * Run the vendored boilerplate CLI with `args` and collect its output.
- *
  * Streams stdout/stderr into buffers so that, on non-zero exit, the `stderr`
  * text can be surfaced through the resulting `RenderError` (makes
  * configuration mistakes in templates readable in the UI rather than a bare
@@ -170,7 +160,6 @@ function runBoilerplateCli(
   return Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
 
-    // Wait for the subprocess to finish and map its exit code.
     const awaitExit = (proc: SpawnedProcess) =>
       Effect.gen(function* () {
         // Drain output: stdout, within CLI_STDOUT_BOUNDS, and stderr, the
@@ -225,8 +214,6 @@ function runBoilerplateCli(
 }
 
 /**
- * Shell out to the boilerplate CLI to render a template tree.
- *
  * `--no-hooks` keeps the template's `hooks:` from running: a render writes
  * files and runs nothing. With `--non-interactive`, the CLI runs every
  * `before` and `after` hook without asking, and `--no-shell` does not stop
@@ -262,10 +249,6 @@ function runBoilerplate(
     "boilerplate",
   )
 }
-
-// ---------------------------------------------------------------------------
-// Service implementation
-// ---------------------------------------------------------------------------
 
 /**
  * `renderFile`, `renderFileStrict` and `renderPreview` route through the WASM

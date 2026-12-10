@@ -136,7 +136,6 @@ export type ToolCall = (
   signal: AbortSignal,
 ) => Promise<CallToolResult>
 
-/** Each tool's command and schemas, from EngineProtocol. */
 const COMMANDS = (Object.keys(TOOLS) as Array<AgentCommand>).map((tag) => {
   const rpc: Schemas | undefined = EngineProtocol.requests.get(tag)
   if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema))

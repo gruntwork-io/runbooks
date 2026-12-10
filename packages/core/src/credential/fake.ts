@@ -492,13 +492,6 @@ export interface FakeScript {
     requirements: ReadonlyArray<Wire.Requirement>,
   ) => string | undefined
   /**
-   * What the real plugin checks of the sources a `detect` names, before it
-   * reads any, as the words of its refusal: an `env` prefix it won't read, a
-   * named source it lacks. A `detect` with a source it refuses answers
-   * `invalidParams` with them. Absent: a named source the script lacks is
-   * refused in the fake's own words, and every prefix is read.
-   */
-  /**
    * The words of the plugin's refusal of a `detect` whose every source that
    * held a login was refused, from the refusals in the order the sources gave
    * them: a plugin that names them all, as the Google plugin does. Absent: the
@@ -507,6 +500,13 @@ export interface FakeScript {
   readonly detectFailure?: (failures: ReadonlyArray<DetectFailure>) => PluginRefusal
   /** The words of the plugin's `notSignedIn`, for a call that needs a sign-in. Absent: "Sign in first." */
   readonly notSignedInWords?: string
+  /**
+   * What the real plugin checks of the sources a `detect` names, before it
+   * reads any, as the words of its refusal: an `env` prefix it won't read, a
+   * named source it lacks. A `detect` with a source it refuses answers
+   * `invalidParams` with them. Absent: a named source the script lacks is
+   * refused in the fake's own words, and every prefix is read.
+   */
   readonly sourcesCheck?: (sources: ReadonlyArray<Wire.Source>) => string | undefined
   /**
    * What the plugin finds on its machine, from its process's environment
@@ -760,7 +760,6 @@ export const fakeNames = (
   ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
 ]
 
-/** The file `env` names, in the state directory. */
 const CREDENTIALS_FILE = "credentials.json"
 /** Owner only: what the real plugins write a credential file with. */
 const FILE_MODE = 0o600
@@ -976,7 +975,6 @@ export const fakeCredentialPlugin =
         )
       }
 
-      /** Shows the person a prompt, as a sign-in does. */
       const prompt = (
         notify: Parameters<PluginHandler["answer"]>[2],
         kind: "openUrl" | "showCode" | "waiting",
@@ -1097,7 +1095,6 @@ export const fakeCredentialPlugin =
           return signedIn
         })
 
-      /** The warning for each selected target the plugin's read of was refused. */
       const warningsOf = (state: SignedIn) => {
         const script = configured?.script
         const refused = script?.refusedRead
@@ -2136,7 +2133,6 @@ const targetOf = (script: FakeScript, level: string, id: string): Wire.Target | 
   return found === undefined ? undefined : { id: found.id, name: optionName(found) }
 }
 
-/** Whether the plugin's read of target `id` at `level` is refused. */
 const isRefused = (script: FakeScript, level: string, id: string): boolean =>
   script.targets[level]?.some((target) => target.id === id && target.read === "refused") === true
 

@@ -2,8 +2,6 @@
 default:
     @just --list
 
-# --- Development ---
-
 # Fail fast if a folder at the repo root with no package.json of its own holds
 # packages from an old per-folder install. All dependencies come from the root
 # node_modules, and a leftover <folder>/node_modules would shadow it for imports
@@ -42,8 +40,6 @@ _electron-binary: _bun-install
         sleep "$wait"
     done
     mise x node -- node node_modules/electron/install.js
-
-# --- Build ---
 
 # Fetch the boilerplate CLI and WASM build resources/boilerplate.lock pins,
 # from the gruntwork-io/boilerplate release it names, into resources/bin and
@@ -145,8 +141,6 @@ clean:
         sleep 0.3
     done
     exit 1
-
-# --- Test ---
 
 # Run all tests
 test: test-unit test-e2e test-runbooks test-docs
@@ -250,8 +244,6 @@ test-docs:
 props-tables: _bun-install
     mise x bun -- bun scripts/docs/write-props-tables.ts
 
-# --- Code Quality ---
-
 # Lint with oxlint
 lint: _bun-install
     mise x bun -- bun run lint
@@ -276,9 +268,6 @@ typecheck: _no-nested-node-modules _bun-install
 
 # Run all checks (lint + format check + unused code + typecheck)
 check: lint fmt-check knip typecheck
-
-# --- The app (packages/app-main, packages/app-renderer) ---
-# Built by electron.vite.app.config.ts into app-out/.
 
 # Build the app into app-out/
 build: _bun-install
@@ -383,7 +372,6 @@ package-local: _bun-install build fetch-boilerplate fetch-plugins compile-test-c
     ENTITLEMENTS="build/entitlements.mac.plist"
     INHERIT_ENTITLEMENTS="build/entitlements.mac.inherit.plist"
 
-    # Sign every Mach-O file under a directory.
     sign_mach_o_files_in() {
         local dir="$1"
         [ -d "$dir" ] || return 0
@@ -399,12 +387,10 @@ package-local: _bun-install build fetch-boilerplate fetch-plugins compile-test-c
         echo "Ad-hoc signing $app"
         frameworks_dir="$app/Contents/Frameworks"
 
-        # Loose dylibs and .node addons directly under Frameworks/
         for f in "$frameworks_dir"/*.dylib "$frameworks_dir"/*.node; do
             [ -f "$f" ] && codesign --force --sign - --timestamp=none --options runtime "$f"
         done
 
-        # Framework bundles: Helpers/ and Libraries/, then the main binary, then the bundle.
         for fw in "$frameworks_dir"/*.framework; do
             [ -d "$fw" ] || continue
             versions="$fw/Versions/A"
@@ -419,7 +405,6 @@ package-local: _bun-install build fetch-boilerplate fetch-plugins compile-test-c
             codesign --force --sign - --timestamp=none --options runtime "$fw"
         done
 
-        # Helper apps
         for helper in "$frameworks_dir"/*.app; do
             [ -d "$helper" ] || continue
             helper_name="$(basename "$helper" .app)"
@@ -432,7 +417,6 @@ package-local: _bun-install build fetch-boilerplate fetch-plugins compile-test-c
                 --entitlements "$INHERIT_ENTITLEMENTS" "$helper"
         done
 
-        # The app
         codesign --force --sign - --timestamp=none --options runtime \
             --entitlements "$ENTITLEMENTS" "$app"
 
@@ -440,8 +424,7 @@ package-local: _bun-install build fetch-boilerplate fetch-plugins compile-test-c
         codesign --verify --deep --strict --verbose=2 "$app"
         "{{just_executable()}}" check-plugins "" "$app/Contents/Resources/bin"
 
-        # The dmg, from the signed app
-        arch_suffix="$(basename "$(dirname "$app")")"   # mac-arm64 | mac
+        arch_suffix="$(basename "$(dirname "$app")")"
         case "$arch_suffix" in
             mac-arm64) arch="arm64" ;;
             mac)       arch="x64"   ;;

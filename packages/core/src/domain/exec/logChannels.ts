@@ -1,6 +1,4 @@
 /**
- * Log files for scripts.
- *
  * Every run gets log files named by environment variables, the way
  * RUNBOOK_OUTPUT names the outputs file:
  *
@@ -76,7 +74,7 @@ export const logTimestamp = (date: Date): string => date.toISOString().replace(/
  * A line with the helpers' prefix already names its level, so it passes
  * through, as does a blank line. Any other line was written straight to the
  * file, so it gets the helpers' prefix with the file's level:
- * `[<at>] [ERROR] <line>`. The log view's parser (web/src/lib/logs.ts) then
+ * `[<at>] [ERROR] <line>`. The log view's parser then
  * files it under that level, even when the line itself starts with something
  * in brackets. `at` is when Runbooks read the line; without it the prefix is
  * only `[ERROR] `.

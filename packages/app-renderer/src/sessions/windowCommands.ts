@@ -8,17 +8,16 @@
  * Main sends them from File > Switch Session…, Rename Session… and Reset
  * Session (packages/app-main/src/sessions/menu.ts), and the window runs
  * them by id (`WindowCommands.run`). The Header menu lists them in its
- * Session section, as today's does (web/src/components/layout/Header.tsx),
- * in its words, and the palette doesn't. A rename and a reset need a runbook open, so with
- * none they are disabled, and the menus run neither.
+ * Session section, as today's does, in its words, and the palette doesn't. A
+ * rename and a reset need a runbook open, so with none they are disabled, and
+ * the menus run neither.
  *
  * Close Runbook asks main to close the session the window shows (the
  * `closeRunbook` app command), and main runs File > Close Runbook's own
  * action: every Close Runbook closes the one session the engine says is
  * shown. The Header menu lists it last in its
  * Session section, disabled with no runbook open, and the palette under
- * Runbook while one is, with File > Close Runbook's shortcut, as today's
- * do (CommandPalette.tsx).
+ * Runbook while one is, with File > Close Runbook's shortcut, as today's do.
  */
 import { History, Pencil, RotateCcw, X } from "lucide-react"
 import type { CommandSource } from "../palette/commands.ts"

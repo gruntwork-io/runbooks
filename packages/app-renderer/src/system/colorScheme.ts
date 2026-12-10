@@ -1,10 +1,10 @@
 /**
- * The window draws in the colors the `theme` setting names, as today's
- * window does: the `dark` class on <html>, which selects the UI kit's dark
- * tokens and the markdown's dark colors (packages/ui/src/theme.css), for
- * dark; none for light; and for system, the class while the OS's color
- * scheme (`prefers-color-scheme`) is dark, following its changes. The page
- * follows the setting as `WatchSettings` gives it, and keeps none.
+ * The window draws in the colors the `theme` setting names, as today's window
+ * does: the `dark` class on <html>, which selects the UI kit's dark tokens and
+ * the markdown's dark colors (packages/ui/src/theme.css), for dark; none for
+ * light; and for system, the class while the OS's color scheme
+ * (`prefers-color-scheme`) is dark, following its changes. The page follows the
+ * setting as `WatchSettings` gives it, and keeps none.
  *
  * Main also makes the setting Electron's `nativeTheme.themeSource`
  * (packages/app-main/src/system/theme.ts), for the window's frame, menus

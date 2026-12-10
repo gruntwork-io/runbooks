@@ -1,11 +1,10 @@
 /**
- * A block's "Script changed" notice: how the files it names differ on disk
- * from the text the session holds, which the block keeps until they are
- * reloaded (`BlockView.filesOnDisk`), as the old app's `ScriptChangeNotice`
- * showed a script's. The frame draws it in any block that has them,
- * whatever its class, a misconfigured one too, and in instruction mode,
- * where an instruction shows the text the session holds. It folds with its
- * block, as the old app's did.
+ * A block's "Script changed" notice: how the files it names differ on disk from
+ * the text the session holds, which the block keeps until they are reloaded
+ * (`BlockView.filesOnDisk`), as the old app's `ScriptChangeNotice` showed a
+ * script's. The frame draws it in any block that has them, whatever its class,
+ * a misconfigured one too, and in instruction mode, where an instruction shows
+ * the text the session holds. It folds with its block, as the old app's did.
  *
  * The diff (`script-change-diff`, as the old app's) is each file's hunks,
  * each under the line it starts at on either side, and each line signed as
@@ -94,7 +93,6 @@ export function ScriptChange({
   )
 }
 
-/** What the notice says of the last answer, under its button. */
 function Answer({
   answer,
   onPage,
@@ -167,7 +165,6 @@ function FileDiff({ file, cut }: { readonly file: FileOnDisk; readonly cut: bool
   )
 }
 
-/** What happened to a file, after its path. */
 function changed(change: Changed["change"]): string {
   switch (change) {
     case "modified":
@@ -183,7 +180,6 @@ function changed(change: Changed["change"]): string {
   }
 }
 
-/** A line as a unified diff shows it. */
 function signed(line: DiffLine): string {
   switch (line.kind) {
     case "context":

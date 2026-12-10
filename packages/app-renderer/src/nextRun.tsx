@@ -1,8 +1,7 @@
 /**
  * A task's next run (`ShownView.nextRun`), drawn in its frame above Run, so
- * the person reads what Run runs, as today's Command shows its script and
- * its environment variables before Run (web/src/components/mdx/_shared/
- * components/ScriptBlock.tsx, EnvVars.tsx, ValueChip.tsx):
+ * the person reads what Run runs, as today's Command shows its script and its
+ * environment variables before Run:
  *
  * - each variable of the block's `env`, by name, its value in parts: the
  *   author's text as written, and each value it reads as a chip, the value
@@ -18,16 +17,16 @@
  *   as today's EnvVars.tsx drew it with today's ValueChip: clicked, a box in
  *   its place takes a value to run with instead, which the engine keeps and
  *   the block no longer waits for; a password box that starts empty for a
- *   sensitive one, and for one its block hasn't given, which may be a
- *   secret, as the form's is. A chip with a value entered stays that box,
- *   with a reset that reads the output again. A waiting chip opens the box
- *   too, as today's did, where the form's links to the block: the words
- *   after it link to the block. None takes a value while the block runs,
- *   nor in an agent's request to run it;
+ *   sensitive one, and for one its block hasn't given, which may be a secret,
+ *   as the form's is. A chip with a value entered stays that box, with a reset
+ *   that reads the output again. A waiting chip opens the box too, as today's
+ *   did, where the form's links to the block: the words after it link to the
+ *   block. None takes a value while the block runs, nor in an agent's request
+ *   to run it;
  * - each script: an inline one's language, lines and text, in today's dark
  *   code box, capped in height so a long script doesn't push Run away; a
- *   file's source view (`sourceView.tsx`), folded as today's is, its
- *   language and lines in its head before it reads the file;
+ *   file's source view (`sourceView.tsx`), folded as today's is, its language
+ *   and lines in its head before it reads the file;
  * - each invisible character in a script (`INVISIBLE_CHARACTER`), counted
  *   above it from the engine's list (`NextRunScript.invisible` and
  *   `invisibleCut`), and marked in its text, where it is, by its code
@@ -281,7 +280,6 @@ function ReferenceView({
   )
 }
 
-/** What an output's reference reads now in words, when that is no value. */
 function outputSays(
   source: Output,
   state: Reference["state"],
@@ -371,21 +369,19 @@ function WaitsFor({
   )
 }
 
-/** Whether `json` is an object, whose props a string names. */
 const isObject = (json: unknown): json is { readonly [key: string]: unknown } =>
   typeof json === "object" && json !== null && !Array.isArray(json)
 
-/** The text of the prop `prop` in `block`'s props as written, when it is text. */
 function propText(block: Configured, prop: string): string | undefined {
   const text = isObject(block.props) ? block.props[prop] : undefined
   return typeof text === "string" ? text : undefined
 }
 
 /**
- * One script of the next run: an inline one's text, as today's draws it,
- * its code alone, or a file's language, lines and path, as today's
- * metadata line does, since its text is out of sight. Its source view is
- * at the block's foot (`sourceView.tsx`).
+ * One script of the next run: an inline one's text, as today's draws it, its
+ * code alone, or a file's language, lines and path, as today's metadata line
+ * does, since its text is out of sight. Its source view is at the block's foot
+ * (`sourceView.tsx`).
  */
 function ScriptView({ block, script }: { readonly block: Configured; readonly script: Script }) {
   const { source, language, lines } = script

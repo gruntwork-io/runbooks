@@ -190,7 +190,6 @@ const startOf = (field: Field): FieldValue | undefined =>
       ? Object.values(field.items.schema).map((type) => (type === "bool" ? false : ""))
       : undefined)
 
-/** What a field starts with (`startOf`), held sensitive when the field is. */
 const startHeld = (field: Field): Held<FieldValue> | undefined => {
   const start = startOf(field)
   return start === undefined ? undefined : hold(field.sensitive, start)
@@ -298,13 +297,11 @@ export function sectionsOf(form: Form): ReadonlyArray<Section> {
   return [...found.values()]
 }
 
-/** Options a field lists, as its view shows them. */
 const shownOf = (listed: ListedOptions): ShownOptions => ({
   options: listed.values,
   ...(listed.labels === undefined ? {} : { optionLabels: listed.labels }),
 })
 
-/** Whether a field's options come from another block's output. */
 const optionsFromOutput = (field: Field): boolean => optionsOf(field)?._tag === "FromOutput"
 
 /**
@@ -420,7 +417,6 @@ interface Checked extends Entry {
 const revealed = (entry: Entry): FieldValue | undefined =>
   entry.value === undefined ? undefined : reveal(entry.value)
 
-/** Whether the entry holds its field's linked default as written. */
 const followsLink = ({ field, value }: Entry): boolean =>
   field.default !== undefined &&
   isLinked(field.default) &&
@@ -685,7 +681,6 @@ function checkOnce(
   return form.map(checkedOf)
 }
 
-/** Whether the field's default is linked: a `{{ }}` in it. */
 const isLinkedDefault = (field: Field): boolean =>
   field.default !== undefined && isLinked(field.default)
 
@@ -1088,7 +1083,6 @@ export function inputsIn(
   }
 }
 
-/** Each field of `form`, checked, by its name. */
 const checkedByName = (form: Form, sources: FormSources): ReadonlyMap<string, Checked> =>
   new Map(check(form, sources).map((entry) => [entry.field.name, entry]))
 

@@ -44,25 +44,10 @@
  * it saves sessions with Chromium's hardcoded key (`insecureSessionKeyOn`).
  * The engine serves the window's page over IPC (`ipcServer.ts`), and only
  * it.
- * A runbook given on the command line is opened first (`launch.ts`), in
- * the watch mode its flags ask for: `--watch`, with or without
- * `--disable-live-file-reload` (`watchModeOf`). One a
+ * A runbook given on the command line is opened first (`launch.ts`). One a
  * URL names is cloned into the clones folder in the user data folder
  * (`remoteRunbook.ts`), which main empties when the app starts and when it
- * quits. File > Open from URL… clones the one the window sends there too,
- * and opens it as File > Open Runbook… does (`remoteRunbooksLayer`). So
- * does a runbook file or folder dropped onto the window, whose path the
- * preload sends (`followDropped`).
- *
- * A second launch on the same user data folder quits at once. The first
- * focuses its window, and opens the runbook the second names, if any, from
- * the folder the second started in. Once the session the window shows is
- * another, main reloads the page, which shows the session the engine lists
- * last. A file macOS opens with
- * the app (`open-file`: a double-click in Finder, Open With) is one launch
- * more, as a path on the command line is (`makeFileLaunches`): on a cold
- * start it opens in place of a session the app would resume, and in a
- * running app it opens as a second launch's runbook does.
+ * quits.
  *
  * Quitting stops the engine first: its sessions close, and a script still
  * running is sent SIGTERM. The app exits once each such script has ended
@@ -471,7 +456,6 @@ if (firstInstance)
                   log: (line) => console.error(line),
                 }),
               ),
-            // The window's Close Runbook, as File > Close Runbook runs it.
             closeRunbook: () =>
               void run(
                 closeRunbook(person, {
@@ -577,15 +561,12 @@ if (firstInstance)
                     // What the window's notice says of them.
                     reads: livePath.reads,
                   },
-                  // What the Custom CA Certificate dialog shows: what main trusts.
                   customCa: trust.changes,
-                  // Check again, and a certificate failure, read the OS trust store again.
                   systemTrust: trust,
                   packaged: app.isPackaged,
                   plugins: appPlugins(RESOURCES, app.isPackaged),
                   boilerplate: BOILERPLATE.cli,
                   boilerplateWasm: BOILERPLATE.wasm,
-                  // A person's preview is read in a worker built beside main.
                   previewParserWorker: path.join(import.meta.dirname, "previewParserWorker.js"),
                   sessionCipher: safeStorageCipher(safeStorage, {
                     platform: process.platform,
@@ -597,9 +578,7 @@ if (firstInstance)
                   ),
                   // The welcome screen's Install command line tool: the menu's install, answering why it couldn't.
                   cliInstaller: cli.installer,
-                  // A form's Browse…: the OS's dialog over the window, for the person to pick a path.
                   pathPicker: dialogPathPicker({ window: appWindow, dialog }),
-                  // Why the app's own launch did not open, which the window takes once.
                   firstLaunch: firstLaunch.service,
                   // File > Open from URL…'s clone, opened in place of the shown runbook.
                   remoteRunbooks: remoteRunbooksLayer({
@@ -656,7 +635,6 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   windowSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
     grants(permission, requestingOrigin, page),
   )
-  // Downloads only the logs the page saves, where the person chooses (logs/downloads.ts).
   allowLogDownloads(windowSession, pageOrigin(page))
   const policy = contentSecurityPolicy(devServer)
   windowSession.webRequest.onHeadersReceived((details, callback) => {

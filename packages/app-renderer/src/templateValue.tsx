@@ -1,30 +1,28 @@
 /**
  * A field that holds a template (`FieldView.parts`), its linked default as
  * written or a value typed with `{{ }}` in it, drawn as today's form draws
- * one (TemplateValue.tsx's LinkedValueChip, ValueChip.tsx): in a box the
- * size of a text box, its text, and a chip for each part, with an X at the
- * right that clears the field for a value of the person's own. The
- * template as written shows on hover, as today's does.
+ * one: in a box the size of a text box, its text, and a chip for each part,
+ * with an X at the right that clears the field for a value of the person's
+ * own. The template as written shows on hover, as today's does.
  *
- * A chip is today's: mono text, grey with a link icon while the part comes
- * to a value, which it shows ("(empty)", in italics, for an empty one);
- * yellow, naming the `block.output` it reads, while that block has not
- * run; red while it can't come to one; blue with a pencil once a value is
- * entered in its place. A part that reads a secret shows its label, never
- * its value, and a box for it is a password box that starts empty.
- * Clicking a chip types over that part alone, in a box in its place, which
- * keeps what is typed on Enter or on leaving it and drops it on Escape. A
- * part with a value entered in its place stays that box, blue, with a
- * reset icon that links the part again; a locked field's is the blue chip.
- * Each part of the field that reads the same shows the one value entered
- * for them (`ValuePart.key`). A part the engine is still working out
- * (`Rendering`) is grey with its label, busy (`aria-busy`), as no part of
- * today's is: its render ends within a preview's 2 seconds.
+ * A chip is today's: mono text, grey with a link icon while the part comes to
+ * a value, which it shows ("(empty)", in italics, for an empty one); yellow,
+ * naming the `block.output` it reads, while that block has not run; red while
+ * it can't come to one; blue with a pencil once a value is entered in its
+ * place. A part that reads a secret shows its label, never its value, and a
+ * box for it is a password box that starts empty. Clicking a chip types over
+ * that part alone, in a box in its place, which keeps what is typed on Enter or
+ * on leaving it and drops it on Escape. A part with a value entered in its
+ * place stays that box, blue, with a reset icon that links the part again; a
+ * locked field's is the blue chip. Each part of the field that reads the same
+ * shows the one value entered for them (`ValuePart.key`). A part the engine is
+ * still working out (`Rendering`) is grey with its label, busy (`aria-busy`),
+ * as no part of today's is: its render ends within a preview's 2 seconds.
  *
  * A waiting chip is a link to the block it waits for: clicked, or Enter,
  * it scrolls to the block's frame and focuses it (`BlockLink`'s `focus`),
- * this app's own choice. A pencil beside it types over the part, as
- * clicking the waiting chip of 0.35 and earlier did.
+ * this app's own choice. A pencil beside it types over the part, as clicking
+ * the waiting chip of 0.35 and earlier did.
  *
  * A task's next run draws each output its `env` reads with this chip too
  * (nextRun.tsx), as today's EnvVars.tsx drew it with today's ValueChip.
@@ -174,7 +172,6 @@ export interface Chip {
   readonly busy: boolean
 }
 
-/** A field's part as a chip. */
 const chipOf = (part: Part): Chip => ({
   look: lookOf(part.state),
   label: part.label,
