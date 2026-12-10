@@ -11,7 +11,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { sameOrNew } from "../test-utils/sameOrNew.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type Origin, type SessionId } from "./protocol.ts"
+import { Caller, LIMITS, type Origin, type SessionId } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const SECRET = "s3cret"
@@ -248,6 +248,49 @@ describe("an agent that plants a guess in a part that reads a sensitive field", 
     const equal = await seen(SECRET)
     expect(equal).toEqual(await seen("guess"))
     expect(equal.renders).toBeGreaterThan(0)
+  })
+})
+
+describe("an agent's set at the edge of what a form's values may hold", () => {
+  it("is answered alike whether its guess is a sensitive field's default or not", async () => {
+    const runbook = form('<Form id="cfg">', [
+      "- name: Token",
+      "  type: string",
+      '  default: "hunter2"',
+      "  sensitive: true",
+      ...OTHER,
+    ])
+    const seenOnce = (guess: string, pad: number) =>
+      inEngine(runbook, (engine, session) =>
+        Effect.gen(function* () {
+          const before = yield* asAgent(engine.getSession({ session }))
+          const answer = yield* asAgent(
+            engine.setValues({
+              session,
+              block: CFG,
+              values: { Token: guess, Other: "x".repeat(pad) },
+            }),
+          )
+          yield* settled
+          const events = yield* eventsAfter(engine, session, before.sequence)
+          const view = yield* asAgent(engine.getSession({ session }))
+          return { answer, seen: sameOrNew(before, { answer, events, view }) }
+        }),
+      )
+    const over = await seenOnce("hunter3", LIMITS.maxValuesChars)
+    const count = Object.values(over.answer.rejected)
+      .map((reason) => /would come to (\d+) characters/u.exec(reason)?.[1])
+      .find((chars) => chars !== undefined)
+    expect(count).toBeDefined()
+    const fits = LIMITS.maxValuesChars - (Number(count) - LIMITS.maxValuesChars)
+    for (const [pad, rejected] of [
+      [fits, []],
+      [fits + 1, ["Other", "Token"]],
+    ] as const) {
+      const other = await seenOnce("hunter3", pad)
+      expect(Object.keys(other.answer.rejected).sort()).toEqual([...rejected])
+      expect((await seenOnce("hunter2", pad)).seen).toEqual(other.seen)
+    }
   })
 })
 
