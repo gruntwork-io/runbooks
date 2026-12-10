@@ -511,17 +511,19 @@ describe.each([
     })
 })
 
-// Runbooks rewrites these for Boilerplate before it renders (boilerplateOptionsConfig).
-describe("an enum's options as only Runbooks writes them", () => {
+// The Template block rewrites these in its own boilerplate.yml, and in no
+// dependency's, before Boilerplate renders (boilerplateOptionsConfig).
+describe("an enum's options as only Runbooks writes them, in a template's own config", () => {
   const OWN_FORMS = [
     ["from a block's output", '  options: "{{ fromJson .outputs.pick.choices }}"'],
     ["as values with labels", "  options: [{value: a, label: A}, {value: b, label: B}]"],
   ] as const
 
   for (const [label, line] of OWN_FORMS)
-    for (const place of Object.keys(PLACES) as ReadonlyArray<keyof typeof PLACES>)
-      it(`${label}, in ${place}: the render check takes it`, async () => {
-        const dir = PLACES[place](["- name: Value", "  type: enum", line, "  default: a"])
-        expect(await checked(dir)).toBeUndefined()
-      })
+    it(`${label}: the render check and the form take it`, async () => {
+      const lines = ["- name: Value", "  type: enum", line, "  default: a"]
+      expect(await checked(PLACES["its own config"](lines))).toBeUndefined()
+      const config = ["variables:", ...lines.map((at) => `  ${at}`), ""].join("\n")
+      expect(Result.isSuccess(readBoilerplateFile("boilerplate.yml", config))).toBe(true)
+    })
 })
