@@ -5,7 +5,7 @@ description: Add a block (a new MDX tag) to Runbooks - settle its contract and c
 
 # Adding a block
 
-A block is its folder, `blocks/<name>/`, plus one or two registry lines, its window spec `e2e/<name>.spec.ts`, and the few files steps 4, 7 and 9 name. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks section, "Adding a block" with it, holds the rules. This skill orders them into steps, each ending in a check. Read that section before step 1.
+A block is its folder, `blocks/<name>/`, plus one or two registry lines, its window spec `e2e/<name>.spec.ts`, and the few files steps 4, 7 and 9 name. The engine, `runbooks test`, `runbooks validate`, `runbooks mcp` and the window loop over the registry, so they take a registered block with no change in `packages/`. AGENTS.md's Blocks and Conventions sections hold the rules. This skill orders them into steps, each ending in a check. Read those sections before step 1.
 
 Throughout, `<Tag>` is the MDX tag (PascalCase), `<name>` its folder in kebab case (`AwsAuth` is `aws-auth`), `<camelName>` its export in camel case (`awsAuth`), and `<case>` a fixture's folder. Work the steps in order: each check must pass before the next step.
 
