@@ -79,7 +79,7 @@ export const DIRECTIVES: readonly DirectiveKind[] = [
   {
     name: "/*!",
     tool: "CSS and JS minifiers keep it",
-    match: { by: "text", markers: ["/*"], pattern: /^!/ },
+    match: { by: "text", markers: ["/*"], pattern: /^!(?=[\s\S]*(?:license|copyright))/i },
   },
   {
     name: "@license",
@@ -543,6 +543,12 @@ export const shareOf = ({ comment, code }: Pick<Counts, "comment" | "code">): nu
 
 const isOver = (kind: FileKind, counts: Counts): boolean => shareOf(counts) >= BUDGET[kind]
 
+function netShareOf(netComment: number, netCode: number): number {
+  if (netComment <= 0) return 0
+  if (netComment + netCode <= 0) return 1
+  return shareOf({ comment: netComment, code: netCode })
+}
+
 function gitBytes(repoDir: string, args: readonly string[], stdin?: Uint8Array): Buffer {
   const run = Bun.spawnSync(["git", ...args], {
     cwd: repoDir,
@@ -599,7 +605,7 @@ export interface DiffFile {
 export interface DiffKind {
   readonly netComment: number
   readonly netCode: number
-  readonly budget: number
+  readonly share: number
   readonly over: boolean
 }
 
@@ -813,8 +819,8 @@ export async function measureDiff(repoDir: string, base?: string): Promise<DiffR
       mine.reduce((all, file) => all + pick(file), 0)
     const netComment = sum((file) => file.commentAdded - file.commentRemoved)
     const netCode = sum((file) => file.codeAdded - file.codeRemoved)
-    const budget = Math.max(0, netCode * BUDGET[kind])
-    return { netComment, netCode, budget, over: netComment > budget }
+    const share = netShareOf(netComment, netCode)
+    return { netComment, netCode, share, over: share >= BUDGET[kind] }
   }
   const kinds = { production: kindReport("production"), test: kindReport("test") }
   return {
@@ -854,7 +860,7 @@ function diffText(report: DiffReport): string {
   for (const kind of KINDS) {
     const each = report.kinds[kind]
     lines.push(
-      `${kind.padEnd(10)} net comment ${each.netComment}, net code ${each.netCode}, budget ${each.budget.toFixed(1)}${each.over ? " (over)" : ""}`,
+      `${kind.padEnd(10)} net comment ${each.netComment}, net code ${each.netCode}, share ${percent(each.share)}, budget ${percent(BUDGET[kind])}${each.over ? " (over)" : ""}`,
     )
   }
   for (const kind of KINDS.filter((each) => report.kinds[each].over)) {
