@@ -28,11 +28,7 @@ const CLIENTS = [
 
 const TEST_SUPPORT = /\.test\.tsx?$|\/test-utils\//
 
-/**
- * Each choice by class where an implicit else would hide a new class, by its
- * file and its declaration, and each other in a file the edits touch, whose
- * missing case would read as a wrong edit.
- */
+/** Each choice by class, by its file and declaration: no check finds one that leaves the rest to an else, so each is listed by hand. */
 const CHOICES = [
   ["packages/core/src/document/parse.ts", "classTakes"],
   ["packages/cli/src/testFile.ts", "asksOf"],

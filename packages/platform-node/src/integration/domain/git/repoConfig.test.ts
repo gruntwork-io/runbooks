@@ -72,11 +72,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
     saved.restore()
   })
 
-  /**
-   * Plain git, as the user would run it: no Runbooks environment. `env`
-   * passed explicitly, since bun's child_process otherwise gives the child
-   * the environment the test process started with.
-   */
+  /** Plain git, as the user would run it: no Runbooks environment. */
   function plain(cwd: string, args: string[]): string {
     return execFileSync("git", args, {
       cwd,

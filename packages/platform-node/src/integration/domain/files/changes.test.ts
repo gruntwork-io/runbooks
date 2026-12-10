@@ -19,7 +19,8 @@ const ENV_KEYS = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_
 const saved = new Map<string, string | undefined>()
 let root = ""
 const at = (...parts: string[]) => nodePath.join(root, ...parts)
-const git = (...args: string[]) => execFileSync("git", args, { cwd: at("repo"), stdio: "pipe" })
+const git = (...args: string[]) =>
+  execFileSync("git", args, { cwd: at("repo"), stdio: "pipe", env: process.env })
 
 const MAIN_TF = 'provider "aws" {\n  region = "us-east-1"\n}\n'
 
@@ -261,7 +262,11 @@ describe("summarizing a repository's changes with real git", () => {
     nodeFs.rmSync(at("repo", "old.txt"))
     nodeFs.mkdirSync(at("repo", "vendor", "lib"), { recursive: true })
     nodeFs.writeFileSync(at("repo", "vendor", "lib", "x.txt"), "x\n")
-    execFileSync("git", ["init", "-q"], { cwd: at("repo", "vendor", "lib"), stdio: "pipe" })
+    execFileSync("git", ["init", "-q"], {
+      cwd: at("repo", "vendor", "lib"),
+      stdio: "pipe",
+      env: process.env,
+    })
     expect(await summarize("main")).toEqual({
       files: 3,
       counted: 3,

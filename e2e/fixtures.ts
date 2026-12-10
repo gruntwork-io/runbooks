@@ -1,16 +1,3 @@
-/**
- * How the app's specs launch it: the build in app-out/ (`just
- * build`), each launch on a user data folder of the test's own
- * (`--user-data-dir`), so no spec reads or writes the real one, and with
- * Chromium's sandbox kept (`chromiumSandbox: true`), so the renderer runs
- * as it does for a user. Every launch passes `--use-mock-keychain`
- * (`MOCK_KEYCHAIN`), so the app's safeStorage never opens the macOS
- * Keychain, whose prompt would block main. Each launch holds the app's start
- * until the fixture reads main's output (`START_GATE`).
- *
- * With `packagedApp` set (e2e/playwright.packaged.config.ts), each launch is
- * that packaged executable's instead, on the same switches.
- */
 import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
 import { createRequire } from "node:module"
@@ -43,6 +30,12 @@ const MAIN = path.join(OUT, "main", "index.js")
 const MOCK_KEYCHAIN = "--use-mock-keychain"
 
 const START_GATE = path.join(import.meta.dirname, "start-gate.mjs")
+
+const switchesOf = (userDataDir: string | undefined, args: ReadonlyArray<string>) => [
+  MOCK_KEYCHAIN,
+  ...(userDataDir === undefined ? [] : [`--user-data-dir=${userDataDir}`]),
+  ...args,
+]
 
 export const PAGE = `${APP_PAGES}index.html`
 
@@ -114,9 +107,7 @@ export const test = base.extend<{
         )
       }
       const added = { ...defaultUserData?.env, ...env }
-      const switches = defaultUserData
-        ? [MOCK_KEYCHAIN, ...args]
-        : [MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args]
+      const switches = switchesOf(defaultUserData ? undefined : userDataDir, args)
       // On Linux, Playwright adds --no-sandbox unless it's told to keep Chromium's sandbox.
       const app = await electron.launch({
         ...(packagedApp === undefined
@@ -229,7 +220,7 @@ export const test = base.extend<{
     await use(
       (args, options = {}) =>
         new Promise((resolve, reject) => {
-          const switches = [MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args]
+          const switches = switchesOf(userDataDir, args)
           const child = spawn(
             packagedApp === undefined ? electronBinary() : packaged(packagedApp),
             packagedApp === undefined ? [MAIN, ...switches] : switches,

@@ -58,9 +58,7 @@ const run = async (command: ReadonlyArray<string>, withBundle: boolean) => {
 }
 
 describe("a program a script runs, given the app's CA bundle", () => {
-  it("is given the bundle through each of the seven variables the app sets", () => {
-    // Named here, not read from CA_BUNDLE_ENV_VARS: a name dropped from the
-    // list fails this, where the programs below may read another one.
+  it("is given the bundle through each variable the app sets", () => {
     expect(caBundleEnv(bundle, {})).toEqual({
       NODE_EXTRA_CA_CERTS: bundle,
       SSL_CERT_FILE: bundle,

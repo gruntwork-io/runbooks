@@ -450,7 +450,7 @@ describe("readPlanDir's bounds on what the files hold together", () => {
       .flatMap((u) => u.resources)
       .reduce((sum, r) => sum + r.attributes.length, 0)
     expect(attributes).toBeLessThan(100_000)
-    expect(JSON.stringify(summary).length).toBeLessThanOrEqual(4_194_304)
+    expect(JSON.stringify(summary).length).toBeLessThanOrEqual(HELD_PLAN_CHARS)
     expect(summary.units.length + (summary.omittedUnits ?? 0)).toBe(FILES)
     expect(summary.totals.add).toBe(FILES * RESOURCES)
     expect(summary.units.every((u) => u.counts.add === RESOURCES)).toBe(true)

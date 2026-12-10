@@ -264,7 +264,6 @@ test.describe("a runbook given on the command line", () => {
     await expect(body).toContainText("The bottom of the elements.")
     await expect(body).toContainText("The bottom of the quotes.")
     await expect(body).toContainText(`item ${MAX_NESTING / 2 - 2} is the bottom of the lists.`)
-    // Main's output also holds Chromium's own lines, such as GPU warnings on Linux CI.
     expect(output()).not.toContain("Runbooks could not open")
   })
 
@@ -275,7 +274,6 @@ test.describe("a runbook given on the command line", () => {
     fs.writeFileSync(file, `# Too deep\n\n${quoted(2000, "The bottom.")}`)
     const { page, mainOutput } = await launch({ args: [file] })
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
-    // Chromium's own lines (GPU warnings on Linux CI) can land between two of main's in `output`.
     await expect
       .poll(mainOutput)
       .toContain(

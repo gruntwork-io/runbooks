@@ -70,6 +70,7 @@ describe("gitCloneArgs (real git)", () => {
     execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], {
       cwd,
       stdio: "pipe",
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
     })
 
   beforeEach(() => {

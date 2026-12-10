@@ -572,7 +572,7 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync(
     "git",
     ["-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args],
-    { cwd, stdio: ["pipe", "pipe", "pipe"] },
+    { cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env },
   ).toString()
 }
 

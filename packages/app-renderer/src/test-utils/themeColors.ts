@@ -3,9 +3,6 @@
  * contrast: the kit's theme.css custom properties for each mode and panel
  * tone, their OKLCH values converted the way the browser does, and WCAG's
  * luminance and contrast ratio.
- *
- * A test reads theme.css and gives it to `themeOf`, which keeps this module
- * free of I/O, as the window's code is.
  */
 
 export function resolveVar(value: string, vars: Record<string, string>): string {

@@ -232,6 +232,22 @@ describe("remarkLiteralOnly", () => {
     )
   })
 
+  it("refuses a javascript: URL behind any C0 control or a space, or with a tab or line break in its scheme, as a browser reads it", () => {
+    const behind = Array.from(
+      { length: 0x20 },
+      (_, i) => `${String.fromCodePoint(i + 1)}javascript:`,
+    )
+    const broken = ["\t", "\n", "\r"].flatMap((gap) =>
+      [1, 4, 10].map((at) => `${"javascript:".slice(0, at)}${gap}${"javascript:".slice(at)}`),
+    )
+    const sources = [...behind, ...broken].flatMap((scheme) => [
+      `<a href="${scheme}alert(1)">Go</a>`,
+      // CommonMark ends a link's destination at a line break: no link is left to refuse.
+      ...(/[\r\n]/.test(scheme) ? [] : [`[Go](<${scheme}alert(1)>)`]),
+    ])
+    expect(sources.filter((source) => !codes(source).includes("notAllowed"))).toEqual([])
+  })
+
   it("names the line of a markdown link, image or definition that has a javascript: URL", () => {
     const at = (source: string) => {
       const { location, message } = firstRefusal(source)

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { LIMITS } from "../../engine/protocol.ts"
 import {
   fitPlan,
   HELD_PLAN_CHARS,
@@ -270,8 +271,8 @@ describe("mergingFileSummaries", () => {
     expect(bounded([], 1_000)).toBeNull()
   })
 
-  it("holds four MiB while a folder is read, four times what a run keeps", () => {
-    expect(HELD_PLAN_CHARS).toBe(4_194_304)
+  it("holds four times what a run keeps while a folder is read", () => {
+    expect(HELD_PLAN_CHARS).toBe(4 * LIMITS.maxPlanChars)
   })
 })
 

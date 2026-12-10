@@ -119,12 +119,6 @@ const GIT_CONFIG = [
   "init.defaultBranch=main",
 ]
 
-/**
- * Run git in the repo with deterministic, environment-independent config.
- * `env: process.env` is explicit because bun's child_process otherwise hands
- * the child the environment the test process started with, not the sandboxed
- * HOME and GIT_CONFIG_* a test sets (the layer under test passes its env).
- */
 function git(repoPath: string, ...args: string[]): void {
   execFileSync("git", [...GIT_CONFIG, ...args], { cwd: repoPath, stdio: "pipe", env: process.env })
 }
@@ -145,11 +139,6 @@ function restoreEnv(key: string, saved: string | undefined): void {
   }
 }
 
-/**
- * Run every test in the calling describe with a sandboxed HOME and no global
- * or system git config, for the helpers above and the layer under test alike,
- * so the machine's git config can't change what git prints.
- */
 function sandboxGitConfig(): void {
   const keys = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] as const
   const saved: Record<string, string | undefined> = {}
@@ -1268,7 +1257,6 @@ describe("GitCliClientLive ssh command (real git)", () => {
       delete process.env[key]
     }
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitssh-"))
-    // Only the config each test writes, GIT_CONFIG_GLOBAL's file, decides which ssh git runs: write it directly.
     process.env.GIT_CONFIG_GLOBAL = path.join(tmp, "gitconfig")
     process.env.GIT_CONFIG_SYSTEM = "/dev/null"
     // Named `ssh` so git treats the stand-in as OpenSSH.
@@ -1630,8 +1618,6 @@ const endOfRun = (run: Fiber.Fiber<unknown, unknown>) =>
   })
 
 describe("GitCliClientLive's deadlines for the gits it runs in a repository", () => {
-  // The limits are literals here, not the constants the code names: they are
-  // what a caller is promised.
   const SECOND = 1_000
   const MINUTE = 60 * SECOND
 
@@ -1816,8 +1802,6 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
 })
 
 describe("GitCliClientLive's bounds on what a git prints", () => {
-  // The limits are literals here, not the constants the code names: they are
-  // what a caller is promised.
   const line = (text: string): OutputLine => ({ line: text, source: "stdout" })
 
   const printing = <A>(
@@ -2554,7 +2538,9 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
   it("authenticates a commit fetched by id", async () => {
     const work = path.join(root, "pr-work")
-    execFileSync("git", ["clone", "-q", path.join(root, "server", "repo.git"), work])
+    execFileSync("git", ["clone", "-q", path.join(root, "server", "repo.git"), work], {
+      env: process.env,
+    })
     fs.writeFileSync(path.join(work, "docs", "guide.md"), "# guide (pr)\n")
     git(work, "commit", "-am", "pr")
     git(work, "push", "origin", "HEAD:refs/pull/1/head")

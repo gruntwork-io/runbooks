@@ -609,8 +609,6 @@ describe("resolveRemoteRunbook (real git)", () => {
     "-c",
     "commit.gpgsign=false",
   ]
-  // The sandboxed environment, passed explicitly: under Bun a child
-  // otherwise gets the environment the process started with.
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", [...GIT, ...args], { cwd, stdio: "pipe", env: process.env })
 

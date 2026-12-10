@@ -90,7 +90,7 @@ const write = (
 
 const leave = (
   input: TaskInput<string>,
-  files: ReadonlyArray<string>,
+  files: ReadonlyArray<readonly [path: string, content: string]>,
   variable: "GENERATED_FILES" | "RUNBOOK_PLAN_DIR" = "GENERATED_FILES",
 ) =>
   Effect.gen(function* () {
@@ -99,12 +99,10 @@ const leave = (
     if (folder === undefined)
       return yield* new TaskFailed({ message: `The run has no ${variable}.` })
     const fs = yield* FileSystem
-    for (const file of files) {
-      const equals = file.indexOf("=")
-      const name = file.slice(0, equals)
+    for (const [name, content] of files) {
       const at = `${Redacted.value(folder)}/${name}`
       yield* fs.mkdir(at.slice(0, at.lastIndexOf("/")), { recursive: true }).pipe(
-        Effect.andThen(fs.writeFile(at, file.slice(equals + 1))),
+        Effect.andThen(fs.writeFile(at, content)),
         Effect.mapError(() => new TaskFailed({ message: `${name} could not be written.` })),
       )
     }
@@ -167,7 +165,9 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
         label: Schema.String,
         writesOutput: Schema.optionalKey(Schema.Array(Schema.String)),
         writesEnv: Schema.optionalKey(Schema.Array(Schema.String)),
-        writesGenerated: Schema.optionalKey(Schema.Array(Schema.String)),
+        writesGenerated: Schema.optionalKey(
+          Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+        ),
         leavesMany: Schema.optionalKey(Schema.Int),
         plans: Schema.optionalKey(Schema.Array(Schema.String)),
         planResources: Schema.optionalKey(Schema.Int),
@@ -193,13 +193,19 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
             yield* write(input, "RUNBOOK_ENV", p.writesEnv ?? [])
             yield* leave(input, [
               ...(p.writesGenerated ?? []),
-              ...Array.from({ length: p.leavesMany ?? 0 }, (_, i) => `many/${i}=${i}`),
+              ...Array.from(
+                { length: p.leavesMany ?? 0 },
+                (_, i) => [`many/${i}`, `${i}`] as const,
+              ),
             ])
             yield* leave(
               input,
               (p.plans ?? []).map(
                 (unit) =>
-                  `${unit}/tfplan.json=${planOf(unit, p.planResources ?? 1, p.planDepth ?? 0)}`,
+                  [
+                    `${unit}/tfplan.json`,
+                    planOf(unit, p.planResources ?? 1, p.planDepth ?? 0),
+                  ] as const,
               ),
               "RUNBOOK_PLAN_DIR",
             )

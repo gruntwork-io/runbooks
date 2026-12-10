@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { inlineCode } from "@runbooks/blocks-core/contract"
 import { Result } from "effect"
 import { LIMITS } from "../engine/protocol.ts"
 import type { TreeNode } from "./tree.ts"
@@ -151,6 +152,20 @@ describe("a block's markdown", () => {
     expect(blockMarkdownTree(upTo)).toEqual(markdownTree(upTo))
     expect(drawsAsMarkdown(`${upTo}a`)).toBe(false)
     expect(blockMarkdownTree(`${upTo}a`)).toBeUndefined()
+  })
+
+  it("keeps a filled value with line breaks in one inline code span, so it makes no link of its own", () => {
+    const values = ["\n\n", "\r\n\r\n", "\r\r"].flatMap((gap) => [
+      `x${gap}[Go](https://evil.example)`,
+      `x${gap}<https://evil.example>`,
+      `x${gap}[go]: https://evil.example${gap}[Go][go]`,
+    ])
+    const drawn = values.map((value) =>
+      partsOf(blockMarkdownTree(`Save it at ${inlineCode(value)}:`) ?? text("")).map(
+        (part) => part.type,
+      ),
+    )
+    expect(drawn).toEqual(values.map(() => ["root", "paragraph", "text", "inlineCode", "text"]))
   })
 
   it("counts a character that is two UTF-16 units as two, as the text's length does", () => {

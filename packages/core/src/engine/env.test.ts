@@ -840,7 +840,7 @@ describe("a run's generated files", () => {
 
   it("are copied into the generated folder once the run ends well, and the block lists each", async () => {
     const { result, files } = await withFiles(
-      '<Script id="s" label="s" writesGenerated={["main.tf=resource", "vpc/vpc.tf=module"]} />',
+      '<Script id="s" label="s" writesGenerated={[["main.tf", "resource"], ["vpc/vpc.tf", "module"]]} />',
       (rb) =>
         Effect.gen(function* () {
           expect(yield* rb.run("s")).toEqual(done)
@@ -869,7 +869,7 @@ describe("a run's generated files", () => {
 
   it("are what a person reads of the session's generated folder, with their text, each added until they review it", async () => {
     const { result } = await withFiles(
-      '<Script id="s" label="s" writesGenerated={["main.tf=resource", "vpc/vpc.tf=module"]} />',
+      '<Script id="s" label="s" writesGenerated={[["main.tf", "resource"], ["vpc/vpc.tf", "module"]]} />',
       (rb) =>
         Effect.gen(function* () {
           const engine = yield* Engine
@@ -922,7 +922,7 @@ describe("a run's generated files", () => {
 
   it("are not copied from a run that failed, and the block lists none", async () => {
     const { result, files } = await withFiles(
-      '<Script id="s" label="s" writesGenerated={["main.tf=resource"]} ends={[1]} />',
+      '<Script id="s" label="s" writesGenerated={[["main.tf", "resource"]]} ends={[1]} />',
       (rb) =>
         Effect.gen(function* () {
           expect((yield* rb.run("s"))?._tag).toBe("Failed")
@@ -938,7 +938,7 @@ describe("a run's generated files", () => {
 
   it("are copied from a run that warned (exit 2), as its outputs are kept", async () => {
     const { result } = await withFiles(
-      '<Script id="s" label="s" writesGenerated={["main.tf=resource"]} ends={[2]} />',
+      '<Script id="s" label="s" writesGenerated={[["main.tf", "resource"]]} ends={[2]} />',
       (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
     )
     expect(result.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
@@ -947,7 +947,7 @@ describe("a run's generated files", () => {
 
   it("lists what a copy that stopped part way had copied, and fails the run", async () => {
     const { result } = await withFiles(
-      '<Script id="s" label="s" writesGenerated={["a.txt=a", "b.txt=b"]} />',
+      '<Script id="s" label="s" writesGenerated={[["a.txt", "a"], ["b.txt", "b"]]} />',
       (rb) =>
         Effect.gen(function* () {
           const status = yield* rb.run("s")

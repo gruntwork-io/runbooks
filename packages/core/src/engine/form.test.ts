@@ -437,12 +437,19 @@ describe("why a value or a part is not entered", () => {
   })
 })
 
-// Each reason that quotes a name quotes it through `said`: the tests above
-// use a name with a mark at some of the sites, and these at the rest, so a
-// site that quoted its name as written fails its own test.
 describe("a name in each reason a form gives", () => {
   const RLO = "\u202E"
   const MANY = Array.from({ length: LIMITS.maxValues + 1 }, (_, n) => `{{ .Region }}-${n}`)
+
+  it("names a field whose value comes from a form the block reads, marked, in why neither a person nor an agent can enter it", () => {
+    const form = formOf(toyFormSpec([field(`en${RLO}v`)]))
+    const sources = { ...sourcesOf({ [`en${RLO}v`]: "prod" }), inherits: true }
+    for (const origin of ["person", "agent"] as const)
+      expect(enter(form, { [`en${RLO}v`]: "dev" }, origin, sources).rejected).toEqual({
+        [`en${RLO}v`]:
+          '"en<U+202E>v" is read-only: its value comes from a form the block reads (`inputsId`).',
+      })
+  })
 
   it("names a field set by the block's view or the person, marked, in why an agent can't enter it", () => {
     const form = formOf(

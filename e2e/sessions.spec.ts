@@ -403,6 +403,8 @@ test.describe("Saved sessions", () => {
         cwd: repo,
         env: {
           ...process.env,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
           GIT_AUTHOR_NAME: "t",
           GIT_AUTHOR_EMAIL: "t@example.com",
           GIT_COMMITTER_NAME: "t",
@@ -494,6 +496,8 @@ test.describe("Saved sessions", () => {
         cwd,
         env: {
           ...process.env,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
           GIT_AUTHOR_NAME: "t",
           GIT_AUTHOR_EMAIL: "t@example.com",
           GIT_COMMITTER_NAME: "t",

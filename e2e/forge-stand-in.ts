@@ -1,7 +1,7 @@
 /**
  * A forge's API, stood in for in the test's own process: an HTTPS server
- * on 127.0.0.1 only, with the committed test CA's certificate, which only
- * the test's app trusts, through NODE_EXTRA_CA_CERTS. It records each
+ * with the committed test CA's certificate, which only the test's app
+ * trusts, through NODE_EXTRA_CA_CERTS. It records each
  * request it gets, so a test sees what was sent and with which token, and
  * answers each as the test says.
  */

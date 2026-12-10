@@ -3,9 +3,7 @@
  * tests, which can't run the summarizer: the window imports only the
  * core's protocol. packages/core/src/domain/plan/recordedSummaries.test.ts
  * records each folder's summary in testdata/test-fixtures/plan-view/summaries.json
- * and holds the file to what the summarizer gives. A test reads that file
- * and gives it here, which keeps this module free of I/O, as the window's
- * code is.
+ * and holds the file to what the summarizer gives.
  */
 import { Schema } from "effect"
 import { PlanSummary } from "@runbooks/core/protocol"

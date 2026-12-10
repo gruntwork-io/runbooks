@@ -21,7 +21,7 @@ const saved = new Map<string, string | undefined>()
 let root = ""
 const at = (...parts: string[]) => nodePath.join(root, ...parts)
 const git = (...args: string[]) =>
-  execFileSync("git", args, { cwd: at("repo"), stdio: "pipe" })
+  execFileSync("git", args, { cwd: at("repo"), stdio: "pipe", env: process.env })
     .toString()
     .trim()
 

@@ -59,7 +59,6 @@ const PANEL_SURFACES = [
 
 const PANEL_TEXT = ["panel-muted-foreground", "panel-success", "panel-destructive", "panel-info"]
 
-/** Each text token on the surface the window draws it on, and where. */
 const PAIRS = [
   ["info-foreground", "info", "every sign-in block's sign-in and found-login buttons"],
   ["success-muted-foreground", "success-muted", "GitClone's Clone complete, a step marked done"],
