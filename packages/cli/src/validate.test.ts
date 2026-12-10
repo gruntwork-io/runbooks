@@ -185,7 +185,6 @@ describe("runbooks validate", () => {
       ].join("\n"),
     )
     const run = await runCliForTest(["validate", "echo"], { registry, cwd: folder.path, env: {} })
-    // Neither type is one Boilerplate reads: each is an error at its line.
     expect(run.code).toBe(EXIT.failure)
     for (const character of ["\u001b", "\u202e"]) expect(run.stdout).not.toContain(character)
     expect(run.stdout).not.toContain("t".repeat(61))
@@ -342,7 +341,6 @@ describe("a temporary folder that can't be made", () => {
   const REASON = "ENOTDIR: not a directory, mkdtemp '/cfg/tmp-is-a-file/runbooks-open-x1Y2z3'"
   const SAID = `A temporary folder to open the runbooks in could not be made: ${REASON}. Set TMPDIR (TEMP on Windows) to a folder you can write to.`
 
-  /** The Node file system, which makes no temporary folder, failing with `reason`, and counts its tries. */
   const noTempFolder = (reason: string) => {
     const tries = { count: 0 }
     const layer = Layer.effect(
@@ -435,10 +433,6 @@ describe("a temporary folder that can't be made", () => {
 })
 
 describe("stopping runbooks validate", () => {
-  /**
-   * The Node file system, which completes `read` as it reads `file`, and
-   * keeps the temporary folders it makes and the runbooks it reads.
-   */
   const watched = (file: string, read: Deferred.Deferred<void>) => {
     const seen = { folders: [] as string[], reads: [] as string[] }
     const layer = Layer.effect(

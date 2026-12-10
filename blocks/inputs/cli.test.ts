@@ -32,7 +32,6 @@ const runbooksTest = (name: string, files: Record<string, string>) => {
   return { code: ran.status, out: ran.stdout + ran.stderr }
 }
 
-/** `runbooks validate` on a runbook folder holding `files`, run from the folder above it. */
 const runbooksValidate = (
   name: string,
   files: Record<string, string>,
@@ -175,7 +174,6 @@ describe("runbooks test, on an Inputs block whose form file has an error", () =>
   }, 60_000)
 })
 
-/** `runbooks <command> <runbook> --output json` on a runbook folder written by `runbooksTest`, as a script reads it. */
 const runbooksJson = (command: "test" | "validate", name: string) => {
   const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const ran = spawnSync(
@@ -201,8 +199,6 @@ const runbooksJson = (command: "test" | "validate", name: string) => {
   return { code: ran.status, report }
 }
 
-// `runbooks validate` reports what `runbooks test` reports once it opens the
-// runbook, so a runbook validate passes opens with no error.
 describe("runbooks validate, on an Inputs block whose form file isn't YAML", () => {
   const OPENS_ONLY = "version: 1\ntests:\n  - name: opens\n    steps: []\n"
 

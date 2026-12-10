@@ -316,7 +316,6 @@ describe("a task's next files", () => {
   })
 
   describe("in instruction mode", () => {
-    // gen is the block at index 1, before `other`, a form it doesn't read.
     const WITH_OTHER = [
       CONFIG,
       '<Writer id="gen" inputsId={["cfg"]} />',
@@ -335,7 +334,6 @@ describe("a task's next files", () => {
           expect((yield* rb.rendered()).files).toEqual([])
           const before = yield* rb.state
           const renders = rendersInto.length
-          // Turning the mode on, and a value of a form gen doesn't read, leave them as they were.
           yield* settings.change({ instructionMode: true })
           yield* engine.setValues({
             session: rb.session,
@@ -345,7 +343,6 @@ describe("a task's next files", () => {
           yield* Effect.sleep("300 millis")
           expect(yield* rb.state).toEqual(before)
           expect((yield* rb.getNextFiles).files).toEqual([])
-          // A value gen reads: the mode takes it, renders nothing, and the files shown no longer say what Update writes.
           yield* rb.set({ main: "two" })
           yield* Effect.sleep("300 millis")
           expect(rendersInto.length).toBe(renders)

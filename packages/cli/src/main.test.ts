@@ -156,7 +156,6 @@ describe("the test binary has no open", () => {
 })
 
 describe("stopping runbooks validate at once", () => {
-  /** A block whose form is the boilerplate.yml in the folder its `path` names: one a test here may not name. */
   const FORM_TAG = ((registry: Registry) =>
     Object.keys(registry).find((name) => {
       const entry = registry[name]!
@@ -395,7 +394,6 @@ describe("stopping runbooks test", () => {
       expect(r.stderr()).toContain("Stopped at once")
       expect(r.stdout()).toBe("")
       expect(ended.code).toBe(code)
-      // Neither the test case's folder nor the one its runbook was opened in.
       expect(
         readdirSync(path.join(folder.path, "tmp")).filter((name) =>
           /^runbooks-(?:test|open)-/u.test(name),

@@ -2567,7 +2567,6 @@ describe("instruction mode, over the transport", () => {
               { _tag: "InstructionModeOn", command },
             ])
           }
-          // Submitting a form is its run.
           expect(
             yield* Effect.flip(
               person.RunBlock({ session: view.session, block: blockId("config") }),
@@ -2592,7 +2591,6 @@ describe("instruction mode, over the transport", () => {
             if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema)) continue
             if ((yield* tagOf(sent)) === "InstructionModeOn") byMode.push(command)
           }
-          // Lookup and approving are a person's alone: an agent is refused them as personOnly, first or not.
           expect(
             byMode.filter((command) => !PERSON_ONLY.includes(command as never)).sort(),
           ).toEqual(["ActOnCredential", "CancelBlock", "ResetBlock", "RunBlock"])

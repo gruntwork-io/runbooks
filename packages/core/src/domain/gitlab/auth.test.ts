@@ -910,9 +910,6 @@ describe("detectHostMeta", () => {
   })
 })
 
-// A config.yml glab didn't write, or one a person edited by hand, reads as no
-// glab config for the part that is wrong: no defect, and no host it doesn't
-// define as a mapping.
 describe("a glab config.yml of the wrong shape", () => {
   const home = "/home/u"
   const fileAt = (path: string, content: string) =>
@@ -949,7 +946,6 @@ describe("a glab config.yml of the wrong shape", () => {
       expect(
         await Effect.runPromise(detectConfigCredentials("gitlab.com").pipe(Effect.provide(layer))),
       ).toBeUndefined()
-      // The keys a string or a list has are no hosts either.
       for (const host of ["gitlab.com", "0", "length"])
         expect(
           await Effect.runPromise(detectHostMeta(host).pipe(Effect.provide(layer))),
@@ -1054,7 +1050,6 @@ describe("a glab config.yml of the wrong shape", () => {
     expect(readGlabHostMeta(content, "gitlab.com")).toEqual({
       isOAuth2: false,
       oauth2ExpiryDate: undefined,
-      // The host's own is no answer, so the file's top-level one is.
       useKeyring: true,
       apiProtocol: undefined,
     })

@@ -1,10 +1,3 @@
-/**
- * A boilerplate.yml variable's `type`, read as the vendored boilerplate CLI
- * (`just fetch-boilerplate`, resources/bin) reads it: the seven types in
- * lowercase, or none, which is `string`. The form (readBoilerplateFile), the
- * render check (checkWrites) and the CLI's render agree on each spelling, in
- * a template's own config and in a dependency's.
- */
 import { afterAll, describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -25,7 +18,6 @@ const BINARY = path.resolve(
 const folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-boilerplate-types-")))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
 
-/** A value of each type, written as the lines under its `type`. */
 const DEFAULTS = {
   string: ["default: x"],
   int: ["default: 1"],
@@ -37,9 +29,7 @@ const DEFAULTS = {
 } as const
 
 interface Spelling {
-  /** The YAML after `type:`, empty for a null; or no `type` key. */
   readonly written: string | undefined
-  /** The type whose default the variable is given. */
   readonly type: keyof typeof DEFAULTS
   readonly valid: boolean
 }
@@ -71,7 +61,6 @@ const SPELLINGS: ReadonlyArray<Spelling> = [
   invalid('" string"'),
 ]
 
-/** The variable's lines, each indented by `indent`: its name, its `type` and its default. */
 const variableLines = ({ written, type }: Spelling, indent: string) =>
   [
     "- name: Value",
@@ -79,11 +68,9 @@ const variableLines = ({ written, type }: Spelling, indent: string) =>
     ...DEFAULTS[type].map((line) => `  ${line}`),
   ].map((line) => indent + line)
 
-/** A config that declares the variable. Line 3 is the `type`'s, when there is one. */
 const configOf = (spelling: Spelling) =>
   ["variables:", ...variableLines(spelling, "  "), ""].join("\n")
 
-/** Writes `files` under a new folder and gives its path. */
 const template = (files: Readonly<Record<string, string>>) => {
   const at = mkdtempSync(path.join(folder, "template-"))
   for (const [file, text] of Object.entries(files)) {
@@ -101,7 +88,6 @@ const DEPENDENCY = [
   "    output-folder: ./dep-out",
 ]
 
-/** The template folders that declare the variable, each in another place. */
 const PLACES = {
   "its own config": (spelling: Spelling) =>
     template({ "boilerplate.yml": configOf(spelling), "out.txt": "{{ .Value }}\n" }),
@@ -127,7 +113,6 @@ const PLACES = {
     }),
 } as const
 
-/** The render check's verdict on rendering `at` with its defaults, and its message if it refuses. */
 const checked = (at: string) =>
   Effect.runPromise(
     Effect.result(
@@ -138,7 +123,6 @@ const checked = (at: string) =>
     ),
   )
 
-/** Whether the vendored CLI renders `at` with its defaults, as the Template block's run calls it. */
 const rendered = (at: string) => {
   if (!existsSync(BINARY)) throw new Error(`${BINARY} is missing: run \`just fetch-boilerplate\`.`)
   const home = mkdtempSync(path.join(folder, "home-"))
@@ -191,7 +175,6 @@ describe("a boilerplate.yml variable's type", () => {
     })
   }
 
-  // A case difference says the type to write, in lowercase.
   for (const spelling of SPELLINGS.filter(
     ({ written, valid }) => !valid && written !== undefined && written.toLowerCase() in DEFAULTS,
   )) {

@@ -1,11 +1,3 @@
-/**
- * A boilerplate.yml's settings, beside a variable's `type`, read as the
- * vendored boilerplate CLI (`just fetch-boilerplate`, resources/bin) reads
- * them: a variable's `name`, `description` and `order`, each dependency's
- * settings, and each `skip_files` entry. The render check (checkWrites)
- * takes what the CLI renders and refuses what it refuses, at the setting's
- * line, and the form (readBoilerplateFile) agrees on the variables it reads.
- */
 import { afterAll, describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -26,7 +18,6 @@ const BINARY = path.resolve(
 const folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-boilerplate-settings-")))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
 
-/** Writes `files` under a new folder and gives its path. */
 const template = (files: Readonly<Record<string, string>>) => {
   const at = mkdtempSync(path.join(folder, "template-"))
   for (const [file, text] of Object.entries(files)) {
@@ -36,7 +27,6 @@ const template = (files: Readonly<Record<string, string>>) => {
   return at
 }
 
-/** The render check's verdict on rendering `at` with its defaults: none, or its message. */
 const checked = async (at: string) => {
   const result = await Effect.runPromise(
     Effect.result(
@@ -49,7 +39,6 @@ const checked = async (at: string) => {
   return Result.isSuccess(result) ? undefined : result.failure.message
 }
 
-/** Whether the vendored CLI renders `at` with its defaults, as the Template block's run calls it. */
 const rendered = (at: string) => {
   if (!existsSync(BINARY)) throw new Error(`${BINARY} is missing: run \`just fetch-boilerplate\`.`)
   const home = mkdtempSync(path.join(folder, "home-"))
@@ -72,16 +61,12 @@ const rendered = (at: string) => {
 
 interface Case {
   readonly label: string
-  /** Whether Boilerplate renders it, and so whether the render check takes it. */
   readonly valid: boolean
-  /** The line of the setting a refusal is at, and words its message says. */
   readonly at?: readonly [line: number, says: string]
 }
 
 interface VariableCase extends Case {
-  /** The variable's lines, the first `- ...`, as written under `variables:`. */
   readonly lines: ReadonlyArray<string>
-  /** Whether the form takes it, where it differs from Boilerplate. */
   readonly form?: boolean
 }
 
@@ -206,7 +191,6 @@ const VARIABLES: ReadonlyArray<VariableCase> = [
   },
 ]
 
-/** The template folders that declare the variable, each in another place. */
 const PLACES = {
   "its own config": (lines: ReadonlyArray<string>) =>
     template({
@@ -281,11 +265,9 @@ describe("a boilerplate.yml variable's settings", () => {
 })
 
 interface ConfigCase extends Case {
-  /** The template's boilerplate.yml, line by line. */
   readonly config: ReadonlyArray<string>
 }
 
-/** A dependency entry's lines under `dependencies:`, its `name`, `template-url` and `output-folder` as given. */
 const dependency = (settings: Readonly<Record<string, string | undefined>>, more: string[] = []) =>
   [
     ...Object.entries({
@@ -299,7 +281,6 @@ const dependency = (settings: Readonly<Record<string, string | undefined>>, more
     ...more,
   ].map((line, index) => (index === 0 ? `  - ${line}` : `    ${line}`))
 
-/** A config with one dependency entry, line 4 its first setting after `name`. */
 const withDependency = (
   settings: Readonly<Record<string, string | undefined>>,
   more: string[] = [],
@@ -422,7 +403,6 @@ const DEPENDENCIES: ReadonlyArray<ConfigCase> = [
   },
 ]
 
-/** A config whose `skip_files` is `entries`, line 2 its first entry. */
 const skipping = (...entries: string[]) => ["variables: []", "skip_files:", ...entries]
 
 const SKIP_FILES: ReadonlyArray<ConfigCase> = [

@@ -364,7 +364,6 @@ const start = <A, E>(
     calls?: ProviderCall[]
     registry?: typeof REGISTRY
     trash?: Layer.Layer<Trash>
-    /** The settings as a person set them: none, unless given. */
     settings?: SettingsChange
   } = {},
 ): Promise<A> =>

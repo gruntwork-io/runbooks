@@ -1,13 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { EngineProtocol, takenInInstructionMode } from "./protocol.ts"
 
-// Instruction mode's rule, which the engine refuses by and the window reads:
-// a request that would start, stop or undo something on the machine or at a
-// provider is refused; every other request goes through.
-
 type Asked = Parameters<typeof takenInInstructionMode>[0]
 
-/** Each request the mode refuses, but approving an agent's run, which depends on its answer. */
 const REFUSED = ["ActOnCredential", "CancelBlock", "Lookup", "ResetBlock", "RunBlock"]
 
 describe("instruction mode's rule", () => {

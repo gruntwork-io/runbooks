@@ -241,7 +241,6 @@ describe("Inputs", () => {
     ])
   })
 
-  // As Boilerplate v0.17.1 reads a type: one of seven, in lowercase, or none.
   it("is misconfigured by a type Boilerplate refuses, at the type's line in its YAML or in its file, saying how to write it", async () => {
     const atType = (errors: ReadonlyArray<unknown>) =>
       (

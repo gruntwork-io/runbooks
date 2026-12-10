@@ -1340,7 +1340,6 @@ tests:
         otherReads: watch.reads.filter((at) => at === path.join("other", "runbook.mdx")).length,
       }
     }
-    // With every runbook chosen, the other is read to load it, to open it, and to run it.
     expect(await runWith([])).toMatchObject({
       tested: ["chosen/runbook.mdx", "other/runbook.mdx"],
       otherReads: 3,

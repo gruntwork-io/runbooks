@@ -785,7 +785,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       (view) => (view.credential?._tag === "Ready" ? view.credential.reach : undefined),
     )
 
-  /** The block's rows once `until` holds of them, whatever their statuses. */
   const rowsNowWhen = (s: Opened, until: (rows: ReadonlyArray<ReachRow>) => boolean) =>
     Effect.map(
       viewWhen(
@@ -854,7 +853,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
           yield* signInAtContoso(s)
           yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
           yield* s.client.ChangeSettings({ changes: { instructionMode: true } })
-          // The mode takes a form's values, which give the role a new id as they are typed.
           const where = { session: s.session, block: blockId("where") }
           yield* s.client.SetValues({ ...where, values: { Billing: FABRIKAM } })
           const changed = yield* rowsNowWhen(s, (rows) => rows[0]?.id === FABRIKAM)
@@ -2150,7 +2148,6 @@ const trusted = <A>(
   systemTrust?: SystemTrustShape,
   script: FakeScript = AZURE_FAKE,
   wrap: (provider: CredentialProvider) => CredentialProvider = (provider) => provider,
-  /** When a form's readers get its values: after its first Submit, the app's default, unless "live". */
   formValues?: "live",
 ): Promise<A> => {
   const calls: Array<Call> = []

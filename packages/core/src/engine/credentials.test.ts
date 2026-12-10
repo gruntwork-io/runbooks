@@ -10016,10 +10016,8 @@ describe("the actions a block's view lists (credentialActions)", () => {
 })
 
 describe("a credential block in instruction mode", () => {
-  // Nothing signs in, checks or signs out while the mode is on: the person does each step by hand.
   const MODE_ON = { instructionMode: true, agentAccess: true } as const
 
-  /** What `act` failed with, or what it answered. */
   const outcomeOf = <A, E, R>(act: Effect.Effect<A, E, R>) =>
     Effect.map(Effect.result(act), (result) =>
       Result.isFailure(result) ? result.failure : { answered: result.success },

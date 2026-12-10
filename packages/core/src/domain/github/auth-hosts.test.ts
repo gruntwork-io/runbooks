@@ -508,9 +508,6 @@ describe("githubSessionEnv", () => {
   })
 })
 
-// A hosts.yml gh didn't write, or one a person edited by hand, reads as no gh
-// config for the part that is wrong: no defect, and no host it doesn't define
-// as a mapping. A null entry is gh's own keyring entry, which stays a host.
 describe("a gh hosts.yml of the wrong shape", () => {
   const withHostsYml = (content: string) =>
     Layer.mergeAll(

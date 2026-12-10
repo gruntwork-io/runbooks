@@ -6858,8 +6858,6 @@ describe("what the engine sends of each class", () => {
 })
 
 describe("instruction mode", () => {
-  // The engine refuses what would act on the machine (InstructionModeOn), from any origin,
-  // and takes what only enters values or marks steps: the person does each step by hand.
   const ON: SettingsChange = { instructionMode: true }
   const AGENTS_AND_ON: SettingsChange = { agentAccess: true, instructionMode: true }
 
@@ -6869,7 +6867,6 @@ describe("instruction mode", () => {
     '<Run id="hold" command="hold" />',
   ].join("\n\n")
 
-  /** What `command` failed with, or what it answered: a refusal reads the same either way. */
   const outcomeOf = <A, E, R>(command: Effect.Effect<A, E, R>) =>
     Effect.map(Effect.result(command), (result) =>
       Result.isFailure(result) ? result.failure : { answered: result.success },
@@ -6962,7 +6959,6 @@ describe("instruction mode", () => {
         expect(yield* rb.status("other")).toEqual({ _tag: "Idle" })
         const resolve = (approve: boolean) =>
           outcomeOf(engine.resolveApproval({ session: view.session, approval, approve }))
-        // The mode is read first: approving is refused, whatever the approval.
         expect(yield* resolve(true)).toMatchObject(refused("ResolveApproval"))
         expect(yield* resolve(false)).toEqual(new UnknownApproval({ approval }))
         yield* settings.change({ instructionMode: false })
