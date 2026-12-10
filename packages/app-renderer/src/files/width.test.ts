@@ -1,7 +1,29 @@
 import { describe, expect, it } from "bun:test"
-import { clampWidth, keyedWidth, MIN_RUNBOOK_WIDTH, PANEL_ROOM, shownWidth } from "./width.ts"
+import { readFileSync } from "node:fs"
+import {
+  clampWidth,
+  DRAG_THRESHOLD,
+  keyedWidth,
+  MIN_RUNBOOK_WIDTH,
+  PANEL_ROOM,
+  shownWidth,
+} from "./width.ts"
+
+const APP_CSS = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+const ROOT_PX = 16
 
 describe("the divider's widths", () => {
+  it("drags once a press moves past 4px, Windows' own drag width", () => {
+    expect(DRAG_THRESHOLD).toBe(4)
+  })
+
+  it("leaves the panel the room app.css gives it: the runbook's width cap and the panel's own minimum", () => {
+    expect(APP_CSS).toContain(`max-w-[calc(100%-${PANEL_ROOM / ROOT_PX}rem)]`)
+    const minimum = /\.files-panel \{[^}]*min-width: ([\d.]+)rem/.exec(APP_CSS)?.[1]
+    expect(minimum).toBeDefined()
+    expect(PANEL_ROOM).toBeGreaterThan(Number(minimum) * ROOT_PX)
+  })
+
   it("keeps the runbook at least 400px and leaves the panel its room, in whole pixels", () => {
     expect(clampWidth(757.4, 1280)).toBe(757)
     expect(clampWidth(100, 1280)).toBe(MIN_RUNBOOK_WIDTH)

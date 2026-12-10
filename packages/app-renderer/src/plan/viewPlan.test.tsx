@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { PlanSummary, PlanUnit } from "@runbooks/core/protocol"
 import { fixturePlan, recordedSummaries, type PlanDirFile } from "../test-utils/recordedPlans.ts"
-import { installDom } from "../testDom.ts"
+import { installClipboard, installDom } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -14,21 +14,7 @@ const { ViewPlan } = await import("./viewPlan.tsx")
 const { classesOf, nameOf, textOf } = await import("../test-utils/domText.ts")
 afterEach(cleanup)
 
-// Bun's navigator has no clipboard and keeps the one a test gives it, as user-event replaces jsdom's.
-beforeEach(() => {
-  let held = ""
-  Object.defineProperty(navigator, "clipboard", {
-    value: {
-      writeText: (text: string) => {
-        held = text
-        return Promise.resolve()
-      },
-      readText: () => Promise.resolve(held),
-    },
-    configurable: true,
-  })
-})
-afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+beforeEach(() => void installClipboard())
 
 const summarizePlanDir = recordedSummaries(
   JSON.parse(
@@ -289,6 +275,20 @@ describe("ViewPlan", () => {
       expect(segment.hasAttribute("role")).toBe(false)
     }
     expect(within(header()).queryAllByRole("button")).toEqual([])
+  })
+
+  it("gives the header bar's segments and stubs the least width the units' bar segments have, in Tailwind's classes", () => {
+    renderPlan()
+    const PX_PER_CLASS_UNIT = 4
+    const least = within(screen.getAllByRole("toolbar")[0]!).getAllByRole("button")[0]!.style
+      .minWidth
+    const width = (element: HTMLElement) =>
+      PX_PER_CLASS_UNIT *
+      Number(
+        classesOf(element).flatMap((name) => /^(?:min-)?w-(\d[\d.]*)$/.exec(name)?.[1] ?? [])[0],
+      )
+    const [create, update] = [...totalsBar().children] as HTMLElement[]
+    expect([create!, update!].map((segment) => `${width(segment)}px`)).toEqual([least, least])
   })
 
   it.each([
@@ -3182,13 +3182,7 @@ describe("ViewPlan", () => {
     })
 
     it("says why when the clipboard takes nothing", async () => {
-      Object.defineProperty(navigator, "clipboard", {
-        value: {
-          writeText: () => Promise.reject(new Error("Document is not focused.")),
-          readText: () => Promise.resolve(""),
-        },
-        configurable: true,
-      })
+      installClipboard(() => Promise.reject(new Error("Document is not focused.")))
       const { user } = renderPlan()
       const unit = await openUnit(user, "subscriptions/staging")
       const copy = within(unit).getByRole("button", {
@@ -3212,13 +3206,7 @@ describe("ViewPlan", () => {
     })
 
     it("says why the clipboard took nothing for six seconds, then says nothing", async () => {
-      Object.defineProperty(navigator, "clipboard", {
-        value: {
-          writeText: () => Promise.reject(new Error("Document is not focused.")),
-          readText: () => Promise.resolve(""),
-        },
-        configurable: true,
-      })
+      installClipboard(() => Promise.reject(new Error("Document is not focused.")))
       const { done, before, at } = await sayingAfterCopy(6000)
       const says = "subscriptions/staging was not copied: Document is not focused."
       expect(done).toBe(says)

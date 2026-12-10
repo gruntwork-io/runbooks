@@ -69,24 +69,50 @@ export function installDom(): () => void {
 
 /**
  * Gives the page a clipboard that keeps each write, in the array it
- * returns, and answers each with `answer` (it takes the text by default).
- * It goes on the global `navigator`, which Bun has and the kit's copy
- * helper writes through (clipboard.ts); the jsdom window's is another. A
- * block's test uses this, as the lint refuses it the global. What
- * `installDom` returns takes the clipboard away again.
+ * returns, answers each with `answer` (it takes the text by default) and
+ * reads back the last write it took. Bun's global `navigator` has no
+ * clipboard, and the jsdom window's is not the one the page's code reaches.
+ * What `installDom` returns takes it away again.
  */
-export function installClipboard(answer: () => Promise<void> = () => Promise.resolve()): string[] {
+export function installClipboard(
+  answer: (text: string) => Promise<void> = () => Promise.resolve(),
+): string[] {
   const written: string[] = []
+  let held = ""
   Object.defineProperty(navigator, "clipboard", {
     value: {
       writeText: (text: string) => {
         written.push(text)
-        return answer()
+        return answer(text).then(() => {
+          held = text
+        })
       },
+      readText: () => Promise.resolve(held),
     },
     configurable: true,
   })
   return written
+}
+
+/**
+ * The id of each element scrolled into view while `during` runs, in order.
+ * It stands in on the window's own `Element.prototype`, so putting it back
+ * leaves no copy on another prototype to hide `installDom`'s.
+ */
+export async function scrolledTo(during: () => Promise<unknown>): Promise<string[]> {
+  if (installed === undefined) throw new Error("scrolledTo needs the page installDom makes.")
+  const prototype = installed.Element.prototype
+  const own: unknown = Reflect.get(prototype, "scrollIntoView")
+  const scrolled: string[] = []
+  Reflect.set(prototype, "scrollIntoView", function (this: Element) {
+    scrolled.push(this.id)
+  })
+  try {
+    await during()
+  } finally {
+    Reflect.set(prototype, "scrollIntoView", own)
+  }
+  return scrolled
 }
 
 /** The event classes the page takes from the window, though Bun has its own. */

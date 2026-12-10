@@ -2,9 +2,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { isValidElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { DocumentBlock, type DocumentView } from "@runbooks/core/protocol"
+import { DocumentBlock, type DocumentView, MAX_MARKS } from "@runbooks/core/protocol"
 import { copyFired } from "./test-utils/copy.ts"
-import { installDom } from "./testDom.ts"
+import { installClipboard, installDom } from "./testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -343,11 +343,16 @@ describe("the walk", () => {
     const dropped = {
       position: "relative",
       top: "-200px",
+      right: 0,
+      bottom: 0,
       left: 0,
       inset: 0,
       zIndex: 10,
       margin: "-200px",
       marginTop: "-200px",
+      marginRight: "-200px",
+      marginBottom: "-200px",
+      marginLeft: "-200px",
       transform: "translateY(-200px)",
       translate: "0 -200px",
       float: "left",
@@ -357,10 +362,15 @@ describe("the walk", () => {
       visibility: "hidden",
       opacity: 0,
       overflow: "hidden",
+      overflowX: "hidden",
+      overflowY: "hidden",
       filter: "opacity(0)",
+      backdropFilter: "blur(9px)",
+      clip: "rect(0, 0, 0, 0)",
       clipPath: "inset(50%)",
       contentVisibility: "hidden",
       outline: "2000px solid white",
+      outlineWidth: "2000px",
       boxShadow: "0 0 0 2000px white",
       textShadow: "0 -200px 0 black",
       textIndent: "-9999px",
@@ -777,11 +787,11 @@ describe("the walk's marks", () => {
   })
 
   it("draws at most 1,000 marks of a text, then says the rest isn't drawn", () => {
-    const box = drawn(root(p(text("a\u200B".repeat(50_000)))))
+    const box = drawn(root(p(text("a\u200B".repeat(50 * MAX_MARKS)))))
     expect([
       box.querySelectorAll("mark.next-run-invisible").length,
       box.querySelector(".next-run-cut") !== null,
-    ]).toEqual([1_000, true])
+    ]).toEqual([MAX_MARKS, true])
   })
 })
 
@@ -834,20 +844,10 @@ describe("linkTarget", () => {
 })
 
 describe("fenced code", () => {
-  const written: string[] = []
+  let written: string[] = []
   beforeEach(() => {
-    written.length = 0
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: (copied: string) => {
-          written.push(copied)
-          return Promise.resolve()
-        },
-      },
-      configurable: true,
-    })
+    written = installClipboard()
   })
-  afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
   const fence = (value: string) =>
     render(<CodeMarkdown tree={root({ type: "code", lang: "bash", meta: null, value })} />)
 

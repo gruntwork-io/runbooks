@@ -3,7 +3,7 @@ import { Effect, Exit, Schema, Scope } from "effect"
 import { AGENT_ACTIONS, AgentAction } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
-import { installDom } from "../testDom.ts"
+import { installClipboard, installDom } from "../testDom.ts"
 import { agentAccessOf } from "./control.ts"
 
 const uninstall = installDom()
@@ -184,15 +184,9 @@ describe("the AI Agent Access dialog", () => {
   describe("its copy icons", () => {
     async function listening() {
       const clipboard = { written: [] as string[], refuse: false }
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: {
-          writeText: (text: string) => {
-            clipboard.written.push(text)
-            return clipboard.refuse ? Promise.reject(new Error("denied")) : Promise.resolve()
-          },
-        },
-      })
+      clipboard.written = installClipboard(() =>
+        clipboard.refuse ? Promise.reject(new Error("denied")) : Promise.resolve(),
+      )
       const { main, control } = await shown()
       await streamed(main, "WatchSettings", settingsView({ agentAccess: true }))
       act(() => control.open())
@@ -203,10 +197,6 @@ describe("the AI Agent Access dialog", () => {
       )
       return clipboard
     }
-    afterEach(() => {
-      Reflect.deleteProperty(navigator, "clipboard")
-    })
-
     const icon = (name: string) => within(dialog()).getByRole("button", { name })
     const boxOf = (name: string) => icon(name).parentElement?.firstElementChild
 

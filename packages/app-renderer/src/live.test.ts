@@ -9,7 +9,7 @@ import {
   Settings,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
-import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
+import { dies, type FakeMain, fails, fakeMain, streamBuffer } from "./fakeMain.ts"
 import { EVENTS_AHEAD, follow, type Live } from "./live.ts"
 import { makeSettingsStore, type SettingsStore } from "./settings.ts"
 
@@ -553,10 +553,10 @@ describe("the window following a session", () => {
         lines: [{ stream: "stdout", text: `line ${offset + 1}` }],
       })
     // Each chunk here is one event, and each place an event can wait takes all
-    // the one before it holds: the client's buffer (effect's default, 16), the
+    // the one before it holds: the client's buffer, the
     // piece taken from it, the window's queue, the piece the merge holds, and
     // the batch being read.
-    const CLIENT_BUFFER = 16
+    const CLIENT_BUFFER = await Effect.runPromise(streamBuffer)
     const MOST_HELD = 2 * CLIENT_BUFFER + 3 * EVENTS_AHEAD
     // Twice what the window can hold, so a window that holds more is seen.
     const SENT = 2 * MOST_HELD

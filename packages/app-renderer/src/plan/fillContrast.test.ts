@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { ACTION_FILL } from "./actionMarks.tsx"
+import type { PlanAction } from "@runbooks/core/protocol"
+import { ACTION_FILL, NoneMark } from "./actionMarks.tsx"
 import {
   contrast,
   linearRgb,
@@ -132,6 +133,33 @@ describe("each action's fill on the panel", () => {
           expect(contrast(color, selected), `${edge} on a selected row`).toBeGreaterThanOrEqual(3)
         },
       )
+    }
+  }
+})
+
+describe("each action's none line on the panel", () => {
+  const LINES = Object.keys(ACTION_FILL).flatMap((action) => {
+    if (action === "outputs") return []
+    const classes: string = NoneMark({ action: action as PlanAction }).props.className
+    return /(?:^|\s)bg-|shadow-\[/.test(classes) ? [[action, classes] as const] : []
+  })
+
+  it("is drawn for some action", () => {
+    expect(LINES.length).toBeGreaterThan(0)
+  })
+
+  for (const [mode, modeVars] of Object.entries(MODES)) {
+    for (const [tone, toneVars] of Object.entries(TONES)) {
+      const vars = varsOf(modeVars, toneVars)
+      const panel = resolveVar("var(--color-panel)", vars)
+
+      it.each(LINES)(`meets 3:1 in ${mode} mode on the ${tone} panel: %s`, (_action, classes) => {
+        const edge = edgeOf(classes)
+        expect(
+          contrast(resolveVar(edge, vars), panel),
+          `${edge} on the panel`,
+        ).toBeGreaterThanOrEqual(3)
+      })
     }
   }
 })

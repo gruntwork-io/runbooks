@@ -1,19 +1,21 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Exit, Schema, Scope } from "effect"
 import {
   BlockView,
   DocumentView,
   LIMITS,
+  MAX_MARKS,
   markedOneLine,
   SessionId,
   Settings,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
-import type { Colourer } from "./colourer.ts"
+import { CARD_TIME_MS, type Colourer, PAGE_TIME_MS } from "./colourer.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
-import { installDom } from "../testDom.ts"
+import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -24,6 +26,10 @@ const { sizeText } = await import("./words.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
   await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+
+const MAX_CHARS = 8192
+const MAX_LINE = 1000
+const BUDGET = 32 * 1024
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const FOLDER = "/work/3fa85f64/generated"
@@ -208,11 +214,7 @@ describe("the Files panel", () => {
   })
 
   it("heads each file's card as today's: a chevron that folds it, a file icon, its path, a button that copies the path, its line count", async () => {
-    const written: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: (copied: string) => (written.push(copied), Promise.resolve()) },
-    })
+    const written = installClipboard()
     await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
     const card = await screen.findByTestId("code-file-README.md")
     const fold = within(card).getByRole("button", { name: "README.md" })
@@ -233,7 +235,6 @@ describe("the Files panel", () => {
     expect(card.querySelector("pre")).toBeNull()
     await userEvent.click(fold)
     expect(card.querySelector("pre")).not.toBeNull()
-    Reflect.deleteProperty(navigator, "clipboard")
   })
 
   it("draws a file's text with each hidden character in it as a mark, and says why a file can't be shown in words that hold none", async () => {
@@ -261,13 +262,9 @@ describe("the Files panel", () => {
   })
 
   it("marks each invisible character, tab and line break in a file's name, in its card's header and in the tree, and copies the name as it is", async () => {
-    const written: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: (copied: string) => (written.push(copied), Promise.resolve()) },
-    })
+    const written = installClipboard()
     const odd = "in\u202Efra\u200Bx\ty\nz.sh"
-    const long = "a\u200B".repeat(2_000)
+    const long = "a\u200B".repeat(2 * MAX_MARKS)
     await shown({ generated: { folder: FOLDER, files: [text(odd, "echo\n"), text(long, "x\n")] } })
     const card = await screen.findByTestId(`code-file-${markedOneLine(odd)}`, {
       normalizer: (id) => id,
@@ -284,7 +281,6 @@ describe("the Files panel", () => {
     ])
     await userEvent.click(within(card).getByRole("button", { name: "Copy file path" }))
     expect(written).toEqual([odd])
-    // A name of 2,000 runs draws 1,000 marks, then says the rest isn't drawn, in its card and its tree item.
     const longCard = screen.getByTestId(`code-file-${markedOneLine(long)}`, {
       normalizer: (id) => id,
     })
@@ -297,15 +293,14 @@ describe("the Files panel", () => {
         ],
       ),
     ).toEqual([
-      [1_000, true],
-      [1_000, true],
+      [MAX_MARKS, true],
+      [MAX_MARKS, true],
     ])
     const named = Array.from(document.querySelectorAll("[aria-label], [title]"), (element) => [
       element.getAttribute("aria-label") ?? "",
       element.getAttribute("title") ?? "",
     ]).flat()
     expect(named.filter((said) => /[\u202E\u200B\t\n]/u.test(said))).toEqual([])
-    Reflect.deleteProperty(navigator, "clipboard")
   })
 
   it("numbers each line of a file's text for the stylesheet's gutter, the text itself holding no number", async () => {
@@ -442,17 +437,10 @@ describe("the Files panel", () => {
   })
 
   it("copies the folder's path, and says whether it did", async () => {
-    const written: string[] = []
     let refuse = false
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: (copied: string) => {
-          written.push(copied)
-          return refuse ? Promise.reject(new Error("denied")) : Promise.resolve()
-        },
-      },
-    })
+    const written = installClipboard(() =>
+      refuse ? Promise.reject(new Error("denied")) : Promise.resolve(),
+    )
     await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
     const copy = await screen.findByRole("button", { name: `Copy full path: ${FOLDER}` })
     await userEvent.click(copy)
@@ -461,7 +449,6 @@ describe("the Files panel", () => {
     refuse = true
     await userEvent.click(copy)
     await screen.findByText("Not copied: denied")
-    Reflect.deleteProperty(navigator, "clipboard")
   })
 
   it("shows the runbook or its files, one at a time, when narrow", async () => {
@@ -1084,21 +1071,12 @@ describe("the generated files' review marks", () => {
     const generated = reviewing()
     await shown({ generated })
     await screen.findByText("2 changed")
-    // Element's, as testDom.ts stubs it: another prototype's would hide later tests' stubs.
-    const prototype = globalThis.window.Element.prototype
-    const own = prototype.scrollIntoView
-    const scrolled: string[] = []
-    prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this.id)
-    }
-    try {
+    const scrolled = await scrolledTo(async () => {
       await userEvent.click(screen.getByRole("treeitem", { name: "config" }))
       await userEvent.click(screen.getByRole("treeitem", { name: "app.yaml" }))
       await userEvent.click(screen.getByRole("treeitem", { name: "README.md" }))
       await userEvent.click(screen.getByRole("treeitem", { name: "static.txt" }))
-    } finally {
-      prototype.scrollIntoView = own
-    }
+    })
     expect(scrolled).toEqual([
       "generated-file-config/app.yaml:2",
       "generated-file-README.md",
@@ -1121,18 +1099,9 @@ describe("the id of a generated file's card", () => {
     expect(card.id).toBe(id)
     expect(document.getElementById(id)).toBe(card)
     expect(document.getElementById("generated-file-plain.txt")).not.toBeNull()
-    // Element's, as testDom.ts stubs it: another prototype's would hide later tests' stubs.
-    const prototype = globalThis.window.Element.prototype
-    const own = prototype.scrollIntoView
-    const scrolled: string[] = []
-    prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this.id)
-    }
-    try {
-      await userEvent.click(screen.getByRole("treeitem", { name: markedOneLine(odd) }))
-    } finally {
-      prototype.scrollIntoView = own
-    }
+    const scrolled = await scrolledTo(() =>
+      userEvent.click(screen.getByRole("treeitem", { name: markedOneLine(odd) })),
+    )
     expect(scrolled).toEqual([id])
   })
 })
@@ -1573,10 +1542,6 @@ describe("a card's syntax colours", () => {
     "",
   ].join("\n")
   const YAML = "# The app's settings\nname: main\nport: 8080\ndebug: false\n"
-  /** The most characters a card colours, as the docs say. */
-  const MAX_CHARS = 8192
-  const MAX_LINE = 1000
-  const BUDGET = 32 * 1024
   const longLine = (length: number) => `v = "${"QUJD".repeat(length).slice(0, length - 6)}"`
   const hclOf = (length: number) => HCL.repeat(Math.ceil(length / HCL.length)).slice(0, length)
   const colours = () =>
@@ -1812,6 +1777,23 @@ describe("a card's syntax colours", () => {
     expect(tokens("past.tf")).toEqual([])
   })
 
+  it("colours as far as the docs page says: the characters a card has, a line's, the open cards' in all, and the seconds a card and a page take", () => {
+    const docs = readFileSync(
+      new URL("../../../../docs/src/content/docs/intro/files_workspace.mdx", import.meta.url),
+      "utf8",
+    )
+    const said = (count: number) => count.toLocaleString("en-US")
+    const seconds: Record<number, string> = { 1: "a second", 3: "three seconds" }
+    for (const stated of [
+      `of more than ${said(MAX_CHARS)} characters`,
+      `a line of more than ${said(MAX_LINE)} characters`,
+      `up to ${said(BUDGET)} characters in all`,
+      `take more than ${seconds[CARD_TIME_MS / 1000]} to find`,
+      `at most ${seconds[PAGE_TIME_MS / 1000]} in all`,
+    ])
+      expect(docs).toContain(stated)
+  })
+
   it("colours the open cards to a total of characters, in the panel's order, skipping a card that would pass it", async () => {
     const sizes = [
       ["1.tf", MAX_CHARS],
@@ -1918,9 +1900,7 @@ describe("a card's syntax colours", () => {
 })
 
 describe("colouring a card off the window's thread", () => {
-  /** The most characters a card colours, as the docs say. */
-  const MAX_CHARS = 8192
-  const CARD_TIME = 1000
+  const CARD_TIME = CARD_TIME_MS
   const ANSWERS_IN = 100
   const linesOf = (line: string, size: number) =>
     `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
@@ -2242,11 +2222,7 @@ describe("a folder the Files panel draws", () => {
     Array.from(html ?? "").filter((one) => "\u202E\u001B\n".includes(one))
 
   it("marks each hidden character in the generated files' folder, in its text, its hover and its copy button's name, and copies the path as it is", async () => {
-    const written: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: (copied: string) => (written.push(copied), Promise.resolve()) },
-    })
+    const written = installClipboard()
     const { split } = await shown({ generated: { folder: ODD, files: TEMPLATE } })
     await screen.findByText("3 files generated")
     const path = split.querySelector<HTMLElement>(".files-path")
@@ -2262,7 +2238,6 @@ describe("a folder the Files panel draws", () => {
     expect(hiddenIn(path.innerHTML)).toEqual([])
     await userEvent.click(copy)
     expect(written).toEqual([ODD])
-    Reflect.deleteProperty(navigator, "clipboard")
   })
 
   it("marks them in a repository's name, folder and checked-out branch, in its header", async () => {

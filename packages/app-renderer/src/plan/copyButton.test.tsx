@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { installDom } from "../testDom.ts"
+import { installClipboard, installDom } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -7,21 +7,10 @@ const { act, cleanup, fireEvent, render, screen } = await import("@testing-libra
 const { CopyButton } = await import("./copyButton.tsx")
 afterEach(cleanup)
 
-function clipboardThat(writeText: (text: string) => Promise<void>) {
-  Object.defineProperty(navigator, "clipboard", {
-    value: { writeText, readText: () => Promise.resolve("") },
-    configurable: true,
-  })
-}
-const held: string[] = []
+let held: string[] = []
 beforeEach(() => {
-  held.length = 0
-  clipboardThat((text) => {
-    held.push(text)
-    return Promise.resolve()
-  })
+  held = installClipboard()
 })
-afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
 
 const says = (): string =>
   screen
@@ -58,7 +47,7 @@ describe("a copy button of a plan's address", () => {
   })
 
   it("says the start of a long address when the clipboard takes nothing", async () => {
-    clipboardThat(() => Promise.reject(new Error("Document is not focused.")))
+    installClipboard(() => Promise.reject(new Error("Document is not focused.")))
     const value = address(4000)
     const { said } = await copied(value)
     expect(said).toBe(`${value.slice(0, 99)}… was not copied: Document is not focused.`)

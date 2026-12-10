@@ -4,7 +4,8 @@
  * as JSON, the way main's server end does. Every answer and chunk arrives on
  * a later turn.
  */
-import type { EngineBridge } from "./engine.ts"
+import { Effect, Stream } from "effect"
+import { type EngineBridge, makeEngineClient } from "./engine.ts"
 
 /** A command the client sent, as main reads it. */
 export interface Asked {
@@ -143,3 +144,46 @@ export function fakeMain(
     },
   }
 }
+
+/** A settings view, as a `WatchSettings` chunk and a `GetSettings` answer carry it. */
+export const SETTINGS_VIEW = {
+  settings: {
+    theme: "system",
+    instructionMode: false,
+    runbookWidth: null,
+    askAboutGeneratedFiles: true,
+    caBundleFile: null,
+    proxy: null,
+    agentAccess: false,
+    confirmAgentRuns: true,
+    hiddenInRunbooks: [],
+  },
+  file: "/user data/settings.json",
+  problems: [],
+}
+
+const MOST_CHUNKS = 1_000
+const TURNS = 250
+
+const until = (done: () => boolean) =>
+  Effect.gen(function* () {
+    for (let turn = 0; turn < TURNS && !done(); turn++) yield* Effect.sleep("2 millis")
+    return done()
+  })
+
+/** How many one-value chunks the client takes in down a stream whose reader holds the first and asks for no more: its buffer and that one. */
+export const streamBuffer = Effect.gen(function* () {
+  const main = fakeMain(() => undefined)
+  const client = yield* makeEngineClient(main.bridge)
+  yield* client.WatchSettings().pipe(
+    Stream.mapEffect(() => Effect.never),
+    Stream.runDrain,
+    Effect.forkScoped,
+  )
+  yield* until(() => main.asked.length > 0)
+  for (let sent = 1; sent <= MOST_CHUNKS; sent++) {
+    main.stream("WatchSettings", [SETTINGS_VIEW])
+    if (!(yield* until(() => main.acked("WatchSettings") >= sent))) return sent - 1
+  }
+  return MOST_CHUNKS
+}).pipe(Effect.scoped)

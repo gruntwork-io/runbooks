@@ -5,9 +5,11 @@ import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   APPROVED_CREDENTIAL_ACTIONS,
   BlockView,
+  MAX_FORM_TARGETS,
   MAX_TYPED_TARGET,
   MAX_UNMET_NAME,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
+  providerWords,
 } from "@runbooks/core/protocol"
 import type { PathBrowse, Picked as PathPicked } from "./pickPath.ts"
 import { installDom } from "./testDom.ts"
@@ -31,6 +33,8 @@ type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["c
 type Taken = ReadonlyArray<
   NonNullable<Extract<BlockView, { readonly class: "credential" }>["credentialActions"]>[number]
 >
+
+const PAGE_LENGTH = providerWords("x".repeat(1_048_000)).length
 
 const EVERY_ACTION: Taken = [...APPROVED_CREDENTIAL_ACTIONS, ...NEVER_WAITING_CREDENTIAL_ACTIONS]
 
@@ -1474,10 +1478,12 @@ describe("the common auth view", () => {
       expect(actions(sent)).toEqual(["ChooseTarget account 100000000003"])
     })
 
-    it("draws at most 100 targets, and says how many more match, which a narrower search brings", async () => {
+    it("draws at most one page of targets, and says how many more match, which a narrower search brings", async () => {
       drawn(ACCOUNTS(1_050))
-      expect(names()).toHaveLength(100)
-      expect(screen.getByText("and 950 more: type to find one")).toBeDefined()
+      expect(names()).toHaveLength(MAX_FORM_TARGETS)
+      expect(
+        screen.getByText(`and ${1_050 - MAX_FORM_TARGETS} more: type to find one`),
+      ).toBeDefined()
       const user = userEvent.setup()
       await user.type(
         screen.getByRole("searchbox", { name: "Search the AWS account" }),
@@ -1796,18 +1802,17 @@ describe("the common auth view", () => {
     )
     cleanup()
 
-    // A megabyte, as a plugin's line may be, draws a page of it, 2,000 code units, and says where it stops.
     const note = "… cut here: the provider's text is 1,048,000 characters long."
     drawn({ _tag: "RequirementNotMet", unmet, message: "x".repeat(1_048_000) })
     expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
-      `${"x".repeat(2_000 - note.length)}${note}`,
+      `${"x".repeat(PAGE_LENGTH - note.length)}${note}`,
     )
     cleanup()
 
-    const straddling = `${"x".repeat(2_000 - note.length - 1)}\u{1f600}${"x".repeat(1_048_000)}`
+    const straddling = `${"x".repeat(PAGE_LENGTH - note.length - 1)}\u{1f600}${"x".repeat(1_048_000)}`
     drawn({ _tag: "RequirementNotMet", unmet, message: straddling })
     expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
-      `${"x".repeat(2_000 - note.length - 1)}… cut here: the provider's text is ${(2_000 - note.length + 1_048_000).toLocaleString("en-US")} characters long.`,
+      `${"x".repeat(PAGE_LENGTH - note.length - 1)}… cut here: the provider's text is ${(PAGE_LENGTH - note.length + 1_048_000).toLocaleString("en-US")} characters long.`,
     )
   })
 
@@ -1817,7 +1822,7 @@ describe("the common auth view", () => {
     const DRAWN =
       "<b>bold</b> [a link](https://evil.example) U+001B[31mredU+001B[0m U+202Eesrever\nline two"
     const MEGABYTE = "x".repeat(1_048_000)
-    const PAGE = (note: string) => `${"x".repeat(2_000 - note.length)}${note}`
+    const PAGE = (note: string) => `${"x".repeat(PAGE_LENGTH - note.length)}${note}`
     const NOTE = "… cut here: the provider's text is 1,048,000 characters long."
 
     const expectDrawn = (element: Element | null, before: string, after: string) => {

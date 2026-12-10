@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { DocumentView } from "@runbooks/core/protocol"
-import { installDom } from "./testDom.ts"
+import { installClipboard, installDom } from "./testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -11,7 +11,6 @@ const { IssuesBar } = await import("./issues.tsx")
 const { Markdown } = await import("./markdown.tsx")
 
 afterEach(() => cleanup())
-afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
@@ -141,12 +140,7 @@ describe("the issues bar", () => {
 
   it("copies each issue as the page shows it, an error with its block's tag", async () => {
     const user = userEvent.setup()
-    const copied: Array<string> = []
-    // jsdom has no clipboard.
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: async (text: string) => void copied.push(text) },
-      configurable: true,
-    })
+    const copied = installClipboard()
     bar({ blocks: TWO_ERRORS, warnings: [warning] })
     await user.click(screen.getByRole("button", { name: "Copy" }))
     await act(() => Bun.sleep(0))
@@ -162,11 +156,7 @@ describe("the issues bar", () => {
 
   it("copies the nearest name an issue found after its message", async () => {
     const user = userEvent.setup()
-    const copied: Array<string> = []
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: async (text: string) => void copied.push(text) },
-      configurable: true,
-    })
+    const copied = installClipboard()
     bar({
       blocks: [
         misconfigured(0, "first", [
@@ -191,13 +181,9 @@ describe("the issues bar", () => {
   it("says why it copied nothing when the clipboard takes nothing, and copies on the next click", async () => {
     const user = userEvent.setup()
     let refuse = true
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: () =>
-          refuse ? Promise.reject(new Error("Clipboard is busy.")) : Promise.resolve(),
-      },
-      configurable: true,
-    })
+    installClipboard(() =>
+      refuse ? Promise.reject(new Error("Clipboard is busy.")) : Promise.resolve(),
+    )
     bar({ blocks: TWO_ERRORS, warnings: [warning] })
     await user.click(screen.getByRole("button", { name: "Copy" }))
     expect(await screen.findByText("Not copied: Clipboard is busy.")).toBeDefined()

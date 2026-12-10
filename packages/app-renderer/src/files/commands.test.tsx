@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Exit, Scope } from "effect"
 import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fakeMain } from "../fakeMain.ts"
@@ -21,6 +22,11 @@ afterEach(async () => {
     setTimeout(resolve, 10)
   })
 })
+
+const APP_CSS = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+const THEME_CSS = readFileSync(new URL("../../../ui/src/theme.css", import.meta.url), "utf8")
+const BREAKPOINT = /--breakpoint-lg:\s*(\d+)px/.exec(THEME_CSS)?.[1]
+const WIDE = `(width >= ${BREAKPOINT}px)`
 
 const STREAMS = new Set(["Events", "WatchSettings", "WatchWindowCommands"])
 const HASH = `sha256:${"3".repeat(64)}`
@@ -79,11 +85,12 @@ const runbookMain = () =>
   }, STREAMS)
 
 /**
- * Gives the window `wide`, from 1250px as app.css has it, or narrower,
+ * Gives the window `wide`, from the breakpoint theme.css has, or narrower,
  * which `resize` changes as the window's media query would.
  */
 function layout(wide: boolean) {
   let now = wide
+  const asked: string[] = []
   const changes = new Set<() => void>()
   const query = {
     get matches() {
@@ -94,10 +101,14 @@ function layout(wide: boolean) {
   }
   const other = { matches: false, addEventListener: () => {}, removeEventListener: () => {} }
   Object.defineProperty(globalThis.window, "matchMedia", {
-    value: (media: string) => (media === "(width >= 1250px)" ? query : other),
+    value: (media: string) => {
+      asked.push(media)
+      return media === WIDE ? query : other
+    },
     configurable: true,
   })
   return {
+    asked,
     resize: (next: boolean) => {
       now = next
       for (const changed of changes) changed()
@@ -231,7 +242,16 @@ describe("Show generated files", () => {
     await waitFor(() => expect(status()).toBe("1 of 1"))
   })
 
-  it("says what the layout shows now, as the window crosses 1250px", async () => {
+  it("asks for the media query theme.css's breakpoint gives, and app.css's two queries name that breakpoint", async () => {
+    const { asked } = layout(true)
+    await windowOver(runbookMain(), "Deploy")
+    expect(BREAKPOINT).toBeDefined()
+    expect(asked).toContain(WIDE)
+    expect(APP_CSS).toContain(`@media (width < ${BREAKPOINT}px)`)
+    expect(APP_CSS).toContain(`@media ${WIDE}`)
+  })
+
+  it("says what the layout shows now, as the window crosses the breakpoint", async () => {
     const window = layout(true)
     const { user } = await windowOver(runbookMain(), "Deploy")
     await user.keyboard("{Control>}k{/Control}")

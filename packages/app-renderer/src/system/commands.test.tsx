@@ -4,7 +4,7 @@ import type { EngineClient } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import type { CommandSource } from "../palette/commands.ts"
-import { installDom } from "../testDom.ts"
+import { installClipboard, installDom } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -133,26 +133,8 @@ describe("the palette's commands that main runs", () => {
 })
 
 describe("the palette's version row", () => {
-  /** The clipboard the window writes to: jsdom has none. */
-  const clipboard = () => {
-    const written: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: (text: string) => {
-          written.push(text)
-          return Promise.resolve()
-        },
-      },
-      configurable: true,
-    })
-    return written
-  }
-  afterEach(() => {
-    Reflect.deleteProperty(navigator, "clipboard")
-  })
-
   it("is the app's version, last under Help, which Enter copies, as today's", async () => {
-    const written = clipboard()
+    const written = installClipboard()
     const user = await paletteOver(welcomeMain(), (engine) =>
       pageSources({
         customCa: makeDialogOpener(),

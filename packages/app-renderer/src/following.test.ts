@@ -4,6 +4,7 @@ import { BlockId, DocumentView, LIMITS, SessionId, Settings } from "@runbooks/co
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fakeMain, fails } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
+import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
@@ -158,7 +159,7 @@ describe("entering a value in place of an output a task's env reads", () => {
       "x",
     )
     expect(tooLarge.said).toBe(
-      "It wasn't entered: the values entered in place of this block's outputs would come to more than 1,048,576 characters as JSON, where a quote or a backslash counts as two.",
+      `It wasn't entered: the values entered in place of this block's outputs would come to more than ${CAP_SAID} characters as JSON, where a quote or a backslash counts as two.`,
     )
   })
 
@@ -171,8 +172,7 @@ describe("entering a value in place of an output a task's env reads", () => {
   })
 
   it("sends no value that comes to more than the values cap as JSON, and says so, naming the cap", async () => {
-    // Each quote is two characters as JSON: under the cap as text, over it as JSON.
-    const quotes = '"'.repeat(600_000)
+    const quotes = overAsJson('"')
     const sent = JSON.stringify([{ block: "fetch", key: "title", value: quotes }]).length
     expect([quotes.length < LIMITS.maxValuesChars, sent > LIMITS.maxValuesChars]).toEqual([
       true,
@@ -181,7 +181,7 @@ describe("entering a value in place of an output a task's env reads", () => {
     const { said, asked } = await run({ rejected: [] }, quotes)
     expect(asked).toEqual([])
     expect(said).toBe(
-      `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`,
+      `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the ${CAP_SAID} Runbooks takes at once. A quote or a backslash counts as two.`,
     )
   })
 })
@@ -239,7 +239,7 @@ describe("entering a form's values", () => {
     )
     expect(main.asked.filter(({ tag }) => tag === "SetValues")).toEqual([])
     const tooLong = (sent: unknown) =>
-      `Too long to enter: it comes to ${JSON.stringify(sent).length.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`
+      `Too long to enter: it comes to ${JSON.stringify(sent).length.toLocaleString("en-US")} characters as JSON, more than the ${CAP_SAID} Runbooks takes at once. A quote or a backslash counts as two.`
     expect(said.map((entered) => entered.said)).toEqual([
       tooLong({ name: long }),
       tooLong({ name: [{ key: "k", value: long }] }),

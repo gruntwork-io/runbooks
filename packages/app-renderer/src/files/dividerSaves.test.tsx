@@ -6,6 +6,7 @@ import { dies, fails, fakeMain } from "../fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { installDom } from "../testDom.ts"
+import { DRAG_THRESHOLD, KEY_STEP, MIN_RUNBOOK_WIDTH, PANEL_ROOM } from "./width.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -17,17 +18,14 @@ const FEWEST_STEPS = 6
 const MOST_STEPS = 14
 const MOST_ENGINE_STEPS = 4 * (MOST_STEPS + 1)
 
-const THRESHOLD = 4
-const KEY = 16
 const SPLIT = 1280
-const NARROWEST = 400
-const WIDEST = SPLIT - 432
+const WIDEST = SPLIT - PANEL_ROOM
 /** The pane's width while the split shows the layout's own: jsdom lays nothing out, so the test gives it. */
 const LAYOUT = 600
 const PRESS_X = 600
 // Not 0, or a divider that kept the release's x would pass.
 const RELEASE_PAST = 40
-const clamp = (width: number) => Math.round(Math.max(NARROWEST, Math.min(width, WIDEST)))
+const clamp = (width: number) => Math.round(Math.max(MIN_RUNBOOK_WIDTH, Math.min(width, WIDEST)))
 
 const MOVES: ReadonlyArray<number> = [
   0, 1, 2, -2, 3, 4, -4, 5, -5, 10, -10, 50, -50, 120, -300, 400,
@@ -128,11 +126,12 @@ const nextImmediate = () =>
 
 const scopes: Scope.Closeable[] = []
 const stops: Array<() => void> = []
-afterEach(async () => {
+const teardown = async () => {
   cleanup()
   for (const stop of stops.splice(0)) stop()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
-})
+}
+afterEach(teardown)
 
 interface Played {
   readonly steps: ReadonlyArray<string>
@@ -140,7 +139,7 @@ interface Played {
   readonly settled: string | undefined
 }
 
-async function play(seed: number): Promise<Played> {
+async function play(seed: number, newestFirst = false): Promise<Played> {
   const draw = numbers(seed)
   const below = (count: number) => draw() % count
   const one = <A,>(items: ReadonlyArray<A>): A => {
@@ -254,7 +253,7 @@ async function play(seed: number): Promise<Played> {
       case "Move": {
         if (press === undefined) throw new Error("A move with no press.")
         fireEvent.pointerMove(divider, { pointerId: 1, clientX: PRESS_X + step.dx })
-        const drags = press.dragged !== undefined || Math.abs(step.dx) > THRESHOLD
+        const drags = press.dragged !== undefined || Math.abs(step.dx) > DRAG_THRESHOLD
         press = { ...press, dx: step.dx, dragged: drags ? clamp(press.pane + step.dx) : undefined }
         return `move ${step.dx}`
       }
@@ -278,7 +277,7 @@ async function play(seed: number): Promise<Played> {
       case "Key": {
         const from = shown() ?? LAYOUT
         fireEvent.keyDown(divider, { key: step.key })
-        return `${step.key}, ${ask(clamp(from + (step.key === "ArrowLeft" ? -KEY : KEY)))}`
+        return `${step.key}, ${ask(clamp(from + (step.key === "ArrowLeft" ? -KEY_STEP : KEY_STEP)))}`
       }
       case "Take": {
         const [took] = taken.splice(step.index % taken.length, 1)
@@ -296,7 +295,7 @@ async function play(seed: number): Promise<Played> {
         outbox.push({ _tag: "Settings", width: holds })
         return `the watch reads ${px(holds)}`
       case "Send": {
-        const message = outbox.shift()
+        const message = newestFirst ? outbox.pop() : outbox.shift()
         if (message === undefined) throw new Error("Main has nothing to send.")
         if (message._tag === "Answer") {
           said++
@@ -393,4 +392,17 @@ describe("the divider's saves, in sequences of gestures and engine steps drawn f
   it.each(SEEDS)("when settled, the window shows the engine's width: seed %d", async (seed) => {
     expect(await broke(seed, "settled")).toBeUndefined()
   })
+})
+
+describe("the divider's saves, when main sends the newest message first", () => {
+  it.failing(
+    "the window shows the engine's width once settled, for every seed: a settings answer that reaches it after a newer chunk is the known counterexample",
+    async () => {
+      for (const seed of SEEDS) {
+        const { settled } = await play(seed, true)
+        await teardown()
+        expect(settled).toBeUndefined()
+      }
+    },
+  )
 })

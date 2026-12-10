@@ -1,5 +1,11 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import type { PlanCounts, PlanResourceChange, PlanSummary, PlanUnit } from "@runbooks/core/protocol"
+import type {
+  PlanAction,
+  PlanCounts,
+  PlanResourceChange,
+  PlanSummary,
+  PlanUnit,
+} from "@runbooks/core/protocol"
 import { installDom } from "../testDom.ts"
 
 const uninstall = installDom()
@@ -42,6 +48,17 @@ async function renderWithoutCreates() {
   return { user: userEvent.setup() }
 }
 
+const BAR_ACTIONS: Record<Exclude<PlanAction, "read">, true> = {
+  create: true,
+  update: true,
+  delete: true,
+  replace: true,
+  import: true,
+  forget: true,
+  move: true,
+}
+const BAR_KINDS = Object.keys(BAR_ACTIONS) as ReadonlyArray<keyof typeof BAR_ACTIONS>
+
 const marksOf = (root: Element) => Array.from(root.querySelectorAll("span[aria-hidden]"))
 const keepsColors = (el: Element) => el.classList.contains(KEEP_COLORS)
 
@@ -79,9 +96,7 @@ describe("the action marks in a forced-colors theme", () => {
       name: "live/all",
       planned: true,
       counts,
-      resources: (
-        ["create", "update", "delete", "replace", "import", "forget", "move"] as const
-      ).map((action) => resource(action, 0)),
+      resources: BAR_KINDS.map((action) => resource(action, 0)),
       outputs: [],
     }
     render(
@@ -93,8 +108,7 @@ describe("the action marks in a forced-colors theme", () => {
     )
     const bar = screen.getByRole("toolbar", { name: "Changes in live/all" })
     const segments = within(bar).getAllByRole("button")
-    // One for each of the seven, so none is a kind this test doesn't reach.
-    expect(segments).toHaveLength(7)
+    expect(segments).toHaveLength(BAR_KINDS.length)
     for (const segment of segments) {
       const marks = marksOf(segment)
       expect(marks, segment.ariaLabel ?? "").toHaveLength(1)

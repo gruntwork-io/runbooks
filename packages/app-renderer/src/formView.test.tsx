@@ -1,11 +1,19 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { useState, useSyncExternalStore } from "react"
-import { BlockId, type BlockView, FieldView, ValueLine } from "@runbooks/core/protocol"
+import {
+  BlockId,
+  type BlockView,
+  FieldView,
+  LIMITS,
+  MAX_MARKS,
+  ValueLine,
+} from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import type { PathBrowse, Picked } from "./pickPath.ts"
 import type { Previewed } from "./previewMarkdown.ts"
 import { installDom } from "./testDom.ts"
+import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -1961,8 +1969,7 @@ describe("FormView's labels", () => {
   })
 
   it("says at most 1,000 marks of a label in a name, then a note, as it draws at most 1,000", () => {
-    // 100,000 characters, every other one invisible: 50,000 marks, which each name would say whole.
-    const long = "a\u200B".repeat(50_000)
+    const long = "a\u200B".repeat(50 * MAX_MARKS)
     lateEngine([
       field(long, "string", {
         default: "us-east-1",
@@ -1971,9 +1978,8 @@ describe("FormView's labels", () => {
       }),
       field("kind", "enum", { options: ["clone"], tabs: { icons: {}, label: long } }),
     ]).page()
-    const note =
-      "[The rest isn't shown: it holds more invisible characters than are marked, 1,000.]"
-    const most = 1_000 * "a[U+200B]".length + note.length + 100
+    const note = `[The rest isn't shown: it holds more invisible characters than are marked, ${MAX_MARKS.toLocaleString("en-US")}.]`
+    const most = MAX_MARKS * "a[U+200B]".length + note.length + 100
     const names = Array.from(document.body.querySelectorAll("[aria-label]"), (element) =>
       element.getAttribute("aria-label"),
     ).filter((name): name is string => name?.includes("[U+200B]") === true)
@@ -2223,13 +2229,13 @@ describe("FormView's labels", () => {
 
   it("draws at most 1,000 marks of a field's description, then says the rest isn't drawn", () => {
     lateEngine([
-      field("region", "string", { description: described("a\u200B".repeat(50_000)) }),
+      field("region", "string", { description: described("a\u200B".repeat(50 * MAX_MARKS)) }),
     ]).page()
     const description = screen.getByTestId("field-region").querySelector(".form-description")
     expect([
       description?.querySelectorAll("mark").length,
       description?.querySelector(".next-run-cut") !== null,
-    ]).toEqual([1_000, true])
+    ]).toEqual([MAX_MARKS, true])
   })
 })
 
@@ -2495,15 +2501,19 @@ describe("FormView's templates as today's chips", () => {
     expect(notes()).toEqual(["This value holds characters no one can see: we[U+202E]"])
     await user.keyboard("{Backspace}")
     expect(notes()).toEqual([])
-    // A value over the cap as JSON stays in the box, with why, and nothing is sent.
-    await user.paste("\\".repeat(600_000))
+    const pasted = overAsJson("\\")
+    expect([
+      pasted.length < LIMITS.maxValuesChars,
+      JSON.stringify(pasted).length > LIMITS.maxValuesChars,
+    ]).toEqual([true, true])
+    await user.paste(pasted)
     await user.keyboard("{Enter}")
     expect(engine.partsSent).toEqual([])
     expect(inside(group("Bucket Name")).getByRole("alert").textContent).toStartWith(
       "Too long to enter: it comes to ",
     )
     expect(inside(group("Bucket Name")).getByRole("alert").textContent).toEndWith(
-      " characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.",
+      ` characters as JSON, more than the ${CAP_SAID} Runbooks takes at once. A quote or a backslash counts as two.`,
     )
   })
 

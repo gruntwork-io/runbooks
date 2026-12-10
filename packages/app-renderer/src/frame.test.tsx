@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test"
 import { readFileSync } from "node:fs"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
+import postcss from "postcss"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View, ViewRequest } from "@runbooks/blocks/viewMap"
@@ -31,7 +32,7 @@ import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
-import { installDom } from "./testDom.ts"
+import { installClipboard, installDom } from "./testDom.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
@@ -212,8 +213,7 @@ describe("a block's frame", () => {
     })
 
     it("draws at most 1,000 marks of each, then says the rest isn't drawn", () => {
-      // 100,000 characters, every other one invisible: 50,000 marks, were each drawn.
-      const long = "a\u200B".repeat(50_000)
+      const long = "a\u200B".repeat(50 * MAX_MARKS)
       const shown = deploy(
         { _tag: "Failed", error: { _tag: "TaskFailed", message: long } },
         { title: long, description: long },
@@ -229,9 +229,9 @@ describe("a block's frame", () => {
           ]
         }),
       ).toEqual([
-        [1_000, true],
-        [1_000, true],
-        [1_000, true],
+        [MAX_MARKS, true],
+        [MAX_MARKS, true],
+        [MAX_MARKS, true],
       ])
     })
 
@@ -581,23 +581,6 @@ describe("a block's frame", () => {
 })
 
 describe("a block's id", () => {
-  /** The clipboard the window writes to: jsdom has none. */
-  const clipboardOf = (answer: () => Promise<void> = () => Promise.resolve()) => {
-    const written: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: (copied: string) => {
-          written.push(copied)
-          return answer()
-        },
-      },
-      configurable: true,
-    })
-    return written
-  }
-  afterEach(() => {
-    Reflect.deleteProperty(navigator, "clipboard")
-  })
   const shown = (block: DocumentBlock) =>
     render(
       <FollowingContext value={followingViews()}>
@@ -661,7 +644,7 @@ describe("a block's id", () => {
 
   it("copies the id as written on a click, and says so with a check mark", async () => {
     const user = userEvent.setup()
-    const written = clipboardOf()
+    const written = installClipboard()
     shown(CHECK_GIT)
     await user.click(badge())
     expect(written).toEqual(["check-git"])
@@ -672,7 +655,7 @@ describe("a block's id", () => {
 
   it("says the id was not copied when the clipboard refuses it", async () => {
     const user = userEvent.setup()
-    clipboardOf(() => Promise.reject(new Error("Clipboard is busy.")))
+    installClipboard(() => Promise.reject(new Error("Clipboard is busy.")))
     shown(CHECK_GIT)
     await user.click(badge())
     expect(
@@ -787,6 +770,112 @@ const page = (following: Following, ...blocks: DocumentBlock[]) =>
   )
 
 describe("a block's frame, as the engine has the block", () => {
+  describe("the text it draws with, against the styles around it", () => {
+    const INHERITED = new Set([
+      "border-collapse",
+      "border-spacing",
+      "color",
+      "cursor",
+      "direction",
+      "fill",
+      "font",
+      "font-family",
+      "font-size",
+      "font-style",
+      "font-variant",
+      "font-weight",
+      "letter-spacing",
+      "line-height",
+      "list-style",
+      "list-style-type",
+      "overflow-wrap",
+      "pointer-events",
+      "text-align",
+      "text-indent",
+      "text-transform",
+      "visibility",
+      "white-space",
+      "word-break",
+      "word-spacing",
+      "writing-mode",
+    ])
+    const LONGHANDS: Record<string, ReadonlyArray<string>> = {
+      font: ["font-family", "font-size", "font-style", "font-weight", "line-height"],
+      "word-wrap": ["overflow-wrap"],
+    }
+    const KEPT_OFF = [
+      "border-collapse",
+      "border-spacing",
+      "cursor",
+      "fill",
+      "font-variant",
+      "list-style",
+      "list-style-type",
+      "pointer-events",
+      "visibility",
+      "word-break",
+    ]
+    const GARBLING = [
+      "letter-spacing",
+      "word-spacing",
+      "text-transform",
+      "direction",
+      "writing-mode",
+      "unicode-bidi",
+    ]
+    const GARBLING_CLASSES =
+      /(?:^|\s)(?:uppercase|lowercase|capitalize|normal-case|tracking-\S+|rtl|ltr)(?:\s|$)/u
+    const stylesheet = (file: string) =>
+      postcss.parse(readFileSync(new URL(file, import.meta.url), "utf8"))
+    const underMarkdown = (file: string) => {
+      const found: postcss.Declaration[] = []
+      const applied: postcss.AtRule[] = []
+      stylesheet(file).walkRules((rule) => {
+        if (!rule.selectors.every((selector) => /^\.markdown-body\s+\S/u.test(selector))) return
+        rule.walkDecls((declaration) => void found.push(declaration))
+        rule.walkAtRules("apply", (atRule) => void applied.push(atRule))
+      })
+      return { found, applied }
+    }
+    const styleNames = (): ReadonlySet<string> => {
+      const style = /<section[^>]*style="([^"]*)"/.exec(
+        page(followingViews(), placed({ id: "deploy" })),
+      )?.[1]
+      return new Set((style ?? "").split(";").map((declaration) => declaration.split(":")[0]!))
+    }
+
+    it("sets each inherited property github-markdown.css sets on an element, but those that don't hide or garble a block's text", () => {
+      const set = new Set(
+        underMarkdown("./github-markdown.css").found.flatMap(
+          ({ prop }) => LONGHANDS[prop] ?? [prop],
+        ),
+      )
+      const inherited = [...set].filter((prop) => INHERITED.has(prop))
+      expect(inherited.length).toBeGreaterThan(KEPT_OFF.length)
+      const frame = styleNames()
+      expect(inherited.filter((prop) => !frame.has(prop) && !KEPT_OFF.includes(prop))).toEqual([])
+    })
+
+    it("has no element under .markdown-body in github-markdown.css or app.css that sets the letter or word spacing, a text transform, the direction or the writing mode", () => {
+      for (const file of ["./github-markdown.css", "./app.css"]) {
+        const { found, applied } = underMarkdown(file)
+        expect(found.length + applied.length).toBeGreaterThan(0)
+        expect(found.filter(({ prop }) => GARBLING.includes(prop)).map(String)).toEqual([])
+        expect(applied.filter(({ params }) => GARBLING_CLASSES.test(params)).map(String)).toEqual(
+          [],
+        )
+      }
+    })
+  })
+
+  it("is under the page bar: the bar's z-index in app.css is above the frame's", () => {
+    const frame = /<section[^>]*style="[^"]*z-index:(\d+)/.exec(
+      page(followingViews(), placed({ id: "deploy" })),
+    )?.[1]
+    const bar = /\bz-(\d+)\b/.exec(appliedBy(".page-bar"))?.[1]
+    expect(Number(bar)).toBeGreaterThan(Number(frame))
+  })
+
   it("says nothing of its status while it is ready, or while a field it needs is empty, as today's: the field says that", () => {
     for (const status of [
       { _tag: "Idle" },
@@ -1237,7 +1326,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("draws at most 1,000 marks of a field it waits for, then says the rest isn't drawn", () => {
-    const long = "a\u200B".repeat(50_000)
+    const long = "a\u200B".repeat(50 * MAX_MARKS)
     const box = globalThis.document.createElement("div")
     box.innerHTML = page(
       followingViews(
@@ -1266,8 +1355,8 @@ describe("a block's frame, as the engine has the block", () => {
       ],
     )
     expect(names).toEqual([
-      [1_000, true],
-      [1_000, true],
+      [MAX_MARKS, true],
+      [MAX_MARKS, true],
     ])
   })
 
@@ -1622,9 +1711,6 @@ describe("a block's frame, as the engine has the block", () => {
 
   it("focuses the frame a link asked to focus goes to, which takes focus from a script alone until focus leaves it", async () => {
     const user = userEvent.setup()
-    const element = globalThis.window.Element.prototype
-    const ownScroll = element.scrollIntoView
-    element.scrollIntoView = () => {}
     const frame = globalThis.document.createElement("section")
     frame.id = "runbook-block-producer"
     const inside = globalThis.document.createElement("p")
@@ -1657,7 +1743,6 @@ describe("a block's frame, as the engine has the block", () => {
       await user.click(screen.getByRole("button", { name: "Elsewhere" }))
       expect(own.getAttribute("tabindex")).toBe("0")
     } finally {
-      element.scrollIntoView = ownScroll
       frame.remove()
       own.remove()
     }
@@ -2351,21 +2436,7 @@ const rowOf = (markup: string) => {
 }
 
 describe("a task's default view", () => {
-  // Bun's navigator has no clipboard and keeps the one a test gives it, as user-event replaces jsdom's.
-  beforeEach(() => {
-    let held = ""
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: (written: string) => {
-          held = written
-          return Promise.resolve()
-        },
-        readText: () => Promise.resolve(held),
-      },
-      configurable: true,
-    })
-  })
-  afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+  beforeEach(() => void installClipboard())
 
   it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act, as today's", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>

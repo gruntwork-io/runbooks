@@ -18,7 +18,7 @@ import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
-import { installDom } from "./testDom.ts"
+import { installClipboard, installDom } from "./testDom.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
 const uninstall = installDom()
@@ -444,23 +444,6 @@ describe("the session's name", () => {
 
 describe("the copy buttons", () => {
   const FOLDER = `/data/v1/sessions/${SESSION}`
-  /** The clipboard the window writes to: jsdom has none. */
-  const clipboardOf = (answer: () => Promise<void> = () => Promise.resolve()) => {
-    const written: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: (text: string) => {
-          written.push(text)
-          return answer()
-        },
-      },
-      configurable: true,
-    })
-    return written
-  }
-  afterEach(() => {
-    Reflect.deleteProperty(navigator, "clipboard")
-  })
 
   const folderMain = (answer: unknown = { folder: FOLDER }) =>
     fakeMain((tag) => (tag === "GetSessionFolder" ? answer : undefined))
@@ -473,7 +456,7 @@ describe("the copy buttons", () => {
 
   it("copies the session's name, and its folder, which it asks the engine for, saying so for a moment", async () => {
     const user = userEvent.setup()
-    const written = clipboardOf()
+    const written = installClipboard()
     const main = folderMain()
     await barOf(main, { name: "prod-deploy" })
     act(() => button("Copy session name").focus())
@@ -494,7 +477,7 @@ describe("the copy buttons", () => {
 
   it("copies the runbook's path, saying so for a moment", async () => {
     const user = userEvent.setup()
-    const written = clipboardOf()
+    const written = installClipboard()
     await barOf(folderMain())
     await user.click(button("Copy runbook path"))
     await says("Copy runbook path", "Runbook path copied")
@@ -503,7 +486,7 @@ describe("the copy buttons", () => {
 
   it("says why the folder was not copied when the session closed, writing nothing", async () => {
     const user = userEvent.setup()
-    const written = clipboardOf()
+    const written = installClipboard()
     await barOf(folderMain(fails({ _tag: "UnknownSession", session: SESSION })))
     await user.click(button("Copy session directory"))
     await says(
@@ -515,7 +498,7 @@ describe("the copy buttons", () => {
 
   it("says why the clipboard did not take what it copied", async () => {
     const user = userEvent.setup()
-    clipboardOf(() => Promise.reject(new Error("Write permission denied.")))
+    installClipboard(() => Promise.reject(new Error("Write permission denied.")))
     await barOf(folderMain())
     await user.click(button("Copy session name"))
     await says("Copy session name", "The session name was not copied: Write permission denied.")

@@ -5,6 +5,7 @@ import {
   BlockView,
   DocumentBlock,
   INVISIBLE_CHARACTER,
+  LIMITS,
   MAX_MARKS,
   ScriptFile,
   ShownView,
@@ -18,6 +19,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { copyFired } from "./test-utils/copy.ts"
+import { CAP_SAID, overAsJson } from "./test-utils/valuesCap.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
@@ -577,8 +579,7 @@ describe("a task's next run, in its frame", () => {
       GREET,
       placed({ id: "fetch" }),
     )
-    // Under the cap as text, over it as JSON, where each quote is two characters.
-    const quotes = '"'.repeat(600_000)
+    const quotes = overAsJson('"')
     await user.click(screen.getByRole("button", { name: "fetch.title: t" }))
     const box = screen.getByLabelText("Value for fetch.title")
     await user.clear(box)
@@ -588,8 +589,12 @@ describe("a task's next run, in its frame", () => {
     expect((box as HTMLInputElement).value).toBe(quotes)
     expect(box.getAttribute("aria-invalid")).toBe("true")
     const sent = JSON.stringify([{ block: "fetch", key: "title", value: quotes }]).length
+    expect([quotes.length < LIMITS.maxValuesChars, sent > LIMITS.maxValuesChars]).toEqual([
+      true,
+      true,
+    ])
     expect(within(frameOf("greet")).getByRole("alert").textContent).toBe(
-      `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`,
+      `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the ${CAP_SAID} Runbooks takes at once. A quote or a backslash counts as two.`,
     )
     await user.click(box)
     await user.keyboard("{Escape}")

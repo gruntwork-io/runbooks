@@ -415,9 +415,11 @@ describe("the colourer's page time", () => {
       }),
     )
     await flush()
-    // The first card folds a little before its time, the next two time out:
-    // 999.4 + 1,000 + 1,000 of the page's 3,000 ms, 0.6 ms left.
-    await advance(999.4)
+    const folds = CARD_TIME_MS - 0.6
+    const left = PAGE_TIME_MS - folds - 2 * CARD_TIME_MS
+    expect(left).toBeGreaterThan(0)
+    expect(left).toBeLessThan(MIN_CARD_TIME_MS)
+    await advance(folds)
     withdraws[0]!()
     await flush()
     await advance(CARD_TIME_MS)

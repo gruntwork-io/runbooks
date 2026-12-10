@@ -1,16 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { SchemaAST } from "effect"
 import {
   codePointName,
   INVISIBLE_CHARACTER,
-  type PlanSummary,
+  PlanSummary,
   type PlanUnit,
 } from "@runbooks/core/protocol"
-import { installDom } from "../testDom.ts"
-
-// A plan is text the runbook's scripts and the infrastructure wrote, so a
-// person reads it as it is drawn: a character that draws as nothing, or that
-// reorders the text around it, must be drawn as a mark that names it, in
-// every place the plan's text goes, a label and a tooltip included.
+import { installClipboard, installDom } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -20,20 +16,7 @@ const { ViewPlan } = await import("./viewPlan.tsx")
 const { nameOf } = await import("../test-utils/domText.ts")
 afterEach(cleanup)
 
-beforeEach(() => {
-  let held = ""
-  Object.defineProperty(navigator, "clipboard", {
-    value: {
-      writeText: (text: string) => {
-        held = text
-        return Promise.resolve()
-      },
-      readText: () => Promise.resolve(held),
-    },
-    configurable: true,
-  })
-})
-afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+beforeEach(() => void installClipboard())
 
 const HIDING = "\u202e\u200b\u0000\n"
 const HIDING_MARKED = "[U+202E][U+200B][U+0000][U+000A]"
@@ -109,7 +92,7 @@ function hostile(): PlanSummary {
           {
             address: `aws_old.gone[${JSON.stringify(HIDING)}]`,
             action: "delete",
-            actionReason: "delete_because_each_key",
+            actionReason: hides("delete_because_each_key"),
             attributes: [],
           },
           {
@@ -166,6 +149,26 @@ function hostile(): PlanSummary {
   }
 }
 
+const textFields = (ast: SchemaAST.AST, at: string): ReadonlyArray<string> => {
+  if (ast._tag === "String") return [at]
+  if (ast._tag === "Objects")
+    return ast.propertySignatures.flatMap((field) =>
+      textFields(field.type, at === "" ? String(field.name) : `${at}.${String(field.name)}`),
+    )
+  if (ast._tag === "Arrays") return ast.rest.flatMap((item) => textFields(item, `${at}[]`))
+  return []
+}
+
+const hostileFields = (value: unknown, at: string): ReadonlyArray<string> => {
+  if (typeof value === "string") return HIDDEN.test(value) ? [at] : []
+  if (Array.isArray(value)) return value.flatMap((item) => hostileFields(item, `${at}[]`))
+  if (typeof value === "object" && value !== null)
+    return Object.entries(value).flatMap(([key, item]) =>
+      hostileFields(item, at === "" ? key : `${at}.${key}`),
+    )
+  return []
+}
+
 function renderHostile() {
   const user = userEvent.setup()
   render(<ViewPlan plan={{ summary: hostile() }} logHas={() => true} onShowInLogs={() => {}} />)
@@ -177,6 +180,12 @@ const rows = (): HTMLElement[] => [
 ]
 
 describe("a plan whose text hides characters", () => {
+  it("holds a hostile string in each text field of a plan summary", () => {
+    expect([...new Set(hostileFields(hostile(), ""))].sort()).toEqual(
+      [...new Set(textFields(PlanSummary.ast, ""))].sort(),
+    )
+  })
+
   it("draws the overview with none of them raw, and names each in a row's label", async () => {
     const user = renderHostile()
     await user.click(screen.getByRole("button", { name: /^1 unit has no changes/ }))

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { gzipSync } from "node:zlib"
@@ -62,6 +62,32 @@ afterAll(() => {
 describe("the renderer bundle of the window's client of the engine and its event decoder", () => {
   it("holds the window's client of the engine", () => {
     expect(chunk.moduleIds).toContain(path.join(ROOT, "packages/app-renderer/src/engine.ts"))
+  })
+
+  it("imports effect and the core's protocol only, and loads only modules of effect and the core", () => {
+    const specifiers = [
+      ...readFileSync(CLIENT, "utf8").matchAll(/^(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gmu),
+    ].map(([, specifier]) => specifier!)
+    expect(specifiers.length).toBeGreaterThan(0)
+    expect(
+      specifiers.filter(
+        (specifier) =>
+          specifier !== "effect" &&
+          !specifier.startsWith("effect/") &&
+          specifier !== "@runbooks/core/protocol",
+      ),
+    ).toEqual([])
+    const homes = ["node_modules/effect/", "blocks/core/", "packages/core/src/"].map((home) =>
+      path.join(ROOT, home),
+    )
+    expect(
+      chunk.moduleIds.filter(
+        (id) =>
+          id !== path.join(ROOT, "packages/app-renderer/src/engine.ts") &&
+          !id.startsWith("\0") &&
+          !homes.some((home) => id.startsWith(home)),
+      ),
+    ).toEqual([])
   })
 
   it("imports nothing, from Node or anywhere else", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { markedInvisible } from "@runbooks/core/protocol"
+import { LIMITS, markedInvisible } from "@runbooks/core/protocol"
 import { shownText, stripAnsi, stripNonColorAnsi } from "./ansi.ts"
 
 const ESC = "\u001b"
@@ -69,8 +69,8 @@ describe("stripAnsi", () => {
   })
 
   it("keeps the text of a link whose URI runs as long as a log line may", () => {
-    // A log line holds up to 16,384 units (protocol.ts); this one is longer.
     const uri = `https://example.com/${"a".repeat(100_000)}`
+    expect(uri.length).toBeGreaterThan(LIMITS.maxLogLineLength)
     const params = "0;".repeat(10_000)
     expect(stripAnsi(`see \x1b]8;;${uri}\x1b\\docs\x1b]8;;\x1b\\ end`)).toBe("see docs end")
     expect(stripAnsi(`see \x1b]8;;${uri}\x07docs\x1b]8;;\x07 end`)).toBe("see docs end")

@@ -2,28 +2,13 @@ import { describe, expect, it } from "bun:test"
 import { Effect, Stream } from "effect"
 import type { EngineClient } from "@runbooks/core/protocol"
 import { type EngineBridge, makeEngineClient } from "./engine.ts"
+import { SETTINGS_VIEW, streamBuffer } from "./fakeMain.ts"
 
 interface Sent {
   readonly _tag: string
   readonly id?: string | number
   readonly tag?: string
   readonly requestId?: string | number
-}
-
-const VIEW = {
-  settings: {
-    theme: "system",
-    instructionMode: false,
-    runbookWidth: null,
-    askAboutGeneratedFiles: true,
-    caBundleFile: null,
-    proxy: null,
-    agentAccess: false,
-    confirmAgentRuns: true,
-    hiddenInRunbooks: [],
-  },
-  file: "/user data/settings.json",
-  problems: [],
 }
 
 const success = (requestId: string | number | undefined, value: unknown) => ({
@@ -64,7 +49,7 @@ const withClient = <A, E>(
 describe("the window's engine client", () => {
   it("sends each call as one JSON message, and decodes main's answer", async () => {
     const fake = fakeBridge((sent, reply) => {
-      if (sent.tag === "GetSettings") reply(success(sent.id, VIEW))
+      if (sent.tag === "GetSettings") reply(success(sent.id, SETTINGS_VIEW))
     })
     const view = await withClient(fake.bridge, (client) => client.GetSettings())
     expect(view.file).toBe("/user data/settings.json")
@@ -81,7 +66,7 @@ describe("the window's engine client", () => {
         reply({
           _tag: "Chunk",
           requestId: sent.id ?? sent.requestId,
-          values: [{ ...VIEW, settings: { ...VIEW.settings, theme } }],
+          values: [{ ...SETTINGS_VIEW, settings: { ...SETTINGS_VIEW.settings, theme } }],
         })
     })
     const themes = await withClient(fake.bridge, (client) =>
@@ -114,32 +99,31 @@ describe("the window's engine client", () => {
       fake.push(JSON.stringify({ _tag: "Pong" }))
       fake.push(JSON.stringify({ _tag: "Exit", requestId: sent.id }))
       fake.push(JSON.stringify({ _tag: "Chunk", requestId: sent.id, values: [] }))
-      reply(success(sent.id, VIEW))
+      reply(success(sent.id, SETTINGS_VIEW))
     })
     const view = await withClient(fake.bridge, (client) => client.GetSettings())
     expect(view.file).toBe("/user data/settings.json")
   })
 
   it("answers a call while a stream's full buffer waits on the reader making it", async () => {
-    // A hundred settings in one chunk fill the stream's buffer of 16, and
-    // its reader asks for the settings again for each.
+    const buffer = await Effect.runPromise(streamBuffer)
     const fake = fakeBridge((sent, reply) => {
       if (sent.tag === "WatchSettings")
         reply({
           _tag: "Chunk",
           requestId: sent.id,
-          values: Array.from({ length: 100 }, () => VIEW),
+          values: Array.from({ length: 6 * buffer }, () => SETTINGS_VIEW),
         })
-      if (sent.tag === "GetSettings") reply(success(sent.id, VIEW))
+      if (sent.tag === "GetSettings") reply(success(sent.id, SETTINGS_VIEW))
     })
     const asked = await withClient(fake.bridge, (client) =>
       client.WatchSettings().pipe(
         Stream.mapEffect(() => client.GetSettings()),
-        Stream.take(40),
+        Stream.take(3 * buffer),
         Stream.runCollect,
       ),
     )
-    expect(asked).toHaveLength(40)
+    expect(asked).toHaveLength(3 * buffer)
   })
 
   it("stops hearing the bridge when its scope closes", async () => {

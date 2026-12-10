@@ -11,7 +11,7 @@ import {
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
-import { installDom } from "../testDom.ts"
+import { installClipboard, installDom } from "../testDom.ts"
 import { LOG_ACTIVE_HIGHLIGHT, LOG_MATCH_HIGHLIGHT } from "./highlights.ts"
 import type { LogViewHandle } from "./logView.tsx"
 import { makeRunLogStore } from "./runLog.ts"
@@ -57,21 +57,7 @@ beforeEach(() => {
 })
 afterEach(() => Reflect.set(Element.prototype, "scrollIntoView", scrollIntoView))
 
-// Bun's navigator has no clipboard and keeps the one a test gives it, as user-event replaces jsdom's.
-beforeEach(() => {
-  let held = ""
-  Object.defineProperty(navigator, "clipboard", {
-    value: {
-      writeText: (text: string) => {
-        held = text
-        return Promise.resolve()
-      },
-      readText: () => Promise.resolve(held),
-    },
-    configurable: true,
-  })
-})
-afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+beforeEach(() => void installClipboard())
 
 const revealedLine = () => revealed.at(-1)?.textContent
 
@@ -256,6 +242,15 @@ describe("a task's log", () => {
       expect(logBody().textContent?.startsWith("line 300\n")).toBe(true)
       await until(() => logBody().textContent === LINES.map((line) => `${line}\n`).join(""))
       expect(screen.queryByText(/^Lines /)).toBeNull()
+    }))
+
+  it("labels only the log with the word log: its buttons are named by their text, not aria-label", () =>
+    withLog(LINES, async () => {
+      const labelled = [...document.querySelectorAll("[aria-label]")].filter((element) =>
+        /log/iu.test(element.getAttribute("aria-label") ?? ""),
+      )
+      expect(labelled.map((element) => element.getAttribute("aria-label"))).toEqual(["Log output"])
+      expect(screen.getAllByRole("button", { name: /log/iu }).length).toBeGreaterThan(0)
     }))
 
   it("starts each line with the time the engine took it, as today's, which is no text of the log's", () =>

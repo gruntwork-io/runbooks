@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { markedOneLine, RepositoryChanges } from "@runbooks/core/protocol"
-import { installDom } from "../testDom.ts"
+import { installClipboard, installDom, scrolledTo } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -138,18 +138,9 @@ describe("a repository's changed files", () => {
     expect(id).toBe("diff-file-in[U+202E]fra[U+0009]y[U+000A]z.tf")
     const found = document.getElementById(id)
     expect(found?.tagName).toBe("ARTICLE")
-    // Element's, as testDom.ts stubs it: another prototype's would hide later tests' stubs.
-    const prototype = globalThis.window.Element.prototype
-    const own = prototype.scrollIntoView
-    const scrolled: string[] = []
-    prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this.id)
-    }
-    try {
-      await userEvent.click(screen.getByRole("treeitem", { name: markedOneLine(odd) }))
-    } finally {
-      prototype.scrollIntoView = own
-    }
+    const scrolled = await scrolledTo(() =>
+      userEvent.click(screen.getByRole("treeitem", { name: markedOneLine(odd) })),
+    )
     expect(scrolled).toEqual([id])
   })
 
@@ -285,27 +276,19 @@ describe("a repository's changed files", () => {
   })
 
   it("copies a file's path from its card", async () => {
-    const copied: string[] = []
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: (text: string) => (copied.push(text), Promise.resolve()) },
-    })
-    try {
-      render(<ChangedFiles changes={changesOf(EDITED)} />)
-      await userEvent.click(within(card("main.tf")).getByRole("button", { name: "Copy file path" }))
-      expect(copied).toEqual(["main.tf"])
-      expect((await within(card("main.tf")).findByRole("status")).textContent).toBe("Copied")
-      const icon = () =>
-        within(card("main.tf"))
-          .getByRole("button", { name: "Copy file path" })
-          .querySelector("svg")
-          ?.getAttribute("class")
-      expect(icon()).toContain("lucide-check")
-      expect(within(card("main.tf")).getByRole("status").classList.contains("sr-only")).toBe(true)
-      await waitFor(() => expect(icon()).toContain("lucide-copy"), { timeout: 3_000 })
-    } finally {
-      Reflect.deleteProperty(navigator, "clipboard")
-    }
+    const copied = installClipboard()
+    render(<ChangedFiles changes={changesOf(EDITED)} />)
+    await userEvent.click(within(card("main.tf")).getByRole("button", { name: "Copy file path" }))
+    expect(copied).toEqual(["main.tf"])
+    expect((await within(card("main.tf")).findByRole("status")).textContent).toBe("Copied")
+    const icon = () =>
+      within(card("main.tf"))
+        .getByRole("button", { name: "Copy file path" })
+        .querySelector("svg")
+        ?.getAttribute("class")
+    expect(icon()).toContain("lucide-check")
+    expect(within(card("main.tf")).getByRole("status").classList.contains("sr-only")).toBe(true)
+    await waitFor(() => expect(icon()).toContain("lucide-copy"), { timeout: 3_000 })
   })
 })
 

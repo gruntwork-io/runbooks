@@ -7,6 +7,7 @@ import {
   type EngineClient,
   SessionSummary,
   type WindowCommand,
+  WINDOW_COMMANDS,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { dies, fakeMain, type FakeMain } from "../fakeMain.ts"
@@ -43,6 +44,7 @@ const { Runbook } = await import("../runbook.tsx")
 const { COMMAND_SOURCES } = await import("./commands.ts")
 const { CommandPalette } = await import("./palette.tsx")
 const { makeWindowCommands, WindowCommandsContext } = await import("./windowCommands.ts")
+const { customCaCommands, makeDialogOpener } = await import("../system/customCaDialog.tsx")
 afterEach(cleanup)
 
 const SETTINGS = {
@@ -413,7 +415,7 @@ describe("the window's commands", () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 
-  it("write each character a reader doesn't see in a page's or a section's name as its code point, and tell sections that read alike once marked apart", () => {
+  it("write each character a reader doesn't see in a page's or a section's name as its code point, and tell sections that read alike once marked apart, each choice by a key of its own", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     const navigation: Navigation = {
       sections: () => [
@@ -438,6 +440,15 @@ describe("the window's commands", () => {
       const found = listed.find((command) => command.id === id)
       if (found?._tag !== "Choices") throw new Error(`${id} isn't listed`)
       return found.choices.map((choice) => choice.label)
+    }
+    const lists = listed.filter(
+      (command) => command.id === "goToPage" || command.id === "jumpToSection",
+    )
+    expect(lists).toHaveLength(2)
+    for (const list of lists) {
+      const choiceKeys = list._tag === "Choices" ? list.choices.map((choice) => choice.key) : []
+      expect(choiceKeys.length).toBeGreaterThan(1)
+      expect(new Set(choiceKeys).size).toBe(choiceKeys.length)
     }
     expect(labels("goToPage")).toEqual(["1. One[U+2066]", "2. Two[U+200B ×2]"])
     expect(labels("jumpToSection")).toEqual([
@@ -488,6 +499,20 @@ describe("the window's commands", () => {
 })
 
 describe("the window commands main sends", () => {
+  it("have an action for each id the protocol lists, once a runbook is open and the page has added its dialog's", () => {
+    const commands = makeWindowCommands(engineOf(welcomeMain()), [
+      ...COMMAND_SOURCES,
+      customCaCommands(makeDialogOpener()),
+    ])
+    commands.publish("navigation", {
+      sections: () => [],
+      jump: () => {},
+      pages: undefined,
+      showHidden: () => false,
+    })
+    expect(WINDOW_COMMANDS.filter((id) => !commands.run(id))).toEqual([])
+  })
+
   it("run the window's command of each id, and an id it has none for does nothing", async () => {
     const main = welcomeMain()
     const errors: string[] = []
@@ -501,9 +526,6 @@ describe("the window commands main sends", () => {
 
       // The id these sources don't run (the page adds customCa's); then the
       // palette's, which closes it, so each ran, in order, and none threw.
-      // The sessions package's own test runs switchSession and
-      // renameSession, and the system package's openFromUrl
-      // (system/openFromUrl.test.tsx).
       await send(main, "customCa")
       expect(palette()).not.toBeNull()
       await send(main, "commandPalette")
