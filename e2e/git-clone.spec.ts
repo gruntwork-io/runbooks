@@ -2,7 +2,15 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust, dialogPicks, dialogShown } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  filesNamed,
+  test,
+  trust,
+  dialogPicks,
+  dialogShown,
+} from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-clone", "testdata", name)
@@ -321,9 +329,7 @@ test.describe("GitClone in the window", () => {
     await expect(planted.getByLabel("Log output", { exact: true })).toContainText(
       ": 1 file, which has no remote.",
     )
-    const ran = fs
-      .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
-      .filter((file) => path.basename(file) === "fsmonitor-ran")
+    const ran = filesNamed(userDataDir, "fsmonitor-ran")
     expect(ran).toEqual([])
 
     await files.getByRole("button", { name: "Use This Repo", exact: true }).click()

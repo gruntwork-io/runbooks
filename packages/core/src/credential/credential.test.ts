@@ -10,6 +10,8 @@ import {
   CredentialState as CredentialStateSchema,
   type CredentialStateTag,
   MAX_PROVIDER_WORDS,
+  MAX_ROW_NAME,
+  MAX_UNMET_NAME,
   MethodLookView,
   RowStatus,
   TRANSITIONS,
@@ -446,6 +448,12 @@ describe("credential lifecycle", () => {
   it("asks to confirm a detected login only when the block pins nothing", () => {
     expect(confirmsDetected({ pins: {} })).toBe(true)
     expect(confirmsDetected({ pins: { account: "123456789012" } })).toBe(false)
+  })
+})
+
+describe("the sizes a person is promised", () => {
+  it("keeps a provider's words to a page, and a row's name and a lacking name to a line", () => {
+    expect([MAX_PROVIDER_WORDS, MAX_ROW_NAME, MAX_UNMET_NAME]).toEqual([2_000, 200, 200])
   })
 })
 

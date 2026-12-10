@@ -1925,6 +1925,7 @@ describe("walking a credential block's detection sources in order", () => {
   })
 
   it("keeps at most MAX_UNMET_NAMES of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
+    expect(MAX_UNMET_NAMES).toBe(20)
     const TOKEN = "tok-unmet-SECRET-0042"
     const huge = `${TOKEN}${"s".repeat(1_040_000)}`
     const others = Array.from({ length: MAX_UNMET_NAMES + 4 }, (_, at) => `scope${at + 1}`)

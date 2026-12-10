@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import fs from "node:fs"
 import path from "node:path"
+import { type Argument, type CallExpression, type Expression, parseSync, Visitor } from "oxc-parser"
 import YAML from "yaml"
 import { numberDeclared, numberMatching, sourceOf, textDeclared } from "./declared.ts"
 import config from "./playwright.config.ts"
@@ -223,17 +224,216 @@ describe("the logins and fixtures the specs copy", () => {
   })
 })
 
+interface Named {
+  readonly type: string
+  readonly name?: unknown
+  readonly value?: unknown
+}
+
+const nameOf = (node: Named | null | undefined): string | undefined => {
+  if (node === null || node === undefined) return undefined
+  if (node.type === "Identifier") return typeof node.name === "string" ? node.name : undefined
+  return node.type === "Literal" && typeof node.value === "string" ? node.value : undefined
+}
+
+const calledName = ({ callee }: CallExpression) =>
+  callee.type === "MemberExpression" ? nameOf(callee.property) : nameOf(callee)
+
+const receiverOf = ({ callee }: CallExpression): Expression | undefined =>
+  callee.type === "MemberExpression" && callee.object.type !== "Super" ? callee.object : undefined
+
+const isText = (node: Named | null | undefined, text: string) =>
+  node?.type === "Literal" && node.value === text
+
+const hasOption = (node: Argument | undefined, key: string, value?: true) =>
+  node?.type === "ObjectExpression" &&
+  node.properties.some(
+    (property) =>
+      property.type === "Property" &&
+      nameOf(property.key) === key &&
+      (value === undefined ||
+        (property.value.type === "Literal" && property.value.value === value)),
+  )
+
+const SHARED_HELPERS = ["watchPolicy", "panelText", "filesNamed", "writtenNamed", "cardOf"] as const
+
+type SharedHelper = (typeof SHARED_HELPERS)[number]
+
+const helpersWrittenIn = (file: string, source: string): SharedHelper[] => {
+  const parsed = parseSync(file, source, { preserveParens: false })
+  const problem = parsed.errors[0]
+  if (problem) throw new Error(`${file} does not parse: ${problem.message}`)
+  const calls: CallExpression[] = []
+  const bound = new Map<string, Expression[]>()
+  new Visitor({
+    CallExpression(call) {
+      calls.push(call)
+    },
+    VariableDeclarator(declarator) {
+      if (declarator.id.type === "Identifier" && declarator.init)
+        bound.set(declarator.id.name, [...(bound.get(declarator.id.name) ?? []), declarator.init])
+    },
+  }).visit(parsed.program)
+
+  const unwrapped = (node: Expression | undefined): Expression | undefined => {
+    let at = node
+    while (
+      at?.type === "TSAsExpression" ||
+      at?.type === "TSNonNullExpression" ||
+      at?.type === "TSSatisfiesExpression" ||
+      at?.type === "AwaitExpression"
+    )
+      at = at.type === "AwaitExpression" ? at.argument : at.expression
+    return at
+  }
+  const callsWithin = (name: string, outer: Argument) =>
+    calls.filter(
+      (call) => calledName(call) === name && call.start >= outer.start && call.end <= outer.end,
+    )
+  const listsRecursively = (node: Expression | undefined, seen = new Set<string>()): boolean => {
+    const at = unwrapped(node)
+    if (at?.type === "Identifier" && !seen.has(at.name))
+      return (bound.get(at.name) ?? []).some((init) =>
+        listsRecursively(init, new Set([...seen, at.name])),
+      )
+    return (
+      at?.type === "CallExpression" &&
+      calledName(at) === "readdirSync" &&
+      at.arguments.some((argument) => hasOption(argument, "recursive"))
+    )
+  }
+
+  const found: SharedHelper[] = []
+  for (const call of calls) {
+    const [first] = call.arguments
+    const name = calledName(call)
+    const receiver = unwrapped(receiverOf(call))
+    if (name === "addEventListener" && isText(first, "securitypolicyviolation"))
+      found.push("watchPolicy")
+    if (name === "getByLabel" && isText(first, "Signed in as")) found.push("cardOf")
+    if (name === "filter" && first !== undefined) {
+      if (
+        receiver?.type === "CallExpression" &&
+        calledName(receiver) === "getByText" &&
+        hasOption(first, "visible", true)
+      )
+        found.push("panelText")
+      if (listsRecursively(receiver) && callsWithin("basename", first).length > 0)
+        found.push("filesNamed")
+    }
+    if (
+      name === "startsWith" &&
+      first !== undefined &&
+      callsWithin("join", first).some((join) =>
+        ["v1", "sessions", "dirs"].every((text, at) => isText(join.arguments[at], text)),
+      )
+    )
+      found.push("writtenNamed")
+  }
+  return found
+}
+
+describe("the shared helpers' bodies", () => {
+  const COPIES: ReadonlyArray<readonly [SharedHelper, string]> = [
+    [
+      "filesNamed",
+      `const made = fs
+        .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
+        .filter((file) => path.basename(file) === "made-by-setup.txt")`,
+    ],
+    [
+      "filesNamed",
+      `const find = (dir: string, name: string) =>
+        fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => path.basename(f) === name)`,
+    ],
+    [
+      "filesNamed",
+      `const all = fs.readdirSync(dir, { recursive: true, encoding: "utf8" })
+      const made = all.filter((file) => basename(file) === "made")`,
+    ],
+    [
+      "filesNamed",
+      `const made = (await readdirSync(dir, { encoding: "utf8", recursive: true }) as string[]).filter(
+        (file) => path.basename(file) === "made",
+      )`,
+    ],
+    [
+      "cardOf",
+      `const signedInAs = (p: Page, id: string) =>
+        p.locator(\`#runbook-block-\${id}\`).getByLabel("Signed in as").locator("dt, dd")`,
+    ],
+    [
+      "panelText",
+      `const shown = (p: Page, text: string) => p.getByText(text, { exact: true }).filter({ visible: true })`,
+    ],
+    [
+      "watchPolicy",
+      `async function refusals(page: Page) {
+        await page.evaluate(() => {
+          document.addEventListener("securitypolicyviolation", (event) => seen.push(event.blockedURI))
+        })
+      }`,
+    ],
+    [
+      "writtenNamed",
+      `const inSession = (files: string[]) =>
+        files.filter((file) => file.startsWith(path.join("v1", "sessions", "dirs") + path.sep))`,
+    ],
+  ]
+
+  it.each(COPIES)("finds %s written out under another name: %s", (helper, source) => {
+    expect(helpersWrittenIn("a.spec.ts", source)).toEqual([helper])
+  })
+
+  it("finds none in what only looks like them", () => {
+    for (const source of [
+      "const files = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())",
+      'const names = fs.readdirSync(dir).filter((file) => path.basename(file) === "x")',
+      'const files = fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((file) => fs.lstatSync(file).isFile())',
+      'const objects = list(dir).filter((file) => path.basename(file) === "x")',
+      'const inner = page.getByTestId("a").filter({ visible: true })',
+      'const text = page.getByText("a", { exact: true })',
+      'const run = `document.addEventListener("securitypolicyviolation", (event) => seen.push(event))`',
+      'const card = page.getByLabel("Signed in")',
+      'const db = path.join(userDataDir, "v1", "sessions", "db", "sessions.db")',
+      'files.filter((file) => file.startsWith("v1"))',
+    ])
+      expect(helpersWrittenIn("a.spec.ts", source), source).toEqual([])
+  })
+
+  const files = fs
+    .readdirSync(import.meta.dirname, { recursive: true, encoding: "utf8" })
+    .filter((file) => /\.(?:ts|mjs)$/.test(file) && !file.endsWith(".test.ts"))
+    .filter((file) => !file.startsWith("test-results"))
+
+  it("is read from the specs and the fixtures", () => {
+    expect(files).toContain("fixtures.ts")
+    expect(files).toContain("command.spec.ts")
+  })
+
+  it.each([...SHARED_HELPERS])(
+    "%s is written in e2e/fixtures.ts once, and in no other file",
+    (helper) => {
+      const written = Object.fromEntries(
+        files
+          .map((file) => [
+            file,
+            helpersWrittenIn(
+              file,
+              fs.readFileSync(path.join(import.meta.dirname, file), "utf8"),
+            ).filter((each) => each === helper).length,
+          ])
+          .filter(([, count]) => count !== 0),
+      )
+      expect(written).toEqual({ "fixtures.ts": 1 })
+    },
+  )
+})
+
 describe("what the specs share is written once", () => {
   const SHARED: ReadonlyArray<readonly [string, RegExp]> = [
     ["the key that lets Linux save a session", /RUNBOOKS_TEST_INSECURE_SESSION_KEY/],
     ["the stub of the OS's open dialog", /showOpenDialog/],
-    ["the record of what the page's policy refuses", /(?:function|const) watchPolicy\b/],
-    ["the Files panel's text on screen", /(?:function|const) panelText\b/],
-    [
-      "the files named under the session folders",
-      /(?:function|const) (?:filesNamed|writtenNamed)\b/,
-    ],
-    ["the card of who a block signed in as", /(?:function|const) cardOf\b/],
   ]
 
   it.each(SHARED)("%s", (_what, pattern) => {

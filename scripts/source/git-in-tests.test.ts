@@ -34,7 +34,7 @@ const SANDBOX: ReadonlyArray<{ readonly need: string; readonly keys: ReadonlyArr
     keys: ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"],
   },
 ]
-const WRITES_CONFIG = new Set(["--global", "--system"])
+const WRITES_CONFIG = new Set(["global", "system"].map((scope) => `--${scope}`))
 
 type Value = Expression | FunctionNode
 type Envs = ReadonlyArray<ReadonlySet<string>> | undefined

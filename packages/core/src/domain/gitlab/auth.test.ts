@@ -2,7 +2,6 @@ import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import {
   detectTokenType,
-  GITLAB_TOKEN_ENV_VARS,
   GLAB_ENV_OVERRIDES,
   detectEnvCredentials,
   detectCliCredentialsForHost,
@@ -263,7 +262,7 @@ describe("envTokenHost — the binding rule", () => {
 
 describe("GLAB_ENV_OVERRIDES", () => {
   it("unsets each token variable glab reads and NO_PROMPT, and sets NO_PROMPT never", () => {
-    for (const name of [...GITLAB_TOKEN_ENV_VARS, "NO_PROMPT"]) {
+    for (const name of ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN", "NO_PROMPT"]) {
       expect(GLAB_ENV_OVERRIDES.unset).toContain(name)
       expect(Object.keys(GLAB_ENV_OVERRIDES.set)).not.toContain(name)
     }

@@ -359,8 +359,22 @@ describe("every credential block's sign-in methods", () => {
     return Result.isFailure(result) ? String(result.failure) : undefined
   }
 
-  for (const block of CREDENTIAL_BLOCKS)
-    it(`${block.name}: takes defaultTab and methods, each refused when it names no method of the block, or lists none`, () => {
+  const choosing = CREDENTIAL_BLOCKS.filter((block) => {
+    const fields = isStruct(block.props) ? block.props.fields : {}
+    return Object.hasOwn(fields, "defaultTab") || Object.hasOwn(fields, "methods")
+  })
+
+  it("are declared by a block the baseline froze, not only by a toy", () => {
+    const frozen = Object.keys(
+      JSON.parse(
+        readFileSync(path.join(import.meta.dirname, "../baseline/props.json"), "utf8"),
+      ) as object,
+    )
+    expect(choosing.filter((block) => frozen.includes(block.name))).not.toEqual([])
+  })
+
+  for (const block of choosing)
+    it(`${block.name}: takes defaultTab and methods, if it takes either, each refused when it names no method of the block, or lists none`, () => {
       expect(refusal(block, {})).toBeUndefined()
       expect(refusal(block, { defaultTab: "no-such-tab" })).toContain(
         "the method the block opens on",

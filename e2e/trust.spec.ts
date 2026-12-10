@@ -2,7 +2,14 @@ import fs from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { TestInfo } from "@playwright/test"
-import { expect, expectCleanRunbook, type LaunchOptions, type Launched, test } from "./fixtures.ts"
+import {
+  expect,
+  expectCleanRunbook,
+  filesNamed,
+  type LaunchOptions,
+  type Launched,
+  test,
+} from "./fixtures.ts"
 import { runInMain } from "./main-process.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
@@ -76,9 +83,7 @@ test.describe("the trust prompt", () => {
     await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
     await expect(block.getByText("Waiting for you to trust this runbook.")).toHaveCount(0)
 
-    const ran = fs
-      .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
-      .filter((file) => path.basename(file) === "ran-on-open")
+    const ran = filesNamed(userDataDir, "ran-on-open")
     expect(ran).toEqual([])
   })
 
@@ -101,9 +106,7 @@ test.describe("the trust prompt", () => {
     await prompt.getByRole("button", { name: "I trust this runbook" }).click()
     await expect(prompt).toHaveCount(0)
     await expect(block.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=api")
-    const written = fs
-      .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
-      .filter((file) => path.basename(file) === "service.env")
+    const written = filesNamed(userDataDir, "service.env")
     expect(written).toEqual([])
   })
 

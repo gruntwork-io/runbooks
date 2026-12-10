@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, filesNamed, runbookHeading, test, trust } from "./fixtures.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
 
@@ -45,9 +45,7 @@ test.describe("a runbook given on the command line", () => {
     await expect(block.getByText("No substitutions here")).toBeVisible()
     await expect(page.getByText("An expression, shown as its text.")).toBeVisible()
     await expect(page.locator(".runbook-body")).not.toContainText("an author comment")
-    const ran = fs
-      .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
-      .filter((file) => path.basename(file) === "ran-on-open")
+    const ran = filesNamed(userDataDir, "ran-on-open")
     expect(ran).toEqual([])
     expect(fs.existsSync(path.join(runbook("walk"), "ran-on-open"))).toBe(false)
   })

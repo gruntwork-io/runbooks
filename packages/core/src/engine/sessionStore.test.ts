@@ -1,7 +1,17 @@
 import { describe, expect, it } from "bun:test"
 import { DateTime, Deferred, Effect, Fiber, Logger, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, RunbookPath, TaskFailed } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  PathOutsideRoot,
+  PropError,
+  RunbookPath,
+  TaskBlocked,
+  TaskCancelled,
+  TaskError,
+  TaskFailed,
+  TaskTimedOut,
+} from "@runbooks/blocks-core/contract"
 import type { DocumentHash, RunbookDocument } from "../document/document.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { type FileFact, fileHash } from "../document/files.ts"
@@ -991,6 +1001,361 @@ describe("the saved state's schemas", () => {
     expect(
       Object.fromEntries(Object.entries(SCHEMAS).map(([kind, schema]) => [kind, shapeOf(schema)])),
     ).toEqual(SHAPES[SAVED_SESSION_VERSION]!)
+  })
+})
+
+describe("the rows version 2 saved", () => {
+  interface Golden {
+    readonly title: string
+    readonly json: string
+    readonly run?: SavedRun
+  }
+
+  const UNCHECKED = { disableChecks: true } as const
+  const LONG = "x".repeat(20_000)
+  const AT = '"at":"1970-01-02T00:00:00.000Z"'
+  const DATES = new Set(["at", "expiresAt"])
+  const parsed = (json: string): unknown =>
+    JSON.parse(json, (key, value: unknown) =>
+      DATES.has(key) && typeof value === "string" ? DateTime.makeUnsafe(value) : value,
+    )
+  const EXIT_CODES = [
+    0, 1, 2, 126, 127, 128, 130, 137, 143, 255, 256, -1, -128, 2_147_483_647, -2_147_483_648,
+    9_007_199_254_740_991, -9_007_199_254_740_991,
+  ]
+  const CREDENTIAL_KINDS = [
+    "notConfigured",
+    "unsupportedProtocolVersion",
+    "invalidParams",
+    "notSignedIn",
+    "expired",
+    "pinMismatch",
+    "requirementNotMet",
+    "accessDenied",
+    "interactionRequired",
+    "cancelled",
+    "timedOut",
+    "network",
+    "tlsError",
+    "toolMissing",
+    "internal",
+    "providerFailed",
+    "unknown",
+  ] as const
+  const IDENTITY_KINDS = ["user", "guest", "servicePrincipal", "serviceAccount", "role"]
+  const JSONS = [
+    "null",
+    '"text"',
+    "0",
+    "-1.5",
+    "true",
+    "false",
+    "[]",
+    "{}",
+    '{"a":{"b":[1,{"c":null}]}}',
+  ]
+  const FOUND_IN = JSON.stringify(Array.from({ length: 10 }, (_, n) => String(n).padStart(32, "f")))
+  const WARNINGS = JSON.stringify(
+    Array.from({ length: 10 }, (_, n) => ({ message: `warning ${n}` })),
+  )
+
+  const state = (tag: string): Golden => ({ title: `${tag} alone`, json: `{"_tag":"${tag}"}` })
+  const done = (title: string, extra: string): Golden => ({
+    title: `Done with ${title}`,
+    json: `{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":null,"log":{"omitted":0,"lines":[]}${extra}}`,
+  })
+  const failed = (title: string, error: string, caught: TaskError): Golden => ({
+    title: `Failed with ${title}`,
+    json: `{"_tag":"Failed","error":${error},"log":{"omitted":0,"lines":[]}}`,
+    run: { _tag: "Failed", error: caught, log: { omitted: 0, lines: [] } },
+  })
+  const files = (count: number) =>
+    Array.from({ length: count }, (_, n) => `{"path":"/work/${n}","change":"created"}`).join(",")
+
+  const GOLDEN: { readonly [kind in SavedKind]: ReadonlyArray<Golden> } = {
+    values: [
+      { title: "no values", json: '{"values":{}}' },
+      {
+        title: "each kind of value, an empty one and null",
+        json: '{"values":{"":"","blank":"","null":null,"text":"two\\nlines, \\"quoted\\", a \\\\, \\u00e9, \\ud83d\\ude00 and 文","zero":0,"negative":-42,"fraction":0.5,"largest":9007199254740991,"smallest":-9007199254740991,"yes":true,"no":false,"none":[],"mixed":["a",1,true,[2],{"k":"v"}],"empty":{},"nested":{"a":{"b":[{"c":"d"}]}}}}',
+      },
+      {
+        title: "arrays nested as deep as a value may be",
+        json: `{"values":{"deep":${"[".repeat(32)}"x"${"]".repeat(32)}}}`,
+      },
+      {
+        title: "objects nested as deep as a value may be",
+        json: `{"values":{"deep":${'{"k":'.repeat(32)}"x"${"}".repeat(32)}}}`,
+      },
+      {
+        title: "parts and unedited names, empty and long",
+        json: `{"values":{"a":"1"},"parts":{"a":{"x":"1","y":"","z":"${LONG}"},"":{}},"unedited":["a","","${LONG}"]}`,
+      },
+      { title: "empty parts and unedited", json: '{"values":{},"parts":{},"unedited":[]}' },
+      {
+        title: "a name and a value of 20,000 characters",
+        json: `{"values":{"${LONG}":"${LONG}"}}`,
+      },
+      {
+        title: "as many characters as a saved state may hold",
+        json: `{"values":{"a":"${"x".repeat(1_048_576 - '{"values":{"a":""}}'.length)}"}}`,
+      },
+    ],
+    entered: [
+      { title: "no outputs", json: '{"outputs":{}}' },
+      {
+        title: "a block with none, and values sensitive, plain, empty and unnamed",
+        json: '{"outputs":{"empty":{},"mint":{"token":{"value":"typed","sensitive":true},"region":{"value":"","sensitive":false},"":{"value":"x","sensitive":false}},"":{}}}',
+      },
+      {
+        title: "names and a value of 20,000 characters",
+        json: `{"outputs":{"${LONG}":{"${LONG}":{"value":"${LONG}","sensitive":true}}}}`,
+      },
+    ],
+    markedDone: [{ title: "the mark", json: "{}" }],
+    run: [
+      state("Submitted"),
+      state("ResetAfterSubmit"),
+      state("Running"),
+      state("Reset"),
+      {
+        title: "Reset with files of each change, the truncation and what it wrote",
+        json: '{"_tag":"Reset","files":[{"path":"/a","change":"created"},{"path":"C:\\\\b","change":"modified"},{"path":"\\\\\\\\host\\\\c","change":"deleted"}],"filesTruncated":true,"written":{"output":"","digest":""}}',
+      },
+      { title: "Reset with files alone", json: '{"_tag":"Reset","files":[]}' },
+      { title: "Reset with the truncation alone", json: '{"_tag":"Reset","filesTruncated":true}' },
+      {
+        title: "Reset with what it wrote alone, 20,000 characters of it",
+        json: `{"_tag":"Reset","written":{"output":"${LONG}","digest":"${LONG}"}}`,
+      },
+      done("only what it needs", ""),
+      ...EXIT_CODES.map((code) => done(`exit code ${code}`, `,"exitCode":${code}`)),
+      ...JSONS.map((findings, n) =>
+        done(
+          `findings ${findings} and plan ${JSONS[(n + 1) % JSONS.length]}`,
+          `,"findings":${findings},"plan":${JSONS[(n + 1) % JSONS.length]}`,
+        ),
+      ),
+      {
+        title: "Done with a warning, everything optional set, and each date",
+        json: `{"_tag":"Done","outcome":"warning","exitCode":130,"outputs":[{"key":"secretUrl","value":"https://out-SECRET","sensitive":true},{"key":"","value":"","sensitive":false}],"env":{"DEPLOY_TOKEN":"env-SECRET","":""},"repository":{"path":"/work/repo","remoteUrl":"https://example.com/org/repo.git","branch":"release/1.2"},"log":{"omitted":9007199254740991,"lines":[{"stream":"stdout","text":"deployed",${AT}},{"stream":"stderr","text":"","at":"2026-12-07T12:00:00.000Z"},{"stream":"stdout","text":"last","at":"9999-12-31T23:59:59.999Z"}]},"findings":{"a":[1,null,"b"]},"plan":[{"step":1}],"files":[{"path":"/work/a.tf","change":"created"},{"path":"C:\\\\work\\\\b.tf","change":"modified"},{"path":"/work/c.tf","change":"deleted"}],"filesTruncated":true,"written":{"output":"o","digest":"d"}}`,
+      },
+      {
+        title: "Done with a repository of no remote and no branch",
+        json: '{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":{"path":"/r","remoteUrl":null},"log":{"omitted":0,"lines":[]}}',
+      },
+      {
+        title: "Done with a repository of empty strings",
+        json: '{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":{"path":"","remoteUrl":"","branch":""},"log":{"omitted":0,"lines":[]}}',
+      },
+      {
+        title: "Done with outputs, an environment and a repository of 20,000 characters",
+        json: `{"_tag":"Done","outcome":"success","outputs":[{"key":"${LONG}","value":"${LONG}","sensitive":true}],"env":{"${LONG}":"${LONG}"},"repository":{"path":"${LONG}","remoteUrl":"${LONG}","branch":"${LONG}"},"log":{"omitted":0,"lines":[]},"written":{"output":"${LONG}","digest":"${LONG}"}}`,
+      },
+      done(
+        "the longest findings and plan a saved state keeps",
+        `,"findings":"${"f".repeat(65_536)}","plan":"${"p".repeat(262_144)}"`,
+      ),
+      done("the most files a run lists", `,"files":[${files(10_000)}]`),
+      {
+        title: "Done with 500 lines of log",
+        json: `{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":null,"log":{"omitted":0,"lines":[${Array.from({ length: 500 }, (_, n) => `{"stream":"${n % 2 === 0 ? "stdout" : "stderr"}","text":"line ${n}",${AT}}`).join(",")}]}}`,
+      },
+      {
+        title: "Done with the longest log lines a saved log keeps",
+        json: `{"_tag":"Done","outcome":"success","outputs":[],"env":{},"repository":null,"log":{"omitted":0,"lines":[${Array.from({ length: 4 }, () => `{"stream":"stdout","text":"${"l".repeat(16_384)}",${AT}}`).join(",")}]}}`,
+      },
+      failed(
+        "a task that failed with no exit code",
+        '{"_tag":"TaskFailed","message":""}',
+        new TaskFailed({ message: "" }, UNCHECKED),
+      ),
+      ...EXIT_CODES.map((exitCode) =>
+        failed(
+          `a task that exited ${exitCode}`,
+          `{"_tag":"TaskFailed","message":"exit ${exitCode}","exitCode":${exitCode}}`,
+          new TaskFailed({ message: `exit ${exitCode}`, exitCode }, UNCHECKED),
+        ),
+      ),
+      ...CREDENTIAL_KINDS.map((kind) =>
+        failed(
+          `a ${kind} credential`,
+          `{"_tag":"TaskFailed","message":"m","credential":{"block":"cloud","kind":"${kind}"}}`,
+          new TaskFailed(
+            { message: "m", credential: { block: blockId("cloud"), kind } },
+            UNCHECKED,
+          ),
+        ),
+      ),
+      failed(
+        "a task that failed with a message, an exit code and a credential of 20,000 characters",
+        `{"_tag":"TaskFailed","message":"${LONG}","exitCode":130,"credential":{"block":"${"b".repeat(20_000)}","kind":"expired"}}`,
+        new TaskFailed(
+          {
+            message: LONG,
+            exitCode: 130,
+            credential: { block: blockId("b".repeat(20_000)), kind: "expired" },
+          },
+          UNCHECKED,
+        ),
+      ),
+      failed(
+        "a task blocked by none",
+        '{"_tag":"TaskBlocked","by":[]}',
+        new TaskBlocked({ by: [] }, UNCHECKED),
+      ),
+      failed(
+        "a task blocked by two",
+        '{"_tag":"TaskBlocked","by":["a","b_c"]}',
+        new TaskBlocked({ by: [blockId("a"), blockId("b_c")] }, UNCHECKED),
+      ),
+      failed("a cancelled task", '{"_tag":"TaskCancelled"}', new TaskCancelled({}, UNCHECKED)),
+      failed(
+        "a task timed out at once",
+        '{"_tag":"TaskTimedOut","afterMillis":0}',
+        new TaskTimedOut({ afterMillis: 0 }, UNCHECKED),
+      ),
+      failed(
+        "a task timed out after the most milliseconds",
+        '{"_tag":"TaskTimedOut","afterMillis":9007199254740991}',
+        new TaskTimedOut({ afterMillis: 9_007_199_254_740_991 }, UNCHECKED),
+      ),
+      ...(["runbook", "working", "generated", "repository"] as const).map((root) =>
+        failed(
+          `a path outside the ${root} root`,
+          `{"_tag":"PathOutsideRoot","root":"${root}","path":"${LONG}","message":"${LONG}"}`,
+          new PathOutsideRoot({ root, path: LONG, message: LONG }, UNCHECKED),
+        ),
+      ),
+      failed(
+        "a prop error with no place",
+        '{"_tag":"PropError","prop":"","message":""}',
+        new PropError({ prop: "", message: "" }, UNCHECKED),
+      ),
+      failed(
+        "a prop error at the first place of an unnamed file",
+        '{"_tag":"PropError","prop":"p","message":"m","at":{"file":"","line":1,"column":1}}',
+        new PropError({ prop: "p", message: "m", at: { file: "", line: 1, column: 1 } }, UNCHECKED),
+      ),
+      failed(
+        "a prop error at the last place of a file named in 20,000 characters",
+        `{"_tag":"PropError","prop":"${LONG}","message":"${LONG}","at":{"file":"${LONG}","line":9007199254740991,"column":9007199254740991}}`,
+        new PropError(
+          {
+            prop: LONG,
+            message: LONG,
+            at: { file: LONG, line: 9_007_199_254_740_991, column: 9_007_199_254_740_991 },
+          },
+          UNCHECKED,
+        ),
+      ),
+      {
+        title: "Failed with everything optional set",
+        json: `{"_tag":"Failed","error":{"_tag":"TaskFailed","message":"exit 130","exitCode":130},"kept":[{"key":"k","value":"v","sensitive":false},{"key":"","value":"","sensitive":true}],"log":{"omitted":7,"lines":[{"stream":"stderr","text":"boom",${AT}}]},"findings":null,"plan":"p","files":[{"path":"/a","change":"modified"}],"filesTruncated":true,"written":{"output":"o","digest":"d"}}`,
+        run: {
+          _tag: "Failed",
+          error: new TaskFailed({ message: "exit 130", exitCode: 130 }, UNCHECKED),
+          kept: [
+            { key: "k", value: "v", sensitive: false },
+            { key: "", value: "", sensitive: true },
+          ],
+          log: { omitted: 7, lines: [{ stream: "stderr", text: "boom", at: LOGGED_AT }] },
+          findings: null,
+          plan: "p",
+          files: [{ path: "/a", change: "modified" }],
+          filesTruncated: true,
+          written: { output: "o", digest: "d" },
+        },
+      },
+      {
+        title: "Failed with nothing kept",
+        json: '{"_tag":"Failed","error":{"_tag":"TaskCancelled"},"kept":[],"log":{"omitted":0,"lines":[]}}',
+        run: {
+          _tag: "Failed",
+          error: new TaskCancelled({}, UNCHECKED),
+          kept: [],
+          log: { omitted: 0, lines: [] },
+        },
+      },
+    ],
+    credential: [
+      ...IDENTITY_KINDS.map((kind) => ({
+        title: `a ${kind} identity with nothing else set`,
+        json: `{"provider":"","source":"","identity":{"principal":"","kind":"${kind}","method":"","targets":{}},"values":{}}`,
+      })),
+      {
+        title:
+          "every optional field, a target found in ten places, ten warnings and each way a value is kept",
+        json: `{"provider":"cloud","source":"sso","identity":{"principal":"arn:cloud::111:role/Admin","kind":"role","method":"sso","targets":{"account":{"id":"111","name":"acct-111","foundIn":${FOUND_IN},"default":true},"role":null,"region":{"id":"","name":"","foundIn":[]}},"noTarget":["region",""],"expiresAt":"2026-12-07T12:00:00.000Z","warnings":${WARNINGS}},"values":{"A":{"value":"v","secret":true,"to":["env","output"],"file":false},"B":{"value":"","secret":false,"to":[],"file":true},"C":{"value":"x","secret":false,"to":["output"],"file":false},"D":{"value":"y","secret":true,"to":["env"],"file":true},"E":{"value":"z","secret":false,"to":["output","env"],"file":false},"":{"value":"","secret":false,"to":[],"file":false}}}`,
+      },
+      {
+        title: "names and values of 20,000 characters",
+        json: `{"provider":"${LONG}","source":"${LONG}","identity":{"principal":"${LONG}","kind":"user","method":"${LONG}","targets":{"${LONG}":{"id":"${LONG}","name":"${LONG}"}},"noTarget":["${LONG}"],"warnings":[{"message":"${LONG}"}]},"values":{"${LONG}":{"value":"${LONG}","secret":true,"to":["env"],"file":false}}}`,
+      },
+    ],
+    review: [
+      { title: "no files", json: '{"files":[]}' },
+      {
+        title: "a path alone, with a hash, with a text, with both, and unnamed",
+        json: `{"files":[{"path":"a.tf"},{"path":"/work/b.tf","hash":"${"0".repeat(64)}"},{"path":"c.tf","text":""},{"path":"d.tf","hash":"${"f".repeat(64)}","text":"line\\nline"},{"path":"","hash":"${"0123456789abcdef".repeat(4)}"}]}`,
+      },
+      {
+        title: "a path of 20,000 characters and the longest text a saved state keeps",
+        json: `{"files":[{"path":"${LONG}","hash":"${"a".repeat(64)}","text":"${"t".repeat(524_288)}"}]}`,
+      },
+      {
+        title: "three thousand files",
+        json: `{"files":[${Array.from({ length: 3000 }, (_, n) => `{"path":"/work/f${n}.tf","hash":"${"b".repeat(64)}"}`).join(",")}]}`,
+      },
+    ],
+  }
+
+  const savedOf = (kind: SavedKind, { json, run }: Golden): Saved =>
+    run === undefined ? ({ kind, payload: parsed(json) } as Saved) : { kind: "run", payload: run }
+
+  const readBack = async (kind: SavedKind, rows: ReadonlyArray<Golden>) => {
+    const database = memorySessionDatabase()
+    await withStore(keep(), { database })
+    rows.forEach(({ json }, n) =>
+      database.put(row({ block: `row${n}`, kind, version: 2, payload: testCiphertext(json) })),
+    )
+    const { result } = await withStore(
+      Effect.flatMap(SessionStore, (store) => Effect.map(store.latest(RUNBOOK), resumable)),
+      { database },
+    )
+    const events = Option.isSome(result) ? result.value.events : []
+    return rows.map((_, n) => events.find(({ block }) => block === `row${n}`)?.content)
+  }
+
+  for (const kind of Object.keys(GOLDEN) as ReadonlyArray<SavedKind>) {
+    const rows = GOLDEN[kind]
+    it(`still read every ${kind} state of a save at version 2, as the state its JSON holds`, async () => {
+      const read = await readBack(kind, rows)
+      expect(rows.map(({ title }, n) => [title, read[n]?._tag])).toEqual(
+        rows.map(({ title }) => [title, "Read"]),
+      )
+      rows.forEach((golden, n) =>
+        expect([golden.title, read[n]]).toEqual([
+          golden.title,
+          { _tag: "Read", saved: savedOf(kind, golden) },
+        ]),
+      )
+    })
+  }
+
+  it("hold a row of every state a run saves and of every error a failed run keeps", () => {
+    const tags = (union: {
+      readonly members: ReadonlyArray<{
+        readonly fields: { readonly _tag: { readonly ast: { readonly literal: unknown } } }
+      }>
+    }) => new Set(union.members.map(({ fields }) => String(fields._tag.ast.literal)))
+    const runs = GOLDEN.run.map(
+      ({ json }) => JSON.parse(json) as { _tag: string; error?: { _tag: string } },
+    )
+    expect(new Set(runs.map(({ _tag }) => _tag))).toEqual(tags(SavedRun))
+    expect(new Set(runs.flatMap(({ error }) => (error === undefined ? [] : [error._tag])))).toEqual(
+      tags(TaskError),
+    )
   })
 })
 

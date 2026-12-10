@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator } from "@playwright/test"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, filesNamed, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "command", "testdata", name)
@@ -44,9 +44,7 @@ test.describe("Command in the window", () => {
     await expect(setup.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "us-east-1",
     ])
-    const made = fs
-      .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
-      .filter((file) => path.basename(file) === "made-by-setup.txt")
+    const made = filesNamed(userDataDir, "made-by-setup.txt")
     expect(made).toEqual([expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\//)])
     expect(fs.readFileSync(path.join(userDataDir, made[0]!), "utf8")).toBe("made\n")
 

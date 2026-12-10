@@ -32,7 +32,7 @@ const sources = (): string[] => {
     .filter((file) => !/\.test\.tsx?$|\/test-utils\/|\/integration\/|\/testdata\//.test(file))
 }
 
-it("matches the text git printed to stderr in no source but gitFailureOf's", () => {
+it("matches git's stderr, on the line that reads it, in no source of a git, gitAuth, git-clone, git-pull-request or git-auth folder, nor in GitCliClient or remoteRunbook, but in gitFailureOf's", () => {
   const files = sources().filter((file) => file !== FAILURE && RUNS_GIT.test(file))
   expect(files.length).toBeGreaterThan(0)
   const reading = files.flatMap((file) =>

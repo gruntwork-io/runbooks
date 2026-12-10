@@ -989,7 +989,7 @@ describe(".oxlintrc.json", () => {
   const REACHES_THE_PAGE = ["window", "document", "location"]
   const KEEPS_TIME = ["setTimeout", "setInterval", "setImmediate"]
 
-  it("keeps the core, the contract and each block.ts off every global that reaches the OS, the page or a timer, and every other block file off those that reach the OS", () => {
+  it("keeps the core, the contract and each non-view block file off every global that reaches the OS, the page or a timer, and a view or view hook off those that reach the OS", () => {
     const config = repoConfig()
     const all = [...REACHES_THE_OS, ...REACHES_THE_PAGE, ...KEEPS_TIME]
     const names = [...new Set([...all, ...deniedGlobals(config)])]
@@ -998,8 +998,10 @@ describe(".oxlintrc.json", () => {
       "packages/core/src/io.ts": all,
       "blocks/core/io.ts": all,
       "blocks/command/block.ts": all,
-      "blocks/command/helper.ts": REACHES_THE_OS,
+      "blocks/command/helper.ts": all,
       "blocks/command/View.tsx": REACHES_THE_OS,
+      "blocks/command/useThing.ts": REACHES_THE_OS,
+      "blocks/command/testdata/x/helper.ts": REACHES_THE_OS,
       "blocks/command/block.test.ts": REACHES_THE_OS,
       "packages/core/src/io.test.ts": [],
       "packages/platform-node/src/io.ts": [],

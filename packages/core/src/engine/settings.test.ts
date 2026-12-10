@@ -310,6 +310,56 @@ describe("the settings file's settings", () => {
   })
 })
 
+describe("the settings files version 1 wrote", () => {
+  const keys = Array.from({ length: 16 }, (_, k) =>
+    `k${String(k).padStart(2, "0")}`.padEnd(64, "x"),
+  )
+  const hidden = Array.from({ length: 16 }, (_, n) => ({
+    runbook: `/${"r".repeat(1018)}${String(n).padStart(5, "0")}`,
+    keys,
+  }))
+  const THEMES = ["light", "dark", "system"]
+
+  const FILES: ReadonlyArray<{ readonly title: string; readonly text: string }> = [
+    {
+      title: "every setting at a value other than its default",
+      text: '{"version":1,"settings":{"theme":"dark","instructionMode":true,"runbookWidth":1200,"askAboutGeneratedFiles":false,"caBundleFile":"/etc/ssl/certs/corp-ca.pem","proxy":"http://proxy.example.com:3128","agentAccess":true,"confirmAgentRuns":false,"hiddenInRunbooks":[{"runbook":"/runbooks/a/runbook.mdx","keys":["welcome","billing"]},{"runbook":"/runbooks/b/runbook.mdx","keys":["x"]}]}}',
+    },
+    ...THEMES.map((theme) => ({
+      title: `the ${theme} theme and every other setting at its default`,
+      text: `{"version":1,"settings":{"theme":"${theme}","instructionMode":false,"runbookWidth":null,"askAboutGeneratedFiles":true,"caBundleFile":null,"proxy":null,"agentAccess":false,"confirmAgentRuns":true,"hiddenInRunbooks":[]}}`,
+    })),
+    {
+      title: "the smallest value each setting takes",
+      text: '{"version":1,"settings":{"theme":"system","instructionMode":true,"runbookWidth":1,"askAboutGeneratedFiles":false,"caBundleFile":"/","proxy":"http://a","agentAccess":true,"confirmAgentRuns":false,"hiddenInRunbooks":[{"runbook":"/","keys":["k"]}]}}',
+    },
+    {
+      title: "the largest value each setting takes",
+      text: `{"version":1,"settings":{"theme":"light","instructionMode":true,"runbookWidth":9007199254740991,"askAboutGeneratedFiles":true,"caBundleFile":"/${"c".repeat(4095)}","proxy":"http://${"p".repeat(2033)}:1","agentAccess":true,"confirmAgentRuns":true,"hiddenInRunbooks":${JSON.stringify(hidden)}}}`,
+    },
+    {
+      title: "a Windows path, an https proxy at an address and keys in another script",
+      text: '{"version":1,"settings":{"theme":"dark","instructionMode":false,"runbookWidth":80,"askAboutGeneratedFiles":true,"caBundleFile":"C:\\\\certs\\\\ca.pem","proxy":"https://10.0.0.1:8443/","agentAccess":false,"confirmAgentRuns":true,"hiddenInRunbooks":[{"runbook":"C:\\\\runbooks\\\\文書\\\\runbook.mdx","keys":["ようこそ","\\ud83d\\ude00"]}]}}',
+    },
+    {
+      title: "a network path and a proxy at an IPv6 address",
+      text: '{"version":1,"settings":{"theme":"light","instructionMode":false,"runbookWidth":null,"askAboutGeneratedFiles":false,"caBundleFile":"\\\\\\\\server\\\\share\\\\ca.pem","proxy":"http://[::1]:3128","agentAccess":false,"confirmAgentRuns":false,"hiddenInRunbooks":[{"runbook":"\\\\\\\\server\\\\share\\\\runbook.mdx","keys":["a"]}]}}',
+    },
+  ]
+
+  for (const { title, text } of FILES)
+    it(`reads ${title} as the settings it holds, with no problem`, async () => {
+      const view = await viewOf(memorySettingsFile(text))
+      expect(view.problems).toEqual([])
+      expect(view.settings).toEqual((JSON.parse(text) as { settings: Settings }).settings)
+    })
+
+  it("hold a value of every setting the schema has", () => {
+    const named = FILES.flatMap(({ text }) => Object.keys(JSON.parse(text).settings as object))
+    expect([...new Set(named)].sort()).toEqual(Object.keys(Settings.fields).sort())
+  })
+})
+
 describe("the settings store hiding a key in a runbook", () => {
   const A = "/runbooks/a/runbook.mdx"
   const B = "/runbooks/b/runbook.mdx"

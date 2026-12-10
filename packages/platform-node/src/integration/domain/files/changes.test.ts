@@ -158,6 +158,7 @@ describe("reading a repository's changed files with real git", () => {
   }, 120_000)
 
   it("reads a modified file whose committed text is more than a mebibyte as too large, with git's counts, not as a git failure", async () => {
+    expect(GIT_FILE_BOUNDS.chars).toBe(1_048_576)
     const big = `${"x".repeat(GIT_FILE_BOUNDS.chars + 1)}\n`
     nodeFs.writeFileSync(at("repo", "big.log"), big)
     git("add", ".")
