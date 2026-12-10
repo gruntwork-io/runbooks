@@ -113,8 +113,10 @@ export type RunId = typeof RunId.Type
 export const ApprovalId = Schema.NonEmptyString.pipe(Schema.brand("ApprovalId"))
 export type ApprovalId = typeof ApprovalId.Type
 
+export const ABSOLUTE_ROOT = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/
+
 export const AbsolutePath = Schema.NonEmptyString.check(
-  Schema.isPattern(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/, { expected: "an absolute path" }),
+  Schema.isPattern(ABSOLUTE_ROOT, { expected: "an absolute path" }),
 )
 
 export const Sequence = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))

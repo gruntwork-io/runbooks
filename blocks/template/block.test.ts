@@ -12,6 +12,7 @@ import {
   type BlockView,
   type DocumentBlock,
   type EngineClient,
+  type FileChange,
   Forbidden,
   type NextFiles,
   LIMITS,
@@ -1956,5 +1957,152 @@ describe("Template's patterns compile once for the document", () => {
     } finally {
       compile.mockRestore()
     }
+  })
+})
+
+describe("Template's files named with a sensitive value", () => {
+  const OLD = "old-s3cret-one"
+  const AGENT_IN: SettingsChange = { agentAccess: true, confirmAgentRuns: false }
+  const NEW = "new-s3cret-two"
+  const RUNBOOK_NAMED = [
+    [
+      '<Form id="cfg">',
+      "```yaml",
+      "- name: Token",
+      "  type: string",
+      "  sensitive: true",
+      "```",
+      "</Form>",
+    ].join("\n"),
+    '<Template id="t" path="templates/t" inputsId="cfg" />',
+  ].join("\n\n")
+  const NAMED_FILES = {
+    "templates/t/boilerplate.yml": "variables: []\n",
+    "templates/t/{{ .Token }}.txt": "x\n",
+  }
+
+  const generate = (s: Session, token: string) =>
+    Effect.gen(function* () {
+      yield* s.set("cfg", { Token: token })
+      yield* s.run("cfg")
+      return yield* s.run("t")
+    })
+
+  const agentSees = (s: Session) =>
+    Effect.gen(function* () {
+      const target = { session: s.session, block: blockId("t") }
+      const view = asTask(yield* s.agent.GetBlock(target))
+      const waited = asTask((yield* s.agent.WaitForBlock({ ...target, timeoutMillis: 1 })).block)
+      const page = yield* s.agent.ReadEvents({ session: s.session, timeoutMillis: 0 })
+      const told = page.events.flatMap(({ event }) =>
+        event._tag === "FilesChanged" && event.block === "t" ? [event.files] : [],
+      )
+      expect(waited.files).toEqual(view.files)
+      return { files: view.files, told, all: JSON.stringify([view, waited, page]) }
+    })
+
+  it("shows the file a sensitive value names as <redacted>, to the agent in its view and events and to the person, and writes it by its real name", async () => {
+    const seen = await withSession(
+      RUNBOOK_NAMED,
+      (s) =>
+        Effect.gen(function* () {
+          const ended = yield* generate(s, "S3CRET-tok")
+          const out = `/work/${s.session}/generated`
+          return {
+            ended,
+            out,
+            person: asTask(yield* s.view("t")).files,
+            agent: yield* agentSees(s),
+            onDisk: yield* s.fs.exists(`${out}/S3CRET-tok.txt`),
+          }
+        }),
+      { files: NAMED_FILES, settings: AGENT_IN },
+    )
+    const masked: ReadonlyArray<FileChange> = [
+      { path: `${seen.out}/<redacted>.txt`, change: "created" },
+    ]
+    expect(seen.ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect({ person: seen.person, files: seen.agent.files, told: seen.agent.told }).toEqual({
+      person: masked,
+      files: masked,
+      told: [masked],
+    })
+    expect([seen.agent.all.includes("S3CRET-tok"), seen.onDisk]).toEqual([false, true])
+  })
+
+  it("shows neither the value its run read nor the one the field holds since, once the session comes back, and keeps the file by its real name", async () => {
+    const fs = fileSystemOf(RUNBOOK_NAMED, NAMED_FILES)
+    const database = memorySessionDatabase()
+    const session = await withSession(
+      RUNBOOK_NAMED,
+      (s) =>
+        Effect.gen(function* () {
+          yield* generate(s, OLD)
+          yield* s.set("cfg", { Token: NEW })
+          return s.session
+        }),
+      { fs, database, settings: AGENT_IN },
+    )
+    const out = `/work/${session}/generated`
+    const back = await withSession(
+      RUNBOOK_NAMED,
+      (s) =>
+        Effect.gen(function* () {
+          const agent = yield* agentSees(s)
+          return { same: s.session === session, person: asTask(yield* s.view("t")).files, agent }
+        }),
+      { fs, database, settings: AGENT_IN },
+    )
+    const masked: ReadonlyArray<FileChange> = [{ path: `${out}/<redacted>.txt`, change: "created" }]
+    expect({ same: back.same, person: back.person, files: back.agent.files }).toEqual({
+      same: true,
+      person: masked,
+      files: masked,
+    })
+    expect([OLD, NEW].map((token) => back.agent.all.includes(token))).toEqual([false, false])
+    expect(
+      await Effect.runPromise(
+        Effect.all([fs.exists(`${out}/${OLD}.txt`), fs.exists(`${out}/${NEW}.txt`)]),
+      ),
+    ).toEqual([true, false])
+  })
+
+  it("shows the file Update removes and the one it writes, each named by a sensitive value, as <redacted>, and removes and writes the real ones", async () => {
+    const seen = await withSession(
+      RUNBOOK_NAMED,
+      (s) =>
+        Effect.gen(function* () {
+          yield* generate(s, OLD)
+          yield* s.set("cfg", { Token: NEW })
+          yield* s.run("cfg")
+          const next = yield* nextFilesOf(s, "t", (got) => got.files.length > 0)
+          const target = { session: s.session, block: blockId("t") }
+          const answer = yield* s.client.RunBlock({ ...target, nextFilesVersion: next.version })
+          const ended = yield* s.client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+          const out = `/work/${s.session}/generated`
+          return {
+            out,
+            ran: [answer._tag, statusOf(ended.block)],
+            person: asTask(yield* s.view("t")).files,
+            agent: yield* agentSees(s),
+            onDisk: yield* Effect.all([
+              s.fs.exists(`${out}/${OLD}.txt`),
+              s.fs.exists(`${out}/${NEW}.txt`),
+            ]),
+          }
+        }),
+      { files: NAMED_FILES, settings: AGENT_IN },
+    )
+    const masked: ReadonlyArray<FileChange> = [
+      { path: `${seen.out}/<redacted>.txt`, change: "created" },
+      { path: `${seen.out}/<redacted>.txt`, change: "deleted" },
+    ]
+    expect(seen.ran).toEqual(["Started", { _tag: "Done", outcome: "success" }])
+    expect({ person: seen.person, files: seen.agent.files }).toEqual({
+      person: masked,
+      files: masked,
+    })
+    expect([OLD, NEW].map((token) => seen.agent.all.includes(token))).toEqual([false, false])
+    expect(seen.onDisk).toEqual([false, true])
   })
 })

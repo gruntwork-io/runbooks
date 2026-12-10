@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Redacted, Schema } from "effect"
 import { BlockId, type BlockOutputs, type TaskValues } from "./contract.ts"
 import type { FieldValue } from "./form.ts"
-import { templateVariables, withoutValues } from "./template.ts"
+import { templateVariables, withoutTexts, withoutValues } from "./template.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
@@ -90,5 +90,33 @@ describe("a render's failure without the run's values", () => {
     const message = 'template: :1:3: executing "" at <.inputs.Nme>: map has no entry for key "Nme"'
     expect(withoutValues(message, valuesOf({ Empty: "" }), noOutputs)).toBe(message)
     expect(withoutValues(message, none, noOutputs)).toBe(message)
+  })
+})
+
+describe("a text without the texts given", () => {
+  it("shows each place a text appears as <redacted>, one for texts that overlap, hold one another or touch", () => {
+    expect(
+      withoutTexts("/out/S3CRET-tok/x-S3CRET-tokS3CRET-tok.txt, edge-vpc-main", [
+        "S3CRET-tok",
+        "edge-vpc",
+        "vpc-main",
+        "CRET",
+      ]),
+    ).toBe("/out/<redacted>/x-<redacted>.txt, <redacted>")
+  })
+
+  it("matches each text only as it is given, so a quoted form stays, and takes any iterable", () => {
+    const message = 'parsing "pa\\"ss": pa"ss'
+    expect(withoutTexts(message, ['pa"ss'])).toBe('parsing "pa\\"ss": <redacted>')
+    expect(withoutTexts(message, new Set(['pa"ss', 'pa"ss']))).toBe('parsing "pa\\"ss": <redacted>')
+  })
+
+  it("leaves the text as it is given no text, an empty one, or one it doesn't hold", () => {
+    const message = "/work/generated/main.tf"
+    expect([[], [""], ["absent"]].map((texts) => withoutTexts(message, texts))).toEqual([
+      message,
+      message,
+      message,
+    ])
   })
 })
