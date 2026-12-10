@@ -2418,81 +2418,81 @@ describe("the in-process transport's caller", () => {
   })
 })
 
-describe("agent access", () => {
-  /** Every command an agent can send, each with a payload that would be served. */
-  const everyCommand = (agent: EngineClient, view: SessionView) => {
-    const { session } = view
-    const block = (id: string) => ({ session, block: blockId(id) })
-    const commands: Record<EngineCommand["_tag"], Effect.Effect<unknown, unknown>> = {
-      OpenSession: agent.OpenSession({ path: RUNBOOK }),
-      CloseSession: agent.CloseSession({ session }),
-      ListSessions: agent.ListSessions(),
-      GetSession: agent.GetSession({ session }),
-      GetDocument: agent.GetDocument({ session }),
-      TrustSession: agent.TrustSession({ session, hash: view.trust.hash, remember: true }),
-      ForgetTrust: agent.ForgetTrust({ session }),
-      RenameSession: agent.RenameSession({ session, name: "agent-session" }),
-      ListSavedSessions: agent.ListSavedSessions(),
-      LaunchRunbook: agent.LaunchRunbook({}),
-      GetSessionFolder: agent.GetSessionFolder({ session }),
-      ResumeSession: agent.ResumeSession({ session }),
-      ResetSession: agent.ResetSession({ session }),
-      DeleteSavedSession: agent.DeleteSavedSession({ session }),
-      Events: Stream.runCollect(agent.Events({ session })),
-      ReadEvents: agent.ReadEvents({ session }),
-      GetBlock: agent.GetBlock(block("greet")),
-      GetScriptFiles: agent.GetScriptFiles(block("greet")),
-      GetNextFiles: agent.GetNextFiles(block("greet")),
-      GetGeneratedFiles: agent.GetGeneratedFiles({ session }),
-      ReviewGeneratedFiles: agent.ReviewGeneratedFiles({
-        session,
-        files: [{ path: "README.md" }],
-      }),
-      GetRepositories: agent.GetRepositories({ session }),
-      GetRepositoryChanges: agent.GetRepositoryChanges(block("greet")),
-      GetRepositoryInfo: agent.GetRepositoryInfo(block("greet")),
-      GetRepositoryFolder: agent.GetRepositoryFolder(block("greet")),
-      GetRepositoryFile: agent.GetRepositoryFile({ ...block("greet"), path: "main.tf" }),
-      Lookup: agent.Lookup({ ...block("greet"), request: {} }),
-      PreviewMarkdown: agent.PreviewMarkdown({ text: "# Summary" }),
-      SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
-      EnterOutputs: agent.EnterOutputs({
-        ...block("greet"),
-        outputs: [{ block: blockId("config"), key: "region", value: "eu-west-1" }],
-      }),
-      MarkDone: agent.MarkDone({ ...block("greet"), done: true }),
-      ConfirmValues: agent.ConfirmValues(block("config")),
-      RunBlock: agent.RunBlock(block("greet")),
-      CancelBlock: agent.CancelBlock(block("hang")),
-      ResetBlock: agent.ResetBlock(block("greet")),
-      ReloadFiles: agent.ReloadFiles({ ...block("greet"), hash: view.trust.hash }),
-      WaitForBlock: agent.WaitForBlock({ ...block("greet"), timeoutMillis: 1 }),
-      GetOutputs: agent.GetOutputs({ session }),
-      ActOnCredential: agent.ActOnCredential({ ...block("cloud"), action: { _tag: "Confirm" } }),
-      ResolveApproval: agent.ResolveApproval({
-        session,
-        approval: Schema.decodeSync(ApprovalId)("a1"),
-        approve: true,
-      }),
-      GetSettings: agent.GetSettings(),
-      ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
-      HideInRunbook: agent.HideInRunbook({ session, key: "welcome" }),
-      WatchSettings: Stream.runCollect(agent.WatchSettings()),
-      WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
-      WatchLoginPath: Stream.runCollect(agent.WatchLoginPath()),
-      SendWindowCommand: agent.SendWindowCommand({ command: "find" }),
-      WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
-      SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
-      WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
-      OpenFromUrl: agent.OpenFromUrl({ source: "github.com/org/repo" }),
-      InstallCli: agent.InstallCli(),
-      PickPath: agent.PickPath({ kind: "folder" }),
-      GetCustomCa: agent.GetCustomCa(),
-      TakeLaunchNotice: agent.TakeLaunchNotice(),
-    }
-    return commands
+/** Every command an agent can send, each with a payload that would be served. */
+const everyCommand = (agent: EngineClient, view: SessionView) => {
+  const { session } = view
+  const block = (id: string) => ({ session, block: blockId(id) })
+  const commands: Record<EngineCommand["_tag"], Effect.Effect<unknown, unknown>> = {
+    OpenSession: agent.OpenSession({ path: RUNBOOK }),
+    CloseSession: agent.CloseSession({ session }),
+    ListSessions: agent.ListSessions(),
+    GetSession: agent.GetSession({ session }),
+    GetDocument: agent.GetDocument({ session }),
+    TrustSession: agent.TrustSession({ session, hash: view.trust.hash, remember: true }),
+    ForgetTrust: agent.ForgetTrust({ session }),
+    RenameSession: agent.RenameSession({ session, name: "agent-session" }),
+    ListSavedSessions: agent.ListSavedSessions(),
+    LaunchRunbook: agent.LaunchRunbook({}),
+    GetSessionFolder: agent.GetSessionFolder({ session }),
+    ResumeSession: agent.ResumeSession({ session }),
+    ResetSession: agent.ResetSession({ session }),
+    DeleteSavedSession: agent.DeleteSavedSession({ session }),
+    Events: Stream.runCollect(agent.Events({ session })),
+    ReadEvents: agent.ReadEvents({ session }),
+    GetBlock: agent.GetBlock(block("greet")),
+    GetScriptFiles: agent.GetScriptFiles(block("greet")),
+    GetNextFiles: agent.GetNextFiles(block("greet")),
+    GetGeneratedFiles: agent.GetGeneratedFiles({ session }),
+    ReviewGeneratedFiles: agent.ReviewGeneratedFiles({
+      session,
+      files: [{ path: "README.md" }],
+    }),
+    GetRepositories: agent.GetRepositories({ session }),
+    GetRepositoryChanges: agent.GetRepositoryChanges(block("greet")),
+    GetRepositoryInfo: agent.GetRepositoryInfo(block("greet")),
+    GetRepositoryFolder: agent.GetRepositoryFolder(block("greet")),
+    GetRepositoryFile: agent.GetRepositoryFile({ ...block("greet"), path: "main.tf" }),
+    Lookup: agent.Lookup({ ...block("greet"), request: {} }),
+    PreviewMarkdown: agent.PreviewMarkdown({ text: "# Summary" }),
+    SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
+    EnterOutputs: agent.EnterOutputs({
+      ...block("greet"),
+      outputs: [{ block: blockId("config"), key: "region", value: "eu-west-1" }],
+    }),
+    MarkDone: agent.MarkDone({ ...block("greet"), done: true }),
+    ConfirmValues: agent.ConfirmValues(block("config")),
+    RunBlock: agent.RunBlock(block("greet")),
+    CancelBlock: agent.CancelBlock(block("hang")),
+    ResetBlock: agent.ResetBlock(block("greet")),
+    ReloadFiles: agent.ReloadFiles({ ...block("greet"), hash: view.trust.hash }),
+    WaitForBlock: agent.WaitForBlock({ ...block("greet"), timeoutMillis: 1 }),
+    GetOutputs: agent.GetOutputs({ session }),
+    ActOnCredential: agent.ActOnCredential({ ...block("cloud"), action: { _tag: "Confirm" } }),
+    ResolveApproval: agent.ResolveApproval({
+      session,
+      approval: Schema.decodeSync(ApprovalId)("a1"),
+      approve: true,
+    }),
+    GetSettings: agent.GetSettings(),
+    ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
+    HideInRunbook: agent.HideInRunbook({ session, key: "welcome" }),
+    WatchSettings: Stream.runCollect(agent.WatchSettings()),
+    WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
+    WatchLoginPath: Stream.runCollect(agent.WatchLoginPath()),
+    SendWindowCommand: agent.SendWindowCommand({ command: "find" }),
+    WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
+    SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
+    WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
+    OpenFromUrl: agent.OpenFromUrl({ source: "github.com/org/repo" }),
+    InstallCli: agent.InstallCli(),
+    PickPath: agent.PickPath({ kind: "folder" }),
+    GetCustomCa: agent.GetCustomCa(),
+    TakeLaunchNotice: agent.TakeLaunchNotice(),
   }
+  return commands
+}
 
+describe("agent access", () => {
   it("refuses every command an agent sends while it is off, as its default is, and changes nothing", async () => {
     await withClients({ runbook: RUNBOOK_TEXT, scripts: { greet } }, ({ person, agent }) =>
       Effect.gen(function* () {
@@ -2555,6 +2555,100 @@ describe("agent access", () => {
               refusedAsPersonOnly.push(command)
           }
           expect(refusedAsPersonOnly.sort()).toEqual([...PERSON_ONLY].sort())
+        }),
+    )
+  })
+})
+
+describe("instruction mode, over the transport", () => {
+  const MODE_ON: SettingsChange = { agentAccess: true, instructionMode: true }
+
+  /** The `_tag` of what `sent` failed with, or "answered". */
+  const tagOf = (sent: Effect.Effect<unknown, unknown>) =>
+    Effect.map(Effect.result(sent), (result): string => {
+      if (Result.isSuccess(result)) return "answered"
+      const failure: unknown = result.failure
+      return typeof failure === "object" && failure !== null && "_tag" in failure
+        ? String(failure._tag)
+        : "failed"
+    })
+
+  it("refuses a person, as InstructionModeOn naming the command, a run, a cancel, a reset, a credential action, a lookup and an approval, and takes the rest", async () => {
+    await withClients(
+      { runbook: RUNBOOK_TEXT, scripts: { greet, hang }, settings: MODE_ON },
+      ({ person }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+          const commands = everyCommand(person, view)
+          const taken = {
+            SetValues: commands.SetValues,
+            ConfirmValues: commands.ConfirmValues,
+            EnterOutputs: commands.EnterOutputs,
+            MarkDone: commands.MarkDone,
+            ReloadFiles: commands.ReloadFiles,
+            ResolveApproval: person.ResolveApproval({
+              session: view.session,
+              approval: Schema.decodeSync(ApprovalId)("a1"),
+              approve: false,
+            }),
+          }
+          const answers: Record<string, string> = {}
+          for (const [command, sent] of Object.entries(taken)) answers[command] = yield* tagOf(sent)
+          expect(answers).toEqual({
+            SetValues: "answered",
+            ConfirmValues: "answered",
+            EnterOutputs: "answered",
+            MarkDone: "answered",
+            ReloadFiles: "answered",
+            ResolveApproval: "UnknownApproval",
+          })
+          for (const command of [
+            "RunBlock",
+            "CancelBlock",
+            "ResetBlock",
+            "ActOnCredential",
+            "Lookup",
+            "ResolveApproval",
+          ] as const) {
+            const result = yield* Effect.result(commands[command])
+            const failure: unknown = Result.isFailure(result) ? result.failure : undefined
+            expect([command, failure]).toMatchObject([
+              command,
+              { _tag: "InstructionModeOn", command },
+            ])
+          }
+          // Submitting a form is its run.
+          expect(
+            yield* Effect.flip(
+              person.RunBlock({ session: view.session, block: blockId("config") }),
+            ),
+          ).toMatchObject({ _tag: "InstructionModeOn", command: "RunBlock" })
+          const greeted = yield* person.GetBlock({ session: view.session, block: blockId("greet") })
+          expect(statusOf(greeted)).toEqual({ _tag: "Idle" })
+        }),
+    )
+  })
+
+  it("refuses an agent, with access on, a run, a cancel, a reset and a credential action as InstructionModeOn, and nothing else", async () => {
+    await withClients(
+      { runbook: RUNBOOK_TEXT, scripts: { greet, hang }, settings: MODE_ON },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const view = yield* opened(person)
+          yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
+          const byMode: Array<string> = []
+          for (const [command, sent] of Object.entries(everyCommand(agent, view))) {
+            const rpc = EngineProtocol.requests.get(command)
+            if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema)) continue
+            if ((yield* tagOf(sent)) === "InstructionModeOn") byMode.push(command)
+          }
+          // Lookup and approving are a person's alone: an agent is refused them as personOnly, first or not.
+          expect(
+            byMode.filter((command) => !PERSON_ONLY.includes(command as never)).sort(),
+          ).toEqual(["ActOnCredential", "CancelBlock", "ResetBlock", "RunBlock"])
+          const greeted = yield* person.GetBlock({ session: view.session, block: blockId("greet") })
+          expect(statusOf(greeted)).toEqual({ _tag: "Idle" })
         }),
     )
   })

@@ -970,6 +970,31 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("refuses an agent's run_block, cancel_block and reset_block in instruction mode at once, as a tool error saying it is on, and asks the person nothing", async () => {
+    await withTools({ agentAccess: true, instructionMode: true }, async ({ mcp, person }) => {
+      const session = await person(openTrusted)
+      for (const [tool, command] of [
+        ["run_block", "RunBlock"],
+        ["cancel_block", "CancelBlock"],
+        ["reset_block", "ResetBlock"],
+      ] as const) {
+        const refused = await call(mcp, tool, { session, block: "greet" })
+        expect([tool, refused.isError, refused.structured]).toMatchObject([
+          tool,
+          true,
+          { error: { _tag: "InstructionModeOn", command } },
+        ])
+        expect(refused.text).toMatch(/instruction mode/i)
+      }
+      const view = await call(mcp, "get_session", { session })
+      const greet = view.structured?.result.blocks.find(
+        (b: { block: string }) => b.block === "greet",
+      )
+      expect(greet?.approval).toBeUndefined()
+      expect(greet?.status).toEqual({ _tag: "Idle" })
+    })
+  })
+
   it("describes an answer to a block's question, saying an agent's personOnly choice is Forbidden, the subject a reply names, and what an answer ahead skips", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()

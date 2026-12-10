@@ -845,6 +845,43 @@ describe("AzureAuth's tenant rows, against the fake", () => {
   const stateOf = (s: Opened) =>
     Effect.map(s.view("azure"), (view) => asCredential(view).credential)
 
+  it("checks no tenant while instruction mode is on, a role's id that changed among them, and checks it once the mode turns off", async () => {
+    const runbook = [
+      `<Form id="where">\n\`\`\`yaml\n- name: Billing\n  type: string\n  default: ${CONTOSO}\n\`\`\`\n</Form>`,
+      '<AzureAuth id="azure" title="Sign in to Azure" inputsId="where" detectCredentials={false} tenants={[{ role: "billing", id: "{{ .inputs.Billing }}", optional: true }]} />',
+    ].join("\n\n")
+    const seen = await trusted(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+          yield* s.client.ChangeSettings({ changes: { instructionMode: true } })
+          // The mode takes a form's values, which give the role a new id as they are typed.
+          const where = { session: s.session, block: blockId("where") }
+          yield* s.client.SetValues({ ...where, values: { Billing: FABRIKAM } })
+          yield* Effect.sleep("300 millis")
+          const whileOn = reaches(s).map((call) => call.params)
+          const stillReady = (yield* stateOf(s))?._tag
+          yield* s.client.ChangeSettings({ changes: { instructionMode: false } })
+          const after = yield* rowsWhen(s, (rows) => rows[0]?.id === FABRIKAM)
+          return { whileOn, stillReady, after, checks: reaches(s).map((call) => call.params) }
+        }),
+      {},
+      undefined,
+      AZURE_FAKE,
+      (provider) => provider,
+      "live",
+    )
+    expect(seen.whileOn).toEqual([{ level: "tenant", ids: [CONTOSO] }])
+    expect(seen.stillReady).toBe("Ready")
+    expect(seen.after?.[0]).toMatchObject({ role: "billing", id: FABRIKAM, status: "needsMfa" })
+    expect(seen.checks).toEqual([
+      { level: "tenant", ids: [CONTOSO] },
+      { level: "tenant", ids: [FABRIKAM] },
+    ])
+  })
+
   it("asks about a tenant by the id as the runbook wrote it, trimmed, and shows the answer for that id", async () => {
     const written = FABRIKAM.toUpperCase()
     const seen = await trusted(
@@ -2153,6 +2190,8 @@ const trusted = <A>(
   script: FakeScript = AZURE_FAKE,
   /** Makes one of the provider's calls late, or never answered, as each provider opens. */
   wrap: (provider: CredentialProvider) => CredentialProvider = (provider) => provider,
+  /** When a form's readers get its values: after its first Submit, the app's default, unless "live". */
+  formValues?: "live",
 ): Promise<A> => {
   const calls: Array<Call> = []
   const started: Array<{ readonly [name: string]: string }> = []
@@ -2247,6 +2286,7 @@ const trusted = <A>(
             workingFolders: "/work",
             stateFolders: "/state",
             processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone", ...environment },
+            ...(formValues === undefined ? {} : { formValues }),
           }),
         ),
         Effect.provide(

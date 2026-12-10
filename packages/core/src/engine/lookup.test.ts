@@ -1,5 +1,16 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, Stream } from "effect"
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Logger,
+  Option,
+  Redacted,
+  Result,
+  Schema,
+  Stream,
+} from "effect"
 import { TestClock } from "effect/testing"
 import {
   BlockId,
@@ -146,7 +157,10 @@ const git = (_config: ProviderConfig) => ({
   }),
 })
 
-const served = (runbook: string, options: { readonly testClock?: boolean } = {}) =>
+const served = (
+  runbook: string,
+  options: { readonly testClock?: boolean; readonly instructionMode?: true } = {},
+) =>
   EngineHandlers.pipe(
     Layer.provideMerge(
       Engine.layer({
@@ -157,7 +171,12 @@ const served = (runbook: string, options: { readonly testClock?: boolean } = {})
         processEnvironment: {},
       }),
     ),
-    Layer.provideMerge(testSettingsStore({ agentAccess: true })),
+    Layer.provideMerge(
+      testSettingsStore({
+        agentAccess: true,
+        ...(options.instructionMode === undefined ? {} : { instructionMode: true }),
+      }),
+    ),
     Layer.provideMerge(makeTestBoilerplate()),
     Layer.provideMerge(makeTestGitClient()),
     Layer.provide(testCredentialProviders({ git }, [])),
@@ -178,7 +197,11 @@ interface Clients {
 const withLookups = <A, E>(
   runbook: string,
   use: (clients: Clients) => Effect.Effect<A, E>,
-  options: { readonly testClock?: boolean; readonly untrusted?: true } = {},
+  options: {
+    readonly testClock?: boolean
+    readonly untrusted?: true
+    readonly instructionMode?: true
+  } = {},
 ): Promise<A> => {
   seen.length = 0
   stopped.length = 0
@@ -288,6 +311,22 @@ describe("a task's lookup, asked by a person", () => {
         )
         expect(seen).toHaveLength(0)
       }),
+    )
+  })
+
+  it("is refused in instruction mode, naming the mode, and the block answers nothing", async () => {
+    await withLookups(
+      '<Find id="find" />',
+      ({ person, session }) =>
+        Effect.gen(function* () {
+          const refused = yield* Effect.result(asks(person, session, { ask: "echo" }))
+          expect(Result.isFailure(refused) ? refused.failure : refused.success).toMatchObject({
+            _tag: "InstructionModeOn",
+            command: "Lookup",
+          })
+          expect(seen).toHaveLength(0)
+        }),
+      { instructionMode: true },
     )
   })
 

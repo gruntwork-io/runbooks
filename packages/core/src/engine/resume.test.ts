@@ -70,6 +70,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
+import { SettingsStore } from "./settings.ts"
 import {
   type BlockSummary,
   Caller,
@@ -86,6 +87,7 @@ import {
   SessionsUnreadable,
   shownSession,
   UnknownSession,
+  type SettingsChange,
 } from "./protocol.ts"
 import {
   MAX_SAVED_FILES_CHARS,
@@ -389,10 +391,11 @@ const machine = (runbook: string, more: Readonly<Record<string, string>> = {}): 
  */
 const start = <A, E>(
   on: Machine,
-  program: Effect.Effect<A, E, Engine | Caller>,
+  program: Effect.Effect<A, E, Engine | Caller | SettingsStore>,
   {
     cipher = {},
     testClock = false,
+    settings = {},
     providers = {},
     calls = [],
     registry = REGISTRY,
@@ -408,6 +411,8 @@ const start = <A, E>(
     registry?: typeof REGISTRY
     /** The system's trash, as the app has one; none deletes a folder, as in the CLI. */
     trash?: Layer.Layer<Trash>
+    /** The settings as a person set them: none, unless given. */
+    settings?: SettingsChange
   } = {},
 ): Promise<A> =>
   Effect.runPromise(
@@ -422,7 +427,7 @@ const start = <A, E>(
         }),
       ),
       Effect.provide(testCredentialProviders(providers, calls)),
-      Effect.provide(testSettingsStore()),
+      Effect.provide(testSettingsStore(settings)),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database: on.database, cipher })),
@@ -5542,6 +5547,44 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(resumed.untrusted.asked).toEqual([])
     expect(resumed.untrusted.lost.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(resumed.untrusted.lost.notices).toBeUndefined()
+    expect([...resumed.asked].sort()).toEqual([
+      "https://example.com/acme/kept.git",
+      "https://example.com/acme/lost.git",
+    ])
+    expect(resumed.lost.status).toEqual({ _tag: "Idle" })
+    expect(resumed.lost.notices).toBeDefined()
+  })
+
+  it("checks nothing of a session resumed while instruction mode is on, then each run by itself once the mode turns off", async () => {
+    const { on, disk } = machineWithDisk(
+      [
+        '<Checked id="kept" url="https://example.com/acme/kept.git" />',
+        '<Checked id="lost" url="https://example.com/acme/lost.git" />',
+      ].join("\n\n"),
+    )
+    const made = await start(on, runAll(["kept", "lost"]))
+    await Effect.runPromise(disk.rm(made.lost ?? "", { recursive: true }))
+    checksAsked.length = 0
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* Effect.sleep("300 millis")
+        const whileOn = {
+          trusted: rb.view.trust.trusted,
+          asked: yield* askedSoFar,
+          lost: yield* rb.task("lost"),
+        }
+        yield* (yield* SettingsStore).change({ instructionMode: false })
+        yield* withdrawn(rb.view.session, "lost")
+        return { whileOn, asked: yield* askedAtLeast(2), lost: yield* rb.task("lost") }
+      }),
+      { settings: { instructionMode: true } },
+    )
+    expect(resumed.whileOn.trusted).toBe(true)
+    expect(resumed.whileOn.asked).toEqual([])
+    expect(resumed.whileOn.lost.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(resumed.whileOn.lost.notices).toBeUndefined()
     expect([...resumed.asked].sort()).toEqual([
       "https://example.com/acme/kept.git",
       "https://example.com/acme/lost.git",

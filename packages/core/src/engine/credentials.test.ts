@@ -18,6 +18,7 @@ import {
   Option,
   Record as Rec,
   Redacted,
+  Result,
   Schema,
   Scope,
   Stream,
@@ -10490,4 +10491,123 @@ describe("the actions a block's view lists (credentialActions)", () => {
       }
     expect(problems).toEqual([])
   }, 120_000)
+})
+
+describe("a credential block in instruction mode", () => {
+  // Nothing signs in, checks or signs out while the mode is on: the person does each step by hand.
+  const MODE_ON = { instructionMode: true, agentAccess: true } as const
+
+  /** What `act` failed with, or what it answered. */
+  const outcomeOf = <A, E, R>(act: Effect.Effect<A, E, R>) =>
+    Effect.map(Effect.result(act), (result) =>
+      Result.isFailure(result) ? result.failure : { answered: result.success },
+    )
+
+  const REFUSED = { _tag: "InstructionModeOn", command: "ActOnCredential" }
+
+  const EVERY_ACTION: ReadonlyArray<CredentialAction> = [
+    { _tag: "Confirm" },
+    { _tag: "Decline" },
+    { _tag: "SignIn", method: "sso", fields: {} },
+    { _tag: "Cancel" },
+    { _tag: "ChooseTarget", level: "account", id: "111" },
+    { _tag: "ChangeTarget", level: "account" },
+    { _tag: "Switch", level: "account" },
+    { _tag: "CheckAgain" },
+    { _tag: "SignInTo", role: "billing" },
+    { _tag: "SignInTo", level: "account", id: "111" },
+    { _tag: "SignOut" },
+  ]
+
+  it("refuses every action, from a person and an agent, and opens no provider", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          for (const origin of ["person", "agent"] as const)
+            for (const action of EVERY_ACTION)
+              expect([
+                origin,
+                action._tag,
+                yield* outcomeOf(
+                  Effect.provideService(rb.act("cloud", action), Caller, { origin }),
+                ),
+              ]).toMatchObject([origin, action._tag, REFUSED])
+          expect(callsOf("cloud")).toEqual([])
+        }),
+      { settings: testSettingsStore(MODE_ON) },
+    )
+  })
+
+  it("detects no login in a session trusted while the mode is on, and detects it once the mode turns off", async () => {
+    await withCloud(
+      pinned,
+      { cloud: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* Effect.sleep("300 millis")
+          expect(callsOf("cloud")).toEqual([])
+          expect((yield* credentialOf(rb, "cloud")).credential?._tag).not.toBe("Ready")
+          const settings = yield* SettingsStore
+          yield* settings.change({ instructionMode: false })
+          yield* rb.until("cloud", "Ready")
+          expect(callsOf("cloud").slice(0, 3)).toEqual(["open", "describe", "detect"])
+        }),
+      { settings: testSettingsStore(MODE_ON) },
+    )
+  })
+
+  it("keeps a block signed in when the mode turns on, and refreshes its login in the warning window", async () => {
+    await withCloud(
+      runbookOf(pinned, DEPLOY),
+      { cloud: cloud({ detect: () => found(who("111")), env: expiring(60, 120) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const settings = yield* SettingsStore
+          yield* settings.change({ instructionMode: true })
+          expect(yield* rb.status("cloud")).toEqual(done)
+          yield* TestClock.adjust(55 * MINUTE)
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+            identity: { expiresAt: at(120) },
+          })
+          expect(yield* rb.status("cloud")).toEqual(done)
+        }),
+      { testClock: true },
+    )
+    // Ready, and the refresh at 55.
+    expect(envCalls()).toBe(2)
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready"])
+  })
+
+  it("refuses to cancel a sign-in that started before the mode turned on, and takes the cancel once it is off", async () => {
+    let stopped = false
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      {
+        cloud: cloud({
+          signIn: () =>
+            Stream.concat(Stream.make(WAITING), Stream.never).pipe(
+              Stream.ensuring(Effect.sync(() => (stopped = true))),
+            ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+          yield* rb.until("cloud", "SigningIn")
+          const settings = yield* SettingsStore
+          yield* settings.change({ instructionMode: true })
+          expect(yield* outcomeOf(rb.act("cloud", { _tag: "Cancel" }))).toMatchObject(REFUSED)
+          expect(stopped).toBe(false)
+          expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("SigningIn")
+          yield* settings.change({ instructionMode: false })
+          expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          expect(stopped).toBe(true)
+          yield* rb.until("cloud", "SignedOut")
+        }),
+    )
+  })
 })
