@@ -1,6 +1,7 @@
 /**
- * What `runbooks test` runs its engine over, so a test leaves nothing of
- * the person's behind it and reads nothing of theirs:
+ * What `runbooks test` runs its engine over, and `runbooks validate`
+ * (`openingProblems.ts`), so a test leaves nothing of the person's behind it
+ * and reads nothing of theirs:
  *
  * - No saved sessions: the core's `NoSavedSessions` keeps nothing and
  *   finds nothing, so no test resumes a session, and none is saved for the

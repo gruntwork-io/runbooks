@@ -59,6 +59,13 @@ export interface DocumentErrors {
   readonly lines: ReadonlyArray<string>
 }
 
+/**
+ * How many errors `errors` stand for: each is one, and the error that counts
+ * the rest stands for the errors it counts (`ConfigError.rest`).
+ */
+export const countErrors = (errors: ReadonlyArray<ConfigError>): number =>
+  errors.reduce((sum, { rest }) => sum + (rest ?? 1), 0)
+
 /** `blocks`' errors, each once, in file order, with the count of those the document leaves out. */
 export function documentErrors(
   blocks: ReadonlyArray<ErroredBlock>,
@@ -82,9 +89,10 @@ export function documentErrors(
   const shown = listed.slice(0, MAX_ERRORS)
   const rest = counted + listed.length - shown.length
   const last = counting[0] ?? listed[MAX_ERRORS]
+  const errors = entries.map(({ error }) => error)
   return {
-    errors: entries.map(({ error }) => error),
-    total: listed.length + counted,
+    errors,
+    total: countErrors(errors),
     lines: [
       ...shown.map(({ tag, error }) => markedOneLine(blockErrorLine(tag, error, runbook))),
       ...(last === undefined || rest === 0

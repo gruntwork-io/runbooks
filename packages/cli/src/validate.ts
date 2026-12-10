@@ -1,38 +1,49 @@
 /**
- * `runbooks validate`: each runbook parsed against the registry, and its
- * configuration errors and warnings printed with their lines. Nothing runs:
- * it reads each runbook and the files its blocks name, and nothing else.
+ * `runbooks validate`: each runbook opened as the app opens it, and its
+ * configuration errors and warnings printed with their lines
+ * (`openingProblems.ts`). Nothing runs and nothing is trusted: it reads each
+ * runbook and the files its blocks name, and nothing else.
  */
-import { Console, Effect, Schema } from "effect"
-import type { Registry } from "@runbooks/blocks-core/registry"
-import { configErrors } from "@runbooks/core/document/document"
+import { Console, Effect, type Scope, Schema } from "effect"
+import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import { loadRunbook } from "@runbooks/core/document/load"
+import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { GitClient } from "@runbooks/core/services/GitClient"
 import { describeFailure } from "./cliFailure.ts"
 import { problemLines, shownPath } from "./configProblems.ts"
 import { type CliFailure, type ValidateArgs, ValidateReport } from "./contract.ts"
+import { openingProblems, type ProblemsOf } from "./openingProblems.ts"
 import { findRunbooks } from "./runbookPaths.ts"
 
-export interface ValidateOptions {
-  readonly registry: Registry
+export interface ValidateOptions<R extends Registry> {
+  readonly registry: R
   /** Checked against each runbook's `runbooks:` requirement. */
   readonly appVersion: string
   /** Where relative paths resolve, and what printed paths are relative to. */
   readonly cwd: string
+  /** The environment the engine opens each runbook with. */
+  readonly env: Readonly<Record<string, string>>
 }
 
-type Checked = ValidateReport["runbooks"][number]
+type Services<R extends Registry> =
+  | FileSystem
+  | BoilerplateRenderer
+  | GitClient
+  | Exclude<ServicesOf<R>, Scope.Scope>
 
-const check = (
+/** A runbook checked: its place in the report, and how many errors it has, which its `errors` may count more of. */
+interface Checked {
+  readonly runbook: ValidateReport["runbooks"][number]
+  readonly errors: number
+}
+
+const check = <R extends Registry>(
   file: string,
-  { registry, appVersion }: ValidateOptions,
+  problemsOf: ProblemsOf,
+  { registry, appVersion }: ValidateOptions<R>,
 ): Effect.Effect<Checked, CliFailure, FileSystem> =>
   loadRunbook(file, registry, { appVersion }).pipe(
-    Effect.map((result) => ({
-      path: file,
-      errors: configErrors(result),
-      warnings: result._tag === "Parsed" ? result.document.warnings : result.warnings,
-    })),
     Effect.catchTags({
       FileNotFoundError: () => Effect.fail<CliFailure>({ _tag: "PathNotFound", path: file }),
       FileReadError: ({ cause }) =>
@@ -42,20 +53,26 @@ const check = (
           message: cause instanceof Error ? cause.message : String(cause),
         }),
     }),
+    Effect.flatMap(problemsOf),
+    Effect.map(({ errors, warnings, total }) => ({
+      runbook: { path: file, errors, warnings },
+      errors: total,
+    })),
   )
 
 /** The report as a person reads it. */
-function text(report: ValidateReport, cwd: string): string {
+function text(checked: ReadonlyArray<Checked>, cwd: string): string {
   const lines: string[] = []
-  for (const { path, errors, warnings } of report.runbooks) {
+  for (const { runbook } of checked) {
+    const { path, errors, warnings } = runbook
     if (errors.length === 0 && warnings.length === 0) lines.push(`${shownPath(path, cwd)}: valid`)
     for (const problem of [...errors, ...warnings]) lines.push(...problemLines(problem, cwd))
   }
-  const invalid = report.runbooks.filter(({ errors }) => errors.length > 0).length
-  const errors = report.runbooks.reduce((n, { errors: e }) => n + e.length, 0)
-  const warnings = report.runbooks.reduce((n, { warnings: w }) => n + w.length, 0)
+  const invalid = checked.filter(({ errors }) => errors > 0).length
+  const errors = checked.reduce((n, { errors: e }) => n + e, 0)
+  const warnings = checked.reduce((n, { runbook }) => n + runbook.warnings.length, 0)
   lines.push(
-    `${report.runbooks.length} checked: ${report.runbooks.length - invalid} valid, ${invalid} invalid. ${errors} ${errors === 1 ? "error" : "errors"}, ${warnings} ${warnings === 1 ? "warning" : "warnings"}.`,
+    `${checked.length} checked: ${checked.length - invalid} valid, ${invalid} invalid. ${errors} ${errors === 1 ? "error" : "errors"}, ${warnings} ${warnings === 1 ? "warning" : "warnings"}.`,
   )
   return lines.join("\n")
 }
@@ -68,29 +85,32 @@ const encode = Schema.encodeSync(ValidateReport)
  * The first path that names nothing, or a runbook that cannot be read, stops
  * the command; the report holds the runbooks checked before it.
  */
-export const validate = (
+export const validate = <R extends Registry>(
   args: ValidateArgs,
-  options: ValidateOptions,
-): Effect.Effect<boolean, never, FileSystem> =>
+  options: ValidateOptions<R>,
+): Effect.Effect<boolean, never, Services<R>> =>
   Effect.gen(function* () {
     const checked: Checked[] = []
     let failure: CliFailure | undefined
     const files = yield* Effect.result(findRunbooks(args.paths, options.cwd))
     if (files._tag === "Failure") failure = files.failure
     else
-      for (const file of files.success) {
-        const result = yield* Effect.result(check(file, options))
-        if (result._tag === "Failure") {
-          failure = result.failure
-          break
+      yield* Effect.gen(function* () {
+        const problemsOf = yield* openingProblems(options)
+        for (const file of files.success) {
+          const result = yield* Effect.result(check(file, problemsOf, options))
+          if (result._tag === "Failure") {
+            failure = result.failure
+            break
+          }
+          checked.push(result.success)
         }
-        checked.push(result.success)
-      }
-    const valid = failure === undefined && checked.every(({ errors }) => errors.length === 0)
+      }).pipe(Effect.scoped)
+    const valid = failure === undefined && checked.every(({ errors }) => errors === 0)
     const report: ValidateReport = {
       version: 1,
       outcome: valid ? "valid" : "invalid",
-      runbooks: checked,
+      runbooks: checked.map(({ runbook }) => runbook),
       ...(failure === undefined ? {} : { failure }),
     }
     if (failure !== undefined) yield* Console.error(describeFailure(failure))
@@ -100,7 +120,7 @@ export const validate = (
         break
       case "text":
         if (checked.length > 0 || failure === undefined)
-          yield* Console.log(text(report, options.cwd))
+          yield* Console.log(text(checked, options.cwd))
         break
       default: {
         const unhandled: never = args.output
