@@ -78,8 +78,8 @@ const FIFTH_CLASS_SHOWN: ReadonlyArray<readonly [string, string, string]> = [
   ],
   [
     "packages/core/src/engine/protocol.ts",
-    "    /**\n     * The block's configuration has errors:",
-    '    Schema.TaggedStruct("Configured", { ...placedBlock, class: Schema.Literal("fifth"), step: Schema.Literal(true), effects: Schema.Tuple([]) }),\n    /**\n     * The block\'s configuration has errors:',
+    '    Schema.TaggedStruct("Misconfigured", {\n      ...placedBlock,\n      class: Schema.Literal("display"),',
+    '    Schema.TaggedStruct("Configured", { ...placedBlock, class: Schema.Literal("fifth"), step: Schema.Literal(true), effects: Schema.Tuple([]) }),\n    Schema.TaggedStruct("Misconfigured", {\n      ...placedBlock,\n      class: Schema.Literal("display"),',
   ],
   [
     "packages/core/src/engine/protocol.ts",
