@@ -1,4 +1,4 @@
-/** A part still rendering ends within the preview's 2 seconds (`LIMITS.previewTimeLimitMillis`). */
+/** A part still rendering ends within the preview time limit, `LIMITS.previewTimeLimitMillis`. */
 import { Equal } from "effect"
 import { Link2, Pencil, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useRef, useState } from "react"
