@@ -98,7 +98,7 @@ export interface LinkLookup {
     template: string,
     variables: Readonly<Record<string, unknown>>,
     field: string,
-    secret?: boolean,
+    secret: boolean,
   ) => ValueRender | undefined
 }
 
