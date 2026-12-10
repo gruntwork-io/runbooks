@@ -36,7 +36,7 @@ Each path is a runbook file or a folder. End a folder with `/...` to test every 
 
 Before anything runs, it opens each runbook it will test, those that have a test case `--test` chooses, to find their configuration errors, in an empty folder it makes in the system's temporary folder (`TMPDIR`, or `TEMP` on Windows) and removes. If it can't make that folder, nothing runs, and the report's `failure` is `NoTempFolder`.
 
-The first Ctrl-C or SIGTERM stops the test run. It opens no more runbooks, the running block is cancelled, nothing after it runs, and the report says `Cancelled`. A second one ends the command at once, removes the folder it opens runbooks in, and kills the processes its scripts started.
+The first Ctrl-C or SIGTERM stops the test run. It opens no more runbooks, the running block is cancelled, nothing after it runs, and the report says `Cancelled`. A second one ends the command at once, removes the folder it opens runbooks in and the temporary folder of each test case that is running, and kills the processes its scripts started.
 
 ## `runbooks validate`
 

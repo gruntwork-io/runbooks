@@ -61,7 +61,7 @@ interface TestOptions<R extends Registry> {
   readonly stop: Deferred.Deferred<void>
   /** What each test case's credential blocks sign in with. */
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
-  /** Where a second Ctrl-C or SIGTERM finds the folder the runbooks open in. */
+  /** Where a second Ctrl-C or SIGTERM finds the folders the runbooks open in and each test case runs in. */
   readonly atOnce?: AtOnce
 }
 
@@ -258,6 +258,7 @@ export const test = <R extends Registry>(
                       stop: options.stop,
                       fuzzSeed,
                       credentialProviders: options.credentialProviders,
+                      atOnce: options.atOnce,
                     },
                     { ...found, document, testFile: testFile.success },
                     found.tests,

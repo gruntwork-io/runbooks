@@ -81,6 +81,7 @@ import {
 } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
+import type { AtOnce } from "./atOnce.ts"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
 import {
   type DocumentErrors,
@@ -123,6 +124,8 @@ interface RunOptions<R extends Registry> extends CaseOptions<R> {
   readonly env: Readonly<Record<string, string>>
   /** What each test case's credential blocks sign in with. */
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
+  /** Where a second Ctrl-C or SIGTERM finds the folder each test case runs in. */
+  readonly atOnce?: AtOnce | undefined
 }
 
 /** The commands a test case sends once its session is open and trusted: each one an agent may send too. */
@@ -1706,8 +1709,14 @@ const openInProcess =
   (env: Readonly<Record<string, string>>, envPrefixes: ReadonlyMap<BlockId, string>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem
-      const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-test-"), (dir) =>
-        Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
+      const folder = yield* Effect.acquireRelease(
+        fs
+          .mkdtemp("runbooks-test-")
+          .pipe(Effect.tap((dir) => Effect.sync(() => options.atOnce?.folders.add(dir)))),
+        (dir) =>
+          Effect.ignore(fs.rm(dir, { recursive: true, force: true })).pipe(
+            Effect.andThen(Effect.sync(() => options.atOnce?.folders.delete(dir))),
+          ),
       )
       const environment = { ...options.env, ...env }
       const engine = yield* Layer.build(engineFor(options, folder, environment, envPrefixes))
