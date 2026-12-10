@@ -821,6 +821,7 @@ describe("DirPicker", () => {
   it("counts a name as an agent's tools mark it, when marks make it longer than its JSON", async () => {
     const name = (index: number) => `${String(index).padStart(4, "0")}${"a\u202E".repeat(100)}`
     expect(JSON.stringify(name(0)).length).toBe(206)
+    expect(JSON.stringify(markedOneLine(name(0))).length).toBe(906)
     const files = Object.fromEntries(
       Array.from({ length: 400 }, (_, index) => [`/rb/envs/${name(index)}/main.tf`, ""]),
     )

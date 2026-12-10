@@ -335,7 +335,7 @@ describe("the settings files version 1 wrote", () => {
     },
     {
       title: "the largest value each setting takes",
-      text: `{"version":1,"settings":{"theme":"light","instructionMode":true,"runbookWidth":9007199254740991,"askAboutGeneratedFiles":true,"caBundleFile":"/${"c".repeat(4095)}","proxy":"http://${"p".repeat(2033)}:1","agentAccess":true,"confirmAgentRuns":true,"hiddenInRunbooks":${JSON.stringify(hidden)}}}`,
+      text: `{"version":1,"settings":{"theme":"light","instructionMode":true,"runbookWidth":9007199254740991,"askAboutGeneratedFiles":true,"caBundleFile":"/${"c".repeat(4095)}","proxy":"http://${"p".repeat(2039)}:1","agentAccess":true,"confirmAgentRuns":true,"hiddenInRunbooks":${JSON.stringify(hidden)}}}`,
     },
     {
       title: "a Windows path, an https proxy at an address and keys in another script",

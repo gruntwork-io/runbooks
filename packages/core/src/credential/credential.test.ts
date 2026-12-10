@@ -452,7 +452,7 @@ describe("credential lifecycle", () => {
 })
 
 describe("the sizes a person is promised", () => {
-  it("keeps a provider's words to a page, and a row's name and a lacking name to a line", () => {
+  it("keeps a provider's words to 2,000 characters, and a row's name and a lacking name to 200 each", () => {
     expect([MAX_PROVIDER_WORDS, MAX_ROW_NAME, MAX_UNMET_NAME]).toEqual([2_000, 200, 200])
   })
 })

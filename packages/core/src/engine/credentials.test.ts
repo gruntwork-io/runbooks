@@ -1924,7 +1924,7 @@ describe("walking a credential block's detection sources in order", () => {
     expect(askedOf("cloud")).toEqual(["env", "keys"])
   })
 
-  it("keeps at most MAX_UNMET_NAMES of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
+  it("keeps at most 20 of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
     expect(MAX_UNMET_NAMES).toBe(20)
     const TOKEN = "tok-unmet-SECRET-0042"
     const huge = `${TOKEN}${"s".repeat(1_040_000)}`

@@ -364,13 +364,17 @@ describe("every credential block's sign-in methods", () => {
     return Object.hasOwn(fields, "defaultTab") || Object.hasOwn(fields, "methods")
   })
 
-  it("are declared by a block the baseline froze, not only by a toy", () => {
-    const frozen = Object.keys(
-      JSON.parse(
-        readFileSync(path.join(import.meta.dirname, "../baseline/props.json"), "utf8"),
-      ) as object,
+  it("are declared by every credential block whose frozen props list defaultTab, not only by a toy", () => {
+    const frozen = JSON.parse(
+      readFileSync(path.join(import.meta.dirname, "../baseline/props.json"), "utf8"),
+    ) as Record<string, ReadonlyArray<string>>
+    const takesDefaultTab = CREDENTIAL_BLOCKS.filter((block) =>
+      frozen[block.name]?.includes("defaultTab"),
     )
-    expect(choosing.filter((block) => frozen.includes(block.name))).not.toEqual([])
+    expect(takesDefaultTab).not.toEqual([])
+    expect(
+      takesDefaultTab.filter((block) => !choosing.includes(block)).map(({ name }) => name),
+    ).toEqual([])
   })
 
   for (const block of choosing)
