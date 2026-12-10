@@ -97,6 +97,12 @@ const counter = (repo: Repo, args: ReadonlyArray<string>, stdin?: string) => {
   return { exit: run.exitCode, stdout: run.stdout.toString(), stderr: run.stderr.toString() }
 }
 
+describe("the budget", () => {
+  it("is 1% of the lines of production code and 0.5% of those of test code", () => {
+    expect(BUDGET).toEqual({ production: 0.01, test: 0.005 })
+  })
+})
+
 describe("a line's class", () => {
   it("is comment when nothing but comments and whitespace is on it, and code when it has code and a trailing comment", () => {
     expect(
@@ -241,6 +247,11 @@ describe("a line's class", () => {
         "# not listed either",
         "_hidden:",
         "    echo",
+        "",
+        "# replaced by its doc attribute",
+        '[doc("says hello")]',
+        "hello:",
+        "    echo",
       ]),
     ).toEqual([
       "directive",
@@ -263,6 +274,11 @@ describe("a line's class", () => {
       "comment",
       "code",
       "code",
+      "blank",
+      "comment",
+      "code",
+      "code",
+      "code",
     ])
   })
 })
@@ -283,7 +299,7 @@ const DIRECTIVE_FIXTURES: Readonly<
   "yaml-language-server:": ["a.yml", ["# yaml-language-server: $schema=x.json", "a: 1"], 0],
   "@__PURE__": ["a.ts", ["const a =", "  /* @__PURE__ */", "  make()"], 1],
   "#__PURE__": ["a.ts", ["const a =", "  /*#__PURE__*/", "  make()"], 1],
-  "/*!": ["a.ts", ["/*! kept by the minifier */", "f()"], 0],
+  "/*!": ["a.ts", ["/*! Copyright kept by the minifier */", "f()"], 0],
   "@license": ["a.ts", ["/** @license MIT */", "f()"], 0],
 }
 
@@ -311,6 +327,27 @@ describe("a directive", () => {
         "f()",
       ]),
     ).toEqual(["directive", "directive", "directive", "code"])
+  })
+
+  it("is a `/*!` block that holds a license or copyright, in any case, and a `/**` only with @license", () => {
+    expect(
+      classes("a.ts", [
+        "/*! LICENSE: MIT */",
+        "/*! kept by the minifier */",
+        "/** about the license */",
+        "/** @license MIT */",
+        "f()",
+      ]),
+    ).toEqual(["directive", "comment", "comment", "directive", "code"])
+    expect(
+      classes("a.css", ["/*!", " * a stylesheet", " * Licensed MIT", " */", "a { color: red }"]),
+    ).toEqual(["directive", "directive", "directive", "directive", "code"])
+    expect(classes("a.ts", ["/*!", " * plain words", " */", "f()"])).toEqual([
+      "comment",
+      "comment",
+      "comment",
+      "code",
+    ])
   })
 })
 
@@ -371,7 +408,7 @@ describe("what a branch adds to its base", () => {
       repo.write("src/a.ts", `${code(PROD)}// one\n`)
       const within = await measureDiff(repo.root, base)
       expect([within.kinds.production, within.over]).toEqual([
-        { netComment: 1, netCode: PROD, budget: PROD * BUDGET.production, over: false },
+        { netComment: 1, netCode: PROD, share: 1 / (PROD + 1), over: false },
         false,
       ])
       repo.write("src/a.ts", `${code(PROD)}// one\n// two\n`)
@@ -380,6 +417,28 @@ describe("what a branch adds to its base", () => {
         true,
         [{ file: "src/a.ts", comment: [2, 0], code: [PROD, 0] }],
       ])
+    })
+  })
+
+  it("is over at exactly its kind's budget, and within for a change that adds no comment line", async () => {
+    await withRepo(async (repo) => {
+      repo.write("src/gone.ts", `${code(10)}// a\n`)
+      const base = repo.commit()
+      repo.write("src/a.ts", `${code(PROD - 1)}// one\n`)
+      expect((await measureDiff(repo.root, base)).kinds.production).toEqual({
+        netComment: 1,
+        netCode: PROD - 1,
+        share: 1 / PROD,
+        over: true,
+      })
+      rmSync(path.join(repo.root, "src/a.ts"))
+      repo.write("src/gone.ts", code(2))
+      expect((await measureDiff(repo.root, base)).kinds.production).toEqual({
+        netComment: -1,
+        netCode: -8,
+        share: 0,
+        over: false,
+      })
     })
   })
 
@@ -400,7 +459,7 @@ describe("what a branch adds to its base", () => {
       repo.write("src/a.ts", `${code(5)}// why\n`)
       const report = await measureDiff(repo.root, base)
       expect([report.kinds.production, report.over]).toEqual([
-        { netComment: 1, netCode: -5, budget: 0, over: true },
+        { netComment: 1, netCode: -5, share: 1, over: true },
         true,
       ])
     })
@@ -495,15 +554,37 @@ describe("what a branch adds to its base", () => {
   it("counts a path git quotes, or with a space", async () => {
     await withRepo(async (repo) => {
       const base = repo.commit()
-      for (const file of ["with space/a.ts", 'quo"te/a.ts', "back\\slash/a.ts", "tab\there/a.ts"])
+      for (const file of [
+        "with space/a.ts",
+        'quo"te/a.ts',
+        "back\\slash/a.ts",
+        "tab\there/a.ts",
+        "line\nbreak/a.ts",
+      ])
         repo.write(file, "// a\n")
       repo.commit()
       const report = await measureDiff(repo.root, base)
       expect(filesOf(report).map(({ file }) => file)).toEqual(
-        ["back\\slash/a.ts", 'quo"te/a.ts', "tab\there/a.ts", "with space/a.ts"].sort((a, b) =>
-          a.localeCompare(b),
-        ),
+        [
+          "back\\slash/a.ts",
+          "line\nbreak/a.ts",
+          'quo"te/a.ts',
+          "tab\there/a.ts",
+          "with space/a.ts",
+        ].sort((a, b) => a.localeCompare(b)),
       )
+    })
+  })
+
+  it("reads from its base the lines a file lost, when its path holds a line break", async () => {
+    await withRepo(async (repo) => {
+      const file = "line\nbreak/a.ts"
+      repo.write(file, `// a\n${code(2)}`)
+      const base = repo.commit()
+      repo.write(file, code(2))
+      expect(filesOf(await measureDiff(repo.root, base))).toEqual([
+        { file, comment: [0, 1], code: [0, 0] },
+      ])
     })
   })
 
@@ -515,15 +596,14 @@ describe("what a branch adds to its base", () => {
     })
   })
 
-  it("fails on a file it can't parse, and says which", async () => {
+  it("counts nothing of a file it can't parse, and says which", async () => {
     await withRepo(async (repo) => {
       const base = repo.commit()
-      repo.write("src/bad.ts", "export const = \n")
-      const measured = measureDiff(repo.root, base).then(
-        (report) => report.unparsed.join("\n"),
-        (error: unknown) => String(error),
-      )
-      expect(await measured).toContain("src/bad.ts")
+      repo.write("src/bad.ts", "export const = \n// one\n// two\n")
+      repo.write("ci/bad.yml", "on: [push\n# one\n")
+      const report = await measureDiff(repo.root, base)
+      expect([...report.unparsedFiles].sort()).toEqual(["ci/bad.yml", "src/bad.ts"])
+      expect(report.kinds.production).toEqual({ netComment: 0, netCode: 0, share: 0, over: false })
     })
   })
 })
@@ -554,14 +634,37 @@ describe("the counter run as a hook", () => {
     })
   }, 60_000)
 
-  it("exits 1 over budget when it measures the tree, and 0 within it", async () => {
+  it("exits 1 at or over budget when it measures the tree, and 0 within it", async () => {
     await withRepo((repo) => {
       repo.write("src/a.ts", `${code(PROD)}// one\n`)
       repo.commit()
       expect(counter(repo, []).exit).toBe(0)
+      repo.write("src/a.ts", `${code(PROD - 1)}// one\n`)
+      repo.commit()
+      expect(counter(repo, []).exit).toBe(1)
       repo.write("src/a.ts", `${code(PROD)}// one\n// two\n`)
       repo.commit()
       expect(counter(repo, []).exit).toBe(1)
+    })
+  }, 60_000)
+
+  it("exits 2 for a file it can't parse, measuring a diff or the tree, which counts nothing of it, and 1 with one line as a hook", async () => {
+    await withRepo((repo) => {
+      const base = repo.commit()
+      repo.write("src/bad.ts", "export const = \n// one\n")
+      expect(counter(repo, ["--diff", base]).exit).toBe(2)
+      const hook = counter(repo, ["--diff", base, "--hook"])
+      expect([hook.exit, hook.stderr.trim().split("\n")]).toEqual([
+        1,
+        ["comment budget: not measured: src/bad.ts doesn't parse"],
+      ])
+      repo.commit()
+      expect(counter(repo, []).exit).toBe(2)
+      const tree = measureTree(repo.root)
+      expect([tree.unparsed.length, tree.kinds.production]).toEqual([
+        1,
+        { comment: 0, code: 0, directive: 0 },
+      ])
     })
   }, 60_000)
 })
