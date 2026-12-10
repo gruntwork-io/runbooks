@@ -856,6 +856,113 @@ const clipboardOutsideOwner = {
   },
 }
 
+const INVISIBLE_OWNERS: ReadonlySet<string> = new Set([
+  "packages/core/src/document/invisible.ts",
+  "packages/core/src/credential/rustDebug.ts",
+  "packages/core/src/domain/git/git-folder.ts",
+])
+const INVISIBLE_PROPERTY =
+  /\\[pP]\{(?:(?:General_Category|gc)=)?(?:Cf|Format|Default_Ignorable_Code_Point|DI|Bidi_Control|Bidi_C|Join_Control|Join_C)\}/
+const BIDI_OR_ZERO_WIDTH: ReadonlyArray<readonly [number, number]> = [
+  [0x061c, 0x061c],
+  [0x180e, 0x180e],
+  [0x200b, 0x200f],
+  [0x202a, 0x202e],
+  [0x2060, 0x206f],
+  [0xfeff, 0xfeff],
+]
+const REGEX_ATOM =
+  /\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\[pPk]\{[^}]*\}|\\[^]|[^]/gu
+
+interface RegexAtom {
+  readonly text: string
+  readonly point: number | undefined
+  readonly inClass: boolean
+}
+
+function pointsInvisible(pattern: string): boolean {
+  const atoms: RegexAtom[] = []
+  let inClass = false
+  for (const [text, braced, four, two] of pattern.matchAll(REGEX_ATOM)) {
+    const hex = braced ?? four ?? two
+    const point =
+      hex !== undefined
+        ? Number.parseInt(hex, 16)
+        : text.startsWith("\\")
+          ? undefined
+          : text.codePointAt(0)
+    atoms.push({ text, point, inClass })
+    if (text === "[") inClass = true
+    else if (text === "]") inClass = false
+  }
+  return atoms.some(({ point, inClass: ranged }, i) => {
+    if (point === undefined) return false
+    const end = ranged && atoms[i + 1]?.text === "-" ? atoms[i + 2]?.point : undefined
+    const last = end ?? point
+    return BIDI_OR_ZERO_WIDTH.some(([from, to]) => point <= to && last >= from)
+  })
+}
+
+const isRegExp = (callee: Node | undefined): boolean =>
+  callee?.type === "Identifier" && callee.name === "RegExp"
+
+const isStringRaw = (tag: Node | undefined): boolean =>
+  tag?.type === "MemberExpression" &&
+  tag.object?.type === "Identifier" &&
+  tag.object.name === "String" &&
+  keyName(tag.property, tag.computed) === "raw"
+
+function regexTexts(node: Node | undefined): ReadonlyArray<string> {
+  if (node?.type === "TemplateLiteral")
+    return (node.quasis ?? []).flatMap((q) => quasiText(q) ?? [])
+  if (node?.type === "TaggedTemplateExpression" && isStringRaw(node.tag))
+    return (node.quasi?.quasis ?? []).map((q) => (q.value as { readonly raw: string }).raw)
+  const text = plainText(node)
+  return text === undefined ? [] : [text]
+}
+
+const invisibleClassOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: {
+      description: "Only invisible.ts writes a regex of format, bidi or zero-width characters",
+    },
+    messages: {
+      named:
+        "This regex names format, default-ignorable, bidi or zero-width characters. invisible.ts holds the class of characters a reader doesn't see, INVISIBLE_CLASS and INVISIBLE_CHARACTER: mark, strip or test text with them, so every reader of a runbook agrees on what is invisible. Only rustDebug.ts, which follows Rust's escape_debug, and git-folder.ts, which follows HFS+'s ignored characters, keep a set of their own.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    if (packageOf(file) === undefined || isTest(file) || TEST_SUPPORT.test(file)) return {}
+    if (INVISIBLE_OWNERS.has(file)) return {}
+    const report = (node: Node) => context.report({ node, messageId: "named" })
+    const constructed = (node: Node) => {
+      if (isRegExp(node.callee) && regexTexts(node.arguments?.[0]).some(pointsInvisible))
+        report(node)
+    }
+    return {
+      Literal: (node: Node) => {
+        const { regex } = node as { readonly regex?: { readonly pattern: string } }
+        const text = regex?.pattern ?? (typeof node.value === "string" ? node.value : "")
+        if (INVISIBLE_PROPERTY.test(text) || (regex !== undefined && pointsInvisible(text)))
+          report(node)
+      },
+      TemplateElement: (node: Node) => {
+        const value = node.value as { readonly cooked?: string | null; readonly raw: string }
+        if (INVISIBLE_PROPERTY.test(value.raw) || INVISIBLE_PROPERTY.test(value.cooked ?? ""))
+          report(node)
+      },
+      TaggedTemplateExpression: (node: Node) => {
+        if (isStringRaw(node.tag) && regexTexts(node).some(pointsInvisible)) report(node)
+      },
+      NewExpression: constructed,
+      CallExpression: constructed,
+    }
+  },
+}
+
 function registryLines(
   program: Node,
   context: Context,
@@ -889,5 +996,6 @@ export default {
     "die-outside-bug-in-runbooks": dieOutsideBugInRunbooks,
     "no-focused-tests": noFocusedTests,
     "clipboard-outside-owner": clipboardOutsideOwner,
+    "invisible-class-outside-owner": invisibleClassOutsideOwner,
   },
 }

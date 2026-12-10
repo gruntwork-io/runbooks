@@ -84,7 +84,8 @@
     "runbooks/no-test-import-in-core-or-blocks": "error",
     "runbooks/die-outside-bug-in-runbooks": "error",
     "runbooks/no-focused-tests": "error",
-    "runbooks/clipboard-outside-owner": "error"
+    "runbooks/clipboard-outside-owner": "error",
+    "runbooks/invisible-class-outside-owner": "error"
   },
   "overrides": [
     {
