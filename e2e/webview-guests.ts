@@ -14,11 +14,7 @@ export function guestUrls(app: ElectronApplication): Promise<string[]> {
   )
 }
 
-/**
- * Run `script` in the guest whose URL matches `url`, once there is one, and
- * return its result. A lost result runs `script` again, so it has to be safe
- * to repeat.
- */
+/** Run `script` in the guest whose URL matches `url`, once there is one, and return its result. */
 export async function inGuest<T>(
   app: ElectronApplication,
   url: RegExp,
