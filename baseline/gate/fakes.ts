@@ -263,7 +263,7 @@ const UNTERMINATED: ReadonlyMap<SyntaxKind, string> = new Map([
   [SyntaxKind.MultiLineCommentTrivia, "comment"],
 ])
 
-/** Workaround: TypeScript 7.0.2's scanner stalls at a `#` that starts no private name. */
+/** Workaround: TypeScript 7.0.2's scanner stalls at a `#` that starts no private name (https://github.com/microsoft/TypeScript/issues/64490). */
 function read(source: string, file?: string): Code & { readonly faults: ReadonlyArray<string> } {
   const text = source.split("")
   const code = source.split("")

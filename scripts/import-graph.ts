@@ -59,7 +59,7 @@ const TYPE_IMPORTS = [
 const STRING_OR_COMMENT =
   /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g
 
-/** Workaround: Bun 1.4.3's scanImports throws on a `#!` first line, which is dropped first. */
+/** Workaround: Bun 1.4.3's scanImports throws on a `#!` first line, which is dropped first (https://github.com/oven-sh/bun/issues/49667). */
 function importsOf(
   file: string,
   staticOnly: boolean,

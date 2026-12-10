@@ -552,7 +552,7 @@ const pathsOnDisk = (files: FileSystemShape, repoRoot: string, paths: readonly s
     return present
   })
 
-/** Workaround: git 2.34 and 2.35 keep skip-worktree on a file outside the cone; add skips it. */
+/** Workaround: git 2.34 and 2.35 keep skip-worktree on a file outside the cone; add skips it (https://github.com/git/git/commit/af6a51875a44c0bd16a21329456aadde615a2f46). */
 function clearSkipWorktreeOfPresentFiles(deps: Deps, repoPath: string) {
   return Effect.gen(function* () {
     const listed = (yield* runGit(

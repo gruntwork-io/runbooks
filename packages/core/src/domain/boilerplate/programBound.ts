@@ -1,4 +1,4 @@
-/** Workaround: re2js 2.10 exports no parser or parse tree, so the size is read from the text. */
+/** Workaround: re2js 2.10 exports no parser or parse tree, so the size is read from the text (https://github.com/le0pard/re2js/blob/2.10.0/src/index.js#L467-L480). */
 
 interface Frame {
   done: number

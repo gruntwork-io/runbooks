@@ -164,7 +164,7 @@ export const spawnInstall =
 
 const frozenInstall = spawnInstall([process.execPath, "install", "--frozen-lockfile"])
 
-/** Workaround: every bun 1.4.3 install relinks node_modules/.bin, so two at once hit EEXIST. */
+/** Workaround: every bun 1.4.3 install relinks node_modules/.bin, so two at once hit EEXIST (https://github.com/oven-sh/bun/issues/12917). */
 export async function bunInstall(root: string, options: Options = {}): Promise<number> {
   const { install = frozenInstall, waitMs = WAIT_MS, graceMs = GRACE_MS } = options
   const modules = path.join(root, "node_modules")

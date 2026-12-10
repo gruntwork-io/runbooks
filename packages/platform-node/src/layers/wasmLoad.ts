@@ -18,7 +18,7 @@ export interface BoilerplateExports {
   memoryBytes(): number
 }
 
-// Workaround: bun-types 1.4.5 declares WebAssembly.Imports only as Bun.WebAssembly.Imports.
+// Workaround: bun-types 1.4.5 declares WebAssembly.Imports only as Bun.WebAssembly.Imports (https://github.com/oven-sh/bun/blob/bun-v1.4.5/packages/bun-types/wasm.d.ts#L1-L8).
 type WasmImports = Record<
   string,
   Record<string, Function | WebAssembly.Global | WebAssembly.Memory | WebAssembly.Table | number>

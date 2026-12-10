@@ -2,7 +2,7 @@ import ansiToReact from "ansi-to-react"
 import type { ReactElement } from "react"
 import { drawnText, hasCsi, stripAnsi } from "./ansi.ts"
 
-// Workaround: Vite's build gives ansi-to-react 6.2's CommonJS default import as module.exports.
+// Workaround: Vite 8's build gives ansi-to-react 6.2's CommonJS default import as module.exports, as this package's type is module (https://github.com/vitejs/vite/blob/v8.3.8/docs/guide/migration.md#L230-L238).
 const Ansi = (ansiToReact as unknown as { default?: typeof ansiToReact }).default ?? ansiToReact
 
 const URL_TEXT = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi

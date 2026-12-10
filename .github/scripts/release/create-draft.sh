@@ -20,7 +20,7 @@ function main {
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"
 	: "${GITHUB_REPOSITORY:?ERROR: GITHUB_REPOSITORY is a required environment variable}"
 
-	# Workaround: bash before 4.4 calls an empty array unbound under set -u, so gh release create expands it as ${prerelease[@]+"${prerelease[@]}"}.
+	# Workaround: bash before 4.4 calls an empty array unbound under set -u, so gh release create expands it as ${prerelease[@]+"${prerelease[@]}"} (https://git.savannah.gnu.org/cgit/bash.git/tree/CHANGES?h=bash-4.4#n62).
 	local -a prerelease=()
 	if [[ "$VERSION" =~ $BETA_RE ]]; then
 		prerelease=(--prerelease)

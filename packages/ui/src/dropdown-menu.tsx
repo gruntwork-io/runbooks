@@ -46,7 +46,7 @@ function DropdownMenuTrigger({
   return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
-/** Workaround: Radix DropdownMenu 2.2.1's fading menu takes a trigger press as an outside click. */
+/** Workaround: Radix DropdownMenu 2.2.1's fading menu takes a trigger press as an outside click, lacking Popover's trigger check (https://github.com/radix-ui/primitives/blob/925c88b773bb32aecf1b52a296a1a21ba7a720b9/packages/react/dropdown-menu/src/dropdown-menu.tsx#L198-L203). */
 function DropdownMenuContent({
   className,
   sideOffset = 4,

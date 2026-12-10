@@ -22,7 +22,7 @@ class EndingTransport extends StdioServerTransport {
   constructor(streams: StdioStreams, ended: (end: StdioEnd) => void) {
     super(streams.input, streams.output, { maxBufferSize: MCP_LIMITS.maxRequestBytes })
     this.#ended = ended
-    // Workaround: @modelcontextprotocol/server 2.4.0 closes on an oversized chunk with no reason.
+    // Workaround: @modelcontextprotocol/server 2.4.0 closes on an oversized chunk with no reason (https://github.com/modelcontextprotocol/typescript-sdk/blob/951fe5603a7ec0b2dcb6a0b95d92cd86f93ad9e5/packages/server/src/server/stdio.ts#L65-L67).
     const ondata = this._ondata
     this._ondata = (chunk) => {
       this.#reading = true

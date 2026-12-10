@@ -1155,7 +1155,7 @@ function Picker({
           >
             <CommandRoot label={`Search ${field.label}`}>
               <CommandInput placeholder={picker.search} value={search} onValueChange={setSearch} />
-              {/* Workaround: cmdk 1.1.1 sorts rows before new matches mount, so key the list. */}
+              {/* Workaround: cmdk 1.1.1 sorts rows before new matches mount, so key the list (https://github.com/dip/cmdk/pull/425). */}
               <CommandList key={search} label={field.label}>
                 <CommandEmpty>{picker.noMatch}</CommandEmpty>
                 {picked === "" || picker.none === undefined ? null : (

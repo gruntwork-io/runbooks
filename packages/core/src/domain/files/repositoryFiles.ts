@@ -19,7 +19,7 @@ const gitFailure = (error: GitError | SpawnError): string =>
 const isGits = (relative: string): boolean =>
   relative.split("/").some((part) => part.toLowerCase() === ".git")
 
-/** Workaround: Bun 1.4.3's realpath on macOS takes a `\` in a name for a separator. */
+/** Workaround: Bun 1.4.3's realpath takes a `\` in a name for a separator (https://github.com/oven-sh/bun/issues/33403). */
 const realIn = (folder: string, at: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem

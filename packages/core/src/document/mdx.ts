@@ -136,7 +136,7 @@ function nestedTooDeep(tree: MdxNode): MdxNode | undefined {
 }
 
 function syntaxProblem(error: unknown): SyntaxProblem {
-  // Workaround: Bun 1.4.3 gives every Error a `line`, so `reason` is what marks a VFileMessage.
+  // Workaround: Bun 1.4.3's JavaScriptCore gives every Error a `line`, so `reason` is what marks a VFileMessage (https://github.com/oven-sh/WebKit/blob/0c06faadf65bf8e8c8ad3a5a8aca83e1e9ed653f/Source/JavaScriptCore/runtime/ErrorInstance.cpp#L498).
   if (error instanceof Error && "reason" in error && typeof error.reason === "string") {
     // MDX gives a tag left open no place, only its span at the end of the reason: "(3:1-3:30)".
     const [, inReason = "1", columnInReason = "1"] =

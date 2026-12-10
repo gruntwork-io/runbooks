@@ -28,7 +28,7 @@ export const LIMITS = {
   retryMillis: 1000,
 }
 type Limits = typeof LIMITS
-/** Workaround: GitHub's release CDN sometimes answers HTTP 618, so a failed request is retried. */
+/** Workaround: GitHub's release CDN sometimes answers HTTP 618, an expired download link, so a failed request is retried (https://www.githubstatus.com/incidents/6j7gctcffjyj). */
 const RETRIES = 3
 
 export interface Context {

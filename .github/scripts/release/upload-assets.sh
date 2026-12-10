@@ -32,7 +32,7 @@ function main {
 	if ! target=$(jq -er '.targetCommitish | strings' <<<"$release"); then
 		unreadable targetCommitish
 	fi
-	# Workaround: no EXIT trap, as bash 3.2 then exits 0 after an unbound-variable error.
+	# Workaround: no EXIT trap, as bash 3.2 then exits 0 after an unbound-variable error under set -eu (https://git.savannah.gnu.org/cgit/bash.git/tree/CHANGES?h=bash-4.1#n164).
 	local names_file
 	if ! names_file=$(mktemp "${TMPDIR:-/tmp}/upload-assets.XXXXXXXX"); then
 		echo "::error::Could not make a temporary file for the asset names of the release $VERSION (the error mktemp printed is above). Nothing was uploaded or deleted."
@@ -47,7 +47,7 @@ function main {
 		names+=("$name")
 	done <"$names_file"
 	rm -f -- "$names_file"
-	# Workaround: bash before 4.4 calls an empty array unbound under set -u.
+	# Workaround: bash before 4.4 calls an empty array unbound under set -u (https://git.savannah.gnu.org/cgit/bash.git/tree/CHANGES?h=bash-4.4#n62).
 	for name in ${names[@]+"${names[@]}"}; do
 		if [[ -z "$name" ]]; then
 			echo "::error::The draft release $VERSION has an asset with no name, which gh can't delete by name. Nothing was uploaded or deleted. Delete that asset on the draft's page, then run the workflow again."

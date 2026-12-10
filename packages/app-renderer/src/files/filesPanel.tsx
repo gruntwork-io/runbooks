@@ -205,7 +205,7 @@ function Divider({
       event.currentTarget.releasePointerCapture(event.pointerId)
     if (drag.width !== undefined) onSave(drag.width)
   }
-  // Workaround: Xvfb drops pointer capture mid-drag, so lostpointercapture doesn't end a drag.
+  // Workaround: under xvfb-run a button-less mouse move drops pointer capture mid-drag, so lostpointercapture doesn't end a drag (seen in e2e on the Linux CI runner).
   const cancel = () => {
     if (drag === undefined) return
     setDrag(undefined)

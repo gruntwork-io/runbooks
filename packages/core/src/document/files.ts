@@ -70,7 +70,7 @@ export const readRunbookFile = (
     const real = yield* fs.realpath(resolved).pipe(Effect.option)
     const realFolder = yield* Effect.result(fs.realpath(folder))
     if (Result.isFailure(realFolder)) return notRead(realFolder.failure, file)
-    // Workaround: Bun 1.4.3's realpath fails with EACCES on an existing file its user can't read.
+    // Workaround: Bun 1.4.3's realpath on macOS opens the file, so it fails with EACCES on one its user can't read (https://github.com/oven-sh/bun/pull/47106).
     if (Option.isNone(real)) return { _tag: "Unreadable", path: file }
     if (!isContainedIn(real.value, realFolder.success)) return OUTSIDE
     if (gitFolderPart(path.relative(realFolder.success, real.value)) !== undefined)

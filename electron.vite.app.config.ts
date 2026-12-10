@@ -25,7 +25,7 @@ const devServerNonce: Plugin = {
   config: () => ({ html: { cspNonce: DEV_SERVER_NONCE } }),
 }
 
-/** Workaround: Vite 8 resolves decode-named-character-reference's DOM build in a worker too. */
+/** Workaround: Vite 8 resolves decode-named-character-reference's DOM build in a worker too, skipping its `worker` condition (https://github.com/vitejs/vite/issues/7439). */
 const workerBuilds = (): Plugin => ({
   name: "runbooks:worker-builds",
   enforce: "pre",

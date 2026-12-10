@@ -123,7 +123,7 @@ jobs:
             APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD"
             APPLE_TEAM_ID="$APPLE_TEAM_ID"
           )
-          # Workaround: electron-builder 26 reads an empty CSC_LINK as the project folder's path.
+          # Workaround: electron-builder 26 reads an empty CSC_LINK as the project folder's path (https://github.com/electron-userland/electron-builder/blob/e2a8604535bdc626bd068ddf5b6afb67bed45725/packages/app-builder-lib/src/platformPackager.ts#L143-L147).
           if [ -n "$MACOS_CERTIFICATE" ]; then
             signing+=(CSC_LINK="$MACOS_CERTIFICATE" CSC_KEY_PASSWORD="$MACOS_CERTIFICATE_PASSWORD")
           else

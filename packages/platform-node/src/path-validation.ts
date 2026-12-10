@@ -60,7 +60,7 @@ export async function canonicalizePath(inputPath: string): Promise<string> {
   return tail.length === 0 ? real : path.join(real, ...tail)
 }
 
-/** Workaround: Bun 1.4.3's realpath on macOS reads \ in a name as a separator, unlike its lstat. */
+/** Workaround: Bun 1.4.3's realpath reads \ in a name as a separator, unlike its lstat (https://github.com/oven-sh/bun/issues/33403). */
 async function osRealpath(filePath: string): Promise<string | null> {
   try {
     return await fs.realpath(filePath)

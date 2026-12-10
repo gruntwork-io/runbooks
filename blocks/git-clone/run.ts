@@ -837,7 +837,7 @@ const overlaps = (a: string, b: string): boolean => {
   return inside(x, y) || inside(y, x)
 }
 
-/** Workaround: git without CVE-2024-32004's fix (2.45.1) runs a partial clone's `uploadpack`. */
+/** Workaround: git before 2.45.1 runs a partial clone's own `uploadpack` to lazy-fetch while cloning it, CVE-2024-32004 and CVE-2024-32465 (https://github.com/git/git/commit/7b70e9efb18c2cc3f219af399bd384c5801ba1d7). */
 const isPartialClone = (folder: string, env: GitEnvironment) =>
   Effect.gen(function* () {
     if (yield* promisorConfig(folder, env)) return true
