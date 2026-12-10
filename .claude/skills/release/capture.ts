@@ -59,7 +59,6 @@ const RUN_BUTTON = /^(Run|Check|Generate)$/
 
 export type Theme = "light" | "dark"
 
-/** Must equal ID_WORD in blocks/core/contract.ts. */
 const ID_WORD = /^[A-Za-z0-9_-]+$/
 
 /** Must equal the window's frameId for the engine's id, which writes each - as _. */

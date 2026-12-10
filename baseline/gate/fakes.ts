@@ -501,7 +501,6 @@ function linesAtIndexes(code: Code, indexes: Iterable<number>): ReadonlyArray<st
     })
 }
 
-/** e2e/clean-checks.spec.ts tests that each helper here fails on each thing it checks. */
 export const ASSERTION_HELPERS = ["expectCleanRunbook"] as const
 
 const LITERAL = "(?:true|false|null|undefined|NaN|[+-]?\\d[\\w.]*|\"[^\"]*\"|'[^']*'|`[^`]*`)"

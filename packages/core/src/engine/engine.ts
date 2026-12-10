@@ -157,7 +157,6 @@ type Command<R extends Rpc.Any, Requires = never> = (
 ) => Effect.Effect<Rpc.Success<R>, Rpc.Error<R>, Requires>
 
 export interface EngineShape {
-  /** A session is open at most once: if its latest is open or opening, an open starts another. */
   readonly openSession: Command<typeof OpenSession, Caller>
   readonly closeSession: Command<typeof CloseSession, Caller>
   readonly listSessions: Effect.Effect<Rpc.Success<typeof ListSessions>>

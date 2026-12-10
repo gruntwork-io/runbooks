@@ -118,7 +118,6 @@ export type FieldValue =
   | ReadonlyArray<FieldValue>
   | { readonly [key: string]: FieldValue }
 
-/** A form's own values nest three levels at most (a map of entries, each a map of values). */
 export const MAX_VALUE_DEPTH = 32
 
 function nestsTooDeep(value: unknown): boolean {

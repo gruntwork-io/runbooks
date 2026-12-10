@@ -5,7 +5,6 @@ import type { ForgeUser } from "./ForgeClient.ts"
 
 export type VcsProvider = "github" | "gitlab"
 
-/** A found token stays in the main process and never crosses IPC. */
 interface FoundToken {
   readonly token: string
   readonly source?: "env" | "cli" | "config"

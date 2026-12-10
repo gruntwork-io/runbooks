@@ -1,4 +1,3 @@
-/** Every id in WINDOW_COMMANDS must name an action in the palette's list of window commands. */
 import { Effect, Stream } from "effect"
 import type { EngineClient, WindowCommand } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, defectText, failureLines } from "../defect.ts"

@@ -23,7 +23,6 @@ export class GitAsideError extends Data.TaggedError("GitAsideError")<{
   readonly cause: unknown
 }> {}
 
-/** Its only failures: PathTraversalError, GitAsideError, and a partial delete's FileWriteError. */
 export const deleteCheckoutInside = Effect.fnUntraced(function* (
   folder: string,
   container: string,

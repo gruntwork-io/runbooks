@@ -1,4 +1,4 @@
-/** TLS verification is never turned off, in main or in any process Runbooks starts. */
+/** No electron import, so bun tests it with stand-ins for node:tls. */
 import {
   closeSync,
   constants,
