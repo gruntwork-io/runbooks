@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-/** Only main.ts reads the process: its arguments, environment, working directory and exit code. */
 import { writeSync } from "node:fs"
 import { constants, tmpdir } from "node:os"
 import path from "node:path"

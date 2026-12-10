@@ -1,4 +1,3 @@
-/** The entry point reads the process and passes it in: nothing here reads the process. */
 import {
   ConfigProvider,
   Console,

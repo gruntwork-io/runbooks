@@ -180,6 +180,42 @@
       }
     },
     {
+      "files": ["packages/cli/src/**"],
+      "excludeFiles": [
+        "packages/cli/src/**/*.test.ts",
+        "packages/cli/src/main.ts",
+        "packages/cli/src/writeTestFileSchema.ts"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "process",
+            "message": "Only the CLI's programs, main.ts and writeTestFileSchema.ts, read the process: main.ts hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+          }
+        ],
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "process",
+                "message": "Only the CLI's programs, main.ts and writeTestFileSchema.ts, read the process: main.ts hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+              },
+              {
+                "name": "node:process",
+                "message": "Only the CLI's programs, main.ts and writeTestFileSchema.ts, read the process: main.ts hands its arguments, environment, working directory and stdio to runCli, so the rest takes them as arguments and its tests pass stand-ins."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["packages/app-renderer/**"],
       "rules": {
         "no-restricted-imports": [
