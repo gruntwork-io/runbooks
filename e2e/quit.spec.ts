@@ -1,7 +1,7 @@
 /**
  * Quitting the app while a script runs, as a user would: the script
  * is stopped with SIGTERM and has its grace to clean up before the app
- * exits. The page drives the engine over IPC, as the window will.
+ * exits. The page drives the engine over IPC.
  */
 import fs from "node:fs"
 import path from "node:path"

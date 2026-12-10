@@ -138,10 +138,9 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
     // violates the following Content Security Policy directive ..."). Run
     // through `runAsPage`, eval and Function log no refusal: each throws an
     // EvalError, which the test catches, so the inline script's refusal is
-    // the only one logged. Run from a
-    // page's own script, a caught eval does log one ("Evaluating a string
-    // as JavaScript violates ..."), as seen in headless
-    // Chromium 143.
+    // the only one logged. Run from a page's own script, a caught eval does
+    // log one ("Evaluating a string as JavaScript violates ..."), as seen in
+    // headless Chromium 143.
     test.use({ consoleErrors: { named: [/^Executing inline script violates /] } })
 
     test("refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'", async ({
@@ -196,7 +195,7 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
         { blocked: "eval", directive: "script-src", disposition: "enforce" },
         { blocked: "inline", directive: "script-src-elem", disposition: "enforce" },
       ])
-      // Done when: the policy the window got, main's header and the page's only one, has no 'unsafe-eval'.
+      // The policy the window got, main's header and the page's only one, has no 'unsafe-eval'.
       const [policy, ...others] = new Set(violations.map((violation) => violation.policy))
       expect({ others }).toEqual({ others: [] })
       expect(policy).toMatch(/(^|; )script-src 'self'(;|$)/)

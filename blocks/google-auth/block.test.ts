@@ -723,8 +723,6 @@ describe("GoogleAuth's instruction", () => {
     })
   })
 
-  // The hint joined scopes with ", " and the command with ",",
-  // so three scopes of 4,094 characters gave the command its flag and the hint "left out".
   it("keeps scopes in, or leaves them out of, the hint and the command alike, at 4096 characters joined", () => {
     const shown = (joined: number) => {
       const third = Math.floor((joined - 2) / 3)
@@ -1108,7 +1106,6 @@ describe("GoogleAuth against the fake", () => {
         GOOGLE_AUTH_TYPE: "service_account",
       }),
     )
-    // Its own title heads it, as the shared one did.
     expect(document.blocks[0]).toMatchObject({
       _tag: "Configured",
       class: "credential",

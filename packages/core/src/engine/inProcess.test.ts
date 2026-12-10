@@ -775,7 +775,6 @@ describe("the in-process transport", () => {
           [persons.session, "person"],
           [agents.session, "agent"],
         ])
-        // An agent's list says the same.
         expect((yield* agent.ListSessions()).map(({ openedBy }) => openedBy)).toEqual([
           "person",
           "agent",

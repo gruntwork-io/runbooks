@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import { RenderedFile } from "./block.ts"
 
-// TemplateInline's two copy buttons, today's (CodeFileHeader.tsx), in a
+// TemplateInline's two copy buttons, in a
 // jsdom page (@runbooks/ui/test-dom): what a click puts on the clipboard,
 // and what the button says of it. The clipboard is the test's own
 // (`installClipboard`), which writes what the buttons copy to a list; the

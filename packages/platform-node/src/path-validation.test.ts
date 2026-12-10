@@ -81,7 +81,7 @@ describe("isContainedInReal", () => {
 
   it("rejects a path that escapes via a symlink to an existing outside target", async () => {
     const escaped = path.join(container, "escape-dir", "secret.txt")
-    // The lexical check is fooled — this is the bug the realpath guard closes.
+    // The lexical check is fooled.
     expect(isContainedIn(escaped, container)).toBe(true)
     expect(await isContainedInReal(escaped, container)).toBe(false)
   })

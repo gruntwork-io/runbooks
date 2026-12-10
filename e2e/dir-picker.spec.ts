@@ -6,9 +6,7 @@
  * path picked through the folder dropdowns, one level at a time, and
  * submitted, and the block that reads `PATH` run, with each block's status
  * and outputs as the window shows them; a typed path that the dropdowns
- * follow; and each configuration error in its block's place. The old
- * app's kitchen-sink check ("renders with labels", "has no errors") runs
- * on these runbooks.
+ * follow; and each configuration error in its block's place.
  */
 import path from "node:path"
 import type { Locator } from "@playwright/test"

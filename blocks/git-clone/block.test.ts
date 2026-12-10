@@ -712,6 +712,7 @@ const configOf = (env: GitSpawn["env"]): ReadonlyArray<readonly [string, string]
     env[`GIT_CONFIG_VALUE_${i}`] ?? "",
   ])
 
+/** The value git takes for `key`: for a single-valued key, the last entry wins. */
 const lastValue = (env: GitSpawn["env"], key: string) =>
   [...configOf(env)].reverse().find(([k]) => k === key)?.[1]
 
@@ -923,7 +924,7 @@ describe("GitClone's instruction", () => {
     ])
   })
 
-  // v0.35.0 put such a folder's name in the command. A joiner that joins two emoji is drawn as one, so nothing hides in it.
+  // A joiner that joins two emoji is drawn as one, so nothing hides in it.
   it("keeps a folder named with an emoji sequence, a rainbow flag or a family, in the command to paste, and leaves out a joiner that joins none", () => {
     const flag = String.fromCodePoint(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)
     const family = String.fromCodePoint(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)
@@ -1041,7 +1042,6 @@ describe("GitClone's form", () => {
     expect(view.fields?.[0]).toMatchObject({
       options: ["clone", "local"],
       optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
-      // Today's tabs, each with its icon, and the tablist's name (SourceSelect.tsx).
       tabs: { icons: { clone: "cloud", local: "folder-git-2" }, label: "Repository source" },
     })
     expect(view.sections).toEqual([
@@ -1685,7 +1685,7 @@ describe("a clone", () => {
     expect(question).toEqual({
       question: {
         subject: asked.path,
-        // Today's words, the folder by its place in the working folder.
+        // The folder by its place in the working folder.
         subjectLabel: "session/infra",
         heading: "Local path already exists",
         message:
@@ -2444,7 +2444,6 @@ describe("a clone", () => {
         ),
       ),
     ).toBe(`x-access-token:${TOKEN}`)
-    // No second clone: the empty one is finished in place.
     expect(spawns.filter((g) => g.args[0] === "clone")).toHaveLength(1)
     expect(log).toContain(
       `Created the default branch main of ${REPO_URL}: one empty commit, "Initial commit", pushed to origin with the token for github.com.`,
@@ -3366,7 +3365,7 @@ describe("a clone", () => {
 })
 
 // A GitPullRequest's empty Base Branch is the branch its GitClone checked
-// out, as in today's app.
+// out.
 describe("the branch a GitClone checked out", () => {
   /** The branch each of `clones`, run in turn, gave `<Reads>`, which names its repository. */
   const branchesOf = (clones: ReadonlyArray<string>, world: World, local = false) => {
@@ -4297,7 +4296,6 @@ describe("adopting a checkout", () => {
       expect(spawns, said).toEqual([["--version"]])
       return messageOf(end)
     }
-    // The releases the version floor refused before, Ubuntu 24.04's 2.43.0 first, and 2.38's edge.
     const table: ReadonlyArray<readonly [string, boolean]> = [
       ["2.37.9", false],
       ["2.38.0", true],
@@ -5529,7 +5527,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
     return { found: Option.getOrUndefined(found), spawns: git.spawns }
   }
 
-  /** What the block says of a repository at `folder` gone for `why`, in today's words (useGitClone.ts). */
+  /** What the block says of a repository at `folder` gone for `why`. */
   const goneFor = (folder: string, why: string) => ({
     _tag: "Gone" as const,
     notice: {

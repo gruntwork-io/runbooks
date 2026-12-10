@@ -20,9 +20,7 @@ import {
 // from an amber: at least 2:1 of luminance, under Machado et al.'s 2009
 // simulations of protanopia and deuteranopia (severity 1) as well as normal
 // vision. The colors are the theme's, read from the kit's theme.css and
-// converted from OKLCH the way the browser does; headless Chrome's rendering
-// of the compiled CSS agreed to within 0.001 of luminance when this was
-// written.
+// converted from OKLCH the way the browser does.
 
 const { MODES, TONES, varsOf } = themeOf(
   readFileSync(join(import.meta.dirname, "../../../ui/src/theme.css"), "utf8"),
@@ -95,8 +93,6 @@ describe("the conversion", () => {
   })
 
   it("puts the first Update amber on the first Destroy red at 1.13:1 for a deuteranope, too close to tell apart", () => {
-    // oklch(0.62 0.15 65) was Update's light fill before it was told apart from Destroy,
-    // and Destroy's was today's --destructive, which the kit has darker (0.556).
     const destroy = "oklch(0.577 0.245 27.325)"
     const update = "oklch(0.62 0.15 65)"
     expect(ratio(seen(update, "deuteranopia"), seen(destroy, "deuteranopia"))).toBeCloseTo(1.13, 1)
@@ -172,8 +168,6 @@ describe("each action's fill on the panel", () => {
 })
 
 describe("Update against Destroy for a deuteranope", () => {
-  // The case this was written for: the first light amber sat 1.13:1 from
-  // Destroy's red, and the dark one 1.55:1, so one read as the other.
   const gap = (modeVars: Record<string, string>) => {
     const vars = varsOf(modeVars)
     const update = resolveVar(bodyOf(ACTION_FILL.update), vars)

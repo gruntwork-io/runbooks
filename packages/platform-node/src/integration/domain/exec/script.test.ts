@@ -630,8 +630,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(logLines(result.log)).toEqual(["[DEBUG] debug-msg"])
   })
 
-  // Regression for #269: a function that logs and then prints a value must
-  // return only the value through $(...).
   it("log_* calls inside a function don't leak into its $(...) capture", () => {
     const result = runWrapped(
       `set -euo pipefail

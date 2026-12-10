@@ -282,8 +282,8 @@ describe("mergingFileSummaries", () => {
 })
 
 /**
- * The summary of `parts` as it was made before a folder's units were cut as
- * they come: every unit kept, each report applied to them last, and sorted.
+ * The summary of `parts` with every unit kept, each report applied to them
+ * last, and sorted.
  */
 const wholeOf = (parts: ReadonlyArray<FileSummary>): PlanSummary | null => {
   const units = new Map<string, PlanUnit>()

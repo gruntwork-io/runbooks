@@ -81,6 +81,7 @@ async function shown(answer: (payload: unknown) => unknown = saved) {
   return { main, control }
 }
 
+/** Streams `values`, then waits for the page to take them in. */
 const streamed = (main: FakeMain, tag: string, ...values: ReadonlyArray<unknown>) =>
   act(async () => {
     main.stream(tag, values)
@@ -177,7 +178,6 @@ describe("the AI Agent Access dialog", () => {
         headersFile: HEADERS_FILE,
       }),
     )
-    // The first code is the URL, as today's dialog's first command holds it.
     expect(dialog().querySelector("code")?.textContent).toBe(URL)
     expect(dialog().textContent).toContain("claude mcp add runbooks -- runbooks mcp --app")
     const configuration = JSON.parse(dialog().querySelector("pre")?.textContent ?? "")

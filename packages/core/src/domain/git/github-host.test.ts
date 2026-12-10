@@ -96,11 +96,6 @@ describe("tryNormalizeGitHubHost (STRICT — never falls back to github.com)", (
     expect(tryNormalizeGitHubHost("https://ghes.example.com/api/v3")).toBe("ghes.example.com")
   })
 
-  // KNOWN BUG (reported): the WHATWG URL parser accepts `;`, `,`, `'`, `*`
-  // etc. in a hostname, so the "strict" parse lets them through. Such a
-  // host reaches the CSP string (see electron/main/csp.test.ts) and any
-  // other place that trusts "strictly parsed" hosts. Marked `.failing` so
-  // the suite stays green until fixed; drop `.failing` with the fix.
   it("rejects hosts with characters that are not valid in a DNS name (; , ' *)", () => {
     expect(tryNormalizeGitHubHost("ghes.example.com;script-src")).toBeUndefined()
     expect(tryNormalizeGitHubHost("a.com,b.com")).toBeUndefined()

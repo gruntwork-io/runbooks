@@ -69,7 +69,6 @@ describe("openFileTail", () => {
     t.finish()
   })
 
-  // #594: finish read what was left of a log file in one go.
   it("reads a chunk at a time while its reader keeps up, on finish too, and goes on from there", () => {
     fs.writeFileSync(file, "")
     // The reader falls behind at each line, so each read takes one chunk.

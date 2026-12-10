@@ -357,7 +357,6 @@ describe("a word of a command a person pastes", () => {
     expect(unsafeShellWord("a\x1bb")).toBe(`it holds U+001B, ${control}`)
   })
 
-  // v0.35.0 put such a folder's name in the command as it was, a rainbow flag or a family.
   it("takes a word with U+200D where it joins two emoji, whatever is around it, as the window draws one emoji", () => {
     for (const sequence of JOINED)
       for (const fine of [sequence, `in${sequence}fra`, `${sequence}${sequence}`, `a ${sequence}.`])
@@ -443,7 +442,6 @@ describe("a word of a command a person pastes", () => {
     )
   })
 
-  // No test held a default-ignorable character that is neither control nor format.
   it("names a word it leaves out with each character a terminal or the window may hide marked, a default-ignorable one too", () => {
     expect(namedWord("a\u3164b\u034Fc\uFE00d", 40)).toBe("a<U+3164>b<U+034F>c<U+FE00>d")
     expect(namedWord("\u202Eevil\u0001", 40)).toBe("<U+202E>evil<U+0001>")

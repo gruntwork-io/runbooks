@@ -398,7 +398,6 @@ describe("Template's contract", () => {
   })
 
   it("shows a variable whose default is 64 KB of `{{`, never closed, as written, in one pass over it", async () => {
-    // Each `{{` was matched to a `}}` by a scan of the rest of the default, again at each read of it.
     const text = "{{".repeat(32 * 1024)
     const began = performance.now()
     const fields = await withSession(
@@ -415,7 +414,7 @@ describe("Template's contract", () => {
     )
     const millis = performance.now() - began
     expect(fields).toEqual([["note", { _tag: "Shown", value: text }]])
-    // Far above what it takes, and far below what it took.
+    // Far above what it takes.
     expect(millis).toBeLessThan(2_000)
   }, 300_000)
 
@@ -441,7 +440,7 @@ describe("Template's contract", () => {
       step: true,
       effects: ["files"],
     })
-    // Today's Generate is a button of the kit's default size, where Clone and Create Pull Request are small.
+    // Generate is a button of the kit's default size, where Clone and Create Pull Request are small.
     expect(asTask(view).labels).toEqual({
       run: "Generate",
       running: "Generating",
@@ -1922,8 +1921,6 @@ describe("Template's Update", () => {
   })
 })
 
-// A resumed session with a generated Template rendered again on open,
-// hooks included, with no click.
 describe("Template writes only when a person or an agent runs it", () => {
   it("renders nothing when the runbook opens, nor before it is trusted", async () => {
     const [renders, status] = await withSession(

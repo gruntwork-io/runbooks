@@ -342,9 +342,6 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
   }, 20_000)
 
-  // A worker that answers a render as one that stopped did before this
-  // reply was decoded (Rendered, with no text), and one that starts with a
-  // message no worker sends.
   it.each([
     [
       "a render",

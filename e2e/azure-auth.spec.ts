@@ -13,11 +13,6 @@
  * window's page gets from main, recorded where its preload gets it
  * (`recordReceivedByPage`), in the page, in what main writes to its
  * output, or in a file the app leaves in its user data folder.
- *
- * The old app's AzureAuth checks: electron/e2e/kitchen-sink.spec.ts's
- * AzureAuth renders with no errors, on the `sign-in` runbook here. The
- * kitchen sink's list of block ids is the kitchen sink's, which this row
- * does not port.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -72,7 +67,6 @@ test.describe("AzureAuth in the window", () => {
     await trust(page)
     const sp = blockOf(page, "sp")
 
-    // kitchen-sink: AzureAuth renders, its own title heading it, with no errors.
     await expect(sp.locator(".block-title")).toHaveText("Azure Authentication (Optional)")
     await expect(sp.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(sp.getByRole("alert")).toHaveCount(0)
@@ -178,7 +172,6 @@ test.describe("AzureAuth in the window", () => {
     expect(messages.filter((message) => secretsIn(message, secrets).length > 0)).toEqual([])
     expect(secretsIn(await page.content(), secrets)).toEqual([])
 
-    // Nor is any in what main wrote to its output, or in a file the app left.
     await app.close()
     expect(secretsIn(output(), secrets)).toEqual([])
     expect(filesHolding(userDataDir, secrets)).toEqual([])

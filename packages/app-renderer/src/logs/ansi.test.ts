@@ -2,9 +2,9 @@ import { describe, expect, it } from "bun:test"
 import { markedInvisible } from "@runbooks/core/protocol"
 import { shownText, stripAnsi, stripNonColorAnsi } from "./ansi.ts"
 
-// The escape sequences in a run's log. Today's tests (web/src/lib/logs.test.ts)
-// are their specification, and today's ANSI_REGEX, as main's draft #1748
-// fixes it, the oracle the scanner must agree with.
+// The escape sequences in a run's log. 0.35's tests are their specification,
+// and 0.35's ANSI_REGEX, as a draft fix has it, the oracle the scanner must
+// agree with.
 
 const ESC = "\u001b"
 const BEL = "\u0007"
@@ -22,16 +22,17 @@ const PR_1748 = new RegExp(
   "g",
 )
 
-/** Today's stripNonColorAnsi, from its CHARSET_REGEX and OSC_REGEX. */
+/** 0.35's stripNonColorAnsi, from its CHARSET_REGEX and OSC_REGEX. */
 const todayNonColor = (text: string) =>
   text
     .replace(new RegExp(String.raw`${ESC}[()*/+-].?`, "g"), "")
     .replace(new RegExp(String.raw`${ESC}\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)?`, "g"), "")
 
 /**
- * Today's shownText, from its regexes (ANSI_REGEX as #1748 has it), but for
- * one change: a line without colour shows without its escape sequences, as
- * today's LinkifiedText draws it, where today's search matched them.
+ * 0.35's shownText, from its regexes (ANSI_REGEX as the draft fix has it),
+ * but for one change: a line without colour shows without its escape
+ * sequences, as 0.35's LinkifiedText draws it, where 0.35's search matched
+ * them.
  */
 function todayShown(text: string): string {
   const cleaned = todayNonColor(text)
@@ -76,7 +77,6 @@ describe("stripAnsi", () => {
     expect(stripAnsi("\x1b(Breset")).toBe("reset")
   })
 
-  // main's draft #1748's cases.
   it("keeps the text of a link (OSC 8) ended by BEL or ST", () => {
     expect(stripAnsi("see \x1b]8;;http://a\x07docs\x1b]8;;\x07 end")).toBe("see docs end")
     expect(stripAnsi("see \x1b]8;;http://a\x1b\\docs\x1b]8;;\x1b\\ end")).toBe("see docs end")

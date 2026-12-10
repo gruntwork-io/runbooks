@@ -611,7 +611,7 @@ describe("DirPicker", () => {
       "/outside/Documents/notes.txt": "",
     }
     const links = {
-      // A link to a folder in the runbook's: not listed, as today's app lists none.
+      // A link to a folder in the runbook's: not listed.
       "/rb/envs/inside": "/rb/envs/prod",
       "/rb/envs/prod/away": "/outside/Documents",
       // A link out of the runbook's folder.
@@ -743,7 +743,7 @@ describe("DirPicker", () => {
       folders: Array.from({ length: kept }, (_, index) => long(index)),
       truncated: true,
     })
-    // A path deeper than 32 levels, today's `maxLevels`, lists 32.
+    // A path deeper than 32 levels lists 32.
     expect(MAX_LEVELS).toBe(32)
     const deep = Array.from({ length: 34 }, (_, index) => `d${index}`)
     const deepLevels = await levelsOf(

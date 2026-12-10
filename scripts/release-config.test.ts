@@ -104,8 +104,7 @@ function bodyOf(recipe: string): ReadonlyArray<string> {
 }
 
 describe("the justfile's packaging recipes", () => {
-  // The release workflow is the only uploader: electron-builder's own
-  // publish raced it with duplicate uploads of each artifact.
+  // The release workflow is the only uploader.
   it.each(["package", "package-local"])("%s never lets electron-builder publish", (recipe) => {
     const runs = bodyOf(recipe).filter(
       (line) => /\belectron-builder\b/u.test(line) && !line.trimStart().startsWith("#"),

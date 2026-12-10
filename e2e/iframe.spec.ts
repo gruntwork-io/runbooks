@@ -8,15 +8,14 @@
  * checks those guests. A page from the assets folder loads at the URL
  * the frame makes for the runbook's session, in the local partition.
  *
- * The old app's checks, from electron/e2e/iframe.spec.ts: the gate before
- * the page loads, the location in the title bar with a long host's end in
- * view, Reload once loaded, and Open in browser. Its checks of a loaded page (focus, new windows,
- * dialogs, navigation) are embeds.spec.ts's. Those of
- * electron/e2e/iframe-messaging.spec.ts are the picker's: the page gets
+ * The gate before the page loads, the location in the title bar with a
+ * long host's end in view, Reload once loaded, and Open in browser are
+ * checked here. The checks of a loaded page (focus, new windows, dialogs,
+ * navigation) are embeds.spec.ts's. The picker's: the page gets
  * the Inputs values, and again once they change; what it sets becomes the
- * block's outputs; and a frame inside it sets none. With this version's
- * changes: a sensitive value reaches the page `<redacted>`, the outputs
- * come once the page set every one, and Reload withdraws them.
+ * block's outputs; and a frame inside it sets none. A sensitive value
+ * reaches the page `<redacted>`, the outputs come once the page set every
+ * one, and Reload withdraws them.
  */
 import fs from "node:fs"
 import path from "node:path"

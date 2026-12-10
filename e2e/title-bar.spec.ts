@@ -1,5 +1,5 @@
 /**
- * The window's title bar, end to end, as today's app has it: the window
+ * The window's title bar, end to end: the window
  * has no frame (packages/app-main/src/system/theme.ts), and the page's
  * header is its title bar (packages/app-renderer/src/titleBar.tsx). On
  * macOS the traffic lights sit inset in it; on Windows and Linux Electron
@@ -190,7 +190,7 @@ test.describe("the window's title bar", () => {
 
   test("colors the window by the theme, from launch and at each change", async ({ launch }) => {
     const { app, page } = await launch({ settings: { theme: "dark" } })
-    // Today's: the page's own background, which shows before it paints.
+    // The page's own background, which shows before it paints.
     expect((await windowOf(app)).background).toBe("#1F1F1F")
     await menuOf(page).click()
     await page.getByRole("menuitemradio", { name: "Light" }).click()
@@ -242,7 +242,7 @@ test.describe("the window's title bar", () => {
     await expect(bar).toBeVisible()
   })
 
-  // The theme's lg breakpoint (packages/ui/src/theme.css), today's.
+  // The theme's lg breakpoint (packages/ui/src/theme.css).
   test('shows the step count and the "Session" label from 1250px wide, and neither at 1249px', async ({
     launch,
   }) => {

@@ -9,10 +9,8 @@ import { installDom } from "../testDom.ts"
 import { makeRunLogStore } from "./runLog.ts"
 import { blocksWithLogs, downloadLogs, logsZip, logsZipName } from "./zip.ts"
 
-// Every block's run log as one zip (zip.ts), as today's palette downloads
-// it (web/src/lib/logs.ts createLogsZipRaw, createLogsZipJson), from the
-// real store (runLog.ts) over a main that answers `GetBlock` from the runs
-// a test holds.
+// Every block's run log as one zip (zip.ts), from the real store (runLog.ts)
+// over a main that answers `GetBlock` from the runs a test holds.
 
 const uninstall = installDom()
 afterAll(uninstall)

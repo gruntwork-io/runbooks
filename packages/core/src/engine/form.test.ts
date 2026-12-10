@@ -162,7 +162,6 @@ describe("a markdown field", () => {
 })
 
 describe("an untouched tuple", () => {
-  // As today's form and `runbooks test` start one: what each element's box shows.
   it('starts with one element per position, false for a bool and "" for any other, its default over them, and is required while it holds no more', () => {
     const tuple = (name: string, rest: Omit<Partial<ToyField>, "type" | "items"> = {}) =>
       field(name, {
@@ -663,7 +662,7 @@ describe("a form's problems", () => {
       field("named", { default: '{{ define "x" }}a{{ end }}{{ template "x" }}' }),
       field("kept", { default: '{{ block "y" . }}b{{ end }}' }),
       field("tags", { type: "list", default: ["fixed", "{{ .Env }}-{{ .Env"] }),
-      // No `}}` at all: a plain default, as today's app reads one.
+      // No `}}` at all: a plain default.
       field("note", { default: "{{ .Env" }),
       field("labels", { type: "map", default: { "{{ if .Team }}": "owner" } }),
       field("zones", { default: "{{ range .Zones }}{{ . }}" }),
@@ -2209,7 +2208,6 @@ describe("a form's fields nobody edited", () => {
       tags: ["db"],
       token: "mine",
     })
-    // A secret edited stays one.
     expect(viewOf(resumed, "token")?.value).toEqual({ _tag: "Hidden" })
     // The one nobody edited, a secret too, is the runbook's now.
     const untouched = resumeValues(

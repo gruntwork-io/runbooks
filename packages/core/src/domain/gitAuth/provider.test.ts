@@ -826,8 +826,6 @@ describe("the git provider's detection", () => {
     expect(ci.seen.checks).toEqual([])
   })
 
-  // A refusal that read GITLAB_HOST alone
-  // passed, as no test set glab's other host variables over http://.
   it("reads each of glab's host variables for that refusal, prefixed or not, the first one set winning", async () => {
     const token = "fake-gitlab-token-0001"
     const lab = "gitlab.lab.example"
@@ -1398,7 +1396,7 @@ describe("a host typed at the host level", () => {
     expect(seen.checks).toEqual([])
   })
 
-  // Each was a host, so the token typed next went to it.
+  // Taken as a host, each would be where the token typed next goes.
   it("refuses a token pasted as a host, a dotless host but localhost, and one over DNS's limits, quoting none of it", async () => {
     const { provider, seen } = await open()
     // Built here, so no secret scanner reads a token in the source.
@@ -1528,9 +1526,7 @@ describe("a host typed at the host level", () => {
       started: [["Iv1.own", ["repo"], "ghes.acme.dev"]],
     })
     // Another host's app, github.com's own (a string oauthClientId on a
-    // block that pins no host), and none are not this host's. The words
-    // hold for each, where they named the block's
-    // oauthClientId as what was missing.
+    // block that pins no host), and none are not this host's.
     const refused = {
       first: [
         "invalidParams",

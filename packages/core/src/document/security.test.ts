@@ -1,9 +1,6 @@
 /**
- * The "MDX is literal only" security tests (baseline/security-tests.ts),
- * ported by name from src/remarkLiteralOnly.test.ts and
- * web/src/components/__tests__/MDXContainer.security.test.tsx. The renderer
- * no longer compiles MDX: the parser refuses the runbook, so no client gets
- * a document to show or run.
+ * The "MDX is literal only" security tests (baseline/security-tests.ts). The
+ * parser refuses the runbook, so no client gets a document to show or run.
  */
 import { describe, expect, it } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"

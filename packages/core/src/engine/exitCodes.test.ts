@@ -1,8 +1,7 @@
 /**
  * How a process task's run ends: the exit-code table, a
  * timeout and a stop, and what each does to the outputs and environment its
- * script wrote. The first four are named as today's
- * src/domain/exec/executor.test.ts tests.
+ * script wrote.
  *
  * | Exit              | Status  | Outputs and env | Satisfies `dependsOn` and `envFrom` |
  * | 0                 | success | published       | yes |

@@ -6,14 +6,12 @@
  * variables, and saves the setting. A relaunch trusts it from start, and
  * Remove stops trusting it (packages/app-main/src/system/trust.ts,
  * customCaChoice.ts; packages/app-renderer/src/system/customCaDialog.tsx).
- * New: the dialog lists what main trusts, though the file is removed after
+ * The dialog lists what main trusts, though the file is removed after
  * it was chosen.
  *
- * Ported from the old app's electron/e2e/custom-ca.spec.ts. As there, the
- * first launch opens the dialog from the Header's Menu, and the second
- * from the native menu's item. The old dialog shows the path shortened
- * (~/...); this app's shows it in full, and in full on hover too,
- * which is what both check.
+ * The first launch opens the dialog from the Header's Menu, and the second
+ * from the native menu's item. The dialog shows the path in full, and in
+ * full on hover too, which is what both check.
  */
 import { X509Certificate } from "node:crypto"
 import fs from "node:fs"

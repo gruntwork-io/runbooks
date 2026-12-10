@@ -217,7 +217,6 @@ test.describe("GitPullRequest in the window", () => {
       await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         `Opened pull request #7: ${github.web}/acme/infra/pull/7`,
       )
-      // The token is nowhere in the block, its log, form and outputs.
       await expect(pr).not.toContainText(TOKEN)
       await expect(pr.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText([
         "PR_ID",
@@ -264,7 +263,7 @@ test.describe("GitPullRequest in the window", () => {
       ).toHaveCount(0)
 
       // Git Push runs it again on that branch: the new commit goes to the open request, which the
-      // block then gives, as today's app does. Until the change, there is nothing new to commit.
+      // block then gives. Until the change, there is nothing new to commit.
       const pushSummary = pr.getByRole("button", { name: "What will Git Push commit?" })
       await pushSummary.click()
       await expect(pr).toContainText(
@@ -307,7 +306,6 @@ test.describe("GitPullRequest in the window", () => {
           `Bearer ${TOKEN}`,
         ],
       ])
-      // Nor in the block after the second run, or in what the app printed.
       await expect(pr).not.toContainText(TOKEN)
       expect(output()).not.toContain(TOKEN)
 
@@ -389,7 +387,6 @@ test.describe("GitPullRequest in the window", () => {
       await expect(block("github")).not.toBeInViewport()
       await link.click()
       await expect(block("github")).toBeInViewport()
-      // The token went to GitHub's stand-in alone, and is nowhere in the block.
       await expect(pr).not.toContainText(TOKEN)
     } finally {
       await github.close()
@@ -582,7 +579,6 @@ test.describe("GitPullRequest's Labels in the window", () => {
       await page.keyboard.press("Escape")
       await expect(picker).toHaveText("1 selected")
 
-      // The pull request carries the one picked.
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
       await expect(pr).toHaveAttribute("data-outcome", "success")
@@ -778,9 +774,6 @@ async function twoRequests(testInfo: TestInfo, answer: Answer) {
   }
 }
 
-// A second PR/MR block on a page shows its own log, status and request, not
-// the first one's, and registers its own outputs. Each state asserted here
-// was first read from the app's engine on the same runbook.
 test.describe("Two GitPullRequest blocks on one page", () => {
   test("each shows only its own log, status, request and outputs, the second run while the first waits for GitHub", async ({
     launch,

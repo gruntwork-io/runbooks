@@ -860,13 +860,11 @@ describe("the MCP tools", () => {
     expect(run).toMatch(
       /`ahead: true`[^]*only as your own explicit answer to any question the block may ask/,
     )
-    // An Update refused for a change a person made: where no window is open the agent can only put the files back, and beside it the person can Update there.
     expect(run).toContain("OutputChanged means nothing was written")
     expect(run).toMatch(/No window is open for the person to Update in: put the files back/)
     expect(window.of("run_block")).toContain("OutputChanged means nothing was written")
     expect(window.of("run_block")).toMatch(/they can Update in the window/)
     expect(window.of("run_block")).not.toMatch(/put the files back/)
-    // The two refusals of an Update while the block shows none rendered: it is still checking, or the check failed.
     for (const said of [headless, window])
       expect(said.of("run_block")).toMatch(
         /While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged/,
@@ -1458,7 +1456,7 @@ describe("the MCP tools", () => {
           "TookTooLong",
         ])
           expect(schema).toContain(`"${state}"`)
-        // A form's folders and a block's preview are view data now, with no key of their own.
+        // A form's folders and a block's preview are view data, with no key of their own.
         expect(schema).not.toContain('"folders"')
         expect(schema).not.toContain('"preview"')
       }
@@ -2188,7 +2186,6 @@ describe("the MCP tools", () => {
       expect(whole.structured?.error.chars).toBeGreaterThan(MCP_LIMITS.maxResultChars)
       const page = await call(mcp, "get_block", { session, block: "loud", logLimit: 10 })
       expect(page.structured?.result.log.lines).toHaveLength(10)
-      // An agent reads when each line was taken, as ISO text.
       expect(page.structured?.result.log.lines[0]?.at).toMatch(
         /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
       )

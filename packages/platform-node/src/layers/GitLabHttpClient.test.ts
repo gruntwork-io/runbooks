@@ -700,8 +700,7 @@ describe("GitLabHttpClient.createPullRequest", () => {
   })
 })
 
-// Since 0.34.0 (main's #1602) the app takes the request already open
-// from the branch.
+// A run takes the request already open from its branch.
 describe("GitLabHttpClient.findOpenPullRequest", () => {
   /** A merge request as GitLab lists one: open, from the project's runbook/123 into its main. */
   const mr = (over: Record<string, unknown> = {}) => ({
@@ -1170,7 +1169,7 @@ describe("GitLabHttpClient — repository browser", () => {
     ])
   })
 
-  // A path of "..", escaped whole, was the dot segment "..".
+  // Escaped whole, a path of ".." would stay the dot segment "..".
   it.each([
     ["..", "..", "..%2F.."],
     [".", "", ".%2F"],
@@ -1229,8 +1228,9 @@ describe("GitLabHttpClient over a replaced origin resolver", () => {
   })
 })
 
-// fetch follows a redirect anywhere, and Bun and Node send PRIVATE-TOKEN on to the new origin,
-// so a host answering 401 and then 302 to http://127.0.0.1 would get the token in plaintext.
+// fetch follows a redirect anywhere by default, and Bun and Node send PRIVATE-TOKEN on to the
+// new origin, so a host answering 401 and then 302 to http://127.0.0.1 would get the token in
+// plaintext.
 describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
   const TOKEN = "fake-gitlab-token-0001"
   const USER = { id: 1, username: "tanuki", name: "Tanuki" }
@@ -1251,8 +1251,8 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  // A check of scheme and host alone
-  // passed, as no redirect here went to another port on the same host.
+  // otherHost is another port on the forge's own host: a check of scheme and host alone would
+  // pass it.
   it("sends the token nowhere a 401's PRIVATE-TOKEN retry is redirected: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const overHttp = started(() => json(USER), { tls: false })

@@ -586,7 +586,7 @@ describe("Inputs", () => {
     expect(await openErrors('<Inputs id="config" />')).toEqual([
       ["config", [["badChildren", 1, neither]]],
     ])
-    // Unfenced, the YAML is markdown, as today's app says.
+    // Unfenced, the YAML is markdown.
     expect(await openErrors('<Inputs id="config">\nvariables:\n  - name: a\n</Inputs>')).toEqual([
       ["config", [["badChildren", 1, neither]]],
     ])
@@ -695,7 +695,7 @@ describe("Inputs", () => {
         expect(own).toMatchObject({ class: "form", step: false, nestedIn: 0 })
         yield* s.set("own", { Region: "eu-west-1" })
         expect(yield* s.shown("deploy")).toBe("Region=eu-west-1")
-        // Another block that reads it gets its values live too, as today.
+        // Another block that reads it gets its values live too.
         expect(yield* s.shown("later")).toBe("Region=eu-west-1")
       }),
     )
@@ -742,7 +742,7 @@ describe("Inputs", () => {
     ].join("\n\n")
     const runs = await withSession(runbook, (s) =>
       Effect.gen(function* () {
-        // As today's Inputs: the form is submitted while its default waits, and its reader waits for it.
+        // The form is submitted while its default waits, and its reader waits for it.
         expect(yield* s.status("config")).toEqual({ _tag: "Idle" })
         expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
         expect(yield* s.status("deploy")).toEqual({
@@ -1211,6 +1211,7 @@ describe("Inputs regex rules match each value once, and within a budget of work"
             const error = (yield* s.errors("config"))["Account"]
             return { error, millis: performance.now() - start }
           })
+        // 400 characters: under MAX_MATCH_WORK for this pattern, so it is matched.
         const short = yield* errorOf(`${"a".repeat(399)}b`)
         expect(short.error).toBeUndefined()
         const long = yield* errorOf("a".repeat(100_000))

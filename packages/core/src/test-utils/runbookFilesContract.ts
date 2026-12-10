@@ -253,7 +253,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         expect(file.hash).not.toBe(folder.hash)
       })
 
-      // Leaving out every dotfile, or only `.git`, fails no other test.
       it("gives a run each file's text under its path, dotfiles too, and leaves out each version control folder", async () => {
         const kept = {
           "templates/.config/lint.yml": "rules: []\n",

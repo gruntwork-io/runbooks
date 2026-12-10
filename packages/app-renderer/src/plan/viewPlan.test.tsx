@@ -3292,7 +3292,6 @@ describe("ViewPlan", () => {
       expect(await navigator.clipboard.readText()).toBe("subscriptions/staging")
     })
 
-    // As today's title bar and View Plan copy buttons (CopyIconButton.tsx).
     it("says what a copy button copies on hover", async () => {
       const { user } = renderPlan()
       const unit = await openUnit(user, "subscriptions/staging")
@@ -3321,8 +3320,7 @@ describe("ViewPlan", () => {
       expect(classesOf(copy.querySelector("svg"))).not.toContain("text-success")
     })
 
-    // Where today's says nothing when the clipboard refuses, the window's copy
-    // buttons say why (@runbooks/ui/clipboard).
+    // The window's copy buttons say why (@runbooks/ui/clipboard).
     it("says why when the clipboard takes nothing", async () => {
       Object.defineProperty(navigator, "clipboard", {
         value: {
@@ -3453,7 +3451,6 @@ describe("ViewPlan", () => {
 // stays when the panel is folded. Whether a plan is restored is the engine's to
 // say (the view's `fromEarlierRun`); the panel only shows what it is told.
 describe("ViewPlan from an earlier run", () => {
-  // Today's words, with a colon where today's have a dash.
   const BADGE = "From an earlier run: run again to refresh"
 
   /** The stack's plan, from an earlier run or not: the view's flag is there only when it is. */
@@ -3489,7 +3486,6 @@ describe("ViewPlan from an earlier run", () => {
     expect(classesOf(within(badge).getByText(BADGE))).toContain("whitespace-nowrap")
   })
 
-  // Today's words (EarlierRunBadge.tsx), which a hover says in full.
   it("says in its title why the plan may be out of date", () => {
     renderRestored(true)
 

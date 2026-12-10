@@ -507,7 +507,6 @@ describe("a sign-in step, as the engine answers", () => {
       Effect.sync(() => (moved ? ready : startingOver)),
       ({ after }) => {
         asked.push(after)
-        // None comes after event 6.
         if ((after ?? 0) >= 6) return Effect.never
         moved = true
         return Effect.succeed(

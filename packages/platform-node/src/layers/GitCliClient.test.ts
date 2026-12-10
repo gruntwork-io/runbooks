@@ -908,6 +908,8 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     )
     for (const step of steps) git(root, ...step.args)
 
+    // An edit to a tracked file outside the cone, and new files outside and
+    // inside it.
     fs.mkdirSync(path.join(work, "modules", "eks"), { recursive: true })
     fs.writeFileSync(path.join(work, "modules", "eks", "main.tf"), "# eks, edited\n")
     fs.mkdirSync(path.join(work, "live"))
@@ -2568,7 +2570,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   beforeAll(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-githttp-"))
 
-    // The remote: a bare repo that allows pushes over HTTP.
     const bare = path.join(root, "server", "repo.git")
     fs.mkdirSync(bare, { recursive: true })
     git(bare, "init", "--bare")
@@ -2704,8 +2705,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
   }, 30_000)
 
   it("pushes with the fresh token when the remote URL still carries an old one", async () => {
-    // Checkouts cloned before tokens stopped going into the URL keep a stale
-    // one in .git/config; the push must authenticate with the current token.
     const work = path.join(root, "push-stale")
     git(root, "clone", path.join(root, "server", "repo.git"), work)
     git(
@@ -2864,7 +2863,7 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
   it("strips a token embedded in the origin URL from getInfo and getRemoteUrl", async () => {
     // A checkout cloned elsewhere with the token in its URL; what the layer
-    // returns reaches the renderer (git:local-repo, workspace:tree).
+    // returns reaches the renderer.
     const work = path.join(root, "polluted")
     git(root, "clone", path.join(root, "server", "repo.git"), work)
     git(

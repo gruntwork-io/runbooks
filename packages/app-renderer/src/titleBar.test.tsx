@@ -272,7 +272,7 @@ describe("the title bar", () => {
     // The session's part shows as ever.
     expect(screen.getByTestId("session-name").textContent).toBe("brave-badger")
     cleanup()
-    // On Windows, a drive's root names the drive, as today's.
+    // On Windows, a drive's root names the drive.
     await barOf(renaming(), {}, { path: "C:\\runbook.mdx" })
     expect(screen.getByTestId("runbook-name").textContent).toBe("C:")
     cleanup()
@@ -363,6 +363,7 @@ describe("the session's name", () => {
     await barOf(main, { name: "brave-badger" })
     await user.click(nameButton())
     expect(document.activeElement).toBe(field())
+    // The click selects the name, so typing replaces it.
     await user.keyboard("Prod Deploy")
     expect(field()).toHaveProperty("value", "prod deploy")
     await user.keyboard("{Enter}")

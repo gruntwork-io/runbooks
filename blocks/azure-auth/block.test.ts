@@ -1760,7 +1760,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       }),
     )
     expect(seen.asked._tag).toBe("AwaitingApproval")
-    // The card names the tenant the sign-in is for.
     expect(seen.card).toEqual({
       approval: expect.any(String),
       block: blockId("azure"),
@@ -1843,7 +1842,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       { level: "tenant", ids: [CONTOSO, FABRIKAM] },
     ])
     expect(seen.rows?.[1]?.status).toBe("needsMfa")
-    // From billing's first answer on, no row was unchecked.
     const first = seen.statuses.findIndex((rows) => rows[1] === "needsMfa")
     expect(seen.statuses.slice(first).flat()).not.toContain("unchecked")
   })
@@ -2403,7 +2401,6 @@ describe("AzureAuth against the fake", () => {
     expect(ready.outputs).toEqual(
       shown({ AZURE_TENANT_ID: CONTOSO, AZURE_SUBSCRIPTION_ID: WORKLOAD }),
     )
-    // Its own title heads it.
     expect(document.blocks[0]).toMatchObject({
       _tag: "Configured",
       class: "credential",

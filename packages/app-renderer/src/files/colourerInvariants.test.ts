@@ -271,7 +271,7 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
   const addAsk = () => {
     const pageIndex = Math.floor(random() * pages.length)
     const k = asks.length
-    // Without `unique`, texts repeat on purpose.
+    // Without `unique`, texts repeat.
     const text = unique ? `u${k}\n` : `t${Math.floor(random() * 6)}\n`
     const ask: AskRecord = {
       k,

@@ -1,18 +1,15 @@
 /**
- * The command palette in the window, end to end: today's checks
- * (electron/e2e/command-palette.spec.ts) on a runbook with a few sections
- * far enough apart that the last starts off screen. The Header menu's
+ * The command palette in the window, end to end, on a runbook with a few
+ * sections far enough apart that the last starts off screen. The Header menu's
  * item opens it; Jump to section scrolls the runbook, and so does typing
  * a heading's name; the last row and Find in page hand the focus to the
  * find bar. View > Command Palette… opens and closes it, and Escape
  * closes it; a theme command applies.
  *
- * The old spec opens the palette by the menu item, as Cmd/Ctrl+K would,
- * since there the native accelerator is the only binding. This app's
- * window has the shortcut itself, so these open it by the key and keep
- * the menu item's check, and they add that the key toggles it, and that
- * Go to chapter… and Jump to section follow the chapter shown (index line
- * 1229). The page's Content-Security-Policy refuses nothing meanwhile: a
+ * These open it by the key, check the menu item, and check that the key
+ * toggles it, and that
+ * Go to chapter… and Jump to section follow the chapter shown. The page's
+ * Content-Security-Policy refuses nothing meanwhile: a
  * modal dialog's or menu's `<style>` would be refused.
  */
 import fs from "node:fs"
@@ -87,7 +84,7 @@ test.describe("Command palette", () => {
     expect(await refused()).toEqual([])
   })
 
-  /** View > Command Palette…, the system package's menu item, by today's id. */
+  /** View > Command Palette…, the system package's menu item, by its id. */
   const clickPaletteMenuItem = () =>
     runInMain(
       app,

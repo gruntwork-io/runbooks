@@ -197,8 +197,6 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(filesIn(out)).toEqual({ "hello.txt": "Hello, world!\n" })
   })
 
-  // The cold path passed --no-shell but not --no-hooks, so a `hooks:`
-  // command ran.
   it("never runs a template's hooks, before or after", async () => {
     const config = [
       "variables: []",
@@ -246,8 +244,7 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(filesIn(out)).toEqual({ "a.txt": "a\n", "sub/d.txt": "d\n" })
   })
 
-  // The check reads only the names that
-  // hold `{{`, so a link already in the output folder led a plain name out.
+  // The check reads only the names that hold `{{`.
   describe("renders only into an output folder that is empty or not there yet", () => {
     it("refuses one that holds a link, naming it, before a plain name is written through the link", async () => {
       const { root, out, result } = await render(
@@ -910,10 +907,8 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     }, 60_000)
   })
 
-  // A block output's value holding `{{ }}` was evaluated: the CLI renders
-  // every var-file value and map key as a
-  // template, and `outputs` reached it verbatim, so a value a script
-  // published could call `env` or `include` any file.
+  // The CLI renders every var-file value and map key as a template, so a
+  // value a script published could call `env` or `include` any file.
   describe("gives a template every value as data, never as a template", () => {
     /** The file a `shell` value would make, were it run. */
     const MARKER = path.join(os.tmpdir(), `runbooks-shell-marker-${process.pid}`)

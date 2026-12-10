@@ -492,6 +492,7 @@ describe("planLines", () => {
     expect(lines).toContain('~ "k8s.io/role" = "a" -> "b"')
     expect(lines).toContain('~ "q\\"t" = "q" -> "s"')
     expect(lines).toContain('~ "" = "e" -> "f"')
+    // No line nests on the key's dot.
     expect(lines.join("\n")).not.toMatch(/~ k8s = |~ io\/role = /)
   })
 

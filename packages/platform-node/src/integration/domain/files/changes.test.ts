@@ -240,9 +240,7 @@ describe("summarizing a repository's changes with real git", () => {
     })
   })
 
-  // The summary is asked for every 3 seconds. Diffing 500 modified files of
-  // 400 KB in JavaScript took 43 seconds and over a gigabyte for each answer,
-  // where git counts them itself in a fraction of a second.
+  // The summary is asked for every 3 seconds.
   it("counts the lines of the tracked files from git's counts, reading no committed text and no file, and as the tab does", async () => {
     const count = 60
     const paths = Array.from({ length: count }, (_, i) => `big${String(i).padStart(2, "0")}.txt`)
@@ -271,7 +269,7 @@ describe("summarizing a repository's changes with real git", () => {
   }, 120_000)
 
   // A file git has no counts for yet is counted by its lines, as git counts
-  // a file it adds: 720 KB of 40,000 lines and 18 KB of 1,000 counted 1,000.
+  // a file it adds.
   it("counts the lines of untracked files, large ones too, as git counts them once they are added, a binary one with none", async () => {
     nodeFs.writeFileSync(at("repo", "large.log"), "a line of a long log\n".repeat(40_000))
     nodeFs.writeFileSync(at("repo", "small.log"), "a line of a short log\n".repeat(1_000))

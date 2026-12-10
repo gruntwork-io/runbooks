@@ -225,7 +225,6 @@ describe("GitPullRequest's view asks for the repository's labels", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     expect(look.asked).toHaveLength(2)
     expect(look.asked[1]?.request).toEqual({ _tag: "Labels" })
-    // Loading again, with no note.
     expect(given()).toEqual({ placeholder: "Loading labels..." })
     expect(screen.queryByText(/Couldn't list/)).toBeNull()
     act(() => look.asked[1]?.done(replied({ _tag: "Labels", names: ["bug"], truncated: false })))
@@ -453,8 +452,6 @@ describe("GitPullRequest's view draws what the request would commit", () => {
     expect(span("3")?.className).not.toMatch(/text-(success|destructive)/)
   })
 
-  // Earlier versions (web/src/components/mdx/GitPullRequest/components/PRForm.tsx
-  // at v0.35.0) left out a side of zero, and the parentheses when both were.
   it("says only the side of the lines that is not zero, and no parentheses when neither is, as earlier versions did", () => {
     const sentence = (counts: { additions: number; deletions: number }, files = 1) => {
       opened(changes({ files, counted: files, ...counts }))
@@ -823,7 +820,6 @@ describe("GitPullRequest's view draws the request a run opened in the form's pla
     expect(said).toStartWith(
       "Git Push will commit and push 4 files (+3) to the runbook/1764400000 branch. Review your changes in the Changed files tab of the workspace panel.",
     )
-    // Every name is listed: no "more".
     expect(said).not.toContain("more")
     const items = screen.getByRole("list", { name: "Files Git Push will commit" })
     expect([...items.querySelectorAll("li")].map((item) => item.textContent)).toEqual([

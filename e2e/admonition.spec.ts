@@ -9,13 +9,6 @@
  * again, in that runbook only: the settings file keeps the hide. Its
  * text, and a task's title, show the values of the form they read, a
  * sensitive one as <redacted>, and a value's markdown as text.
- *
- * The old app's Admonition checks run on the `types` runbook:
- * electron/e2e/kitchen-sink.spec.ts ("renders all admonition types",
- * "danger admonition has confirmation button"), web/e2e/admonition.spec.ts
- * ("shows the lists in an admonition's body with their bullets and
- * numbers") and electron/e2e/long-paths.spec.ts's admonition (a long path
- * wraps inside its box).
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -47,7 +40,6 @@ test.describe("Admonition in the window", () => {
     const { page } = await launch({ args: [testdata("types")] })
     await expectCleanRunbook(page)
 
-    // kitchen-sink: renders all admonition types.
     for (const text of [
       "This is a note admonition",
       "This is an info admonition",
@@ -80,7 +72,7 @@ test.describe("Admonition in the window", () => {
     await expect(untitled.locator("strong")).toHaveText("pricing")
     await expect(page.getByText("A note without an id.")).toBeVisible()
 
-    // web/e2e/admonition.spec.ts: the lists in its markdown keep their bullets and numbers.
+    // The lists in its markdown keep their bullets and numbers.
     const bullets = untitled.locator("ul")
     const numbers = untitled.locator("ol")
     await expect(bullets.getByRole("listitem")).toHaveText([
@@ -103,7 +95,7 @@ test.describe("Admonition in the window", () => {
     await expect(described).toContainText("A formatted titleRead the guide first.")
     await expect(page.getByText("This markdown isn't shown.")).toHaveCount(0)
 
-    // long-paths.spec.ts: a long path wraps inside its note, which stays inside the runbook.
+    // A long path wraps inside its note, which stays inside the runbook.
     const long = noteOf(page, "long_path")
     await expect(long).toContainText("/very/long/path/")
     const fits = await long.evaluate((element) => {
@@ -116,7 +108,6 @@ test.describe("Admonition in the window", () => {
     })
     expect(fits).toEqual({ inside: true, within: true })
 
-    // kitchen-sink: danger admonition has confirmation button.
     await expect(page.getByRole("button", { name: "I understand the risks" })).toBeVisible()
   })
 
@@ -140,7 +131,7 @@ test.describe("Admonition in the window", () => {
         .evaluate((element) => element.getBoundingClientRect().height),
     ).toBe(0)
 
-    // Confirming disables the button, then fades the note out over a second, as the old app's did.
+    // Confirming disables the button, then fades the note out over a second.
     const danger = noteOf(page, "a_danger")
     const confirm = danger.getByRole("button", { name: "I understand the risks" })
     await expect(danger).toHaveCSS("transition-duration", "1s")
@@ -244,7 +235,7 @@ test.describe("Admonition in the window", () => {
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     const noType = page.locator("#runbook-block-no_type")
-    // Its tag names the frame, as the header shows no tag, as today's.
+    // Its tag names the frame, as the header shows no tag.
     await expect(noType).toHaveAttribute("aria-label", "<Admonition> block")
     await expect(noType.getByLabel("Configuration errors", { exact: true })).toHaveText(
       "Line 6: <Admonition> needs the `type` prop.",

@@ -2290,8 +2290,6 @@ describe("engine protocol", () => {
     expectTypeOf<Exclude<Approval["action"], "run">>().toExtend<CredentialAction["_tag"]>()
   })
 
-  // A new credential action in neither list would skip an agent's approval, and nothing else
-  // fails the build.
   it("puts each credential action in one of the lists, waits for approval or never waits, and none in both", () => {
     type Waits = (typeof APPROVED_CREDENTIAL_ACTIONS)[number]
     type NeverWaits = (typeof NEVER_WAITING_CREDENTIAL_ACTIONS)[number]

@@ -12,8 +12,7 @@ import {
   startMatch,
 } from "./logSearch.ts"
 
-// Search in a run's log. Today's tests (web/src/lib/logSearch.test.ts) are
-// their specification; logView.test.tsx searches from the view.
+// Search in a run's log; logView.test.tsx searches from the view.
 
 /** When the lines were taken: no test reads it. */
 const AT = DateTime.makeUnsafe(0)
@@ -65,8 +64,8 @@ describe("findLogMatches", () => {
   })
 
   it("matches the line at a place, whichever line is there now", () => {
-    // Today's: a progress line that replaced another. Here, a new run's line
-    // at the place an earlier run's was: nothing is kept from the earlier one.
+    // A new run's line at the place an earlier run's was: nothing is kept from
+    // the earlier one.
     const first = lines("10% done", "nothing")
     expect(findLogMatches(first, 0, queryPattern("done", PLAIN)).matches).toHaveLength(1)
     const replaced = [first[0]!, ...lines("20% done, done")]

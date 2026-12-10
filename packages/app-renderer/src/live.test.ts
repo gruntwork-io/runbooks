@@ -1029,6 +1029,7 @@ describe("the window following a session", () => {
             main.stream("Events", [
               event({ _tag: "BlockStatusChanged", block: "build", status: { _tag: "Running" } }),
             ])
+            // The next state shown is the event's: the theme change showed none.
             expect(statusOf(yield* next, "build")).toBe("Running")
             expect(blocksRead(main)).toEqual(["deploy", "config", "build", "build"])
           }),

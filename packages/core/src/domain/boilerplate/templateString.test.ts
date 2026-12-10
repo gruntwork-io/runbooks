@@ -64,13 +64,12 @@ describe("isTemplateString", () => {
   })
 
   it("reads 128 KB of `{{`, no `}}` after any, in one pass over it", () => {
-    // Each `{{` was matched to a `}}` by a scan of the rest of the text, about 5 s.
     const text = "{{".repeat(65_536)
     const began = performance.now()
     const template = isTemplateString(text)
     const millis = performance.now() - began
     expect(template).toBe(false)
-    // Far above what it takes, and far below what it took.
+    // Far above what it takes.
     expect(millis).toBeLessThan(2_000)
   })
 })

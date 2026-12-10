@@ -19,9 +19,7 @@ import { makeRunLogStore } from "./runLog.ts"
 // A task's log view (logView.tsx), as the person reads, searches, scrolls
 // and jumps through its log, in a jsdom page (testDom.ts). Its whole log comes from
 // the real store (runLog.ts), over a main that answers `GetBlock` from the
-// log a test holds. Today's log view's tests
-// (web/src/components/mdx/_shared/components/__tests__/ViewLogsSearch.test.tsx)
-// are its specification.
+// log a test holds.
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -1039,7 +1037,7 @@ describe("a task's log's View Logs bar", () => {
       expect(expanded()).toBe("true")
       expect(document.activeElement).toBe(logInput())
 
-      // And Search logs opens a collapsed log, as today's.
+      // And Search logs opens a collapsed log.
       await user.click(bar())
       await user.click(button("Search logs"))
       expect(expanded()).toBe("true")
@@ -1305,8 +1303,8 @@ describe("a task's log download", () => {
 })
 
 describe("a task's log's Show in logs (showLinesWith)", () => {
-  // Today's ViewLogsSearch.test.tsx, "ViewLogs showLinesWith": View Plan's
-  // Show in logs asks the log for a unit's lines by its Terragrunt prefix.
+  // View Plan's Show in logs asks the log for a unit's lines by its
+  // Terragrunt prefix.
   /** A Terragrunt run --all plan's log: every unit's lines tagged with it, one in color. */
   const STACK = [
     "13:01:39.163 INFO   The following units will be run",

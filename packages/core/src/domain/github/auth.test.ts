@@ -57,9 +57,8 @@ describe("detectTokenType", () => {
 })
 
 describe("detectEnvCredentials", () => {
-  // Precedence GITHUB_TOKEN > GH_TOKEN is the golang-tested order
-  // (beta-v0.9.0 api/remote_token_test.go) — gh itself prefers GH_TOKEN, the
-  // divergence is made visible via shadowedVar instead of flipped.
+  // Precedence is GITHUB_TOKEN > GH_TOKEN; gh itself prefers GH_TOKEN, so the
+  // divergence is made visible via shadowedVar.
   it("returns GITHUB_TOKEN when set", async () => {
     const layer = makeTestEnvironment({ GITHUB_TOKEN: "ghp_test123" })
     const result = await Effect.runPromise(detectEnvCredentials().pipe(Effect.provide(layer)))

@@ -190,7 +190,7 @@ describe("which characters are invisible", () => {
     },
   )
 
-  // A joiner that is in no emoji sequence is as invisible as it was: a font draws the characters around it as
+  // A joiner that is in no emoji sequence is invisible: a font draws the characters around it as
   // separate pictures, and it can sit unseen in a name. Of the 2,848 characters that are Extended_Pictographic,
   // 1,453 are no emoji (a copyright sign, a trade mark sign, an arrow, a reserved code point), so two of them are no sequence.
   it.each([
@@ -319,14 +319,14 @@ describe("which characters are invisible", () => {
     expect(markedOneLine(tagged("usca"))).toBe(markedInvisible(tagged("usca")))
   })
 
-  // The tag characters are marked on their own, as they were, and the joiner after them is in no sequence.
+  // The tag characters are marked on their own, and the joiner after them is in no sequence.
   it("marks the tag characters between an emoji and a joiner, and the joiner", () => {
     expect(markedInvisible(`${SMILE}\u{E0067}${ZWJ}${SMILE}`)).toBe(
       `${SMILE}[U+E0067][U+200D]${SMILE}`,
     )
   })
 
-  // U+FE0F, a keycap and a regional-indicator flag hold no joiner or tag: their rule is as it was.
+  // U+FE0F, a keycap and a regional-indicator flag hold no joiner or tag.
   it("is as it was for a lone U+FE0F, a keycap and a regional-indicator flag", () => {
     const flag = String.fromCodePoint(0x1f1ec, 0x1f1e7)
     for (const text of ["1\uFE0F\u20E3", flag, "\u2764\uFE0F", `x${flag}y`, "#\uFE0F\u20E3"])
@@ -434,8 +434,7 @@ describe("which characters are invisible", () => {
     }
   })
 
-  // The look back from a joiner over its skin tones read the whole run at each of its characters: 80,000 took 3 s,
-  // 400,000 more than a minute. A joiner after them is in no sequence but a woman's, and is marked.
+  // A joiner after them is in no sequence but a woman's, and is marked.
   it("reads a long run of skin tones before a joiner once, so a text of 400,000 is marked within a test's time", () => {
     const tone = String.fromCodePoint(0x1f3fd)
     const text = `${SMILE}${tone.repeat(400_000)}${ZWJ}${SMILE}`
@@ -740,9 +739,7 @@ describe("where a text's invisible characters are", () => {
     ])
   })
 
-  // The scan looked for the next line break from each
-  // character it found, so 1 MiB of them on one line took 16 s. A script
-  // file holds up to LIMITS.maxScriptChars.
+  // A script file holds up to LIMITS.maxScriptChars.
   it("reads a long line of them once, so the last of 1 MiB on one line is found within a test's time", () => {
     const found = Array.from(invisibleCharactersIn("\u200B".repeat(1_048_576) + "\nx\u200B"))
     expect(found.length).toBe(1_048_577)

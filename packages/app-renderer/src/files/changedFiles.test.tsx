@@ -305,7 +305,7 @@ describe("a repository's changed files", () => {
       await userEvent.click(within(card("main.tf")).getByRole("button", { name: "Copy file path" }))
       expect(copied).toEqual(["main.tf"])
       expect((await within(card("main.tf")).findByRole("status")).textContent).toBe("Copied")
-      // As today's: the button's icon is a check mark for a moment, and no word shows.
+      // The button's icon is a check mark for a moment, and no word shows.
       const icon = () =>
         within(card("main.tf"))
           .getByRole("button", { name: "Copy file path" })

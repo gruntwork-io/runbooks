@@ -1,8 +1,7 @@
 /**
  * The folders a run uses: the engine sets each, no command names one, and a
- * path a task names stays inside its root. The clone tests are today's
- * `electron/main/ipc/path-guard.test.ts` ones, by name; those that need a
- * real symbolic link run against the real filesystem in platform-node.
+ * path a task names stays inside its root. The tests that need a real
+ * symbolic link run against the real filesystem in platform-node.
  */
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Layer, Option, Schema, Stream } from "effect"
@@ -274,8 +273,7 @@ describe("a clone's target", () => {
     )
   })
 
-  // A GitPullRequest's empty Base Branch is the branch its clone checked out,
-  // as in today's app.
+  // A GitPullRequest's empty Base Branch is the branch its clone checked out.
   it("gives a task that names it the branch its latest run said it checked out, and none when it said none", async () => {
     const runbook = [
       '<Clone id="clone" label="clone" localPath="infra" branch="release/1.2" />',

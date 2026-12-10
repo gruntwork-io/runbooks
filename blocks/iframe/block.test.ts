@@ -31,7 +31,6 @@ const blockId = Schema.decodeSync(BlockId)
 
 interface Opened {
   readonly document: DocumentView
-  /** What the window is sent for the block with id `block`. */
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
   readonly session: Effect.Effect<SessionView, unknown>
   readonly client: Effect.Success<ReturnType<typeof makeInProcessClient>>
@@ -354,7 +353,7 @@ describe("Iframe", () => {
           _tag: "Refused",
           reason: { _tag: "NeedsInput", fields: ["zone"] },
         })
-        // The page's empty value is no value: today's app took it as one.
+        // The page's empty value is no value.
         yield* client.SetValues({ ...picker, values: { zone: "" } })
         expect(statusOf(yield* view("picker"))).toMatchObject({ _tag: "NeedsInput" })
         yield* client.SetValues({ ...picker, values: { zone: "b" } })

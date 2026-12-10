@@ -1,7 +1,6 @@
 /**
- * testdata/kitchen-sink in the window, end to end: the old app's
- * electron/e2e/kitchen-sink.spec.ts, on a copy of the runbook with
- * baseline/behaviour-changes/kitchen-sink.patch applied
+ * testdata/kitchen-sink in the window, end to end, on a copy of the runbook
+ * with baseline/behaviour-changes/kitchen-sink.patch applied
  * (`patchedTestdata`): the runbook as this app needs it, with the behaviour
  * changes since 0.35 and earlier.
  *
@@ -12,10 +11,8 @@
  * no console error (the fixture's teardown), draws the markdown's emphasis,
  * strikethrough and table, and every one of its 39 block ids at once.
  * Trusted, expr-test's and expr-check's titles follow all-types' Submit, an
- * inline Command and a script one run (where the old app said "Executable
- * not found" or that a path was outside the folders it allowed),
- * check-with-inputs checks with its own form's value, and users-list and
- * teams-list render list-complex-data's JSON outputs. The halves of section
+ * inline Command and a script one run, check-with-inputs checks with its
+ * own form's value, and users-list and teams-list render list-complex-data's JSON outputs. The halves of section
  * 10 that the patch rewrites run as it writes them: verify-env gets the
  * variables set-env writes to $RUNBOOK_ENV, as it names set-env in
  * `envFrom`, and verify-workdir starts in the session's working folder
@@ -55,7 +52,7 @@ const block = (page: Page, id: string) => page.locator(`#runbook-block-${blockId
 const lines = (view: Locator) =>
   view.getByLabel("File text", { exact: true }).locator("code > span > span:last-child")
 
-/** Each block id the runbook writes, in its order: the old spec's 39. */
+/** Each block id the runbook writes, in its order. */
 const BLOCK_IDS = [
   "all-types",
   "simple-inline-cmd",

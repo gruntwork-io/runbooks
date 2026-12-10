@@ -2,9 +2,7 @@
  * The theme's colors as the browser reads them, for the tests that measure
  * contrast: the kit's theme.css custom properties for each mode and panel
  * tone, their OKLCH values converted the way the browser does, and WCAG's
- * luminance and contrast ratio. Headless Chrome's rendering of the compiled
- * CSS agreed to within 0.001 of luminance when this was written (today's
- * web/src/components/mdx/_shared/components/ViewPlan/__tests__/themeColors.ts).
+ * luminance and contrast ratio.
  *
  * A test reads theme.css and gives it to `themeOf`, which keeps this module
  * free of I/O, as the window's code is.

@@ -26,10 +26,7 @@ const ENTRY_ID = "renderer-bundle-entry"
  * much more of Effect fails here: Stream adds about 25 KB. The window's own
  * build doesn't minify, and ships these modules in about 3.6 times the
  * bytes (223,591 unminified), so this measures their share of the window,
- * not what it loads. Measured at 62,046 on 2026-12-07 with Effect 4.1.5 and
- * Vite 8.3.8, with the window's client of the engine in it, and set 5,538
- * bytes above that: the room the event decoder alone had under 48 KiB when
- * it measured 43,627 on 2026-12-01. A bundle keeps every top-level
+ * not what it loads. A bundle keeps every top-level
  * schema of a module it loads, used or not, unless it is marked
  * `@__PURE__`: the protocol imports modules that hold only what the window
  * reads (document/tree.ts, not document/document.ts), and

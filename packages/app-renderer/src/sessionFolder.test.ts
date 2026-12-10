@@ -6,7 +6,7 @@ import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { makeSessionFolderStore, readSessionFolder, shortenedIn } from "./sessionFolder.ts"
 
 // The session's working folder, as the window shows paths in it: a value
-// in it starts with `session`, as today's output values do.
+// in it starts with `session`.
 
 const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
 const FOLDER = "/Users/me/Library/Application Support/runbooks/v1/sessions/dirs/1b9d6bcd"

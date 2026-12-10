@@ -10,11 +10,6 @@
  * first. Credential blocks in one chapter sign in, with the fake
  * providers, for the commands of another. A misconfigured chapter shows its
  * error, with its line, and its content under it, and is still a chapter.
- *
- * The old app's check (web/e2e/chapters.spec.ts) runs on the `chapters`
- * runbook, the chapters feature demo on the blocks the registry has: the
- * bar, Contents's counts, the move by the links, and its runs across
- * chapters.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -48,12 +43,10 @@ test.describe("Chapter in the window", () => {
     launch,
   }) => {
     const { app, page } = await launch({ args: [testdata("chapters")] })
-    // web/e2e/chapters.spec.ts: no MDX errors.
     await expectCleanRunbook(page)
     await trust(page)
     const bar = barOf(page)
 
-    // web/e2e/chapters.spec.ts: the first chapter shows, and a later one is hidden.
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
     const setUp = page.getByRole("region", { name: "Set up", exact: true })
     await expect(setUp.getByRole("heading", { name: "Name the app" })).toBeVisible()
@@ -80,8 +73,8 @@ test.describe("Chapter in the window", () => {
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
     await expect(frameOf(page, "prepare")).toBeInViewport()
 
-    // web/e2e/chapters.spec.ts: the table of contents counts each chapter's
-    // steps, the Verify chapter's Finish among them.
+    // The table of contents counts each chapter's steps, the Verify chapter's
+    // Finish among them.
     await frameOf(page, "app").getByRole("button", { name: "Submit" }).click()
     // The Submit renews prepare's next run: a Run of the one drawn before it is refused.
     await expect(frameOf(page, "app")).toHaveAttribute("data-status", "Done")
@@ -97,7 +90,6 @@ test.describe("Chapter in the window", () => {
     ).toBeVisible()
     await page.keyboard.press("Escape")
 
-    // web/e2e/chapters.spec.ts: the links at the chapter's end go to the next.
     await page
       .getByRole("navigation", { name: "Chapter pages" })
       .getByRole("button", { name: /Deploy/ })
@@ -106,8 +98,8 @@ test.describe("Chapter in the window", () => {
     await expect(page.getByRole("heading", { name: "Name the app" })).toBeHidden()
     await expect(intro).toBeVisible()
 
-    // web/e2e/chapters.spec.ts: the Deploy chapter's command gets the workspace the Set up chapter's
-    // wrote, which its env shows before Run (:47).
+    // The Deploy chapter's command gets the workspace the Set up chapter's
+    // wrote, which its env shows before Run.
     await expect(
       frameOf(page, "deploy").getByRole("region", { name: "Environment variables" }).locator("dd"),
     ).toHaveText(["hello-world", "/tmp/hello-world"])

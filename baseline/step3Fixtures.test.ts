@@ -1,5 +1,5 @@
 /**
- * Step 3's Done when, in the test CLI and MCP, kept for every block since:
+ * Step 3's Done when, in the test CLI and MCP:
  * each of `STEP_3_FIXTURES` passes `runbooks test`, and passes again when
  * an agent drives headless `runbooks mcp <runbook>` through it, as its
  * `runbook_test.yml` says.
@@ -123,7 +123,6 @@ describe("step 3's fixtures", () => {
       })
   })
 
-  // Otherwise only the e2e spec's own check, which runs in CI alone, sees a fixture missing here.
   it("name each fixture of a block the window's spec does not drive: opened by its spec, or with why not", () => {
     expect(notDrivenProblems()).toEqual([])
   })

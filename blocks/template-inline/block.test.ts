@@ -1178,9 +1178,6 @@ describe("TemplateInline's Generate", () => {
     expect(written).toBe(false)
   })
 
-  // Today's TemplateInline with generateFile wrote on mount and as values
-  // changed (behaviour change `generateButton`), and generateFile="false"
-  // wrote too (`generateFileFalse`).
   it('writes only when run: not when the runbook opens, nor once trusted, nor as a value changes, nor with generateFile="false"', async () => {
     const runbook = [
       APP,

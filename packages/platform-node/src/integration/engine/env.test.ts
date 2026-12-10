@@ -68,11 +68,8 @@ const withShell = <A>(
 const base64 = (value: string) => Buffer.from(value, "utf8").toString("base64")
 
 describe("a run's environment, in a real shell", () => {
-  // Today's src/domain/exec/blockEnv.test.ts guard, by name, which the
-  // baseline gate looks for. Nothing quotes a value now: today's values were
-  // quoted into a script the shell sourced, and are now handed to the
-  // process as its environment, so no shell reads them as code. What the
-  // name guards holds: the shell gets each value exactly and runs nothing.
+  // The baseline gate looks for this test's name. What the name guards holds:
+  // the shell gets each value exactly and runs nothing.
   it("quotes each value so a shell sets it exactly, running nothing", async () => {
     const ran = (name: string) => nodePath.join(root, name)
     const values = {
@@ -212,7 +209,7 @@ describe("the generated files, on a real filesystem", () => {
     expect(nodeFs.readFileSync(nodePath.join(generated, "main.tf"), "utf8")).toBe("main\n")
     expect(nodeFs.readFileSync(nodePath.join(generated, "vpc", "vpc.tf"), "utf8")).toBe("vpc\n")
     expect(nodeFs.existsSync(nodePath.join(generated, "hosts"))).toBe(false)
-    // An empty folder the script left is made too, as today, though only files are listed.
+    // An empty folder the script left is made too, though only files are listed.
     expect(nodeFs.statSync(nodePath.join(generated, "empty")).isDirectory()).toBe(true)
     expect([...(view.files ?? [])].sort((a, b) => a.path.localeCompare(b.path))).toEqual([
       { path: nodePath.join(generated, "main.tf"), change: "created" },

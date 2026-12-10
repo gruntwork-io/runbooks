@@ -95,9 +95,6 @@ describe("invisible format characters in source", () => {
     ])
   })
 
-  // A U+202E in
-  // .github/scripts/release/merge-mac-latest.mjs or e2e/start-gate.mjs
-  // passed, as the scan read only .ts, .tsx, .mdx, .json and .yml files.
   it("are found in every tracked text file, a script's or a page's too, and not in a binary or an untracked file", () => {
     const root = mkdtempSync(path.join(tmpdir(), "runbooks-invisible-"))
     try {

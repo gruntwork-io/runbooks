@@ -13,8 +13,7 @@ import {
   readLoginShellPath,
 } from "./shellEnvironment.ts"
 
-// Ported from the old app's electron/main/shell-env.test.ts. Each test gives
-// its own environment object for process.env, so none changes this one.
+// Each test gives its own environment object for process.env, so none changes this one.
 
 const MARKER = "__RUNBOOKS_SHELL_ENV_MARKER__"
 

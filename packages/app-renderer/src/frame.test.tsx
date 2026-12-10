@@ -387,6 +387,7 @@ describe("a block's frame", () => {
     })
     expect(ready).toMatch(/Sign in first\..*Signed in\..*dev@example\.com.*eu-west-1/)
     expect(ready).not.toContain('<p class="block-status">Done</p>')
+    // With no credential state yet, the frame falls back to the status line.
     expect(credentialShown({})).toContain('<p class="block-status">Done</p>')
   })
 
@@ -552,7 +553,7 @@ describe("a block's frame", () => {
     expect(shown).toContain('<span class="block-title">Careful</span>')
     expect(shown).toContain('<p class="block-description">Read this.</p>')
     expect(shown).toContain("Line 3: the `type` prop of &lt;Example&gt;: unknown")
-    // Only its props are wrong: what is written inside it shows, as today's chapter's does.
+    // Only its props are wrong: what is written inside it shows.
     expect(shown).toContain("</ul><p>Its markdown.</p></section>")
     expect(shown).not.toContain('class="note"')
   })
@@ -1424,7 +1425,7 @@ describe("a block's frame, as the engine has the block", () => {
       li.querySelector(".block-link")?.textContent,
       li.querySelector("button")?.textContent,
     ])
-    // The values it waits for first, as today's "Waiting for input values".
+    // The values it waits for first.
     expect(waiting).toEqual([
       ["config", undefined],
       ["producer", "Cancel producer"],
@@ -2355,7 +2356,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 })
 
-/** Today's Button (`@runbooks/ui/button`) as the frame draws it with `look`: its markup, escaped as React escapes it. */
+/** The Button (`@runbooks/ui/button`) as the frame draws it with `look`: its markup, escaped as React escapes it. */
 const button = (label: string, look: Parameters<typeof buttonVariants>[0]) =>
   renderToStaticMarkup(
     <button data-slot="button" className={cn(buttonVariants(look))} type="button">
@@ -2363,7 +2364,7 @@ const button = (label: string, look: Parameters<typeof buttonVariants>[0]) =>
     </button>,
   )
 
-/** A task's buttons: today's small outline ones, and its red Stop for Cancel (ScriptBlock.tsx). */
+/** A task's buttons: small outline ones, and its red Stop for Cancel. */
 const OUTLINE = { variant: "outline", size: "sm" } as const
 const STOP = {
   ...OUTLINE,
@@ -2717,7 +2718,7 @@ describe("a task's default view", () => {
           placed({ id: "config", class: "form" }),
         ),
       ).map(({ label, off }) => [label, off])
-    // Submit is on while only its fields hold it, as today's Generate: a press shows their errors.
+    // Submit is on while only its fields hold it: a press shows their errors.
     expect(submitOf({ _tag: "NeedsInput", fields: ["region"] }, { runNeedsInput: true })).toEqual([
       ["Submit", false],
     ])
@@ -2940,7 +2941,7 @@ describe("a task's default view", () => {
     ] as const) {
       const asked = askingAbout("person")
       const question = region()
-      // Today's warning icon, the heading, the subject's label on its own line, then the block's
+      // A warning icon, the heading, the subject's label on its own line, then the block's
       // message.
       expect(question.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
       expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
@@ -3248,6 +3249,7 @@ describe("a task's default view", () => {
       bars: 0,
       bar: [],
     })
+    // One that folds its log keeps it closed through the run, and holds the bar's room.
     const held = drawn({ _tag: "Running" }, {}, ["log"])
     expect(held).toMatchObject({ logOpen: "false", reserved: true, bars: 0 })
     // Its outputs, once it has them, take that room: the bar is real, and nothing is held.
@@ -3299,7 +3301,7 @@ describe("a task's default view", () => {
     expect(drawn({ _tag: "Done", outcome: "success" }, ["log"])).toEqual(["Done"])
     const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "Install jq." } }
     expect(drawn(failed, ["log"])).toEqual([expect.stringContaining("Install jq.")])
-    // A block that folds no log, or no part, draws no line before a run, as today's.
+    // A block that folds no log, or no part, draws no line before a run.
     expect(drawn(idle)).toEqual([])
     expect(drawn(idle, ["outputs"])).toEqual([])
     expect(drawn(blocked)).toEqual([])
@@ -3321,7 +3323,7 @@ describe("a task's default view", () => {
         />
       </FollowingContext>,
     )
-    // Before any run its bar is there, as today's, closed.
+    // Before any run its bar is there, closed.
     expect(screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded")).toBe(
       "false",
     )
@@ -3524,8 +3526,8 @@ describe("a task's default view", () => {
     })
   })
 
-  // Today's ScriptBlock sets `data-panel-tone` on its panels' wrapper, and
-  // View Plan, View Outputs and View Source Code read it (bg-panel).
+  // The foot sets `data-panel-tone` on its panels' wrapper, and View Plan,
+  // View Outputs and View Source Code read it (bg-panel).
   it("tints its foot's panels by how its latest run ended, and not while it runs or before it has run", () => {
     const toneOf = (status: Record<string, unknown>) => {
       const markup = page(
@@ -4026,7 +4028,7 @@ describe("a task's default view", () => {
     )
     const user = userEvent.setup()
     const bar = screen.getByRole("button", { name: "View Outputs (3)" })
-    // Open from the start, as today's are once a run gave some.
+    // Open from the start, once a run gave some.
     expect(bar.getAttribute("aria-expanded")).toBe("true")
     const outputs = document.querySelector<HTMLElement>('[aria-label="Outputs"]')
     // A long value has the whole of it on hover; its text stays whole, which the stylesheet cuts.
@@ -4038,7 +4040,7 @@ describe("a task's default view", () => {
     ).toEqual(["Copy value of region", "Copy value of long"])
     await user.click(screen.getByRole("button", { name: "Copy value of long" }))
     expect(await navigator.clipboard.readText()).toBe("x".repeat(120))
-    // Copy JSON: every output, a hidden one redacted, as today's.
+    // Copy JSON: every output, a hidden one redacted.
     await user.click(screen.getByRole("button", { name: "Copy JSON" }))
     expect(JSON.parse(await navigator.clipboard.readText())).toEqual({
       region: "us-east-1",
@@ -4102,7 +4104,6 @@ describe("a task's default view", () => {
 
   describe("outputs from an earlier run (BlockView.fromEarlierRun)", () => {
     const WORDS = "From an earlier run: run again to refresh"
-    // What hovering the badge says, as today's has it.
     const TITLE = "This was restored from an earlier run. What it describes may have changed since."
     const DONE = { _tag: "Done", outcome: "success" }
     const OUTPUTS = { subscription: { _tag: "Shown", value: "sub-old" } }
@@ -4271,6 +4272,7 @@ describe("a block's show condition", () => {
     ])
     // Its state stays drawn, inside the hidden frame, for when it shows again.
     expect(shown).toContain('<p class="block-status">Done</p>')
+    // Outside instruction mode, no block says its condition.
     expect(shown).not.toContain("block-condition")
   })
 

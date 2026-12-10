@@ -425,7 +425,7 @@ describe("a task's next run, in its frame", () => {
       },
     )
     drawn(with_, GREET, placed({ id: "fetch" }))
-    // A waiting chip opens the box, as today's did: the words after it link to the block. The box
+    // A waiting chip opens the box: the words after it link to the block. The box
     // is a password box, as the output it waits for may be a secret.
     await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
     const box = screen.getByLabelText("Value for fetch.title")
@@ -761,8 +761,6 @@ describe("the invisible characters in a next run's script", () => {
     expect(copyFired((init) => fireEvent.copy(box, init))).toEqual({ text, leftToBrowser: false })
   })
 
-  // The window marked only the engine's 100, and drew the
-  // rest raw, so 100 fillers before a U+202E let it reverse the line.
   it.each([100, 10_000])(
     "marks one past the engine's list too: a U+202E after %p fillers, which the engine counts only",
     (fillers) => {

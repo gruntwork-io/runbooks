@@ -27,7 +27,6 @@ const blockId = Schema.decodeSync(BlockId)
 
 interface Opened {
   readonly document: DocumentView
-  /** What the window is sent for the block with id `block`. */
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
   /** The session as the window is sent it, trusted first when `trusted`. */
   readonly session: Effect.Effect<SessionView, unknown>

@@ -1,10 +1,5 @@
 /**
- * The Files panel beside the runbook, end to end: the old app's
- * electron/e2e/files-panel.spec.ts as
- * baseline/behaviour-changes/e2e-files-panel.patch rewrites it for the
- * behaviour changes (a TemplateInline and a Template write on Generate, a
- * block that edits a repository names it, and GitClone's local checkout is a
- * folder in the session's working folder, which a Command makes).
+ * The Files panel beside the runbook, end to end.
  *
  * Launches the app on a runbook written at test time: a Template, a
  * TemplateInline and a Command generate files; a Command checks out a
@@ -17,16 +12,6 @@
  * between the runbook and the panel.
  * No network, no credentials: git runs with a sandboxed HOME and
  * GIT_CONFIG_GLOBAL/SYSTEM=/dev/null.
- *
- * Differences from the patched baseline, for this app alone:
- * - each block is `#runbook-block-<id>`, the runbook is trusted through the
- *   trust prompt (`trust`), and a relaunch keeps the test's user data;
- * - a Command's run has ended well once it is Done with success (its
- *   `data-status` and `data-outcome`), its status line saying its
- *   successMessage in place of Done, as e2e/command.spec.ts checks it; and
- *   GitClone's local source has no "Git repository found" or "Using local
- *   checkout": it runs with Use This Repo, and says Done, as
- *   e2e/git-clone.spec.ts does.
  */
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
@@ -363,15 +348,12 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await expect(treeItem(page, "config")).toBeVisible()
   await expect(treeItem(page, "app.yaml")).toHaveCount(0)
 
-  // A folder expands to its files and collapses again.
   await treeItem(page, "config").click()
   await expect(treeItem(page, "app.yaml")).toBeVisible()
   await expect(treeItem(page, "static.txt")).toBeVisible()
   await treeItem(page, "config").click()
   await expect(treeItem(page, "app.yaml")).toHaveCount(0)
 
-  // As today's: the folder in the session's own, and a card that folds by
-  // its header.
   await expect(panelText(page, "session/generated")).toBeVisible()
   const readme = generatedFile(page, "README.md")
   const fold = readme.getByRole("button", { name: "README.md", exact: true })
@@ -382,8 +364,8 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await fold.click()
   await expect(readme.locator("pre")).toBeVisible()
 
-  // As today's, coloured by its language: YAML's tokens in colours of their
-  // own, and a .txt file plain.
+  // Coloured by its language: YAML's tokens in colours of their own, and a
+  // .txt file plain.
   const yaml = generatedFile(page, "config/app.yaml").locator(".files-text")
   await expect(yaml.locator(".token.number")).toHaveText(["8080"])
   const [text, number] = await yaml.evaluate((shown) => [
@@ -404,7 +386,6 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await expect(panelText(page, "4 files generated")).toBeVisible({ timeout: 20_000 })
   await expect(treeItem(page, "notes")).toBeVisible()
 
-  // A Command's $GENERATED_FILES.
   await run(page, "capture", "Captured")
   await expect(panelText(page, "5 files generated")).toBeVisible({ timeout: 20_000 })
   await expect(treeItem(page, "logs")).toBeVisible()
@@ -615,8 +596,8 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(ADDED)
   await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
   await expect(generatedFile(page, "README.md")).toContainText("Added")
-  // As today's, an added file's card has a green border, the colour its
-  // "Added" is, not the grey its header's is.
+  // An added file's card has a green border, the colour its "Added" is, not
+  // the grey its header's is.
   const added = await borders(generatedFile(page, "README.md"))
   expect(added.card).toBe(added.summary)
   expect(added.card).not.toBe(added.header)
@@ -706,7 +687,7 @@ test("the divider between the runbook and the panel drags, keeps its place acros
 }) => {
   let { app, page } = await open(launch)
   // Hidden, the panel's show button stands beside the runbook's card, at
-  // its top, as today's did, not at the window's edge.
+  // its top, not at the window's edge.
   const card = await page.locator(".runbook").boundingBox()
   const show = await page.getByRole("button", { name: "Show generated files" }).boundingBox()
   if (!card || !show) throw new Error("The runbook's card or the show button isn't on screen")

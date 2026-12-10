@@ -1,7 +1,7 @@
 /**
  * Every fixture's `runbook_test.yml` against the `runbook_test.yml` schema,
  * bound to its runbook through the registry with
- * today's 22 tags (`standIns.ts`), the tags `props.json` lists.
+ * 0.35's 22 tags (`standIns.ts`), the tags `props.json` lists.
  */
 import { afterAll, describe, expect, it } from "bun:test"
 import { execFileSync } from "node:child_process"
@@ -81,7 +81,7 @@ function runbookAsRun(fixture: string): string {
 /**
  * Each output an assertion in `fixture` reads from a block the real registry
  * has, and that the block does not declare in the runbook as the gate runs
- * it, its patches applied. The new tree keeps only a block's declared
+ * it, its patches applied. The engine keeps only a block's declared
  * outputs, so the assertion would fail.
  */
 function undeclaredAssertedOutputs(fixture: string): string[] {

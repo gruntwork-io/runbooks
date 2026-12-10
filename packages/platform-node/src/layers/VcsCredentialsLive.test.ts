@@ -255,7 +255,7 @@ describe("VcsCredentialsLive — env binding in the GitLab leg", () => {
     ])
   })
 
-  // Read as gitlab.com, an instance that doesn't parse was the bound host.
+  // Read as gitlab.com, an instance that doesn't parse would be the bound host.
   it("never sends an env token for an instance that doesn't parse", async () => {
     const validated: Array<string | undefined> = []
     const harness = makeHarness({
@@ -402,7 +402,7 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
       ])
     })
 
-    // Read as gitlab.com, an instance that doesn't parse got glab's gitlab.com token.
+    // Read as gitlab.com, an instance that doesn't parse would get glab's gitlab.com token.
     it(`never sends glab's token for an instance that doesn't parse (glab ${glabInstalled ? "installed" : "absent"})`, async () => {
       const validated: string[] = []
       const harness = harnessFor(DOTCOM, validated, glabInstalled)
@@ -858,7 +858,7 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
 
     // ForgeClient.ts: a host that doesn't parse fails with status 400, so a
     // token goes only to the host its caller named. Read as gitlab.com, it
-    // went to gitlab.com.
+    // would go to gitlab.com.
     it("gitlab: an instance that doesn't parse is refused with status 400, the token sent nowhere", async () => {
       const asked: string[] = []
       const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (

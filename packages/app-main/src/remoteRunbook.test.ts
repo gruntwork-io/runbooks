@@ -24,8 +24,6 @@ import {
   resolveRemoteRunbook,
 } from "./remoteRunbook.ts"
 
-// golang parity (TestAuthHintForHost)
-
 describe("authHintForHost (golang parity)", () => {
   it.each([
     ["github.com", "GITHUB_TOKEN", "gh auth login"],
@@ -149,8 +147,6 @@ describe("the host in the command an auth hint names", () => {
       },
     )
 })
-
-// golang parity (TestClassifyCloneError); the remote-open strings are contracts.
 
 describe("classifyCloneError (golang parity)", () => {
   it("auth error without token gives the exact auth-required hint", () => {

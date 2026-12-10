@@ -3,10 +3,10 @@
  * roots and the certificates in the store (packages/app-main/src/system/
  * trust.ts), for GitAuth's checks and every other connection main makes.
  *
- * A canary, as the old app's electron/e2e/vcs-auth.spec.ts had: Electron's
- * reader finds certificates in the store wherever this machine's Node
- * does, so an Electron whose reader finds none fails here first. A macOS
- * keychain that holds no certificate of its own reads none in both.
+ * A canary: Electron's reader finds certificates in the store wherever
+ * this machine's Node does, so an Electron whose reader finds none fails
+ * here first. A macOS keychain that holds no certificate of its own reads
+ * none in both.
  */
 import { getCACertificates } from "node:tls"
 import { readFromMain } from "./main-process.ts"

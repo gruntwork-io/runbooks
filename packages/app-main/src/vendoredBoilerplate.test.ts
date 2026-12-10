@@ -40,8 +40,7 @@ describe("the boilerplate the app renders with", () => {
   })
 
   // A packaged app looks in its resources where electron-builder put the
-  // repository's: the installed 0.31.0 has Contents/Resources/wasm beside
-  // Contents/Resources/bin/boilerplate.
+  // repository's.
   it("is where electron-builder ships them in a packaged app, and if they are missing the person reinstalls Runbooks", () => {
     const unpackaged = appBoilerplate(path.join(REPOSITORY, "resources"), "darwin", false, WORKER)
     const packaged = appBoilerplate(

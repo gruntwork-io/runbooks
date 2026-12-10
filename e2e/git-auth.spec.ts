@@ -35,8 +35,8 @@
  * test CA is the custom CA, chosen from the Header's Menu, Check again
  * signs in.
  *
- * GitLabAuth, which pins no host, asks for it above its tabs, as today's
- * did (e2e/runbooks/glab-host): the hosts glab's configuration lists, each
+ * GitLabAuth, which pins no host, asks for it above its tabs
+ * (e2e/runbooks/glab-host): the hosts glab's configuration lists, each
  * with where it was found, and Reload, which reads the configuration again.
  * Other instance… focuses the GitLab Instance URL field, an http://
  * instance typed there is refused at it with nothing sent, and the host
@@ -260,7 +260,6 @@ test.describe("GitAuth in the window", () => {
     expect(messages.filter((message) => secretsIn(message, DETECTED).length > 0)).toEqual([])
     expect(secretsIn(await page.content(), DETECTED)).toEqual([])
 
-    // Nor is one in what main wrote to its output, or in a file the app left.
     await app.close()
     expect(secretsIn(output(), DETECTED)).toEqual([])
     expect(filesHolding(userDataDir, DETECTED)).toEqual([])
@@ -285,7 +284,6 @@ test.describe("GitAuth in the window", () => {
     ).toContainText(
       "it names http://gitlab.corp.example, a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true}",
     )
-    // The block that sets it is drawn, with no error.
     const allowed = blockOf(page, "plain_http_allowed")
     await expect(allowed.locator(".block-title")).toHaveText("Sign in to the lab's GitLab")
     await expect(allowed.locator(".block-title")).toBeVisible()
@@ -341,12 +339,10 @@ test.describe("GitAuth in the window", () => {
     expect(messages.filter((message) => secretsIn(message, [TYPED]).length > 0)).toEqual([])
     expect(secretsIn(await page.content(), [TYPED])).toEqual([])
 
-    // Signing out offers the tabs again, on the one last chosen, its field empty.
     await off.getByRole("button", { name: "Sign out" }).click()
     await expect(off.getByRole("tab", { selected: true })).toHaveText("Personal Access Token")
     await expect(field).toHaveValue("")
 
-    // Nor is it in what main wrote to its output, or in a file the app left.
     await app.close()
     expect(secretsIn(output(), [TYPED])).toEqual([])
     expect(filesHolding(userDataDir, [TYPED])).toEqual([])
@@ -470,7 +466,6 @@ test.describe("GitAuth in the window", () => {
       await app.close()
       expect(secretsIn(output(), [TYPED])).toEqual([])
       expect(filesHolding(userDataDir, [TYPED])).toEqual([])
-      // Nor did the host get another request, or any token of the environment's, by the end.
       expect(forge.received).toEqual(checked)
       expect(secretsIn(JSON.stringify(forge.received), Object.values(DECOYS))).toEqual([])
     } finally {

@@ -472,8 +472,7 @@ describe("the binary that runs", () => {
 
   // Linux refuses to run a file while any process holds it open for writing, with ETXTBSY. A child
   // forked while the copy is open holds its descriptor until that child runs its own program: a
-  // script another block starts, or another plugin's start, in the same process. A run on
-  // Linux CI failed `posix_spawn '/tmp/plugin-lXbDIQ/runbooks-credential-aws'` with it. macOS
+  // script another block starts, or another plugin's start, in the same process. macOS
   // refuses nothing, so this holds what causes it: while the copy is open for writing, no
   // callback of the process runs, so nothing can fork then. Whatever else runs, between the
   // events of the loop, finds the copy absent or whole.
@@ -854,7 +853,6 @@ describe("standard output closing", () => {
     "",
   ].join("\n")
 
-  // Pins the kill, about 10 s after standard output closes.
   it("while the plugin ignores standard input closing too, kills its group a grace period after the session ends", async () => {
     writeFileSync(path.join(bin, BINARY), CLOSES_STDOUT_IGNORES_STDIN)
     const kill = process.kill

@@ -137,7 +137,6 @@ describe("the system package's menu entries", () => {
       expect(other.map((menu) => menu.label)).toEqual(["File", "Edit", "View", "Window", "Help"])
       expect(shown(named(other, "File")).at(-1)).toBe("role:quit")
       expect(shown(named(other, "Window"))).toEqual(["role:minimize", "role:close"])
-      // Today's has Preferences… in macOS's app menu only.
       expect(other.flatMap((menu) => shown(menu))).not.toContain("Preferences…")
     }
   })
@@ -167,8 +166,7 @@ describe("the system package's menu entries", () => {
     expect(itemOf(template, "File", "Close Runbook")?.accelerator).toBe("CmdOrCtrl+Shift+W")
   })
 
-  // Today's id and accelerator for each (electron/main/menu.ts); `registered` is
-  // false where the window binds the key itself.
+  // `registered` is false where the window binds the key itself.
   const WINDOW_ITEMS = [
     {
       platform: "darwin",
@@ -302,7 +300,6 @@ describe("the menu bar, from every package's entries", () => {
       ]),
     )
 
-  // Today's menu, item by item: electron/main/menu.ts:81-254.
   const FILE = [
     "Open Runbook… CmdOrCtrl+O",
     "Open from URL… CmdOrCtrl+Shift+O",

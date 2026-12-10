@@ -60,7 +60,10 @@ const SCOPED = {
  */
 const MAX_QUOTING_MESSAGE = 1_000
 
-/** The spy builds the real one: a class can't be called without `new`, so it can't just wrap it. */
+/**
+ * What `run` returns, and how many warnings it built. The spy builds the real
+ * one: a class can't be called without `new`, so it can't just wrap it.
+ */
 const warningsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
   const Original = configErrorModule.ConfigWarning
   const spy = spyOn(configErrorModule, "ConfigWarning").mockImplementation(((
@@ -74,7 +77,10 @@ const warningsBuilt = <A>(run: () => A): { readonly result: A; readonly count: n
   }
 }
 
-/** The spy builds the real one: a class can't be called without `new`, so it can't just wrap it. */
+/**
+ * What `run` returns, and how many errors it built. The spy builds the real
+ * one: a class can't be called without `new`, so it can't just wrap it.
+ */
 const errorsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
   const Original = configErrorModule.ConfigError
   const spy = spyOn(configErrorModule, "ConfigError").mockImplementation(((
@@ -188,7 +194,7 @@ describe("parseRunbook", () => {
         file: "a.txt",
         text: 'third {{ .inputs.x | default "y" }}',
       })
-      // A fence inside its markdown counts, as today's took one at any depth.
+      // A fence inside its markdown counts.
       const quoted = parsed("<Snippet>\n> ```\n> quoted\n> ```\n</Snippet>")
       expect(propsOf(quoted.blocks[0])).toEqual({ text: "quoted" })
     })
@@ -370,6 +376,7 @@ describe("parseRunbook", () => {
       expect(form?.block).toBe(SCOPED.Form)
       expect(run?.block).toBe(SCOPED.Run)
       expect(login?.block).toBe(SCOPED.CloudLogin)
+      // An alias's props hold what it locks: GitHubLogin's provider.
       expect(alias?.block).toBe(SCOPED.GitLogin)
       expect(doc.blocks.map(propsOf)).toEqual([
         { type: "info" },
@@ -511,6 +518,7 @@ describe("parseRunbook", () => {
       ])
       expect(doc.blocks[0]?.shared.inputsId).toBeUndefined()
       expect(doc.edges.filter((edge) => edge.from === 0)).toEqual([])
+      // Not taken, but drawn where it is written: inside the task's children.
       expect(doc.tree.children?.[0]).toMatchObject({
         type: "block",
         index: 0,
@@ -643,8 +651,6 @@ describe("parseRunbook", () => {
       }
     })
 
-    // The next two are today's src/domain/exec/blockEnv.test.ts guards, by
-    // name: the parser checks the `env` prop's names, as parseBlockEnv did.
     it("refuses a name a shell can't export", () => {
       for (const name of ["1ST", "MY-VAR", "A B", "X=Y", ""]) {
         const found = errors(`<Run id="a" env={{ ${JSON.stringify(name)}: "x", OK: "y" }} />`)
@@ -674,8 +680,6 @@ describe("parseRunbook", () => {
       ).toEqual([])
     })
 
-    // Today's blockEnv.test.ts guard for values, by name: parseBlockEnv took
-    // a number or a boolean as its text.
     it("takes a number or boolean in env as its text, as a template prints it", () => {
       const doc = parsed(
         '<Run id="a" env={{ PORT: 8080, RATIO: 0.5, DOWN: -1, DEBUG: true, QUIET: false, NAME: "x" }} />',
@@ -1287,7 +1291,7 @@ describe("parseRunbook", () => {
   })
 
   describe("the time its expressions take to read", () => {
-    /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes, far below what it took. */
+    /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes. */
     const MOST_MILLIS = 3_000
     const timed = (source: string) => {
       const began = performance.now()
@@ -1296,7 +1300,7 @@ describe("parseRunbook", () => {
     }
 
     it("refuses a chain of template literals that reads minutes, at the expression, within a moment", () => {
-      // MDX reads the expression so far at each `}`: 80 KB of this took 40 s.
+      // MDX reads the expression so far at each `}`.
       const chain = '<Run id="a" env={{ A: ' + "`${x}`+".repeat(12_000) + "`x` }} />\n"
       expect(chain.length).toBeGreaterThan(80_000)
       const { codes, millis } = timed(`# Deploy\n\n${chain}`)
@@ -1339,7 +1343,7 @@ describe("parseRunbook", () => {
   })
 
   describe("the time its markdown takes to read", () => {
-    /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes, far below what it took. */
+    /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes. */
     const MOST_MILLIS = 1_000
     const timed = (source: string) => {
       const began = performance.now()
@@ -1376,7 +1380,6 @@ describe("parseRunbook", () => {
     })
 
     it.each([
-      // micromark took 18.5 s to read these and refuse them, and more than twice that at 256 KiB.
       ["16,000 `- `", "- ".repeat(16_000)],
       ["120,000 `>`", ">".repeat(120_000)],
     ])(
@@ -1529,7 +1532,7 @@ describe("parseRunbook", () => {
     const warningsOf = (result: ReturnType<typeof parseRunbook>) =>
       result._tag === "Parsed" ? result.document.warnings : result.warnings
 
-    // Earlier versions filled these in; now the script gets the text, and the run misbehaves.
+    // The script gets the text, and the run misbehaves.
     it("warns at each `{{ .inputs }}` and `{{ .outputs }}` reference in a script, and the block still runs", () => {
       const result = withScripts(
         [
@@ -1565,7 +1568,7 @@ describe("parseRunbook", () => {
     })
 
     // The rule tells another tool's `{{ }}` by what it holds, not by where it
-    // is: a heredoc in an earlier version's script was filled in as well.
+    // is.
     it("warns at a reference in a heredoc, once per reference an inline script holds", () => {
       const result = withScripts(
         `<Sh id="b" command={\`cat > app.env <<'EOF'\nNAME={{ .inputs.name }}\nALSO={{ .inputs.name }}\nEOF\`} />`,
@@ -1684,7 +1687,7 @@ describe("parseRunbook", () => {
       ])
     })
 
-    // Earlier versions filled these in too: each reads the values whole, or by a key a function takes.
+    // Each reads the values whole, or by a key a function takes.
     it("warns at a `.inputs` or `.outputs` a script reads whole", () => {
       const result = withScripts(
         '<Sh id="c" path="scripts/use.sh" />',
@@ -1847,9 +1850,7 @@ describe("parseRunbook", () => {
         "\n\n",
       )
 
-    // What a file costs must not grow with the blocks that name it: 6,000
-    // blocks naming a MiB of references built 606,000 warnings, about 1.3 GB,
-    // that the document never lists.
+    // What a file costs must not grow with the blocks that name it.
     it("builds no more warnings for a script file than it lists, however many blocks name it, and counts the rest", () => {
       const blocks = 40
       const built = warningsBuilt(() =>
@@ -1883,8 +1884,7 @@ describe("parseRunbook", () => {
       )
     }
 
-    // The files a runbook names are as many as it has blocks, and each holds references of its own:
-    // 1,000 files of 101 built 101,000 warnings that the document never lists.
+    // The files a runbook names are as many as it has blocks, and each holds references of its own.
     it("builds no more warnings for the script files of a runbook than it lists, however many files there are, and counts the rest", () => {
       const [files, references] = [1_000, 101]
       const built = warningsBuilt(() => namingFiles(files, references))
@@ -2348,7 +2348,7 @@ describe("parseRunbook", () => {
     })
 
     // An output is required if any read of it is not guarded: the one edge
-    // for the reads of a file says it as the edge for each did.
+    // for the reads of a file says it.
     it("makes one edge for the reads of an output in a file, required when any is not guarded", () => {
       const edgesOf = (text: string) => {
         const result = withFile(
@@ -3022,7 +3022,6 @@ describe("parseRunbook", () => {
       ])
     })
 
-    // Today's Command and Check take all five (src/domain/exec/authEnv.ts).
     it("reads each of the five *AuthId props as an envFrom source, with a warning that names the envFrom to write", () => {
       const replaces = (key: string) =>
         `\`${key}\` still works, and \`envFrom\` replaces it: envFrom={["login"]} passes the same variables.`
@@ -3147,9 +3146,6 @@ describe("parseRunbook", () => {
       expect(same.warnings.map((w) => w.code)).toEqual(["deprecatedProp"])
     })
 
-    // Today's app gave a run only an *AuthId's own variables, from whatever
-    // block it named (web/src/components/mdx/_shared/hooks/useScriptExecution.ts):
-    // from a block of another kind, none. As a source, it would give them all.
     it("refuses an *AuthId that names a block of another kind, saying to name it in envFrom", () => {
       const source =
         '<Run id="a" command="ls" awsAuthId="g" githubAuthId="setup" />\n\n<GoogleLogin id="g" />\n\n<Run id="setup" command="make" />'
@@ -3165,6 +3161,7 @@ describe("parseRunbook", () => {
           '`githubAuthId` on <Run id="a"> names <Run id="setup">, and `githubAuthId` names only a block that gives git credentials: <GitHubLogin>, <GitLogin>. To give the run the variables of <Run id="setup">, name it in `envFrom` in place of `githubAuthId`.',
         ],
       ])
+      // No edge, and no deprecatedProp warning: it would say the refused prop still works.
       const doc = parsed(source)
       expect(doc.edges).toEqual([])
       expect(doc.warnings).toEqual([])

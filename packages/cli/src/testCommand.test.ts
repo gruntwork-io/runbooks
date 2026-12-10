@@ -342,9 +342,8 @@ tests:
 `
 
 describe("runbooks test", () => {
-  // A not_exists assertion passed wherever stat failed, so a
-  // path it can't read passed as gone. A link to itself can't be followed
-  // (ELOOP), for root too.
+  // A not_exists assertion fails where stat fails for another reason: a path it can't read isn't
+  // gone. A link to itself can't be followed (ELOOP), for root too.
   it("fails each path assertion on a path it can't read, not_exists too, saying why", async () => {
     symlinkSync("loop", path.join(folder.path, "loop"))
     const at = path.join(folder.path, "loop", "inside")
@@ -488,7 +487,7 @@ tests:
     ])
   })
 
-  // `g` cannot show: each assertion's pattern is its own, used once.
+  // No case for g: each assertion's pattern is its own, used once, so a g flag could not show.
   it("matches a pattern with no flags: case counts, and `.` is not a line break", async () => {
     runbook(
       BUILD,
@@ -649,7 +648,6 @@ tests:
     expect(empty.stdout).toContain("Waiting for a value for id in config")
     expect(seen.runs).toBe(0)
 
-    // An input left empty gives no value.
     runbook(
       reads,
       `version: 1\ntests:\n  - name: left-empty\n    inputs:\n      config.id:\n${steps}`,
@@ -791,7 +789,6 @@ tests:
     )
     const { code, stdout } = await runTest(["rb", "--output", "json"])
     const test = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!
-    // A file refused at its line is reported as a test named "config", with no steps.
     expect([test.name, test.steps.map(({ block, actual }) => `${block}: ${actual}`)]).toEqual([
       "sets",
       ["page: config_error", "page: fail"],
@@ -2054,8 +2051,8 @@ tests:
       })
     })
 
-    // A page cut from a megabyte before GITHUB_TOKEN's value is taken out keeps the head of a
-    // value the cut falls inside, and a run's failure can quote the value whole.
+    // A page cut from a megabyte before GITHUB_TOKEN's value is taken out would keep the head of
+    // a value the cut falls inside, and a run's failure would quote the value whole.
     describe("whose provider's words quote a secret of the test's environment that its provider doesn't run with", () => {
       // No other text the run prints starts as it does: the fake login is fake-key@example.com.
       const OTHER = "zqxw-fake-other-secret-0042"
@@ -3502,7 +3499,6 @@ tests:
     expect(first).toEqual({ _tag: "Shown", value: expect.stringMatching(/^\w{12}$/u) })
     expect(second).not.toEqual(first)
     expect(await drawnWith(["rb", "--fuzz-seed", drawn.seed!])).toEqual(drawn)
-    // One test case alone draws what it drew among the others.
     expect(await drawnWith(["rb", "--fuzz-seed", drawn.seed!, "--test", "second"])).toEqual({
       seed: drawn.seed,
       regions: [{ second }],
@@ -3510,7 +3506,6 @@ tests:
     const other = await drawnWith(["rb", "--fuzz-seed", "other"])
     expect(other.seed).toBe("other")
     expect(other.regions[0]!["first"]).not.toEqual(first)
-    // With no seed given, each run draws its own.
     expect((await drawnWith(["rb"])).seed).not.toBe(drawn.seed)
   })
 

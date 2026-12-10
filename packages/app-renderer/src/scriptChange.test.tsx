@@ -308,7 +308,7 @@ describe("a block's Script changed notice", () => {
 const actionsOf = (markup: string) =>
   /<div class="script-change-actions">.*?<\/section>/s.exec(markup)?.[0] ?? ""
 
-/** Today's small outline Button (`@runbooks/ui/button`), as ScriptChangeNotice.tsx's Reload script: its markup, escaped as React escapes it. */
+/** The small outline Button (`@runbooks/ui/button`) of Reload script: its markup, escaped as React escapes it. */
 const reload = (disabled: boolean) =>
   renderToStaticMarkup(
     <button

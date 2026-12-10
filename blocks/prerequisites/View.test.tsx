@@ -117,7 +117,6 @@ describe("Prerequisites' view", () => {
     expect(html).not.toContain("git --version")
   })
 
-  // A script's second line showed after its `#`, as part of the comment.
   it("shows a script's line breaks in the command before it is trusted, so no line hides after a #", () => {
     const script = Schema.decodeUnknownSync(ToolListYaml)({
       tools: [{ name: "sh", versionArgs: ["-c", "echo 1.2.3 # a harmless note\ntouch X"] }],
@@ -192,6 +191,7 @@ describe("Prerequisites' view", () => {
     ).toEqual([
       "check text-success",
       "x text-destructive",
+      // bash is optional: a warning.
       "x text-warning",
       // glab is found, so the list is met, and gh isn't needed.
       "check text-success",
@@ -292,7 +292,7 @@ describe("Prerequisites' view", () => {
     const passed = drawn({ _tag: "Done", outcome: "warning" }, {}, {}, { findings: found })
     expect(install(passed, "tofu")).toBe(kept)
     expect(item(passed, "tool-tofu")).toContain('aria-hidden="true" data-testid="install-tofu"')
-    // Instruction mode checks nothing: every hint, each tool's mark unchecked, as today's, and no result line,
+    // Instruction mode checks nothing: every hint, each tool's mark unchecked, and no result line,
     // though a check has found something.
     for (const findings of [undefined, FOUND]) {
       const instructed = drawn(

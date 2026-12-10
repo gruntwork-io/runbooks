@@ -1404,7 +1404,7 @@ describe("FormView's lists and maps", () => {
   const within = (name: string) => screen.getByTestId(`field-${name}`)
   const entries = (name: string) =>
     [...within(name).querySelectorAll("li")].map((li) => li.textContent)
-  /** The name of each entry's remove button, which is today's X, with no text. */
+  /** The name of each entry's remove button, an X with no text. */
   const removes = (name: string) =>
     [...within(name).querySelectorAll("li button")].map((button) =>
       button.getAttribute("aria-label"),
@@ -1765,7 +1765,7 @@ describe("FormView's lists and maps", () => {
       [...within(name).querySelectorAll("p")].map((line) => line.textContent)
     expect(said("AllowedIPs")).toEqual(["2 entries"])
     expect(said("Zones")).toEqual(["1 entry"])
-    // A list says nothing while empty, as today; its box asks for an entry.
+    // A list says nothing while empty; its box asks for an entry.
     expect(said("Ports")).toEqual([])
     expect(said("Tags")).toEqual([`${NONE_YET} Add key-value pairs above to get started.`])
     expect(said("AWSAccounts")).toEqual([`${NONE_YET} Click "Add" above to get started.`])
@@ -1907,7 +1907,7 @@ describe("FormView's sections and resets", () => {
     expect(screen.queryByRole("button", { name: "Network" })).toBeNull()
     expect(screen.getByRole("spinbutton", { name: "Port" })).toBeTruthy()
     const advanced = screen.getByRole("button", { name: "Advanced" })
-    // Today's toggle: a chevron that points right while folded and down while open.
+    // A chevron that points right while folded and down while open.
     const chevron = () => advanced.querySelector("svg")?.getAttribute("class")
     expect(advanced.getAttribute("aria-expanded")).toBe("false")
     expect(chevron()).toContain("lucide-chevron-right")
@@ -2123,7 +2123,6 @@ describe("FormView's labels", () => {
         ],
       },
     ])
-    // A locked field's chip, which can't be pressed.
     const zone = Schema.decodeUnknownSync(Schema.Array(ValueLine))([
       {
         value: [
@@ -2378,7 +2377,7 @@ describe("FormView's templates as today's chips", () => {
     expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
     const chip = inside(value).getByRole("button", { name: "Project Name: acme" })
     expect(chip.title).toBe("Project Name: The value of Project Name. Click to enter a value.")
-    // Today's look: a mono chip with the link icon, in a box a text box's size.
+    // A mono chip with the link icon, in a box a text box's size.
     expect(chip.className).toContain("font-mono")
     expect(chip.className).toContain("bg-muted")
     expect(chip.querySelector("svg")).not.toBeNull()
@@ -2417,7 +2416,7 @@ describe("FormView's templates as today's chips", () => {
     const link = goTo()
     expect(link.getAttribute("href")).toBe("#runbook-block-make_id")
     expect(link.title).toBe("make_id.account_id: Waiting for make_id to run. Click to go to it.")
-    // Today's yellow chip, which reads as a link: a pointer, and a ring when it has focus,
+    // A yellow chip, which reads as a link: a pointer, and a ring when it has focus,
     // with no underline on hover, as the runbook's prose gives a link.
     expect(link.className).toContain("bg-warning-muted")
     expect(link.className).toContain("font-mono")

@@ -355,7 +355,7 @@ describe("the common auth view", () => {
       },
     }
     const sent = drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
-    // Its method fills it, so it can't be emptied: not optional, as today's AwsAuth.
+    // Its method fills it, so it can't be emptied: not optional.
     const picker = screen.getByRole("combobox", { name: "Default Region" })
     expect([picker.textContent, picker.getAttribute("aria-expanded")]).toEqual([
       "eu-west-1Europe (Ireland)",
@@ -867,7 +867,7 @@ describe("the common auth view", () => {
   })
 
   describe("a field that takes a path", () => {
-    /** Today's Service Account Key tab: a key to paste or a key file to name, one of the two. */
+    /** The Service Account Key tab: a key to paste or a key file to name, one of the two. */
     const SERVICE_ACCOUNT = {
       name: "service_account",
       label: "Service Account Key",
@@ -979,7 +979,7 @@ describe("the common auth view", () => {
       expect(classes.split(" ")).toEqual(
         expect.arrayContaining(["bg-info", "text-info-foreground"]),
       )
-      // A hover that lightens the fill, as today's `/90`, reads at 4.14:1 in light.
+      // A hover that lightens the fill reads at 4.14:1 in light.
       expect(classes).not.toMatch(/bg-warning|text-white|hover:bg-info\//)
     }
     const answer = /\.auth-help > div \{\s*@apply ([^;]+);/.exec(
@@ -1263,9 +1263,9 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["CheckAgain"])
   })
 
-  // A block with detectCredentials={false} offered Check again signed out, and the engine refused it
-  // NotAllowed: the button did nothing. Fails if a state draws Check again the engine's list leaves out,
-  // or none it lists.
+  // The engine refuses with NotAllowed an action its list leaves out, so a Check again it doesn't
+  // list does nothing. Fails if a state draws Check again the engine's list leaves out, or none it
+  // lists.
   it.each([
     ["signed out", { _tag: "SignedOut", methods: METHODS }, ["SignIn"]],
     [
@@ -1287,7 +1287,6 @@ describe("the common auth view", () => {
     async (_, json, without: Taken) => {
       lived(json, undefined, undefined, without)
       expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
-      // What else it offers stays.
       for (const label of without.includes("SignOut") ? ["Sign out"] : [])
         expect(screen.getByRole("button", { name: label })).toBeDefined()
       cleanup()
@@ -1974,7 +1973,6 @@ describe("the common auth view", () => {
       )
     })
 
-    // The card cut the joined names to a page, so 20 long ones hid the count after them.
     it("draws every name of what a login lacks, so the count of the rest at the end shows", () => {
       const names = Array.from({ length: 20 }, (_, at) => `${at}`.padEnd(MAX_UNMET_NAME, "s"))
       drawn({ _tag: "RequirementNotMet", unmet: [{ kind: "scopes", scopes: names }], unmetMore: 6 })
@@ -2512,7 +2510,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(document.querySelector(".auth-check-again")?.textContent).toBe(
       "No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login' (install the GitLab CLI first if you don't have it).",
     )
-    // Above the hint and the tabs, as today's.
     const tabs = screen.getByRole("tablist")
     expect(select.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeGreaterThan(
       0,
@@ -2527,8 +2524,8 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(looks(sent)).toEqual([{ host: "https://gitlab.corp.example" }, "everywhere"])
   })
 
-  // Today's GitAuth looked for a login at a host picked above its tabs. Fails if a pick sends no
-  // CheckAgain, or one that names no host, or one for Other instance… or in a switch's form.
+  // Fails if a pick sends no CheckAgain, or one that names no host, or one for Other instance… or
+  // in a switch's form.
   it("looks for a login at a host picked from the list, signed out, and at none for Other instance…, a switch's form, or a block whose engine takes no CheckAgain", async () => {
     const user = userEvent.setup()
     const { sent, move } = lived(GITLAB)
@@ -2562,8 +2559,8 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(switching.sent).toEqual([])
   })
 
-  // GitLabAuth with detectCredentials={false} and no host pinned draws the picker, whose Reload sent a
-  // CheckAgain the engine refused. Fails if the picker draws Reload while the engine takes no CheckAgain.
+  // GitLabAuth with detectCredentials={false} and no host pinned draws the picker. Fails if the
+  // picker draws Reload while the engine takes no CheckAgain.
   it("draws the picker with no Reload while the engine takes no CheckAgain, and the hint's row not at all", () => {
     const { nothingFound: _, nothingFoundHint: __, ...off } = GITLAB
     lived(off, undefined, undefined, ["SignIn"])
@@ -2710,7 +2707,6 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(badges()).toEqual([])
     expect(token().value).toBe("")
     expect(authenticate()).toHaveProperty("disabled", true)
-    // The person picks a host, and types its token.
     await user.selectOptions(select, "gitlab.com")
     expect(token().value).toBe("")
     await user.type(token(), "glpat-FOR-COM")
@@ -2918,7 +2914,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
       "gitlab.corp.example",
     )
-    // glab no longer lists the host picked: today's stale detection went on with it.
+    // glab no longer lists the host picked.
     await click("Reload")
     block.move({ _tag: "Detecting" })
     block.move({ ...GITLAB, choices: [{ ...GITLAB_HOST, options: [GITLAB_COM] }] })

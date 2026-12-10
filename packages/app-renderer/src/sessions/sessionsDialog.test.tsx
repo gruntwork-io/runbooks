@@ -260,7 +260,7 @@ describe("the Sessions dialog", () => {
     expect(confirm.textContent).toContain(
       "A script is still running. Switching to calm-cedar stops it.",
     )
-    // Its two answers, and no Close beside them, as today's AlertDialog.
+    // Its two answers, and no Close beside them.
     expect(
       within(confirm)
         .getAllByRole("button")

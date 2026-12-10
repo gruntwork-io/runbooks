@@ -8,10 +8,6 @@
  * mode nothing hides, and each condition is a line over what it shows. A
  * misconfigured ShowWhen shows its error, with its line, and its content
  * under it, which still runs.
- *
- * The old app has no e2e check of either; its component tests
- * (ShowWhen.test.tsx, ScriptBlock.showWhenBlock.test.tsx) are what this
- * follows.
  */
 import fs from "node:fs"
 import path from "node:path"

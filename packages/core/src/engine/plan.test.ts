@@ -1,9 +1,9 @@
 /**
  * A run's plan (`BlockView.plan`): what a process task's script left in
  * `$RUNBOOK_PLAN_DIR`, read once the script has exited, whatever its exit
- * code, or once its block's time limit has stopped it, as today's app reads
- * it; on the block's view until its next run starts or it is reset. A run
- * the person cancels has none, as today's has none.
+ * code, or once its block's time limit has stopped it; on the block's view
+ * until its next run starts or it is reset. A run the person cancels has
+ * none.
  */
 import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"

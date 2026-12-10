@@ -105,7 +105,7 @@ describe("TemplateInline's view", () => {
       text: 'name: edge\nnote: <script>alert("x")</script>\n',
     })
     expect(html).toContain('<div class="min-w-0 truncate">config/edge.yaml</div>')
-    // As today's: the empty line after the file's last line break is numbered too.
+    // The empty line after the file's last line break is numbered too.
     expect(linesOf(html)).toEqual([
       [1, "name: edge"],
       [2, "note: &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"],

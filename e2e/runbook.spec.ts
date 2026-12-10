@@ -170,17 +170,19 @@ test.describe("a runbook given on the command line", () => {
       })
     }
     expect(under).toEqual({ covered: "the block", hidden: "the block", folded: "the block" })
+    // The window opened the folded <details>; the person may still close it.
     await page.getByText("More", { exact: true }).click()
     await expect(page.locator("#runbook-block-folded")).toBeHidden()
   })
 
-  // A table cell beside a block, sized by the author, can put it 100,000 pixels right. 60 quotes
-  // around a block, or around a table that holds one, can put it past the body's right edge,
-  // where the body's clip hides it and nothing scrolls to it. 6 headings in superscripts can
-  // raise a mark over the block before it, 12 can draw a block 2,906px above the body's top, and
-  // a titled span can put its tooltip over a block's Run. A <sup> of 600px in an Admonition's own
-  // markdown can cover the Run of the Command before it, and the unwrapped text of an Admonition
-  // can run over a Command in a cell two rows tall.
+  // Unguarded, this markup would put a block out of reach. A table cell beside a block, sized by
+  // the author, would put it 100,000 pixels right. 60 quotes around a block, or around a table
+  // that holds one, would put it past the body's right edge, where the body's clip would hide it
+  // and nothing would scroll to it. 6 headings in superscripts would raise a mark over the block
+  // before it, 12 would draw a block 2,906px above the body's top, and a titled span would put its
+  // tooltip over a block's Run. A <sup> of 600px in an Admonition's own markdown would cover the
+  // Run of the Command before it, and the unwrapped text of an Admonition would run over a Command
+  // in a cell two rows tall.
   test("lets the person reach every block, its Run button under the pointer, whatever the author's markup does around it or in another block", async ({
     launch,
   }) => {
@@ -219,9 +221,9 @@ test.describe("a runbook given on the command line", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("push-block")] })
-    // Under 60 <small>s a block's words were 0.03px, under 60 <sub>s 5e-7px
-    // and 0px tall; a <pre> kept them from wrapping; a link took the click
-    // on Run; a <del>'s line ran through them.
+    // Unguarded, 60 <small>s would shrink a block's words to 0.03px, and 60
+    // <sub>s to 5e-7px and 0px tall; a <pre> would keep them from wrapping; a
+    // link would take the click on Run; a <del>'s line would run through them.
     const ids = [
       "small",
       "sub",
@@ -271,9 +273,7 @@ test.describe("a runbook given on the command line", () => {
   test("shows a runbook nested as deep as a runbook may be, each part to its bottom", async ({
     launch,
   }, testInfo) => {
-    // Each to MAX_NESTING levels, the most the parser takes (parse.test.ts):
-    // under Electron's Node, nested elements ran the engine out of stack at
-    // 500, and lists the window's walk at 400 (800 levels).
+    // Each to MAX_NESTING levels, the most the parser takes (parse.test.ts).
     const levels = MAX_NESTING - 2
     const lists = Array.from(
       { length: MAX_NESTING / 2 - 1 },
@@ -306,7 +306,6 @@ test.describe("a runbook given on the command line", () => {
   test("refuses a runbook nested deeper, saying where, and serves the window", async ({
     launch,
   }, testInfo) => {
-    // Electron main ran out of stack opening a runbook this deep.
     const file = testInfo.outputPath("too-deep.mdx")
     fs.writeFileSync(file, `# Too deep\n\n${quoted(2000, "The bottom.")}`)
     const { page, mainOutput } = await launch({ args: [file] })

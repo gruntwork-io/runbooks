@@ -1,8 +1,5 @@
 /**
- * Watch mode in the window, end to end: the old app's
- * electron/e2e/watch-mode.spec.ts, its 4th test as #682 changed it
- * (`inlineCommandReloads` in baseline/behaviour-changes.ts, which
- * baseline/gate/e2eSpecs.ts names for it). The app's flags pick
+ * Watch mode in the window, end to end. The app's flags pick
  * the session's watch mode (packages/app-main/src/launch.ts): none
  * `notice`, `--watch` `runbookAndFiles`, and `--watch
  * --disable-live-file-reload` `runbook`.
@@ -13,11 +10,10 @@
  * runs: the runbook it reloaded, or a script file's text as the session
  * held it until it was reloaded from the block's "Script changed" notice.
  *
- * The old spec's 2nd test reads the script through the block's source view,
- * "View Source Code", before the edit and after the save. Two tests the old
- * spec lacks pin what a launch must not reload: a plain launch reloads no
- * runbook save, and `--disable-live-file-reload` reads no script file
- * again.
+ * One test reads the script through the block's source view, "View Source
+ * Code", before the edit and after the save. Two tests pin what a launch
+ * must not reload: a plain launch reloads no runbook save, and
+ * `--disable-live-file-reload` reads no script file again.
  */
 import fs from "node:fs"
 import path from "node:path"

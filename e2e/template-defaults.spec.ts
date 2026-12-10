@@ -1,9 +1,8 @@
 /**
- * Linked defaults in the window, end to end: the old app's
- * web/e2e/template-defaults.spec.ts on this app's window, on the same
- * feature demo (testdata/feature-demos/template-defaults). A field that
- * holds a default that uses other values draws it as today's chips: its
- * text, and a chip for each value it uses, which shows what that comes to
+ * Linked defaults in the window, end to end, on the feature demo
+ * (testdata/feature-demos/template-defaults). A field that holds a default
+ * that uses other values draws it as chips: its text, and a chip for each
+ * value it uses, which shows what that comes to
  * and follows it as it changes, or names the block output it waits for
  * until that block has run, and links to that block. A chip takes a value
  * typed in its place, a waiting one by its pencil, which its own reset

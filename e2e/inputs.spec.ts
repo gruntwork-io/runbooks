@@ -4,8 +4,7 @@
  * prompt, then run in the window as its runbook_test.yml runs it: the
  * values typed into the forms' fields, each form submitted, and the blocks
  * that read them run, with each block's status and outputs as the window
- * shows them. The old app's Inputs checks (kitchen-sink, demo3, next-app and
- * homepage-demo) run on these runbooks.
+ * shows them.
  */
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
@@ -69,7 +68,7 @@ test.describe("Inputs in the window", () => {
     await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])
     await expect(config.getByRole("combobox", { name: "Region" })).toHaveValue("us-east-1")
     await expect(config.getByRole("spinbutton", { name: "Count" })).toHaveValue("2")
-    // Name's required error shows once the person leaves the field, as today's.
+    // Name's required error shows once the person leaves the field.
     await expect(config).toHaveAttribute("data-status", "NeedsInput")
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveCount(0)
     await config.getByRole("textbox", { name: "Name" }).focus()
@@ -77,7 +76,7 @@ test.describe("Inputs in the window", () => {
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveText(
       "Name is required",
     )
-    // Submit stays on while only Name holds it, as today's Generate: a press submits nothing, and
+    // Submit stays on while only Name holds it: a press submits nothing, and
     // says how many errors there are.
     await config.getByRole("button", { name: "Submit" }).click()
     await expect(config.getByRole("alert")).toHaveText(
@@ -294,7 +293,7 @@ test.describe("Inputs in the window", () => {
       "Remove us-east-1",
     )
     await expect(field("map_field").getByRole("listitem")).toHaveCount(0)
-    // An empty map says it has no entries yet; an empty list, as today, says nothing.
+    // An empty map says it has no entries yet; an empty list says nothing.
     await expect(
       field("map_field").getByText("No entries added yet.", { exact: false }),
     ).toHaveText("No entries added yet. Add key-value pairs above to get started.")
@@ -353,7 +352,7 @@ test.describe("Inputs in the window", () => {
     await form.getByRole("textbox", { name: "Required String" }).fill("given")
     const email = form.getByRole("textbox", { name: "Email Field" })
     await email.fill("not an address")
-    // Its rule's error shows once the person leaves the field, as today's.
+    // Its rule's error shows once the person leaves the field.
     await expect(field("email_field").locator(".form-error")).toHaveCount(0)
     await email.blur()
     await expect(field("email_field").locator(".form-error")).toBeVisible()

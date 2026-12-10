@@ -1542,7 +1542,7 @@ describe("resuming a session", () => {
   })
 
   // A GitPullRequest's empty Base Branch is the branch its clone checked out,
-  // as in today's app, resumed too.
+  // resumed too.
   it("brings back the branch a done run said its repository is on", async () => {
     const on = machine('<Branched id="repo" url="https://example.com/acme/infra.git" />')
     await start(
@@ -2882,9 +2882,8 @@ describe("the saved sessions", () => {
   })
 
   // The first reset runs to its end before the second checks, so the second
-  // finds the session closed, as it did before a reset held the session it
-  // replaces. This pins only that `withReplaced` takes the entry in the step
-  // that checks it: with a yield between, both resets get through. The
+  // finds the session closed. This pins only that `withReplaced` takes the
+  // entry in the step that checks it: with a yield between, both resets get through. The
   // held-save tests above ("refuses a reset of a session a reset is
   // replacing", and the rest of that loop) reproduce the race the
   // `Replacing` entry closes.

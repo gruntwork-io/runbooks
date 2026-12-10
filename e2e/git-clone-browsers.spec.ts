@@ -29,8 +29,7 @@ const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /**
  * Opens `combobox` with its box in the middle of the window: a list opens
- * below its box, as today's does, and one opened near the window's foot
- * runs past it.
+ * below its box, and one opened near the window's foot runs past it.
  */
 const open = async (combobox: Locator) => {
   await combobox.evaluate((box) => box.scrollIntoView({ block: "center" }))

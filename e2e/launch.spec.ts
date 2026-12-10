@@ -163,7 +163,7 @@ test.describe("launching the app", () => {
       const welcome = page.getByRole("region", { name: "Open a runbook" })
       await expect(welcome.getByRole("img", { name: "Gruntwork Runbooks" })).toBeVisible()
       await expect(welcome).toContainText(/Runbooks v\d+\.\d+\.\d+/)
-      // Centred, as today's, in the window's height less 5rem from its top:
+      // Centred in the window's height less 5rem from its top:
       // a little above the middle of the window.
       const logo = await welcome.getByRole("img", { name: "Gruntwork Runbooks" }).boundingBox()
       const version = await welcome.getByText(/^Runbooks v/).boundingBox()
@@ -171,7 +171,7 @@ test.describe("launching the app", () => {
       if (logo === null || version === null) throw new Error("The welcome screen is not laid out.")
       const middle = (logo.y + version.y + version.height) / 2
       expect(Math.abs(middle - (height - 80) / 2)).toBeLessThan(4)
-      // The header's Menu shows outside it, as today's does. Main runs Open
+      // The header's Menu shows outside it. Main runs Open
       // Runbook and Install (system.spec.ts), and Open from URL opens the
       // window's dialog (system/openFromUrl.test.tsx): it holds no other
       // button.

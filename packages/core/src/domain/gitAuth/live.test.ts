@@ -128,8 +128,7 @@ describe("the app's git provider", () => {
     expect(await signInKind(gitlabRefused, "gitlab")).toBe("accessDenied")
   })
 
-  // A rate limit read as "refused the token", the
-  // sibling of the pull request block's 403. GitHub gives one as a 403
+  // GitHub gives a rate limit as a 403
   // with its rate-limit headers, both forges as a 429 (forgeHttp.ts).
   it("answers a rate limit as network, saying to wait, never that the host refused the token", async () => {
     const onGitHub = Option.getOrThrow(

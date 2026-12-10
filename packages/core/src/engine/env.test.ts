@@ -2,8 +2,7 @@
  * A run's environment. The engine tests run toy tasks
  * that note the environment they were given; a credential source is tested
  * through its seam with a toy handle, and `credentials.test.ts` runs one in
- * a session. Four tests are today's security regression tests for the
- * script environment allowlist, by name.
+ * a session.
  */
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
@@ -350,10 +349,6 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
 })
 
 describe("the base environment", () => {
-  // Today's electron/main/ipc/session-env.test.ts guard "strips inherited AWS
-  // credentials for a runbook with <AwsAuth>, and only for it". Ambient
-  // credentials are now stripped for every runbook, so "and only for it"
-  // no longer holds and the name says what does.
   it("strips inherited credentials for every runbook, with a credential block or without one", async () => {
     const withLogin = '<GitLogin id="git" />\n\n<Run id="a" command="a" />'
     const without = '<Run id="a" command="a" />'
@@ -519,8 +514,7 @@ describe("a run's environment", () => {
     )
   })
 
-  // Today's electron/main/ipc/session-env.test.ts guard, by name. There is no
-  // session environment now: what a block gets for its run reaches no other.
+  // There is no session environment: what a block gets for its run reaches no other.
   it("does not write a run's block-scoped env overrides into the session", async () => {
     const runbook = [
       '<Run id="src" command="src" args={["TOKEN=from-src"]} />',
@@ -1067,11 +1061,7 @@ describe("a run's generated files", () => {
 })
 
 describe("a credential source", () => {
-  // The next three are today's guards, by name: two from
-  // src/domain/exec/executor.test.ts and one from
-  // electron/main/ipc/session-env.test.ts. The block's provider takes the
-  // place of the auth block's override, and the base environment the
-  // session's. They run on the layers: the session builds them before it
+  // The next three run on the layers: the session builds them before it
   // resolves a path or starts the block, so a refused source runs nothing.
   // `credentials.test.ts` runs the first in a session too.
   it("refuses names no auth block passes, before creating or spawning anything", async () => {
@@ -1178,7 +1168,6 @@ describe("a credential source", () => {
     })
   })
 
-  // The status marked these; the run's failure drew them raw.
   it("marks each invisible or control character in the provider's words, as the block's status does", async () => {
     const hostile = new CredentialError({
       kind: "network",
@@ -1196,9 +1185,7 @@ describe("a credential source", () => {
 })
 
 describe("the layers", () => {
-  // Today's src/domain/exec/executor.test.ts test, by name: the session's
-  // environment is the base now, the auth block's a credential source. The
-  // runbook's own vars are the reserved names: no layer sets one.
+  // The runbook's own vars are the reserved names: no layer sets one.
   it("sets the block's env over the session's and the auth block's, under the runbook's own vars", async () => {
     const result = await build({
       base: baseEnvironment(

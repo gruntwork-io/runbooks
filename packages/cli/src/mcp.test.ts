@@ -649,7 +649,6 @@ describe("runbooks mcp, a block's view data", () => {
         "staging",
       ])
       expect(block.text.length).toBeGreaterThan(900 * 200)
-      // Each carried the whole listing: 180,126 characters for get_session.
       expect((await call("get_session", { session })).text.length).toBeLessThan(2_000)
       expect((await call("read_events", { session, limit: 1000 })).text.length).toBeLessThan(20_000)
     })

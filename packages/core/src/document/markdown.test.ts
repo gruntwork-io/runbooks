@@ -228,8 +228,7 @@ describe("previewTree", () => {
   describe("fenced code that plain markdown does not read as code", () => {
     // A preview's text is read as CommonMark: four spaces before three
     // backticks are indented code, not a fence, and a fence in a list item
-    // ends with the item. Each text took 2 to 15 s to read, and is under the
-    // 65,536 characters a preview takes.
+    // ends with the item. Each text is under the 65,536 characters a preview takes.
     const MOST_PREVIEW_CHARS = 65_536
 
     it.each([

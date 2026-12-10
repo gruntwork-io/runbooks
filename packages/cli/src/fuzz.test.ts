@@ -1,7 +1,6 @@
 /**
- * The fuzz generator, ported with today's tests (`cli/test/fuzz.test.ts`).
- * Each draw is seeded, so a range test covers many draws and still gives
- * the same result on every run.
+ * The fuzz generator. Each draw is seeded, so a range test covers many draws
+ * and still gives the same result on every run.
  */
 import { describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
@@ -300,7 +299,7 @@ describe("date and timestamp", () => {
     expect(refusal({ type: "timestamp", maxDate: "last tuesday" })).toBe(
       'fuzz timestamp: maxDate "last tuesday" is not a date such as 2024-01-31 or 2024-01-31T09:30:00Z',
     )
-    // JavaScript reads these as dates; today's runner, and the docs, take neither form.
+    // JavaScript reads these as dates; the runner, and the docs, take neither form.
     for (const minDate of ["2024", "March 5, 2024"])
       expect(refusal({ type: "date", minDate })).toBe(
         `fuzz date: minDate "${minDate}" is not a date such as 2024-01-31 or 2024-01-31T09:30:00Z`,

@@ -5,7 +5,7 @@
  * own word for the page's origin. The Files panel's Copy full path is one
  * copy button here: once a Template has generated a file, a click on it
  * puts the generated folder's path on the clipboard, as main reads it.
- * TemplateInline's two, today's, are the others: Copy raw file and Copy
+ * TemplateInline's two are the others: Copy raw file and Copy
  * local path put the file it shows, and its name, there.
  */
 import fs from "node:fs"

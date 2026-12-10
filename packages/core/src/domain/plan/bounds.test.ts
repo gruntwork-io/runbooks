@@ -1,5 +1,5 @@
 /**
- * What the summary holds at most, past today's per-unit limits (which
+ * What the summary holds at most, past the per-unit limits (which
  * summary.test.ts covers): a unit's outputs, and each text a plan or a run
  * report gives, which a script writes and nothing else bounds.
  */

@@ -1,7 +1,6 @@
 /**
  * Long paths and URLs in a 1024px window, end to end: each wraps inside its
- * block instead of pushing it past its border, as the old
- * electron/e2e/long-paths.spec.ts checked (:229-277). A path or URL is one
+ * block instead of pushing it past its border. A path or URL is one
  * long word, and a block that lets that word set its width overflows the
  * runbook's box, and the pane scrolls sideways.
  *
@@ -14,30 +13,24 @@
  * stay whole on one line, the table scrolling; and the pane never scrolls
  * sideways.
  *
- * What differs from the old spec:
- *
  * - A local checkout is a folder in the session's working folder
  *   (baseline/behaviour-changes.ts, localCheckout), so a Command in the
  *   runbook makes the repository there, as
- *   blocks/git-clone/testdata/end-to-end does. The old spec made it under a
- *   temporary folder before the launch.
- * - The old "Can't use this directory" panel, shown as the runbook opened,
- *   is here the missing checkout's Failed status after Use This Repo, which
- *   names the folder and the session's working folder.
+ *   blocks/git-clone/testdata/end-to-end does.
+ * - A checkout that isn't there shows as the block's Failed status after
+ *   Use This Repo, which names the folder and the session's working folder.
  * - The auth blocks look for no login (`detectCredentials={false}`), so they
- *   wait signed out wherever the test runs, where the old spec emptied the
- *   environment of tokens. The app runs in dev mode (RUNBOOKS_FAKE_CREDENTIALS=1,
- *   packages/app-main/src/engine.ts), as aws-auth.spec.ts does: AwsAuth and
- *   GoogleAuth sign in through the fake providers, not plugins the run may
- *   not have. Nothing contacts AWS, Google, GitHub or GitLab.
- * - The command box clear of the block id label (:295): the label is in
- *   the frame's header, so each script box, above its block's Run, is
- *   checked to sit wholly under it. The old spec checked untitled blocks
- *   too, whose box was the first row beside a label pinned to the corner;
- *   every frame here has its header.
+ *   wait signed out wherever the test runs. The app runs in dev mode
+ *   (RUNBOOKS_FAKE_CREDENTIALS=1, packages/app-main/src/engine.ts), as
+ *   aws-auth.spec.ts does: AwsAuth and GoogleAuth sign in through the fake
+ *   providers, not plugins the run may not have. Nothing contacts AWS,
+ *   Google, GitHub or GitLab.
+ * - The command box is clear of the block id label: the label is in the
+ *   frame's header, so each script box, above its block's Run, is checked
+ *   to sit wholly under it.
  *
  * git, in make_checkout's script and in GitClone, reads no config of the
- * person's, as in the old spec: a global `url.<base>.insteadOf` would change
+ * person's: a global `url.<base>.insteadOf` would change
  * what `git remote get-url origin` gives, and so the log.
  */
 import fs from "node:fs"

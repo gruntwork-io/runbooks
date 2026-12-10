@@ -5,7 +5,7 @@
  * with the block that made it, in one list, so a test asserts on all the
  * engine asked of its providers.
  *
- * It is not the shared fake provider (2.13): no contract suite holds it to
+ * It is not the shared fake provider: no contract suite holds it to
  * what a real provider does, so it answers only what a test scripts.
  */
 import path from "node:path"

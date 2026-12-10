@@ -2,8 +2,7 @@
  * The credential lifecycle, through the engine: a toy
  * credential block in a trusted session, its provider an in-memory script
  * that notes each call. Every test ends by checking each move the session
- * logged against `TRANSITIONS`. Tests ported from today's auth blocks keep
- * their names; the comment on each says where it came from.
+ * logged against `TRANSITIONS`.
  */
 import path from "node:path"
 import { describe, expect, it } from "bun:test"
@@ -672,7 +671,6 @@ describe("detecting a credential", () => {
     expect(argsOf("cloud", "open")).toHaveLength(1)
   })
 
-  // useAwsAuth.env.test.ts
   it("prompts with the detected account for a found and valid reply (default source)", async () => {
     await withCloud(
       runbookOf('<CloudLogin id="cloud" />', DEPLOY),
@@ -708,7 +706,6 @@ describe("detecting a credential", () => {
     )
   })
 
-  // useAwsAuth.env.test.ts
   it("falls through to manual auth when nothing is found", async () => {
     await withCloud('<CloudLogin id="cloud" method="sso" />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {
@@ -723,7 +720,6 @@ describe("detecting a credential", () => {
     )
   })
 
-  // DetectionHint.tsx's "No existing credentials found. Sign in below."
   it("says it found nothing once each source was looked in, and not for a block that looks nowhere", async () => {
     await withCloud('<CloudLogin id="cloud" />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {
@@ -737,9 +733,6 @@ describe("detecting a credential", () => {
     )
   })
 
-  // useGoogleAuth.test.ts "detectCredentials={false} starts done and never
-  // probes for credentials". Its detection phase ended at once; here the
-  // block starts signed out, so the name says that.
   it("detect={false} starts signed out and never probes for credentials", async () => {
     await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
       rb.until("cloud", "SignedOut"),
@@ -747,7 +740,6 @@ describe("detecting a credential", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe"])
   })
 
-  // useGitAuth.test.ts
   it("ends detection without trying anything", async () => {
     await withCloud('<GitLogin id="git" />', { git: () => ({ info: GIT_INFO }) }, (rb) =>
       Effect.gen(function* () {
@@ -758,7 +750,7 @@ describe("detecting a credential", () => {
     expect(callsOf("git")).toEqual(["open", "describe"])
   })
 
-  // useAwsAuth.env.test.ts: the hint is the way to detect again.
+  // The hint is the way to detect again.
   it("has no hint with detection off", async () => {
     await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {
@@ -772,7 +764,6 @@ describe("detecting a credential", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe"])
   })
 
-  // useAwsAuth.env.test.ts
   it("'Check again' re-runs detection", async () => {
     let looks = 0
     const detect = () =>
@@ -790,7 +781,6 @@ describe("detecting a credential", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "open", "describe", "detect"])
   })
 
-  // useGoogleAuth.test.ts
   it("rejecting the prompt falls through to the manual tabs", async () => {
     await withCloud(
       runbookOf('<CloudLogin id="cloud" />', DEPLOY),
@@ -935,8 +925,6 @@ describe("detecting a credential", () => {
     expect(callsOf("other")).toEqual([])
   })
 
-  // GitAuth read a provider filled with
-  // `{{ .inputs.Nope }}` as one still to come, and pinned none.
   it("fails with PropError on a prop that still holds {{ }} once filled: an action left as written, a value that holds one", async () => {
     const config =
       '<Form id="config">\n```yaml\n- name: acct\n  type: string\n  default: "111"\n- name: key\n  type: string\n  sensitive: true\n  default: "k"\n```\n</Form>'
@@ -1368,7 +1356,7 @@ describe("detecting a credential", () => {
     )
   })
 
-  // useGoogleAuth.test.ts. The environment comes first, and holds no login.
+  // The environment comes first, and holds no login.
   it("pauses on a block source that has not executed, then resumes when it has", async () => {
     await withCloud(
       runbookOf(KEYS, '<CloudLogin id="cloud" keysFrom="keys" />'),
@@ -1857,7 +1845,6 @@ describe("a credential block the engine gives a prefix (a test step's env_prefix
 })
 
 describe("walking a credential block's detection sources in order", () => {
-  // testdata/feature-demos/aws-auth: "Check env first; wait for block only if env has no creds".
   it("takes a login the environment holds before a block source that has not run, and never waits for that block", async () => {
     await withCloud(
       runbookOf(KEYS, '<CloudLogin id="cloud" sources={["env", { block: "keys" }]} />'),
@@ -1897,7 +1884,6 @@ describe("walking a credential block's detection sources in order", () => {
     expect(askedOf("cloud")).toEqual(["env", "keys"])
   })
 
-  // testdata/feature-demos/aws-auth: "Wait for block first; fall back to env if block fails".
   it("waits at a block source listed first, and asks of no source after it before that block has run", async () => {
     await withCloud(
       runbookOf(KEYS, '<CloudLogin id="cloud" sources={[{ block: "keys" }, "env"]} />'),
@@ -2035,7 +2021,6 @@ describe("walking a credential block's detection sources in order", () => {
     expect(askedOf("cloud")).toEqual(["env", "keys"])
   })
 
-  // A 1,040,000-character scope made get_block 2,080,468 characters.
   it("keeps at most MAX_UNMET_NAMES of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
     const TOKEN = "tok-unmet-SECRET-0042"
     const huge = `${TOKEN}${"s".repeat(1_040_000)}`
@@ -2194,7 +2179,6 @@ describe("walking a credential block's detection sources in order", () => {
     })
   })
 
-  // mcp.mdx said each name is at most 200; the ellipsis made a cut one 201.
   it("keeps a name of MAX_UNMET_NAME whole, and cuts a longer one to MAX_UNMET_NAME, its ellipsis included", async () => {
     expect(
       await refusedLacking([
@@ -2352,7 +2336,7 @@ describe("walking a credential block's detection sources in order", () => {
   })
 
   // An engine block has no skipped end: a block the test CLI skips, or one
-  // behind a `dependsOn` that never ran, has not run, as today counts it.
+  // behind a `dependsOn` that never ran, has not run.
   it("waits on a block source that never runs, naming it, and Check again starts the walk over", async () => {
     await withCloud(
       runbookOf(
@@ -2389,7 +2373,6 @@ describe("walking a credential block's detection sources in order", () => {
 })
 
 describe("a detected login the block pins", () => {
-  // useAwsAuth.sso.test.ts
   it("signs straight in when the block pins the account and role", async () => {
     await withCloud(
       runbookOf('<CloudLogin id="cloud" account="111" role="Admin" />', DEPLOY),
@@ -2469,7 +2452,6 @@ describe("a detected login the block pins", () => {
     expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "ReadOnly" }]])
   })
 
-  // azure-signin.test.ts
   it("refuses a login the provider answers with no target at a level the block pins", async () => {
     const noAccount: Identity = {
       ...who("222"),
@@ -2811,7 +2793,6 @@ describe("signing in", () => {
     expect(argsOf("git", "signIn")).toEqual([])
   })
 
-  // useAwsAuth.sso.test.ts
   it("stops a sign-in that is still polling", async () => {
     let stopped = false
     await withCloud(
@@ -2944,8 +2925,7 @@ describe("signing in", () => {
     )
   })
 
-  // The line a provider is sent holds each field, and holds at most 1 MiB: a field past it was
-  // blamed on the plugin ("sent a line of more than 1 MiB"). A field is cut off well before.
+  // The line a provider is sent holds each field, and holds at most 1 MiB. A field is cut off well before.
   it("fails a sign-in whose field holds more than 32,768 characters before it calls its provider, naming the field and the limit", async () => {
     await withCloud(
       '<CloudLogin id="cloud" detect={false} />',
@@ -3124,8 +3104,8 @@ describe("signing in", () => {
   })
 
   // A provider's label, or a field's name it doesn't list, is any text, and each invisible character in it is
-  // named in eight: five names of 59 such characters and a digit made 2,500 characters, past the 2,000 a
-  // message keeps, so the limit was cut off its end.
+  // named in eight: five names of 59 such characters and a digit make 2,500 characters, past the 2,000 a
+  // message keeps.
   it("keeps the limit in the refusal whatever the fields are named: names of 59 invisible characters and a digit", async () => {
     await withCloud(
       '<CloudLogin id="cloud" detect={false} />',
@@ -4521,7 +4501,7 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
           yield* rb.until("git", "SignedOut")
           yield* rb.act("git", signInAt("gitlab.com"))
           yield* rb.until("git", "SigningIn")
-          // Today's Reload, pressed while the sign-in runs: it would detect against the hosts read again.
+          // A Check again pressed while the sign-in runs would detect against the hosts read again.
           expect(yield* rb.act("git", { _tag: "CheckAgain" })).toEqual({
             _tag: "NotAllowed",
             state: "SigningIn",
@@ -4538,8 +4518,8 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     ])
   })
 
-  // Today's GitAuth looked for a login at the host picked above its tabs, in gh, glab and the environment,
-  // before asking for a token. Signed out, a CheckAgain with `targets` does, on a provider of its own.
+  // Signed out, a CheckAgain with `targets` looks for a login at the host picked above its tabs, in gh, glab
+  // and the environment, before asking for a token, on a provider of its own.
   describe("a host the person picks in the signed-out form (CheckAgain's `targets`)", () => {
     const DEPLOY_GIT = '<Run id="deploy" command="deploy" envFrom={["git"]} />'
     const loginAt = (host: string): Identity => ({
@@ -4722,7 +4702,7 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     })
 
     // A block that waits for a source's block has no form to pick a host in, and no provider open.
-    // Fails if it takes a CheckAgain with targets: only one with none is taken, as before.
+    // Fails if it takes a CheckAgain with targets: only one with none is taken.
     it("refuses a CheckAgain with targets while the block waits for a source's block, Blocked, and moves nothing", async () => {
       await withCloud(
         runbookOf(KEYS, '<CloudLogin id="cloud" sources={[{ block: "keys" }]} />'),
@@ -5556,7 +5536,6 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
                   : {}),
                 lastError: { kind },
               })
-              // The block's own provider is open, and the lookup's is closed.
               expect(yield* openNow(counts, 1)).toBe(1)
               expect(counts.opened).toBe(2)
               // A sign-in goes to the block's own provider, the first opened.
@@ -6426,7 +6405,6 @@ describe("a level with no target", () => {
 })
 
 describe("a login that cannot be used", () => {
-  // AzureAuth.test.tsx
   it("shows the missing roles as the error, and stays signed out", async () => {
     const unmet = [{ kind: "roles" as const, roles: [{ role: "Contributor" }] }]
     await withCloud(
@@ -6518,7 +6496,6 @@ describe("a login that cannot be used", () => {
     expect(argsOf("cloud", "detect")[0]?.[1]).toEqual({ pins: {}, requirements: unmet })
   })
 
-  // AzureAuth.test.tsx
   it("says to install the Azure CLI when it's missing", async () => {
     const AZ = { name: "az", installUrl: "https://aka.ms/installazurecli" }
     let opened = 0
@@ -8007,7 +7984,6 @@ describe("Check again on a Ready block", () => {
 })
 
 describe("signing out", () => {
-  // useAwsAuth.sso.test.ts
   it("withdraws the block's published credentials", async () => {
     await withCloud(pinned, { cloud: ready }, (rb) =>
       Effect.gen(function* () {
@@ -8025,7 +8001,6 @@ describe("signing out", () => {
     expect(events.indexOf("OutputsWithdrawn")).toBeGreaterThan(events.indexOf("OutputsPublished"))
   })
 
-  // AzureAuth.test.tsx
   it("withdraws the outputs so azureAuthId steps wait again", async () => {
     await withCloud(runbookOf(pinned, DEPLOY), { cloud: ready }, (rb) =>
       Effect.gen(function* () {
@@ -8266,8 +8241,7 @@ describe("a run that names the block in envFrom", () => {
     )
   })
 
-  // src/domain/exec/executor.test.ts, as env.test.ts ports it, here with a
-  // provider in a session.
+  // As env.test.ts's test of the same name, here with a provider in a session.
   it("refuses names no auth block passes, before creating or spawning anything", async () => {
     const evil = (name: string, value: string) => ({
       name,
@@ -8639,7 +8613,6 @@ describe("a run that names the block in envFrom", () => {
           Effect.gen(function* () {
             yield* rb.until("cloud", "Ready")
             yield* rb.start("deploy")
-            // An expired sign-in says so, and where to sign in again.
             expect(yield* rb.wait("deploy")).toMatchObject({
               _tag: "Failed",
               error: {
@@ -8902,7 +8875,7 @@ const envCalls = () => callsOf("cloud").filter((method) => method === "env").len
 
 describe("a credential that expires", () => {
   // The window offers Check again only while the view lists CheckAgain: a block that looks in no source
-  // signed out, or expired, has no Check again, as today's GitAuth had none with detection off. Fails if
+  // signed out, or expired, has no Check again. Fails if
   // the view lists the actions of the state's tag alone, without the block's detection.
   it("lists the actions its state takes in its view: with detection off, CheckAgain only once Ready", async () => {
     const taken: Array<unknown> = []
@@ -9030,8 +9003,7 @@ describe("a credential that expires", () => {
     expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Ready", "Expired"])
   })
 
-  // useCredentialExpiry.test.ts "starts expiring or expired for a credential
-  // already that close". A credential that close is never Ready now.
+  // A credential that close is never Ready.
   it("refuses a credential already within five minutes of its expiry", async () => {
     await withCloud(
       runbookOf(pinned, DEPLOY),
@@ -9240,7 +9212,6 @@ describe("each block's own credential", () => {
       })(config)
     }
 
-  // google-credential-registry.test.ts
   it("gives each block its own credential", async () => {
     await withCloud(twoBlocks, { cloud: perBlock("a", "b") }, (rb) =>
       Effect.gen(function* () {
@@ -9280,7 +9251,6 @@ describe("each block's own credential", () => {
     expect(new Set(dirs).size).toBe(2)
   })
 
-  // google-credential-registry.test.ts
   it("never lets a block that has not authenticated borrow a neighbour's", async () => {
     await withCloud(twoBlocks, { cloud: perBlock("a") }, (rb) =>
       Effect.gen(function* () {
@@ -9407,7 +9377,6 @@ describe("each block's own credential", () => {
     expect(Redacted.value(given.secretKey!)).toBe("default-SECRET")
   })
 
-  // aws-env.test.ts: there the provider's answer; here what the engine keeps of it.
   it("returns found/valid identity metadata and never the key material", async () => {
     await withCloud(
       runbookOf(KEYS, '<CloudLogin id="cloud" keysFrom="keys" />'),

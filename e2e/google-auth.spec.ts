@@ -16,11 +16,6 @@
  * Each tab's setup steps, in a question under its button. Browse… beside the Service Account Key tab's Key file, and the Google
  * Sign-In tab's OAuth client file, opens the OS's file dialog, which the
  * test makes main answer, and enters the path picked.
- *
- * The old app's GoogleAuth checks: electron/e2e/kitchen-sink.spec.ts's
- * GoogleAuth renders with no errors, on the `sign-in` runbook here. The
- * kitchen sink's list of block ids is the kitchen sink's, which this row
- * does not port.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -59,7 +54,6 @@ test.describe("GoogleAuth in the window", () => {
     await trust(page)
     const key = blockOf(page, "key")
 
-    // kitchen-sink: GoogleAuth renders, its own title heading it, with no errors.
     await expect(key.locator(".block-title")).toHaveText("Google Cloud Authentication (Optional)")
     await expect(key.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(key.getByRole("alert")).toHaveCount(0)
@@ -145,7 +139,6 @@ test.describe("GoogleAuth in the window", () => {
     await expect(key.getByRole("tab", { selected: true })).toHaveText("Service Account Key")
     await expect(key.getByLabel(/^Service account key/)).toHaveValue("")
 
-    // Nor is either in what main wrote to its output, or in a file the app left.
     await app.close()
     expect(secretsIn(output(), secrets)).toEqual([])
     expect(filesHolding(userDataDir, secrets)).toEqual([])

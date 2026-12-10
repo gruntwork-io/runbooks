@@ -1,9 +1,8 @@
 /**
  * A form field whose options are another block's output, end to end: until
  * that block has run, a drop-down or a list says "Waiting for <block> to
- * run. The options come from its output." in place of its control, as 0.35
- * and earlier did, with a link to the block, which takes the person to its
- * frame. Once the block has run the control lists the options. It runs on
+ * run. The options come from its output." in place of its control, with a
+ * link to the block, which takes the person to its frame. Once the block has run the control lists the options. It runs on
  * the feature demo testdata/feature-demos/output-options: a Template whose
  * Location is a drop-down and AllowedLocations a list of the regions a
  * script outputs, and an Inputs block with a drop-down of the same.

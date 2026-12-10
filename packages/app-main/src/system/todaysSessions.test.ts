@@ -58,7 +58,7 @@ const v0 = () => path.join(userData, "v0")
 /** The start of a path below v0. The scratch folder's own name, which holds `s-1`, never has it. */
 const inside = () => `${v0()}${path.sep}`
 
-/** What today's app keeps: a database, a folder of files for each session, and its sign-ins' folders. */
+/** What 0.35 keeps: a database, a folder of files for each session, and its sign-ins' folders. */
 function writeTodaysSessions(): void {
   const sessions = path.join(v0(), "sessions")
   mkdirSync(path.join(sessions, "db"), { recursive: true })

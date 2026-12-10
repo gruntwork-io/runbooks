@@ -389,11 +389,6 @@ describe("the walk", () => {
     expect(styled({ ...dropped, color: "red" })).toBe('<span style="color:red">x</span>')
   })
 
-  // A holder kept its title, so a
-  // <span title="Safe: read only"> put that tooltip over the block's Run.
-  // A list's start and a cell's colspan draw
-  // nothing over it, so they stay. A rowspan set a block beside the next
-  // row, where an Admonition's unwrapped text ran over it.
   it("keeps none of the author's style, no title and no rowspan on an element that holds a block, and its other props", () => {
     const shown = html(
       root(
@@ -439,11 +434,10 @@ describe("the walk", () => {
     expect(shown).toContain('<ol start="3"><li>no block</li></ol>')
   })
 
-  // A cell sized beside a block, or quotes
-  // around it, put it past the body's right edge. The pane scrolls to it
-  // there (runbook.tsx), unless a box that holds it clips: github-markdown.css
-  // makes a table and a pre scroll in their own box, which 60 quotes squeeze
-  // to nothing.
+  // A cell sized beside a block, or quotes around it, put it past the body's
+  // right edge. The pane scrolls to it there (runbook.tsx), unless a box that
+  // holds it clips: github-markdown.css makes a table and a pre scroll in
+  // their own box, which 60 quotes squeeze to nothing.
   it("draws an element or a markdown table that holds a block clipping nothing", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const gfm = (...cells: TreeNode[]): TreeNode => ({
@@ -487,10 +481,6 @@ describe("the walk", () => {
     expect(shown).toContain('<table style="width:50%"><tr><td>no block</td></tr></table>')
   })
 
-  // 60 <small>s around a block drew its words
-  // at 0.03px, 60 <sub>s at 5e-7px, and an <h1> at twice the page's size.
-  // A <sub>'s line-height 0 drew a paragraph
-  // in the block 0px tall, and a <pre> stopped it wrapping.
   it("draws a block's frame above what is around it, in the page's own text, whatever holds it", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const shown = html(
@@ -508,8 +498,6 @@ describe("the walk", () => {
     expect(shown).toContain(`<section class="block-bare" `)
   })
 
-  // A click on Run in an <a> also followed its
-  // link, and a <del>'s line ran through every word of a block in it.
   it("draws a link, a line-through or underline element, or a summary that holds a block as its children", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const holders: TreeNode[] = [
@@ -552,7 +540,7 @@ describe("the walk", () => {
 
   // An <hr> or a <br> takes no children, and
   // Chromium draws none of a video's or an audio's but its <source>s, so a
-  // block in one had no frame on the page: no Run button, no approval request.
+  // block in one would get no frame on the page: no Run button, no approval request.
   it("draws what a void element holds after it, and a block a video or audio holds after it", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const shown = html(
@@ -606,8 +594,6 @@ describe("the walk", () => {
     for (const id of names) expect(shown).toContain(`id="runbook-block-${id}"`)
   })
 
-  // A closed
-  // <details> hid a block inside it, its Run button and its approval request.
   it("draws a <details> that holds a block open, and one that holds none as written", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
     const shown = html(

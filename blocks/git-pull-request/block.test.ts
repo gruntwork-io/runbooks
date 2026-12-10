@@ -1372,7 +1372,7 @@ describe("GitPullRequest's run", () => {
 
   it("without a provider, opens the request on the provider whose token it has", async () => {
     const repo: Repo = { ...github(), remote: "https://gitlab.com/acme/infra.git" }
-    // A GitLab token only: the form is named for a pull request, as today's is before it knows.
+    // A GitLab token only: the form is named for a pull request.
     const result = await run(
       {},
       { repo },
@@ -1467,9 +1467,6 @@ describe("GitPullRequest's run", () => {
     expect([...wrongHost.opened, ...plainHttp.opened, ...noOrigin.opened]).toEqual([])
   })
 
-  // The owner and the repository came from
-  // origin's path as given, and GitHub's client put them in the request's
-  // path, so ../../user/keys sent the pull request to /user/keys/pulls.
   it("refuses an origin that names no GitHub owner and repository, before anything is committed", async () => {
     for (const [remote, says] of [
       ["git@github.com:../../user/keys.git", '"../../user" is not a GitHub owner'],
@@ -1551,8 +1548,6 @@ describe("GitPullRequest's run", () => {
     }
   })
 
-  // 0.34.0 opens the request into the branch the clone checked out, and an
-  // empty Base Branch keeps that.
   it("merges into the branch the clone checked out when Base Branch is empty: the default branch, or the branch its ref named", async () => {
     for (const checkedOut of ["main", "release/1.2"]) {
       const result = await run(
@@ -1631,8 +1626,7 @@ describe("GitPullRequest's run", () => {
     expect(later.opened).toHaveLength(1)
   })
 
-  // Since 0.34.0 (main's #1602) the app takes the request already open
-  // from the branch.
+  // A run takes the request already open from its branch.
   const alreadyThere = () =>
     Effect.fail(
       new GitHubApiError({
@@ -1852,9 +1846,7 @@ describe("GitPullRequest's run", () => {
     expect(result.outputs).toEqual({})
   })
 
-  // A host's answer can echo the token it was
-  // sent, and the run showed the lookup's, the refusal's and any other
-  // failure's words as they came.
+  // A host's answer can echo the token it was sent.
   describe("when the provider's words echo the token", () => {
     const SECRET = "FAKESECRET1234"
     const echo = `Bad credentials for ${SECRET} (Authorization: Bearer ${SECRET})`
@@ -2379,10 +2371,8 @@ describe("GitPullRequest's run", () => {
   })
 })
 
-// Two requests on one page, in a session of the engine: a second PR/MR block
-// shows its own log, error, status and request, not the first one's, and
-// registers its own outputs. The page talks to the engine over one channel,
-// but each event names its block, and a log line its run.
+// The page talks to the engine over one channel, but each event names its
+// block, and a log line its run.
 
 describe("Two GitPullRequest blocks on one page", () => {
   /** Each block's repository, the folder its Clone makes, and the branch it opens its request from. */

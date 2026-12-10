@@ -48,7 +48,7 @@ const dialogShown = (app: ElectronApplication) =>
 
 /**
  * The clone's folder, whole: `block`'s clone_path, which the window shows
- * from `session`, as today's, with the whole path on hover.
+ * from `session`, with the whole path on hover.
  */
 async function clonePathOf(block: Locator): Promise<string> {
   const value = block.getByLabel("Outputs", { exact: true }).locator(".block-output-value").first()
@@ -83,7 +83,7 @@ test.describe("GitClone in the window", () => {
     )
     await trust(page)
 
-    // The form: the source as today's tabs, the URL, then the folded settings.
+    // The form: the source tabs, the URL, then the folded settings.
     const source = clone.getByRole("tablist", { name: "Repository source" })
     await expect(source.getByRole("tab")).toHaveText(["Clone from remote", "Use local checkout"])
     await expect(source.getByRole("tab", { name: "Clone from remote" })).toHaveAttribute(
@@ -121,7 +121,7 @@ test.describe("GitClone in the window", () => {
       "Adopt Checkout",
     ])
 
-    // Under Local Path, where the clone will go, as today's: the repository's name until Local Path
+    // Under Local Path, where the clone will go: the repository's name until Local Path
     // says another folder, the whole path on hover.
     const destination = clone.locator('[data-field-slot="localPath"]')
     await expect(destination).toHaveText("session/infra")
@@ -142,11 +142,11 @@ test.describe("GitClone in the window", () => {
     await expect(clone.getByLabel("Log output", { exact: true })).toContainText(
       "Clone complete: 3 files.",
     )
-    // After a run: today's Clone again takes the run button's place, and there is no Reset.
+    // After a run: Clone again takes the run button's place, and there is no Reset.
     await expect(clone.getByRole("button", { name: "Clone again", exact: true })).toBeVisible()
     await expect(clone.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
     await expect(clone.getByRole("button", { name: "Reset", exact: true })).toHaveCount(0)
-    // The summary in the form's place, and the outputs folded, as today's.
+    // The summary in the form's place, and the outputs folded.
     await expect(clone.getByRole("status").filter({ hasText: "Clone complete" })).toBeVisible()
     await expect(clone.locator(".form-field")).toHaveCount(0)
     const outputsBar = clone.getByRole("button", { name: "View Outputs (3)" })
@@ -158,7 +158,7 @@ test.describe("GitClone in the window", () => {
     await expect(clone.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(
       OUTPUT_NAMES,
     )
-    // The clone's folder from `session`, today's way, its whole on hover.
+    // The clone's folder from `session`, its whole on hover.
     await expect(clone.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "session/infra",
       "acme",
@@ -171,7 +171,7 @@ test.describe("GitClone in the window", () => {
     await expect(after).toHaveAttribute("data-status", "Done")
     await expect(after).toHaveAttribute("data-outcome", "success")
 
-    // Its prefilled settings start open, as today's do.
+    // Its prefilled settings start open.
     await expect(vpc.getByRole("button", { name: "Additional Settings" })).toHaveAttribute(
       "aria-expanded",
       "true",
@@ -188,13 +188,12 @@ test.describe("GitClone in the window", () => {
     // The local source asks for the checkout only.
     await expect(checkout.locator(".form-label")).toHaveText(["Local Checkout*"])
     await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
-    // Its button says so: today's Use This Repo.
     await expect(checkout.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
     await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(checkout).toHaveAttribute("data-status", "Done")
     await expect(checkout).toHaveAttribute("data-outcome", "success")
-    // Today's panel takes the form's place, as a clone's summary does: what it tracks, its remote
-    // and its folder in the session, with today's Stop using this repo, to bring the form back.
+    // The panel takes the form's place, as a clone's summary does: what it tracks, its remote
+    // and its folder in the session, with Stop using this repo, to bring the form back.
     const panel = checkout.getByRole("status").filter({ hasText: "Using local checkout" })
     await expect(panel.locator("p")).toHaveText([
       "Using local checkout",
@@ -222,12 +221,10 @@ test.describe("GitClone in the window", () => {
     )
     await expect(missing.getByLabel("Outputs", { exact: true })).toHaveCount(0)
 
-    // Clone again brings the clone's form back, as today's does.
     await clone.getByRole("button", { name: "Clone again", exact: true }).click()
     await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(
       "https://git.example.com/acme/infra.git",
     )
-    // It stops using the checkout and brings its form back, as today's Stop using this repo does.
     await checkout.getByRole("button", { name: "Stop using this repo", exact: true }).click()
     await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
     await expect(
@@ -354,7 +351,7 @@ test.describe("GitClone in the window", () => {
     expect(await clonePathOf(again)).toBe(folder)
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
 
-    // Clone again brings the form back, as today's does, and leaves the folder as it is.
+    // Clone again brings the form back, and leaves the folder as it is.
     await expect(again.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
     await again.getByRole("button", { name: "Clone again", exact: true }).click()
     await expect(again).toHaveAttribute("data-status", "Idle")

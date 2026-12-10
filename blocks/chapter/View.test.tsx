@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ChapterView } from "./View.tsx"
 
-// Its place in the window, with the blocks inside it in their frames, is e2e/chapter.spec.ts's.
+// Chapter's place in the window, with the blocks inside it in their frames, is
+// e2e/chapter.spec.ts's.
 
 describe("Chapter's view", () => {
   it("draws its content as a region named by its title, and nothing else", () => {

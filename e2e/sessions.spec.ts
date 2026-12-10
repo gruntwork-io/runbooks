@@ -1,41 +1,27 @@
 /**
- * Sessions, end to end: the old app's electron/e2e/sessions.spec.ts as
- * baseline/behaviour-changes/e2e-sessions.patch rewrites it, for the
- * behaviour changes that a block's `cd` and `export` last only until its
- * script ends and that a script reads values from `env`, not from templates
- * (`runbookEnv`, `cd`, `scriptTemplates`), that <Finish> and <GitClone> name
- * themselves (`requiredTitle`), and that GitClone's local checkout is a
- * folder in the session's working folder, named relative to it
- * (`localCheckout`).
- *
- * The app is launched on a throwaway runbook and user data folder, quit,
- * and launched again. The session's folder and what its blocks left come
+ * Sessions, end to end. The app is launched on a throwaway runbook and user
+ * data folder, quit, and launched again. The session's folder and what its blocks left come
  * back. `runbooks` with no arguments resumes the session last launched from
  * that folder. File > Reset Session starts over. The runbook's next launch
  * after it was finished in its session starts over too. The Sessions dialog
  * switches between saved sessions and deletes one, to the trash
  * (RUNBOOKS_TEST_TRASH_DIR stands in for it).
  *
- * Its steps are today's, in the new window's words:
+ * Its steps:
  * - a block is `#runbook-block-<id>`, its status `.block-status`, its run's
  *   log `getByLabel("Log output", { exact: true })` and its outputs `getByLabel("Outputs", { exact: true })`;
- * - a block that waits for another offers no Run, where today's disabled it,
- *   and so does a Finish with no final check once it is done
- *   (`TaskBlock.staysDone`);
- * - a submitted form is Done and offers Submit and Undo Submit, where
- *   today's hid Submit (`submitStays` in baseline/behaviour-changes.ts);
+ * - a block that waits for another offers no Run, and so does a Finish with
+ *   no final check once it is done (`TaskBlock.staysDone`);
+ * - a submitted form is Done and offers Submit and Undo Submit;
  * - a GitClone that used its checkout is Done and offers Stop using this
- *   repo, as today's does (blocks/git-clone/docs.mdx, What changed);
+ *   repo;
  * - a new session asks for trust again (finish.spec.ts), so each wait for
  *   the runbook trusts it if the app asks.
  *
- * Steps that use what other packages build (the Header menu, the
- * clipboard, the welcome screen's words) are today's. File > Open Runbook…
- * and View > Reload are clicked in the application menu, the native file
- * dialog made to pick the runbook, where today's spec sent the page
- * `file:open-runbook` and called `webContents.reload()`: this app's main
- * asks for the runbook itself (system/applicationMenu.ts), and its page
- * takes no such message.
+ * File > Open Runbook… and View > Reload are clicked in the application
+ * menu, the native file dialog made to pick the runbook: main asks for the
+ * runbook itself (system/applicationMenu.ts), and the page takes no message
+ * to open one or to reload.
  *
  * The user data folder has a space in its path, as macOS's "Application
  * Support" has: every session's folder, and so every script's $PWD, has
@@ -423,7 +409,7 @@ test.describe("Saved sessions", () => {
       await expect(config.getByRole("button", { name: "Submit", exact: true })).toBeVisible()
 
       // The script shows as run, with its log and its output. A log the
-      // window finds already written stays closed until opened, as today's.
+      // window finds already written stays closed until opened.
       const greet = blockOf(second.page, "greet")
       await expect(greet.locator(".block-status")).toHaveText("Done")
       const viewLogs = greet.getByRole("button", { name: "View Logs", exact: true })
@@ -436,6 +422,7 @@ test.describe("Saved sessions", () => {
         "greeting",
       ])
 
+      // reply runs on greet's restored output; greet doesn't run again.
       const reply = await run(second.page, "reply")
       await expect(reply.getByLabel("Log output", { exact: true })).toContainText(
         "reply to bonjour",
@@ -444,7 +431,7 @@ test.describe("Saved sessions", () => {
       await resetFromMenu(second)
 
       // A reset session has no history: the form and the scripts start over. It is a new
-      // session, so it has no trust either, as today's trust banner starts over with one.
+      // session, so it has no trust either.
       await expect(greetingField(second.page)).toHaveValue("hello")
       const replyAgain = blockOf(second.page, "reply")
       await expect(second.page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
@@ -460,9 +447,8 @@ test.describe("Saved sessions", () => {
         "greet to run successfully",
       ])
 
-      // Trusted again, greet is ready, not done (today's spec checks it shows no success):
-      // a person's run takes the form's starting values, as today's does. reply still
-      // waits for greet's output.
+      // Trusted again, greet is ready, not done: a person's run takes the form's
+      // starting values. reply still waits for greet's output.
       await trust(second.page)
       await expect(greet).toHaveAttribute("data-status", "Idle")
       await expect(greet).toHaveAttribute("data-status", "Idle")

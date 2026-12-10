@@ -363,8 +363,7 @@ describe("parseRemoteSource", () => {
   })
 
   // go-getter sources name the ref explicitly (or not at all), so they never
-  // go through resolveRef — the regression was a ref-less
-  // `github.com/o/r//dir` being split as if `dir` were a branch.
+  // go through resolveRef.
   describe("go-getter shorthand", () => {
     it("github.com/owner/repo//path?ref=…", () => {
       expect(parse("github.com/owner/repo//modules/vpc?ref=main")).toEqual({

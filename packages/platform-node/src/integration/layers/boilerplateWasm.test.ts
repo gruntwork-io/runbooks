@@ -78,8 +78,7 @@ describe("the boilerplate WASM in the folder it is given", () => {
     ).toBe("vpc hello_world 012")
   })
 
-  // A value is data, never a template: today's app rendered each input's
-  // value as a template first (resolveInputTemplates).
+  // A value is data, never a template.
   it("gives a template every value as data, never as a template", async () => {
     const VALUES = [
       '{{ env "HOME" "none" }}',

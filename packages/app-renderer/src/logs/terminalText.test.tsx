@@ -3,9 +3,7 @@ import { installDom } from "../testDom.ts"
 import { shownText } from "./ansi.ts"
 
 // A line of output as the log draws it (terminalText.tsx), in a jsdom page
-// (testDom.ts), with the real ansi-to-react. Today's tests
-// (web/src/components/shared/TerminalText/__tests__/TerminalText.test.tsx)
-// are its specification.
+// (testDom.ts), with the real ansi-to-react.
 
 const uninstall = installDom()
 afterAll(uninstall)

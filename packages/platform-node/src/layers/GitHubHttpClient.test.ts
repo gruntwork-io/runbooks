@@ -761,8 +761,7 @@ describe("GitHubHttpClient pull requests", () => {
   })
 })
 
-// Since 0.34.0 (main's #1602) the app takes the request already open
-// from the branch.
+// A run takes the request already open from its branch.
 describe("GitHubHttpClient.findOpenPullRequest", () => {
   const query = { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" }
   /** A pull request as GitHub lists one: open, from acme/infra's add-vpc into its main. */
@@ -1384,8 +1383,9 @@ describe("GitHubHttpClient host routing", () => {
     })
   })
 
-  // An owner and repository put into the request's path as given let a clone whose origin is
-  // git@github.com:../../user/keys.git send its pull request, token and all, to /user/keys/pulls.
+  // An owner and repository put into the request's path as given would let a clone whose origin
+  // is git@github.com:../../user/keys.git send its pull request, token and all, to
+  // /user/keys/pulls.
   describe("owner and repository names", () => {
     const OWNER_RULE = 'an owner\'s name holds only letters, digits, "-" and "_"'
     const REPO_RULE =
@@ -1612,8 +1612,8 @@ describe("GitHubHttpClient over a replaced endpoint resolver", () => {
   })
 })
 
-// fetch follows a redirect anywhere. GitHub's client sends only Authorization, which Bun and
-// Node drop at another origin, but the request still goes there, and over http.
+// fetch follows a redirect anywhere by default. GitHub's client sends only Authorization, which
+// Bun and Node drop at another origin, but the request would still go there, and over http.
 describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
   const TOKEN = "fake-github-token-0001"
   const USER = { login: "octocat", id: 1 }
@@ -1629,8 +1629,8 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  // A check of scheme and host alone
-  // passed, as no redirect here went to another port on the same host.
+  // otherHost is another port on the forge's own host: a check of scheme and host alone would
+  // pass it.
   it("sends nothing where a host redirects its API: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const overHttp = started(() => json(USER), { tls: false })

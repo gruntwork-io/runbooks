@@ -321,8 +321,8 @@ describe("GitAuth's request", () => {
     expect(request(props({ oauthScopes: [] })).settings.oauthScopes).toBeUndefined()
   })
 
-  // A string oauthClientId means what it does in today's app: the OAuth app
-  // for the host the block pins, or for github.com when it pins none.
+  // A string oauthClientId means the OAuth app for the host the block pins, or for github.com
+  // when it pins none.
   it("gives the provider a string OAuth app for the host the block pins, normalized", () => {
     const pinned = request(
       props({ host: "https://GHES.example.com/", oauthClientId: " Iv1.ghes " }),
@@ -709,7 +709,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(String(filled)).toContain("it names http://gitlab.lab.example:8080, a GitLab instance")
   })
 
-  // A refusal naming the prop as written carries a credential the author wrote there into the
+  // A refusal naming the prop as written would carry a credential the author wrote there into the
   // configuration error, the log, MCP and the window.
   it("names an http:// instance that reads a value by its scheme and host alone, never a user, password, path, query or fragment written with it", () => {
     const SECRET = "FAKESECRET1234"
@@ -844,8 +844,8 @@ describe("GitAuth's props, as the parser reports them", () => {
     ).toEqual([])
   })
 
-  // Such a host reaches the instruction mode's glab login command, which, copied, runs what it
-  // holds.
+  // Unrefused, such a host would reach the instruction mode's glab login command, which, copied,
+  // would run what it holds.
   it("refuses an instance URL whose host holds a shell's characters or a user, as a GitHub host's", () => {
     const errors = errorsIn(
       '<GitLabAuth id="a" title="t" instanceUrl="https://a$(touch${IFS}x)`id`.example" />',
@@ -1568,7 +1568,6 @@ describe("GitAuth's switch of its host, through the engine and the git provider"
   })
 })
 
-// As in 0.35 and earlier, GitAuth takes its provider from a form's input.
 describe("GitAuth's provider from a value", () => {
   const READS = { provider: "{{ .inputs.GitProvider }}", hideProviderSelect: true }
   /** Its props as the engine fills them, `GitProvider` answered with `answer`, or not at all. */
@@ -1663,7 +1662,6 @@ describe("GitAuth's provider from a value", () => {
     )
   })
 
-  // An output reference, as an input one.
   it("reads an output as it reads an input: `{{ .outputs.<block>.<key> }}`, filled, pins the provider it names", () => {
     const fromOutput = (value: string | undefined) =>
       fillProps(gitAuth.props, props({ ...READS, provider: "{{ .outputs.mint.provider }}" }), {
@@ -1684,7 +1682,7 @@ describe("GitAuth's provider from a value", () => {
     })
   })
 
-  // `{{x}}` filled in reads as a provider still to come, so the block would pin none.
+  // `{{x}}` filled in would read as a provider still to come, so the block would pin none.
   it("resolving to a value that itself holds {{ }}, refuses it at provider, naming it", () => {
     const result = filledWith("{{x}}")
     if (result._tag !== "Failure") throw new Error("filled with {{x}}, the provider passed")
@@ -1711,7 +1709,6 @@ describe("GitAuth's provider from a value", () => {
     ).toBe("Success")
   })
 
-  // methods' GitLab rule, on a provider from a value.
   it("checks methods' GitLab rule once filled on a block locked to the provider it reads: oauth alone, pat alone, both", () => {
     const refusal = (answer: string, methods: ReadonlyArray<string>) => {
       const result = filledWith(answer, { methods })

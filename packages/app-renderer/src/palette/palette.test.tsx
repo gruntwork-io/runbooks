@@ -636,8 +636,8 @@ describe("a package's commands in the Header menu", () => {
       run: () =>
         ran.push(`${id} with the menu ${screen.queryByRole("menu") === null ? "closed" : "open"}`),
     })
-    // The palette's groups put Runbook first; today's Header menu puts the
-    // logs first, as its Logs section does.
+    // The palette's groups put Runbook first; the Header menu puts the logs
+    // first, as its Logs section does.
     const fake: CommandSource = () => [
       action("switchSession", "Runbook", "Session"),
       action("customCa", "Runbook", "Connections"),

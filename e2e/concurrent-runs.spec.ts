@@ -8,8 +8,7 @@
  *
  * Most of the runbook's scripts wait until a file is in the folder
  * `$CONCURRENT_FLAGS` names, the test's own, so the test decides how long
- * each run lasts. Each state asserted here was first read from the app's
- * engine on the same runbook.
+ * each run lasts.
  */
 import fs from "node:fs"
 import path from "node:path"

@@ -135,8 +135,7 @@ describe("FoundErrors", () => {
     expect(first.map(({ error }) => error.message)).toEqual(["says 1", "says 2"])
   })
 
-  // 1.28 million reads of a missing output are as many errors added, and ranking each against
-  // those kept took about a microsecond when ranking built a validator for every comparison.
+  // 1.28 million reads of a missing output are as many errors added.
   it("takes a million errors, all but 100 of them past those it lists, in under half a second", () => {
     const pool = Array.from({ length: 1_000 }, (_, index) => found(1 + index))
     const errors = new FoundErrors(RUNBOOK)

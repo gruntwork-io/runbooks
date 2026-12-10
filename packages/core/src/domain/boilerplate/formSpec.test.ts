@@ -180,7 +180,7 @@ describe("a boilerplate config's form", () => {
       })
   })
 
-  // No options are none to choose from, so the list is a tuple, as in today's app.
+  // No options are none to choose from, so the list is a tuple.
   it("reads a list's `x-schema` beside an empty `x-options` as a tuple, with no problem or warning", () => {
     const { spec, problems, warnings } = read(
       [
@@ -197,7 +197,6 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
-  // Today's app draws a `number` element as a number box, as it does an int or a float.
   it("reads an `x-schema` element typed `number` as a number, in a map and a tuple", () => {
     const { spec, problems } = read(
       [
@@ -294,7 +293,7 @@ describe("a boilerplate config's form", () => {
       ].join("\n"),
     )
     expect(problems).toEqual([])
-    // A section listed twice takes its last settings, as today.
+    // A section listed twice takes its last settings.
     expect(spec.sections).toEqual([
       { name: "Advanced", collapsed: true },
       { name: "Where", collapsed: true },

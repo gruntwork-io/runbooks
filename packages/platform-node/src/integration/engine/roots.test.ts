@@ -10,7 +10,7 @@ import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
 
 // The engine's roots against the real filesystem, for what only a real
-// symbolic link shows. Ported by name from electron/main/ipc/path-guard.test.ts.
+// symbolic link shows.
 // Layout, under a realpath'd temp root (macOS' /var is a symlink):
 //   outside/secret.txt
 //   outside/Documents/
@@ -168,9 +168,9 @@ describe("the engine's roots, on the real filesystem", () => {
     )
   })
 
-  // A link a cloned repository holds
-  // can lead a path a block names into the repository's `.git`, where a file
-  // written becomes config, or a hook git runs at the next commit.
+  // A link a cloned repository holds can lead a path a block names into the
+  // repository's `.git`, where a file written becomes config, or a hook git
+  // runs at the next commit.
   it("rejects a path in a repository that a link it holds leads into its .git, the file there or not yet", async () => {
     const file = nodePath.join(root, "rb", "runbook.mdx")
     const written = ["x/config", "x/hooks/new", "h/new", "ok/f.txt"]
@@ -204,7 +204,7 @@ describe("the engine's roots, on the real filesystem", () => {
                 message: `${at} leads into .git through a symbolic link, which git reads as a repository's own folder: name another folder.`,
               }),
             })
-          // A link that stays out of .git is followed, as before.
+          // A link that stays out of .git is followed.
           expect(yield* rb.run("t3")).toEqual({ _tag: "Done", outcome: "success" })
           expect([...rb.seen.keys()]).toEqual(["clone", "t3"])
         }),

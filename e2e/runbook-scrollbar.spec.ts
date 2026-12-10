@@ -1,6 +1,5 @@
 /**
- * Where the runbook's scrollbar sits, end to end: the old app's
- * electron/e2e/runbook-scrollbar.spec.ts on this app's window. The pane
+ * Where the runbook's scrollbar sits, end to end. The pane
  * (`.app-main`, the window's `main`) scrolls, not the runbook's bordered
  * box, so the scrollbar sits at the pane's right edge, outside the box. The
  * box keeps the same border and padding on both sides, and the pane leaves
@@ -10,14 +9,12 @@
  * with it shown beside the runbook, where the pane ends at the divider,
  * and then with the runbook dragged to its narrowest, 400px.
  *
- * What differs from the old spec:
- *
  * - The runbook with the Files panel shown has a Command above its
  *   chapters that generates a file, so the panel shows itself once it has
- *   run, where the old spec clicked "Show generated files".
+ *   run.
  * - With the panel hidden, the theme is the system's, switched by
  *   Chromium's `prefers-color-scheme` emulation; with it shown, it is
- *   picked from the Header's Menu, as in the old spec.
+ *   picked from the Header's Menu.
  * - A window's size is its content's (`getContentSize`), so a title bar
  *   doesn't shorten the pane the test measures.
  *

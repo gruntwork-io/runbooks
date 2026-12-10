@@ -8,7 +8,7 @@
  *
  * A plan written `{ "fixture": path }` is that file of
  * testdata/test-fixtures/terragrunt-plans, the real plans OpenTofu 1.12.6
- * (their `terraform_version`) wrote for today's Terragrunt plan demo.
+ * (their `terraform_version`) wrote for the Terragrunt plan demo.
  *
  * A window test that draws a folder with no summary here fails, naming it:
  * add `{ "files": ... }` to the file, and write every summary again with

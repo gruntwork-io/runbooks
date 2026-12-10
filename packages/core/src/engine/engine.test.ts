@@ -606,7 +606,7 @@ describe("Engine", () => {
   })
 
   // These count the statuses decided, not the time taken: a busy CI runner
-  // slowed one side of a timed ratio past its bound.
+  // can slow one side of a timed ratio past its bound.
   it("decides a ladder's statuses in work that grows with its length, not exponentially", async () => {
     // Each block waits for the two before it, and none has run, so each status
     // asks for both of theirs. Decided once a pass, the 20-block ladder
@@ -1497,7 +1497,6 @@ describe("Engine", () => {
         yield* rb.wait("a")
         const after = Date.now()
         const lines = (yield* rb.task("a")).log?.lines ?? []
-        /** When a line was taken, in milliseconds. */
         const stamped = (line: LogLine) => DateTime.toEpochMillis(line.at)
         expect(lines).toHaveLength(3)
         for (const line of lines) {
@@ -1912,9 +1911,8 @@ describe("Engine exclusive runs", () => {
     )
   })
 
-  // CI on #1573 (e2e/concurrent-runs.spec.ts:152): a cancelled task's status
-  // stayed while one that runs alone ran, so no event named it, and the
-  // window kept offering the Run its view had before.
+  // A cancelled task's status stays while one that runs alone runs, so no status event names it;
+  // the window would keep offering the Run its view had.
   it("says when a task that has run can't run again while one that runs alone runs, and when it can, though its status stays", async () => {
     const gate = makeGate()
     const cancelled = makeGate()
@@ -2140,7 +2138,7 @@ describe("Engine exclusive runs", () => {
   // running tasks its task may not run beside. No count of the session's work
   // (`SessionWork`) sees what that reads, so the clock bounds it: well above
   // a read of the running tasks once an update, well below a read of every
-  // block for each task. At 500 blocks no bound kept both apart on a loaded
+  // block for each task. At 500 blocks no bound keeps both apart on a loaded
   // machine.
   it("resets 60 tasks of a 1000-block runbook in under 2 seconds", async () => {
     const length = 1000
@@ -2450,7 +2448,7 @@ describe("Engine values", () => {
           expect(yield* rb.status(id)).toEqual({ _tag: "Idle" })
         for (const id of ["options", "described"])
           expect(yield* rb.status(id)).toEqual({ _tag: "Blocked", by: [waitingFor("regions")] })
-        // Reading a form's values is no output read: it waits for the form it reads, as before.
+        // Reading a form's values is no output read: it waits for the form it reads.
         expect(yield* rb.status("alias")).toEqual({
           _tag: "Blocked",
           by: [waitingForValues("named")],
@@ -3236,7 +3234,6 @@ describe("Engine values", () => {
         expect((yield* rb.outputs).config?.token).toEqual({ _tag: "Hidden" })
         yield* asAgent(rb.run("deploy"))
         yield* rb.wait("deploy")
-        // The task that reads the form gets the value itself.
         expect(seen.map((values) => values.token)).toEqual(["typed-s3cret@example.com"])
 
         const views = [yield* rb.view, yield* rb.block("config"), yield* rb.block("deploy")]
@@ -4225,7 +4222,7 @@ describe("Engine values", () => {
     return read
   }
 
-  // These count the reads, not the time taken: a busy CI runner slowed one
+  // These count the reads, not the time taken: a busy CI runner can slow one
   // side of a timed ratio past its bound.
   it("reads a chain of forms whose defaults read the form before in work that grows with its length, not exponentially", async () => {
     // Each field reads both of the form before's. Read afresh for each field
@@ -5007,7 +5004,7 @@ describe("a form's readers", () => {
         expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
         expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
 
-        // An input empty to start with holds its reader, unless its field may be empty (#489).
+        // An input empty to start with holds its reader, unless its field may be empty.
         const heldByNote: BlockStatus = {
           _tag: "Blocked",
           by: [{ _tag: "EmptyInput", block: blockId("extra"), input: "note" }],
@@ -6600,7 +6597,6 @@ describe("show conditions", () => {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
         expect(yield* rb.run("fix")).toEqual({ _tag: "Refused", reason: { _tag: "Hidden" } })
-        // An agent can't start it either.
         expect(yield* asAgent(rb.run("fix"))).toEqual({
           _tag: "Refused",
           reason: { _tag: "Hidden" },

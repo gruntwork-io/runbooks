@@ -328,7 +328,6 @@ describe("runbook_test.yml", () => {
     expect(decode(withSteps("- block: seeding\n  answer: seed")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].answer: <Seeding> "seeding"\'s choice "seed" declares push, so a test never gives it: what it does, a test can\'t undo. Give "delete" | "use", or leave answer out',
     )
-    // The key a clone's folder already there was answered with before: it names the one now.
     expect(decode(withSteps("- block: fresh\n  existing_folder: use")).message).toBe(
       "runbook_test.yml:6:9: tests[0].steps[0].existing_folder: there is no key existing_folder here: use answer:, as answer: delete or answer: use",
     )
@@ -372,6 +371,7 @@ describe("runbook_test.yml", () => {
       "a",
       { b: [1, true] },
     ])
+    // Left empty, it is not given (null); a ~ inside a value is refused.
     expect(input("").file?.tests[0]?.inputs?.["config.region"]).toBeNull()
     expect(input("[a, ~]").message).toContain(
       'runbook_test.yml:5:26: tests[0].inputs["config.region"][1]: Expected string | number | boolean | array | object',

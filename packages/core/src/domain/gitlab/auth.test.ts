@@ -259,7 +259,6 @@ describe("envTokenHost — the binding rule", () => {
     expect(mayAutoSendEnvToken("git.corp.example", env, "CI_")).toBe(true)
   })
 
-  // Read as gitlab.com, a target that doesn't parse was the bound host.
   it.each(["ftp://gitlab.com", "https://ho%st", "https://[fe80::1%eth0]", ""])(
     "never to a target that doesn't parse (%j), not even with a token bound to gitlab.com",
     (target) => {

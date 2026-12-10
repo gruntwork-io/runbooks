@@ -24,8 +24,6 @@ describe("the frozen baseline, against today's tree", () => {
     expect(sorted(found)).toEqual(sorted(FIXTURES))
   })
 
-  // Frozen when the old app's specs were in the tree, which globbed them all; the
-  // specs in e2e/ that cover each are baseline/gate/e2eSpecs.ts's.
   it("names 25 e2e specs and the two step 0 adds, each once", () => {
     expect(E2E_SPECS).toHaveLength(25)
     expect(STEP_0_E2E_SPECS).toHaveLength(2)

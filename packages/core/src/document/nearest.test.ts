@@ -20,7 +20,7 @@ describe("nearest", () => {
   })
 
   // Each candidate costs up to 60 x 60 steps, and a form of a MiB holds
-  // 12,000 fields: 100 unknown reads of them took 23 s of CPU.
+  // 12,000 fields.
   it("reads a bounded part of 12,000 candidates, and suggests none of them", () => {
     let read = 0
     function* fields() {

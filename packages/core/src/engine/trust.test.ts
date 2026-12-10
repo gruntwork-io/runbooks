@@ -326,7 +326,6 @@ describe("an untrusted session", () => {
     )
   })
 
-  // useGoogleAuth.test.ts
   it("waits for the session before probing anything", async () => {
     const calls: ServiceCall[] = []
     const providerCalls: ProviderCall[] = []

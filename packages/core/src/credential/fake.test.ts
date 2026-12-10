@@ -518,7 +518,6 @@ describe("the fake credential plugin", () => {
     expect(refused.kind).toBe("invalidParams")
     expect(refused.message).toContain("settings.cloud")
     expect(refused.message).not.toContain("moon-base-1")
-    // One the script doesn't list is ignored, as every setting was before scripts listed any.
     await Effect.runPromise(configure({ region: "anything" }))
     const run = (settings: Record<string, string>) =>
       withFake(

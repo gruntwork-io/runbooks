@@ -1,6 +1,5 @@
 /**
- * testdata/sample-runbooks in the window, end to end: the old app's
- * web/e2e/test-sample-runbooks.spec.ts. Each sample opens clean, with no
+ * testdata/sample-runbooks in the window, end to end. Each sample opens clean, with no
  * console error (the fixture's teardown), and shows its title, its
  * sections and its blocks as written; each that generates files shows them
  * in the Files panel: demo2's mise config and large form, demo3's template,
@@ -86,9 +85,9 @@ const loadedWidth = (image: Locator) =>
   image.evaluate((element: HTMLImageElement) => (element.complete ? element.naturalWidth : 0))
 
 /**
- * Fills infra-live-elements' three fields that have no default, as the
- * old spec did: an AWS account, by Add, its name and fields, and Save
- * Entry; a tag, by Key and Value; and a catalog repository.
+ * Fills infra-live-elements' three fields that have no default: an AWS
+ * account, by Add, its name and fields, and Save Entry; a tag, by Key and
+ * Value; and a catalog repository.
  */
 async function fillAccountsTagsAndCatalog(form: Locator): Promise<void> {
   const accounts = form.getByTestId("field-AWSAccounts")

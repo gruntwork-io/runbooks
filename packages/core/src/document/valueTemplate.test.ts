@@ -137,14 +137,13 @@ describe("a value template refused, where its problem starts", () => {
 
 describe("the actions of a template", () => {
   it("are found with one pass over a text where no `}}` follows a `{{`, as a title is read at open", () => {
-    // 160 KB of `{{`: each one scanned the rest of the text for a `}}`, about 40 s.
     const text = "{{".repeat(80_000)
     const began = performance.now()
     const found = [...actionSpans(text)]
     const millis = performance.now() - began
     expect(found).toHaveLength(80_000)
     expect(found.every((span) => span._tag === "Unclosed")).toBe(true)
-    // Far above what it takes, and far below what it took.
+    // Far above what it takes.
     expect(millis).toBeLessThan(2_000)
   })
 
@@ -185,7 +184,7 @@ describe("the actions of a template, in one pass over a long text", () => {
       const millis = performance.now() - began
       expect(found.length).toBeGreaterThanOrEqual(units)
       expect(found.every((span) => span._tag === "Unclosed")).toBe(true)
-      // Far above what it takes, and far below what it took.
+      // Far above what it takes.
       expect(millis).toBeLessThan(2_000)
     }, 300_000)
 

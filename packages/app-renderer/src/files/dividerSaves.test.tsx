@@ -51,7 +51,7 @@ const PRESS_X = 600
 /**
  * How far past its last move a release is reported: the pointer can go on
  * between the last move the divider heard and the button coming up. The
- * divider keeps the width of its last drag, as today's does.
+ * divider keeps the width of its last drag.
  */
 const RELEASE_PAST = 40
 const clamp = (width: number) => Math.round(Math.max(NARROWEST, Math.min(width, WIDEST)))

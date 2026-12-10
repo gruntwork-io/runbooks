@@ -103,8 +103,8 @@ const OUTPUT_END = "RUN_OUTPUT_END"
 
 /**
  * What the window draws on one line, where a line break in the text would
- * pass for a space: an output's value in its chip, which keeps today's one
- * line and marks a break instead.
+ * pass for a space: an output's value in its chip, which keeps one line and
+ * marks a break instead.
  */
 const ONE_LINE = [".block-output-value"]
 

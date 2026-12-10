@@ -1,6 +1,6 @@
 /**
- * The first start: the settings store keeping what today's app held in its
- * own files. Today's files are in an in-memory FileSystem, the settings
+ * The first start: the settings store keeping what 0.35 held in its
+ * own files. 0.35's files are in an in-memory FileSystem, the settings
  * file in an in-memory SettingsFile.
  */
 import { describe, expect, it } from "bun:test"
@@ -16,7 +16,7 @@ import { DEFAULT_SETTINGS, SettingsStore } from "./settings.ts"
 const LEGACY = "/legacy"
 const at = (name: string) => `${LEGACY}/${name}`
 
-/** Today's files, as today's app writes them. */
+/** 0.35's files, as 0.35 writes them. */
 const TODAY = {
   [at(LEGACY_FILES.customCa)]: JSON.stringify({ path: "/Users/me/corp-ca.pem" }),
   [at(LEGACY_FILES.theme)]: JSON.stringify({ theme: "dark" }),
@@ -40,7 +40,7 @@ const KEPT: SettingsChange = {
   agentAccess: true,
 }
 
-/** Starts the store over `file`, with today's files `legacy`, and gives the settings it starts with. */
+/** Starts the store over `file`, with 0.35's files `legacy`, and gives the settings it starts with. */
 const start = (
   file: MemorySettingsFile,
   legacy: Readonly<Record<string, string>>,
@@ -68,7 +68,7 @@ describe("the first start", () => {
     expect(first.problems).toEqual([])
     expect(savedIn(file)).toEqual({ version: 1, settings: KEPT })
 
-    // Today's app, run again, changes its files: this version does not read them again.
+    // 0.35, run again, changes its files: this version does not read them again.
     const calls: ServiceCall[] = []
     const again = await start(file, { [at(LEGACY_FILES.theme)]: '{"theme":"light"}' }, calls)
     expect(again.settings).toEqual({ ...DEFAULT_SETTINGS, ...KEPT })

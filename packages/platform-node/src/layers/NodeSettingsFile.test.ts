@@ -215,7 +215,7 @@ describe("the settings store over the file", () => {
       expect(nodeFs.readFileSync(nodePath.join(legacy, name), "utf8")).toBe(text)
     expect(modeOf(nodePath.join(data, "settings.imported"))).toBe(0o600)
 
-    // A person deletes the settings file: the next start has the defaults, not today's settings.
+    // A person deletes the settings file: the next start has the defaults, not 0.35's settings.
     nodeFs.rmSync(file)
     expect((await start()).settings).toEqual(DEFAULT_SETTINGS)
     expect(nodeFs.existsSync(file)).toBe(false)
@@ -242,7 +242,7 @@ describe("the settings store over the file", () => {
     expect(nodeFs.existsSync(file)).toBe(false)
     expect(nodeFs.existsSync(nodePath.join(data, "settings.imported"))).toBe(false)
 
-    // Today's app, run again, saves a dark theme: the next start imports it.
+    // 0.35, run again, saves a dark theme: the next start imports it.
     nodeFs.writeFileSync(nodePath.join(legacy, "theme.json"), JSON.stringify({ theme: "dark" }))
     expect((await start()).settings).toEqual({ ...DEFAULT_SETTINGS, theme: "dark" })
     expect(JSON.parse(nodeFs.readFileSync(file, "utf8"))).toEqual({

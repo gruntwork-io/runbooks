@@ -25,7 +25,7 @@ const planOf = (resources: number, attributes: number) => ({
   output_changes: { first: { actions: ["create"] }, second: { actions: ["update"] } },
 })
 
-/** Three units; the last has a resource past today's 100 attributes, so it starts with some left out. */
+/** Three units; the last has a resource past the 100 attributes, so it starts with some left out. */
 const full = summarizePlanDir([
   { relativePath: "a/tfplan.json", content: { json: planOf(4, 5) } },
   { relativePath: "b/tfplan.json", content: { json: planOf(4, 5) } },

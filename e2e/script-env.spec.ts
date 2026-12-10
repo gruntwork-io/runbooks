@@ -1,21 +1,19 @@
 /**
- * A block's `env` in the window, end to end: the old app's
- * web/e2e/script-env.spec.ts on this app's window, on the same feature
+ * A block's `env` in the window, end to end, on the feature
  * demo (testdata/feature-demos/script-env). print-title's env reads
  * fetch-title's title: print-title waits for fetch-title, then gets the
  * title as data, shell syntax and all, and nothing in it runs. The next
  * block doesn't see it.
  *
  * The chip for the output print-title waits for takes a value typed in
- * its place, as the old one did: print-title then runs with it, without
+ * its place: print-title then runs with it, without
  * fetch-title, and Reset goes back to the output. The engine keeps the
  * value (`EnterOutputs`), so the frame draws what the engine holds.
  *
- * What differs from the old spec: the frame also says in words which
- * block a value waits for, a link to it, and what a value typed in place
- * of an output stands in for. A value typed in place of an output its
- * block hasn't given goes in a password box and stays hidden, as a form's
- * does, since the output may be a secret, where the old one showed it.
+ * The frame also says in words which block a value waits for, a link to
+ * it, and what a value typed in place of an output stands in for. A value
+ * typed in place of an output its block hasn't given goes in a password
+ * box and stays hidden, as a form's does, since the output may be a secret.
  */
 import fs from "node:fs"
 import path from "node:path"

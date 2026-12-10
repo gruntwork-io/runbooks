@@ -371,7 +371,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
 
   // A fresh clone of a repository that
   // committed a nested one holds an empty folder at its gitlink, which git
-  // never enters; `git submodule foreach` refused it, and every git with it.
+  // never enters.
   it("runs status, diff and add in a clone whose gitlink .gitmodules does not name is empty, or gone", async () => {
     strayGitlink(path.join(repo, "vendored"), "vendored")
     const clone = path.join(tmp, "clone")

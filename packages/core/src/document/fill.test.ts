@@ -280,7 +280,6 @@ describe("a markdown fill", () => {
       value: paragraph({ type: "strong", children: [text("Deploy")] }, text(` to ${evil}`)),
       missing: [],
     })
-    // Today's app fills first and parses after: the same text made a link, an image and a heading.
     expect(fill("{{ .inputs.env }}", sources({ env: evil })).value).toBe(evil)
   })
 

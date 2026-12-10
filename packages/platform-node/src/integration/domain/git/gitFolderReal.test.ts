@@ -7,11 +7,10 @@ import { gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// A cloned repository is no one's
-// review, and a link it holds can lead a write into its `.git`, where git
-// reads a file as config or runs it as a hook. gitFolderPartReal finds that;
-// only a real file system shows a link in the middle of a path. Layout, under a
-// realpath'd temp root:
+// A cloned repository is no one's review, and a link it holds can lead a
+// write into its `.git`, where git reads a file as config or runs it as a
+// hook. gitFolderPartReal finds that; only a real file system shows a link
+// in the middle of a path. Layout, under a realpath'd temp root:
 //   work/repo/.git/hooks/
 //   work/repo/sub/
 //   work/repo/x   -> work/repo/.git        (the clone's own link)

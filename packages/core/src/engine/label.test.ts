@@ -1,8 +1,6 @@
 import { expect, it } from "bun:test"
 import { fieldLabel } from "./label.ts"
 
-// Today's cases (web/src/components/mdx/_shared/lib/formatVariableLabel.test.ts), and the
-// names today's e2e finds fields by.
 it.each([
   ["accountName", "Account Name"],
   ["emailAddress", "Email Address"],

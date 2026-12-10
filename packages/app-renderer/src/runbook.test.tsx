@@ -108,7 +108,7 @@ const followingWith = (live: Live): Following => {
 }
 
 describe("the runbook page", () => {
-  // Its name is in the title bar (titleBar.tsx), as today's, which shows no front matter.
+  // Its name is in the title bar (titleBar.tsx), which shows no front matter.
   it("holds the walked body, with no heading of its own, nor the front matter's title", () => {
     const shown = page({ title: "Deploy the VPC" })
     expect(shown).toContain(

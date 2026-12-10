@@ -1,23 +1,14 @@
 /**
- * Find in page, end to end: the old app's electron/e2e/find-in-page.spec.ts
- * on this app's window (packages/app-renderer/src/find). No behaviour change
- * touches what it tests, so it has no behaviour-change patch. What differs:
+ * Find in page, end to end (packages/app-renderer/src/find).
  *
  * - Find…, Find Next and Find Previous are the Edit menu's items, clicked
- *   in main by id (`command`), as the old spec does. Each sends the page
+ *   in main by id (`command`). Each sends the page
  *   its window command, which runs the same `find` as its shortcut,
  *   Cmd+F, Cmd+G and Shift+Cmd+G on macOS, Ctrl elsewhere
  *   (find/findBar.test.tsx). The first test presses Find's and Find Next's
  *   keys too, which off macOS only the page binds.
- * - The app launches through fixtures.ts.
- * - One test is new: a search covers the chapter on screen and what is
- *   outside the chapters, not the window's own words, as today's Chapter
- *   docs say.
- *
- * Two of the old spec's tests came back with the shell package each needs:
- * "stays clear of the narrow layout's Markdown/Code toggle" with the files
- * panel package, and "searches maximized logs with Find…, where Escape
- * closes the search first" with the logs package.
+ * - A search covers the chapter on screen and what is outside the
+ *   chapters, not the window's own words.
  *
  * A search starts where the reader is, and every match, even one far
  * along a code line or under the find bar, which floats over the top of
@@ -317,7 +308,6 @@ test.describe("Find in page", () => {
     const dialog = page.getByRole("dialog")
     await expect(dialog.getByRole("region", { name: "Log output" })).toBeFocused()
 
-    // The reported bug: the find bar opened behind the dialog and closed again.
     await command("find")
     const input = dialog.getByRole("textbox", { name: "Find in logs" })
     await expect(input).toBeFocused()

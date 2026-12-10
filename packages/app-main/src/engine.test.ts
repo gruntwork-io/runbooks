@@ -329,7 +329,7 @@ describe("the app's engine", () => {
         resolvedValue: shown("Hello WORLD"),
         error: undefined,
       },
-      // The renderer reads no environment: today's has none either.
+      // The renderer reads no environment.
       {
         said: shown("unset"),
         shouted: shown("WORLD!"),
@@ -721,7 +721,7 @@ describe("the app's engine", () => {
       }),
     )
     expect(existsSync(path.join(userData(), "v1", "sessions", "db", "sessions.db"))).toBe(true)
-    // Today's app keeps its sessions in v0, which the engine leaves alone: it makes nothing there.
+    // 0.35 keeps its sessions in v0, which the engine leaves alone: it makes nothing there.
     expect(existsSync(path.join(userData(), "v0"))).toBe(false)
     expect(await withClient(reopen)).toEqual({
       session: before,
@@ -739,7 +739,7 @@ describe("the app's engine", () => {
   })
 
   it("keeps and resumes its sessions in a user data folder that holds today's app's sessions.db, and leaves that file as it was", async () => {
-    // Today's app's database as its first start leaves it: its schema at
+    // 0.35's database as its first start leaves it: its schema at
     // version 1, in WAL mode (src/domain/session/store.ts at v0.34.0).
     const todays = path.join(userData(), "v0", "sessions", "db", "sessions.db")
     mkdirSync(path.dirname(todays), { recursive: true })

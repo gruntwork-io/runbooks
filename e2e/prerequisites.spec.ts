@@ -9,7 +9,7 @@
  * only for a tool with a problem, the log and the outputs, the tool list
  * where it was, and "Check again" once a check has ended.
  *
- * As the old web/e2e/prerequisites.spec.ts, one block fails, is checked
+ * One block fails, is checked
  * again and warns, against a stand-in tool on PATH whose version the test
  * changes between the checks, and the whole block, its frame and the log
  * and outputs bar below its view with it, keeps its height and each
@@ -168,7 +168,7 @@ test.describe("Prerequisites in the window", () => {
     const hint = before.locator('[data-testid="install-runbooks-demo-tool"]')
     await expect(hint).toBeVisible()
     await expect(hint.locator("code")).toHaveText("install")
-    // The tool list shows what the check found, so the log stays closed until opened, as today's.
+    // The tool list shows what the check found, so the log stays closed until opened.
     const beforeLog = before.getByRole("button", { name: "View Logs", exact: true })
     await expect(beforeLog).toHaveAttribute("aria-expanded", "false")
     await beforeLog.click()

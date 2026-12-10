@@ -1,43 +1,37 @@
 /**
- * How the app fits into the person's system, end to end: the old app's
- * electron/e2e/system.spec.ts (step 0), ported test by test as the
- * app got each part. The application menu is
- * packages/app-main/src/system/.
+ * How the app fits into the person's system, end to end. The application
+ * menu is packages/app-main/src/system/.
  *
- * Ported:
- *
- * - File > Open Runbook…, View > Reload and File > Close Runbook, as
- *   today's: one runbook in the window, and the welcome screen after. The
- *   welcome screen's Open Runbook runs the same action.
+ * - File > Open Runbook…, View > Reload and File > Close Runbook: one
+ *   runbook in the window, and the welcome screen after. The welcome
+ *   screen's Open Runbook runs the same action.
  * - Installing the `runbooks` command, from the welcome screen's button and
  *   the menu's item: a development build can't, and nothing is written.
- *   The welcome screen's button says why under it, as an alert, as
- *   today's, and main shows no dialog for it (`InstallCli`). The menu's
- *   item says it in main's error box, and the command palette's command,
- *   from View > Command Palette…, there too, as today's.
- * - File > Open from URL…, Switch Session… and Rename Session…, as
- *   today's: each opens what it names. New: Open from URL's dialog says
- *   under its field why main can't open a link it can't parse, which
- *   needs no network.
- * - Help > Report Issue, as today's.
- * - The updater: an unpackaged build never asks the release feed, as
- *   today's: it never reads electron-updater's autoUpdater, which main
- *   imports (system/updater.ts).
+ *   The welcome screen's button says why under it, as an alert, and main
+ *   shows no dialog for it (`InstallCli`). The menu's item says it in
+ *   main's error box, and the command palette's command, from View >
+ *   Command Palette…, there too.
+ * - File > Open from URL…, Switch Session… and Rename Session…: each opens
+ *   what it names. Open from URL's dialog says under its field why main
+ *   can't open a link it can't parse, which needs no network.
+ * - Help > Report Issue.
+ * - The updater: an unpackaged build never asks the release feed: it never
+ *   reads electron-updater's autoUpdater, which main imports
+ *   (system/updater.ts).
  * - A terminal launch's value reaches a script over the profile's, and a
  *   desktop launch's scripts get the login shell profile's variables and
- *   PATH, as today's (system/shellEnvironment.ts).
- * - New: a folder the profile puts on PATH after launch reaches the
- *   scripts that start after the window comes to the front again.
- * - A Prerequisites check reads PATH again from the login shell before it
- *   looks, as today's did when a tool was missing; new: before every
- *   check, and a read that fails leaves PATH as it was and says so in the
- *   block.
- * - New: a read of PATH that fails says so in the window too, in a notice,
- *   once for each failure, through a reload, until a read ends well.
+ *   PATH (system/shellEnvironment.ts).
+ * - A folder the profile puts on PATH after launch reaches the scripts that
+ *   start after the window comes to the front again.
+ * - A Prerequisites check reads PATH again from the login shell before
+ *   every check, and a read that fails leaves PATH as it was and says so in
+ *   the block.
+ * - A read of PATH that fails says so in the window too, in a notice, once
+ *   for each failure, through a reload, until a read ends well.
  * - A runbook file or folder dropped onto the window opens in place of the
  *   one shown, as the welcome screen's Drag & drop card says: dropped as
  *   the OS drops a file, through Chromium's own drag events, and waits for
- *   the person's trust as any runbook opened does. New: a drop that doesn't
+ *   the person's trust as any runbook opened does. A drop that doesn't
  *   open, or isn't a runbook by its name, keeps the runbook shown and says
  *   why in a box on the window, and of several files dropped the first
  *   opens, and a box says so.
@@ -58,7 +52,7 @@ const DOCS_URL = "https://runbooks.gruntwork.io/"
 /** What electron-updater's GitHub provider fetches first. */
 const RELEASE_FEED_URL = "https://github.com/gruntwork-io/runbooks/releases.atom"
 /**
- * How long to watch for an update check: today's packaged build makes its
+ * How long to watch for an update check: a packaged build makes its
  * first one 10 seconds after the window opens.
  */
 const UPDATE_CHECK_WINDOW_MS = 15_000
@@ -180,7 +174,7 @@ test.describe("the runbooks command", () => {
     const { app, page } = await launch()
     await recordDialogs(app)
 
-    // The welcome screen's button says why under it, as an alert, as today's, and keeps offering the install.
+    // The welcome screen's button says why under it, as an alert, and keeps offering the install.
     await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
     const welcomeScreen = page.getByRole("region", { name: "Open a runbook" })
     const install = welcomeScreen.getByRole("button", { name: /Install command line tool/ })

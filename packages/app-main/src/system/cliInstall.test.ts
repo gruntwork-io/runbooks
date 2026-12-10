@@ -21,8 +21,7 @@ import {
   uninstallUnixLauncher,
 } from "./cliInstall.ts"
 
-// Ported from the old app's electron/main/cli-install.test.ts: cliInstall.ts
-// reads no electron, so nothing is mocked.
+// cliInstall.ts reads no electron, so nothing is mocked.
 
 const isWindows = process.platform === "win32"
 

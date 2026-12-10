@@ -1,9 +1,7 @@
 /**
- * Step 3's Done when, kept for every block since: each block passes its
+ * Step 3's Done when: each block passes its
  * fixtures in the app (e2e/step-3-fixtures.spec.ts), the test CLI and MCP
- * (step3Fixtures.test.ts), each as its `runbook_test.yml` says. Step 3
- * rebuilt Command, AwsAuth, Inputs and Admonition; each block added after
- * is run the same way.
+ * (step3Fixtures.test.ts), each as its `runbook_test.yml` says.
  *
  * Their fixtures are every folder of each block's own testdata, found when
  * this module loads, so a block or a fixture added is run with no list to

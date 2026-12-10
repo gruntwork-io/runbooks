@@ -162,7 +162,6 @@ describe("the palette's version row", () => {
 
   it("is the app's version, last under Help, which Enter copies, as today's", async () => {
     const written = clipboard()
-    // The page's sources, with its version.
     const user = await paletteOver(welcomeMain(), (engine) =>
       pageSources({
         customCa: makeDialogOpener(),

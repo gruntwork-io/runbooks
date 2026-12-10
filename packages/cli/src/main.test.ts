@@ -65,9 +65,9 @@ describe("runbooks test", () => {
   })
 })
 
-// This binary is the test runner, and 0.35.0's had no `open` either: the
-// `runbooks` the app installs starts the app (the launcher in
-// packages/app-main/src/system/cliInstall.ts) and never runs this entry.
+// This binary is the test runner: the `runbooks` the app installs starts the
+// app (the launcher in packages/app-main/src/system/cliInstall.ts) and never
+// runs this entry.
 describe("the test binary has no open", () => {
   const runbooks = (...argv: string[]) =>
     spawnSync(process.execPath, [MAIN, ...argv], {

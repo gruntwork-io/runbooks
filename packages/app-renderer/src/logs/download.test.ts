@@ -3,8 +3,7 @@ import { DateTime } from "effect"
 import type { LogLine } from "@runbooks/core/protocol"
 import { logFile, logFileName, structuredLog } from "./download.ts"
 
-// The files a run's log downloads as. Today's tests (web/src/lib/logs.test.ts)
-// are their specification; logView.test.tsx saves them from the view.
+// The files a run's log downloads as; logView.test.tsx saves them from the view.
 
 /** When the engine took the line at `index`: a second after the one before it. */
 const at = (index: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 4, 10, 0, index))

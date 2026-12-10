@@ -21,7 +21,7 @@ export interface MemorySettingsFile {
   readonly aside: () => string | undefined
   /** Each text `replace` was given, in order, including one that failed. */
   readonly replaced: ReadonlyArray<string>
-  /** Deletes the file, as a person can. The mark that today's settings were imported stays. */
+  /** Deletes the file, as a person can. The mark that 0.35's settings were imported stays. */
   readonly remove: () => void
 }
 

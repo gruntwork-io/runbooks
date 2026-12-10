@@ -205,11 +205,8 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(1)
   })
 
-  // A block output's value holding `{{ }}` was evaluated by the
-  // boilerplate CLI. A value the test gives the form
-  // reaches the CLI as a published output does (blocks may not name another
-  // block here, so the output's own path is block.test.ts's and the
-  // renderer's).
+  // A value the test gives the form reaches the CLI as a published output does (blocks may not
+  // name another block here, so the output's own path is block.test.ts's and the renderer's).
   it("renders a value holding `{{ }}` as written, never as a template", () => {
     const value = '{{ env "HOME" "none" }} {{- x'
     const { code, out, home } = runbooksTest(

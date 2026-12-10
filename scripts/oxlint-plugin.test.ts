@@ -659,8 +659,6 @@ describe("no-throw-in-blocks", () => {
     expect(found[3]?.message).toContain("fail an Effect, or return a Result")
   })
 
-  // Block code called these and passed the lint, as did those the index
-  // listed (JSON.parse, new URL, decodeURIComponent).
   it("reports JSON.parse, new URL, the URI coders, RegExp, BigInt, Effect.die and orDie in block code, and not URL.parse, a regex literal or String", () => {
     const code = [
       'import { Effect } from "effect"',
@@ -701,9 +699,7 @@ describe("no-throw-in-blocks", () => {
     expect(found[9]?.message).toStartWith("die ends the Effect with a defect")
   })
 
-  // Dropping encodeURI from THROWING_CALLS
-  // left this file green, and nothing probed JSON["parse"]. Each global here
-  // and in the plugin's sets is probed, so one dropped from a set fails,
+  // Each global here and in the plugin's sets is probed, so one dropped from a set fails,
   // and so does one added to a set and not here.
   it("reports each global that throws on a bad value, called or constructed, and JSON.parse in each form", () => {
     const called = [
@@ -787,9 +783,7 @@ describe("blocks-core-imports-only-effect", () => {
 })
 
 describe("no-import-meta-in-core-or-blocks", () => {
-  // `import.meta.require("node:fs")` in the
-  // core passed the lint, bun check and scripts/import-graph.test.ts, and
-  // loads node:fs under Bun.
+  // `import.meta.require("node:fs")` loads node:fs under Bun.
   it("reports import.meta, in any form, in the core's and the blocks' code, and not in their tests, other packages, or new.target", () => {
     const code = [
       'export const a = import.meta.require("node:fs")',
@@ -828,10 +822,6 @@ describe("no-import-meta-in-core-or-blocks", () => {
 })
 
 describe("no-test-import-in-core-or-blocks", () => {
-  // `export const fsx =
-  // import.meta.require("node:fs")` in packages/core/src/zz.test.ts,
-  // imported from a file beside it, passed the lint and
-  // scripts/import-graph.test.ts, and read /etc/hosts.
   it("reports an import of a test file, in any form, in the core's and the blocks' code, and not in their tests or other packages", () => {
     const code = [
       'import a from "./zz.test"',
@@ -872,9 +862,6 @@ describe("no-test-import-in-core-or-blocks", () => {
 })
 
 describe("die-outside-bug-in-runbooks", () => {
-  // The engine died with messages such as "A block was ready in an
-  // untrusted session.", which a person read as the block's unexpected
-  // error with nothing to say the fault was not in their runbook.
   it("reports a die in the core's and the layers' code, by member, import or key, and not in the owner, tests, test support or other packages", () => {
     const code = [
       'import { Cause, Deferred, Effect, Exit } from "effect"',
@@ -936,7 +923,7 @@ describe("die-outside-bug-in-runbooks", () => {
 })
 
 describe("no-focused-tests", () => {
-  // A `test.only` left in a spec ran that one test and reported the rest as
+  // A `test.only` left in a spec runs that one test and reports the rest as
   // not run, in a green run. Oxlint's own rule reads only the names a
   // test framework's module exports, and misses `it` from "bun:test".
   it("reports a test or describe focused with only, in bun's, Playwright's and Jest's forms, and not a comment, a string or another receiver", () => {
@@ -981,8 +968,6 @@ describe(".oxlintrc.json", () => {
   /**
    * The globals the core and the blocks may not use: those that reach the
    * OS (under Bun, `self` is `globalThis`), the page, or a timer.
-   * `window.fetch`, `navigator.sendBeacon` and a timer passed the lint in
-   * block code.
    */
   const REACHES_THE_OS = [
     "fetch",
@@ -1008,10 +993,8 @@ describe(".oxlintrc.json", () => {
   const REACHES_THE_PAGE = ["window", "document", "location"]
   const KEEPS_TIME = ["setTimeout", "setInterval", "setImmediate"]
 
-  // Dropping setInterval and setImmediate from
-  // the core's list left this green. Each file is probed with every name
-  // here and every name a list in .oxlintrc.json denies, so a name dropped
-  // from a list fails, and so does one added to a list and not here.
+  // Each file is probed with every name here and every name a list in .oxlintrc.json denies, so
+  // a name dropped from a list fails, and so does one added to a list and not here.
   it("keeps the core, the contract and each block.ts off every global that reaches the OS, the page or a timer, and every other block file off those that reach the OS", () => {
     const config = repoConfig()
     const all = [...REACHES_THE_OS, ...REACHES_THE_PAGE, ...KEEPS_TIME]
@@ -1064,9 +1047,7 @@ describe(".oxlintrc.json", () => {
     )
   })
 
-  // `(0, eval)("process")` and
-  // `new Function("return Bun")()` in the core were warnings, which
-  // `oxlint .` passes, and reach process and Bun under Bun.
+  // `(0, eval)("process")` and `new Function("return Bun")()` reach process and Bun under Bun.
   it("refuses eval, the Function constructor and a string a timer would run, as errors, in the core's and the blocks' code and their tests, and not in the layers", () => {
     const code = [
       'export const a = eval("process")',
@@ -1123,8 +1104,6 @@ describe(".oxlintrc.json", () => {
     )
   })
 
-  // No lint stopped a
-  // hand-written useMemo or useCallback in the window or a block's view.
   it("keeps hand-written useMemo, useCallback and memo, and React's default and namespace imports, out of the window and the blocks, their tests too, and not ui", () => {
     const code = [
       'import { useMemo } from "react"',

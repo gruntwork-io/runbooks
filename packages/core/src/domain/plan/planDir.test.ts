@@ -1,9 +1,8 @@
 /**
  * readPlanDir: what a script left in `$RUNBOOK_PLAN_DIR`, read through the
- * FileSystem service into a summary. Today's src/domain/exec/planDir.test.ts,
- * on the in-memory file system, with the sizes a walk reports stood in
- * where a real file that big would be: and the bounds of a whole folder,
- * which today's has none of.
+ * FileSystem service into a summary, on the in-memory file system, with the
+ * sizes a walk reports stood in where a real file that big would be, and the
+ * bounds of a whole folder.
  */
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Stream } from "effect"

@@ -1,9 +1,5 @@
 /**
- * Reading `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`. The tests
- * named as in today's src/domain/exec/script.test.ts are ported from its
- * `parseBlockOutputs` tests. Today's parser skipped a line it could not
- * read; this one rejects it, naming the line, so the tests that said
- * "skips" say "rejects".
+ * Reading `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`.
  */
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
@@ -391,9 +387,9 @@ describe("the generated files", () => {
     expect(Object.keys(gen)).toHaveLength(LIMITS.maxRunFiles + 1)
   })
 
-  // A repository cloned into the
-  // generated folder is no one's review, and a link it holds could lead a
-  // copied file into its `.git`, as config or as a hook git runs.
+  // A repository cloned into the generated folder is no one's review, and a
+  // link it holds could lead a copied file into its `.git`, as config or as a
+  // hook git runs.
   it("refuses a file that a link in the generated folder leads into a repository's .git, and one named into a .git, copying neither", async () => {
     for (const [written, links] of [
       ["repo/x/config", { "/gen/repo/x": "/gen/repo/.git" }],

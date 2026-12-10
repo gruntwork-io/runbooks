@@ -12,16 +12,6 @@
  * recorded where its preload gets it (`recordReceivedByPage`), in the page,
  * in what main writes to its output, or in a file the app leaves in its
  * user data folder.
- *
- * The old app's AwsAuth checks run on the `sign-in` runbook:
- * electron/e2e/kitchen-sink.spec.ts ("AwsAuth block renders", "AwsAuth
- * block has no errors") and electron/e2e/long-paths.spec.ts's AwsAuth (a
- * long description wraps inside its block). These don't apply:
- * electron/e2e/iframe.spec.ts types into "a field in the runbook, like an
- * AwsAuth secret key field", which it makes itself, to test an iframe's
- * focus; it is the iframe block's check. kitchen-sink.spec.ts's list of
- * block ids it finds on the page is the kitchen sink's, which this row does
- * not port.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -66,12 +56,11 @@ test.describe("AwsAuth in the window", () => {
     await trust(page)
     const keys = blockOf(page, "keys")
 
-    // kitchen-sink: AwsAuth block renders, and has no errors.
     await expect(keys.getByText("AWS Authentication (Optional)")).toBeVisible()
     await expect(keys.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(keys.getByRole("alert")).toHaveCount(0)
 
-    // long-paths.spec.ts: a long description wraps inside the block, which stays inside the runbook.
+    // A long description wraps inside the block, which stays inside the runbook.
     const description = keys.locator(".block-description")
     await expect(description).toContainText("/very/long/path/")
     const fits = await description.evaluate((element) => {
@@ -143,7 +132,7 @@ test.describe("AwsAuth in the window", () => {
       "region: us-west-2",
     )
 
-    // Done when: no message the window's page got holds a secret; they hold the sign-in and its error.
+    // No message the window's page got holds a secret; they hold the sign-in and its error.
     const secrets = [WRONG_SECRET, SECRET]
     const { received, unwrapped } = await read()
     // Every listener in the preload was the recorder's, and each message was text on no port: none passed it unread.
@@ -165,7 +154,6 @@ test.describe("AwsAuth in the window", () => {
     await expect(keys.getByRole("tab", { selected: true })).toHaveText("Static Credentials")
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveValue("")
 
-    // Nor is either in what main wrote to its output, or in a file the app left.
     await app.close()
     expect(secretsIn(output(), secrets)).toEqual([])
     expect(filesHolding(userDataDir, secrets)).toEqual([])

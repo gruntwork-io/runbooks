@@ -4,8 +4,7 @@
  * saves the whole log where the person chooses (packages/app-renderer/src/logs/,
  * packages/app-main/src/logs/downloads.ts), and Copy logs and Copy prompt
  * for LLM write to the system clipboard, which main lets the page write
- * (packages/app-main/src/clipboardPermission.ts). No spec of today's covers
- * them: its log search is pinned by unit tests only. Maximized logs and
+ * (packages/app-main/src/clipboardPermission.ts). Maximized logs and
  * Find… are find-in-page.spec.ts's.
  *
  * Electron asks where to save a download in its save dialog, which a test

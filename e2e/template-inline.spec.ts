@@ -87,6 +87,7 @@ test.describe("TemplateInline in the window", () => {
       expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe(
         "service:\n  name: web\n  port: 8080\n",
       )
+      // Generate writes its own block's file only: the preview's web.env stays unwritten.
       expect(filesNamed(userDataDir, "web.env")).toEqual([])
     },
   )

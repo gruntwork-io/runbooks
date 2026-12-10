@@ -1,9 +1,8 @@
 /**
- * Step 3's Done when, in the app, kept for every block since: each of
- * `STEP_3_FIXTURES` (every block's), the list the test CLI and MCP run
- * (baseline/step3Fixtures.test.ts), but a block's in NOT_DRIVEN
- * (baseline/step3.ts), opened in the window and driven through each test
- * case as its `runbook_test.yml` says, as `runbooks test` drives it
+ * Each of `STEP_3_FIXTURES` (every block's), the list the test CLI and MCP
+ * run (baseline/step3Fixtures.test.ts), but a block's in NOT_DRIVEN
+ * (baseline/step3.ts), in the app: opened in the window and driven through
+ * each test case as its `runbook_test.yml` says, as `runbooks test` drives it
  * (packages/cli/src/testRun.ts) but as a person does, through what the
  * window shows:
  *
@@ -334,7 +333,6 @@ async function take(page: Page, step: Step) {
     case "blocked":
       if (kind !== "task" && kind !== "form") break
       await expect(frame.locator(".block-blockers")).toBeVisible()
-      // Drawn, as today's, and off.
       await expect(frame.getByRole("button", { name: action, exact: true })).toBeDisabled()
       return
     case "success":

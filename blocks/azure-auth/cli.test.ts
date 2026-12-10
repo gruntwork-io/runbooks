@@ -85,7 +85,7 @@ describe("runbooks test, on a runbook that lists tenants", () => {
 })
 
 describe("runbooks test, on a runbook whose sign-in is a service principal", () => {
-  // A service principal has no user to sign in again, so its tenants are not checked, as today's runner left them.
+  // A service principal has no user to sign in again, so its tenants are not checked.
   const fixture = (file: string) =>
     nodeFs.readFileSync(
       nodePath.join(import.meta.dirname, "testdata/service-principal-tenants", file),

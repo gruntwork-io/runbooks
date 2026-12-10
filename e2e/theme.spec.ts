@@ -5,22 +5,15 @@
  * light, or for system, dark while its `prefers-color-scheme` matches dark
  * (packages/app-renderer/src/system/colorScheme.ts).
  *
- * The old app's electron/e2e/theme.spec.ts has two tests, ported here
- * ("from the Header menu"): Dark picked from the Header menu draws dark,
- * across a reload, and Light after; and main's native theme is Dark at
- * the next launch. No behaviour-change patch applies to them: the one
- * change in their area, `themeInSettings` (baseline/behaviour-changes.ts),
- * changes only where the choice is kept and read back, the first
- * difference below. What differs:
+ * Dark picked from the Header menu draws dark, across a reload, and Light
+ * after; and main's native theme is Dark at the next launch.
  *
- * - The old spec read the choice back from the window's localStorage and
- *   main's theme.json. This app's window keeps nothing: the theme is a
- *   setting, in the settings file the engine keeps, so the tests read it
- *   there, and main's native theme follows it as it changes. Neither
- *   theme.json nor the window's localStorage gets it.
+ * - The window keeps nothing of the choice: the theme is a setting, in the
+ *   settings file the engine keeps, so the tests read it there, and main's
+ *   native theme follows it as it changes. Neither theme.json nor the
+ *   window's localStorage gets it.
  * - The window starts in a light color scheme, so Dark draws a change on
  *   an OS whose colors are dark too.
- * - The app launches through fixtures.ts.
  *
  * The other tests set the theme as the settings file holds it.
  */
@@ -69,7 +62,7 @@ test.describe("The theme from the Header menu", () => {
     await expect.poll(() => isDark(page)).toBe(false)
     await expect.poll(() => savedTheme(userDataDir)).toBe("light")
     await expect.poll(() => nativeThemeOf(app)).toBe("light")
-    // Where today's kept it: an earlier version reads neither.
+    // Where 0.35 kept it: an earlier version reads neither.
     expect(fs.existsSync(path.join(userDataDir, "theme.json"))).toBe(false)
     expect(await page.evaluate(() => localStorage.getItem("runbooks-theme"))).toBeNull()
   })
