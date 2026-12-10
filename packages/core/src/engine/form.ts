@@ -772,7 +772,9 @@ export function enter(
   const refused = new Map(rejected)
   for (const [name, reason] of withParts.rejected)
     refused.set(name, refused.has(name) ? `${refused.get(name)} ${reason}` : reason)
-  const chars = JSON.stringify(savedValuesOf(withParts.form)).length
+  const saved = savedValuesOf(withParts.form)
+  // Counted as though no field were edited, so the refusal never tells whether a value is its default.
+  const chars = JSON.stringify({ ...saved, unedited: Object.keys(saved.values) }).length
   if (chars > LIMITS.maxValuesChars) {
     const tooMuch = `Not entered: the form's values would come to ${chars} characters as JSON, more than the ${LIMITS.maxValuesChars} a form's values may hold.`
     for (const name of [...sent.keys(), ...Object.keys(parts)])
