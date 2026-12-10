@@ -43,7 +43,7 @@ Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `s
 - A block's `.ts` code never throws: it fails an Effect or returns a Result (`no-throw-in-blocks`).
 - In the core and the layers an Effect dies only through `bugInRunbooks` (`packages/core/src/errors/bug.ts`, with `bugInRunbooksError` where no Effect is returned), and a promise goes through `neverRejects` or `Effect.tryPromise`, never `Effect.promise` (`die-outside-bug-in-runbooks`).
 - A problem in how a runbook is written is a `ConfigError` built through `FoundErrors` and shown at load (`scripts/source/config-errors-built-by-found-errors.test.ts`); a failure while a block runs is its status, a task's `TaskError` or a credential block's `CredentialFailure` (the typecheck).
-- The core and a block's run keep time through Effect (`Clock`, `Effect.sleep`); `no-restricted-globals` bans `setTimeout`, `setInterval` and `setImmediate` only in `packages/core/`, `blocks/core/` and each `blocks/<name>/block.ts`, not in a block's other files.
+- The core and a block's run keep time through Effect (`Clock`, `Effect.sleep`): `no-restricted-globals` bans `setTimeout`, `setInterval` and `setImmediate` in them, a block's view and view hooks (`use*.ts`) aside.
 - A process started through ProcessSpawner gives up on a silent peer; a new caller needs a case or an exemption (`packages/core/src/services/silentPeer.test.ts`).
 - A scrubber leaves no 8-character run of a secret it is given in its output, bar the exemptions in `packages/core/src/test-utils/secretLeaks.ts` (`packages/core/src/domain/vcs/secretScrubbers.test.ts`, `packages/core/src/domain/gitAuth/failureText.test.ts`).
 - An exemption list only shrinks (`packages/core/src/test-utils/shrinkOnly.ts` holds each to its ceiling).
