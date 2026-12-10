@@ -185,7 +185,9 @@ describe("a boilerplate config's form", () => {
       expect(problems).toEqual([])
       expect(spec.fields[0]?.type).toBe(type)
     }
-    const { spec, problems } = typed("enum")
+    const { spec, problems } = readBoilerplateForm({
+      variables: [{ name: "a", type: "enum", options: ["x", "y"] }],
+    })
     expect(problems).toEqual([])
     expect(spec.fields[0]?.type).toBe("enum")
     for (const type of [

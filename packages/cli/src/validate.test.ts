@@ -158,7 +158,7 @@ describe("runbooks validate", () => {
     expect(json.runbooks.map((r) => r.errors.map((e) => e.code))).toEqual([["tooLarge"], []])
   })
 
-  it("quotes a name and a type from a boilerplate.yml cut short, with each control or invisible character named", async () => {
+  it("quotes a name and a type from a boilerplate.yml cut short, with each control or invisible character named, in the error a type Boilerplate refuses is", async () => {
     // A block whose form is the boilerplate.yml its `path` names, found by
     // its hook, as a test outside the block's folder may not name it.
     const registry: Registry = blocks
@@ -187,13 +187,18 @@ describe("runbooks validate", () => {
       ].join("\n"),
     )
     const run = await runCliForTest(["validate", "echo"], { registry, cwd: folder.path, env: {} })
-    expect(run.code).toBe(EXIT.success)
+    // Neither type is one Boilerplate reads: each is an error at its line.
+    expect(run.code).toBe(EXIT.failure)
     for (const character of ["\u001b", "\u202e"]) expect(run.stdout).not.toContain(character)
     expect(run.stdout).not.toContain("t".repeat(61))
-    expect(run.stdout).toContain(
-      `"a<U+001B>[2Jb<U+202E>c" has the type ${"t".repeat(60)}…: remove it.`,
+    expect(run.stdout).toMatch(
+      new RegExp(
+        `boilerplate\\.yml:3:\\d+: error badProp: .*field "a<U\\+001B>\\[2Jb<U\\+202E>c" .*not \`${"t".repeat(60)}…\`\\.`,
+      ),
     )
-    expect(run.stdout).toContain('"d" has the type Str<U+001B>ing<U+202E>: remove it.')
+    expect(run.stdout).toMatch(
+      /boilerplate\.yml:6:\d+: error badProp: .*field "d" .*not `Str<U\+001B>ing<U\+202E>`\./,
+    )
     expect(run.stdout.length).toBeLessThan(2_000)
   })
 
