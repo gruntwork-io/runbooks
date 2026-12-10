@@ -22,7 +22,6 @@ export interface RenderOf {
   readonly run: string
 }
 
-/** It covers values in clear, so it is kept as a digest, never as text that holds one. */
 export const renderKey = ({ block, props, reads, paths, repository, run }: RenderOf): string =>
   createHash("sha256")
     .update(

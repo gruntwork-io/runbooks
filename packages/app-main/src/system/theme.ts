@@ -4,7 +4,6 @@ import { Effect, type Scope, Stream } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
 
-/** WINDOW_COLORS must match the page's --bg-default and --muted-foreground, light and dark. */
 export const WINDOW_COLORS = {
   light: { color: "#FAF9F5", symbolColor: "#6B7280" },
   dark: { color: "#1F1F1F", symbolColor: "#9CA3AF" },

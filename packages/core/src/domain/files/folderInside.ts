@@ -1,4 +1,3 @@
-/** It imports no Node built-in, so a block's definition and the window can use it. */
 import { Result } from "effect"
 import { goesUp, isAbsoluteAnywhere } from "../../relative-path.ts"
 import { said } from "../boilerplate/said.ts"

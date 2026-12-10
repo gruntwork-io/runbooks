@@ -162,10 +162,7 @@ const MAX_ASSERTED_FILE_BYTES = 1024 * 1024
 
 const UNITS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 } as const
 
-/**
- * settings.timeout in milliseconds, in the 500ms, 30s, 5m, 1h form
- * testFile.ts's Duration checks.
- */
+/** settings.timeout in milliseconds, in the 500ms, 30s, 5m, 1h form that testFile.ts's Duration checks. */
 function timeoutMillis(timeout: string | undefined): number {
   const match = timeout === undefined ? null : /^(\d+)(ms|s|m|h)$/u.exec(timeout)
   if (match === null) return DEFAULT_TIMEOUT_MILLIS
@@ -475,10 +472,8 @@ function credentialFailure(error: CredentialFailure): string {
   return markedInvisible(`${error.kind}: ${error.message}`)
 }
 
-/** A provider's words in a report: cut (providerWords), then each invisible character marked. */
 const shown = (words: string): string => markedInvisible(providerWords(words))
 
-/** Its principal and source are cut (providerWords), and their invisible characters marked. */
 function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
   const credential = ended.view === undefined ? undefined : credentialOf(ended.view)
   if (ended.actual !== "success" || credential?._tag !== "Ready") return ended
@@ -744,10 +739,6 @@ function conditionNow(
 
 const MAX_INPUT_CHARS = 80
 
-/**
- * A value as one line of at most MAX_INPUT_CHARS, each character a reader can't see
- * written as its code point.
- */
 const inputShown = (value: FieldValue): string => {
   const text = typeof value === "string" ? value : JSON.stringify(value)
   return markedOneLine(

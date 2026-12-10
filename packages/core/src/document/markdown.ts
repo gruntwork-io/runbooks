@@ -29,7 +29,6 @@ export function markdownTree(source: string): TreeNode | undefined {
   return { type: "root", children: (tree.children ?? []).flatMap(allowedParts) }
 }
 
-/** Five times the longest description in the repository's runbooks. */
 export const MAX_BLOCK_MARKDOWN_CHARS = 1_000
 
 export const drawsAsMarkdown = (text: string): boolean => text.length <= MAX_BLOCK_MARKDOWN_CHARS

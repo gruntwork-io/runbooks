@@ -1,4 +1,3 @@
-/** Imports only invisible.ts and cut-text.ts, which load nothing else: the renderer bundles it. */
 import { cutText } from "../../cut-text.ts"
 import {
   charactersIn,

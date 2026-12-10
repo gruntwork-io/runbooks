@@ -68,10 +68,7 @@ const LOOKS = {
 
 const US_EAST_1 = "us-east-1"
 
-/**
- * An env prefix takes any string here, though the plugin and the fake refuse all
- * but upper-case letters, digits and underscores.
- */
+/** An env prefix takes any string here, though the plugin and the fake refuse all but upper-case letters, digits and underscores. */
 const Source = Schema.Union([
   Schema.Literal("env"),
   Schema.Struct({ env: Schema.Struct({ prefix: Schema.optionalKey(Schema.String) }) }),

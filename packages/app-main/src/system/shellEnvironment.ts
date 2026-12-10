@@ -20,7 +20,6 @@ const ENV_DUMP_SCRIPT = `printf '%s\\0' '${MARKER}'; env -0`
 
 const CAPTURE_TIMEOUT_MS = 5_000
 
-/** Longer than CAPTURE_TIMEOUT_MS, the capture at start's, which holds up the window. */
 const READ_PATH_TIMEOUT_MS = 10_000
 
 const EXIT_GRACE_MS = 500
@@ -44,7 +43,7 @@ function killShellGroup(pid: number | undefined, shell?: Pick<ChildProcess, "kil
     try {
       shell?.kill("SIGKILL")
     } catch {
-      /* kill throws once the shell has exited. */
+      /* kill throws only for a signal the system refuses. */
     }
     return
   }

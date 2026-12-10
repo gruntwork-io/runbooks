@@ -24,9 +24,7 @@ const GH_CLI_TIMEOUT_MS = 5_000
 
 const GH_STATUS_TIMEOUT_MS = 10_000
 
-/** Every gh spawn runs with these: the ambient token variables unset, and prompts off. */
 export const GH_ENV_OVERRIDES: CliEnvOverrides = {
-  // Unsets GITHUB_TOKEN_ENV_VARS, the enterprise token variables, and GH_HOST.
   unset: ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST"],
   set: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
 }
@@ -244,7 +242,6 @@ const readGhHostsYml = () =>
     return yield* fs.readFile(path).pipe(Effect.orElseSucceed(() => ""))
   })
 
-/** Run only when gh is not installed: with gh there, `gh auth token` is authoritative. */
 export const detectHostsYmlCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
   readGhHostsYml().pipe(
     Effect.map((content): GhHostsYmlResult =>

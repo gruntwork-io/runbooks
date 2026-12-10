@@ -1,4 +1,3 @@
-/** A tool gives the agent no raw text beside the marked text: that would undo marking. */
 import { marksIn } from "@runbooks/core/document/invisible"
 
 export interface MarkRefusal {

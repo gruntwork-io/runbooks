@@ -9,10 +9,7 @@ export const Tool = Schema.Struct({
   name: Schema.String,
   description: Schema.optionalKey(Schema.String),
   version: Schema.optionalKey(Schema.String),
-  /**
-   * Set exactly when the tool has a `version` or the runbook gives them;
-   * `--version` when only a `version` is given.
-   */
+  /** Set exactly when the tool has a `version` or the runbook gives them; `--version` when only a `version` is given. */
   versionArgs: Schema.optionalKey(Schema.Array(Schema.String)),
   install: Schema.optionalKey(Schema.String),
   optional: Schema.Boolean,

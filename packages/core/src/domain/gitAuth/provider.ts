@@ -1,4 +1,3 @@
-/** The git provider writes no file: a token lives in memory, and signOut drops it. */
 import { Clock, Context, DateTime, Duration, Effect, Option, Redacted, Ref, Stream } from "effect"
 import {
   CredentialError,
@@ -107,7 +106,6 @@ export interface GitAuthServices {
     provider: GitProvider,
     environment: Readonly<Record<string, string>>,
   ) => Effect.Effect<CliHosts>
-  /** Only `runbooks test` reads RUNBOOKS_GITHUB_TOKEN; the app never does. */
   readonly runbooksGithubToken: boolean
 }
 

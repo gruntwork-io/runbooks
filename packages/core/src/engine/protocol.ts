@@ -1,4 +1,3 @@
-/** Every event carries its session, and every block event its block id, ShownChanged aside. */
 import { Context, Schema, Struct } from "effect"
 import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } from "effect/rpc"
 import {
@@ -135,13 +134,11 @@ export const LIMITS = {
   maxQuestionChars: 4_096,
   maxChoiceKeyChars: MAX_CHOICE_KEY_CHARS,
   keptEvents: 10_000,
-  /** 128 full LogLines events: 128 times maxLogBatchChars. */
   keptEventChars: 8_388_608,
   maxLogBatchChars: 65_536,
   defaultEventPage: 100,
   maxEventPage: 1_000,
   maxEventPageChars: 262_144,
-  /** maxValuesChars is at most MAX_PAGE_MESSAGE, the most one window message holds. */
   maxValues: 256,
   maxValuesChars: 1_048_576,
   maxDiffChars: 65_536,
@@ -154,27 +151,18 @@ export const LIMITS = {
   maxLookupReplyChars: 524_288,
   lookupTimeLimitMillis: 60_000,
   maxLookupsInFlight: 4,
-  /**
-   * GitHub's limit on a pull request's body, in UTF-16 code units.
-   * The engine and previewParserUnderNode.ts each bound a preview's tree at 24 times this.
-   */
+  /** GitHub's limit on a pull request's body; counted here in UTF-16 code units, as a string's length counts them. */
   maxPreviewMarkdownChars: 65_536,
   previewTimeLimitMillis: 2_000,
-  /** Twice previewTimeLimitMillis. */
   maxRenderWaitMillis: 4_000,
   maxInvisibleCharacters: 100,
   maxNextRunScripts: 4,
   /** maxNextRunEnv and maxEnvParts equal maxValues. */
   maxNextRunEnv: 256,
   maxEnvParts: 256,
-  /**
-   * Equals maxLogBatchChars and a quarter of maxEventPageChars;
-   * 128 of them fit keptEventChars.
-   */
   maxNextRunChars: 65_536,
   maxGeneratedFiles: 500,
   maxGeneratedFileBytes: 524_288,
-  /** Eight times maxGeneratedFileBytes. */
   maxGeneratedChars: 4_194_304,
   maxRepositoryChanges: 500,
   /** Equals maxGeneratedFileBytes. */
@@ -184,9 +172,7 @@ export const LIMITS = {
   maxRepositoryEntries: 1000,
   /** Equals maxRunFiles. */
   maxRenderedFiles: 10_000,
-  /** Eight times RUNBOOK_FILE_LIMITS.folderBytes. */
   maxRenderedBytes: 67_108_864,
-  /** At least 2.5 times a render of maxRenderedBytes, which takes up to 6.4 times its bytes. */
   maxRenderMemoryBytes: 1_073_741_824,
   /** Equals maxRepositoryChanges. */
   maxNextFiles: 500,
@@ -306,10 +292,7 @@ const fieldViewFields = {
   unresolved: Schema.Array(Schema.String),
   fromEarlierRun: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
   optionsWaitFor: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
-  /**
-   * Absent for a sensitive field.
-   * At most LIMITS.maxValues parts.
-   */
+  /** Absent for a sensitive field, and at most LIMITS.maxValues parts. */
   parts: Schema.optionalKey(Schema.Array(ValueLine)),
 }
 
@@ -1519,7 +1502,6 @@ export type EngineEvent = typeof EngineEvent.Type
 
 export const EventEnvelope = Schema.Struct({
   session: SessionId,
-  /** Rises by one with each event in a session's log. */
   sequence: Sequence,
   at: Schema.DateTimeUtc,
   event: EngineEvent,
@@ -2257,7 +2239,6 @@ export class WatchLoginPath extends Rpc.make("WatchLoginPath", {
 export const DOCS_URL = "https://runbooks.gruntwork.io/"
 export const ISSUES_URL = "https://github.com/gruntwork-io/runbooks/issues"
 
-/** A menu item and the palette entry for one window action share one WINDOW_COMMANDS id. */
 export const WINDOW_COMMANDS = [
   "find",
   "findNext",

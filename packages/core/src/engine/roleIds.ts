@@ -6,7 +6,6 @@ export type RoleId =
   | { readonly _tag: "Own" }
   | { readonly _tag: "Known"; readonly id: string }
   | { readonly _tag: "NotNeeded" }
-  /** An id that is no target is reported with its start quoted, never the whole. */
   | { readonly _tag: "Invalid"; readonly problem: string; readonly quoted?: string }
   | {
       readonly _tag: "Pending"

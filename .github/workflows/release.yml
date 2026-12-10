@@ -108,9 +108,7 @@ jobs:
       - name: Build the app
         run: just build
 
-      # Never a matrix or one --mac for both arches: arm64, then x64, each pass with its own arch's
-      # boilerplate CLI, runbooks-test and plugin binaries.
-      # upload-assets unpacks all bundles at once (merge-multiple): a file in two bundles can tear.
+      # Never a matrix or one --mac for both arches: arm64, then x64, each pass with its own arch's boilerplate CLI, runbooks-test and plugin binaries.
       - name: Package for macOS
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
@@ -135,7 +133,6 @@ jobs:
           unset MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           package() { (export "${signing[@]}" && mise x node -- npx electron-builder "$@"); }
 
-          # Every electron-builder call passes --publish never: upload-assets is the only uploader.
           just fetch-boilerplate darwin arm64
           just fetch-plugins darwin-arm64
           just check-plugins darwin-arm64
@@ -153,6 +150,7 @@ jobs:
           package --mac --x64 --publish never
           just check-plugins darwin-amd64 out/mac/Runbooks.app/Contents/Resources/bin
 
+          # arm64 goes first: the merged manifest's top-level path and sha512, the legacy fields, come from the first input.
           mise x node -- node .github/scripts/release/merge-mac-latest.mjs \
             out/latest-mac.yml out/latest-mac-arm64.yml out/latest-mac.yml
           rm -f out/latest-mac-arm64.yml

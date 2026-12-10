@@ -190,7 +190,7 @@ interface BlockBase<P> {
   readonly children: ChildrenSpec<P>
   readonly references: References<P>
   readonly runbookFiles: (p: P) => ReadonlyArray<RunbookPath>
-  /** The engine asks it at most 16 times (FURTHER_ROUNDS in parse.ts). */
+  /** The engine asks it again with the texts read so far, until it names no new file or the rounds run out (FURTHER_ROUNDS in parse.ts). */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   readonly ignoredSettings?: (p: P, texts: RunbookTexts) => ReadonlyArray<IgnoredSetting>
   readonly runbookFileNoun?: string
@@ -223,7 +223,6 @@ export class TaskBlocked extends Schema.TaggedError<TaskBlocked>()("TaskBlocked"
   by: Schema.Array(BlockId),
 }) {}
 
-/** `kind` is the plugin schema's `errorKind`s, `providerFailed` and `unknown`, and no other. */
 export const CredentialErrorKind = Schema.Literals([
   "notConfigured",
   "unsupportedProtocolVersion",
@@ -245,7 +244,7 @@ export const CredentialErrorKind = Schema.Literals([
 ])
 export type CredentialErrorKind = typeof CredentialErrorKind.Type
 
-/** `expired` is a sign-in within five minutes of its expiry (EXPIRY_WARNING_MILLIS), or past it. */
+/** `expired` is a sign-in within EXPIRY_WARNING_MILLIS of its expiry, or past it. */
 export const CredentialFailure = Schema.Struct({ block: BlockId, kind: CredentialErrorKind })
 export type CredentialFailure = typeof CredentialFailure.Type
 
@@ -360,7 +359,7 @@ export interface RenderedOutput {
 
 export interface TaskQuestion<P, N extends string, C extends string, R> {
   readonly choices: readonly [Choice<C>, ...Array<Choice<C>>]
-  /** The engine stops it after 2 seconds (QUESTION_TIMEOUT in session.ts). */
+  /** The engine stops it at a time limit, QUESTION_TIMEOUT in session.ts. */
   readonly ask: (
     p: P,
     input: QuestionInput<N>,
@@ -465,8 +464,6 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
       )
   }
 }
-
-// The fill reads the value grammar's comments, string constants and trims (valueTemplate.ts).
 
 export interface ViewInput {
   readonly values: ReadonlyMap<string, FieldValue>
@@ -701,7 +698,6 @@ export const Requirement = Schema.Union([
 ])
 export type Requirement = typeof Requirement.Type
 
-/** At least twice MAX_HOSTS_PER_SOURCE: each host one GitAuth source checks, for both providers. */
 export const MAX_CHECKED_TARGETS = 10
 export const MAX_TARGET_CHARS = 253
 const CheckedTarget = Schema.String.check(Schema.isMaxLength(MAX_TARGET_CHARS))
@@ -738,7 +734,6 @@ export const MAX_REACH_ROLE_NAME = 64
 
 export const MAX_REACH_TEXT = 200
 
-/** The credential schema's limit on a `reachParams` id, which the plugins count by code point. */
 export const MAX_REACH_ID = 256
 
 export const reachIdIssue = (id: string): string | undefined => {
@@ -864,10 +859,6 @@ export interface RoleNeeds<P> {
   readonly roles: (p: P) => ReadonlyArray<string>
 }
 
-/**
- * An agent's SignIn or Confirm while a form its `inputsId` names has no Submit yet is refused,
- * naming the form.
- */
 export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
   readonly provides: readonly ["env"]

@@ -1,7 +1,4 @@
-/**
- * The azure plugin's describe, copied: its methods, fields, levels, named source and
- * requirement kind.
- */
+/** The azure plugin's describe, copied: its methods, fields, levels, named source and requirement kind. */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
@@ -68,10 +65,7 @@ const constraintsCheck = (
   return problems.length === 0 ? undefined : `${call}: ${problems.join("; ")}`
 }
 
-/**
- * The plugin's check, copied: a named source but cli and an env prefix off its rule,
- * refused together, in the order given.
- */
+/** The plugin's check, copied: a named source but cli and an env prefix off its rule, refused together, in the order given. */
 const sourcesCheck = (
   sources: ReadonlyArray<{
     readonly kind: string

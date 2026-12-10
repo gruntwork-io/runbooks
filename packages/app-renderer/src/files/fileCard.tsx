@@ -129,10 +129,7 @@ const markAt = (line: number, lines: number) => ({
   height: `calc(${lines} * 1lh)`,
 })
 
-/**
- * Its marks are at most the edits core's line diff finds: MAX_EDIT_LENGTH (1,000),
- * in packages/core/src/domain/files/lineDiff.ts.
- */
+/** Its marks are at most the edits core's line diff finds, bounded by MAX_EDIT_LENGTH in packages/core/src/domain/files/lineDiff.ts. */
 function NumberedText({
   text,
   path,

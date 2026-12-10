@@ -82,7 +82,6 @@ export const prerequisites = defineTask({
   run: (p, input) => runCheck(p.yaml, input),
   findings: CheckFindings,
   instruction: (p) => instruction(p.yaml),
-  // The running label has no ellipsis: the frame adds none to its status line.
   labels: { run: "Check the tools", running: "Checking the tools", again: "Check again" },
   folds: ["log", "outputs"],
   shown: {

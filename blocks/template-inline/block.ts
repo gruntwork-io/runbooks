@@ -146,7 +146,6 @@ export type TaskProps = typeof TaskProps.Type
 
 const templateOf = (p: DisplayProps | TaskProps): string => `${p.template}\n`
 
-/** With a text's marks and escapes, it must fit LIMITS.maxViewDataChars. */
 export const MAX_PREVIEW_CHARS = 262_144
 
 const PreviewText = Schema.String.check(Schema.isMaxLength(MAX_PREVIEW_CHARS))

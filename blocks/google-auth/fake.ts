@@ -76,10 +76,7 @@ const constraintsCheck = (
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
-/**
- * The plugin's check, copied: an env prefix off its rule and a named source but adc
- * and gcloud, refused together, in the order given.
- */
+/** The plugin's check, copied: an env prefix off its rule and a named source but adc and gcloud, refused together, in the order given. */
 const sourcesCheck = (
   sources: ReadonlyArray<{
     readonly kind: string

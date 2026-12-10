@@ -1,5 +1,3 @@
-/** The renderer bundles this module, so it imports no Node or Electron module. */
-
 export interface GitRemoteUrl {
   readonly scpLike: boolean
   readonly scheme: string

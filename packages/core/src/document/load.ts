@@ -9,7 +9,6 @@ import type { ParseResult } from "./document.ts"
 import { type FileFact, readRunbookFile } from "./files.ts"
 import { startParse } from "./parse.ts"
 
-/** Stays far above the largest runbook in the repository. */
 export const MAX_RUNBOOK_BYTES = 256 * 1024
 
 const tooLarge = (file: string, size: number): ParseResult => ({

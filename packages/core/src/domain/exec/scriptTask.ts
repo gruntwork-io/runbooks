@@ -1,4 +1,3 @@
-/** A file's script is what the engine read and hashed at open, never read again. */
 import { Effect, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
@@ -15,7 +14,6 @@ import {
   type TaskInput,
   type TaskReads,
 } from "@runbooks/blocks-core/contract"
-// The protocol, the core's wire contract, imports no domain module.
 import { LIMITS } from "../../engine/protocol.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { type CutLine, linesCut, ProcessSpawner } from "../../services/ProcessSpawner.ts"
@@ -25,7 +23,7 @@ import { LOGGING_FUNCTIONS, resolveScriptRunner } from "./script.ts"
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000
 
-/** An output's name: a copy of the identifier regex a template reference takes. */
+/** An output's name: a copy of NAME in engine/runFiles.ts, the names $RUNBOOK_OUTPUT takes. */
 const OUTPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export const scriptProps = {
@@ -75,7 +73,6 @@ export const scriptProps = {
   ),
 }
 
-/** The scope AzureAuth declares (CredentialBlock.scope), written here as a second literal. */
 const AZURE_SCOPE = "azure"
 
 const AzureTenants = Schema.Union([Schema.String, Schema.Array(Schema.String)]).check(

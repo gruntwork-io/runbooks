@@ -4,10 +4,6 @@ const isHttpUrl = (parsed: URL): boolean =>
 export const gitCredentialUsername = (provider?: "github" | "gitlab"): string =>
   provider === "gitlab" ? "oauth2" : "x-access-token"
 
-/**
- * Removes what may be a secret: an http(s) URL's user and password, any other URL's password,
- * and any URL's query and fragment.
- */
 export function stripUrlCredentials(url: string): string {
   let parsed: URL
   try {

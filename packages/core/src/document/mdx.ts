@@ -90,10 +90,7 @@ function refusedFor(
   }
 }
 
-/**
- * Electron's main process runs out of stack sending the window a tree about 500 deep.
- * Leaves room over the repository's deepest MDX file (17) for the engine, transport and window.
- */
+/** Electron's main process runs out of stack sending the window a tree about 500 deep. */
 export const MAX_NESTING = 100
 
 export function spanOf(node: MdxNode): Span {

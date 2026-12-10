@@ -44,10 +44,7 @@ export const installSystemTrust = (
     return { defaults: defaults.length, system: system.length, extra: extraPems.length }
   })
 
-/**
- * One past either is asked to end, then killed after the spawner's 5 s grace
- * (STOP_GRACE_MS in platform-node's ChildProcessSpawner).
- */
+/** A read past COLD_READ_TIMEOUT_MS or MAX_COLD_READ_OUTPUT is asked to end, then killed after the spawner's grace (STOP_GRACE_MS in platform-node's ChildProcessSpawner). */
 const COLD_READ_TIMEOUT_MS = 10_000
 
 export const MAX_COLD_READ_OUTPUT = 8 * 1024 * 1024
@@ -55,10 +52,6 @@ export const MAX_COLD_READ_OUTPUT = 8 * 1024 * 1024
 const COLD_READ_SCRIPT =
   "process.stdout.write(JSON.stringify(require('node:tls').getCACertificates('system')))"
 
-/**
- * Main points SSL_CERT_FILE at its CA bundle while a custom CA is trusted (CA_BUNDLE_ENV_VARS),
- * and a child that inherited it would read the bundle back as the store.
- */
 export const STORE_LOCATION_ENV_VARS = ["SSL_CERT_FILE", "SSL_CERT_DIR"] as const
 
 export type StoreLocation = Readonly<

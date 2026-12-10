@@ -26,7 +26,6 @@ export type Target = typeof Target.Type
 export const IdentityKind = Wire.Identity.schema.fields.kind
 export type IdentityKind = typeof IdentityKind.Type
 
-/** Equals the wire's `identity.warnings` maximum. */
 const MAX_WARNINGS = 10
 
 export const Identity = Schema.Struct({
@@ -42,7 +41,6 @@ export const Identity = Schema.Struct({
 })
 export type Identity = typeof Identity.Type
 
-/** Equals the wire's `field.choices` maximum. */
 export const MAX_CHOICES = 1_000
 
 export const FieldChoices = Schema.Array(
@@ -71,7 +69,6 @@ export const MethodField = Schema.Union([
 ])
 export type MethodField = typeof MethodField.Type
 
-/** Equals the wire's maximum of a method's `oneOf` groups, and of the names in one. */
 const MAX_ONE_OF = 10
 
 export const Method = Schema.Struct({
@@ -125,7 +122,6 @@ export const Reached = Schema.Struct({
 })
 export type Reached = typeof Reached.Type
 
-/** Equals the wire's `targetsParams.typed` maximum, in code points. */
 export const MAX_TYPED_TARGET = 1024
 
 export const MAX_SIGN_IN_FIELD = 32 * 1024

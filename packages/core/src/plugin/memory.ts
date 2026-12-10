@@ -1,7 +1,3 @@
-/**
- * Behaves as the transport owner does: `configure` first, JSON both ways, each method's limit,
- * bounded streams, and a remote error that ends only its call.
- */
 import { Deferred, Effect, Exit, Layer, Queue, Redacted, Schema, Scope, Stream } from "effect"
 import { bugInRunbooks } from "../errors/bug.ts"
 import { ConfigureParams, ConfigureResult } from "./generated/base.ts"

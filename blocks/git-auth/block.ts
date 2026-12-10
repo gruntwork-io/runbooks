@@ -243,10 +243,7 @@ const Source = Schema.Union([
   Schema.Struct({ block: BlockId }),
 ])
 
-/**
- * A copy of azure-auth's and google-auth's given(), which trim as Rust does;
- * this one trims as JavaScript does.
- */
+/** A copy of azure-auth's and google-auth's given(), which trim as Rust does; this one trims as JavaScript does. */
 const given = (text: string | undefined): string | undefined => {
   const trimmed = text?.trim()
   return trimmed === undefined || trimmed === "" ? undefined : trimmed

@@ -7,7 +7,6 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 
-/** Each character of INVISIBLE matches the core's INVISIBLE_CHARACTER. */
 export const INVISIBLE = "\u202E\u200B\u200D\u2066\u{E0041}\uFEFF\uFE0E\u3164\uFE0F"
 
 export const RUNBOOK = "/rb/runbook.mdx"

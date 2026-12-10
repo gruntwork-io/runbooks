@@ -15,7 +15,7 @@ const repositoryPart = (path: string) =>
     .replace(/\/+$/, "")
     .replace(/\.git$/, "")
 
-// git's scp-like `user@host:path` remote; its host may be a bracketed IPv6 literal.
+// git's scp-like `[user@]host:path` remote, read here only with `user@`; its host may be a bracketed IPv6 literal.
 const SCP = /^[^/@:]+@(\[[^\]/]+\]|[^[\]:/@]+):(.+)$/
 
 const encodedLink = (web: string, part: string): string | undefined => {

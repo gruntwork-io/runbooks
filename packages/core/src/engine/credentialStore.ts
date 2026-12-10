@@ -1,4 +1,3 @@
-/** Holds a block's values exactly while the block is Ready, and nothing for any other block. */
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { bugInRunbooksError } from "../errors/bug.ts"

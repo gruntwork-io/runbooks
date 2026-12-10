@@ -20,7 +20,6 @@ const indented = (lines: string, by: string) =>
     .map((line) => `${by}${line}`)
     .join("\n")
 
-/** Each character a reader doesn't see in a line is written as its code point, an escape too. */
 interface Line {
   readonly text: string
   readonly colour: boolean

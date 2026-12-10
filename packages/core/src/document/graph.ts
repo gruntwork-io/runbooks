@@ -19,7 +19,6 @@ export interface WrittenReference {
   readonly span: Span
   readonly shown?: true
   readonly condition?: true
-  /** Names a credential block of this scope; any other block is a configuration error. */
   readonly scope?: string
   readonly inFile?: {
     readonly path: string

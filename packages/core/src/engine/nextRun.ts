@@ -28,7 +28,6 @@ export type HeldSource =
 
 export type NextRunScripts = readonly [NextRunScript, ...Array<NextRunScript>]
 
-/** Lists the first `LIMITS.maxInvisibleCharacters` invisible characters and counts the rest. */
 export function nextRunScript(source: HeldSource, text: string, language: string): NextRunScript {
   const invisible: Array<NextRunScript["invisible"][number]> = []
   let found = 0

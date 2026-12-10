@@ -46,9 +46,7 @@ export default defineConfig({
       rolldownOptions: {
         input: {
           index: path.join(ROOT, "packages/app-main/src/main.ts"),
-          // main starts it by the name wasmWorker.js, beside its own file.
           wasmWorker: path.join(ROOT, "packages/platform-node/src/layers/wasmWorker.ts"),
-          // main starts it by the name previewParserWorker.js, beside its own file.
           previewParserWorker: path.join(
             ROOT,
             "packages/platform-node/src/layers/previewParserWorker.ts",

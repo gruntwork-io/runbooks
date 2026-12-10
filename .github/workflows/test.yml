@@ -244,7 +244,6 @@ jobs:
         run: |
           # Workaround: Electron 41's install.js exits in CI mid-extraction; unzip does it.
           rm -rf node_modules/electron/dist node_modules/electron/path.txt
-          # 3 more tries, 1, 2 then 4 s apart: the same waits as the justfile's _electron-binary.
           version="$(jq -r .version node_modules/electron/package.json)"
           for wait in 1 2 4 0; do
             node node_modules/electron/install.js || true
@@ -392,7 +391,6 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
-    # Above the gate's own 45-minute run limit, RUN_TIMEOUT_MILLIS in baseline/gate/fixtures.ts.
     timeout-minutes: 75
     permissions:
       contents: read
@@ -470,7 +468,6 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
-    # Above the sum of its steps' timeout-minutes, 30, with room for the steps that have none.
     timeout-minutes: 35
     steps:
       - name: Checkout code

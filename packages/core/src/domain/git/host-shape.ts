@@ -1,8 +1,3 @@
-/**
- * The URL parser admits `$ ( ; , ' *` and a backtick in a host, which must never reach
- * an API URL, a CLI's argument, a command a person copies, or the CSP.
- */
-
 const DNS_HOST =
   /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/
 

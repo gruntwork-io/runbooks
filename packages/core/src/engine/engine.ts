@@ -262,10 +262,6 @@ interface OpenEntry {
   }
 }
 
-/**
- * A command that opens, resumes, replaces or deletes a session checks its id's entry and takes it
- * in one step, with no yield between, so an id has at most one Session.
- */
 type SessionEntry =
   | { readonly _tag: "Opening" }
   | { readonly _tag: "Open"; readonly open: OpenEntry }
@@ -1292,7 +1288,6 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return yield* (yield* lookup(session)).lookup(block, request)
           }),
 
-          // No log line, span attribute or error holds `text`: a person's draft may hold a secret.
           previewMarkdown: Effect.fn("Engine.previewMarkdown")(function* ({ text }) {
             yield* personOnly("PreviewMarkdown")
             return yield* previews.parse(text, MAX_PREVIEW_TREE_CHARS)

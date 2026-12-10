@@ -1,4 +1,3 @@
-// The justfile's _no-nested-node-modules recipe and package.json's typecheck and test run this.
 import { existsSync, readdirSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"

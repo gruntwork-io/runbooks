@@ -1,4 +1,3 @@
-// It imports only Node's modules: it runs before node_modules holds anything.
 import { createHash } from "node:crypto"
 import {
   closeSync,

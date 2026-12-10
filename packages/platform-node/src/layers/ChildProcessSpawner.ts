@@ -103,7 +103,7 @@ export function openFileTail(
       try {
         closeSync(fd)
       } catch {
-        /* Already closed. */
+        /* A failed close leaves nothing to undo. */
       }
       fd = null
     }
@@ -156,7 +156,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           try {
             proc.kill(signal)
           } catch {
-            /* The child has already exited (ESRCH). */
+            /* kill throws only for a signal the system refuses. */
           }
         }
       }

@@ -160,10 +160,7 @@ export const SESSION_NAME_MAX_LENGTH = 63
 
 const SESSION_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
-/**
- * A name is 1 to 63 lowercase letters, digits and hyphens,
- * with a letter or digit at each end and no two hyphens in a row.
- */
+/** A name is 1 to 63 lowercase letters, digits and hyphens, with a letter or digit at each end and no two hyphens in a row. */
 export function sessionNameProblem(name: string): string | undefined {
   if (name === "") return "Enter a name."
   if (name.length > SESSION_NAME_MAX_LENGTH) {

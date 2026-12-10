@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-# GitHub's commits API also finds a commit that only a fork of this repository holds.
+# GitHub's commits API also finds a commit that only a fork of this repository holds; enforce-commit-on-main.sh refuses it.
 
 function main {
 	local -r commit="${1:-${COMMIT:-}}"

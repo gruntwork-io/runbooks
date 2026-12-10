@@ -1,4 +1,3 @@
-/** It imports only node: modules: the docs build has only docs/'s packages installed. */
 import {
   existsSync,
   mkdirSync,

@@ -426,10 +426,6 @@ const withTargetFilled = (
 
 const MAX_NAMED_FIELDS = 5
 
-/**
- * `MAX_NAMED_FIELDS` labels, each cut by `said`, with their lengths and the limit's sentence,
- * fit well inside `MAX_PROVIDER_WORDS`.
- */
 const fieldsTooLong = (
   method: MethodView | undefined,
   fields: Fields,
@@ -2510,8 +2506,6 @@ export function makeCredentials(
           refused(formChoices(credential, action, origin))
         )
       case "ChooseTarget":
-        // Assumes `TAKEN_IN` lists ChooseTarget for Ready and ChoosingTarget alone,
-        // Switch for Ready alone, and CheckAgain alone for Unavailable.
         if (state._tag === "ChoosingTarget")
           return refused(offeredChoice(state, action.level, action.id, origin))
         if (state._tag === "Ready")

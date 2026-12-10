@@ -1,4 +1,3 @@
-/** runbooks test saves no session, writes no settings file and reads none of the person's. */
 import { Effect, Layer, Option } from "effect"
 import { noCredentialProviders } from "@runbooks/core/credential/provider"
 import { SettingsFile } from "@runbooks/core/services/SettingsFile"

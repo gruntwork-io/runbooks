@@ -26,10 +26,7 @@ const PREFIXED_GITLAB_TOKEN_ENV_VARS = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN"] a
 const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0
 
-/**
- * Every glab spawn runs with these, NO_PROMPT unset and never set:
- * glab deprecates it, and warns on stdout ahead of what is parsed.
- */
+/** Every glab spawn runs with these, NO_PROMPT unset and never set: glab deprecates it, and warns on stdout ahead of what is parsed. */
 export const GLAB_ENV_OVERRIDES: CliEnvOverrides = {
   unset: [...GITLAB_TOKEN_ENV_VARS, "NO_PROMPT"],
   set: {
@@ -88,7 +85,6 @@ export type GlabCliRead =
   | { readonly kind: "absent" }
   /** glab exits 1 with `not found in keyring` on stderr when it can't read the OS keyring. */
   | { readonly kind: "keyring-blocked" }
-  /** The config.yml fallback runs only when the glab binary is missing. */
   | { readonly kind: "not-installed" }
   | { readonly kind: "oauth-stale" }
 
@@ -260,7 +256,7 @@ export interface GlabHostMeta {
 const asBool = (value: unknown): boolean =>
   value === true || (typeof value === "string" && value.trim().toLowerCase() === "true")
 
-/** glab writes the expiry as Go's time.Time.String(): `2006-01-02 15:04:05 -0700 MST`. */
+/** glab writes the expiry as Go's time.Time.String(): `2006-01-02 15:04:05.999999999 -0700 MST`. */
 export function parseGlabExpiry(value: unknown): Date | undefined {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value
   if (typeof value !== "string" || value.trim().length === 0) return undefined
@@ -273,7 +269,6 @@ export function parseGlabExpiry(value: unknown): Date | undefined {
   return Number.isNaN(parsed.getTime()) ? undefined : parsed
 }
 
-/** glab's skip_tls_verify is never read: Runbooks never turns certificate checks off. */
 export function readGlabHostMeta(yamlContent: string, host: string): GlabHostMeta {
   return hostMetaFromConfig(parseGlabConfig(yamlContent), host)
 }

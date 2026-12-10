@@ -1,7 +1,3 @@
-/**
- * The <webview> sets no security attribute: main decides each guest's session and locks
- * it down before it attaches.
- */
 import { ExternalLink, FileCode, Globe, RotateCw } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { BlockStatus } from "@runbooks/blocks-core/status"

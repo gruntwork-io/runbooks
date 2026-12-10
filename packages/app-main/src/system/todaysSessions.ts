@@ -45,7 +45,7 @@ function lineOf(outcome: TodaysSessionsOutcome, userData: string): string | unde
   }
 }
 
-/** ELECTRON_FORCE_IS_PACKAGED makes isPackaged true for an app that runs from no app.asar. */
+/** A packaged app runs from app.asar, but ELECTRON_FORCE_IS_PACKAGED makes isPackaged true for one that runs from none. */
 const APP_ARCHIVE = "app.asar"
 
 const codeOf = (cause: unknown): string | undefined =>

@@ -12,7 +12,6 @@ function main {
 
 	pushd "$bin_dir" >/dev/null || return 1
 
-	# The extensions of the installers release.yml uploads: all it uploads but latest*.yml.
 	shopt -s nullglob
 	local -a files=(*.dmg *.zip *.AppImage *.deb *.exe)
 	shopt -u nullglob

@@ -1,7 +1,4 @@
-/**
- * It imports no electron value: it takes the parts of safeStorage it uses,
- * so the tests use stand-ins.
- */
+/** It imports no electron value: it takes the parts of safeStorage it uses, so the tests use stand-ins. */
 import { Effect, Layer, Option, Redacted } from "effect"
 import { SessionCipher } from "@runbooks/core/services/SessionCipher"
 

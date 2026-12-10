@@ -42,7 +42,6 @@ const probeCliStatus = (
     return { installed: true, version: pattern.exec(result.output)?.[1] }
   })
 
-/** The caller passes the gh or glab hygiene env, as for every other CLI spawn. */
 export const probeGhStatus = (env?: Record<string, string | undefined>) =>
   probeCliStatus("gh", GH_VERSION_PATTERN, env)
 export const probeGlabStatus = (env?: Record<string, string | undefined>) =>

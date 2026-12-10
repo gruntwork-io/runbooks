@@ -281,8 +281,6 @@ const instructionOf = (p: GitCloneProps): Instruction => {
   const clone = [
     "git clone",
     ...(ref ? [`--branch ${shellQuote(ref)}`] : []),
-    // Quotes don't stop git reading a word that starts with `-` as an option, such as
-    // `--upload-pack=<command>`, which it runs: `--` ends the options.
     "--",
     url ? shellQuote(url) : "<repository-url>",
     ...(into ? [shellQuote(into)] : []),
@@ -373,7 +371,6 @@ export const gitClone = defineTask({
   timeLimit: () => CLONE_DEADLINE_MS,
   checkResumed: (_p, resumed) => checkResumed(resumed),
   instruction: instructionOf,
-  // A running label has no ellipsis, as the frame's status line has none.
   labels: (_p, values) =>
     sourceOf(values) === "local"
       ? { run: "Use This Repo", running: "Selecting", reset: "Stop using this repo" }

@@ -74,7 +74,7 @@ function thematicBreakFrom(text: string): number | undefined {
   return count >= 3 ? from : undefined
 }
 
-/** micromark takes quadratic time in list items, brackets, emphasis, tables and a line's quotes. */
+/** micromark and mdast take quadratic time in list items, brackets, emphasis and tables, and micromark in a line's quotes. */
 export function tooMuchMarkdown(
   source: string,
   mostLevels: number,

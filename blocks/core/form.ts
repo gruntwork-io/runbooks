@@ -214,7 +214,7 @@ const fieldFields = {
   name: Schema.NonEmptyString,
   description: Schema.String,
   descriptionAsTip: Schema.optionalKey(Schema.Literal(true)),
-  /** Its linked renders share 2 seconds (LIMITS.previewTimeLimitMillis) until a value moves. */
+  /** Its linked renders share one preview time limit (LIMITS.previewTimeLimitMillis) until a value moves. */
   default: Schema.optionalKey(FieldValue),
   required: Schema.Boolean,
   validations: Schema.Array(Validation),

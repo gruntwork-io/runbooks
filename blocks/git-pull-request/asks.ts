@@ -1,4 +1,3 @@
-/** The replies hold names and counts and the block's own words, never a token. */
 import { Schema } from "effect"
 import {
   MAX_FILES_LISTED,
@@ -30,10 +29,7 @@ export const NoLabelsWhy = Schema.Literals([
 export type NoLabelsWhy = typeof NoLabelsWhy.Type
 
 export const LabelsReply = Schema.Union([
-  /**
-   * Sorted by name without regard to case, each name once in any case,
-   * none blank or holding a control character.
-   */
+  /** Sorted by name without regard to case, each name once in any case, none blank or holding a control character. */
   Schema.TaggedStruct("Labels", {
     names: Schema.Array(Schema.String.check(Schema.isMaxLength(MAX_LABEL_CHARS))).check(
       Schema.isMaxLength(MAX_LABELS),

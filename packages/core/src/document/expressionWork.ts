@@ -88,7 +88,7 @@ export function expressionReader(nesting: number): ExpressionReader {
     for (let next = pending.pop(); next !== undefined && count <= most; next = pending.pop()) {
       if (typeof next !== "object" || next === null) continue
       if ("type" in next && typeof next.type === "string") count++
-      // One at a time: an engine spreads only so many values into one call.
+      // One at a time: an engine spreads only so many values into one call, and a node holds as many as it is written.
       for (const part of Object.values(next)) pending.push(part)
     }
     return count

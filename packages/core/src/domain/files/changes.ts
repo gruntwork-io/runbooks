@@ -189,7 +189,6 @@ export interface ListedChange {
 }
 
 export interface RepositoryChangeSummary {
-  /** A repository of its own is left out, as the run skips it. */
   readonly files: number
   readonly counted: number
   readonly additions: number

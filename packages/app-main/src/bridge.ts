@@ -6,7 +6,6 @@ export const TO_PAGE = "engine:to-page"
 
 export const BRIDGE = "engine"
 
-/** MAX_PAGE_MESSAGE is 1 MiB, the cap on a saved session's payload (MAX_SAVED_PAYLOAD_CHARS). */
 export const MAX_PAGE_MESSAGE = 1_048_576
 
 export interface EngineBridge {

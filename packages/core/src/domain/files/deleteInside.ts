@@ -5,10 +5,7 @@ import { FileSystem } from "../../services/FileSystem.ts"
 export const parentOf = (file: string): string =>
   file.slice(0, Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"))) || "/"
 
-/**
- * Node has no unlinkat: a folder swapped for a link mid-delete still leads the rest of it out.
- * Its only failures: PathTraversalError, and a partial delete's FileWriteError.
- */
+/** Node has no unlinkat: a folder swapped for a link mid-delete still leads the rest of it out. */
 export const deleteInside = Effect.fnUntraced(function* (folder: string, container: string) {
   const fs = yield* FileSystem
   if (!(yield* fs.isContainedInReal(parentOf(folder), container)))

@@ -1,9 +1,6 @@
 import { bugInRunbooksError } from "../../errors/bug.ts"
 
-/**
- * A version 7 UUID (RFC 9562): its first 48 bits are when the session started,
- * in milliseconds since the epoch.
- */
+/** A version 7 UUID (RFC 9562): its first 48 bits are when the session started, in milliseconds since the epoch. */
 export function sessionIdAt(millis: number, random: Uint8Array): string {
   if (random.length !== RANDOM_BYTES)
     throw bugInRunbooksError(

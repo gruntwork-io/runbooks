@@ -65,7 +65,6 @@ export const check = defineTask({
   run: runScript,
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this check:", file: "Run this check script:" }),
-  // The running label has no ellipsis: the frame adds none to its status line.
   labels: { run: "Check", running: "Checking", reset: "Reset" },
   shown: {
     props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],

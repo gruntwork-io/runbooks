@@ -13,7 +13,7 @@ const keyOf = (fs: FileSystemShape, at: string): Effect.Effect<string> =>
     ),
   )
 
-/** Two names can be one file: macOS and Windows ignore case, and macOS Unicode normalization. */
+/** Two names can be one file: macOS and Windows ignore case by default, and macOS Unicode normalization. */
 export const sameAsWritten = (
   fs: FileSystemShape,
   candidates: ReadonlyArray<string>,

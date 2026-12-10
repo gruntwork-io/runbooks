@@ -77,7 +77,6 @@ const TENANT_LEVEL = "tenant"
 
 const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 
-/** With TENANT_GUID, the plugin's tenant rule, copied, as fake.ts's isGuid and isDomain are. */
 const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu
 
 export const tenantIdProblem = (id: string): string | undefined =>
@@ -137,10 +136,7 @@ const TIES = { cli: "cli" } as const
 
 const DEFAULT_SOURCES = ["env", "cli"] as const
 
-/**
- * The plugin's is_prefix, copied: upper-case letters, digits and underscores,
- * starting with a letter, ending with an underscore.
- */
+/** The plugin's is_prefix, copied: upper-case letters, digits and underscores, a letter first and an underscore last. */
 const PREFIX = /^[A-Z][A-Z0-9_]*_$/
 
 const Prefix = Schema.String.check(
@@ -161,10 +157,7 @@ const RequiredRole = Schema.Struct({
   scope: Schema.optionalKey(Schema.String),
 })
 
-/**
- * Trims as Rust's trim does, as the plugin does; google-auth holds a copy,
- * and git-auth one that trims as JavaScript does.
- */
+/** Trims as Rust's trim does, as the plugin does; google-auth holds a copy, and git-auth one that trims as JavaScript does. */
 const given = (text: string | undefined): string | undefined => {
   const trimmed = text === undefined ? undefined : trimLikeRust(text)
   return trimmed === undefined || trimmed === "" ? undefined : trimmed

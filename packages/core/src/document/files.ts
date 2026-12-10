@@ -1,4 +1,3 @@
-/** Each file a block names is read once, so its hash and its text come from the same bytes. */
 import { createHash } from "node:crypto"
 import path from "node:path"
 import { Effect, Option, Result, Schema } from "effect"
@@ -37,9 +36,7 @@ export const RUNBOOK_FILE_LIMITS = {
   folderBytes: 8 * 1024 * 1024,
   entries: 2000,
   depth: 16,
-  /** Stays far above the inputs any template folder under testdata/ reads. */
   inputs: 1000,
-  /** Stays far above the inputs any repository runbook's blocks read between them. */
   runbookInputs: 10_000,
 } as const
 
@@ -179,7 +176,6 @@ const readFolder = (real: string, named: RunbookPath): Effect.Effect<FileFact, n
     }
   })
 
-/** Neither tag starts the other, so a file never hashes as a folder does. */
 const FILE_TAG = "file\n"
 const FOLDER_TAG = "folder\n"
 

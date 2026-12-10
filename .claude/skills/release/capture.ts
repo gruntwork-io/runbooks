@@ -1,8 +1,4 @@
-/**
- * The app runs with an empty HOME and BASE_ENV: PATH=/usr/bin:/bin:/usr/sbin:/sbin,
- * SHELL=/bin/bash, TMPDIR=/tmp, LANG, RUNBOOKS_FAKE_CREDENTIALS=1, and git's author and
- * committer Ada <ada@example.com>.
- */
+/** The app runs with an empty HOME and BASE_ENV (capture-checks.ts): a fixed PATH, fake credentials, and git's author and committer Ada <ada@example.com>. */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"

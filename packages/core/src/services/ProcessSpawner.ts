@@ -54,7 +54,6 @@ export const scopedSpawner = (start: StartProcess): ProcessSpawnerShape => ({
     Effect.acquireRelease(start(command, args, options), (proc) => proc.kill),
 })
 
-/** Equals MAX_LINE_LENGTH, the longest line ChildProcessSpawner gives in one piece. */
 export const MAX_WHOLE_LINE_CHARS = 64 * 1024
 
 const counted = (count: number) => count.toLocaleString("en-US")

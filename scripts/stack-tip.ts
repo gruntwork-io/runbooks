@@ -1,5 +1,3 @@
-/** It imports no package, so test.yml runs it before `bun install`. */
-
 export interface OpenPullRequest {
   readonly number: number
   readonly headRefName: string
@@ -25,7 +23,6 @@ export interface RunJob {
   readonly status: string
 }
 
-/** GATE_JOBS holds the names of test.yml's Stack tip, Cancel the runs below and CI Summary jobs. */
 const GATE_JOBS: ReadonlySet<string> = new Set(["Stack tip", "Cancel the runs below", "CI Summary"])
 
 const RUN_STATUSES = ["queued", "in_progress", "waiting", "requested"] as const

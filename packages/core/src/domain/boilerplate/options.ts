@@ -12,10 +12,7 @@ export interface OptionsReference {
   outputName: string
 }
 
-/**
- * The output name is an identifier, read as document/templateReferences.ts reads it:
- * a copy of that regex.
- */
+/** The output name is an identifier, read as document/templateReferences.ts reads it: a copy of that regex. */
 const OPTIONS_REFERENCE_RE =
   /^\s*\{\{-?\s*(?:fromJson\s+)?\.outputs\.([a-zA-Z0-9_-]+)\.(\w+)\s*-?\}\}\s*$/
 

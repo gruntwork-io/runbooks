@@ -7,10 +7,7 @@ const toPath = Schema.decodeSync(RunbookPath)
 
 const TEMPLATE_FOLDER = /^\{\{\s*templateFolder\s*\}\}(?=\/|$)/
 
-/**
- * A folder name go-getter reads as local: `.`, `..`, or a name with no `.` or `:`.
- * platform-node's boilerplateWrites.ts holds a copy of this regex.
- */
+/** A folder name go-getter reads as local: `.`, `..`, or a name with no `.` or `:`; platform-node's boilerplateWrites.ts holds a copy of this regex. */
 const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 
 function templateUrls(config: string): ReadonlyArray<string> {

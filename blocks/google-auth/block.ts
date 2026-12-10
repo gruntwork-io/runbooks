@@ -174,10 +174,7 @@ const DEFAULT_SCOPES = [
   "openid",
 ]
 
-/**
- * The plugin's prefix rule, copied: upper-case letters, digits and underscores,
- * starting with a letter, ending with an underscore.
- */
+/** The plugin's prefix rule, copied: upper-case letters, digits and underscores, a letter first and an underscore last. */
 const PREFIX = /^[A-Z][A-Z0-9_]*_$/
 
 const Prefix = Schema.String.check(
@@ -193,10 +190,7 @@ const Source = Schema.Union([
   Schema.Struct({ block: BlockId }),
 ])
 
-/**
- * Trims as Rust's trim does, as the plugin does; azure-auth holds a copy,
- * and git-auth one that trims as JavaScript does.
- */
+/** Trims as Rust's trim does, as the plugin does; azure-auth holds a copy, and git-auth one that trims as JavaScript does. */
 const given = (text: string | undefined): string | undefined => {
   const trimmed = text === undefined ? undefined : trimLikeRust(text)
   return trimmed === undefined || trimmed === "" ? undefined : trimmed

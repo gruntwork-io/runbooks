@@ -2,10 +2,6 @@ import path from "node:path"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import { markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
 
-/**
- * Each character a reader doesn't see in the path, a tab and a line break too,
- * is written as its code point.
- */
 export const shownPath = (file: string, cwd: string): string => {
   const relative = path.relative(cwd, file)
   return markedOneLine(
@@ -13,7 +9,6 @@ export const shownPath = (file: string, cwd: string): string => {
   )
 }
 
-/** Each line writes the hidden characters of the runbook's words as code points. */
 export function problemLines(problem: ConfigError | ConfigWarning, cwd: string): string[] {
   const { file, span } = problem.location
   const severity = problem._tag === "ConfigError" ? "error" : "warning"

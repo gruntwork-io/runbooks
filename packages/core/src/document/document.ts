@@ -22,7 +22,7 @@ import { parseValueTemplate } from "./valueTemplate.ts"
 export const DocumentHash = Schema.Struct({
   runbook: ContentHash,
   files: Schema.Record(RunbookPath, ContentHash),
-  /** Over `runbook` and `files` in path order; a folder hashes its sorted tree. */
+  /** Over `runbook` and `files`. */
   combined: ContentHash,
 })
 export type DocumentHash = typeof DocumentHash.Type

@@ -65,7 +65,7 @@ mise x node -- node .claude/skills/release/capture.ts blocks/aws-auth/testdata/d
 
 The app runs with `RUNBOOKS_FAKE_CREDENTIALS=1`, so AwsAuth, GoogleAuth and AzureAuth sign in against the fakes in `blocks/<name>/fake.ts`, and GitAuth takes a token from its variables at face value and sends it nowhere. With its empty home folder, nothing reads the person's own `~/.aws`, `gh`, `glab` or `az` logins either.
 
-- Each fake's `logins` list, in its `fake.ts`, holds the logins it knows and the variable or sign-in each needs. The e2e specs (`e2e/aws-auth.spec.ts`, `e2e/google-auth.spec.ts`, `e2e/azure-auth.spec.ts`, `e2e/git-auth.spec.ts`) show the `--env` values and clicks for each state.
+- Each fake's logins are in its `fake.ts`; the e2e specs (`e2e/aws-auth.spec.ts`, `e2e/google-auth.spec.ts`, `e2e/azure-auth.spec.ts`) show the `--env` values and clicks for each state.
 - A detected login that the block doesn't pin waits for the person to confirm it. A still of that needs the custom steps below, or a block that pins the account, as `prod` in `blocks/aws-auth/testdata/detect` does.
 - GitAuth at face value shows who it signed in as as the variable it read, such as "the token in GITHUB_TOKEN", not a user name.
 

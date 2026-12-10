@@ -2,8 +2,6 @@
 
 set -euo pipefail
 
-# CI_WORKFLOW must name CI's workflow file in .github/workflows.
-
 readonly CI_WORKFLOW="test.yml"
 
 function main {

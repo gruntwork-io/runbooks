@@ -1,7 +1,4 @@
-/**
- * It imports nothing of Electron's: embedPreload.ts hands it the window and ipcRenderer,
- * so the tests run without Electron.
- */
+/** It imports nothing of Electron's: embedPreload.ts hands it the window and ipcRenderer, so the tests run without Electron. */
 import {
   isEmbedMessage,
   MAX_EMBED_MESSAGE_CHARS,

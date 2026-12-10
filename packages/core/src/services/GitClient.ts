@@ -145,7 +145,7 @@ export interface GitClientShape {
     repoPath: string,
     paths: ReadonlyArray<string>,
   ) => Effect.Effect<DiffCount[], GitError | SpawnError>
-  /** diff, diffCounts and status write nothing, the index included (no optional lock). */
+  /** diff, diffCounts and status write nothing, the index included: diff and diffCounts turn off its refresh, status takes no optional lock. */
   readonly status: (repoPath: string) => Effect.Effect<StatusEntry[], GitError | SpawnError>
   readonly hasCommits: (repoPath: string) => Effect.Effect<boolean, GitError | SpawnError>
   readonly hasCommitsNotIn: (

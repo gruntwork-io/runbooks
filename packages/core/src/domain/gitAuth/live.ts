@@ -1,4 +1,3 @@
-/** The face-value provider reads no CLI, opens no browser, and sends a token nowhere. */
 import { DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type { InProcessProvider } from "../../credential/inProcess.ts"

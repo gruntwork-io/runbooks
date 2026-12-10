@@ -1,7 +1,3 @@
-/**
- * Once the client's scope starts closing, a stream takes no more chunks, so a finalizer that
- * reads a stream to its end needs a client in a scope that closes after it.
- */
 import { Deferred, Effect, Option, Queue, type Scope } from "effect"
 import { RpcClient, type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc"
 import {

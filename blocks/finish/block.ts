@@ -76,7 +76,6 @@ export const finish = defineTask({
           file: "Run this final check script:",
         })
       : [],
-  // The running label has no ellipsis: the frame adds none to its status line.
   labels: (p) => ({
     run: "Finish",
     running: "Running the final check",

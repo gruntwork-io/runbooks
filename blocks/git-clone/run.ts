@@ -100,10 +100,7 @@ const pastBound = (
   )
 }
 
-/**
- * Every variable gh and glab read a token from, for their commands and credential helpers.
- * GitAuth's names (request.ts) and the core's token table (token-host.ts) list them again.
- */
+/** Every variable gh and glab read a token from, for their commands and credential helpers; GitAuth's names (request.ts) and the core's token table (token-host.ts) list them again. */
 const FORGE_TOKENS: ReadonlySet<string> = new Set([
   "GH_TOKEN",
   "GITHUB_TOKEN",

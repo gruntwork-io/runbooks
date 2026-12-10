@@ -7,7 +7,6 @@ export type RuleText =
 
 export interface RuleTextProblem {
   readonly kind: RuleText["kind"]
-  /** A clause, with no closing period. */
   readonly problem: string
 }
 

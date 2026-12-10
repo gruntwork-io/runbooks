@@ -72,7 +72,6 @@ export function showsOf<T extends ShowWhenVariable>(
 export interface ShowWhenProblem {
   readonly variable: string
   readonly condition?: string
-  /** A clause, lowercase, with no closing period. */
   readonly message: string
 }
 

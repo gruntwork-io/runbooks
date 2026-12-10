@@ -1,4 +1,4 @@
-/** A template renders as boilerplate renders it, with boilerplate's functions and `shell` off. */
+/** A template renders as boilerplate renders it, with boilerplate's functions. */
 import { Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import {
@@ -523,7 +523,6 @@ const failed = (why: string): Extract<Linked<never>, { _tag: "Failed" }> => ({
   error: `The default ${why}.`,
 })
 
-/** A part the renderer could not render comes to none of its words, which may quote a secret. */
 const UNRENDERED: Extract<Linked<never>, { _tag: "Failed" }> = {
   ...failed("could not be rendered"),
   cause: "unrendered",

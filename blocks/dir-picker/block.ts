@@ -103,7 +103,6 @@ export const MAX_LEVELS = 32
 
 export const MAX_FOLDERS_PER_LEVEL = 1_000
 
-/** Stays well under LIMITS.maxViewDataChars: a listing past the engine's bound is lost whole. */
 export const MAX_LISTED_CHARS = 262_144
 
 const listedChars = (name: string): number =>

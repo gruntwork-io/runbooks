@@ -1,4 +1,3 @@
-/** Main, the renderer and the test CLI share this module, so it has no imports. */
 export type Version = readonly number[]
 
 const VERSION_IN_TEXT = /\d+(?:\.\d+)+/

@@ -65,7 +65,6 @@ import { redactSecrets } from "../vcs/redact.ts"
 import { type GitFailure, gitFailureOf } from "./failure.ts"
 import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } from "./cloneBounds.ts"
 
-/** Fails with a SpawnError when git can't start, and a GitError past read's deadline or a bound. */
 const withGit = <A>(
   env: Record<string, string | undefined>,
   args: ReadonlyArray<string>,
@@ -318,10 +317,7 @@ const subcommandOf = (args: ReadonlyArray<string>): string =>
 const durationText = (ms: number): string =>
   ms < 120_000 ? `${ms / 1_000} seconds` : `${ms / 60_000} minutes`
 
-/**
- * A caller's `env` builds on repoEnv, so PATH, HOME, SSH_AUTH_SOCK, the no-prompt guards
- * and the repository-config guards survive.
- */
+/** A caller's `env` builds on repoEnv, so PATH, HOME, SSH_AUTH_SOCK, the no-prompt guards and the repository-config guards survive. */
 function gitOutput(
   deps: Deps,
   args: string[],
@@ -465,8 +461,6 @@ function diffStats(deps: Deps, repoPath: string, paths?: ReadonlyArray<string>) 
   return Effect.gen(function* () {
     const head = yield* resolveHead(deps, repoPath)
 
-    // --no-ext-diff and --no-textconv: no external diff, diff driver or textconv the checkout's
-    // config names runs.
     const diffArgs = [
       "diff",
       "--no-ext-diff",
@@ -780,8 +774,6 @@ function makeGitClient(deps: Deps): GitClientShape {
 
     push: (repoPath: string, remote: string, branch: string, options?: PushOptions) =>
       Effect.gen(function* () {
-        // A push runs with protocol.file.allow=never, --recurse-submodules=no and git's own
-        // receive-pack, so it reaches only a remote off this machine, and that repository alone.
         const args = [
           "-c",
           "protocol.file.allow=never",

@@ -204,7 +204,7 @@ const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =
 
 type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError | PullRequestAlreadyOpen
 
-/** Every provider's or git's words the run shows as a warning or an error come through here. */
+/** Every provider's or git's words the run shows as a warning or an error come through here, but rate-limit and certificate failures, which forge-failure.ts quotes. */
 const reasonOf = (error: OpenError, secret: string): string => {
   switch (error._tag) {
     case "GitError":

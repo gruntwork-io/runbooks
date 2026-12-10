@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# The certificates expire in about 100 years, so the fixtures never rot in CI.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

@@ -1,4 +1,4 @@
-/** Refuses what the aws plugin refuses, in its words, and answers describe as the plugin does. */
+/** Refuses a bad value or a missing field as the aws plugin does, in its words, and answers describe as the plugin does. */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 
@@ -8,10 +8,7 @@ const MAX_REGION_LENGTH = 32
 /** The plugin's length past which a refused value is only counted, copied. */
 const MAX_SHOWN_LENGTH = 20
 
-/**
- * The plugin's Region::parse, copied: at most 32 lower-case letters, digits and hyphens,
- * starting with a letter, ending with a digit, holding a hyphen.
- */
+/** The plugin's Region::parse, copied: lower-case letters, digits and hyphens, a letter first, a digit last, and a hyphen inside. */
 const notARegion = (value: string): string | undefined => {
   if (
     value.length <= MAX_REGION_LENGTH &&
@@ -51,10 +48,7 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
-/**
- * The plugin's prefix rule, copied: upper-case letters, digits and underscores,
- * starting with a letter and ending with an underscore.
- */
+/** The plugin's prefix rule, copied: upper-case letters, digits and underscores, a letter first and an underscore last. */
 const sourcesCheck = (
   sources: ReadonlyArray<{
     readonly kind: string
@@ -106,10 +100,7 @@ const constraintsCheck = (
 /** The plugin's limit on an SSO Start URL, copied. */
 const MAX_START_URL_BYTES = 2048
 
-/**
- * The plugin's SSO Start URL rule, copied: https:// and a host, at most 2048 bytes,
- * no Unicode white space.
- */
+/** The plugin's SSO Start URL rule, copied: https:// and a host, within MAX_START_URL_BYTES, no Unicode white space. */
 const startUrlCheck = (value: string): string | undefined =>
   value.length > "https://".length &&
   value.startsWith("https://") &&

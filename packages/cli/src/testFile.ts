@@ -103,10 +103,6 @@ export const FuzzType = Schema.Literals([
 
 const mayBeEmpty = <S extends Schema.Top>(schema: S) => Schema.optionalKey(Schema.NullOr(schema))
 
-/**
- * At these limits a fuzz value fits the one environment variable a script reads it from
- * (RUN_ENV_LIMITS.variableBytes).
- */
 export const FUZZ_LIMITS = {
   length: 1024,
   wordCount: 1024,

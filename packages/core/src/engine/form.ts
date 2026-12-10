@@ -1,4 +1,3 @@
-/** A value is checked when the form is read, not entered: an invalid one stays, with its error. */
 import { Array as Arr, Function, Redacted, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
 import {
@@ -506,7 +505,6 @@ const isLinkedDefault = (field: Field): boolean =>
 const readBy = (checked: Checked): Linked<Held<FieldValue>> =>
   checked.gives._tag === "Ready" ? { _tag: "Ready", value: givenOf(checked) } : checked.gives
 
-/** A hidden field shows only with an error, locked, so a block never waits on one nobody sees. */
 const isShown = ({ asked, error, field }: Checked): boolean =>
   asked && (!field.hidden || error !== undefined)
 
@@ -973,7 +971,6 @@ export const viewValuesOf = (
     }),
   )
 
-/** The session refuses a form whose output names a field it lacks when it opens. */
 export function outputsOf(
   form: Form,
   declared: FormOutputDecls,

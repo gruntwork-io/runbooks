@@ -1,5 +1,3 @@
-/** Only gitFailureOf reads git's stderr for a failure kind; each caller words the kinds itself. */
-
 export type GitFailure =
   | { readonly kind: "stoppedByRunbooks" }
   | { readonly kind: "hostKeyNotTrusted" }

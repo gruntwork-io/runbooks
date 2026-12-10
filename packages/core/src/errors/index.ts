@@ -70,10 +70,7 @@ export class GitError extends Data.TaggedError("GitError")<{
   readonly command: string
   readonly stderr: string
   readonly exitCode: number
-  /**
-   * Present only when Runbooks stopped git,
-   * and then `exitCode` is 1 and `stderr` is Runbooks' sentence.
-   */
+  /** Present only when Runbooks stopped git, and then `exitCode` is 1 and `stderr` is Runbooks' sentence. */
   readonly stoppedByRunbooks?: true
 }> {}
 
@@ -120,7 +117,6 @@ export class PickPathError extends Schema.TaggedError<PickPathError>()("PickPath
   message: Schema.String,
 }) {}
 
-/** Its message never quotes the text a person is writing. */
 export class MarkdownNotPreviewed extends Schema.TaggedError<MarkdownNotPreviewed>()(
   "MarkdownNotPreviewed",
   { reason: MarkdownRefusal, message: Schema.String },

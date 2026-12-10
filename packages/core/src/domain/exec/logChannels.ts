@@ -28,10 +28,6 @@ export const LOG_CHANNELS: readonly LogChannel[] = [RUNBOOK_LOG_CHANNEL, ...LEVE
 export const logChannelFiles = <C extends LogChannel>(dir: string, channels: readonly C[]) =>
   channels.map((channel) => ({ ...channel, path: `${dir}/${channel.fileName}` }))
 
-/**
- * The start of a line the LOGGING_FUNCTIONS helpers print, "[<UTC timestamp>] [<LEVEL>] ",
- * a copy of their format.
- */
 const HELPER_PREFIX = /^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\] \[(?:INFO|WARN|ERROR|DEBUG)\] /
 
 export const logTimestamp = (date: Date): string => date.toISOString().replace(/\.\d{3}Z$/, "Z")

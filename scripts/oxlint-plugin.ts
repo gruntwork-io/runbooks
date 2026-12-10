@@ -1,8 +1,4 @@
-/**
- * Core and layer code throws only bugInRunbooksError in Effect.sync, Effect.suspend or a generator.
- * die-outside-bug-in-runbooks misses Effect.promise on an Effect of another name (`import * as E`).
- * no-focused-tests misses fit( and fdescribe(, and clipboard-outside-owner execCommand("copy").
- */
+/** Core and layer code throws only bugInRunbooksError in Effect.sync, Effect.suspend or a generator; die-outside-bug-in-runbooks misses Effect.promise on an Effect of another name (`import * as E`), no-focused-tests fit( and fdescribe(, and clipboard-outside-owner execCommand("copy"). */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import path from "node:path"
@@ -491,7 +487,6 @@ const gitOutsideOwner = {
   },
 }
 
-/** NO_IO lists the packages the I/O rules in .oxlintrc.json cover. */
 const NO_IO: ReadonlySet<PackageName> = new Set(["blocks-core", "core", "blocks"])
 
 const isTest = (file: string): boolean => /\.test\.tsx?$/.test(file)
@@ -748,6 +743,7 @@ const declaresTests = (node: Node | undefined): boolean =>
     ? TEST_DECLARERS.has(node.name ?? "")
     : node?.type === "MemberExpression" && declaresTests(node.object)
 
+/** Oxlint's own rule reads only the names a test framework's module exports, so it doesn't take bun:test's `it` for a test. */
 const noFocusedTests = {
   meta: {
     type: "problem",

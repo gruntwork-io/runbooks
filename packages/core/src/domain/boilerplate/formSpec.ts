@@ -23,7 +23,6 @@ import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
 
 export interface ConfigProblem {
   readonly path: ReadonlyArray<PropertyKey>
-  /** A clause, lowercase, with no closing period. */
   readonly message: string
 }
 
@@ -137,7 +136,6 @@ export function readBoilerplateForm(
   return { spec: { fields, sections }, ...found }
 }
 
-/** Its settings are read in the order below, so its problems come in that order too. */
 function fieldOf(
   raw: Raw,
   name: string,

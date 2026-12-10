@@ -203,10 +203,7 @@ export const AssertionReport = Schema.Struct({
 export const StepReport = Schema.Struct({
   block: Schema.String,
   expected: ExpectedStatus,
-  /**
-   * What the block did: success, warn, fail, blocked, ready, skip, hidden, shown,
-   * config_error, idle, running, cancelled, timeout or missing.
-   */
+  /** What the block did: success, warn, fail, blocked, ready, skip, hidden, shown, config_error, idle, running, cancelled, timeout or missing. */
   actual: Schema.String,
   passed: Schema.Boolean,
   exitCode: Schema.optionalKey(Schema.Int),
@@ -231,7 +228,7 @@ export type TestCaseReport = typeof TestCaseReport.Type
 export const RunbookTestReport = Schema.Struct({
   path: Schema.String,
   durationMillis: Millis,
-  /** At most MAX_ERRORS errors, then one that counts the parser's rest and one the engine's. */
+  /** At most MAX_ERRORS errors, then one that counts the parser's rest and one the engine's, each only if some are left out. */
   errors: Schema.Array(ConfigError),
   warnings: Schema.Array(ConfigWarning),
   tests: Schema.Array(TestCaseReport),

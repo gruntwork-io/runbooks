@@ -13,7 +13,7 @@ export const stateDirOf = (sessionFolder: string, id: BlockId): string =>
 
 const STATE_DIR_MODE = 0o700
 
-/** Windows has no POSIX permission bits, so none counts as owner-only; no ACL is read. */
+/** Windows has no POSIX permission bits, so a folder with no mode counts as owner-only; no ACL is read. */
 export const isOwnerOnly = (mode: Option.Option<number>): boolean =>
   Option.match(mode, { onNone: () => true, onSome: (bits) => (bits & 0o077) === 0 })
 

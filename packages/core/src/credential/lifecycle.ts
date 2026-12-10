@@ -13,10 +13,6 @@ import { markedInvisible, markedOneLine, startMarkedWithin } from "../document/i
 import { TreeNode } from "../document/tree.ts"
 import { FieldChoices, Identity, Level, Method, ReachStatus, Target } from "./provider.ts"
 
-/**
- * Equals the 5 minutes of envResult's description in plugin/credential.schema.json:
- * a change here is a protocol change.
- */
 export const EXPIRY_WARNING_MILLIS = 5 * 60_000
 
 export const MAX_PROVIDER_WORDS = 2_000
@@ -239,7 +235,6 @@ export const CredentialAction = Schema.Union([
     typed: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   }),
   Schema.TaggedStruct("Cancel", {}),
-  /** A null `id` chooses no target, at an optional level only. */
   Schema.TaggedStruct("ChooseTarget", { level: Schema.String, id: Schema.NullOr(Schema.String) }),
   Schema.TaggedStruct("ChangeTarget", { level: Schema.String }),
   Schema.TaggedStruct("Switch", { level: Schema.String }),

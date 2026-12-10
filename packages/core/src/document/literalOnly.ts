@@ -71,6 +71,7 @@ const BLOCKED_ELEMENTS = new Set([
 
 const BLOCKED_PROPS = new Set(["dangerouslysetinnerhtml", "srcdoc", "__proto__"])
 
+/** Browsers drop leading C0 controls and spaces before a URL's scheme, and tabs and newlines inside it. */
 const JAVASCRIPT_SCHEME =
   /^j[\r\n\t]*a[\r\n\t]*v[\r\n\t]*a[\r\n\t]*s[\r\n\t]*c[\r\n\t]*r[\r\n\t]*i[\r\n\t]*p[\r\n\t]*t[\r\n\t]*:/i
 

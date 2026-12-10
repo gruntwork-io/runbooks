@@ -1,7 +1,3 @@
-/**
- * Environment contributions exist exactly while a block is `Done`; outputs while it is `Done`,
- * and while it is `Failed` with `TaskCancelled` after a done run, whose outputs it keeps.
- */
 import { Schema } from "effect"
 import { BlockId, Capability, CredentialError, TaskError } from "./contract.ts"
 

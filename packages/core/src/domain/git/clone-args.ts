@@ -1,10 +1,7 @@
 export interface GitCloneArgsOptions {
   readonly ref?: string | undefined
   readonly sparse?: boolean
-  /**
-   * A clone of a partial clone fetches what it lacks with the checkout's config, whose command
-   * runs on a git without the fix for CVE-2024-32004: the caller refuses a partial clone first.
-   */
+  /** A clone of a partial clone fetches what it lacks with the checkout's config, whose command runs on a git without the fix for CVE-2024-32004. */
   readonly local?: boolean | undefined
 }
 

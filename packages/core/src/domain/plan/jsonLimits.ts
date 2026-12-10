@@ -1,5 +1,3 @@
-/** MAX_JSON_CONTAINERS is a third over the 3 million a READ_LIMITS.fileBytes file holds at most. */
-
 const MAX_JSON_DEPTH = 100
 
 const MAX_JSON_CONTAINERS = 4_000_000

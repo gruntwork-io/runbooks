@@ -1913,7 +1913,6 @@ function keyOffset(doc: Document, name: string): number {
   return isScalar(pair?.key) ? (pair.key.range?.[0] ?? 0) : 0
 }
 
-/** Each message fits the window's 300-character notice line after a path. */
 function tooSlow(of: TooSlow["of"]): { readonly message: string; readonly expected: string } {
   const most = (limit: number) => limit.toLocaleString("en-US")
   switch (of) {

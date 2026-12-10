@@ -31,7 +31,6 @@ export function kindsOf(left: ReadonlyArray<MisconfiguredBlock>): ErrorKinds {
 export interface DocumentErrors {
   readonly errors: ReadonlyArray<ConfigError>
   readonly total: number
-  /** Each line writes what a reader doesn't see, a line break among it, as its code point. */
   readonly lines: ReadonlyArray<string>
 }
 

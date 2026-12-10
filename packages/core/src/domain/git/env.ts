@@ -4,10 +4,7 @@ import { MAX_WHOLE_LINE_CHARS, type OutputLine } from "../../services/ProcessSpa
 import { namedWord, shellQuote } from "../exec/blockEnv.ts"
 import { withGitConfig } from "./url.ts"
 
-/**
- * An older git ignores this config without a word: code that points git at a directory the
- * user hasn't chosen refuses a git older than SAFE_BARE_REPOSITORY_GIT_VERSION before it runs.
- */
+/** An older git ignores this config without a word: code that points git at a directory the user hasn't chosen refuses a git older than SAFE_BARE_REPOSITORY_GIT_VERSION before it runs. */
 const UNTRUSTED_REPO_CONFIG = [
   ["core.fsmonitor", "false"],
   ["safe.bareRepository", "explicit"],
@@ -49,10 +46,7 @@ const withSshOptions = (command: string) => {
   }
 }
 
-/**
- * The variables git takes a repository from, ahead of the folder it runs in:
- * a copy of git's list (`man git`, "The Git Repository").
- */
+/** The variables git takes a repository from, ahead of the folder it runs in: a copy of git's list (`man git`, "The Git Repository"). */
 const REPOSITORY_VARIABLES = [
   "GIT_DIR",
   "GIT_WORK_TREE",

@@ -1,4 +1,3 @@
-/** Every credential block takes `defaultTab` and `methods` from here, refused the same way. */
 import { Array as Arr, Option, Schema } from "effect"
 import { said } from "../domain/boilerplate/said.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"

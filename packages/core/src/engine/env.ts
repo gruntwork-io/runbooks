@@ -229,7 +229,7 @@ function sizeProblem(
     const bytes = variableBytes(name, Redacted.value(value))
     const secret = readsSensitive(name)
     if (secret) untold.add(origin)
-    // This process started with the base environment, so this system takes each of its variables.
+    // The base environment is the app's own and its login shell's, which the system already runs with, so only the other layers are held to the one-variable limit.
     if (origin !== BASE && bytes > RUN_ENV_LIMITS.variableBytes)
       reasons.push(
         secret

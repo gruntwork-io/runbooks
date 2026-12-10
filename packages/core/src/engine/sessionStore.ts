@@ -31,20 +31,13 @@ import {
   SessionsUnreadable,
 } from "./protocol.ts"
 
-/**
- * Raised when a schema change would read an older version's save wrongly,
- * not for an addition that reads it the same.
- */
 export const SAVED_SESSION_VERSION = 2
 export const MAX_SAVED_PAYLOAD_CHARS = 1_048_576
 export const MAX_SAVED_LOG_LINES = 500
 export const MAX_SAVED_LOG_CHARS = 65_536
-/** Small enough that a run that touched many files still fits in a saved state. */
 export const MAX_SAVED_FILES_CHARS = 131_072
 export const MAX_SAVED_REVIEWED_CHARS = 262_144
-/** Together with `MAX_SAVED_REVIEWED_CHARS`, it fits in a saved state. */
 export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
-/** With the log, files and findings, at most half a saved state: the rest is for the outputs. */
 export const MAX_SAVED_PLAN_CHARS = 262_144
 /** One session logs fewer events than this: 4 billion, 50 days at 1,000 a second. */
 export const SEQUENCE_RESERVE = 2 ** 32

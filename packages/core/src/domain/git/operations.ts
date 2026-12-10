@@ -98,7 +98,6 @@ const toCommitIdentity = (user: {
   email: user.email?.trim() || FALLBACK_COMMIT_EMAIL,
 })
 
-/** A token the forge refuses with a 401 fails the flow before anything is committed or pushed. */
 const resolveAuthor = (forge: ForgeClientShape<ForgeApiError>, token: string, host?: string) =>
   Effect.flatMap(Effect.serviceOption(SystemTrust), (trust) =>
     withTrustReread(trust, forge.validateToken(token, host)).pipe(
@@ -212,7 +211,6 @@ const runGitSteps = (
     const gitClient = yield* GitClient
     const report = makeReport(onProgress)
 
-    // Resuming skips checkout -b, so only this keeps a run off the base and protected branches.
     if (params.headBranch === params.baseBranch || PROTECTED_BRANCHES.has(params.headBranch)) {
       const reason =
         params.headBranch === params.baseBranch

@@ -1,8 +1,4 @@
-/**
- * A block's status is derived from its node, run, form, trust and waits, never set.
- * A command that changes a block's run or values holds the session's lock for its whole length;
- * a run's own events and its end are recorded without it, each in one synchronous step.
- */
+/** A block's status is derived from its node, run, form, trust and waits, never set. */
 import nodePath from "node:path"
 import type { Duration } from "effect"
 import {
@@ -301,7 +297,6 @@ import { makeWindow, type Window, type WindowBounds } from "./window.ts"
 
 export const MAX_RUN_LOG_LINES = 10_000
 
-/** 128 lines at `LIMITS.maxLogLineLength`, and no less than a saved log's MAX_SAVED_LOG_CHARS. */
 export const MAX_RUN_LOG_CHARS = 2_097_152
 
 const cutNote = (cut: number): string =>
@@ -309,7 +304,6 @@ const cutNote = (cut: number): string =>
 
 const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER).length
 
-/** A PropError quotes nothing of a filled prop's text, as a prop may hold a secret. */
 const templateAt = (text: string): number => Math.max(templateExpressionAt(text), 0) + 1
 
 /** At least this many, or `LIMITS.maxValues` for each field the forms hold, if more. */
@@ -636,7 +630,6 @@ interface BlockRecord {
   nextFiles: NextFilesHeld | undefined
   nextFilesStarted: number | undefined
   shownLogged: ShownView | undefined
-  /** At most one entry for each text the block has. */
   readonly markdownFilled: FilledMarkdown
   nextRun: Versioned | undefined
   nextRunScripts: { readonly scripts: NextRunScripts | undefined } | undefined
@@ -954,7 +947,6 @@ const readForm = (
     }),
   })
 
-/** One error for each output that names a field the form lacks: it could never be published. */
 function withOutputFields(
   document: RunbookDocument,
   read: BlockRead,
@@ -2221,7 +2213,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const nextRenders = yield* Scope.provide(FiberMap.make<number>(), scope)
   const startNextRender = yield* FiberMap.runtime(nextRenders)()
   let unkept: Scope.Closeable[] = []
-  /** Renders go in the session's own state folder, owner-only, never a task's output folder. */
   const rendersFolder = nodePath.join(options.stateFolder, "renders")
   let viewDataAsks = 0
   const viewDataChars = new WeakMap<ViewDataView, number>()
@@ -2316,7 +2307,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return undefined
     }
 
-  /** Waits at most `LIMITS.maxRenderWaitMillis`, however many renders other calls keep starting. */
   const rendersEnd = (rendering: () => boolean): Effect.Effect<void> =>
     Effect.asVoid(
       Effect.timeoutOption(
@@ -4607,7 +4597,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return state?._tag === "Failed" ? Option.getOrUndefined(state.kept) : undefined
   }
 
-  /** Logs the run's lines not yet sent, in events of at most `LIMITS.maxLogBatchChars`. */
+  /** Logs the run's lines not yet sent. */
   const flush = (run: Run, emit: (event: EngineEvent) => void) => {
     const start = Math.max(run.flushed, run.log.start())
     const lines = run.log.slice(start)

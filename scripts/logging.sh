@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# macOS's /bin/bash is Bash 3.2, so this file uses nothing newer.
+# Documented at https://runbooks.gruntwork.io/authoring/blocks/command#logging. macOS's /bin/bash is Bash 3.2, so this file uses nothing newer.
 
 if [ -n "${_RUNBOOKS_LOGGING_LOADED:-}" ]; then
   return 0 2>/dev/null || exit 0

@@ -70,7 +70,7 @@ const glabOAuthStaleWarning = (host: string) =>
   `GitLab CLI token for ${host} has expired. To refresh it, run: glab auth login --hostname ${shellWord(host)}`
 const glabInvalidWarning = (host: string) => `glab token for ${host} is invalid or expired`
 
-/** glab's OAuth token expires after 2 hours, so a cached one must not outlive it. */
+/** glab's OAuth token expires after 2 hours, so a cached read is kept for much less. */
 const CLI_READ_TTL_MS = 5 * 60_000
 
 interface CacheEntry<T> {

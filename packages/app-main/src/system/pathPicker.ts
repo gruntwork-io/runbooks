@@ -1,7 +1,4 @@
-/**
- * Only `import type` from electron, so bun tests it with stand-ins.
- * A picked path is absolute, at most LIMITS.maxPickedPathLength long, with no control character.
- */
+/** Only `import type` from electron, so bun tests it with stand-ins. */
 import type { BrowserWindow, Dialog, OpenDialogOptions } from "electron"
 import { Effect, Schema, Semaphore } from "effect"
 import { PathPicker } from "@runbooks/core/domain/system/pathPicker"

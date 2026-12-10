@@ -28,10 +28,6 @@ import {
   type SettingsView,
 } from "./protocol.ts"
 
-/**
- * Raised when a setting is renamed, removed or changes what its values mean,
- * not when one is added.
- */
 export const SETTINGS_VERSION = 1
 
 export const DEFAULT_SETTINGS: Settings = {
