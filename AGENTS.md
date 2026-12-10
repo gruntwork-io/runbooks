@@ -2,7 +2,7 @@
 
 ## Overview
 
-**Runbooks** is a [Gruntwork](https://gruntwork.io) desktop app that turns interactive MDX documents into executable workflows. The engine parses a runbook, keeps its session and runs its blocks. Electron's main process runs the engine and the scripts; the React window draws the document and talks to the engine over IPC. The `runbooks` CLI runs the same engine for `test`, `validate` and `mcp`.
+**Runbooks** is a [Gruntwork](https://gruntwork.io) desktop app that turns interactive MDX documents into executable workflows. The engine parses a runbook, keeps its session and runs its blocks: Electron's main process runs it and the scripts, the React window draws the document over IPC, and the `runbooks` CLI runs it for `test`, `validate` and `mcp`.
 
 ## Layout
 
@@ -13,42 +13,43 @@ The packages are TypeScript projects, not bun workspaces. `scripts/packages.ts` 
 | `blocks/core/` | blocks-core | The block contract (`blocks/core/contract.ts`), registry types, status, forms | `effect` only |
 | `packages/core/` | core | Document, parser, engine, protocol, service interfaces (`packages/core/src/services/`) | blocks-core |
 | `blocks/` | blocks | One folder per block; the registry files `blocks/index.ts`, `blocks/views.ts`, `blocks/fakes.ts`, `blocks/inProcess.ts` | blocks-core, core, ui |
-| `packages/platform-node/` | platform-node | The layers (`packages/platform-node/src/layers/`): Node I/O and SDK code behind the core's services; the MCP server | blocks-core, core |
+| `packages/platform-node/` | platform-node | The layers: Node I/O and SDK code behind the core's services; the MCP server | blocks-core, core |
 | `packages/app-main/` | app-main | Electron main: the engine behind IPC, the window, agent access | blocks-core, core, platform-node, blocks |
 | `packages/app-renderer/` | app-renderer | The window (React); reads the core's protocol only | blocks-core, core, blocks, ui |
 | `packages/ui/` | ui | The UI kit and theme | none |
 | `packages/cli/` | cli | `runbooks test`, `validate`, `mcp` | blocks-core, core, platform-node, blocks |
 
-The other folders: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `scripts/` (checks, tools, lint rules in `scripts/oxlint-plugin.ts`), `plugin/` (plugin protocol schemas), `resources/` (`resources/plugins.lock`, plugin pins), `testdata/` (sample runbooks, baseline fixtures) and `docs/` (the docs site, serving each `blocks/<name>/docs.mdx`).
+Also: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-baseline)), `scripts/` (checks, tools, lint rules in `scripts/oxlint-plugin.ts`), `plugin/` (plugin schemas), `resources/plugins.lock`, `testdata/` (sample runbooks, baseline fixtures) and `docs/` (the docs site, serving each `blocks/<name>/docs.mdx`).
 
 ## Tooling
 
 - **bun**, not npm or yarn; **just** (`justfile`); **mise** (`mise.toml`); **oxlint** (`.oxlintrc.json`) and **oxfmt** (`.oxfmtrc.json`), not eslint or prettier; **knip** (`knip.json`).
 - **Effect** for services, layers and typed errors: read `node_modules/effect/AGENTS.md` first.
 - One root `package.json` and `bun.lock`; `bun add -d` for what only the window imports (`packages/app-renderer/`, `packages/ui/`, the views).
-- Add a UI kit component by hand, as `docs/src/content/docs/development/workflow.md` says.
+- A UI kit component is added by hand (`docs/src/content/docs/development/workflow.md`).
 
 ## Key commands
 
-`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests; `just build`, then `just test-e2e-run`, runs the Playwright specs; `just gate-coverage` prints the coverage matrix. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
+`just check` runs lint, the format check, knip and the typecheck; `just test-unit` runs the bun tests; `just build`, then `just test-e2e-run`, runs the Playwright specs; `just gate-coverage` prints the coverage matrix and exits 1 on a cell nothing covers. `bun packages/cli/src/main.ts test <path>` runs a runbook's tests, and `<path>/...` every runbook under a folder.
 
 ## Conventions
 
-- The core and the blocks do no I/O and import no SDK: Effect services reach the OS, with layers in `packages/platform-node/src/layers/` (`no-restricted-imports`, `no-restricted-globals`, `scripts/import-graph.test.ts`).
-- Only `packages/app-main/` imports Electron (`no-restricted-imports`); `packages/ui/` compiles with no Node types (the typecheck).
+- The core and the blocks do no I/O and import no SDK: Effect services reach the OS, their layers in `packages/platform-node/src/layers/` (`no-restricted-imports`, `no-restricted-globals`, `scripts/import-graph.test.ts`).
+- Only `packages/app-main/` imports Electron (`no-restricted-imports`); the window and the kit load no Node built-in or SDK (`scripts/import-graph.test.ts`, over each non-test window file and what it loads; `packages/ui/` also compiles with no Node types, by the typecheck).
+- What the engine calls before trust (`BEFORE_TRUST` in `blocks/core/contract.ts`) gets no services, so nothing reads or runs before a person trusts the runbook (the typecheck).
 - A package imports only what `scripts/packages.ts` allows (the compiler, `scripts/packages.test.ts`, `no-relative-import-across-packages`); `blocks/core/` imports `effect` only (`blocks-core-imports-only-effect`).
 - A block imports no other block and not the registry; shared code goes in `blocks/core/` or `packages/core/` (`no-import-between-blocks`, `scripts/import-graph.test.ts`). No code names a block outside its folder and its one line in each registry file (`block-name-outside-its-folder`).
 - `blocks/<name>/block.ts` imports no React, view or Node built-in (`no-react-in-block-ts`, `no-node-in-block-ts`); the core and the blocks use no computed `import()`, `import.meta` or test file (`no-computed-import`, `no-import-meta-in-core-or-blocks`, `no-test-import-in-core-or-blocks`).
 - A block's `.ts` code never throws: it fails an Effect or returns a Result (`no-throw-in-blocks`).
 - In the core and the layers an Effect dies only through `bugInRunbooks` (`packages/core/src/errors/bug.ts`, with `bugInRunbooksError` where no Effect is returned), and a promise goes through `neverRejects` or `Effect.tryPromise`, never `Effect.promise` (`die-outside-bug-in-runbooks`).
 - A problem in how a runbook is written is a `ConfigError` built through `FoundErrors` and shown at load (`scripts/source/config-errors-built-by-found-errors.test.ts`); a failure while a block runs is its status, a task's `TaskError` or a credential block's `CredentialFailure` (the typecheck).
-- The core and a block's run keep time through Effect (`Clock`, `Effect.sleep`); `no-restricted-globals` bans `setTimeout`, `setInterval` and `setImmediate` there.
+- The core and a block's run keep time through Effect (`Clock`, `Effect.sleep`); `no-restricted-globals` bans `setTimeout`, `setInterval` and `setImmediate` only in `packages/core/`, `blocks/core/` and each `blocks/<name>/block.ts`, not in a block's other files.
 - A process started through ProcessSpawner gives up on a silent peer; a new caller needs a case or an exemption (`packages/core/src/services/silentPeer.test.ts`).
-- A scrubber leaves no 8-character run of a secret it is given in its output (`packages/core/src/domain/vcs/secretScrubbers.test.ts`, `packages/core/src/domain/gitAuth/failureText.test.ts`).
-- A runbook's own text is drawn through `markedOneLine` or `markedInvisible`, so no invisible character shows (`scripts/author-text/guard.test.ts`); a configuration error quotes it marked and cut (`scripts/author-text/configErrors.test.ts`, `packages/core/src/cutProperties.test.ts`).
+- A scrubber leaves no 8-character run of a secret it is given in its output, bar the exemptions in `packages/core/src/test-utils/secretLeaks.ts` (`packages/core/src/domain/vcs/secretScrubbers.test.ts`, `packages/core/src/domain/gitAuth/failureText.test.ts`).
+- An exemption list only shrinks (`packages/core/src/test-utils/shrinkOnly.ts` holds each to its ceiling).
+- A runbook's own text is drawn through `markedOneLine` or `markedInvisible`, so each character a reader doesn't see shows as its code point (`scripts/author-text/guard.test.ts`); a configuration error quotes it marked and cut (`scripts/author-text/configErrors.test.ts`, `packages/core/src/cutProperties.test.ts`).
 - Classes are a closed set: a choice by class is a `switch` naming every class, so a fifth class fails the typecheck (`scripts/fifth-class.test.ts`).
-- Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable).
-- The window runs its effects with `Effect.runFork` (`no-restricted-properties`).
+- Nothing memoizes by hand, the React Compiler does (`no-restricted-imports` bans `useMemo`, `useCallback` and `memo`; `react-compiler` rules keep components compilable); the window runs its effects with `Effect.runFork` (`no-restricted-properties`).
 - The window, blocks and kit copy to the clipboard only through `packages/ui/src/clipboard.ts` (`no-restricted-properties`, `clipboard-outside-owner`).
 - Only `packages/platform-node/src/layers/NodePluginProcess.ts` names a plugin binary (`plugin-binary-outside-owner`).
 - No unused file, export or dependency (knip); a new program goes in `entry` in `knip.json`, marked `!`.
@@ -58,7 +59,7 @@ The other folders: `e2e/` (Playwright specs), `baseline/` ([The baseline](#the-b
 - No test is left focused with `only` (`no-focused-tests`, Playwright's `forbidOnly`).
 - A test step expects `skip` only of a credential block (`scripts/test-files/skips.test.ts`).
 - Each block's docs page holds the props table its schema gives (`scripts/docs/coverage.test.ts`; `just props-tables` writes it).
-- Comment lines stay under 1% of production code and 0.5% of test code (`just comment-budget`, run by a hook in `.claude/settings.json` in Claude Code).
+- Comment lines stay under 1% of production code and 0.5% of test code (`just comment-budget` measures them; in Claude Code a hook in `.claude/settings.json` runs `scripts/comment-budget.ts --diff --hook`; CI runs `scripts/source/comment-budget.test.ts`).
 - This file names only paths that exist, recipes the justfile has, and in kebab case only lint rules, lint plugins and packages (`scripts/agents-md.test.ts`).
 
 ## Blocks
@@ -74,7 +75,7 @@ A block is one of four classes (`BlockClass` in `blocks/core/contract.ts`); copy
 
 Iframe and TemplateInline are choosers (`defineChooser`): their props pick the class. GitHubAuth, GitLabAuth, GitHubPullRequest and GitLabMergeRequest are aliases, a registry line each.
 
-A block shows or asks more than its class through five channels, which the engine and every client run alike, naming no block:
+Five channels carry what a block shows or asks beyond its class, run alike by the engine and every client, naming no block:
 
 - `findings`: what a task's run found, for its view.
 - `question`: what a task's run asks before it starts, with its choices; a person-only choice may declare `effects` (`push` only), which the trust prompt names.
@@ -82,13 +83,13 @@ A block shows or asks more than its class through five channels, which the engin
 - `viewData`: what a display, form or task block reads for its view, after trust.
 - `lookup`: what a person asks a task for while its form is open, never an agent.
 
-Other blocks name a block by what it `provides`, a task's `repository` or a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.
+Other blocks name a block by what it `provides`, plus a task's `repository` and a credential block's `gitCredential` (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member the engine reads without naming the block.
 
 The credential blocks must stay consistent: a change to one is evaluated for all of `blocks/aws-auth/`, `blocks/azure-auth/`, `blocks/google-auth/` and `blocks/git-auth/` (with its aliases GitHubAuth and GitLabAuth), not just its nearest neighbour. They share `packages/app-renderer/src/authView.tsx` and `packages/core/src/credential/lifecycle.ts`.
 
 ### Adding a block
 
-Follow `.claude/skills/new-block/SKILL.md`. A block has its docs page, fixtures and tests, and outside its folder changes only its registry lines, `e2e/<name>.spec.ts`, its docs entries, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block` holds each class's toy block to that.
+Follow `.claude/skills/new-block/SKILL.md`. A block comes with a docs page, fixtures and tests, and changes outside its folder only its registry lines, `e2e/<name>.spec.ts`, its docs entries, a "New Features" entry in `.github/release-notes/unreleased.md`, and for a credential block its provider's line (`blocks/fakes.ts` and `resources/plugins.lock`, or `blocks/inProcess.ts`); `just gate-toy-block-count` and `just gate-toy-block` hold each class's toy block to that.
 
 ## Testing
 
@@ -96,12 +97,12 @@ Maximize real code paths and mock only at true boundaries. Service fakes and con
 
 - Unit tests run under bun: `bun test --isolate` for more than one window test file; `just fetch-boilerplate` once before a boilerplate test.
 - An e2e spec runs against the build, not the source: `just build`, then `bunx playwright test --config e2e/playwright.config.ts <spec>`.
-- A spec tagged `@packaged` or `@packaged-only` also runs against the package (`just package-local`, `just test-e2e-packaged`), listed in `e2e/packagedSelection.test.ts`; one needing a fake provider stays untagged.
+- A spec tagged `@packaged` also runs against the package (`just package-local`, `just test-e2e-packaged`), `@packaged-only` only there; `e2e/packagedSelection.test.ts` lists them, and a spec needing a fake provider stays untagged.
 - Credential blocks sign in against fakes (`RUNBOOKS_FAKE_CREDENTIALS=1`); never test with a real cloud or git login.
 
 ## The baseline
 
-`baseline/` and the fixtures in `testdata/` freeze what 0.35 and earlier did (22 tags and their props, e2e specs, security tests), and `baseline/gate/` checks them. A change to one is a behaviour change recorded in `baseline/behaviour-changes.ts`, not a way to pass a check; a new fixture goes in its block's `testdata/` (`baseline/baseline.test.ts`).
+`baseline/` and the fixtures in `testdata/` freeze what 0.35 and earlier did (22 tags and their props, e2e specs, security tests), checked by `baseline/gate/`. A change to one is a behaviour change recorded in `baseline/behaviour-changes.ts`, not a way to pass a check; a new fixture goes in its block's `testdata/` (`baseline/baseline.test.ts`).
 
 ## Bug fixes
 
