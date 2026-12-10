@@ -1969,6 +1969,138 @@ describe("release.yml's uploaded artifacts and the checksums of them", () => {
   })
 })
 
+describe("release.yml's artifact bundles: Upload Release Assets unpacks them into one folder (merge-multiple)", () => {
+  const build = at(
+    JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as unknown,
+    "build",
+  )
+  const builderFiles = ["builder-debug.yml", "builder-effective-config.yaml"]
+  const runners = [
+    {
+      runsOn: "macos",
+      os: "mac",
+      built: [
+        ["arm64", "dmg"],
+        ["arm64", "zip"],
+        ["x64", "dmg"],
+        ["x64", "zip"],
+      ],
+      manifest: "latest-mac.yml",
+    },
+    {
+      runsOn: "ubuntu",
+      os: "linux",
+      built: [
+        ["x86_64", "AppImage"],
+        ["amd64", "deb"],
+      ],
+      manifest: "latest-linux.yml",
+    },
+    { runsOn: "windows", os: "win", built: [["x64", "exe"]], manifest: "latest.yml" },
+  ] as const
+
+  const installer = (os: string, arch: string, ext: string): string =>
+    Object.entries({
+      productName: String(at(build, "productName")),
+      version: "0.35.0",
+      os,
+      arch,
+      ext,
+    }).reduce(
+      (name, [key, value]) => name.replaceAll(`\${${key}}`, value),
+      String(at(build, "artifactName")),
+    )
+
+  // The builder's debug and effective-config files carry no platform in their names, so any runner may write them.
+  const written = (runner: (typeof runners)[number]): ReadonlyArray<string> =>
+    [
+      ...runner.built.map(([arch, ext]) => installer(runner.os, arch, ext)),
+      runner.manifest,
+      ...builderFiles,
+    ].map((name) => `out/${name}`)
+
+  const stepsUsing = (action: string) =>
+    Object.keys(jobs as object).flatMap((job) =>
+      stepsOf(job)
+        .filter((step) => String(at(step, "uses")).startsWith(`${action}@`))
+        .map((step) => ({ job, with: at(step, "with") })),
+    )
+
+  const merging = stepsUsing("actions/download-artifact").filter(
+    (step) => String(at(step.with, "merge-multiple")) === "true",
+  )
+
+  const bundles = stepsUsing("actions/upload-artifact")
+    .map((step) => ({
+      name: typeof at(step.with, "name") === "string" ? String(at(step.with, "name")) : "artifact",
+      runner: runners.find((each) =>
+        String(at(at(jobs, step.job), "runs-on")).startsWith(each.runsOn),
+      ),
+      globs: String(at(step.with, "path"))
+        .split("\n")
+        .map((line) => line.trim().replace(/^\.\//u, ""))
+        .filter((line) => line !== ""),
+    }))
+    .filter((bundle) =>
+      merging.some((download) => {
+        const pattern = at(download.with, "pattern")
+        const name = at(download.with, "name")
+        if (typeof pattern === "string") return new Bun.Glob(pattern).match(bundle.name)
+        return typeof name === "string" ? name === bundle.name : true
+      }),
+    )
+
+  const held = (bundle: (typeof bundles)[number]): ReadonlyArray<string> =>
+    (bundle.runner === undefined ? [] : written(bundle.runner)).filter((name) =>
+      bundle.globs.some((glob) => new Bun.Glob(glob).match(name)),
+    )
+
+  it("are found: at least three, each from a runner the check knows and holding that runner's update manifest", () => {
+    expect(merging.length).toBeGreaterThan(0)
+    expect(bundles.length).toBeGreaterThanOrEqual(3)
+    expect(
+      bundles.filter((bundle) => bundle.runner === undefined).map((each) => each.name),
+    ).toEqual([])
+    expect(
+      bundles.flatMap((bundle) => bundle.globs).filter((glob) => glob.startsWith("!")),
+    ).toEqual([])
+    expect(
+      bundles
+        .filter((bundle) => !held(bundle).includes(`out/${bundle.runner?.manifest ?? "no runner"}`))
+        .map((bundle) => bundle.name),
+    ).toEqual([])
+  })
+
+  it("name each installer by its OS, so no two runners write one", () => {
+    expect(String(at(build, "artifactName"))).toContain("${os}")
+    const names = runners.flatMap((runner) =>
+      runner.built.map(([arch, ext]) => installer(runner.os, arch, ext)),
+    )
+    expect(new Set(names).size).toBe(names.length)
+  })
+
+  it("hold no file twice: no name two runners write is in two bundles", () => {
+    const twice = bundles.flatMap((first, index) =>
+      bundles.slice(index + 1).flatMap((second) =>
+        held(first)
+          .filter((name) => held(second).includes(name))
+          .map((name) => `${first.name} and ${second.name} both hold ${name}`),
+      ),
+    )
+    expect(twice).toEqual([])
+  })
+
+  it("hold none of the builder's own files, which every runner writes", () => {
+    expect(
+      bundles.flatMap((bundle) =>
+        held(bundle)
+          .filter((name) => builderFiles.some((file) => name === `out/${file}`))
+          .map((name) => `${bundle.name} holds ${name}`),
+      ),
+    ).toEqual([])
+  })
+})
+
 describe("Build macOS in release.yml: the signing and notarizing secrets", () => {
   const PACKAGE = "Package for macOS"
   const step = stepsOf("build-macos").find((each) => at(each, "name") === PACKAGE)
