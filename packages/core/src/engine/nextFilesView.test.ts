@@ -800,6 +800,51 @@ describe("a task's next files", () => {
       )
     })
 
+    it("learn nothing from them of whether a value it sets in a sensitive field was the value there", async () => {
+      const seenAfter = (guess: string) =>
+        withEngine(
+          RUNBOOK_TEXT,
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const rb = yield* opened()
+            yield* rb.start()
+            yield* rb.wait
+            yield* rb.rendered()
+            const before = yield* rb.state
+            yield* rb.set({ token: "s3cret" })
+            yield* rb.rendered(before)
+            const from = yield* asAgent(rb.state)
+            const after = (yield* asAgent(rb.getSession)).sequence
+            yield* asAgent(rb.set({ token: guess }))
+            yield* Effect.sleep("50 millis")
+            yield* asAgent(rb.wait)
+            const to = yield* asAgent(rb.state)
+            const { events } = yield* asAgent(
+              engine.readEvents({
+                session: rb.session,
+                timeoutMillis: 0,
+                ...(after === undefined ? {} : { after }),
+              }),
+            )
+            return {
+              nextFiles:
+                from?._tag === "Rendered" && to?._tag === "Rendered"
+                  ? from.version === to.version
+                    ? "the same version"
+                    : "a new version"
+                  : [from?._tag, to?._tag],
+              events: events.map(({ event }) =>
+                event._tag === "ShownChanged"
+                  ? `${event._tag} ${event.shown.nextFiles?._tag}`
+                  : event._tag,
+              ),
+            }
+          }),
+          AGENTS,
+        )
+      expect(await seenAfter("s3cret")).toEqual(await seenAfter("guess"))
+    })
+
     it("may Update over its output as the block wrote it, writing the next files shown, without sending their version", async () => {
       await withEngine(
         [CONFIG, '<Writer id="gen" inputsId={["cfg"]} stamp />'].join("\n\n"),

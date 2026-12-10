@@ -708,9 +708,9 @@ describe("a form's problems", () => {
     const asked: string[] = []
     const sources: FormSources = {
       ...NONE,
-      render: (template, variables, holder) => {
+      render: (template, variables, holder, secret) => {
         asked.push(template)
-        return toyRender(template, variables, holder)
+        return toyRender(template, variables, holder, secret)
       },
     }
     const typed = enter(form, { Tags: many }, "agent", sources)
@@ -1710,10 +1710,10 @@ describe("a field's template in parts", () => {
     ])
     const fixed: FormSources = {
       ...NONE,
-      render: (template, variables, holder) =>
+      render: (template, variables, holder, secret) =>
         template === '{{ "x" | upper }}'
           ? { _tag: "Rendered", text: "X" }
-          : toyRender(template, variables, holder),
+          : toyRender(template, variables, holder, secret),
     }
     expect(viewOf(form, "Fixed", fixed)?.parts?.[0]?.value[0]).toMatchObject({
       label: "Set automatically",
@@ -1840,9 +1840,9 @@ describe("a field's template in parts", () => {
     const asked: string[] = []
     const sources: FormSources = {
       ...NONE,
-      render: (template, variables, holder) => {
+      render: (template, variables, holder, secret) => {
         asked.push(template)
-        return toyRender(template, variables, holder)
+        return toyRender(template, variables, holder, secret)
       },
     }
     const form = formOf(
