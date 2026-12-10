@@ -11,6 +11,7 @@ import {
   caseFoldingContract,
   fileSystemContract,
   type VolumeFolds,
+  WATCH_EVENT_MILLIS,
 } from "@runbooks/core/test-utils/fileSystemContract"
 import {
   type FolderReader,
@@ -341,7 +342,7 @@ describe("walk", () => {
 
 describe("watch", () => {
   // Past bun's per-test timeout, bun would abandon the test with the watcher still open into the tests after it.
-  const BOUND_MILLIS = 10_000
+  const BOUND_MILLIS = 2 * WATCH_EVENT_MILLIS
   it(
     "says it is ready once chokidar is, then reports a file written after",
     async () => {

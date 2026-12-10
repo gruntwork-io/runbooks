@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect, Fiber, Option, Stream } from "effect"
 import type { FileSystemShape, FolderUse, WatchEvent } from "../services/FileSystem.ts"
-import { eventually } from "./eventually.ts"
+import { eventually, POLL_MILLIS } from "./eventually.ts"
 
 export interface FileSystemSubject {
   readonly fs: FileSystemShape
@@ -14,9 +14,12 @@ type SubjectLinks = Readonly<Record<string, string>>
 
 const NO_BOUND = { bytes: Infinity, entries: Infinity }
 
-const WATCH_POLLS = 10_000
+// macOS delivered a watch event up to 25 s after its write on a loaded machine.
+export const WATCH_EVENT_MILLIS = 40_000
 
-const WATCH_TEST_MILLIS = 20_000
+const WATCH_POLLS = WATCH_EVENT_MILLIS / POLL_MILLIS
+
+const WATCH_TEST_MILLIS = 4 * WATCH_EVENT_MILLIS + 5_000
 
 export function fileSystemContract(
   name: string,
