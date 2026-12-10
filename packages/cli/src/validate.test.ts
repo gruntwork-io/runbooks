@@ -64,7 +64,8 @@ describe("runbooks validate", () => {
     expect(text.code).toBe(EXIT.failure)
     expect(text.stdout.match(/ error badProp: /g)).toHaveLength(MAX_ERRORS + 1)
     expect(text.stdout).toContain("And 30 more errors from here on, not listed one by one.")
-    expect(text.stdout).toContain(`${MAX_ERRORS + 1} errors`)
+    // The count is every error the runbook holds, the 30 the last line stands for among them, as runbooks test counts.
+    expect(text.stdout).toContain(`1 invalid. ${MAX_ERRORS + 30} errors, 0 warnings.`)
     const json = await validate(["many", "--output", "json"])
     const [report] = decodeReport(json.stdout).runbooks
     expect(report?.errors).toHaveLength(MAX_ERRORS + 1)
