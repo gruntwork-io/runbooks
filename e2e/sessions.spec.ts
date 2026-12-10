@@ -82,6 +82,7 @@ test.describe("Saved sessions", () => {
     fs.mkdirSync(made, { recursive: true })
     tmpDir = fs.realpathSync(made)
     runbookDir = path.join(tmpDir, "runbook")
+    // A space, as macOS's "Application Support" has.
     userDataDir = path.join(tmpDir, "user data")
     sessionDirs = path.join(userDataDir, "v1", "sessions", "dirs")
     trashDir = path.join(tmpDir, "trash")

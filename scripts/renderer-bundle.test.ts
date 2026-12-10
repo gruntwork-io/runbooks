@@ -10,17 +10,7 @@ const PROTOCOL = path.join(ROOT, "packages/core/src/engine/protocol.ts")
 const CLIENT = path.join(ROOT, "packages/app-renderer/src/engine.ts")
 const ENTRY_ID = "renderer-bundle-entry"
 
-/**
- * Gzipped bytes the bundle may reach, minified, so a change that pulls in
- * much more of Effect fails here: Stream adds about 25 KB. The window's own
- * build doesn't minify, and ships these modules in about 3.6 times the
- * bytes (223,591 unminified), so this measures their share of the window,
- * not what it loads. A bundle keeps every top-level
- * schema of a module it loads, used or not, unless it is marked
- * `@__PURE__`: the protocol imports modules that hold only what the window
- * reads (document/tree.ts, not document/document.ts), and
- * scripts/plugin-types.ts marks each generated schema.
- */
+/** A bundle keeps every top-level schema of a module it loads unless it is marked `@__PURE__`, used or not. */
 const MAX_GZIP_BYTES = 66 * 1024
 
 let dir: string

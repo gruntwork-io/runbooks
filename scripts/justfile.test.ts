@@ -16,11 +16,16 @@ const INSTALL_BODY = "@mise x bun -- bun scripts/bun-install.ts"
  * dependencies, so a checkout just cloned or pulled needs no `bun install`.
  */
 const NEEDS_NO_INSTALL = [
+  // Lists the recipes.
   "default",
+  // Removes what the build and the fetches wrote.
   "clean",
   INSTALL,
+  // Reads folders with Node's own modules, and runs before an install.
   "_no-nested-node-modules",
+  // Runs the CLI a package holds, which needs no node_modules.
   "check-packaged-cli",
+  // Installs docs/'s own dependencies, from docs/bun.lock.
   "test-docs",
 ]
 

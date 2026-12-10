@@ -296,6 +296,7 @@ describe("walk", () => {
         Stream.runForEach((entry) =>
           Effect.gen(function* () {
             if (sizes.length === 0) {
+              // Long enough for an unbounded walk to read every entry; any shorter and such a walk passes.
               yield* Effect.sleep("200 millis")
               fill("x")
             }

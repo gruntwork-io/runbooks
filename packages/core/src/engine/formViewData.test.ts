@@ -299,6 +299,7 @@ describe("a form's view data", () => {
           database.holding.delete("putEvent")
           yield* Deferred.succeed(gate.open, undefined)
           yield* Deferred.await(gate.done)
+          // A timer's turn lets prod's ended read send before dev's begins; without it only the interruption is checked.
           yield* Effect.sleep("10 millis")
           yield* Deferred.succeed(saving.release, undefined)
           yield* Fiber.join(moving)

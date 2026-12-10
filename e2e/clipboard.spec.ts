@@ -54,6 +54,7 @@ test.describe("the window's clipboard", () => {
       timeout: 20_000,
     })
 
+    // The OS clipboard outlives a run.
     await runInMain(app, ({ clipboard }) => clipboard.clear(), undefined)
     await panel.getByRole("button", { name: /^Copy full path: / }).click()
     await expect(panel.getByRole("status")).toHaveText("Copied")

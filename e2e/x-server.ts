@@ -1,4 +1,4 @@
-/** Xvfb resets when its last client leaves, closing any connection not yet set up, which kills a launch. */
+/** An X server started without -noreset resets when its last client leaves, closing any connection not yet set up, which kills a launch. */
 import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"

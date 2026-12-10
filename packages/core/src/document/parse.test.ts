@@ -1143,7 +1143,7 @@ describe("parseRunbook", () => {
     })
   })
 
-  // acorn ran out of stack at 581 `(` and 632 `[` under Node 24, and at 3,988 and about 4,300 under Bun 1.4.
+  // In a new process acorn ran out of stack at 581 `(` and 632 `[` under Node 24, and at 3,988 and about 4,300 under Bun 1.4.
   describe("the `[`, `{` and `(` an expression nests", () => {
     const shapes: ReadonlyArray<readonly [string, (depth: number) => string, number]> = [
       [

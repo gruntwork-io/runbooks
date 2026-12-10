@@ -1,37 +1,4 @@
-/**
- * AGENTS.md names only what is there. In its code (inline code and code
- * blocks):
- *
- * - each repository path is a file or folder from the repository's root,
- *   unless git ignores it: what a fetch or a build makes (`node_modules/`,
- *   `resources/bin/`) one checkout has and another lacks;
- * - each `just <recipe>` is a recipe the justfile has, private ones too
- *   (`_electron-binary`), as just itself dumps them;
- * - each code span that is one word in kebab case is a lint rule or plugin
- *   .oxlintrc.json turns on (a rule of scripts/oxlint-plugin.ts is on there
- *   as `runbooks/<rule>`), or a package package.json names. A rule defined
- *   but not on enforces nothing, so it does not count. The packages are
- *   there because the file names the SDKs a lint rule bans, some in kebab
- *   case.
- *
- * A word of code is a path when it holds a `/` or is a file name with an
- * extension `FILE_NAME` knows. A `<name>` part stands for any one name, and
- * the path must then match at least one. Trailing punctuation goes, so the
- * CLI's trailing `/...` ("every runbook under") leaves its folder. A
- * trailing `/` stays, and names a folder. Not paths: a relative module
- * specifier (`./`, `../`), which names a file from the file that imports
- * it; a package specifier (`@`); and a word holding `:`, `=`, `$`, `{` or
- * `}`, such as a URL, `node:path`, an assignment or a template.
- *
- * README.md, the docs pages (the site's and each block's `docs.mdx`) and
- * the skills (each .md file under `.claude/skills/`, a skill's supporting
- * files as well as its SKILL.md) name only recipes the justfile has, by the
- * same rule. Their paths are not checked: a page's are often a runbook's or
- * a reader's, and a skill's code holds git refs and branch names
- * (`origin/main...HEAD`) a path check would take for paths.
- * The rule reads all code, so English in code that reads as `just <word>`
- * (`just in time`, `echo just kidding`) fails it: rephrase it.
- */
+/** English in AGENTS.md's code that reads as `just <word>` (`just in time`) fails the recipe check: rephrase it. */
 import { describe, expect, it } from "bun:test"
 import {
   existsSync,

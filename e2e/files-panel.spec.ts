@@ -488,6 +488,7 @@ test("a repository whose GitClone sets showFileTree={false} stays out of the pan
   fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), runbookMdx({ keptOut: true }))
   const { page } = await open(launch)
   await run(page, "checkout", "Checked out")
+  // The kept-out one is registered first, so the list the panel reads once `repo` is registered holds it if it ever would.
   await useRepo(page, "kept")
   await useRepo(page, "repo")
   await expect(treeItem(page, "main.tf")).toBeVisible({ timeout: 20_000 })

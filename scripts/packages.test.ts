@@ -143,6 +143,7 @@ describe("knip", () => {
     const entries = await knipEntries()
     const allowed = [...CONTRACTS, ...OTHER_ENTRIES].map((glob) => new Bun.Glob(glob))
     const { compilerOptions } = await read(BASE)
+    // A `*` in a path mapping matches across folders, as `**` does in a glob.
     const declared = Object.values(compilerOptions?.paths ?? {})
       .flat()
       .map((target) => path.normalize(target).replace("*", "**/*"))

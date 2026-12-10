@@ -538,7 +538,7 @@ describe("Engine", () => {
   })
 
   it("decides each update's statuses, and the session's, once for all its blocks", async () => {
-    // Short, so that with no memo at all it still ends, and fails.
+    // Same blocks: memoized per update the ratio is about 1, a pass per block about 3.5, so the bound stays below 3.5; short so no memo still ends.
     let four = 0
     for (let i = 0; i < 4; i++) four += await openAndAsk(5, 5)
     expect((await openAndAsk(20, 5)) / four).toBeLessThan(2)
@@ -2003,7 +2003,7 @@ describe("Engine exclusive runs", () => {
     )
   })
 
-  // No count of SessionWork sees this read, so the clock bounds it; at 500 blocks no bound separates them.
+  // SessionWork can't count each status's read of the running tasks, so the clock bounds it; on a loaded machine 500 blocks can't separate one read an update from one per task.
   it("resets 60 tasks of a 1000-block runbook in under 2 seconds", async () => {
     const length = 1000
     const resets = 60

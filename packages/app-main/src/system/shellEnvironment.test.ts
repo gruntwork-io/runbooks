@@ -102,6 +102,7 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
+// Longer than any test, so a read that waited for the stuck shell fails.
 const HANG_S = 30
 const hangsOpen = (): string[] => [
   `echo "$$" > '${startedFile}'`,

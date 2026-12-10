@@ -1154,7 +1154,7 @@ describe("a task's log download", () => {
 
   const NAME = /^runbook-apply_vpc-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.(log|json)$/
 
-  // The kit's menu opens again while it fades out, so Download Logs opens twice.
+  // Opens Download Logs twice to save both files: the kit's menu opens again while it fades out.
   it("saves the whole run log as raw lines, or as structured entries", () =>
     withLog(
       [

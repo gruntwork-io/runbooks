@@ -17,7 +17,7 @@ const LACKING_BLOB = [
   "fatal: fetch-pack: invalid index-pack output",
 ]
 
-/** "git 2.54" rows are git 2.54.0 (Apple Git-157), OpenSSH on macOS, run by hand with LC_ALL=C and no config. */
+/** "git 2.54" rows are git 2.54.0 (Apple Git-157), OpenSSH on macOS, run by hand with GIT_TERMINAL_PROMPT=0, LC_ALL=C and no config. */
 const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFailure["kind"]]> = [
   [
     "git 2.54, ls-remote git@github.com:o/r.git with an empty known_hosts",

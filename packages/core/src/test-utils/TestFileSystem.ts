@@ -290,6 +290,7 @@ export const testFileSystem = (
           : Effect.fail(new FileNotFoundError({ path }))
       }),
 
+    // Unlike the other methods, it follows a link at every part, as the kernel does.
     canonicalPath: (path) => {
       const rest = path.split("/")
       const at: string[] = []

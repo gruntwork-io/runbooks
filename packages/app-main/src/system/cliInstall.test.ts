@@ -647,6 +647,7 @@ describe("install and remove commands", () => {
   it.skipIf(process.platform !== "darwin")(
     "survives osascript's do shell script with a hostile staging path",
     () => {
+      // The privileged path's parser without "with administrator privileges", which would ask for a password.
       const stagingDir = nodePath.join(tmp, `Weird "dir" it's \\ here`)
       fs.mkdirSync(stagingDir)
       const staged = nodePath.join(stagingDir, "runbooks")

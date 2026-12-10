@@ -25,6 +25,7 @@ const WIDEST = SPLIT - 432
 /** The pane's width while the split shows the layout's own: jsdom lays nothing out, so the test gives it. */
 const LAYOUT = 600
 const PRESS_X = 600
+// Not 0, or a divider that kept the release's x would pass.
 const RELEASE_PAST = 40
 const clamp = (width: number) => Math.round(Math.max(NARROWEST, Math.min(width, WIDEST)))
 

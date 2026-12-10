@@ -274,6 +274,7 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
   }
 
   function makeLogFiles(dir: string) {
+    // A space in the name, so a helper that doesn't quote $RUNBOOK_LOG fails.
     const logDir = nodePath.join(dir, "log files")
     nodeFs.mkdirSync(logDir)
     const files = logChannelFiles(logDir, LOG_CHANNELS)

@@ -940,7 +940,7 @@ describe(".oxlintrc.json", () => {
     "module",
     "globalThis",
     "global",
-    "self",
+    "self", // under Bun, self is globalThis
     "navigator",
     "localStorage",
     "sessionStorage",

@@ -13,7 +13,7 @@ import {
   type PlanUnit,
 } from "./summary.ts"
 
-// Real plans from the two steps of testdata/feature-demos/terragrunt-plan, run with PLAN_DEMO_CHANGE=true.
+// Real plans from blocks/command/testdata/terragrunt-plan: its stack applied, then planned with PLAN_DEMO_CHANGE=true.
 const FIXTURES = join(import.meta.dirname, "../../../../../testdata/test-fixtures/terragrunt-plans")
 const fixture = (relativePath: string): PlanDirFile => ({
   relativePath,

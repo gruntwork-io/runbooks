@@ -486,6 +486,7 @@ describe("asking the release host again", () => {
     const took = performance.now() - started
     expect(stderr()).toContain(`${ASSET}: download from ${assetUrl(host.origin)} failed: `)
     expect(stderr()).toContain(", after 4 tries")
+    // The reason's own full stop ("The operation timed out.") goes before the count.
     expect(stderr()).not.toContain("., after")
     expect(host.arrivals).toHaveLength(4)
     // Timed from here, not by the host: a late arrival would shorten the gap the host sees.

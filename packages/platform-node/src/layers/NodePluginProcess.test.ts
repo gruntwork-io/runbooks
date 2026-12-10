@@ -211,7 +211,7 @@ afterEach(() => {
 
 const environment = (extra: Record<string, string> = {}) => ({
   PATH,
-  HOME: bin,
+  HOME: bin, // so Bun never reads or writes the real HOME
   STUB_STARTED: started,
   ...extra,
 })

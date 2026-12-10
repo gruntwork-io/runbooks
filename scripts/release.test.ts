@@ -17,7 +17,7 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
 
-// Each run starts bash, gh and jq: about a second on a loaded machine, past bun's 5 second default.
+// A test may run a script several times, each starting bash, gh and jq: about a second each on a loaded machine, past bun's 5 second default.
 setDefaultTimeout(30_000)
 
 const ROOT = path.join(import.meta.dir, "..")

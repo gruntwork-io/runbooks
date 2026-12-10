@@ -343,6 +343,7 @@ describe("runbooks mcp, headless", () => {
     })
     say({ method: "notifications/initialized" })
     const [{ session }] = await call(2, "list_sessions", {})
+    // RunBlock waits for the renders its form's values wait on: by its answer Go has stopped, so stderr holds all it wrote.
     expect((await call(3, "run_block", { session, block: "config" }))._tag).toBe("Refused")
     const { fields } = await call(4, "get_block", { session, block: "config" })
     child.stdin.end()

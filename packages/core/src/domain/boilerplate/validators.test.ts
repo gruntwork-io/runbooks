@@ -97,6 +97,7 @@ describe("validateVariableValue", () => {
 })
 
 describe("a regex rule", () => {
+  // RegExp.source writes a `/` as `\/` and a line break as `\n`, hence these patterns.
   it("says its pattern as boilerplate.yml writes it", () => {
     const written = [
       "^[a-z]+/[a-z]+$",

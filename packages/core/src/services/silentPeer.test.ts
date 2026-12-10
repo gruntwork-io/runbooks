@@ -20,6 +20,7 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../..")
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+// More than one, or a call that gives up and starts another silent process isn't followed to its end.
 const DAYS = 8
 
 const SETTLE_TURNS = 200

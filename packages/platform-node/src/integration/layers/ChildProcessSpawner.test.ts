@@ -169,7 +169,7 @@ describe("the spawner, on real processes", () => {
   }
 
   it(`makes a child wait once its reader has ${PENDING_LIMIT} characters of lines yet to take, each line counting ${RECORD_COST} more, and not before`, async () => {
-    // 1,064 bytes a line: the pipes pause past 7,884 lines, and the OS's pipe and Bun's read hold about 1 MB more.
+    // Each 1,000-character line counts 1,064: the pipes pause past 7,884 lines, and the OS's pipe and Bun's read hold about 1 MB more.
     const lines = (count: number) => `yes "$(printf "%01000d" 0)" | head -n ${count}`
     const held = await holding(
       [

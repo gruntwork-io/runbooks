@@ -645,6 +645,7 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
       expect(readdirSync(root)).toEqual(["template"])
       const message = Result.isFailure(result) ? result.failure.message : "rendered"
       expect(message).toContain(says)
+      // Each value here holds `escaped`; a refusal quotes the name as written, never a value.
       expect(message).not.toContain("escaped")
     }
 
@@ -720,6 +721,7 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
 
     it("checks a name in a folder whose name only starts like the one skip_files skips", async () => {
       const config = 'variables: []\nskip_files:\n  - path: "parts/**"\n'
+      // The CLI fails on a skip_files folder that does not exist, so `parts` does.
       const files = { ...named("parts-more/{{ .Name }}.txt", config), "parts/p.txt": "p\n" }
       expectRefused(await render(files, { Name: "../../escaped" }), "outside the output folder")
     })

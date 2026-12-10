@@ -1157,7 +1157,7 @@ describe("Inputs regex rules match each value once, and within a budget of work"
   })
 
   it("refuses to match a value that is too long for the size of its pattern, saying so, where a match would take seconds", async () => {
-    // 7,999 instructions is the most a pattern may be, and RE2 takes about 6 s on the 100,000 characters below.
+    // 7,999 instructions, near the 8,192 a pattern may be, and RE2 takes about 6 s on the 100,000 characters below.
     const pattern = "[ab]{1,1000}".repeat(4) + "[bc]"
     const runbook = fenced('<Inputs id="config">', [
       "variables:",

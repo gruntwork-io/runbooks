@@ -54,6 +54,7 @@ describe("residentBytes, on this platform", () => {
     const before = process.env["PATH"]
     process.env["PATH"] = `${dir}${path.delimiter}${before ?? ""}`
     try {
+      // Named, or the Linux runner reads /proc and passes without running ps.
       const read = await residentBytes(process.pid, "darwin")
       expect(existsSync(ran)).toBe(false)
       if (existsSync("/bin/ps")) expect(read).toBeGreaterThan(1024 * 1024)

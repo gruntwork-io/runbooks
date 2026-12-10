@@ -558,6 +558,7 @@ describe("the window following a session", () => {
     // the batch being read.
     const CLIENT_BUFFER = 16
     const MOST_HELD = 2 * CLIENT_BUFFER + 3 * EVENTS_AHEAD
+    // Twice what the window can hold, so a window that holds more is seen.
     const SENT = 2 * MOST_HELD
     await following(main, (next) =>
       Effect.gen(function* () {

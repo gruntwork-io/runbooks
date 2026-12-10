@@ -1095,7 +1095,7 @@ describe("a runbook a later launch names", () => {
   })
 
   it("tells the window each line cut to its first 300 characters, and how many it cut, while the log has it whole", async () => {
-    // A block's name is quoted at 60 characters, so the path makes the line long: a 255-byte file name.
+    // A block's name is quoted at 60 characters, so the path, with its 204-byte file name, makes the line long.
     const refused = path.join(folder, `${"r".repeat(200)}.mdx`)
     writeFileSync(refused, "# Refused\n\n<Nope />\n")
     await serveLater(

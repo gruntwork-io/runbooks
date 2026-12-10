@@ -213,7 +213,7 @@ test.describe("launching the app", () => {
     ])
   })
 
-  // Run only unpackaged: a packaged launch has no start gate, so a no-secret assertion would pass on nothing.
+  // Specs that read main's output run unpackaged only: a packaged launch has no start gate, so a no-secret assertion would pass on nothing; output() and mainOutput() throw instead.
   test(
     "hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
     { tag: "@packaged-only" },

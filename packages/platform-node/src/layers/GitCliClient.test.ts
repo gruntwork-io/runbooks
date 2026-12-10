@@ -1201,10 +1201,7 @@ describe("GitCliClientLive ssh command (real git)", () => {
       delete process.env[key]
     }
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitssh-"))
-    // Only the config each test writes decides which ssh git runs. Write this
-    // file directly, never with `git config --global` through the git()
-    // helper: its execFileSync doesn't see process.env changes under bun, so
-    // that would edit the developer's real ~/.gitconfig.
+    // Only the config each test writes, GIT_CONFIG_GLOBAL's file, decides which ssh git runs: write it directly.
     process.env.GIT_CONFIG_GLOBAL = path.join(tmp, "gitconfig")
     process.env.GIT_CONFIG_SYSTEM = "/dev/null"
     // Named `ssh` so git treats the stand-in as OpenSSH.

@@ -27,6 +27,7 @@ describe("oneReadAtATime", () => {
     })
     expect(await endOf(ask)).toEqual({ defect: broken })
     expect(await endOf(ask)).toEqual({ answer: 2 })
+    // Bun reports an unhandled rejection only after a timer turn: wait one, or the check below sees none.
     await new Promise((resolve) => {
       setTimeout(resolve, 0)
     })
