@@ -527,3 +527,27 @@ describe("an enum's options as only Runbooks writes them, in a template's own co
       expect(Result.isSuccess(readBoilerplateFile("boilerplate.yml", config))).toBe(true)
     })
 })
+
+describe("an enum's options from a block's output, in a dependency, which nothing rewrites", () => {
+  const LINES = [
+    "- name: Value",
+    "  type: enum",
+    '  options: "{{ fromJson .outputs.pick.choices }}"',
+    "  default: a",
+  ]
+
+  for (const [place, line, file] of [
+    ["a dependency's config", 4, "dep/boilerplate.yml"],
+    ["a dependency entry's variables", 9, "boilerplate.yml"],
+  ] as const)
+    it(`in ${place}: the CLI and the render check each refuse it, at the options line`, async () => {
+      const dir = PLACES[place](LINES)
+      const message = await checked(dir)
+      expect({ cli: rendered(dir), check: message === undefined }).toEqual({
+        cli: false,
+        check: false,
+      })
+      expect(message).toContain(`${path.join(dir, file)} isn't valid at line ${line}: `)
+      expect(message).toContain("`options`")
+    })
+})
