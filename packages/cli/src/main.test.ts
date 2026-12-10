@@ -424,7 +424,7 @@ describe("stopping runbooks test", () => {
     ["SIGINT", 130],
     ["SIGTERM", 143],
   ] as const)
-    it(`ends the grace on ${second} during the stop: kills the script's processes at once, and exits ${code} with no report`, async () => {
+    it(`ends the grace on ${second} during the stop: kills the script's processes at once, and exits ${code} with no report and no folder of its own left`, async () => {
       const r = await start("ignored")
       const stopped = Date.now()
       r.cli.kill("SIGINT")
@@ -437,5 +437,11 @@ describe("stopping runbooks test", () => {
       expect(r.stderr()).toContain("Stopped at once")
       expect(r.stdout()).toBe("")
       expect(ended.code).toBe(code)
+      // Neither the test case's folder nor the one its runbook was opened in.
+      expect(
+        readdirSync(path.join(folder.path, "tmp")).filter((name) =>
+          /^runbooks-(?:test|open)-/u.test(name),
+        ),
+      ).toEqual([])
     }, 60_000)
 })
