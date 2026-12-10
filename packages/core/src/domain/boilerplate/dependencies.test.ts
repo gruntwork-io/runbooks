@@ -80,6 +80,17 @@ describe("a template's dependency folders", () => {
     expect(named("u", { "u/boilerplate.yml": "dependencies: [\n" })).toEqual([])
   })
 
+  it("are named from a config whose variable has a type Boilerplate refuses, in it and in a dependency's, so the engine reads their files", () => {
+    const badType = (config: string, type: string) =>
+      config.replace("variables: []", `variables:\n  - name: a\n    type: ${type}`)
+    expect(
+      named("templates/unit", {
+        "templates/unit/boilerplate.yml": badType(dependingOn("../src"), "String"),
+        "templates/src/boilerplate.yml": badType(dependingOn("../lib"), "nonsense"),
+      }),
+    ).toEqual(["templates/src", "templates/lib"])
+  })
+
   it("name nothing from a config whose alias names a node that holds it, which the form can't read", () => {
     const holdingItself = [
       "variables: []",
