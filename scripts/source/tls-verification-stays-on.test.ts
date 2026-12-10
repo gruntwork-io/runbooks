@@ -15,7 +15,10 @@ const TURNS_VERIFICATION_OFF = new RegExp(
     "setCertificateVerifyProc",
     "checkServerIdentity",
     "skip[_-]?tls[_-]?verify",
-    String.raw`certificate-error[\s\S]{0,800}?\(\s*true\s*\)`,
+    "certificate-error",
+    "strict[_-]?" + "ssl",
+    "no-check-" + "certificate",
+    String.raw`\bcurl(?:\.exe)?\b[^;]{0,200}?[\s"'\x60,]-[a-z]*k[a-z]*(?=[\s"'\x60,)\]]|$)`,
   ].join("|"),
   "giu",
 )
@@ -80,19 +83,35 @@ it("finds each way a source turns certificate checks off, in any letter case", (
     `const config = { "skip-tls-verify": true }`,
     `app.on("certificate-error", (event, contents, url, error, certificate, callback) => {\n  event.preventDefault()\n  callback(true)\n})`,
     `app.once("certificate-error", (e, w, u, er, c, cb) => { cb( true ) })`,
+    `app.on("certificate-error", (e, w, u, er, c, cb) => cb(ok))`,
+    `const allow = (e, w, u, er, c, cb) => cb(true)\napp.on("certificate-error", allow)`,
+    `app.on("certificate-error", handler)`,
+    `const options = { strictSSL: false }`,
+    `const options = { strict_ssl: false }`,
+    `await run("npm config set strict-ssl false")`,
+    `const args = ["--no-check-certificate", url]`,
+    "const text = `curl -k ${url}`",
+    "const text = `curl -sSk ${url}`",
+    `const args = ["curl", "-k", url]`,
+    `const args = ["curl", "-sSk", url]`,
+    `const args = ["curl", "-sS", "-o", out, "-k", url]`,
+    `const args = ["curl.exe", "-K", file]`,
+    `const args = [\n  "curl",\n  "-fsSLk",\n]`,
   ]
   for (const source of ways) expect(turningOff(source)).not.toEqual([])
 })
 
-it("reports the line of the way it finds, and leaves alone a handler that refuses and a word that only looks alike", () => {
+it("reports the line of the way it finds, and leaves alone a word that only looks alike", () => {
   const source = `const a = 1\nconst b = { rejectUnauthorized: false }\nconst c = 3`
   expect(turningOff(source).map((offset) => lineAt(source, offset))).toEqual([2])
-  const refusing = `app.on("certificate-error", (event, w, u, e, c, callback) => {\n  callback(false)\n})`
   const alike = [
-    refusing,
     `const INSECURE_SESSION_KEY = "RUNBOOKS_TEST_INSECURE_SESSION_KEY"`,
     `const flags = { allowRunningInsecureContent: false }`,
     `const verified = serverIdentity(host)`,
+    `const args = ["curl", "-sS", "--max-time", "5", "-H", "X-Api-Key: 1", "-o", out, url]`,
+    "const text = `curl -fsSL --keepalive-time 5 --key ${file} ${url}`",
+    `const expected = "curl 60 SSL certificate problem"`,
+    `const args = ["git", "-c", "http.sslCAInfo=/x", "-k8"]`,
   ]
   for (const text of alike) expect(turningOff(text)).toEqual([])
 })

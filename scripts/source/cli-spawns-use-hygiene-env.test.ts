@@ -8,6 +8,7 @@ import {
   type CallExpression,
   type Expression,
   type Function as FunctionNode,
+  type MemberExpression,
   type Node,
   type ObjectExpression,
   type ObjectProperty,
@@ -21,7 +22,9 @@ type Tool = keyof typeof TOOLS
 
 const SPAWNS = new Set(["spawn", "spawnSync", "execFile", "execFileSync"])
 const EXECS = new Set(["exec", "execSync"])
-const TOOL_BINARY = /^(?:.*[\\/])?(gh|glab)(?:\.exe)?$/u
+const TOOL_BINARY = /^(?:.*[\\/])?(gh|glab)(?:\.exe)?$/gu
+const TOOL_WORD = /(?<![\w-])(gh|glab)(?:\.exe)?(?![\w-])/gu
+const MUTATORS = new Set(["assign", "defineProperty", "defineProperties", "setPrototypeOf"])
 
 type Fn = FunctionNode | ArrowFunctionExpression
 
@@ -45,6 +48,8 @@ interface Facts {
   readonly source: string
   readonly bindings: Map<string, Bound[]>
   readonly aliases: Map<string, string>
+  readonly mutations: Map<string, Array<Frame | undefined>>
+  readonly processModules: Set<string>
   readonly sites: Site[]
 }
 
@@ -66,6 +71,7 @@ type Leaf =
   | { readonly kind: "other" }
 
 type Param = Extract<Leaf, { kind: "param" }>
+type Held = Extract<Leaf, { kind: "object" | "array" }>
 
 const sources = (): string[] => {
   const listed = Bun.spawnSync(
@@ -103,6 +109,13 @@ const nameOf = (key: Node): string | undefined =>
       ? key.value
       : undefined
 
+const CHILD_PROCESS = /^(?:node:)?child_process$/u
+
+const calleeIs = (call: CallExpression, name: string): boolean => {
+  const callee = unwrap(call.callee)
+  return callee.type === "Identifier" && callee.name === name
+}
+
 const namedCall = (call: CallExpression): string | undefined => {
   const callee = unwrap(call.callee)
   if (callee.type === "Identifier") return callee.name
@@ -131,7 +144,15 @@ function factsOf(file: string, source: string): Facts {
   const parsed = parseSync(file, source)
   const first = parsed.errors[0]
   if (first) throw new Error(`${file} does not parse: ${first.message}`)
-  const facts: Facts = { file, source, bindings: new Map(), aliases: new Map(), sites: [] }
+  const facts: Facts = {
+    file,
+    source,
+    bindings: new Map(),
+    aliases: new Map(),
+    mutations: new Map(),
+    processModules: new Set(),
+    sites: [],
+  }
   const names = new Map<object, string>()
   const frames: Frame[] = []
   const bind = (name: string, value: Expression) => {
@@ -154,6 +175,12 @@ function factsOf(file: string, source: string): Facts {
   const leave = () => {
     frames.pop()
   }
+  const mutate = (target: Node | null | undefined) => {
+    let root = target
+    while (root?.type === "MemberExpression") root = root.object
+    if (root?.type !== "Identifier") return
+    facts.mutations.set(root.name, [...(facts.mutations.get(root.name) ?? []), frames.at(-1)])
+  }
   const alias = (local: Node, imported: string | undefined) => {
     if (
       local.type === "Identifier" &&
@@ -164,11 +191,23 @@ function factsOf(file: string, source: string): Facts {
   }
   new Visitor({
     ImportDeclaration(node) {
-      if (!/^(?:node:)?child_process$/u.test(node.source.value)) return
+      if (!CHILD_PROCESS.test(node.source.value)) return
       for (const specifier of node.specifiers)
         if (specifier.type === "ImportSpecifier") alias(specifier.local, nameOf(specifier.imported))
+        else facts.processModules.add(specifier.local.name)
     },
     VariableDeclarator(node) {
+      const init = node.init === null ? undefined : unwrap(node.init)
+      const [required] = init?.type === "CallExpression" ? init.arguments : []
+      if (
+        node.id.type === "Identifier" &&
+        init?.type === "CallExpression" &&
+        calleeIs(init, "require") &&
+        required?.type === "Literal" &&
+        typeof required.value === "string" &&
+        CHILD_PROCESS.test(required.value)
+      )
+        facts.processModules.add(node.id.name)
       if (node.id.type === "ObjectPattern")
         for (const property of node.id.properties)
           if (property.type !== "RestElement")
@@ -182,6 +221,7 @@ function factsOf(file: string, source: string): Facts {
     },
     AssignmentExpression(node) {
       if (node.left.type === "Identifier") bind(node.left.name, node.right)
+      else mutate(node.left)
       nameFunction(
         node.right,
         node.left.type === "Identifier"
@@ -197,7 +237,10 @@ function factsOf(file: string, source: string): Facts {
     MethodDefinition(node) {
       nameFunction(node.value, nameOf(node.key))
     },
-    FunctionDeclaration: enter,
+    FunctionDeclaration(node) {
+      if (node.id !== null) bind(node.id.name, node as unknown as Expression)
+      enter(node)
+    },
     "FunctionDeclaration:exit": leave,
     FunctionExpression: enter,
     "FunctionExpression:exit": leave,
@@ -205,8 +248,35 @@ function factsOf(file: string, source: string): Facts {
     "ArrowFunctionExpression:exit": leave,
     CallExpression(node) {
       facts.sites.push({ call: node, frames: [...frames] })
+      const callee = unwrap(node.callee)
+      if (
+        callee.type === "MemberExpression" &&
+        !callee.computed &&
+        callee.object.type === "Identifier" &&
+        callee.object.name === "Object" &&
+        MUTATORS.has(callee.property.name)
+      )
+        mutate(node.arguments[0])
     },
   }).visit(parsed.program)
+  for (let grown = true; grown;) {
+    grown = false
+    const link = (from: string, to: string) => {
+      const owners = facts.mutations.get(from) ?? []
+      const have = facts.mutations.get(to) ?? []
+      const missing = owners.filter((owner) => !have.includes(owner))
+      if (missing.length === 0) return
+      facts.mutations.set(to, [...have, ...missing])
+      grown = true
+    }
+    for (const [name, bound] of facts.bindings)
+      for (const { value } of bound) {
+        const held = unwrap(value)
+        if (held.type !== "Identifier") continue
+        link(held.name, name)
+        link(name, held.name)
+      }
+  }
   return facts
 }
 
@@ -225,6 +295,7 @@ function leavesOf(
   if (value.type === "TemplateLiteral")
     return [{ kind: "text", value: value.quasis[0]?.value.cooked ?? "" }]
   if (value.type === "Identifier") {
+    if (mutatedAt(value.name, facts, frames)) return [{ kind: "other" }]
     const owner = [...frames].reverse().find((frame) => frame.params.includes(value.name))
     if (owner !== undefined)
       return [{ kind: "param", frame: owner, index: owner.params.indexOf(value.name) }]
@@ -246,7 +317,47 @@ function leavesOf(
   if (value.type === "ObjectExpression") return [{ kind: "object", node: value, frames }]
   if (value.type === "ArrayExpression") return [{ kind: "array", node: value, frames }]
   if (value.type === "CallExpression") return [{ kind: "call", node: value, frames }]
+  if (value.type === "MemberExpression" && depth < 6)
+    return leavesOf(value.object, facts, frames, depth + 1).flatMap((held): Leaf[] =>
+      held.kind === "object" || held.kind === "array"
+        ? picked(held, memberName(value)).flatMap((one) =>
+            leavesOf(one, facts, held.frames, depth + 1),
+          )
+        : [{ kind: "other" }],
+    )
   return [{ kind: "other" }]
+}
+
+function mutatedAt(name: string, facts: Facts, frames: ReadonlyArray<Frame>): boolean {
+  const owners = facts.mutations.get(name)
+  if (owners === undefined) return false
+  const topLevel = (facts.bindings.get(name) ?? []).some((bound) => bound.frames.length === 0)
+  return topLevel || owners.some((owner) => owner === undefined || frames.includes(owner))
+}
+
+const memberName = (node: MemberExpression): string | undefined =>
+  node.computed
+    ? node.property.type === "Literal"
+      ? String(node.property.value)
+      : undefined
+    : node.property.name
+
+function picked(held: Held, name: string | undefined) {
+  if (held.kind === "array")
+    return held.node.elements.flatMap((element, index) =>
+      element === null ||
+      element.type === "SpreadElement" ||
+      (name !== undefined && name !== String(index))
+        ? []
+        : [element],
+    )
+  return held.node.properties.flatMap((property) =>
+    property.type !== "Property" ||
+    property.computed ||
+    (name !== undefined && nameOf(property.key) !== name)
+      ? []
+      : [property.value as Expression],
+  )
 }
 
 function envOf(leaves: ReadonlyArray<Leaf>, facts: Facts): Leaf[] {
@@ -294,15 +405,112 @@ function carriedBy(leaf: Leaf, facts: Facts): Param[] {
 const passesOn = (leaf: Leaf): boolean =>
   leaf.kind === "param" || leaf.kind === "nothing" || buildsCliEnv(leaf)
 
-function toolOf(leaf: Leaf): Tool | undefined {
-  const found = leaf.kind === "text" ? TOOL_BINARY.exec(leaf.value)?.[1] : undefined
-  return found === "gh" || found === "glab" ? found : undefined
+function stringsIn(node: unknown, found: string[] = []): string[] {
+  if (Array.isArray(node)) for (const child of node) stringsIn(child, found)
+  if (node === null || typeof node !== "object" || Array.isArray(node)) return found
+  const { type, value } = node as { type?: string; value?: unknown }
+  if (type === "Literal" && typeof value === "string") found.push(value)
+  if (type === "TemplateElement") found.push((value as { cooked?: string | null }).cooked ?? "")
+  for (const [key, child] of Object.entries(node)) if (key !== "parent") stringsIn(child, found)
+  return found
+}
+
+function textsOf(
+  node: Node | null | undefined,
+  facts: Facts,
+  frames: ReadonlyArray<Frame>,
+  seen = new Set<Node>(),
+  depth = 0,
+): string[] {
+  if (node === null || node === undefined || depth > 8 || seen.has(node)) return []
+  seen.add(node)
+  const again = (next: Node | null | undefined, within = frames) =>
+    textsOf(next, facts, within, seen, depth + 1)
+  if (node.type === "Literal") return typeof node.value === "string" ? [node.value] : []
+  if (node.type === "TemplateLiteral")
+    return [
+      ...node.quasis.map((quasi) => quasi.value.cooked ?? ""),
+      ...node.expressions.flatMap((one) => again(one)),
+    ]
+  if (node.type === "Identifier")
+    return (facts.bindings.get(node.name) ?? []).flatMap((bound) =>
+      again(bound.value, bound.frames),
+    )
+  if (isFunction(node)) return stringsIn(node.body)
+  if (
+    node.type === "ParenthesizedExpression" ||
+    node.type === "TSAsExpression" ||
+    node.type === "TSSatisfiesExpression" ||
+    node.type === "TSNonNullExpression" ||
+    node.type === "TSTypeAssertion" ||
+    node.type === "ChainExpression"
+  )
+    return again(node.expression)
+  if (node.type === "AwaitExpression" || node.type === "SpreadElement") return again(node.argument)
+  if (node.type === "ConditionalExpression")
+    return [...again(node.consequent), ...again(node.alternate)]
+  if (node.type === "LogicalExpression" || node.type === "BinaryExpression")
+    return [...again(node.left), ...again(node.right)]
+  if (node.type === "SequenceExpression") return node.expressions.flatMap((one) => again(one))
+  if (node.type === "ArrayExpression") return node.elements.flatMap((one) => again(one))
+  if (node.type === "ObjectExpression")
+    return node.properties.flatMap((property) =>
+      property.type !== "Property"
+        ? again(property)
+        : !property.computed && nameOf(property.key) === "env"
+          ? []
+          : again(property.value),
+    )
+  if (node.type === "MemberExpression") {
+    const held = leavesOf(node.object, facts, frames).filter(
+      (leaf): leaf is Held => leaf.kind === "object" || leaf.kind === "array",
+    )
+    return held.length === 0
+      ? again(node.object)
+      : held.flatMap((leaf) =>
+          picked(leaf, memberName(node)).flatMap((one) => again(one, leaf.frames)),
+        )
+  }
+  if (node.type === "CallExpression")
+    return [
+      ...again(node.callee.type === "MemberExpression" ? node.callee.object : node.callee),
+      ...node.arguments.flatMap((one) => again(one)),
+    ]
+  return []
+}
+
+const toolsIn = (text: string, pattern: RegExp): Tool[] =>
+  [...text.matchAll(pattern)].flatMap((found) =>
+    found[1] === "gh" || found[1] === "glab" ? [found[1]] : [],
+  )
+
+function toolsOf(leaf: Leaf, facts: Facts): Tool[] {
+  if (leaf.kind === "text") return toolsIn(leaf.value, TOOL_BINARY)
+  if (leaf.kind !== "call" || namedCall(leaf.node) === "buildCliEnv") return []
+  return textsOf(leaf.node, facts, leaf.frames).flatMap((text) => toolsIn(text, TOOL_BINARY))
+}
+
+function reachedTools(site: Site, facts: Facts): Tool[] {
+  return [
+    ...new Set(
+      site.call.arguments.flatMap((argument) =>
+        textsOf(argument, facts, site.frames).flatMap((text) => toolsIn(text, TOOL_WORD)),
+      ),
+    ),
+  ]
 }
 
 interface Shape {
   readonly binary: Leaf[]
   readonly options: Leaf[]
 }
+
+const startedTools = (shape: Shape, site: Site, facts: Facts): Tool[] => [
+  ...new Set([
+    ...shape.binary.flatMap((leaf) => toolsOf(leaf, facts)),
+    ...reachedTools(site, facts),
+  ]),
+]
 
 function firstWord(leaves: Leaf[]): Leaf[] {
   return leaves.map((leaf) =>
@@ -319,17 +527,30 @@ function spawnShape(site: Site, facts: Facts): Shape | undefined {
     callee.type === "MemberExpression" &&
     callee.object.type === "Identifier" &&
     callee.object.name === "Bun"
+  if (
+    EXECS.has(name) &&
+    callee.type === "MemberExpression" &&
+    !(callee.object.type === "Identifier" && facts.processModules.has(callee.object.name))
+  )
+    return undefined
   const at = (index: number) => leavesOf(plain(call.arguments[index]), facts, frames)
-  if (onBun && (name === "spawn" || name === "spawnSync")) {
-    const binary = at(0).flatMap((leaf): Leaf[] => {
-      if (leaf.kind !== "array") return [leaf]
-      const head = leaf.node.elements[0]
-      return head === null || head === undefined || head.type === "SpreadElement"
-        ? [{ kind: "other" }]
-        : leavesOf(head, facts, leaf.frames)
-    })
-    return { binary, options: envOf(at(1), facts) }
+  const head = (leaf: Leaf): Leaf[] => {
+    if (leaf.kind !== "array") return [leaf]
+    const first = leaf.node.elements[0]
+    return first === null || first === undefined || first.type === "SpreadElement"
+      ? [{ kind: "other" }]
+      : leavesOf(first, facts, leaf.frames)
   }
+  const written = at(0).filter((leaf) => leaf.kind === "object")
+  if (SPAWNS.has(name) && written.length > 0)
+    return {
+      binary: written.flatMap((leaf) =>
+        leavesOf(plain(commandOf(leaf)), facts, leaf.frames).flatMap(head),
+      ),
+      options: envOf(written, facts),
+    }
+  if (onBun && (name === "spawn" || name === "spawnSync"))
+    return { binary: at(0).flatMap(head), options: envOf(at(1), facts) }
   if (EXECS.has(name)) return { binary: firstWord(at(0)), options: envOf(at(1), facts) }
   if (!SPAWNS.has(name)) return undefined
   const second = at(1)
@@ -337,6 +558,14 @@ function spawnShape(site: Site, facts: Facts): Shape | undefined {
     binary: at(0),
     options: envOf(second.some((leaf) => leaf.kind === "object") ? second : at(2), facts),
   }
+}
+
+function commandOf(leaf: Extract<Leaf, { kind: "object" }>): Expression | undefined {
+  const cmd = leaf.node.properties
+    .filter((property) => property.type === "Property")
+    .filter((property) => !property.computed && nameOf(property.key) === "cmd")
+    .at(-1)
+  return cmd === undefined ? undefined : (cmd.value as Expression)
 }
 
 interface Registry {
@@ -390,7 +619,7 @@ function registryOf(all: ReadonlyArray<Facts>): Registry {
         if (name === undefined) continue
         const shape = spawnShape(site, facts)
         if (shape !== undefined) {
-          const tools = shape.binary.flatMap((leaf) => toolOf(leaf) ?? [])
+          const tools = startedTools(shape, site, facts)
           for (const leaf of shape.binary.filter(named))
             put(registry.passes, leaf.frame.name as string, leaf.index)
           for (const leaf of shape.options)
@@ -401,9 +630,9 @@ function registryOf(all: ReadonlyArray<Facts>): Registry {
         const tools: Tool[] = []
         for (const index of passes ?? []) {
           for (const leaf of leavesOf(plain(site.call.arguments[index]), facts, site.frames)) {
-            const tool = toolOf(leaf)
-            if (tool !== undefined) tools.push(tool)
-            if (tool !== undefined) reach(name)
+            const found = toolsOf(leaf, facts)
+            tools.push(...found)
+            if (found.length > 0) reach(name)
             if (named(leaf)) {
               put(registry.passes, leaf.frame.name as string, leaf.index)
               if (registry.viaTool.has(leaf.frame.name as string)) reach(name)
@@ -456,7 +685,7 @@ function checkAll(all: ReadonlyArray<Facts>): Checked {
       if (name === undefined) continue
       const shape = spawnShape(site, facts)
       if (shape !== undefined) {
-        for (const tool of new Set(shape.binary.flatMap((leaf) => toolOf(leaf) ?? []))) {
+        for (const tool of new Set(startedTools(shape, site, facts))) {
           checked.sites.add(`${tool}:${name}`)
           if (!shape.options.every((leaf) => builtFrom(leaf, tool, facts) || named(leaf)))
             fault(
@@ -476,8 +705,8 @@ function checkAll(all: ReadonlyArray<Facts>): Checked {
       }
       for (const index of registry.passes.get(name) ?? []) {
         for (const tool of new Set(
-          leavesOf(plain(call.arguments[index]), facts, site.frames).flatMap(
-            (leaf) => toolOf(leaf) ?? [],
+          leavesOf(plain(call.arguments[index]), facts, site.frames).flatMap((leaf) =>
+            toolsOf(leaf, facts),
           ),
         )) {
           checked.sites.add(`${tool}:${name}`)
@@ -599,20 +828,106 @@ describe("the scan of a gh or glab start", () => {
     ])
   })
 
-  it("leaves a start of anything but gh and glab alone", () => {
+  it("leaves a start with no gh or glab word in it, and a call that only looks like a start, alone", () => {
     const quiet = [
       `spawner.spawn("bash", args, { env: process.env })`,
       `spawner.spawn("git", args)`,
-      `Bun.spawn(["echo", "gh"], { env: process.env })`,
-      `Bun.spawn([command, "gh"])`,
+      `Bun.spawn(["echo", "hello"], { env: process.env })`,
+      `Bun.spawn({ cmd: [command, "x"], env: process.env })`,
       `spawner.spawn(command, args)`,
       `spawn("ghost", ["x"])\nspawn("/opt/glabs", ["x"])`,
-      `exec("ls gh")`,
-      `const note = "gh"\nspawner.spawn("sh", [note])`,
-      `/gh/.exec(line)\nPATTERN.exec(text)`,
+      `spawn("git", ["push", "gh-pages", "--github"])`,
+      `exec("ls here")`,
+      `const note = "gh"\nspawner.spawn("sh", ["-c", "true"])`,
+      `/gh/.exec(line)\nPATTERN.exec(text)\nPATTERN.exec("gh auth")`,
       `// spawner.spawn("gh", args)\nconst text = 'spawner.spawn("glab", args)'`,
+      `spawner.spawn("git", args, { env: { GH_HOST: host, PATH: "gh" } })`,
     ]
     for (const source of quiet) expect(faultsOf(source)).toEqual([])
+  })
+
+  it("finds a gh or glab word that reaches a start of any binary, through a member, a call, a join, a shell line or Bun.spawn's own object", () => {
+    const raw = `{ env: { ...process.env } }`
+    const bins = `const BINS = { gh: "gh", glab: "glab" }\n`
+    const bad = [
+      `${bins}spawner.spawn(BINS.gh, args, ${raw})`,
+      `${bins}spawner.spawn(BINS["glab"], args, ${raw})`,
+      `const names = ["gh"]\nspawner.spawn(names[0], args, ${raw})`,
+      `spawner.spawn(which("gh"), args, ${raw})`,
+      `spawner.spawn(path.join(dir, "gh"), args, ${raw})`,
+      `spawner.spawn(path.join(dir, "glab.exe"), args, ${raw})`,
+      `spawner.spawn(\`\${dir}/gh\`, args, ${raw})`,
+      `spawner.spawn(dir + "/glab", args, ${raw})`,
+      `const bin = () => "gh"\nspawner.spawn(bin(), args, ${raw})`,
+      `function bin() {\n  return "glab"\n}\nspawner.spawn(bin(), args, ${raw})`,
+      `Bun.spawn({ cmd: ["gh", "x"], env: process.env })`,
+      `Bun.spawn({ cmd: ["glab", "x"] })`,
+      `const cmd = ["gh", "x"]\nBun.spawnSync({ cmd, ...rest })`,
+      `const options = { cmd: ["gh", "x"], env: { ...process.env } }\nBun.spawn(options)`,
+      `import { spawn } from "bun"\nspawn({ cmd: ["gh", "x"] })`,
+      `spawner.spawn("sh", ["-c", "gh auth token"], ${raw})`,
+      `spawner.spawn("bash", ["-lc", \`cd \${dir} && glab mr list\`], ${raw})`,
+      `Bun.spawn(["sh", "-c", "gh auth status"])`,
+      `const script = "gh auth token"\nspawner.spawn("sh", ["-c", script], ${raw})`,
+      `const line = ["gh", "auth"].join(" ")\nspawner.spawn("sh", ["-c", line], ${raw})`,
+      `import { execFileSync } from "node:child_process"\nexecFileSync("sh", ["-c", "glab x"])`,
+      `import cp from "node:child_process"\ncp.exec("gh auth token")`,
+      `const cp = require("node:child_process")\ncp.execSync("glab config get token")`,
+      `spawner.spawn("env", ["gh", "auth"], ${raw})`,
+      `Bun.spawn(["echo", "gh"], { env: process.env })`,
+      `exec("ls gh")`,
+    ]
+    for (const source of bad) expect(faultsOf(source)).toHaveLength(1)
+    expect(faultsOf(`${bins}spawner.spawn(BINS[provider], args, ${raw})`)).toEqual([
+      expect.stringMatching(/starts gh with/u),
+      expect.stringMatching(/starts glab with/u),
+    ])
+    expect(faultsOf(`${bins}spawner.spawn(BINS.glab, args, ${raw})`)).toEqual([
+      expect.stringMatching(/starts glab with/u),
+    ])
+  })
+
+  it("passes the same starts given an env built from their tool's overrides", () => {
+    const gh = `{ env: buildCliEnv(base, GH_ENV_OVERRIDES) }`
+    const glab = `{ env: buildCliEnv(base, GLAB_ENV_OVERRIDES) }`
+    const bins = `const BINS = { gh: "gh", glab: "glab" }\n`
+    const good = [
+      `${bins}spawner.spawn(BINS.gh, args, ${gh})`,
+      `${bins}spawner.spawn(BINS["glab"], args, ${glab})`,
+      `spawner.spawn(which("gh"), args, ${gh})`,
+      `spawner.spawn(path.join(dir, "gh"), args, ${gh})`,
+      `spawner.spawn(\`\${dir}/glab\`, args, ${glab})`,
+      `const bin = () => "gh"\nspawner.spawn(bin(), args, ${gh})`,
+      `Bun.spawn({ cmd: ["gh", "x"], env: buildCliEnv(base, GH_ENV_OVERRIDES) })`,
+      `const cmd = ["glab", "x"]\nBun.spawnSync({ cmd, env: buildCliEnv(base, GLAB_ENV_OVERRIDES) })`,
+      `spawner.spawn("sh", ["-c", "gh auth token"], ${gh})`,
+      `Bun.spawn(["sh", "-c", "glab auth status"], ${glab})`,
+      `import cp from "node:child_process"\ncp.exec("gh auth token", ${gh})`,
+      `const env = buildCliEnv(base, GH_ENV_OVERRIDES)\nconst other = {}\nother.PATH = "x"\nspawner.spawn("gh", args, { env })`,
+    ]
+    for (const source of good) expect(faultsOf(source)).toEqual([])
+  })
+
+  it("finds an env that is changed after buildCliEnv gave it", () => {
+    const built = `const env = buildCliEnv(base, GH_ENV_OVERRIDES)\n`
+    const start = `\nspawner.spawn("gh", args, { env })`
+    const bad = [
+      `${built}env.GITHUB_TOKEN = token${start}`,
+      `${built}env["GH_TOKEN"] = token${start}`,
+      `${built}env.PATH ??= path${start}`,
+      `${built}Object.assign(env, process.env)${start}`,
+      `${built}Object.defineProperty(env, "GH_TOKEN", { value: token })${start}`,
+      `${built}env.nested.GH_TOKEN = token${start}`,
+      `${built}const copy = env\ncopy.GH_TOKEN = token${start}`,
+      `${built}const copy = env\ncopy.GH_TOKEN = token\nspawner.spawn("gh", args, { env: copy })`,
+      `const go = (token) => {\n  ${built}  env.GH_TOKEN = token\n  return spawner.spawn("gh", args, { env })\n}`,
+      `const go = (env) => {\n  env.GH_TOKEN = token\n  return spawner.spawn("gh", args, { env })\n}`,
+      `const env = buildCliEnv(base, GH_ENV_OVERRIDES)\nconst go = () => {\n  Object.assign(env, process.env)\n}\nspawner.spawn("gh", args, { env })`,
+    ]
+    for (const source of bad)
+      expect(faultsOf(source)).toEqual([
+        expect.stringMatching(/starts gh with an env that is not/u),
+      ])
   })
 
   const TOKEN = `export const detectCliToken = (command, args, timeoutMs, envOverrides) =>\n  Effect.gen(function* () {\n    const spawner = yield* ProcessSpawner\n    const environment = yield* Environment\n    const result = yield* Effect.result(\n      Effect.gen(function* () {\n        const childEnv = envOverrides\n          ? buildCliEnv(yield* environment.getAll(), envOverrides)\n          : undefined\n        const proc = yield* spawner.spawn(command, args, childEnv ? { env: childEnv } : undefined)\n      }),\n    )\n  })`
@@ -630,6 +945,8 @@ describe("the scan of a gh or glab start", () => {
       `const env = buildCliEnv(all, GLAB_ENV_OVERRIDES)\nprobeGlabStatus(env)`,
       `const wrap = (env) => probeGhStatus(env)\nwrap(buildCliEnv(all, GH_ENV_OVERRIDES))`,
       `const wrap = (overrides) => detectCliToken("gh", ["x"], 5000, overrides)\nwrap(GH_ENV_OVERRIDES)`,
+      `detectCliToken(path.join(dir, "gh"), ["x"], 5000, GH_ENV_OVERRIDES)`,
+      `const BINS = { gh: "gh" }\ndetectCliToken(BINS.gh, ["x"], 5000, GH_ENV_OVERRIDES)`,
     ]
     for (const source of good) expect(faultsOf(source, others)).toEqual([])
     const bad = [
@@ -645,6 +962,11 @@ describe("the scan of a gh or glab start", () => {
       `const wrap = (env) => probeGhStatus(env)\nwrap(process.env)`,
       `const wrap = (overrides) => detectCliToken("gh", ["x"], 5000, overrides)\nwrap(undefined)`,
       `const wrap = (args, timeoutMs) => detectCliToken("gh", args, timeoutMs)`,
+      `const BINS = { gh: "gh" }\ndetectCliToken(BINS.gh, ["x"], 5000)`,
+      `const BINS = ["glab"]\ndetectCliToken(BINS[0], ["x"], 5000, process.env)`,
+      `detectCliToken(path.join(dir, "gh"), ["x"], 5000)`,
+      `detectCliToken(which("glab"), ["x"], 5000, GH_ENV_OVERRIDES)`,
+      `const bin = () => "gh"\ndetectCliToken(bin(), ["x"], 5000)`,
     ]
     for (const source of bad) expect(faultsOf(source, others)).toHaveLength(1)
   })
