@@ -7,6 +7,6 @@ import type { CommandName } from "./contract.ts"
 export interface AtOnce {
   /** The command that runs, set as it starts: what the entry point says it stopped. */
   command: CommandName | undefined
-  /** The folders the command has made and removes as it ends. The entry point removes those still there. */
+  /** The folder the command opens runbooks in and each running test case's folder, which it removes as it ends. The entry point removes those still there. */
   readonly folders: Set<string>
 }

@@ -102,8 +102,9 @@ const stoppedAtOnce = (command: AtOnce["command"]): string =>
 /**
  * Ctrl-C (SIGINT) and SIGTERM. The first, while `runbooks test`, `validate`
  * or `mcp` runs, stops it, and a stopped script gets the spawner's grace to end. Any other
- * stops the process at once: it removes the folders the command still
- * holds, and as it exits, the spawner kills every process group it has not
+ * stops the process at once: it removes the folder the command opens
+ * runbooks in and each running test case's folder, if still there, and as
+ * it exits, the spawner kills every process group it has not
  * seen end. The exit code is the one the command gave, if it has ended;
  * otherwise 128 plus the signal's number, as a shell reports a process the
  * signal killed.
