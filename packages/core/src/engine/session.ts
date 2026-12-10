@@ -5228,6 +5228,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * Publishes a form's or credential block's outputs as it becomes done or
    * they change, and a form's again, equal or not, once a SetValues was
    * sent to it or a form it reads (`valuesSentTo`); withdraws them as it
+    const resent = (slot: Slot): boolean => {
+      switch (slot.node.class) {
+        case "form":
+          return readsAny(slot.index, sentTo)
+        case "display":
+        case "credential":
+        case "task":
+          return false
+      }
+    }
    * stops being done.
    */
   const derivedOutputChanges = (): ReadonlyArray<EngineEvent> => {
@@ -5243,12 +5253,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         movePlace(slot.index)
         return [{ _tag: "OutputsWithdrawn", block: slot.id }]
       }
-      if (
-        before !== undefined &&
-        sameOutputs(before, outputs) &&
-        !(slot.node.class === "form" && readsAny(slot.index, sentTo))
-      )
-        return []
+      if (before !== undefined && sameOutputs(before, outputs) && !resent(slot)) return []
       blockRecord.published = outputs
       movePlace(slot.index)
       return [{ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(outputs) }]
