@@ -1,4 +1,3 @@
-/** Each generated export is marked `@__PURE__`, so a bundle keeps only the schemas it reads. */
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Codegen, type JsonSchema, Predicate, SchemaRepresentation } from "effect"
