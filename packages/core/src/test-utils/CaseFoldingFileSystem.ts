@@ -1,8 +1,11 @@
 import { Effect, Stream } from "effect"
+import { FileNotFoundError } from "../errors/index.ts"
 import type { FileSystemShape } from "../services/FileSystem.ts"
 import { testFileSystem } from "./TestFileSystem.ts"
 
 const folded = (path: string): string => path.normalize("NFD").toLowerCase()
+
+const leafStart = (path: string): number => path.lastIndexOf("/") + 1
 
 const ancestors = (path: string): string[] => {
   const up: string[] = []
@@ -31,6 +34,12 @@ export const caseFoldingFileSystem = (
   }
   const forgotten = (path: string) => {
     for (const name of made) if (name === path || name.startsWith(`${path}/`)) made.delete(name)
+  }
+  const moved = (from: string, to: string) => {
+    for (const name of Array.from(made).filter((n) => n === from || n.startsWith(`${from}/`))) {
+      made.delete(name)
+      made.add(to + name.slice(from.length))
+    }
   }
   return {
     ...inner,
@@ -61,6 +70,18 @@ export const caseFoldingFileSystem = (
       }),
     mkdtemp: (prefix) =>
       Effect.tap(inner.mkdtemp(prefix), (path) => Effect.sync(() => made.add(path))),
+    rename: (from, to) =>
+      Effect.suspend(() => {
+        const source = named(from)
+        const target = named(to)
+        const same = folded(source) === folded(target)
+        if (same && from.slice(leafStart(from)) === to.slice(leafStart(to)))
+          return names().some((name) => folded(name) === folded(source))
+            ? Effect.void
+            : Effect.fail(new FileNotFoundError({ path: source }))
+        const at = same ? target.slice(0, leafStart(target)) + to.slice(leafStart(to)) : target
+        return Effect.tap(inner.rename(source, at), () => Effect.sync(() => moved(source, at)))
+      }),
     copyFile: (source, destination) =>
       Effect.suspend(() => inner.copyFile(named(source), named(destination))),
     rm: (path, options) =>
@@ -68,6 +89,8 @@ export const caseFoldingFileSystem = (
         const at = named(path)
         return Effect.tap(inner.rm(at, options), () => Effect.sync(() => forgotten(at)))
       }),
+    canonicalPath: (path) => Effect.suspend(() => Effect.map(inner.canonicalPath(path), named)),
+    folderUse: (dir, bounds) => Effect.suspend(() => inner.folderUse(named(dir), bounds)),
     isContainedInReal: (filePath, container) =>
       Effect.suspend(() => inner.isContainedInReal(named(filePath), named(container))),
     walk: (dir) =>

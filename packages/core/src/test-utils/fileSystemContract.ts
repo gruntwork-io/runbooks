@@ -415,6 +415,164 @@ export function caseFoldingContract(
       expect(await Effect.runPromise(fs.readdir(root))).toEqual([asked])
     }
 
+    const treeIn = async ({ fs, root }: FileSystemSubject, made: string, sub: string) => {
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(fs.mkdir(at(`${made}/${sub}/Deep`), { recursive: true }))
+      await Effect.runPromise(fs.writeFile(at(`${made}/${sub}/b.txt`), "bb"))
+      await Effect.runPromise(fs.writeFile(at(`${made}/a.txt`), "a"))
+    }
+
+    const sortedNames = async ({ fs }: FileSystemSubject, folder: string) =>
+      [...(await Effect.runPromise(fs.readdir(folder)))].sort()
+
+    const renamedAway = async (
+      subject: FileSystemSubject,
+      made: string,
+      asking: (name: string) => string,
+    ) => {
+      const { fs, root } = subject
+      const at = (file: string) => path.join(root, file)
+      const file = `${made}.txt`
+      const askedFile = asking(file)
+      const askedFolder = asking(made)
+      await Effect.runPromise(fs.writeFile(at(file), "first"))
+      await Effect.runPromise(fs.mkdir(at(`${made}/in`), { recursive: true }))
+      await Effect.runPromise(fs.writeFile(at(`${made}/in/b.txt`), "b"))
+      await Effect.runPromise(fs.writeFile(at(`${made}/a.txt`), "a"))
+      await Effect.runPromise(fs.rename(at(askedFile), at("moved.txt")))
+      expect(await sortedNames(subject, root)).toEqual([made, "moved.txt"].sort())
+      expect(await Effect.runPromise(fs.exists(at(file)))).toBe(false)
+      expect(await Effect.runPromise(fs.exists(at(askedFile)))).toBe(false)
+      expect(await Effect.runPromise(fs.readFile(at("moved.txt")))).toBe("first")
+      await Effect.runPromise(fs.rename(at(`${askedFolder}/a.txt`), at(`${askedFolder}/c.txt`)))
+      expect(await sortedNames(subject, root)).toEqual([made, "moved.txt"].sort())
+      expect(await sortedNames(subject, at(made))).toEqual(["c.txt", "in"])
+      await Effect.runPromise(fs.rename(at(askedFolder), at("moved")))
+      expect(await sortedNames(subject, root)).toEqual(["moved", "moved.txt"])
+      expect(await Effect.runPromise(fs.exists(at(made)))).toBe(false)
+      expect(await Effect.runPromise(fs.exists(at(askedFolder)))).toBe(false)
+      expect(await sortedNames(subject, at("moved"))).toEqual(["c.txt", "in"])
+      expect(await Effect.runPromise(fs.readFile(at("moved/in/b.txt")))).toBe("b")
+      const missing = await Effect.runPromise(Effect.flip(fs.rename(at(askedFile), at("again"))))
+      expect(missing._tag).toBe("FileNotFoundError")
+    }
+
+    const respelled = async (
+      subject: FileSystemSubject,
+      made: string,
+      asking: (name: string) => string,
+    ) => {
+      const { fs, root } = subject
+      const at = (file: string) => path.join(root, file)
+      const file = `${made}.txt`
+      const askedFile = asking(file)
+      const askedFolder = asking(made)
+      await Effect.runPromise(fs.writeFile(at(file), "x"))
+      await Effect.runPromise(fs.mkdir(at(made)))
+      await Effect.runPromise(fs.writeFile(at(`${made}/a.txt`), "a"))
+      await Effect.runPromise(fs.rename(at(askedFile), at(askedFile)))
+      await Effect.runPromise(fs.rename(at(askedFolder), at(askedFolder)))
+      expect(await sortedNames(subject, root)).toEqual([file, made].sort())
+      await Effect.runPromise(fs.rename(at(file), at(askedFile)))
+      await Effect.runPromise(fs.rename(at(made), at(askedFolder)))
+      expect(await sortedNames(subject, root)).toEqual([askedFile, askedFolder].sort())
+      expect(await Effect.runPromise(fs.readFile(at(file)))).toBe("x")
+      expect(await Effect.runPromise(fs.readFile(at(askedFile)))).toBe("x")
+      expect(await Effect.runPromise(fs.readFile(at(`${made}/a.txt`)))).toBe("a")
+      expect(await sortedNames(subject, at(made))).toEqual(["a.txt"])
+      expect(await Effect.runPromise(fs.realpath(at(file)))).toBe(at(askedFile))
+      expect(await Effect.runPromise(fs.realpath(at(made)))).toBe(at(askedFolder))
+      expect(await Effect.runPromise(fs.realpath(at(`${made}/a.txt`)))).toBe(
+        at(`${askedFolder}/a.txt`),
+      )
+      await Effect.runPromise(fs.rename(at(askedFile), at(file)))
+      await Effect.runPromise(fs.rename(at(askedFolder), at(made)))
+      expect(await sortedNames(subject, root)).toEqual([file, made].sort())
+    }
+
+    const renamedOver = async (
+      subject: FileSystemSubject,
+      made: string,
+      asking: (name: string) => string,
+    ) => {
+      const { fs, root } = subject
+      const at = (file: string) => path.join(root, file)
+      const file = `${made}.txt`
+      await Effect.runPromise(fs.writeFile(at(file), "old"))
+      await Effect.runPromise(fs.writeFile(at("src.txt"), "new"))
+      await Effect.runPromise(fs.rename(at("src.txt"), at(asking(file))))
+      expect(await Effect.runPromise(fs.readdir(root))).toEqual([file])
+      expect(await Effect.runPromise(fs.readFile(at(file)))).toBe("new")
+      await Effect.runPromise(fs.mkdir(at(made)))
+      await Effect.runPromise(fs.writeFile(at(`${made}/kept.txt`), "kept"))
+      await Effect.runPromise(fs.mkdir(at("src")))
+      await Effect.runPromise(fs.writeFile(at("src/s.txt"), "s"))
+      const refused = await Effect.runPromise(Effect.flip(fs.rename(at("src"), at(asking(made)))))
+      expect(refused._tag).toBe("FileWriteError")
+      expect(await sortedNames(subject, root)).toEqual([file, made, "src"].sort())
+      expect(await Effect.runPromise(fs.readFile(at(`${made}/kept.txt`)))).toBe("kept")
+      await Effect.runPromise(fs.rm(at(`${made}/kept.txt`)))
+      await Effect.runPromise(fs.mkdir(at("full")))
+      await Effect.runPromise(fs.writeFile(at("full/f.txt"), "f"))
+      await Effect.runPromise(fs.rename(at("full"), at(asking(made))))
+      expect(await sortedNames(subject, root)).toEqual([file, made, "src"].sort())
+      expect(await sortedNames(subject, at(made))).toEqual(["f.txt"])
+    }
+
+    const canonicalIn = async (
+      subject: FileSystemSubject,
+      made: string,
+      sub: string,
+      asking: (name: string) => string,
+    ) => {
+      const { fs, root } = subject
+      const at = (file: string) => path.join(root, file)
+      const asked = asking(made)
+      const askedSub = asking(sub)
+      await treeIn(subject, made, sub)
+      const canonical = (file: string) => Effect.runPromise(fs.canonicalPath(file))
+      expect(await canonical(at(made))).toBe(at(made))
+      expect(await canonical(at(asked))).toBe(at(made))
+      expect(await canonical(`${at(asked)}/`)).toBe(at(made))
+      expect(await canonical(at(`${asked}/${askedSub}`))).toBe(at(`${made}/${sub}`))
+      expect(await canonical(at(`${asked}/${askedSub}/b.txt`))).toBe(at(`${made}/${sub}/b.txt`))
+      expect(await canonical(at(`${asked}/${askedSub}/Missing/x`))).toBe(
+        at(`${made}/${sub}/Missing/x`),
+      )
+      expect(await canonical(`${at(asked)}/${askedSub}/../a.txt`)).toBe(at(`${made}/a.txt`))
+      expect(await canonical(`${at("Missing")}/../${asked}/${askedSub}`)).toBe(at(`${made}/${sub}`))
+    }
+
+    const measuredIn = async (
+      subject: FileSystemSubject,
+      made: string,
+      sub: string,
+      asking: (name: string) => string,
+    ) => {
+      const { fs, root } = subject
+      const at = (file: string) => path.join(root, file)
+      const asked = asking(made)
+      const askedSub = asking(sub)
+      await treeIn(subject, made, sub)
+      const measure = (dir: string, bounds: FolderUse = NO_BOUND) =>
+        Effect.runPromise(fs.folderUse(dir, bounds))
+      const whole = { bytes: 3, entries: 4, tooLong: Option.none() }
+      expect(await measure(at(made))).toEqual(whole)
+      expect(await measure(at(asked))).toEqual(whole)
+      expect(await measure(`${at(asked)}/`)).toEqual(whole)
+      expect(await measure(at(`${asked}/${askedSub}`))).toEqual({
+        bytes: 2,
+        entries: 2,
+        tooLong: Option.none(),
+      })
+      expect((await measure(at(asked), { bytes: Infinity, entries: 1 })).entries).toBeGreaterThan(1)
+      expect(await measure(at(`${asked}/missing`))).toEqual({
+        bytes: 0,
+        entries: 0,
+        tooLong: Option.none(),
+      })
+    }
+
     const composed = "caf\u00e9.txt"
     const decomposed = "cafe\u0301.txt"
 
@@ -457,6 +615,76 @@ export function caseFoldingContract(
       "makes, lists and walks one folder, and holds the files in it, by names that differ in Unicode normalization",
       async () => {
         await oneFolder(make(), "d\u00e9", "s\u00fcb", (part) => part.normalize("NFD"))
+      },
+    )
+
+    it.skipIf(!folds.case)(
+      "renames a file and a folder named by another spelling, and lists each once under its new name, by names that differ in case",
+      async () => {
+        await renamedAway(make(), "Docs", (part) => part.toLowerCase())
+      },
+    )
+
+    it.skipIf(!folds.unicode)(
+      "renames a file and a folder named by another spelling, and lists each once under its new name, by names that differ in Unicode normalization",
+      async () => {
+        await renamedAway(make(), "d\u00e9", (part) => part.normalize("NFD"))
+      },
+    )
+
+    it.skipIf(!folds.case)(
+      "renames a file and a folder to another spelling of their name, which changes the name they are stored under, by names that differ in case",
+      async () => {
+        await respelled(make(), "Docs", (part) => part.toLowerCase())
+      },
+    )
+
+    it.skipIf(!folds.unicode)(
+      "renames a file and a folder to another spelling of their name, which changes the name they are stored under, by names that differ in Unicode normalization",
+      async () => {
+        await respelled(make(), "d\u00e9", (part) => part.normalize("NFD"))
+      },
+    )
+
+    it.skipIf(!folds.case)(
+      "renames a file or an empty folder over one named by another spelling, which keeps its name, and fails onto a folder with files, by names that differ in case",
+      async () => {
+        await renamedOver(make(), "Docs", (part) => part.toLowerCase())
+      },
+    )
+
+    it.skipIf(!folds.unicode)(
+      "renames a file or an empty folder over one named by another spelling, which keeps its name, and fails onto a folder with files, by names that differ in Unicode normalization",
+      async () => {
+        await renamedOver(make(), "d\u00e9", (part) => part.normalize("NFD"))
+      },
+    )
+
+    it.skipIf(!folds.case)(
+      "gives the path a file or folder is stored under for a path written in another spelling, and a missing part as written, by names that differ in case",
+      async () => {
+        await canonicalIn(make(), "Docs", "Sub", (part) => part.toLowerCase())
+      },
+    )
+
+    it.skipIf(!folds.unicode)(
+      "gives the path a file or folder is stored under for a path written in another spelling, and a missing part as written, by names that differ in Unicode normalization",
+      async () => {
+        await canonicalIn(make(), "d\u00e9", "s\u00fcb", (part) => part.normalize("NFD"))
+      },
+    )
+
+    it.skipIf(!folds.case)(
+      "measures a folder named by another spelling as the folder it is, and one below it, by names that differ in case",
+      async () => {
+        await measuredIn(make(), "Docs", "Sub", (part) => part.toLowerCase())
+      },
+    )
+
+    it.skipIf(!folds.unicode)(
+      "measures a folder named by another spelling as the folder it is, and one below it, by names that differ in Unicode normalization",
+      async () => {
+        await measuredIn(make(), "d\u00e9", "s\u00fcb", (part) => part.normalize("NFD"))
       },
     )
   })
