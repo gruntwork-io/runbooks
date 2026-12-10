@@ -30,7 +30,8 @@
  */
 import path from "node:path"
 import { Effect, Predicate, Result, Stream } from "effect"
-import { readYamlData } from "@runbooks/core/document/yamlData"
+import type { FieldType } from "@runbooks/blocks-core/form"
+import { type BoilerplateVariable, readConfigFile } from "@runbooks/core/domain/boilerplate/config"
 import { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
 import type { FileSystemShape } from "@runbooks/core/services/FileSystem"
 
@@ -69,7 +70,7 @@ const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 const SKIPPED_FOLDER = /^(?:\.\/)?((?:[\w-]+\/)*[\w-]+)\/\*\*$/
 
 /** The variable types whose text the CLI renders as given; it converts a text for any other. */
-const TEXT_TYPES: ReadonlySet<string> = new Set(["string", "enum"])
+const TEXT_TYPES: ReadonlySet<FieldType> = new Set<FieldType>(["string", "enum"])
 
 /** A value the CLI renders a template with that the check cannot know before it runs. */
 const UNKNOWN = Symbol("unknown")
@@ -85,7 +86,7 @@ type Values = Readonly<Record<string, unknown>> | undefined
 interface Variable {
   readonly name: string
   /** Its `type`, `string` when it has none. */
-  readonly type: string
+  readonly type: FieldType
   /** Its default, undefined when it has none. */
   readonly default: unknown
 }
@@ -216,19 +217,13 @@ function redactedUrl(url: string): string {
 }
 
 /** The variables `list`, a config's or a dependency entry's `variables`, declares, or why it cannot be read. */
-function variablesOf(list: unknown): ReadonlyArray<Variable> | string {
-  if (list === undefined || list === null) return []
-  if (!Array.isArray(list)) return "`variables` is not a list"
+function variablesOf(
+  list: ReadonlyArray<BoilerplateVariable> | null | undefined,
+): ReadonlyArray<Variable> | string {
   const variables: Variable[] = []
-  for (const item of list as ReadonlyArray<unknown>) {
-    if (!Predicate.isObject(item) || typeof item["name"] !== "string")
-      return "a variable in `variables` has no name"
-    const type = item["type"]
-    variables.push({
-      name: item["name"],
-      type: type === undefined ? "string" : typeof type === "string" ? type : "unknown",
-      default: item["default"] ?? undefined,
-    })
+  for (const item of list ?? []) {
+    if (typeof item["name"] !== "string") return "a variable in `variables` has no name"
+    variables.push({ name: item["name"], type: item.type, default: item["default"] ?? undefined })
   }
   return variables
 }
@@ -381,29 +376,26 @@ export const checkWrites = (
       const text = yield* fs
         .readFile(config)
         .pipe(Effect.mapError(() => refused(`Runbooks could not read ${config}.`)))
-      const parsed = readYamlData(text)
-      if (Result.isFailure(parsed))
-        return yield* refused(`${config} is not YAML Runbooks can read. ${parsed.failure}`)
-      const fields = Predicate.isObject(parsed.success) ? parsed.success : {}
-      const own = variablesOf(fields["variables"])
+      const read = readConfigFile(text)
+      if (Result.isFailure(read)) {
+        const [{ line, message }] = read.failure
+        return yield* refused(`The YAML in ${config} isn't valid at line ${line}: ${message}`)
+      }
+      const fields = read.success
+      const own = variablesOf(fields.variables)
       if (typeof own === "string") return yield* refused(`${config}: ${own}.`)
       const values =
         scope.given === undefined ? undefined : valuesOf(scope.given, [...scope.declared, ...own])
       yield* checkNames(scope, values, skippedFolders(fields["skip_files"]))
 
-      const dependencies = fields["dependencies"]
-      if (dependencies === undefined || dependencies === null) return
-      if (!Array.isArray(dependencies))
-        return yield* refused(`${config}: \`dependencies\` is not a list.`)
-      for (const entry of dependencies as ReadonlyArray<unknown>) {
-        const dependency = Predicate.isObject(entry) ? entry : {}
+      for (const dependency of fields.dependencies ?? []) {
         const name = typeof dependency["name"] === "string" ? dependency["name"] : undefined
         const of = `The dependency "${name ?? "(unnamed)"}" in ${config}`
         const url = dependency["template-url"]
         const folder = dependency["output-folder"]
         if (typeof url !== "string" || typeof folder !== "string")
           return yield* refused(`${of} needs a template-url and an output-folder.`)
-        const declared = variablesOf(dependency["variables"])
+        const declared = variablesOf(dependency.variables)
         if (typeof declared === "string") return yield* refused(`${of}: ${declared}.`)
         const items = itemsOf(dependency, values)
         if (typeof items === "string") return yield* refused(`${of}: ${items}.`)

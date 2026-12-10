@@ -4,17 +4,18 @@
  * fields through it, from a file its `path` names or from the YAML inside
  * it, and a Template's variables will be read through it too.
  *
- * Each setting is read here, once. Each way a setting can be malformed is a
- * problem at the path of what is wrong in the data, so that whoever holds
- * the YAML can give the line, and each problem names the field it is on. A
- * problem is a configuration error, and the form is not made: today's app
- * warned about some of these and ignored the setting, and passed others
+ * Each setting is read here, once, except a variable's `type`, which every
+ * reader of a config reads alike (`config.ts`): one of the seven in
+ * lowercase, or none, which is `string`. Each way a setting can be malformed
+ * is a problem at the path of what is wrong in the data, so that whoever
+ * holds the YAML can give the line, and each problem names the field it is
+ * on. A problem is a configuration error, and the form is not made: today's
+ * app warned about some of these and ignored the setting, and passed others
  * through.
  *
- * What the docs say the form takes leniently, it still takes: a missing or
- * unknown type, in any case, is `string`, and an unknown validation is
- * `custom`, never checked. A config with no `variables` is a form with no
- * fields, as a template's may be.
+ * What the docs say the form takes leniently, it still takes: an unknown
+ * validation is `custom`, never checked. A config with no `variables` is a
+ * form with no fields, as a template's may be.
  */
 import { Array as Arr, Option, Result, Schema } from "effect"
 import type { IgnoredSetting, RunbookTexts } from "@runbooks/blocks-core/contract"
@@ -22,7 +23,7 @@ import {
   ElementType,
   type ElementTypes,
   type Field,
-  FieldType,
+  type FieldType,
   FieldValue,
   type FormSpec,
   LengthRule,
@@ -32,20 +33,21 @@ import {
   ValidationKind,
 } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
-import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
+import {
+  type ConfigProblem,
+  type FileProblem,
+  nameOf,
+  NOT_A_MAP,
+  parseConfigText,
+  readVariable,
+  VARIABLE_NEEDS_A_NAME,
+  VARIABLES_NOT_A_LIST,
+} from "./config.ts"
 import { goRegexRule } from "./goRegex.ts"
 import { listedOptions, optionItemsOf, parseOptionsReference } from "./options.ts"
 import { parseRuleText } from "./ruleText.ts"
 import { said, saidInCode } from "./said.ts"
 import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
-
-/** What is wrong in a boilerplate config, and where in its data. */
-export interface ConfigProblem {
-  /** The path in the config's data of what is wrong: `["variables", 2, "order"]`. */
-  readonly path: ReadonlyArray<PropertyKey>
-  /** A clause, lowercase, with no closing period. */
-  readonly message: string
-}
 
 /**
  * A config's form, each problem in it, and each setting it ignores. With a
@@ -78,24 +80,12 @@ const isMap = (value: unknown): value is Raw =>
 const isAbsent = (value: unknown): value is null | undefined =>
   value === undefined || value === null
 
-const FIELD_TYPES: ReadonlySet<string> = new Set(FieldType.literals)
 const ELEMENT_TYPES: ReadonlySet<string> = new Set(ElementType.literals)
 const VALIDATION_KINDS: ReadonlySet<string> = new Set(ValidationKind.literals)
 const decodeValue = Schema.decodeUnknownResult(FieldValue)
 
 /** Notes a problem at a path. */
 type Report = (path: Path, message: string) => void
-
-/** A type as boilerplate spells it, in any case. Missing or unknown, it is text, as the docs say. */
-function typeOf(raw: unknown): FieldType {
-  const lower = typeof raw === "string" ? raw.toLowerCase() : ""
-  return FIELD_TYPES.has(lower) ? (lower as FieldType) : "string"
-}
-
-/** A field's type as its config writes it, for a message (`said`): its `type`'s text, or "string" with none. */
-function typeAsWritten(raw: unknown): string {
-  return typeof raw === "string" && raw !== "" ? said(raw) : "string"
-}
 
 /** A setting that is text: a number or true/false is taken as its text; a list or map is a problem. */
 function textOf(raw: unknown, at: Path, what: string, report: Report): string | undefined {
@@ -112,12 +102,6 @@ function flagOf(raw: unknown, at: Path, what: string, report: Report): boolean {
   if (raw === true) return true
   report(at, `${what} must be true or false`)
   return false
-}
-
-/** A field's name: text, a number or true/false taken as its text. None for an empty one, or a list or map. */
-function nameOf(raw: unknown): string | undefined {
-  if (typeof raw === "string") return raw === "" ? undefined : raw
-  return typeof raw === "number" || typeof raw === "boolean" ? String(raw) : undefined
 }
 
 /**
@@ -141,18 +125,16 @@ export function readBoilerplateForm(
       list.push({ path: at, message })
   const report = reportTo(found.problems)
   const ignored = reportTo(found[ignoredAs])
-  if (!isAbsent(data) && !isMap(data))
-    report([], "a boilerplate config must be a map of its settings, such as `variables`")
+  if (!isAbsent(data) && !isMap(data)) report([], NOT_A_MAP)
   const listed = isMap(data) ? data["variables"] : undefined
-  if (!isAbsent(listed) && !Array.isArray(listed))
-    report(["variables"], "`variables` must be a list of variables, each with a `name`")
+  if (!isAbsent(listed) && !Array.isArray(listed)) report(["variables"], VARIABLES_NOT_A_LIST)
   const variables: ReadonlyArray<unknown> = Array.isArray(listed) ? listed : []
   const read: Array<{ readonly field: Field; readonly order: number }> = []
   const indexOf = new Map<string, number>()
   variables.forEach((raw, index) => {
     const name = isMap(raw) ? nameOf(raw["name"]) : undefined
     if (!isMap(raw) || name === undefined) {
-      report(["variables", index], "each variable in `variables` needs a `name`, its text")
+      report(["variables", index], VARIABLE_NEEDS_A_NAME)
       return
     }
     if (indexOf.has(name))
@@ -186,7 +168,9 @@ export function readBoilerplateForm(
 /**
  * One variable's field, and its `order`. Its settings are read in the order
  * below, so its problems are in that order too. A setting that does nothing
- * where it is written goes to `ignored`.
+ * where it is written goes to `ignored`. A `type` that is none Boilerplate
+ * reads is a problem, and the settings that depend on the type are not read:
+ * the field stands in as text.
  */
 function fieldOf(
   raw: Raw,
@@ -202,7 +186,10 @@ function fieldOf(
     textOf(raw[key], of(key), `the \`${key}\` of the field "${shown}"`, report)
   const flag = (key: string) =>
     flagOf(raw[key], of(key), `\`${key}\` on the field "${shown}"`, report)
-  const type = typeOf(raw["type"])
+  const typed = readVariable(raw)
+  if (Result.isFailure(typed))
+    for (const { path, message } of typed.failure) report([...at, ...path], message)
+  const type = Result.isSuccess(typed) ? typed.success.type : undefined
   const order = orderOf(raw["order"], of("order"), shown, report)
   const description = text("description")
   const value = defaultOf(raw["default"], of("default"), shown, report)
@@ -213,7 +200,7 @@ function fieldOf(
       : type === "list"
         ? optionsOf(raw["x-options"], of("x-options"), shown, false, report)
         : undefined
-  optionsPlaced(raw, type, shown, of, report)
+  if (type !== undefined) optionsPlaced(raw, type, shown, of, report)
   const { validations, required } = validationsOf(
     raw["validations"],
     of("validations"),
@@ -226,7 +213,7 @@ function fieldOf(
       ? schemaOf(raw["x-schema"], of("x-schema"), shown, report)
       : undefined
   const label = type === "map" ? text("x-schema-instance-label") : undefined
-  schemaPlaced(raw, type, shown, options !== undefined, of, ignored)
+  if (type !== undefined) schemaPlaced(raw, type, shown, options !== undefined, of, ignored)
   const section = text("x-section")
   const locked = flag("x-locked")
   const hidden = flag("x-hidden")
@@ -247,8 +234,9 @@ function fieldOf(
   }
   const field = ((): Field => {
     switch (type) {
+      case undefined:
       case "string":
-        return { ...common, type }
+        return { ...common, type: "string" }
       case "int":
       case "float":
       case "bool":
@@ -315,7 +303,7 @@ function optionsPlaced(
  * the field is read without: the schema does something on a map, or on a
  * list with no choices, when it names an element, which makes the list a
  * tuple; the label on a map, naming its entries. Each says which key to
- * remove, and names the type as the config writes it.
+ * remove, and names the type.
  */
 function schemaPlaced(
   raw: Raw,
@@ -325,7 +313,6 @@ function schemaPlaced(
   of: (key: string) => Path,
   ignored: Report,
 ): void {
-  const written = typeAsWritten(raw["type"])
   const schema = raw["x-schema"]
   if (!isAbsent(schema)) {
     if (type === "list" && choices)
@@ -341,13 +328,13 @@ function schemaPlaced(
     else if (type !== "list" && type !== "map")
       ignored(
         of("x-schema"),
-        `\`x-schema\` is only for a list or map field, and "${shown}" has the type ${written}: remove it`,
+        `\`x-schema\` is only for a list or map field, and "${shown}" has the type ${type}: remove it`,
       )
   }
   if (type !== "map" && !isAbsent(raw["x-schema-instance-label"]))
     ignored(
       of("x-schema-instance-label"),
-      `\`x-schema-instance-label\` is only for a map field, and "${shown}" has the type ${written}: remove it`,
+      `\`x-schema-instance-label\` is only for a map field, and "${shown}" has the type ${type}: remove it`,
     )
 }
 
@@ -657,13 +644,6 @@ export function boilerplateFileIn(
   return undefined
 }
 
-/** A problem in a boilerplate file, at its 1-based line and column there. */
-export interface FileProblem {
-  readonly line: number
-  readonly column: number
-  readonly message: string
-}
-
 /** The form a boilerplate file gives, and each setting in it the form is read without. */
 export interface FileRead {
   readonly spec: FormSpec
@@ -685,25 +665,15 @@ export function readBoilerplateFile(
   const invalid = (why: string) => `The YAML in ${file} isn't valid: ${why}`
   const ignored = (setting: string) =>
     `The YAML in ${file} has a setting that does nothing: ${setting}`
-  const { doc, lines, problems } = parseYaml(text)
-  const at = (offset: number, message: string): FileProblem => {
-    const { line, col } = lines.linePos(offset)
-    return { line, column: col, message }
-  }
-  const unparsed = problems.map(({ line, column, reason }) => ({
-    line,
-    column,
-    message: invalid(`${reason}.`),
-  }))
-  if (Arr.isReadonlyArrayNonEmpty(unparsed)) return Result.fail(unparsed)
-  const data = yamlData(doc)
-  if (Result.isFailure(data))
-    return Result.fail([at(data.failure.offset, invalid(data.failure.message))])
-  const read = readBoilerplateForm(data.success, ignoredAs)
-  const placed = (found: ReadonlyArray<ConfigProblem>, worded: (why: string) => string) =>
-    found.map(({ path, message }) =>
-      at(nodeAt(doc.contents, path)?.range?.[0] ?? 0, worded(`${message}.`)),
+  const parsed = parseConfigText(text)
+  if (Result.isFailure(parsed))
+    return Result.fail(
+      Arr.map(parsed.failure, (problem) => ({ ...problem, message: invalid(problem.message) })),
     )
+  const { data, at } = parsed.success
+  const read = readBoilerplateForm(data, ignoredAs)
+  const placed = (found: ReadonlyArray<ConfigProblem>, worded: (why: string) => string) =>
+    found.map(({ path, message }): FileProblem => ({ ...at(path), message: worded(`${message}.`) }))
   const unread = placed(read.problems, invalid)
   return Arr.isReadonlyArrayNonEmpty(unread)
     ? Result.fail(unread)

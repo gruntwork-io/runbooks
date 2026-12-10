@@ -1,5 +1,5 @@
 /**
- * The fifty-seven behaviour changes the rebuild makes on purpose
+ * The fifty-eight behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -77,6 +77,7 @@ export type BehaviourChange =
   | "unnamedGitCredential"
   | "cliInstallHint"
   | "hostPickConfirms"
+  | "strictBoilerplateType"
 
 interface Change {
   readonly before: string
@@ -765,6 +766,23 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     unpinned:
       "No baseline fixture can pick a host, and the old e2e spec that picks one (electron/e2e/vcs-auth.spec.ts:391's restart) checks only its recent badge, which recentHosts drops. packages/core/src/engine/credentials.test.ts, packages/app-renderer/src/authView.test.tsx and e2e/git-auth.spec.ts test the new behaviour.",
   },
+  /**
+   * A boilerplate.yml variable's `type` (`readBoilerplateConfig`,
+   * packages/core/src/domain/boilerplate/config.ts; boilerplate.mdx, the
+   * `type` row). Today's form read the type in any case and any other as
+   * `string`, where the vendored Boilerplate CLI refuses all but the seven
+   * in lowercase, so a form could stand for a config that a Template then
+   * failed to render. The error-scenarios fixture's `unsupported-type`
+   * Inputs, whose `type` is custom_unsupported_type, is an error now: its
+   * patch expects it with a config_error step, and drops the input for its
+   * field, since a block with an error holds no values.
+   */
+  strictBoilerplateType: {
+    before:
+      "A variable's `type` the form doesn't know reads as `string`, and one of the seven in another case, such as `Enum`, as that type",
+    after:
+      "Any `type` but `string`, `int`, `float`, `bool`, `list`, `map` or `enum` in lowercase, or none, which is `string`, is a configuration error at the `type`'s line, in an `<Inputs>` form, a `<Template>` form and the render check, and says what to write; `Enum` says to write `enum`",
+  },
 }
 
 /** Each patch, by file name in `behaviour-changes/`, and the changes it applies. */
@@ -781,7 +799,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "github-pull-request.patch": ["repository"],
   "next-app.patch": ["repository"],
   "kitchen-sink.patch": ["runbookEnv", "cd", "repository"],
-  "error-scenarios.patch": ["testsFailOnConfigErrors"],
+  "error-scenarios.patch": ["testsFailOnConfigErrors", "strictBoilerplateType"],
 }
 
 /** The patch files on disk. */

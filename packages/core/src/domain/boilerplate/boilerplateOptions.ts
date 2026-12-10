@@ -8,8 +8,11 @@
  * `string`. A list's `x-options` needs nothing, since Boilerplate ignores
  * x-extensions. No Node import: a block's code loads this.
  */
+import { Result } from "effect"
 import YAML from "yaml"
 
+import { yamlData } from "../../document/yamlData.ts"
+import { readBoilerplateConfig } from "./config.ts"
 import { parseOptionsReference } from "./options.ts"
 
 /**
@@ -25,15 +28,18 @@ export function withBoilerplateOptions(yamlContent: string): YAML.Document | und
     return undefined
   }
   if (doc.errors.length > 0) return undefined
+  const data = yamlData(doc)
+  if (Result.isFailure(data)) return undefined
+  const config = readBoilerplateConfig(data.success)
+  if (Result.isFailure(config)) return undefined
 
   const variables = doc.get("variables")
   if (!YAML.isSeq(variables)) return undefined
 
   let changed = false
-  for (const variable of variables.items) {
-    if (!YAML.isMap(variable)) continue
-    const type = variable.get("type")
-    if (typeof type !== "string" || type.toLowerCase() !== "enum") continue
+  for (const [index, { type }] of (config.success.variables ?? []).entries()) {
+    const variable = variables.items[index]
+    if (type !== "enum" || !YAML.isMap(variable)) continue
     const options = variable.get("options")
     if (typeof options === "string" && parseOptionsReference(options)) {
       variable.set("type", "string")

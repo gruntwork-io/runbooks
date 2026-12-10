@@ -109,7 +109,7 @@ Each variable supports these properties:
 | Property | Required | Description |
 |----------|----------|-------------|
 | `name` | Yes | Variable name, referenced as `{{ .inputs.Name }}`, or as `{{ .Name }}` in the files a `<Template>` renders |
-| `type` | No | Data type: `string`, `int`, `float`, `bool`, `enum`, `list`, `map` (defaults to `string`). Write it in lowercase. The form reads it in any case, so `type: Enum` shows a dropdown, but Boilerplate rejects any case but lowercase, so a `<Template>` that renders it fails. The form shows a field of any other type as text |
+| `type` | No | Data type: `string`, `int`, `float`, `bool`, `enum`, `list`, `map`, in lowercase, as Boilerplate reads them. Without a `type`, a variable is a `string`. Any other value, such as `Enum` or `nonsense`, is a configuration error at the `type`'s line, in an `<Inputs>` or a `<Template>` form, and when a `<Template>` renders. The error says what to write: `Enum` says to write `enum` |
 | `description` | No | Help text shown under the field. It can use markdown. See [Field descriptions](#field-descriptions) |
 | `default` | No | Default value. Once a field's value differs from it, a **Reset** button next to the field's name puts it back |
 | `options` | For `enum` | The dropdown's options: a list, or a block output that holds one. See [Options](#options) |

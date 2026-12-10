@@ -6,9 +6,10 @@
  * template may share a folder with another beside it, as
  * testdata/sample-runbooks/lambda's `../lambda-src/python` does.
  */
-import { Predicate, Result, Schema } from "effect"
+import { Result, Schema } from "effect"
 import { RunbookPath, type RunbookTexts } from "@runbooks/blocks-core/contract"
 import { readYamlData } from "../../document/yamlData.ts"
+import { readDependencies } from "./config.ts"
 import { boilerplateFileIn, joinedPath } from "./formSpec.ts"
 
 const toPath = Schema.decodeSync(RunbookPath)
@@ -23,16 +24,21 @@ const TEMPLATE_FOLDER = /^\{\{\s*templateFolder\s*\}\}(?=\/|$)/
  */
 const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 
-/** Each dependency's `template-url` in a boilerplate config, as written. */
+/**
+ * Each dependency's `template-url` in a boilerplate config, as written. Only
+ * the `dependencies` list is read, and no variable in the config or in an
+ * entry: a `type` Boilerplate refuses there, or an entry that is no map,
+ * names no fewer folders than the other entries do. The render check reports
+ * them, and the engine still reads the files of each dependency.
+ */
 function templateUrls(config: string): ReadonlyArray<string> {
   const read = readYamlData(config)
   // The form reports a config it can't read: it names nothing.
   if (Result.isFailure(read)) return []
-  const data = read.success
-  const dependencies = Predicate.isObject(data) ? data["dependencies"] : undefined
-  if (!Array.isArray(dependencies)) return []
-  return dependencies.flatMap((entry: unknown) => {
-    const url = Predicate.isObject(entry) ? entry["template-url"] : undefined
+  const dependencies = readDependencies(read.success)
+  if (Result.isFailure(dependencies)) return []
+  return (dependencies.success.dependencies ?? []).flatMap((entry) => {
+    const url = entry["template-url"]
     return typeof url === "string" ? [url] : []
   })
 }
