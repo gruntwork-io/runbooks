@@ -5,10 +5,10 @@ import type * as Oxc from "oxc-parser"
 import type * as Unbash from "unbash"
 import type * as Yaml from "yaml"
 
-export const BUDGET = 0.015
-
 export type FileKind = "production" | "test"
 export type LineClass = "blank" | "directive" | "comment" | "code"
+
+export const BUDGET: Readonly<Record<FileKind, number>> = { production: 0.01, test: 0.005 }
 
 const KINDS: readonly FileKind[] = ["production", "test"]
 
@@ -16,15 +16,13 @@ type Marker = "//" | "/*" | "#"
 
 export type DirectiveMatch =
   | { readonly by: "position"; readonly where: string }
-  | { readonly by: "text"; readonly markers: readonly Marker[]; readonly startsWith: string }
+  | { readonly by: "text"; readonly markers: readonly Marker[]; readonly pattern: RegExp }
 
 export interface DirectiveKind {
   readonly name: string
   readonly tool: string
   readonly match: DirectiveMatch
 }
-
-const EXPECT_ERROR = ["@ts", "expect", "error"].join("-")
 
 export const DIRECTIVES: readonly DirectiveKind[] = [
   {
@@ -36,24 +34,24 @@ export const DIRECTIVES: readonly DirectiveKind[] = [
     },
   },
   {
-    name: EXPECT_ERROR,
+    name: "@ts-",
     tool: "TypeScript",
-    match: { by: "text", markers: ["//", "/*"], startsWith: EXPECT_ERROR },
+    match: { by: "text", markers: ["//", "/*"], pattern: /^[/*\s]*@ts-/ },
   },
   {
     name: "/// <reference",
     tool: "TypeScript",
-    match: { by: "text", markers: ["//"], startsWith: "/ <reference" },
+    match: { by: "text", markers: ["//"], pattern: /^\/\s*<reference/ },
   },
   {
     name: "cspell:",
     tool: "cspell",
-    match: { by: "text", markers: ["//", "/*", "#"], startsWith: "cspell:" },
+    match: { by: "text", markers: ["//", "/*", "#"], pattern: /^\s*cspell:/ },
   },
   {
     name: "# shellcheck",
     tool: "ShellCheck",
-    match: { by: "text", markers: ["#"], startsWith: "shellcheck" },
+    match: { by: "text", markers: ["#"], pattern: /^\s*shellcheck/ },
   },
   {
     name: "justfile recipe doc line",
@@ -66,17 +64,27 @@ export const DIRECTIVES: readonly DirectiveKind[] = [
   {
     name: "yaml-language-server:",
     tool: "YAML editors",
-    match: { by: "text", markers: ["#"], startsWith: "yaml-language-server:" },
+    match: { by: "text", markers: ["#"], pattern: /^\s*yaml-language-server:/ },
   },
   {
     name: "@__PURE__",
     tool: "the bundler and minifier",
-    match: { by: "text", markers: ["/*"], startsWith: "@__PURE__" },
+    match: { by: "text", markers: ["/*"], pattern: /^\s*@__PURE__/ },
   },
   {
     name: "#__PURE__",
     tool: "the bundler and minifier",
-    match: { by: "text", markers: ["/*"], startsWith: "#__PURE__" },
+    match: { by: "text", markers: ["/*"], pattern: /^\s*#__PURE__/ },
+  },
+  {
+    name: "/*!",
+    tool: "CSS and JS minifiers keep it",
+    match: { by: "text", markers: ["/*"], pattern: /^!/ },
+  },
+  {
+    name: "@license",
+    tool: "CSS and JS minifiers keep it",
+    match: { by: "text", markers: ["/*"], pattern: /@license/ },
   },
 ]
 
@@ -167,13 +175,11 @@ const toolsOrThrow = (): Tools => {
   return loaded
 }
 
-const isDirectiveText = (marker: Marker, text: string): boolean => {
-  const rest = text.trimStart()
-  return DIRECTIVES.some(
+const isDirectiveText = (marker: Marker, text: string): boolean =>
+  DIRECTIVES.some(
     ({ match }) =>
-      match.by === "text" && match.markers.includes(marker) && rest.startsWith(match.startsWith),
+      match.by === "text" && match.markers.includes(marker) && match.pattern.test(text),
   )
-}
 
 function lineStartsOf(source: string): number[] {
   const starts = [0]
@@ -415,7 +421,14 @@ function analyzeYaml(tools: Tools, source: string): Analysis {
 }
 
 const ATTRIBUTE_LINE = /^\[.*\]\s*$/
-const NOT_A_RECIPE = /^(set|export|import|mod|alias)\s/
+const NOT_A_RECIPE = /^(set|export|unexport|import\??|mod\??|alias)\s/
+
+const attributeNames = (lines: readonly string[]): string[] =>
+  lines.flatMap((line) =>
+    [...line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "").matchAll(/[[,]\s*([\w-]+)/g)].map(
+      (match) => match[1] ?? "",
+    ),
+  )
 
 function justDirectiveLines(source: string): ReadonlySet<number> {
   const lines = source.split("\n")
@@ -434,7 +447,10 @@ function justDirectiveLines(source: string): ReadonlySet<number> {
       firstBodyLine = true
       let above = index - 1
       while (above >= 0 && ATTRIBUTE_LINE.test(lines[above] ?? "")) above--
-      if ((lines[above] ?? "").startsWith("#")) directive.add(above)
+      const names = attributeNames(lines.slice(above + 1, index))
+      // just --list skips a private recipe, and prints a [doc] attribute in place of the comment.
+      const printed = !/^@?_/.test(line) && !names.includes("private") && !names.includes("doc")
+      if (printed && (lines[above] ?? "").startsWith("#")) directive.add(above)
     } else if (firstBodyLine && /\S/.test(line)) {
       firstBodyLine = false
       if (/^\s+#!/.test(line)) directive.add(index)
@@ -458,10 +474,11 @@ function analyzeLineRule(source: string, justfile: boolean): Analysis {
 function analyze(file: string, source: string): Analysis {
   const tools = toolsOrThrow()
   try {
-    return analyzeWith(tools, file, source)
+    const analysis = analyzeWith(tools, file, source)
+    return analysis.problem === undefined ? analysis : { classes: [], problem: analysis.problem }
   } catch (error) {
     const reason = error instanceof Error ? error.message.split("\n")[0] : String(error)
-    return { classes: classify(source, []), problem: `the parser threw: ${reason}` }
+    return { classes: [], problem: `the parser threw: ${reason}` }
   }
 }
 
@@ -523,6 +540,8 @@ export interface TreeReport {
 
 export const shareOf = ({ comment, code }: Pick<Counts, "comment" | "code">): number =>
   comment + code === 0 ? 0 : comment / (comment + code)
+
+const isOver = (kind: FileKind, counts: Counts): boolean => shareOf(counts) >= BUDGET[kind]
 
 function gitBytes(repoDir: string, args: readonly string[], stdin?: Uint8Array): Buffer {
   const run = Bun.spawnSync(["git", ...args], {
@@ -590,6 +609,7 @@ export interface DiffReport {
   readonly files: readonly DiffFile[]
   readonly over: boolean
   readonly unparsed: readonly string[]
+  readonly unparsedFiles: readonly string[]
 }
 
 interface Hunk {
@@ -600,6 +620,26 @@ interface Hunk {
 }
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+
+// git writes a path holding a quote, a backslash or a control character in double quotes, with C escapes.
+const C_ESCAPES: Readonly<Record<string, string>> = {
+  a: "\u0007",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+}
+
+function unquoted(name: string): string {
+  if (!name.startsWith('"')) return name
+  const bytes = Buffer.from(name.slice(1, -1)).toString("latin1")
+  const decoded = bytes.replace(/\\([0-7]{3}|.)/g, (_, escape: string) =>
+    escape.length === 3 ? String.fromCharCode(parseInt(escape, 8)) : (C_ESCAPES[escape] ?? escape),
+  )
+  return Buffer.from(decoded, "latin1").toString("utf8")
+}
 
 function parseHunks(diff: string): Map<string, Hunk[]> {
   const hunks = new Map<string, Hunk[]>()
@@ -616,9 +656,9 @@ function parseHunks(diff: string): Map<string, Hunk[]> {
       inHeader = true
       current = undefined
     } else if (inHeader && line.startsWith("--- ")) {
-      removedPath = line.slice(4).replace(/\t$/, "")
+      removedPath = unquoted(line.slice(4).replace(/\t$/, ""))
     } else if (inHeader && line.startsWith("+++ ")) {
-      const added = line.slice(4).replace(/\t$/, "")
+      const added = unquoted(line.slice(4).replace(/\t$/, ""))
       const name = added === "/dev/null" ? removedPath.slice(2) : added.slice(2)
       current = hunks.get(name) ?? []
       hunks.set(name, current)
@@ -642,10 +682,11 @@ function parseHunks(diff: string): Map<string, Hunk[]> {
 function baseSources(root: string, base: string, files: readonly string[]): Map<string, string> {
   const sources = new Map<string, string>()
   if (files.length === 0) return sources
+  // -z reads NUL-separated names, so a name with a newline stays one.
   const output = gitBytes(
     root,
-    ["cat-file", "--batch"],
-    Buffer.from(files.map((file) => `${base}:${file}\n`).join("")),
+    ["cat-file", "--batch", "-z"],
+    Buffer.from(files.map((file) => `${base}:${file}\0`).join("")),
   )
   let at = 0
   for (const file of files) {
@@ -714,9 +755,13 @@ export async function measureDiff(repoDir: string, base?: string): Promise<DiffR
 
   const files: DiffFile[] = []
   const unparsed: string[] = []
+  const unparsedFiles: string[] = []
   const classesOf = (file: string, source: string): readonly LineClass[] => {
     const { classes, problem } = analyze(file, source)
-    if (problem !== undefined) unparsed.push(`${file}: ${problem}`)
+    if (problem !== undefined) {
+      unparsed.push(`${file}: ${problem}`)
+      unparsedFiles.push(file)
+    }
     return classes
   }
 
@@ -768,7 +813,7 @@ export async function measureDiff(repoDir: string, base?: string): Promise<DiffR
       mine.reduce((all, file) => all + pick(file), 0)
     const netComment = sum((file) => file.commentAdded - file.commentRemoved)
     const netCode = sum((file) => file.codeAdded - file.codeRemoved)
-    const budget = Math.max(0, netCode * BUDGET)
+    const budget = Math.max(0, netCode * BUDGET[kind])
     return { netComment, netCode, budget, over: netComment > budget }
   }
   const kinds = { production: kindReport("production"), test: kindReport("test") }
@@ -778,6 +823,7 @@ export async function measureDiff(repoDir: string, base?: string): Promise<DiffR
     files,
     over: kinds.production.over || kinds.test.over,
     unparsed,
+    unparsedFiles,
   }
 }
 
@@ -786,7 +832,7 @@ const percent = (share: number): string => `${(share * 100).toFixed(2)}%`
 function treeText(report: TreeReport, withFiles: boolean): string {
   const lines = KINDS.map((kind) => {
     const counts = report.kinds[kind]
-    return `${kind.padEnd(10)} comment ${counts.comment}, code ${counts.code}, share ${percent(shareOf(counts))}, directive ${counts.directive}, budget ${percent(BUDGET)}`
+    return `${kind.padEnd(10)} comment ${counts.comment}, code ${counts.code}, share ${percent(shareOf(counts))}, directive ${counts.directive}, budget ${percent(BUDGET[kind])}${isOver(kind, counts) ? " (over)" : ""}`
   })
   if (withFiles) {
     lines.push("", "kind        comment      code   share  path")
@@ -903,17 +949,25 @@ async function main(argv: readonly string[]): Promise<number> {
     if (edited !== undefined && isUncounted(process.cwd(), edited)) return 0
     if (options.diff) {
       const report = await measureDiff(process.cwd(), options.base)
+      const { unparsedFiles } = report
       if (options.hook) {
+        if (unparsedFiles.length > 0) {
+          const verb = unparsedFiles.length === 1 ? "doesn't" : "don't"
+          console.error(`comment budget: not measured: ${unparsedFiles.join(", ")} ${verb} parse`)
+          return 1
+        }
         if (!report.over) return 0
         console.error(diffText(report))
         return 2
       }
       process.stdout.write(diffText(report))
+      if (unparsedFiles.length > 0) return 2
       return report.over ? 1 : 0
     }
     const report = measureTree(process.cwd())
     process.stdout.write(treeText(report, options.files))
-    return report.unparsed.length > 0 ? 2 : 0
+    if (report.unparsed.length > 0) return 2
+    return KINDS.some((kind) => isOver(kind, report.kinds[kind])) ? 1 : 0
   } catch (error) {
     if (!options.hook && !(error instanceof NotMeasuredError)) throw error
     const reason = error instanceof Error ? error.message.split("\n")[0] : String(error)

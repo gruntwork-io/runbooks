@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && bun --no-install scripts/comment-budget.ts --diff --hook",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && mise x bun -- bun --no-install scripts/comment-budget.ts --diff --hook",
             "timeout": 30
           }
         ]

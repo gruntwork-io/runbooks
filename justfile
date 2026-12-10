@@ -135,7 +135,7 @@ typecheck: _no-nested-node-modules _bun-install
 # Run all checks (lint + format check + unused code + typecheck)
 check: lint fmt-check knip typecheck
 
-# Count comment lines against the 1.5% budget; --files lists each file, --diff [base] the branch
+# Count comment lines against the budget, 1% of production code and 0.5% of test code; --files lists each file, --diff [base] the branch
 comment-budget *args: _bun-install
     mise x bun -- bun scripts/comment-budget.ts {{args}}
 
