@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { parseTestFile } from "@runbooks/cli/testFile"
-import { configErrors } from "@runbooks/core/document/document"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { version as RUNBOOKS_VERSION } from "../package.json" with { type: "json" }
 import { FIXTURES } from "./baseline.ts"

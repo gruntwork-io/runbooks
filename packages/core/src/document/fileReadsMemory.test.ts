@@ -24,7 +24,7 @@ import { createHash } from "node:crypto"
 ${PEAK_MIB_SOURCE}
 const { parseRunbook } = await import("${DOCUMENT}/parse.ts")
 const { TOY_REGISTRY } = await import("${DOCUMENT}/../test-utils/toyRegistry.ts")
-const { configErrors } = await import("${DOCUMENT}/document.ts")
+const { configErrors } = await import("${DOCUMENT}/../test-utils/configErrors.ts")
 const [blocks, files, reads] = process.argv.slice(1, 4).map(Number)
 const reading = process.argv[4] === "inputs" ? ".inputs.k" : ".outputs.g.k"
 const texts = Array.from({ length: files }, (_, file) => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { labelsOf } from "@runbooks/blocks-core/contract"
 import { registryProblems } from "@runbooks/blocks-core/registry"
-import { configErrors } from "@runbooks/core/document/document"
+import { configErrors } from "@runbooks/core/test-utils/configErrors"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import {

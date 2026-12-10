@@ -27,7 +27,8 @@ import {
   MAX_ERRORS,
   MAX_WARNINGS,
 } from "./configError.ts"
-import { configErrors, type RunbookDocument } from "./document.ts"
+import { configErrors } from "../test-utils/configErrors.ts"
+import type { RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
 import { type FileFact, RUNBOOK_FILE_LIMITS } from "./files.ts"
