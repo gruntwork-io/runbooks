@@ -199,7 +199,6 @@ const withSession = <A>(
   )
 }
 
-/** The errors of each block that has some: its id, and each error's code, line and message. */
 const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> =>
   blocks.flatMap((block) =>
     block._tag === "Misconfigured"
@@ -673,7 +672,6 @@ describe("Inputs", () => {
         expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
         expect(yield* s.status("deploy")).toEqual({ _tag: "Idle" })
         expect(yield* s.shown("deploy")).toBe("Name=web")
-        // A value that fails its validation reaches no reader.
         yield* s.set("config", { Name: "Not Valid" })
         expect(yield* s.shown("deploy")).toBe("Name=")
         expect(yield* s.status("deploy")).toEqual(held)
@@ -864,7 +862,6 @@ describe("Inputs length and regex rules", () => {
     "      - length(1, 2)",
   ])
 
-  /** The error `value` gets from the field `name` of `RULES`. */
   const errorOf = (name: string, value: FieldValue) =>
     withSession(RULES, (s) =>
       Effect.gen(function* () {
@@ -1214,10 +1211,8 @@ describe("Inputs regex rules match each value once, and within a budget of work"
             const error = (yield* s.errors("config"))["Account"]
             return { error, millis: performance.now() - start }
           })
-        // A value the product allows is matched.
         const short = yield* errorOf(`${"a".repeat(399)}b`)
         expect(short.error).toBeUndefined()
-        // One too long for it is refused at once, not matched.
         const long = yield* errorOf("a".repeat(100_000))
         expect(long.error).toBe(`Account is too long to check against ${pattern}`)
         expect(long.millis).toBeLessThan(200)

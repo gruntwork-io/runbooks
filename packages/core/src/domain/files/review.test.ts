@@ -85,7 +85,6 @@ describe("marking the generated files", () => {
       ["README.md", undefined],
       ["config/app.yaml", undefined],
     ])
-    // What the engine gives, the protocol takes.
     const given = mark(emptyReview, files).generated
     expect(Schema.decodeUnknownSync(GeneratedFiles)(given)).toEqual(given)
   })

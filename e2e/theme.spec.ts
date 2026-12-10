@@ -23,8 +23,6 @@
  * - The app launches through fixtures.ts.
  *
  * The other tests set the theme as the settings file holds it.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -44,7 +42,6 @@ const savedTheme = (userDataDir: string): unknown => {
 const nativeThemeOf = (app: Launched["app"]) =>
   readFromMain(app, ({ nativeTheme }) => nativeTheme.themeSource, undefined)
 
-/** Picks `theme` from the Header menu's Theme items. */
 async function pickTheme(page: Page, theme: "Light" | "Dark") {
   await page.getByRole("button", { name: "Menu" }).click()
   await page.getByRole("menuitemradio", { name: theme }).click()
@@ -64,7 +61,6 @@ test.describe("The theme from the Header menu", () => {
     await expect.poll(() => savedTheme(userDataDir)).toBe("dark")
     await expect.poll(() => nativeThemeOf(app)).toBe("dark")
 
-    // A reload draws dark again, from the setting.
     await page.reload()
     await expectFirstDraw(page)
     await expect.poll(() => isDark(page)).toBe(true)

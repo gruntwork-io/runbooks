@@ -36,10 +36,6 @@ import * as blocks from "@runbooks/blocks"
 import { TestReport } from "./contract.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
 
-// ---------------------------------------------------------------------------
-// The toy Script task
-// ---------------------------------------------------------------------------
-
 /** What the Script runs record, for the tests to read. Reset before each test. */
 const seen = {
   runs: 0,
@@ -255,10 +251,6 @@ const GIT_TAG = credentialTag("git")
 /** GitAuth's testdata: `github` looks only in the APP_ variables. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
 
-// ---------------------------------------------------------------------------
-// A runbook in a temporary folder, and the command run over it
-// ---------------------------------------------------------------------------
-
 let folder: ReturnType<typeof tempFolder>
 
 /**
@@ -285,7 +277,6 @@ beforeEach(() => {
 afterEach(() => {
   if (TMPDIR === undefined) delete process.env["TMPDIR"]
   else process.env["TMPDIR"] = TMPDIR
-  // No test case leaves its temporary folder behind.
   const left = caseFolders()
   rmSync(runsTemp, { recursive: true, force: true })
   expect(left).toEqual([])
@@ -350,8 +341,6 @@ tests:
   - name: deploys
 `
 
-// ---------------------------------------------------------------------------
-
 describe("runbooks test", () => {
   // A not_exists assertion passed wherever stat failed, so a
   // path it can't read passed as gone. A link to itself can't be followed
@@ -411,10 +400,8 @@ describe("runbooks test", () => {
     expect(readdirSync(folder.path)).toEqual(["rb"])
   })
 
-  // durationMillis was the wall clock's difference, so a clock set back
-  // mid-run (an NTP step) made it negative, which the report's schema
-  // refuses; and a step's time limit was a wall-clock deadline, so a clock
-  // set ahead timed the step out at once.
+  // A wall clock set back mid-run (an NTP step) would make a duration negative, which the
+  // report's schema refuses; one set ahead would time a step out at once.
   it.each([
     ["back", -1_000],
     ["ahead", 3_600_000],
@@ -501,8 +488,7 @@ tests:
     ])
   })
 
-  // `i` and `s` passed
-  // every test. (`g` cannot show: each assertion's pattern is its own, used once.)
+  // `g` cannot show: each assertion's pattern is its own, used once.
   it("matches a pattern with no flags: case counts, and `.` is not a line break", async () => {
     runbook(
       BUILD,
@@ -1597,8 +1583,6 @@ tests:
     ])
   })
 
-  // The engine quoted 40 characters
-  // of a prop that still held {{ }}, a secret prop's too.
   it("prints nothing of a secret prop that still holds {{ }}, as written or from a plain answer, in the four sign-in blocks", async () => {
     const SECRET = "FAKESECRET1234{{x}}tail"
     const google = credentialTag("google")
@@ -1680,8 +1664,7 @@ tests:
   })
 
   // A sign-in block's step looks for a login, whatever it expects, so its
-  // `expect: skip` passes only when it finds none. A skip step asserted
-  // nothing: it passed whatever the block found (#942).
+  // `expect: skip` passes only when it finds none.
   describe("a sign-in step", () => {
     const cloud: FakeScript = {
       ...FAKE_SCRIPT,
@@ -2071,10 +2054,8 @@ tests:
       })
     })
 
-    // The engine cut a megabyte to a page before
-    // the test CLI took out GITHUB_TOKEN's value, which the cloud's provider
-    // doesn't run with, so a value the cut fell inside kept its head; and a
-    // run's failure quoted that value whole.
+    // A page cut from a megabyte before GITHUB_TOKEN's value is taken out keeps the head of a
+    // value the cut falls inside, and a run's failure can quote the value whole.
     describe("whose provider's words quote a secret of the test's environment that its provider doesn't run with", () => {
       // No other text the run prints starts as it does: the fake login is fake-key@example.com.
       const OTHER = "zqxw-fake-other-secret-0042"
@@ -3192,9 +3173,8 @@ tests:
     })
   })
 
-  // The test file was looked for with `exists`, false for one
-  // that can't be read, so under /... its runbook dropped out silently: a
-  // false green. A link to itself can't be followed (ELOOP), for root too.
+  // `exists` is false for a test file that can't be read, so under /... its runbook would drop
+  // out silently: a false green. A link to itself can't be followed (ELOOP), for root too.
   it.each([["rb/..."], ["rb"]])(
     "fails the config test of a runbook whose test file can't be read, named as %s",
     async (pattern) => {

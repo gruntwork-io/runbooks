@@ -34,7 +34,6 @@ const session = Schema.decodeUnknownSync(SessionSummary)({
   openedBy: "person",
 })
 
-/** The runbook the page draws: one task, `deploy`. */
 const document = Schema.decodeUnknownSync(DocumentView)({
   hash: `sha256:${"0".repeat(64)}`,
   tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
@@ -64,7 +63,6 @@ const UNWATCHED =
 const NOT_SAVED =
   "This session is not being saved. The session store could not save a session event: database is locked."
 
-/** The page, the window following a session as `shown` says, as JSON the engine sends. */
 const page = (
   shown: {
     readonly held?: unknown

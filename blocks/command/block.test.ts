@@ -46,13 +46,12 @@ interface Session {
   readonly spawns: ReadonlyArray<BashSpawn>
   /** Each call the engine and the block made to the file system and the spawner. */
   readonly calls: ReadonlyArray<ServiceCall>
-  /** Each call to a credential provider. */
   readonly providerCalls: ReadonlyArray<ProviderCall>
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly start: (block: string) => Effect.Effect<unknown, unknown>
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** Saves `runbook` as the runbook, and waits until the session reloads it: in a session opened with `watch`. */
+  /** Saves `runbook` and waits until the session reloads it: in a session opened with `watch`. */
   readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
@@ -730,7 +729,6 @@ describe("its messages", () => {
 })
 
 describe("across a reload", () => {
-  /** A Command with its title, the messages it shows and its script as given. */
   const written = (title: string, message: string, script: string) =>
     `<Command id="deploy" title="${title}" command="${script}" successMessage="${message}" failMessage="${message}" runningMessage="${message}" outputs={["out"]} />`
 

@@ -88,7 +88,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "brings a Ready login back Ready once trusted, its provider finding it in the values it gave",
   ),
 
-  // Command
   of(["Command"])(
     ["reloadEdit"],
     "blocks/command/block.test.ts",
@@ -115,14 +114,12 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "shows the blocks as they were left on the next launch, and starts them over after a reset",
   ),
 
-  // Inputs
   of(["Inputs"])(
     ["reloadEdit"],
     "e2e/saved-sessions.spec.ts",
     "a value typed into a trusted runbook's form is back once the app closes and opens it again",
   ),
 
-  // DirPicker
   of(["DirPicker"])(
     ["resetRerun"],
     "blocks/dir-picker/block.test.ts",
@@ -141,7 +138,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "root-dir: the dropdowns pick the Path, Submit gives PATH to the block that reads it, and Select takes PATH back",
   ),
 
-  // Iframe
   of(["Iframe"])(
     ["resetRerun"],
     "blocks/iframe/block.test.ts",
@@ -153,14 +149,12 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "with outputs, keeps its values and Submit across a reload that changes only its title, and starts over when its page does",
   ),
 
-  // Check
   of(["Check"])(
     ["trust"],
     "blocks/check/block.test.ts",
     "moves the document's hash when it changes",
   ),
 
-  // Finish
   of(["Finish"])(
     ["trust"],
     "blocks/finish/block.test.ts",
@@ -192,7 +186,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "a warning leaves the session to resume when the runbook opens again; a clean pass finishes it, so the next open is a new session",
   ),
 
-  // Prerequisites
   of(["Prerequisites"])(
     ["resetRerun"],
     "blocks/prerequisites/block.test.ts",
@@ -214,7 +207,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "shows what each check runs before it is trusted: the trust prompt names it, and its view lists its tools and their version commands",
   ),
 
-  // Template
   of(["Template"])(
     ["trust"],
     "blocks/template/block.test.ts",
@@ -236,7 +228,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "says a file it wrote again is modified",
   ),
 
-  // TemplateInline
   of(["TemplateInline"])(
     ["trust"],
     "blocks/template-inline/block.test.ts",
@@ -258,7 +249,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "says a file it wrote again is modified, and names one with no outputPath template.txt",
   ),
 
-  // GitClone
   of(["GitClone"])(
     ["resetRerun"],
     "blocks/git-clone/block.test.ts",
@@ -312,7 +302,6 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "names GitLabMergeRequest's form and button for a merge request",
   ),
 
-  // The credential blocks
   of(["AwsAuth"])(
     ["reloadEdit"],
     "blocks/aws-auth/block.test.ts",

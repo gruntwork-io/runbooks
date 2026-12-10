@@ -105,7 +105,6 @@ const BLOCKS = [
   task(7, "outside"),
 ]
 
-/** A document of `children` at the top, and `blocks`. */
 const documentOf = (children: ReadonlyArray<TreeNode>, blocks: ReadonlyArray<unknown> = BLOCKS) =>
   Schema.decodeUnknownSync(DocumentView)({
     hash: `sha256:${"0".repeat(64)}`,
@@ -200,10 +199,8 @@ function page(
   return live
 }
 
-/** The pages, in order. */
 const pages = () => [...globalThis.document.querySelectorAll("[data-runbook-page]")]
 
-/** Which pages are hidden, in order. */
 const hidden = () => pages().map((each) => each.hasAttribute("hidden"))
 
 const bar = () => screen.getByRole("navigation", { name: "Part bar" })

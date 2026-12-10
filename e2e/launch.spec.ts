@@ -1,9 +1,6 @@
 /**
  * Launching the app as a person does: with a runbook on the command
  * line, with none, and again while it runs, or a file the OS opens with it.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- * Each test launches it through the shared fixture (fixtures.ts).
  */
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -152,7 +149,6 @@ function githubOnDisk(testInfo: TestInfo): GitHubOnDisk {
   return { env, token }
 }
 
-/** What is left in the clones folder of `userDataDir`. */
 function leftInClones(userDataDir: string): string[] {
   const clones = path.join(userDataDir, "v1", "clones")
   return fs.existsSync(clones) ? fs.readdirSync(clones) : []
@@ -165,7 +161,6 @@ test.describe("launching the app", () => {
     async ({ launch }) => {
       const { page } = await launch()
       const welcome = page.getByRole("region", { name: "Open a runbook" })
-      // Today's logo above the ways, and the app's version under them.
       await expect(welcome.getByRole("img", { name: "Gruntwork Runbooks" })).toBeVisible()
       await expect(welcome).toContainText(/Runbooks v\d+\.\d+\.\d+/)
       // Centred, as today's, in the window's height less 5rem from its top:

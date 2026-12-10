@@ -42,7 +42,6 @@ const VISIONS: Record<string, readonly number[] | null> = {
   ],
 }
 
-/** A color's luminance as the vision sees it. */
 function seen(color: string, vision: string): number {
   const matrix = VISIONS[vision]
   const rgb = linearRgb(color)

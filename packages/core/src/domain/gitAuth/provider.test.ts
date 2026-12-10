@@ -79,7 +79,6 @@ const config = (options: Options): ProviderConfig => ({
   settings: options.settings ?? {},
 })
 
-/** The polls after which the fake host declines. */
 const MAX_FAKE_POLLS = 1_000
 
 /** A provider over the test's services, and what it asked of them. */
@@ -509,7 +508,6 @@ describe("the git provider's detection", () => {
     expect(failure.kind).toBe("accessDenied")
     expect(failure.checked).toEqual({ refused: hosts, unchecked: [] })
     expect(seen.checks.map(([, host]) => host)).toEqual(hosts)
-    // The first refusal in its own words, ended, then each other host named.
     expect(failure.message).toStartWith(`${hosts[0]} refused it. `)
     for (const host of hosts) expect(failure.message).toContain(host)
     for (const token of tokens) expect(Bun.inspect(failure)).not.toContain(token)
@@ -731,7 +729,6 @@ describe("the git provider's detection", () => {
     expect(await found(provider, [bare, ENV, CLI], pins({ host: corp }))).toBe("none")
     expect(seen.checks).toEqual([])
     expect(seen.cli).toEqual([["gitlab", corp]])
-    // At the public host, each is.
     for (const source of [bare, ENV, CLI])
       expect(await found(provider, [source], pins({ host: "gitlab.com" }))).toMatchObject({
         host: "https://gitlab.com",
@@ -1149,7 +1146,6 @@ describe("the git provider's targets and login", () => {
     ).map((host) => [host.name, host.foundIn ?? [], host.default === true] as const)
 
   it("marks the host today's picker starts on: the environment's, else the CLI's own default, else the public host", async () => {
-    // Nothing names one.
     expect(await listing("gitlab", {})).toEqual([["gitlab.com", [], true]])
     expect(await listing("github", {})).toEqual([["github.com", [], true]])
     // The only login is a self-hosted instance, which the CLI uses by default: gitlab.com is not preselected.
@@ -1501,7 +1497,6 @@ describe("a host typed at the host level", () => {
     expect(await signedInAt(provider, "github", "ghes.acme.dev", "fake-ghes-token-0001")).toBe(
       "succeeded",
     )
-    // glab was asked for gitlab.com's token alone, and gh for none.
     expect(seen.cli).toEqual([["gitlab", "gitlab.com"]])
     expect(seen.checks).toEqual([
       ["gitlab", "https://gitlab.com", "fake-gitlab-token-0001"],

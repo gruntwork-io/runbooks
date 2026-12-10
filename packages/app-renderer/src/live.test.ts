@@ -123,7 +123,6 @@ const event = (value: Record<string, unknown>) => ({
   event: value,
 })
 
-/** The settings as the engine sends them, with instruction mode `on`. */
 const settingsWith = (on: boolean, fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(Settings)({
     theme: "system",
@@ -200,7 +199,6 @@ const statusOf = (live: Live, block: string) => {
   return view?.status._tag
 }
 
-/** Each block the window asked the engine for (`GetBlock`), in turn. */
 const blocksRead = (main: FakeMain) =>
   main.asked.flatMap(({ tag, payload }) =>
     tag === "GetBlock" ? [(payload as { block: string }).block] : [],
@@ -413,7 +411,6 @@ describe("the window following a session", () => {
         ])
         const done = yield* next
         expect(statusOf(done, "greet")).toBe("Done")
-        // A block no event named is not read again.
         expect(
           main.asked.filter(
             ({ tag, payload }) =>
@@ -1032,7 +1029,6 @@ describe("the window following a session", () => {
             main.stream("Events", [
               event({ _tag: "BlockStatusChanged", block: "build", status: { _tag: "Running" } }),
             ])
-            // The next state shown is the event's.
             expect(statusOf(yield* next, "build")).toBe("Running")
             expect(blocksRead(main)).toEqual(["deploy", "config", "build", "build"])
           }),

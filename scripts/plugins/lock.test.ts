@@ -125,7 +125,6 @@ const served =
   (response) => {
     response.writeHead(200).end(bytes)
   }
-/** Drops the connection before any answer. */
 const dropped: Answer = (response) => {
   response.destroy()
 }

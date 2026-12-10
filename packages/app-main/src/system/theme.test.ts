@@ -22,7 +22,6 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
-/** Waits until `holds`, or fails after two seconds. */
 const until = (holds: () => boolean) =>
   Effect.promise(async () => {
     for (let i = 0; i < 200 && !holds(); i++) await Bun.sleep(10)
@@ -142,7 +141,6 @@ describe("the app's theme", () => {
       Effect.gen(function* () {
         const person = yield* makeInProcessClient("person")
         yield* serveTheme(nativeTheme)
-        // The default is the OS's own.
         yield* until(() => nativeTheme.themeSource === "system")
         const first = nativeTheme.themeSource
         yield* person.ChangeSettings({ changes: { theme: "dark" } })

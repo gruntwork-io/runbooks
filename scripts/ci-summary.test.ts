@@ -11,7 +11,6 @@ import path from "node:path"
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** `value`'s `key`, when `value` is a map. */
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
 
 const workflow: unknown = Bun.YAML.parse(

@@ -79,11 +79,9 @@ const engineOf = (main: FakeMain): EngineClient =>
     Effect.flatMap(Scope.make(), (scope) => Scope.provide(makeEngineClient(main.bridge), scope)),
   )
 
-/** What the window asked the engine to change, in order. */
 const changes = (main: FakeMain) =>
   main.asked.filter(({ tag }) => tag === "ChangeSettings").map(({ payload }) => payload)
 
-/** The window over `main`, with no runbook open, and its commands. */
 async function windowOver(main: FakeMain, sources?: ReadonlyArray<CommandSource>) {
   const engine = engineOf(main)
   const commands = makeWindowCommands(engine, sources)
@@ -108,7 +106,6 @@ async function send(main: FakeMain, ...sent: ReadonlyArray<WindowCommand>) {
   })
 }
 
-/** The engine streams its settings, `theme` and `instructionMode` as given. */
 async function streamSettings(main: FakeMain, settings: Partial<typeof SETTINGS> = {}) {
   await waitFor(() => expect(main.asked.some(({ tag }) => tag === "WatchSettings")).toBe(true))
   await act(async () => {
@@ -122,7 +119,6 @@ async function streamSettings(main: FakeMain, settings: Partial<typeof SETTINGS>
 const palette = () => screen.queryByRole("dialog", { name: "Command Palette" })
 const keys = () => globalThis.document.querySelector(".palette-keys")?.textContent
 
-/** Waits for the palette's search to take the focus. */
 const focused = () =>
   waitFor(() => expect(globalThis.document.activeElement).toBe(screen.getByRole("combobox")))
 
@@ -715,7 +711,6 @@ const PartView: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children
   <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
 )
 
-/** The runbook of `document` in the window, with the palette over `commands`. */
 function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) {
   const live = makeLiveStore()
   live.set({ blocks: new Map(), document })

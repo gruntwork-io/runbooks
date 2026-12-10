@@ -51,7 +51,6 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "Highlight")
 })
 
-/** The text of each range painted with the highlight `name`. */
 const painted = (name: string) => [...(registry.get(name) ?? [])].map((range) => range.toString())
 
 /** Each element scrolled into view, as a match is revealed; jsdom doesn't scroll. */
@@ -82,7 +81,6 @@ beforeEach(() => {
 })
 afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
 
-/** The text of the line last scrolled into view. */
 const revealedLine = () => revealed.at(-1)?.textContent
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
@@ -99,13 +97,11 @@ const APPLY = [
   "Error: creating aws_nat_gateway.main[2]: NatGatewayLimitExceeded",
 ]
 
-/** A run's log as the engine holds it. */
 interface Run {
   run: string
   texts: string[]
 }
 
-/** When the lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
 /** `run`'s log from `offset`, at most `limit` lines, as the engine pages it. */
@@ -278,7 +274,6 @@ const logStatus = (within_: HTMLElement = document.body) =>
 const logBody = (within_: HTMLElement = document.body) =>
   within(within_).getByRole("region", { name: "Log output" })
 const button = (name: string | RegExp) => screen.getByRole("button", { name })
-/** The text of each match painted in the page's logs, and of the current one. */
 const marked = () => painted(LOG_MATCH_HIGHLIGHT)
 const current = () => painted(LOG_ACTIVE_HIGHLIGHT)
 /** The marks along the log's right edge: one a place with matches, and the current match's. */
@@ -450,7 +445,6 @@ describe("a task's log search", () => {
       expect(screen.getByText("Showing 0 of 4 lines")).toBeDefined()
       expect(screen.getByText("No matching lines.")).toBeDefined()
 
-      // A closed search shows the whole log again.
       await user.keyboard("{Escape}")
       expect(screen.queryByText(/^Showing/)).toBeNull()
       expect(logBody().textContent).toContain("aws_route_table.private: Creating...")

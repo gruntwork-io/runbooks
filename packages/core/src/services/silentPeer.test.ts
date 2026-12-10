@@ -283,14 +283,11 @@ const SPAWN_SITES: Readonly<
   },
 }
 
-/** The place of a process in a call's order, for a person: 1st, 2nd, 3rd. */
 const nth = (index: number) => `${index + 1}${["st", "nd", "rd"][index] ?? "th"}`
 
-/** A message for a call still waiting on a silent process: what to change. */
 const stillWaiting = (name: string, call: GivesUp, outcome: Silence, silentAt: number) =>
   `${name} was still waiting after ${DAYS} days of the test's clock once the ${nth(silentAt)} process it started, \`${outcome.started[silentAt]}\`, and every one after it never printed or exited (it started ${outcome.started.map((s) => `\`${s}\``).join(", ")}). Give that spawn a deadline in ${call.file}: stop the process and fail once it has run past it, as runGit's limits do${call.file === GIT_CLIENT ? "" : ` in ${GIT_CLIENT}`}, or collectOutput's timeout.`
 
-/** A message for a call still waiting though each process it started answered. */
 const waitsOnNoProcess = (name: string, outcome: Silence) =>
   `${name} never ended though each process it started (${outcome.started.map((s) => `\`${s}\``).join(", ") || "none"}) answered at once: it waits on something that isn't a process. Give that wait a deadline.`
 

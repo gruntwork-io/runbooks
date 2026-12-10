@@ -12,7 +12,6 @@ import { type PathBrowse, pickPath } from "./pickPath.ts"
 const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
 const WORKING = "/work/sessions/1b9d6bcd"
 
-/** Picks a path for a field that takes it as `browse` says, against a main whose dialog answers `answer`. */
 const picking = (browse: PathBrowse, answer: unknown, folder: unknown = { folder: WORKING }) => {
   const main = fakeMain((tag) =>
     tag === "PickPath" ? answer : tag === "GetSessionFolder" ? folder : undefined,

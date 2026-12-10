@@ -16,8 +16,6 @@
  * ("shows the lists in an admonition's body with their bullets and
  * numbers") and electron/e2e/long-paths.spec.ts's admonition (a long path
  * wraps inside its box).
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -30,7 +28,6 @@ const testdata = (name: string) =>
 /** How long a confirmed note waits and fades (blocks/admonition/View.tsx: 250 and 1000), and half a second more. */
 const AFTER_FADE_MS = 250 + 1000 + 500
 
-/** The note of the block with id `id`. */
 const noteOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`).getByRole("note")
 
 /** The hides the settings file in `userDataDir` holds, once it holds any. */
@@ -77,7 +74,6 @@ test.describe("Admonition in the window", () => {
     expect(backgrounds).not.toContain("rgba(0, 0, 0, 0)")
     expect(new Set(backgrounds).size).toBe(4)
 
-    // An untitled note is headed by its type's name, and shows its markdown.
     const untitled = noteOf(page, "untitled")
     await expect(untitled.getByText("Info", { exact: true })).toBeVisible()
     await expect(untitled).toContainText("Billing applies.")
@@ -97,7 +93,6 @@ test.describe("Admonition in the window", () => {
     await expect(numbers).not.toHaveCSS("padding-left", "0px")
     await expect(untitled.getByText("You need:")).not.toHaveCSS("margin-bottom", "0px")
 
-    // A title and a description in markdown; the description in place of the markdown inside it.
     const described = noteOf(page, "described")
     await expect(described.locator("code")).toHaveText("formatted")
     await expect(described.getByRole("link", { name: "guide" })).toHaveAttribute(
@@ -177,7 +172,6 @@ test.describe("Admonition in the window", () => {
     await expect(first.page.getByText("This is your first time running this runbook.")).toHaveCount(
       0,
     )
-    // A note with no storageKey offers no such box.
     await expect(noteOf(first.page, "always").getByRole("checkbox")).toHaveCount(0)
     await expect
       .poll(() => hiddenIn(userDataDir))

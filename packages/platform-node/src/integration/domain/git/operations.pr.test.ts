@@ -50,10 +50,6 @@ const params: CreatePullRequestParams = {
 const openedPr = (p: PullRequestParams) =>
   Effect.succeed({ url: "https://github.com/acme/infra/pull/42", number: 42, branch: p.headBranch })
 
-// ---------------------------------------------------------------------------
-// runGitSteps: guard and resume
-// ---------------------------------------------------------------------------
-
 describe("runGitSteps", () => {
   it("resumes on the head branch when HEAD is already on it: no checkout -b, commits what is staged, pushes", async () => {
     const steps: string[] = []
@@ -272,10 +268,6 @@ describe("runGitSteps", () => {
     expect(steps).toEqual(["stageAll", "push"])
   })
 })
-
-// ---------------------------------------------------------------------------
-// A PR/MR that is already open for the head branch
-// ---------------------------------------------------------------------------
 
 describe("head branch with an open PR/MR", () => {
   // HEAD is still on the branch a PR/MR was opened from (e.g. "Create another"
@@ -522,10 +514,6 @@ describe("head branch with an open PR/MR", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// createPullRequest: labels
-// ---------------------------------------------------------------------------
-
 describe("createPullRequest labels", () => {
   const gitOk = {
     status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
@@ -604,10 +592,6 @@ describe("createPullRequest labels", () => {
     expect(logs.filter((l) => l.startsWith("Warning:"))).toEqual([])
   })
 })
-
-// ---------------------------------------------------------------------------
-// Real git: a retry after a failed push
-// ---------------------------------------------------------------------------
 
 /** Run git with deterministic config, independent of the machine's. */
 function git(cwd: string, ...args: string[]): string {
@@ -719,7 +703,6 @@ describe("createPullRequest retry (real git)", () => {
 
     expect(second).toMatchObject({ _tag: "Success", success: { number: 42 } })
     expect(logs).toContain("Resuming on existing branch runbook/123…")
-    // The commit from attempt 1 reached the remote.
     expect(git(remote, "show", "--name-only", "--format=", "runbook/123").trim()).toBe(
       "generated.tf",
     )
@@ -816,7 +799,6 @@ describe("createPullRequest retry (real git)", () => {
       expect(stderr).toContain("run this block again with runbook/123 as the Branch Name")
       expect(stderr).not.toContain("Git Push")
     }
-    // No second PR, nothing pushed, and HEAD where it was.
     expect(opened).toEqual(["runbook/123"])
     expect(git(remote, "branch", "--list", "runbook/124").trim()).toBe("")
     expect(git(work, "branch", "--list", "runbook/124").trim()).toBe("")

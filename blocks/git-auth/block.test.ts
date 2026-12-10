@@ -42,7 +42,6 @@ import {
   request,
 } from "./block.ts"
 
-/** A credential block's view, which GitAuth's is. */
 type GitAuthView = Extract<BlockView, { readonly class: "credential" }>
 type CredentialView = NonNullable<GitAuthView["credential"]>
 
@@ -583,11 +582,9 @@ describe("GitAuth's glab command, pasted", () => {
       },
     )
 })
-/** A form that asks for the provider, with no answer to start with. */
 const FORM = '<Form id="where">\n```yaml\n- name: GitProvider\n  type: string\n```\n</Form>'
 
 describe("GitAuth's props, as the parser reports them", () => {
-  /** Each configuration error in `runbook`, with its code, line, prop and message. */
   const errorsIn = (...blocks: ReadonlyArray<string>) =>
     configErrors(
       parseRunbook(blocks.join("\n\n"), REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }),
@@ -712,9 +709,8 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(String(filled)).toContain("it names http://gitlab.lab.example:8080, a GitLab instance")
   })
 
-  // The refusal of http:// before a value named the prop
-  // as written, and with it a credential the author wrote there, which
-  // reached the configuration error, the log, MCP and the window.
+  // A refusal naming the prop as written carries a credential the author wrote there into the
+  // configuration error, the log, MCP and the window.
   it("names an http:// instance that reads a value by its scheme and host alone, never a user, password, path, query or fragment written with it", () => {
     const SECRET = "FAKESECRET1234"
     const errors = errorsIn(
@@ -770,8 +766,6 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(pinned).toContain(`this block pins ${cut("HTTPS://")}: remove it`)
   })
 
-  // allowPlainHttp beside an https:// instance allowed
-  // nothing, silently, as it did on a block that pins none (60b63ec33).
   it("refuses allowPlainHttp where it would allow nothing: on a block that pins no GitLab instance, or beside one written over https://", () => {
     const errors = errorsIn(
       '<GitHubAuth id="a" title="t" allowPlainHttp />',
@@ -850,8 +844,8 @@ describe("GitAuth's props, as the parser reports them", () => {
     ).toEqual([])
   })
 
-  // Before the fix, such a host passed validate, and the
-  // instruction mode's glab login command, copied, ran what it held.
+  // Such a host reaches the instruction mode's glab login command, which, copied, runs what it
+  // holds.
   it("refuses an instance URL whose host holds a shell's characters or a user, as a GitHub host's", () => {
     const errors = errorsIn(
       '<GitLabAuth id="a" title="t" instanceUrl="https://a$(touch${IFS}x)`id`.example" />',
@@ -960,8 +954,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     ])
   })
 
-  // Each of these filled unchanged, and the
-  // block then pinned no provider, hideProviderSelect or not.
+  // Each of these fills unchanged, so the block would pin no provider, hideProviderSelect or not.
   it("refuses, as written, a provider whose {{ }} is not one value alone: a typo, a function, text beside it", () => {
     const errors = errorsIn(
       FORM,
@@ -1093,8 +1086,8 @@ describe("GitAuth's props, as the parser reports them", () => {
   })
 })
 
-// Before sign-in no approval is asked, so an
-// agent that chose a host would have sent the person's pending token there.
+// Before sign-in no approval is asked, so a host an agent chooses would get the person's pending
+// token.
 describe("an agent at GitAuth's host level, through the engine and the git provider", () => {
   it("refuses a host the block does not list, asking no host about the token the person typed", async () => {
     const checks: Array<readonly [GitProvider, string]> = []
@@ -1691,8 +1684,7 @@ describe("GitAuth's provider from a value", () => {
     })
   })
 
-  // `{{x}}` filled in passed as a provider
-  // still to come, and the block pinned none.
+  // `{{x}}` filled in reads as a provider still to come, so the block would pin none.
   it("resolving to a value that itself holds {{ }}, refuses it at provider, naming it", () => {
     const result = filledWith("{{x}}")
     if (result._tag !== "Failure") throw new Error("filled with {{x}}, the provider passed")
@@ -1956,7 +1948,6 @@ const throughEngine = <A>(
         if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
         const { session } = open.session
         yield* person.TrustSession({ session, hash: open.session.trust.hash })
-        /** The block's credential state once it is `tag`. */
         const once = (id: string, tag: string) =>
           Effect.gen(function* () {
             const block = blockId(id)

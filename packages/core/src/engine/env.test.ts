@@ -43,10 +43,6 @@ import { type EventEnvelope, type FileChange, LIMITS } from "./protocol.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
-// ---------------------------------------------------------------------------
-// Through the engine
-// ---------------------------------------------------------------------------
-
 /** The view of `block`, which the test made a task, as it is now. */
 const taskView = (rb: EnvSession, block: string) => Effect.map(rb.view(block), asTask)
 
@@ -186,7 +182,6 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
   /** What it says in the run's log. */
   const LOGGED = `${WHY.message} The run used the PATH from before.`
 
-  /** The `NoticesChanged` events of `events`, by block. */
   const noticesChanged = (events: ReadonlyArray<EventEnvelope>) =>
     events.flatMap(({ event }) => (event._tag === "NoticesChanged" ? [event.block] : []))
 
@@ -687,10 +682,6 @@ describe("a run's environment", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Its own env's values
-// ---------------------------------------------------------------------------
-
 /** A form whose region would run a command if a shell read it as code. */
 const CONFIG = [
   '<Form id="config">',
@@ -820,10 +811,6 @@ describe("a run's env values", () => {
     )
   })
 })
-
-// ---------------------------------------------------------------------------
-// The layers, and a credential source through its seam
-// ---------------------------------------------------------------------------
 
 const GIT = blockId("git")
 const value = (

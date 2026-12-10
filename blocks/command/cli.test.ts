@@ -16,7 +16,6 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on a runbook folder holding `files`, with `flags`. */
 const runbooksTest = (
   name: string,
   files: Record<string, string>,
@@ -159,7 +158,6 @@ describe("runbooks test, on a runbook of commands", () => {
   })
 })
 
-/** `text` in single quotes, for bash. */
 function shellQuoted(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`
 }

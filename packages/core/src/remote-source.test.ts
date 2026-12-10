@@ -647,10 +647,6 @@ describe("parseRemoteSource", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// resolveRef — picks the longest matching ref from `git ls-remote` output.
-// ---------------------------------------------------------------------------
-
 describe("resolveRef", () => {
   // ls-remote output: <sha>\t<refname>; refs/heads/<branch> or refs/tags/<tag>
   const refOutput = (names: string[]) => names.map((n, i) => `${"a".repeat(40)}${i}\t${n}`)
@@ -859,10 +855,6 @@ describe("resolveRef", () => {
     }
   })
 })
-
-// ---------------------------------------------------------------------------
-// GitHub Enterprise hosts (GHES / ghe.com)
-// ---------------------------------------------------------------------------
 
 describe("parseRemoteSource — GitHub enterprise hosts", () => {
   const parseWith = (url: string, githubHosts?: string[]) =>

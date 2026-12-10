@@ -307,7 +307,6 @@ describe("the walk", () => {
   it("keeps only the style that changes an element's own look in its own box", () => {
     const styled = (style: Record<string, string | number>) =>
       html(el("span", { style }, text("x")))
-    // Each property it keeps, and how React writes it.
     const kept: ReadonlyArray<readonly [string, string | number, string]> = [
       ["color", "red", "color:red"],
       ["background", "white", "background:white"],
@@ -545,7 +544,6 @@ describe("the walk", () => {
     expect(shown).toContain('<span class="unlinked">Markdown <section class="block"')
     expect(shown).toContain('<span class="unlinked">Reference <section class="block"')
     expect(shown).toContain('<details style="overflow:visible" open="">More <section class="block"')
-    // One that holds no block is drawn as written.
     expect(shown).toContain('<a href="https://example.com/plain">plain</a>')
     expect(shown).toContain("<del>old</del>")
     expect(shown).toContain('<abbr title="kept">A</abbr>')
@@ -591,7 +589,6 @@ describe("the walk", () => {
     expect(shown).toContain(
       `<span class="media" data-media="video">Video</span><source src="${ASSETS}/c.webm"/><section class="block"`,
     )
-    // One that holds no block keeps its children inside, as its fallback.
     expect(shown).toContain(`<video controls=""><source src="${ASSETS}/b.webm"/>Fallback.</video>`)
     expect(shown.match(/<section class="block"/g)).toHaveLength(4)
   })
@@ -769,7 +766,6 @@ describe("the walk", () => {
 })
 
 describe("the walk's marks", () => {
-  /** `word`, then a U+202E, a U+200B, a tab and a line break. */
   const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
   /** As prose and code draw it: the U+202E and the U+200B marks, its tab and line break kept. */
   const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
@@ -777,7 +773,6 @@ describe("the walk's marks", () => {
   const line = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
   /** As a tooltip says it: the U+202E and the U+200B written as marks, its tab and line break kept. */
   const tip = (word: string) => `${word}[U+202E]a[U+200B]b\tc\nd`
-  /** `tree`, drawn into an element. */
   const drawn = (tree: TreeNode) => {
     const box = globalThis.document.createElement("div")
     box.innerHTML = html(tree)

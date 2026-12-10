@@ -299,7 +299,6 @@ describe("openFromUrl", () => {
     cliStatus: unused,
     invalidateCache: unused,
   }
-  /** What a clone runs on, with `vcs` for its credentials. */
   const servicesOf = (vcs: VcsCredentialsShape) =>
     Layer.mergeAll(
       git,

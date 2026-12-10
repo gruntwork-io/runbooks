@@ -16,7 +16,6 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on a runbook folder holding `files`. */
 const runbooksTest = (name: string, files: Record<string, string>) => {
   const runbook = nodePath.join(folder, name)
   for (const [file, text] of Object.entries(files)) {

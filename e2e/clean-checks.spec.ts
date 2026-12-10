@@ -9,8 +9,6 @@
  * each of those two tests ends by marking its failure expected
  * (`test.fail()`), once all before it has passed: a launch or a step that
  * fails is then a failure of its own.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import { expect, expectCleanRunbook, test } from "./fixtures.ts"

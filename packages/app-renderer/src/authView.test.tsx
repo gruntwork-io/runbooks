@@ -163,7 +163,6 @@ const lived = (
   return { sent, move: (next: Record<string, unknown>) => rerender(view(next)) }
 }
 
-/** The view of `json`, as block `aws`, and each request its buttons and fields send. */
 const drawn = (json: Record<string, unknown>) => lived(json).sent
 
 /** What each action sent, by its tag and what it chose. */
@@ -253,7 +252,6 @@ describe("the common auth view", () => {
       "Local Profile",
       "AWS SSO",
     ])
-    // The block's default method is the tab it opens on.
     expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Local Profile")
     expect(
       Array.from(screen.getByLabelText(/^Profile/).querySelectorAll("option"), (o) => o.value),
@@ -372,7 +370,6 @@ describe("the common auth view", () => {
       screen
         .getAllByRole("option")
         .map((option) => [option.textContent, option.getAttribute("aria-checked")])
-    // The picker has no row that empties it.
     expect(options()).toEqual([
       ["us-east-1US East (N. Virginia)", "false"],
       ["us-west-2US West (Oregon)", "false"],
@@ -576,7 +573,6 @@ describe("the common auth view", () => {
           : [],
       )
     const select = () => screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
-    /** The row the closed select shows. */
     const closed = () => select().selectedOptions[0]?.textContent
 
     it("shows the choice an untouched field uses, which is its first, and signs in without the field until the person picks a row", async () => {
@@ -1037,7 +1033,6 @@ describe("the common auth view", () => {
     expect(secret.value).toBe("typed-secret-9c2e")
     await user.click(eye)
     expect([secret.type, eye.getAttribute("aria-pressed")]).toEqual(["password", "false"])
-    // A field that isn't secret has no such button.
     expect(screen.queryByRole("button", { name: /Access Key ID/ })).toBeNull()
     expect(block.sent).toEqual([])
   })
@@ -2160,7 +2155,6 @@ describe("the tenant rows of a signed-in block", () => {
   ]
   const READY = { _tag: "Ready", identity: IDENTITY, source: "env", reach: ROWS }
 
-  /** The rows' text, one per role, in order. */
   const rowsText = () =>
     Array.from(
       screen

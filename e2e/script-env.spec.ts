@@ -16,8 +16,6 @@
  * of an output stands in for. A value typed in place of an output its
  * block hasn't given goes in a password box and stays hidden, as a form's
  * does, since the output may be a secret, where the old one showed it.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -46,7 +44,6 @@ test.describe("A block's env in the window", () => {
     const check = print.getByRole("button", { name: "Check", exact: true })
     const field = env.getByLabel("Value for fetch_title.title")
 
-    // Before fetch-title runs, the chip names the output the block waits for.
     const waiting = env.getByRole("button", {
       name: "fetch_title.title: Waiting for fetch_title to run.",
     })
@@ -74,7 +71,6 @@ test.describe("A block's env in the window", () => {
       "Title: Typed by hand",
     )
 
-    // Reset goes back to the output: it waits for fetch-title, then shows its title.
     await env.getByRole("button", { name: "Reset fetch_title.title" }).click()
     await expect(env.locator("dd")).toHaveText(["fetch_title.title waits for fetch_title"])
     await fetch.getByRole("button", { name: "Run", exact: true }).click()
@@ -83,7 +79,6 @@ test.describe("A block's env in the window", () => {
     await expect(linked).toBeVisible()
     await expect(env.locator("dd")).toHaveText([TITLE])
 
-    // The box for that long title stays inside the block; Escape drops it and brings the chip back.
     await linked.click()
     await expect(field).toBeFocused()
     const [fieldBox, printBox] = await Promise.all([field.boundingBox(), print.boundingBox()])
@@ -106,8 +101,6 @@ test.describe("A block's env in the window", () => {
     const gone = page.locator("#runbook-block-title_is_gone")
     const check = print.getByRole("button", { name: "Check", exact: true })
 
-    // Before fetch-title runs, print-title says it waits for it, and can't run. Its env names
-    // the output it waits for, and links to fetch-title.
     await expect(print.locator(".block-blockers").getByRole("listitem")).toHaveText([
       "fetch_title to run successfully",
     ])
@@ -125,7 +118,6 @@ test.describe("A block's env in the window", () => {
     // Its env shows the title as data before the run.
     await expect(env.locator("dd")).toHaveText([TITLE])
 
-    // print-title prints the title as it got it, and gives it back as its output.
     await check.click()
     await expect(print.locator(".block-status")).toHaveText("Done")
     await expect(print.getByLabel("Log output", { exact: true })).toContainText(`Title: ${TITLE}`)
@@ -133,7 +125,6 @@ test.describe("A block's env in the window", () => {
     await expect(outputs.locator("dt")).toHaveText(["title"])
     await expect(outputs.locator("dd")).toHaveText([TITLE])
 
-    // The long title wraps inside the block, not past it.
     const [outputsBox, printBox] = await Promise.all([outputs.boundingBox(), print.boundingBox()])
     if (outputsBox === null || printBox === null)
       throw new Error("the outputs or the block has no box")

@@ -17,8 +17,6 @@
  * block's outputs; and a frame inside it sets none. With this version's
  * changes: a sensitive value reaches the page `<redacted>`, the outputs
  * come once the page set every one, and Reload withdraws them.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -30,7 +28,6 @@ import { expect, expectCleanRunbook, recordBrowserOpens, test, trust } from "./f
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "iframe", "testdata", name))
 
-/** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /**
@@ -136,7 +133,6 @@ test.describe("Iframe in the window", () => {
     await expect(frame).toHaveCSS("height", "600px")
     await expect.poll(() => laidOutHeight(frame)).toBe(600)
     await expect(docs.getByText(GATE)).toHaveCount(0)
-    // The other frames are still held back.
     await expect(blockOf(page, "half").getByText(GATE)).toBeVisible()
 
     // Reload mounts a new frame for the same page.
@@ -258,14 +254,12 @@ test.describe("Iframe in the window", () => {
     await expect(show).toHaveAttribute("data-outcome", "success")
     await expect(show).toContainText("Deploying to eu-west-1, zone b")
 
-    // The page gets the values again once they change.
     const config = blockOf(page, "deploy_config")
     await config.getByRole("textbox", { name: /^Environment/ }).fill("production")
     await config.getByRole("button", { name: "Submit" }).click()
     await expect
       .poll(sent, { message: "the values again, once they change" })
       .toBe('{"environment":"production","token":"<redacted>"}')
-    // And when it asks.
     await inPicker(
       'document.getElementById("inputs").textContent = "asked"; parent.postMessage({ type: "runbooks:get-inputs" }, "*")',
     )
@@ -320,7 +314,6 @@ test.describe("Iframe in the window", () => {
     await expect(errorsOf("not_a_list")).toContainText(
       "a list of the names of the outputs the page sets",
     )
-    // Nothing of a misconfigured frame is drawn: no gate, no link.
     await expect(blockOf(page, "plain_http").getByText(GATE)).toHaveCount(0)
 
     const fine = blockOf(page, "fine")

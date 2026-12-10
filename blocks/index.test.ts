@@ -99,13 +99,11 @@ const READS_SECRET = {
   fileBytes: new Map(),
 }
 
-/** Each file under `folder`, by its path from it. */
 const filesUnder = (folder: string) =>
   readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((name) =>
     statSync(path.join(folder, name)).isFile(),
   )
 
-/** Each folder under `folder`, by its path from it. */
 const foldersUnder = (folder: string) =>
   readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((name) =>
     statSync(path.join(folder, name)).isDirectory(),
@@ -123,7 +121,6 @@ interface TestdataBlock {
   readonly files: ReadonlyMap<string, string>
 }
 
-/** Each block in each runbook of the blocks' testdata, as the parser reads it. */
 async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
   const found: TestdataBlock[] = []
   for (const runbook of TESTDATA) {
@@ -178,7 +175,6 @@ const namesOf = (classes: ReadonlyArray<AnyBlock["class"]>) =>
     )
     .sort()
 
-/** Every task and credential block in the registry, by name. */
 const INSTRUCTED = namesOf(["task", "credential"])
 
 describe("every block's instruction", () => {
@@ -245,7 +241,6 @@ const typesOf = (node: TreeNode | undefined): unknown =>
     ? "nested too deep"
     : { type: node.type, children: ("children" in node ? (node.children ?? []) : []).map(typesOf) }
 
-/** Every credential block in the registry, by name. */
 const CREDENTIAL = namesOf(["credential"])
 
 /** Whether a props schema is a struct's (a schema is a function with `fields`), whose fields the test fills one at a time. */

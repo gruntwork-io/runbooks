@@ -45,7 +45,6 @@ const userData = () => path.join(folder, "user data")
 const endpointFile = () => path.join(userData(), ENDPOINT_FILE)
 const headersFile = () => path.join(userData(), HEADERS_FILE)
 
-/** Waits until `holds`, or fails after two seconds. */
 async function until(holds: () => boolean, what: string) {
   for (let i = 0; i < 200; i++) {
     if (holds()) return
@@ -54,7 +53,6 @@ async function until(holds: () => boolean, what: string) {
   throw new Error(`Still not ${what} after two seconds`)
 }
 
-/** The endpoint the app's file names, once it names one. */
 async function endpoint(): Promise<AgentEndpoint> {
   await until(() => existsSync(endpointFile()), "listening")
   return JSON.parse(readFileSync(endpointFile(), "utf8")) as AgentEndpoint
@@ -148,7 +146,6 @@ describe("the app's agent access", () => {
         expect([existsSync(endpointFile()), existsSync(headersFile())]).toEqual([false, false])
         await Bun.sleep(100)
         expect(existsSync(endpointFile())).toBe(false)
-        // Off.
         expect(views).toEqual([{ _tag: "NotListening" }])
         const off = views.length
 
@@ -215,7 +212,6 @@ describe("the app's agent access", () => {
           expect(await waiting).toBe("ended")
           await until(() => !existsSync(endpointFile()), "stopped")
           expect(existsSync(headersFile())).toBe(false)
-          // Said once it has stopped.
           await until(() => views.at(-1)?._tag === "NotListening", "told it stopped")
           const refused = await fetch(first.url, { method: "POST", headers: first.headers }).catch(
             (error: { readonly code?: string }) => error.code,
@@ -264,7 +260,6 @@ describe("the app's agent access", () => {
             // The platform's words: Node's and Bun's differ, but each names the port.
             reason: expect.stringContaining(String(port)),
           })
-          // Off again, nothing listens, and nothing is wrong.
           await person(access(false))
           await until(() => views.at(-1)?._tag === "NotListening", "told it is off")
         },

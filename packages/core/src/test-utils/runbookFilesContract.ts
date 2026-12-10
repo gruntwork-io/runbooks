@@ -73,7 +73,6 @@ interface Loaded {
 const manyFiles = (folder: string, count: number): Tree =>
   Object.fromEntries(Array.from({ length: count }, (_, i) => [`${folder}/f${i}`, `f${i}`]))
 
-/** A path `depth` folders below `folder`. */
 const nested = (folder: string, depth: number): string =>
   [folder, ...Array.from({ length: depth }, (_, i) => `d${i + 1}`)].join("/")
 
@@ -254,8 +253,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         expect(file.hash).not.toBe(folder.hash)
       })
 
-      // Leaving out every
-      // dotfile, or only `.git`, failed no test.
+      // Leaving out every dotfile, or only `.git`, fails no other test.
       it("gives a run each file's text under its path, dotfiles too, and leaves out each version control folder", async () => {
         const kept = {
           "templates/.config/lint.yml": "rules: []\n",
@@ -538,7 +536,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
     })
 
     describe("refuses a script file that is not text, at the prop", () => {
-      /** Loads a runbook whose one block runs `scripts/a.sh`, holding `content`, as its script. */
       const script = (content: string | Uint8Array) =>
         load({ "scripts/a.sh": { kind: "file", content } }, "scripts/a.sh", undefined, "Sh")
 

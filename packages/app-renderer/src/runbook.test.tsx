@@ -53,7 +53,6 @@ const paragraph = (value: string) => ({ type: "paragraph", children: [{ type: "t
 const page = (fields: Record<string, unknown> = {}) =>
   renderToStaticMarkup(<Runbook session={session} document={document(fields)} />)
 
-/** The settings as the engine sends them, instruction mode `on`. */
 const settingsWith = (on: boolean) =>
   Schema.decodeUnknownSync(Settings)({
     theme: "system",
@@ -67,7 +66,6 @@ const settingsWith = (on: boolean) =>
     hiddenInRunbooks: [],
   })
 
-/** A task block with `id`, at `index`, as the document places it. */
 const taskAt = (index: number, id: string) => ({
   _tag: "Configured",
   index,
@@ -80,7 +78,6 @@ const taskAt = (index: number, id: string) => ({
   effects: [],
 })
 
-/** The window following a session as `live` shows it. */
 const followingWith = (live: Live): Following => {
   const store = makeLiveStore()
   store.set(live)

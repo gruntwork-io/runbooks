@@ -17,8 +17,6 @@
  * keeps the empty clone; the next asks "This repository has no commits
  * yet"; Create default branch pushes one empty commit to main and finishes
  * the clone, with its outputs, and the block after it works in the clone.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -95,7 +93,6 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
     )
     await expect(clone.getByLabel("Outputs", { exact: true })).toHaveCount(0)
 
-    // The next asks about it.
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     const question = clone.getByRole("region", { name: "This repository has no commits yet" })
     await expect(question.locator("p")).toHaveText([
@@ -116,7 +113,6 @@ test.describe("GitClone of a repository with no commits, in the window", () => {
     await expect(clone.getByLabel("Log output", { exact: true })).toContainText(
       `Created the default branch main of ${GIT_URL}: one empty commit, "Initial commit", pushed to origin.`,
     )
-    // origin has its default branch: the one empty commit.
     expect(git(origin, "log", "--format=%s", "main")).toBe("Initial commit")
     // The block holds no token, and its URL is on git.example.com, so GitHub wasn't asked for org_id and repo_id.
     await clone.getByRole("button", { name: "View Outputs (3)" }).click()

@@ -13,7 +13,6 @@ const { AdmonitionView } = await import("./View.tsx")
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 afterEach(cleanup)
 
-/** Nothing hidden in the runbook, and hiding asks nothing. */
 const NOTHING_HIDDEN: Parameters<typeof AdmonitionView>[0]["hidden"] = {
   has: () => false,
   hide: () => {},
@@ -58,7 +57,6 @@ describe("Admonition's view", () => {
     expect(drawn(both)).toContain(
       '<div class="mb-2 font-bold">**Careful**</div><div>_It costs._</div>',
     )
-    // An empty title, filled or written, is the type's name, whatever its tree.
     expect(drawn({ type: "warning", title: "" }, undefined, NOTHING_HIDDEN, formatted)).toContain(
       '<div class="mb-2 font-bold">Warning</div>',
     )
@@ -90,7 +88,6 @@ describe("Admonition's view", () => {
     const markdown =
       /<div class="mb-2 font-bold">Info<\/div><div class="[^"]*"><p>Read the pricing page.<\/p><\/div>/
     expect(drawn({ type: "info" }, "Read the pricing page.")).toMatch(markdown)
-    // An empty description, filled or written, shows the markdown.
     expect(drawn({ type: "info", description: "" }, "Read the pricing page.")).toMatch(markdown)
   })
 
@@ -168,12 +165,10 @@ describe("Admonition's view as a confirmed note fades", () => {
   beforeEach(() => jest.useFakeTimers())
   afterEach(() => jest.useRealTimers())
 
-  /** Lets `ms` milliseconds pass: each timer due by then runs. */
   const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))
   const note = () => screen.queryByRole("note")
   const faded = () => note()?.classList.contains("opacity-0")
 
-  /** Draws the note with `hidden`, ticks "Don't show me this again", and confirms it. */
   const confirmed = (hidden: Parameters<typeof AdmonitionView>[0]["hidden"]) => {
     render(
       <AdmonitionView props={WELCOME} markdown={{}} hidden={hidden}>

@@ -39,8 +39,6 @@
  * git, in make_checkout's script and in GitClone, reads no config of the
  * person's, as in the old spec: a global `url.<base>.insteadOf` would change
  * what `git remote get-url origin` gives, and so the log.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

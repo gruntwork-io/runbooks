@@ -246,7 +246,6 @@ const SETTLE_MILLIS = 8_000
 const STILL_MILLIS = 400
 /** The exit code a script ends with to warn, as a Check or a Finish takes it. */
 const WARNING_EXIT = 2
-/** The most pages the guard moves through in one runbook. */
 const MAX_PAGES = 12
 
 /**
@@ -413,7 +412,6 @@ function drawn(
       })
       const raw = new Set<string>()
       const shown: string[] = []
-      /** What the window draws now, a page and its portals, and its title, under `phase`. */
       const labels = [
         ...document.labels,
         ...RUN_LABELS,
@@ -424,6 +422,7 @@ function drawn(
         ...(provider === "missingTool" ? TOOL_LABELS : []),
         ...WATCH_LABELS,
       ]
+      /** What the window draws now, a page and its portals, and its title, under `phase`. */
       const scan = (phase: string) => {
         for (const place of rawIn(body, labels)) raw.add(`${phase}: ${place}`)
         const found = new Set<string>()

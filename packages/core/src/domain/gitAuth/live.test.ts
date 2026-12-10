@@ -81,7 +81,6 @@ const signInKind = async (provider: Awaited<ReturnType<typeof opened>>, at: "git
     onSome: (error) => error.kind,
   })
 
-/** The token every sign-in here gives. */
 const TOKEN = "fake-token-0001"
 
 /** The error a token sign-in at `provider`'s default host ends with, if any. */

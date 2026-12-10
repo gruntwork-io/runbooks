@@ -56,16 +56,13 @@ import { stringsIn } from "../credential/plugin.ts"
 import { isOwnerOnly, prepareStateDir } from "../credential/stateDir.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 
-/** A name a shell can set. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** The shortest value the suite hides from what it reports, as the credential client looks for a secret. */
 const MIN_HIDDEN = 8
 /** A run of the characters tokens, keys and paths are made of. */
 const TOKEN_RUN = new RegExp(`[A-Za-z0-9+/=_.~-]{${MIN_HIDDEN},}`, "g")
-/** What stands for a hidden value in a report. */
 const HIDDEN = "[hidden]"
-/** What `${HOME}` in a scenario stands for: the case's HOME. */
 const HOME_VARIABLE = "${HOME}"
 
 /** A case's name, printed as part of a test's: one line, no space at either end. */
@@ -105,7 +102,6 @@ const homePathIssue = (file: string) =>
     ? undefined
     : "a path relative to the case's HOME, its parts split by /, none of them empty, . or .."
 
-/** What a case sets up before its provider starts. */
 const setupFields = {
   /**
    * Merged over the case's environment, the one the provider runs with.
@@ -192,7 +188,6 @@ const hiddenIn = (given: ReadonlyArray<string>): ReadonlyArray<string> =>
 const hide = (text: string, hidden: ReadonlyArray<string>) =>
   hidden.reduce((shown, value) => shown.replaceAll(value, HIDDEN), text)
 
-/** The scenarios as the name check reads them. */
 interface GivenScenarios {
   readonly invalidSignIns: ReadonlyArray<Given>
   readonly waitingSignIn: Given
@@ -207,7 +202,6 @@ interface GivenScenarios {
   }
 }
 
-/** Every value any entry of the scenarios gives that may be secret. */
 const givenByScenarios = (scenarios: GivenScenarios): ReadonlyArray<string> => {
   const { account } = scenarios
   return [
@@ -444,7 +438,6 @@ const kindOf = <A>(effect: Effect.Effect<A, CredentialError>) =>
 const duplicatesOf = (names: ReadonlyArray<string>) =>
   names.filter((name, index) => names.indexOf(name) !== index)
 
-/** What a case set up, for the case to use and check. */
 interface CaseContext {
   readonly provider: CredentialProvider
   readonly files: FileSystemShape
@@ -620,7 +613,6 @@ const signedOutProblems = (context: CaseContext) =>
     return [...problems, ...(yield* context.homeChanged)]
   })
 
-/** `signIn` with `${HOME}` in its fields as the case's HOME. */
 const expandedSignIn = (signIn: ContractSignIn, expand: (text: string) => string) => ({
   ...signIn,
   fields: Object.fromEntries(
@@ -708,7 +700,6 @@ const signInCases = (
   ]
 }
 
-/** A detection source as the engine passes it. */
 const resolvedSource = (
   source: ContractSource,
   expand: (text: string) => string,
@@ -732,7 +723,6 @@ const resolvedSource = (
   }
 }
 
-/** The pin case: a sign-in whose pins the login cannot reach answers pinMismatch. */
 const pinMismatchCase = (subject: CredentialSubject, signIn: ContractSignIn) => ({
   name: "answers pinMismatch for a pin the login cannot reach",
   problems: () =>
@@ -751,7 +741,6 @@ const pinMismatchCase = (subject: CredentialSubject, signIn: ContractSignIn) => 
     ),
 })
 
-/** The requirement case: a sign-in whose requirements the login does not meet answers requirementNotMet, naming what is unmet. */
 const requirementNotMetCase = (subject: CredentialSubject, signIn: ContractSignIn) => ({
   name: "answers requirementNotMet, saying what is unmet",
   problems: () =>
@@ -863,7 +852,6 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
   const giveUpAfter = scenarios.giveUpAfterMillis ?? 1_000
   const checks = scenarios.reach
 
-  /** Runs `use` on a fresh provider, its state folder made owner-only first. */
   const withProvider = <A>(
     reach: Reach,
     use: (

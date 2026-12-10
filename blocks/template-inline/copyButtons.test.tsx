@@ -18,11 +18,9 @@ afterEach(() => jest.useRealTimers())
 
 const decode = Schema.decodeUnknownSync(RenderedFile)
 
-/** The view of the file the engine rendered, `file`, as its view data. */
 const draw = (file: unknown) =>
   render(<TemplateInlineView viewData={{ _tag: "Read", data: decode(file) }} />)
 
-/** The view while the engine reads the file. */
 const drawReading = () => render(<TemplateInlineView viewData={{ _tag: "Reading" }} />)
 
 const button = (name: string) => screen.getByRole("button", { name })
@@ -31,7 +29,6 @@ const checked = (name: string) => button(name).querySelector(".lucide-check") !=
 /** Clicks `name`, and lets the copy it makes end. */
 const click = (name: string) => act(async () => void fireEvent.click(button(name)))
 
-/** Lets `ms` milliseconds pass: each timer due by then runs. */
 const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))
 
 describe("TemplateInline's copy buttons", () => {
@@ -44,7 +41,6 @@ describe("TemplateInline's copy buttons", () => {
     expect(checked("Copy raw file")).toBe(true)
     expect(button("Copy raw file").title).toBe("Copied!")
     expect(screen.getByRole("status", { name: "Copy raw file" }).textContent).toBe("Copied!")
-    // The other button says nothing of it.
     expect(checked("Copy local path")).toBe(false)
     expect(button("Copy local path").title).toBe("Copy local path")
 

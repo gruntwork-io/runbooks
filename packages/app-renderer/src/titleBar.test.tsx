@@ -363,7 +363,6 @@ describe("the session's name", () => {
     await barOf(main, { name: "brave-badger" })
     await user.click(nameButton())
     expect(document.activeElement).toBe(field())
-    // Typed over the selected name.
     await user.keyboard("Prod Deploy")
     expect(field()).toHaveProperty("value", "prod deploy")
     await user.keyboard("{Enter}")
@@ -487,7 +486,6 @@ describe("the copy buttons", () => {
     Reflect.deleteProperty(navigator, "clipboard")
   })
 
-  /** A main that answers `GetSessionFolder` with `answer`. */
   const folderMain = (answer: unknown = { folder: FOLDER }) =>
     fakeMain((tag) => (tag === "GetSessionFolder" ? answer : undefined))
   const button = (name: string) => screen.getByRole("button", { name })

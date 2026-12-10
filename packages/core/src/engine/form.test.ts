@@ -60,7 +60,6 @@ const NONE: FormSources = {
 /** The form `spec` makes, which a test expects to have no problems. */
 const formOf = (spec: FormSpec) => Result.getOrThrow(makeForm(spec))
 
-/** The problems `makeForm` finds in `spec`, or none. */
 const problemsOf = (spec: FormSpec) =>
   Result.match(makeForm(spec), { onSuccess: () => [], onFailure: (problems) => problems })
 
@@ -74,10 +73,8 @@ const field = (
     | Omit<Extract<ToyField, { readonly type: "string" }>, "name" | "type"> = {},
 ): ToyField => ({ name, type: "string", ...rest })
 
-/** A length rule from `min` to `max`. */
 const length = (min: number, max: number) => LengthRule.make({ kind: "length", min, max })
 
-/** Options `values`, written out. */
 const listed = (...values: [string, ...Array<string>]) => ({ _tag: "Listed" as const, values })
 
 describe("a form's order", () => {
@@ -821,7 +818,6 @@ const given = (form: Form, sources: FormSources = NONE) =>
     Array.from(valuesOf(form, sources), ([name, value]) => [name, Redacted.value(value)]),
   )
 
-/** The view of the field `name`. */
 const viewOf = (form: Form, name: string, sources: FormSources = NONE) =>
   fieldViews(form, sources).find((view) => view.name === name)
 

@@ -247,7 +247,6 @@ const checkout = defineTask({
   instruction: () => [],
 })
 
-/** What a fake client was asked: the call, its arguments, and the token and host it was sent. */
 interface Call {
   readonly call: string
   readonly token: string
@@ -278,7 +277,6 @@ interface Lookups {
   readonly wire: (reply: unknown) => string
 }
 
-/** The runbook: each account's login, each repository's Clone, and the page's blocks. */
 const runbook = (): string =>
   [
     ...(Object.keys(ACCOUNTS) as Array<Account>).map((id) => `<ForgeLogin id="${id}" />`),
@@ -1020,7 +1018,6 @@ describe("GitPullRequest's lookup, for GitLab's token", () => {
 
 const CHANGES = { _tag: "Changes" } as const
 
-/** A tracked file's line counts, as git gives them. */
 const tracked = (path: string, [additions, deletions]: [number, number]) => ({
   path,
   additions,

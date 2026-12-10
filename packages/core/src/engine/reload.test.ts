@@ -96,10 +96,10 @@ const gated =
       Effect.andThen(Deferred.succeed(gate.taken, undefined), Deferred.await(gate.open)),
     )
 
-/** The toy registry, with `<Run>` running the script its `command` names (nothing, for none). */
 /** When each render of a `Written`'s files started, in milliseconds. */
 const renderedAt: number[] = []
 
+/** The toy registry, with `<Run>` running the script its `command` names (nothing, for none). */
 const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   ...TOY_REGISTRY,
   Run: defineTask({
@@ -280,7 +280,6 @@ const opened = Effect.gen(function* () {
     reset: (block: string) => engine.resetBlock(target(block)),
     wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5000 }),
     block: (block: string) => engine.getBlock(target(block)),
-    /** The block's status now. */
     status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
     /** The view of a block the test made a task. */
     task: (block: string) => Effect.map(engine.getBlock(target(block)), asTask),
@@ -2419,6 +2418,8 @@ describe("a reload that starts every block over", () => {
     expect(reloaded).toEqual(fresh)
   })
 
+  /** What a template that renders until the next reload calls. */
+  const SLOW = "slow"
   /**
    * A block of each kind a session holds state for, at `version`, with
    * `suffix` on each id: a form, and one whose field's default renders
@@ -2427,8 +2428,6 @@ describe("a reload that starts every block over", () => {
    * form, a task whose script is a file and whose env reads an output, and
    * one an agent runs; then a fence, a snippet, and `extra` notes.
    */
-  /** What a template that renders until the next reload calls. */
-  const SLOW = "slow"
   const everyStoreAt = (version: number, suffix: string, extra = 0) =>
     runbookOf(
       formOf(`form${suffix}`, [`region${version}`]),

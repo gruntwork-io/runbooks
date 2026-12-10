@@ -13,7 +13,6 @@ import { LEGACY_FILES, MAX_LEGACY_FILE_BYTES } from "./legacySettings.ts"
 import type { SettingsChange, SettingsView } from "./protocol.ts"
 import { DEFAULT_SETTINGS, SettingsStore } from "./settings.ts"
 
-/** Today's app's data folder. */
 const LEGACY = "/legacy"
 const at = (name: string) => `${LEGACY}/${name}`
 

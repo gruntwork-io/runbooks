@@ -17,7 +17,6 @@ const folder = nodeFs.realpathSync(
 )
 afterAll(() => nodeFs.rmSync(folder, { recursive: true, force: true }))
 
-/** `runbooks test` on the runbook folder `runbook`. */
 const runbooksTest = (runbook: string) => {
   const home = nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))

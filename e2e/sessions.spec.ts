@@ -41,8 +41,6 @@
  * Support" has: every session's folder, and so every script's $PWD, has
  * one. So each launch passes its own --user-data-dir, through
  * `defaultUserData`, which leaves out the fixture's.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -118,7 +116,6 @@ echo "reply to $GREETING"
 /** Lets Linux's hardcoded key encrypt, where there is no secret service (saved-sessions.spec.ts). */
 const INSECURE_KEY = { RUNBOOKS_TEST_INSECURE_SESSION_KEY: "1" }
 
-/** A block of the runbook the window shows. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 test.describe("Saved sessions", () => {
@@ -214,14 +211,12 @@ test.describe("Saved sessions", () => {
     return pwdIn(log)
   }
 
-  /** The session name the window shows. */
   async function sessionName(page: Page): Promise<string> {
     const name = page.getByTestId("session-name")
     await expect(name).toHaveText(/^[a-z]+-[a-z]+$/)
     return name.innerText()
   }
 
-  /** Opens the Sessions dialog from the header's menu. */
   async function openSessions(page: Page) {
     await page.getByRole("button", { name: "Menu" }).click()
     await page.getByRole("menuitem", { name: "Switch Session…" }).click()
@@ -263,7 +258,6 @@ test.describe("Saved sessions", () => {
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
-      // The folder button next to the name copies that directory.
       await first.page.getByRole("button", { name: "Copy session directory" }).click()
       await expect(first.page.getByRole("tooltip")).toHaveText("Session directory copied")
       expect(await first.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(sessionDir)
@@ -288,7 +282,6 @@ test.describe("Saved sessions", () => {
     } finally {
       await second.app.close()
     }
-    // The runbook's folder got nothing but what the test put there.
     expect(fs.readdirSync(runbookDir).sort()).toEqual([
       "runbook.mdx",
       "save.sh",
@@ -423,7 +416,6 @@ test.describe("Saved sessions", () => {
     const second = await launchApp(terminalDir("project"), [historyDir])
     try {
       await expectRunbook(second.page, "History runbook")
-      // The form has what was typed, and is still submitted.
       await expect(greetingField(second.page)).toHaveValue("bonjour")
       const config = blockOf(second.page, "config")
       await expect(config.locator(".block-status")).toHaveText("Done")
@@ -444,7 +436,6 @@ test.describe("Saved sessions", () => {
         "greeting",
       ])
 
-      // The script that reads the output runs without the first running again.
       const reply = await run(second.page, "reply")
       await expect(reply.getByLabel("Log output", { exact: true })).toContainText(
         "reply to bonjour",
@@ -677,17 +668,14 @@ test.describe("Saved sessions", () => {
 
       await resetFromMenu(first)
 
-      // The title bar shows the session that replaced the first one.
       await expect(first.page.getByTestId("session-name")).not.toHaveText(firstName)
       secondName = await sessionName(first.page)
 
-      // The blocks start over: the earlier run's output is gone.
       await expect(blockOf(first.page, "show").getByText("saved=from-first-run")).toHaveCount(0)
       await expectRunbook(first.page)
       secondDir = await showSession(first.page, "unset")
       expect(path.dirname(secondDir)).toBe(sessionDirs)
       expect(secondDir).not.toBe(firstDir)
-      // The session it replaced keeps its directory.
       expect(fs.existsSync(path.join(firstDir, "work"))).toBe(true)
     } finally {
       await first.app.close()
@@ -779,7 +767,6 @@ test.describe("Saved sessions", () => {
       await expect(finish.locator(".block-status")).toHaveText("Done")
       await expect(finish.getByText("Next: tell your team.")).toBeVisible()
 
-      // The Sessions dialog has the session as finished.
       const dialog = await openSessions(first.page)
       await expect(sessionButton(dialog, finishedName)).toContainText("Finished")
     } finally {
@@ -867,7 +854,6 @@ test.describe("Saved sessions", () => {
       await expect(historyHeading(page)).toBeVisible({ timeout: 60_000 })
       await expect(page.getByRole("heading", { name: "Session runbook" })).toHaveCount(0)
       expect(await sessionName(page)).toBe(name)
-      // The session's history is back: the script that ran shows its run.
       await expect(blockOf(page, "greet").locator(".block-status")).toHaveText("Done")
     } finally {
       await app.close()

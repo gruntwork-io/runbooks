@@ -114,7 +114,6 @@ export interface Ended {
   readonly output: string
 }
 
-/** How long a launch that opens no window may take to end. */
 const ENDED_WITHIN = 30_000
 
 /**

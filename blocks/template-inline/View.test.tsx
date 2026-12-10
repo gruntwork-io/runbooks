@@ -28,10 +28,8 @@ const drawnWith = (viewData: unknown, blockers?: (by: ReadonlyArray<unknown>) =>
   )
 }
 
-/** The view of the file the engine rendered, `file`. */
 const drawn = (file: unknown) => drawnWith({ _tag: "Read", data: file })
 
-/** The text of each line the view numbers, as its number and its text. */
 const linesOf = (html: string) =>
   Array.from(
     html.matchAll(
@@ -45,7 +43,6 @@ describe("TemplateInline's view", () => {
     expect(drawnWith(undefined)).toContain("Trust this runbook to see this file rendered.")
   })
 
-  // Instruction mode asks for no trust: no prompt on the page offers it.
   it("draws its bar on the panel's tint, in the panel's gray, as today's CodeFileHeader does, so a dark theme darkens it", () => {
     const html = drawn({ _tag: "Rendered", file: "a.txt", text: "a" })
     const bar = /<div class="([^"]*)"><div class="flex min-w-0/.exec(html)?.[1]?.split(" ") ?? []
@@ -54,6 +51,7 @@ describe("TemplateInline's view", () => {
     expect(bar).not.toContain("bg-muted")
   })
 
+  // Instruction mode asks for no trust: no prompt on the page offers it.
   it("in instruction mode, before any view data, says the file renders only in a session trusted before, and draws its template as written", () => {
     const html = renderToStaticMarkup(
       <TemplateInlineView

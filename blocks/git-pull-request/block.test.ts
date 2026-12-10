@@ -480,11 +480,6 @@ describe("GitPullRequest's instruction", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The run, against a repository the test makes up and the providers' APIs
-// as stand-ins.
-// ---------------------------------------------------------------------------
-
 /** The repository the run opens the request from. */
 interface Repo {
   /** origin's URL; none: the repository has no origin. */
@@ -2384,14 +2379,10 @@ describe("GitPullRequest's run", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Two requests on one page, in a session of the engine. Before main's #669,
-// its second PR/MR block showed the first one's log, error, status and
-// request, and registered its outputs: the blocks shared one IPC channel.
-// This app's page talks to the engine over one channel too, but each
-// event names its block, and a log line its run, so it carries none of
-// #669's fix: these tests show each block keeps its own.
-// ---------------------------------------------------------------------------
+// Two requests on one page, in a session of the engine: a second PR/MR block
+// shows its own log, error, status and request, not the first one's, and
+// registers its own outputs. The page talks to the engine over one channel,
+// but each event names its block, and a log line its run.
 
 describe("Two GitPullRequest blocks on one page", () => {
   /** Each block's repository, the folder its Clone makes, and the branch it opens its request from. */
@@ -2539,10 +2530,8 @@ describe("Two GitPullRequest blocks on one page", () => {
     )
   }
 
-  /** What GitHub says when a create in `fails` fails. */
   const FAILURE = "pr-platform's create broke, 9f2d"
 
-  /** The text of each line of a block's latest run, as its view shows it. */
   const linesOf = (view: BlockView) => asTask(view).log?.lines.map((line) => line.text) ?? []
 
   it("each shows only its own log, status, request and outputs, the second started while the first runs", async () => {

@@ -110,7 +110,6 @@ const engineOf = async (main: FakeMain): Promise<EngineClient> => {
   return Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
 }
 
-/** The window over `main`, with its own commands, as the page makes it. */
 async function windowOver(main: FakeMain) {
   const engine = await engineOf(main)
   const Window = () => {
@@ -172,7 +171,6 @@ async function downloading(run: () => Promise<void>) {
   }
 }
 
-/** The names of the files in the zip `bytes` hold. */
 const filesIn = async (bytes: Promise<ArrayBuffer>) =>
   Object.keys((await JSZip.loadAsync(await bytes)).files)
 

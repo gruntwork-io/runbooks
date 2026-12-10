@@ -8,7 +8,6 @@ import { installEmbedRelay, type RelayIpc, type RelayWindow } from "./embedRelay
 
 const ORIGIN = "runbook-asset://r0123456789abcdef0123456789abcdef"
 
-/** A guest's window and `ipcRenderer` with the relay installed, and what passes through it. */
 function relayedGuest() {
   const listeners: Array<(event: { source: unknown; data: unknown }) => void> = []
   const postedToPage: Array<readonly [unknown, string]> = []

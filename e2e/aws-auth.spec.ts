@@ -22,8 +22,6 @@
  * focus; it is the iframe block's check. kitchen-sink.spec.ts's list of
  * block ids it finds on the page is the kitchen sink's, which this row does
  * not port.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -50,7 +48,6 @@ const WRONG_SECRET = "fake-aws-wrong-secret-7c3a"
 /** The fake AWS providers, for this launch only. */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
-/** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /** The card of who the block with id `id` signed in as: each term, then its value. */
@@ -99,7 +96,6 @@ test.describe("AwsAuth in the window", () => {
     )
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveAttribute("type", "password")
 
-    // The deploy waits for the sign-in.
     const deploy = blockOf(page, "deploy")
     await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
@@ -165,7 +161,6 @@ test.describe("AwsAuth in the window", () => {
     expect(messages.filter((message) => secretsIn(message, secrets).length > 0)).toEqual([])
     expect(secretsIn(await page.content(), secrets)).toEqual([])
 
-    // Signing out offers the tabs again.
     await keys.getByRole("button", { name: "Sign out" }).click()
     await expect(keys.getByRole("tab", { selected: true })).toHaveText("Static Credentials")
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveValue("")
@@ -261,7 +256,6 @@ test.describe("AwsAuth in the window", () => {
       "expires",
       /^\d{4}-\d\d-\d\dT/,
     ])
-    // The other block is still signed out.
     await expect(blockOf(page, "keys").getByRole("tab", { selected: true })).toHaveText(
       "Static Credentials",
     )

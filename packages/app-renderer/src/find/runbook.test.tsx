@@ -78,7 +78,6 @@ const at = (index: number, ...children: TreeNode[]): TreeNode => ({
   children,
 })
 
-/** A page block whose noun is "part", titled `title`. */
 const part = (index: number, title: string) => ({
   _tag: "Configured",
   props: { title },

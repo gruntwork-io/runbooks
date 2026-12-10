@@ -53,7 +53,6 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-/** Each command's providers, the fakes if `fakeCredentials`, over the test's empty bin folder. */
 /** Each command's providers for `runbooks`, with RUNBOOKS_FAKE_CREDENTIALS=1 in its environment. */
 const providersOf = (runbooks: Runbooks) => {
   const { test, mcp } = cliCredentialProviders({

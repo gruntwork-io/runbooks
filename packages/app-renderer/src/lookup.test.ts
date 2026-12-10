@@ -13,7 +13,6 @@ const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4b
 const BLOCK = Schema.decodeSync(BlockId)("clone")
 const REQUEST = { _tag: "Owners" } as const
 
-/** Looks up `REQUEST` of the block, against a main that answers `answer`. */
 const looking = (answer: unknown) => {
   const main = fakeMain((tag) => (tag === "Lookup" ? answer : undefined))
   return Effect.runPromise(

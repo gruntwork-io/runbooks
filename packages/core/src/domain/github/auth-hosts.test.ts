@@ -28,10 +28,6 @@ import { Layer } from "effect"
 const GHES = "ghes.example.com"
 const GHEC = "acme.ghe.com"
 
-// ---------------------------------------------------------------------------
-// Env binding
-// ---------------------------------------------------------------------------
-
 describe("githubEnvBindings", () => {
   it("no GH_HOST → standard tokens bound to github.com, no enterprise binding", () => {
     expect(githubEnvBindings({})).toEqual({ standard: "github.com" })
@@ -293,10 +289,6 @@ describe("detectEnvCredentials(host, prefix)", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// gh CLI (per host)
-// ---------------------------------------------------------------------------
-
 describe("detectCliCredentials(host)", () => {
   it("pins --hostname to the requested host and strips every token/host env var", async () => {
     const spawner = makeRecordingSpawner(() => ({
@@ -328,10 +320,6 @@ describe("detectCliCredentials(host)", () => {
     }
   })
 })
-
-// ---------------------------------------------------------------------------
-// hosts.yml (multi-host)
-// ---------------------------------------------------------------------------
 
 const MULTI_HOST_YML = `
 github.com:
@@ -471,10 +459,6 @@ describe("detectHostsYmlCredentials / detectGhConfigHosts", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// OAuth client ID
-// ---------------------------------------------------------------------------
-
 describe("resolveOAuthClientId", () => {
   it("github.com falls back to the Gruntwork default", () => {
     expect(resolveOAuthClientId("github.com")).toBe(DEFAULT_GITHUB_OAUTH_CLIENT_ID)
@@ -507,10 +491,6 @@ describe("resolveOAuthClientId", () => {
     expect(unsafe).not.toContain("gh auth login")
   })
 })
-
-// ---------------------------------------------------------------------------
-// Session env
-// ---------------------------------------------------------------------------
 
 describe("githubSessionEnv", () => {
   it("github.com: token, user, host vars; no GH_ENTERPRISE_TOKEN", () => {

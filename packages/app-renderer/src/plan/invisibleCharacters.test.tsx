@@ -41,7 +41,6 @@ const HIDING = "\u202e\u200b\u0000\n"
 /** Marks for them, as a label writes them. */
 const HIDING_MARKED = "[U+202E][U+200B][U+0000][U+000A]"
 
-/** `text` with the four characters in the middle of it. */
 const hides = (text: string): string => `${text.slice(0, 3)}${HIDING}${text.slice(3)}`
 
 /** A line break, a tab and a carriage return a line of text passes for a space with. */

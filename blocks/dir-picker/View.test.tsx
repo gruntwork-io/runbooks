@@ -36,13 +36,11 @@ const drawnWith = (
     />,
   )
 
-/** The view, as the window draws it, for the levels the engine listed. */
 const drawn = (props: Props, folders: Listing, markdown: Markdown = {}) =>
   renderToStaticMarkup(
     <DirPickerView props={props} markdown={markdown} act={() => {}} viewData={read(folders)} />,
   )
 
-/** What the dropdowns say: each one's label, and its selected option's text. */
 const dropdowns = (markup: string) =>
   Array.from(
     markup.matchAll(
@@ -51,7 +49,6 @@ const dropdowns = (markup: string) =>
     ([, label, , text]) => [label, text],
   )
 
-/** What the view says in paragraphs, each one's text, in order. */
 const paragraphs = (markup: string) =>
   Array.from(markup.matchAll(/<p\b[^>]*>(.*?)<\/p>/g), ([, inner = ""]) =>
     inner.replace(/<[^>]+>/g, ""),

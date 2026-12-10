@@ -91,7 +91,6 @@ const viewWith = (running: boolean) => ({
   warnings: [],
 })
 
-/** An answer that opened `session`. */
 const openedAs = (session: string) => ({ _tag: "Opened", session: { ...viewWith(false), session } })
 
 type Answers = Readonly<Record<string, (payload: unknown) => unknown>>

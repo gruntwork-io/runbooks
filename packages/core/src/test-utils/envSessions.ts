@@ -96,7 +96,6 @@ const aheadBy = (clock: TestClock.TestClock, ahead: () => number): TestClock.Tes
 export const revealed = (env: RunEnv): Record<string, string> =>
   Object.fromEntries(Object.entries(env).map(([name, value]) => [name, Redacted.value(value)]))
 
-/** The two variables that name the files a run's script writes to. */
 const RUN_FILES = ["RUNBOOK_OUTPUT", "RUNBOOK_ENV"] as const
 
 /** The variables the engine sets for a process task's run: its files, and the folders it writes to. */

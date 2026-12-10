@@ -34,8 +34,6 @@
  * local page is the runbook's own Iframe of a page in its assets/ folder.
  * The window's page makes the vetting's other attaches itself, as a page
  * with a bug, or one a script took over, could.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import http from "node:http"
@@ -443,7 +441,6 @@ test.describe("embedded pages", () => {
           ),
         )
         .toEqual([inputs])
-      // What the relay posted reached the page's window, and went no further.
       expect(await relayedFrom(page, "relay")).toEqual([hello])
 
       // A site's page posts the same, and the window gets nothing of it.
@@ -471,7 +468,6 @@ test.describe("embedded pages", () => {
       await expect
         .poll(() => relayedFrom(page, "relay"))
         .toEqual([["embed:page-message", [{ type: "runbooks:hello" }]]])
-      // The page's own world has neither the window's bridge nor Node.
       const globals = `[typeof window[${JSON.stringify(BRIDGE)}], typeof window.api, typeof require, typeof process]`
       expect(await inGuest(app, relay, globals)).toEqual([
         "undefined",

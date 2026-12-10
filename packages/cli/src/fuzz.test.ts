@@ -10,12 +10,10 @@ import { Effect, Random, Result } from "effect"
 import { fuzzValue } from "./fuzz.ts"
 import { type FuzzConfig, FUZZ_LIMITS } from "./testFile.ts"
 
-/** Seeds per range test. */
 const SAMPLES = 40
 const SEEDS = Array.from({ length: SAMPLES }, (_, i) => i)
 /** Seeds for a test that every value in a range comes up. */
 const MANY = Array.from({ length: 400 }, (_, i) => i)
-/** The whole numbers lo..hi. */
 const whole = (lo: number, hi: number) =>
   new Set(Array.from({ length: hi - lo + 1 }, (_, i) => lo + i))
 

@@ -64,7 +64,6 @@ const noticeOf = async (live: Partial<Live> = {}) => {
   return { store, requests }
 }
 
-/** `opened` as the engine sends it in a session's view. */
 const openedFrom = (fields: Record<string, unknown>): Opened => {
   const view = Schema.decodeUnknownSync(Schema.toCodecJson(SessionView))({
     session: SESSION,

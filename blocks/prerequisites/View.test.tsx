@@ -69,7 +69,6 @@ const FOUND = Schema.decodeUnknownSync(Findings)({
   },
 })
 
-/** The markup of one tool's or list's item, by its test id. */
 const item = (html: string, id: string) => {
   const start = html.indexOf(`data-testid="${id}"`)
   if (start < 0) throw new Error(`no ${id}`)
@@ -84,7 +83,6 @@ const markOf = (html: string, id: string) => {
   return found === null ? undefined : `${found[1]} ${found[2]}`
 }
 
-/** The view's text, its tags dropped and the characters React escapes read back. */
 const text = (html: string) =>
   html
     .replace(/<[^>]+>/g, " ")
@@ -194,7 +192,6 @@ describe("Prerequisites' view", () => {
     ).toEqual([
       "check text-success",
       "x text-destructive",
-      // Optional: a warning.
       "x text-warning",
       // glab is found, so the list is met, and gh isn't needed.
       "check text-success",
@@ -360,7 +357,6 @@ describe("Prerequisites' view", () => {
     expect(item(html, "any-of-gh-glab")).toContain(
       '<div class="text-sm text-muted-foreground"><strong>Either CLI.</strong></div>',
     )
-    // A text with no tree is drawn as written.
     expect(text(drawn(FAILED, {}, {}, { findings: FOUND }))).toContain("Runs the plan.")
   })
 

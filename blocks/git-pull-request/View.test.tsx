@@ -132,17 +132,14 @@ const draw = (
         ...(options === null ? {} : { options: JSON.parse(options) as ReadonlyArray<string> }),
       }
     },
-    /** Draws the view again, with what the block now has. */
     again: (current: BlockStatus | undefined, instructed = false) => {
       now = { ...now, status: current, instructionMode: instructed }
       view.rerender(element(now))
     },
-    /** The person types `base` in the form's Base Branch. */
     types: (base: string | undefined) => {
       now = { ...now, base }
       view.rerender(element(now))
     },
-    /** Draws the view again with what its latest run found, and its status. */
     finds: (found: PullRequestFindings | undefined, current: BlockStatus | undefined) => {
       now = { ...now, findings: found, status: current }
       view.rerender(element(now))
@@ -339,12 +336,10 @@ describe("GitPullRequest's view draws what the request would commit", () => {
       ...over,
     })
   const toggle = () => screen.getByRole("button", { name: NAME })
-  /** Each Changes ask made so far, with the base it carries. */
   const changesAsked = (look: ReturnType<typeof makeLookup>) =>
     look.asked.flatMap(({ request }) =>
       (request as { _tag: string })._tag === "Changes" ? [request] : [],
     )
-  /** What the disclosure says: its paragraph, as a reader reads it. */
   const said = () => toggle().nextElementSibling?.textContent ?? undefined
   /** Opens the disclosure and answers its first ask with `looked`. */
   const opened = (looked: LookedUp, provider?: Drawn["provider"]) => {

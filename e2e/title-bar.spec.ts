@@ -6,8 +6,6 @@
  * draws the window's controls over its right end, in the theme's colors.
  * A count and a bar along its bottom edge say how many of the runbook's
  * steps are done, and the count goes to the next step not done.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -165,7 +163,6 @@ test.describe("the window's title bar", () => {
     const shown = await boxOf(name)
     expect(shown.x).toBeGreaterThan(logo.x + logo.width)
     expect(shown.x + shown.width).toBeLessThan(menu.x)
-    // The rest of the session's part fits before the Menu too.
     const folderButton = await boxOf(banner.getByRole("button", { name: "Copy session directory" }))
     expect(folderButton.x + folderButton.width).toBeLessThan(menu.x)
     // Cut short, and whole in its tooltip.
@@ -308,7 +305,6 @@ test.describe("the window's title bar", () => {
     await count(2).click()
     await expect(chapter).toContainText("Chapter 2 of 2 · Two")
     await frameOf("third").getByRole("button", { name: "Run", exact: true }).click()
-    // Every step done: the count is only text.
     await expect(page.getByTestId("runbook-progress-count")).toHaveText("3 of 3 steps done")
     await expect(page.getByRole("banner").getByRole("button", { name: /steps done/ })).toHaveCount(
       0,

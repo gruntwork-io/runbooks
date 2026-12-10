@@ -212,7 +212,6 @@ describe("Choose File…", () => {
     expect([said, trusted, saved]).toEqual([[], NOTHING_TRUSTED, null])
   })
 
-  /** What main's message box said, as `choosing` gives it. */
   const detail = (said: ReadonlyArray<MessageBoxOptions>) =>
     said.map((box) => [box.type, box.message, box.detail])
 

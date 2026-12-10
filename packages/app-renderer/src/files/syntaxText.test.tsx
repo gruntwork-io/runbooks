@@ -55,7 +55,6 @@ class FakeWorker implements SyntaxWorker {
   }
 }
 
-/** A fresh colourer, and the workers it starts. */
 const fresh = () => {
   const workers: FakeWorker[] = []
   const colourer = makeColourer(() => {

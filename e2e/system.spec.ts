@@ -41,8 +41,6 @@
  *   open, or isn't a runbook by its name, keeps the runbook shown and says
  *   why in a box on the window, and of several files dropped the first
  *   opens, and a box says so.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import * as net from "node:net"
@@ -676,7 +674,6 @@ tools:
     const noPath = "printed no PATH."
     const tooMuch = "printed more than 1048576 bytes, the most a read of PATH takes."
 
-    // The check's read fails: the block says so, and so does the window.
     await block.getByRole("button", { name: "Check the tools", exact: true }).click()
     await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
     await expect(notice).toBeVisible()
@@ -688,7 +685,6 @@ tools:
     )
     await expect(notice).toContainText("$SHELL -ilc env must finish")
 
-    // A read that ends well: the notice goes.
     fs.writeFileSync(profile, "")
     const again = block.getByRole("button", { name: "Check again", exact: true })
     await again.click()

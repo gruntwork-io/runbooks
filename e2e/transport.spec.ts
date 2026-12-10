@@ -3,8 +3,6 @@
  * client gets answers and streams, a page that is not the app's reaches
  * nothing, a reload gives the new page a client of its own, and the page
  * holds the bridge and nothing more of Electron's.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Page } from "@playwright/test"
@@ -145,7 +143,6 @@ test.describe("the engine over IPC", () => {
     expect(heard).toEqual([])
     await expect.poll(output).toContain(REFUSED)
 
-    // The app's page, loaded again, is heard.
     await runInMain(
       app,
       ({ BrowserWindow }, url) => {
@@ -303,7 +300,6 @@ test.describe("the engine over IPC", () => {
         { via: "message", channel: "engine:to-page", ports: 0, args: ["probe: by the frame"] },
         { via: "message", channel: "engine:to-page", ports: 1, args: ["probe: by postMessage"] },
       ])
-    // Every listener on the preload's ipcRenderer is one the recorder wrapped.
     expect((await read()).unwrapped).toEqual([])
   })
 })

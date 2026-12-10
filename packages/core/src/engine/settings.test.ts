@@ -20,7 +20,6 @@ import { DEFAULT_SETTINGS, SettingsStore, type SettingsStoreShape } from "./sett
 const fileOf = (settings: Record<string, unknown>, version = 1) =>
   JSON.stringify({ version, settings })
 
-/** What the file holds now, parsed. */
 const savedIn = (file: MemorySettingsFile): unknown => JSON.parse(file.text() ?? "null")
 
 /** Starts the store over `file`, as the engine does when it starts, and runs `use` with it. */

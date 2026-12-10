@@ -32,7 +32,6 @@ const error = (line: number, message: string) => ({
   location: { file: RUNBOOK, span: span(line) },
 })
 
-/** A misconfigured block, `errors` its configuration errors. */
 const misconfigured = (index: number, id: string, errors: ReadonlyArray<unknown>) => ({
   _tag: "Misconfigured",
   index,

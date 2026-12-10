@@ -371,7 +371,6 @@ describe("AzureAuth's request", () => {
 })
 
 describe("AzureAuth's props, as the parser reports them", () => {
-  /** Each configuration error in `runbook`, with its code, line, prop and message. */
   const errorsIn = (...blocks: ReadonlyArray<string>) =>
     configErrors(
       parseRunbook(blocks.join("\n\n"), REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }),
@@ -841,7 +840,6 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     ])
   })
 
-  /** The block's credential state, as its view has it. */
   const stateOf = (s: Opened) =>
     Effect.map(s.view("azure"), (view) => asCredential(view).credential)
 
@@ -2117,7 +2115,6 @@ const WAITING_FOR_CREATE_SP: BlockStatus = {
   by: [{ _tag: "WaitingFor", block: blockId("create_sp"), capability: "run" }],
 }
 
-/** A call the engine made of the Azure provider. */
 interface Call {
   readonly method: string
   readonly params: { readonly [name: string]: unknown }
@@ -2163,7 +2160,6 @@ const trusted = <A>(
           started.push(env)
           return Effect.map(fakeCredentialPlugin(() => script)(env), (fake) => ({
             answer: (method, params, notify) => {
-              // reach and signInTo are recorded where the provider is asked, below.
               if (method !== "reach" && method !== "signInTo")
                 calls.push({ method, params: params as Call["params"] })
               return fake.answer(method, params, notify)
@@ -2266,7 +2262,6 @@ const trusted = <A>(
   )
 }
 
-/** The sign-in block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
   Effect.gen(function* () {
     for (;;) {
@@ -2295,7 +2290,6 @@ const viewWhen = <V extends BlockView>(
     }
   })
 
-/** The task's view once it is done or failed. */
 const ran = (s: Opened, block: string) =>
   Effect.gen(function* () {
     yield* s.client.RunBlock({ session: s.session, block: blockId(block) })
@@ -3388,7 +3382,6 @@ describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals",
     `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${pinned}" />`
   const MFA = "fake-azure-mfa-0001"
 
-  /** The block's view once it is Ready, or signed out with a reason. */
   const readyOrRefused = (s: Opened) =>
     viewWhen(
       s,

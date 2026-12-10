@@ -10,8 +10,6 @@
  * tabs, the host picker's Reload, which sends it too. One that looks in the
  * environment and finds nothing offers it, and the engine takes it: no
  * refusal shows.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -27,7 +25,6 @@ const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 /** What a block that looked and found nothing says above its form. */
 const NOTHING_FOUND = /^No existing credentials found\./
 
-/** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 test.describe("Check again in the window", () => {

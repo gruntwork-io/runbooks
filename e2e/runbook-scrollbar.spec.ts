@@ -25,8 +25,6 @@
  * offsetWidth and clientWidth. Electron draws classic scrollbars here unless
  * it is launched with --hide-scrollbars, which stands in for macOS overlay
  * scrollbars: they take no width.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

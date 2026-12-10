@@ -29,13 +29,11 @@ interface Run {
   start: number
 }
 
-/** The engine: setup's run, or none. */
 interface Engine {
   run?: Run
   failure?: unknown
 }
 
-/** When the lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
 const lines = (from: number, to: number, text = (n: number) => `line ${n}`) =>

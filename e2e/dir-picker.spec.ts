@@ -9,8 +9,6 @@
  * follow; and each configuration error in its block's place. The old
  * app's kitchen-sink check ("renders with labels", "has no errors") runs
  * on these runbooks.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Locator } from "@playwright/test"
@@ -98,7 +96,6 @@ test.describe("DirPicker in the window", () => {
       "production/us-east-1/terragrunt.hcl",
     ])
 
-    // A typed path moves the dropdowns to it.
     await field.fill("staging/us-east-1")
     await expect(environment).toHaveValue("staging")
     await expect(region).toHaveValue("us-east-1")

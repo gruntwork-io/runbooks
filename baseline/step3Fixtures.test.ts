@@ -123,14 +123,11 @@ describe("step 3's fixtures", () => {
       })
   })
 
-  // provider-from-input was missing here, and
-  // only the e2e spec's own check, which runs in CI alone, saw it.
+  // Otherwise only the e2e spec's own check, which runs in CI alone, sees a fixture missing here.
   it("name each fixture of a block the window's spec does not drive: opened by its spec, or with why not", () => {
     expect(notDrivenProblems()).toEqual([])
   })
 
-  // The spec's check and this one
-  // were two copies, and differed; each rule, on a list that breaks it.
   it("say what is wrong with a list that breaks each rule", () => {
     const fixtures = ["a", "b", "c"].map(
       (name) => `blocks/chapter/testdata/${name}/runbook_test.yml`,
@@ -537,7 +534,6 @@ const mcpClientOf = (mcp: Client): CaseClient => {
 /** The line `runbooks mcp` writes to stderr naming the sessions' working folders. */
 const WORKING_FOLDERS = /^Working folders, kept: (.+)$/mu
 
-/** How long `runbooks mcp` has to name its working folders once it serves. */
 const STARTED_WITHIN_MILLIS = 10_000
 
 /**

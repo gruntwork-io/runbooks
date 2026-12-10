@@ -31,13 +31,11 @@ beforeEach(() => {
 })
 afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
 
-// ---------------------------------------------------------------------------
 // A stack, summarized by the real summarizer from the real plans of
 // testdata/test-fixtures/terragrunt-plans, copied under more unit names, with
 // a run report in which one unit failed, one stopped early because of it, and
 // one was left out. The window can't import the summarizer, so its summaries
 // are as recorded (test-utils/recordedPlans.ts).
-// ---------------------------------------------------------------------------
 
 const summarizePlanDir = recordedSummaries(
   JSON.parse(
@@ -103,7 +101,6 @@ const withReport = (entries: unknown[], plans: PlanDirFile[] = []) =>
     },
   ])!
 
-/** A line of the run's log. */
 interface LogEntry {
   readonly line: string
   readonly timestamp: string
@@ -134,7 +131,6 @@ const logHasIn =
   (text: string): boolean =>
     logs.some((entry) => entry.line.includes(text))
 
-/** View Plan's props for a plan, over these log lines. */
 const propsOf = (plan: PlanSummary, logs: readonly LogEntry[] = LOGS) => ({
   plan: { summary: plan },
   logHas: logHasIn(logs),
@@ -148,10 +144,6 @@ function renderPlan(plan: PlanSummary = stack(), logs: readonly LogEntry[] = LOG
   return { ...view, user, onShowInLogs: props.onShowInLogs }
 }
 
-// ---------------------------------------------------------------------------
-// What a reader finds on the page
-// ---------------------------------------------------------------------------
-
 /** A unit's row in the stack overview: a button named by the unit's path first. */
 const unitRow = (name: string) =>
   screen.getByRole("button", { name: new RegExp(`^${escape(name)}: `) })
@@ -159,7 +151,6 @@ const queryUnitRow = (name: string) =>
   screen.queryByRole("button", { name: new RegExp(`^${escape(name)}: `) })
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
 
-/** The open unit's detail, labelled by the unit. */
 const detail = (name: string) => screen.getByRole("region", { name })
 
 /**
@@ -244,9 +235,7 @@ async function openUnit(user: ReturnType<typeof userEvent.setup>, name: string) 
   return detail(name)
 }
 
-/** The View Plan header: the panel's toggle, with the stack's totals. */
 const header = () => screen.getByRole("button", { name: /^View Plan/ })
-/** The header's bar of the stack's totals. */
 const totalsBar = () => within(header()).getByRole("img")
 /** A unit's bar segments, in bar order: buttons named "1 to destroy in <unit>". */
 const segmentsOf = (name: string) =>
@@ -271,7 +260,6 @@ function nestedInteractive(root: HTMLElement): string[] {
 
 /** A unit's tab, by its words: "1 to destroy", "1 output". */
 const tabOf = (unit: HTMLElement, name: string | RegExp) => within(unit).getByRole("tab", { name })
-/** The words of a unit's tabs, in order. */
 const tabNames = (unit: HTMLElement) =>
   within(unit)
     .queryAllByRole("tab")
@@ -299,8 +287,6 @@ async function selectResource(
   }
   throw new Error(`no tab lists ${address}`)
 }
-
-// ---------------------------------------------------------------------------
 
 describe("ViewPlan", () => {
   it("sums up the stack in its header as one bar, named by the counts it has, most destructive first", () => {
@@ -550,7 +536,6 @@ describe("ViewPlan", () => {
       expect([...head.children].map((c) => c.textContent)).toEqual(["Unit", "Result", "Changes"])
       // A row writes no count: its name and its segments' names say them.
       expect(unitRow("subscriptions/staging").textContent).not.toMatch(/\d/)
-      // No legend's words anywhere on the panel.
       expect(screen.queryAllByText(/^(Create|Update|Replace|Destroy)$/)).toEqual([])
       expect(screen.getByTestId("view-plan").querySelector("i")).toBeNull()
     })
@@ -1000,7 +985,6 @@ describe("ViewPlan", () => {
         "1 to change in subscriptions/dev",
         "1 to destroy in subscriptions/dev",
       ])
-      // Units with nothing to draw have none.
       for (const name of ["subscriptions/qa", "subscriptions/dr", "subscriptions/sandbox"]) {
         expect(segmentsOf(name)).toEqual([])
       }
@@ -1107,7 +1091,6 @@ describe("ViewPlan", () => {
           "-1",
           "-1",
         ])
-        // A bar per unit with counts, none for the rest.
         const bars = screen.getAllByRole("toolbar").map((t) => t.getAttribute("aria-label"))
         expect(bars).toContain("Changes in subscriptions/dev")
         expect(bars).not.toContain("Changes in subscriptions/qa")
@@ -1373,7 +1356,6 @@ describe("ViewPlan", () => {
 
       expect(row.getAttribute("aria-expanded")).toBe("true")
       const section = detail("subscriptions/dev")
-      // Under its row: after it, and before the next unit's row.
       expect(row.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(
         section.compareDocumentPosition(unitRow("subscriptions/dr")) &
@@ -1420,7 +1402,6 @@ describe("ViewPlan", () => {
       expect(within(item).getByText("~").getAttribute("aria-hidden")).toBe("true")
       expect(classesOf(within(item).getByText("Update"))).toContain("sr-only")
       expect(within(unit).queryByText("Outputs")).toBeNull()
-      // Nothing to show in plan notation.
       expect(within(unit).queryByRole("navigation")).toBeNull()
       expect(screen.queryByLabelText("Change in OpenTofu plan notation")).toBeNull()
     })
@@ -1744,7 +1725,6 @@ describe("ViewPlan", () => {
     it("keeps a folded run inside its tab", async () => {
       const { user } = renderPlan(rbac(), [])
       const unit = detail("platform/rbac")
-      // Not in the Destroy tab.
       expect(within(unit).queryByRole("button", { name: /×/ })).toBeNull()
 
       await user.click(tabOf(unit, "24 to create"))
@@ -1779,7 +1759,6 @@ describe("ViewPlan", () => {
 
       await user.keyboard("{ArrowRight}")
       expectOn("1 to change")
-      // It opens on the tab's first resource.
       expect(tofuLines()[0]).toBe("  # terraform_data.role_definition will be updated in-place")
       await user.keyboard("{End}")
       expectOn("1 output")
@@ -1796,7 +1775,6 @@ describe("ViewPlan", () => {
       await user.keyboard("{ArrowLeft}{ArrowLeft}")
       expectOn("24 to create")
 
-      // Other keys leave it be.
       await user.keyboard("{ArrowDown}{ArrowUp}a{PageDown}")
       expectOn("24 to create")
     })
@@ -2227,7 +2205,6 @@ describe("ViewPlan", () => {
           tablist.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy()
       }
-      // Together, in one row with the tabs.
       expect(logs.parentElement).toBe(copy.parentElement)
       expect(logs.parentElement!.parentElement).toBe(tablist.parentElement)
       expect(classesOf(logs.parentElement)).toContain("shrink-0")
@@ -2298,7 +2275,6 @@ describe("ViewPlan", () => {
       expect(follows(within(unit).getByRole("tablist"), said)).toBe(true)
       expect(follows(said, cause)).toBe(true)
       expect(follows(cause, within(unit).getByRole("tabpanel"))).toBe(true)
-      // Once.
       expect(within(unit).getAllByText(/HTTP status 401/)).toHaveLength(1)
     })
 

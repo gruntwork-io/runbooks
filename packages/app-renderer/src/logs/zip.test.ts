@@ -23,7 +23,6 @@ const block = Schema.decodeSync(BlockId)
 /** Each block's run, as the engine holds it: its lines, or why `GetBlock` fails. */
 type Runs = Record<string, ReadonlyArray<string> | { readonly failure: unknown }>
 
-/** When the lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
 /** `block`'s view, with its run's log from `offset`, at most `limit` lines. */
@@ -91,7 +90,6 @@ const withRuns = <A>(
   )
 }
 
-/** Each file in `zip`, by name, with its text. */
 const filesOf = async (zip: ArrayBuffer) => {
   const opened = await JSZip.loadAsync(zip)
   const files: Record<string, string> = {}

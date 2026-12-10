@@ -33,7 +33,6 @@ const mainOpening = (opening: (source: string) => unknown = () => null) =>
     return undefined
   }, STREAMS)
 
-/** The window over `main`, once it shows the welcome screen. */
 async function windowOver(main: FakeMain) {
   const user = userEvent.setup()
   const scope = await Effect.runPromise(Scope.make())
@@ -61,7 +60,6 @@ const dialog = () => screen.queryByRole("dialog", { name: "Open from URL" })
 const field = () => screen.getByRole("textbox", { name: "Runbook URL" })
 const openButton = () => screen.getByRole("button", { name: /^(Open|Cloning\.\.\.)$/ })
 
-/** The sources the window sent main to open, in order. */
 const sources = (main: FakeMain) =>
   main.asked.flatMap(({ tag, payload }) =>
     tag === "OpenFromUrl" ? [(payload as { readonly source: string }).source] : [],

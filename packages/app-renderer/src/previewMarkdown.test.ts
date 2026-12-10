@@ -20,7 +20,6 @@ const TREE = {
   ],
 }
 
-/** Previews `text`, against a main that answers `answer`. */
 const previewing = (text: string, answer: unknown) => {
   const main = fakeMain((tag) => (tag === "PreviewMarkdown" ? answer : undefined))
   return Effect.runPromise(

@@ -11,8 +11,6 @@
  * Electron asks where to save a download in its save dialog, which a test
  * can't answer, so each test gives the window's session a save path first,
  * as the person's choice.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

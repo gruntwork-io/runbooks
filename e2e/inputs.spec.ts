@@ -6,8 +6,6 @@
  * that read them run, with each block's status and outputs as the window
  * shows them. The old app's Inputs checks (kitchen-sink, demo3, next-app and
  * homepage-demo) run on these runbooks.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
@@ -97,7 +95,6 @@ test.describe("Inputs in the window", () => {
     await config.getByRole("button", { name: "Submit" }).click()
     await expect(config).toHaveAttribute("data-status", "Done")
     await expect(config).toHaveAttribute("data-outcome", "success")
-    // A submitted form offers Submit again, and Undo Submit.
     await expect(config.locator(".block-actions").getByRole("button")).toHaveText([
       "Submit",
       "Undo Submit",
@@ -107,7 +104,6 @@ test.describe("Inputs in the window", () => {
     await run(deploy)
     await expectOutputs(deploy, { seen: "web/eu-west-1/2" })
 
-    // greet's own form draws inside it, with its default and no Submit.
     const who = greet.getByRole("region", { name: "<Inputs> block" })
     await expect(who.getByRole("textbox", { name: "Who" })).toHaveValue("world")
     await expect(greet.getByRole("button", { name: "Submit" })).toHaveCount(0)
@@ -290,7 +286,6 @@ test.describe("Inputs in the window", () => {
     await expect(form.getByRole("checkbox", { name: "Bool Field" })).toBeChecked()
     await expect(form.getByRole("combobox", { name: "Enum Field" })).toHaveValue("dev")
     await expect(field("list_field").getByRole("listitem")).toHaveCount(0)
-    // An options list is a picker, then a chip for each chosen option.
     const choices = form.getByRole("group", { name: "Choices Field" })
     await expect(choices.getByRole("combobox", { name: "Choices Field" })).toHaveText("1 selected")
     // Each chip is its option and an X that removes it, the X named for what it removes.

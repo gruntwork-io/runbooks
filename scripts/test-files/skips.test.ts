@@ -27,7 +27,6 @@ const RUNBOOK = [
   '<Command id="deploy" title="Deploy" envFrom={["aws"]} command="true" />',
 ].join("\n\n")
 
-/** A test file whose one test skips each block it names. */
 const skipping = (...blocks: ReadonlyArray<string>) =>
   [
     "version: 1",

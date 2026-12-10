@@ -23,7 +23,6 @@ const [UTIL, GREET] = READ.files
 if (GREET === undefined || UTIL === undefined) throw new Error("READ names two files")
 const GREET_SH = GREET.path
 
-/** A script's path that holds a right-to-left override, a tab and a line break. */
 const TRICKY = Schema.decodeUnknownSync(ScriptFiles)({
   document: `sha256:${"1".repeat(64)}`,
   files: [{ path: "de\u202Eploy\tit\nnow.sh", language: "bash", text: "echo\n" }],

@@ -4,10 +4,6 @@
  * author's markup as data, its body in a box its styles can't escape, every
  * block within reach whatever its markup does around it, and one nested as
  * deep as a runbook may be, or deeper.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- * Each test launches it through the shared fixture (fixtures.ts), with a
- * runbook from e2e/runbooks/.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -174,21 +170,17 @@ test.describe("a runbook given on the command line", () => {
       })
     }
     expect(under).toEqual({ covered: "the block", hidden: "the block", folded: "the block" })
-    // The person may still close it.
     await page.getByText("More", { exact: true }).click()
     await expect(page.locator("#runbook-block-folded")).toBeHidden()
   })
 
-  // A table cell beside a block, sized by the
-  // author, put it 100,000 pixels right. 60 quotes around a block, or around
-  // a table that holds one, put it past the body's right edge, where the
-  // body's clip hid it and nothing scrolled to it.
-  // 6 headings in superscripts raised a mark
-  // over the block before it, 12 drew a block 2,906px above the body's top,
-  // and a titled span put its tooltip over a block's Run.
-  // A <sup> of 600px in an Admonition's own
-  // markdown covered the Run of the Command before it, and the unwrapped
-  // text of an Admonition ran over a Command in a cell two rows tall.
+  // A table cell beside a block, sized by the author, can put it 100,000 pixels right. 60 quotes
+  // around a block, or around a table that holds one, can put it past the body's right edge,
+  // where the body's clip hides it and nothing scrolls to it. 6 headings in superscripts can
+  // raise a mark over the block before it, 12 can draw a block 2,906px above the body's top, and
+  // a titled span can put its tooltip over a block's Run. A <sup> of 600px in an Admonition's own
+  // markdown can cover the Run of the Command before it, and the unwrapped text of an Admonition
+  // can run over a Command in a cell two rows tall.
   test("lets the person reach every block, its Run button under the pointer, whatever the author's markup does around it or in another block", async ({
     launch,
   }) => {

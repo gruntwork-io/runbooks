@@ -5,8 +5,6 @@
  * form's values change, and written only by a click on Generate. A
  * template that never ends is stopped, and the next block's file, queued
  * behind it, still renders.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -89,7 +87,6 @@ test.describe("TemplateInline in the window", () => {
       expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe(
         "service:\n  name: web\n  port: 8080\n",
       )
-      // The preview alone writes nothing.
       expect(filesNamed(userDataDir, "web.env")).toEqual([])
     },
   )

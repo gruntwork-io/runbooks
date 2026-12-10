@@ -113,13 +113,11 @@ const withSession = <A>(
 /** The script a spawn ran, without the log helpers it starts with. */
 const written = (spawn: BashSpawn | undefined) => spawn?.script.split("; ").at(-1)
 
-/** Waits until `block` waits for nothing. */
 const unblocked = (s: Session, block: string) =>
   Effect.gen(function* () {
     while ((yield* s.status(block))?._tag === "Blocked") yield* Effect.sleep(5)
   })
 
-/** Waits until `count` scripts have started. */
 const spawned = (s: Session, count: number) =>
   Effect.gen(function* () {
     while (s.spawns.length < count) yield* Effect.sleep(5)

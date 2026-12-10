@@ -18,8 +18,6 @@
  * spec lacks pin what a launch must not reload: a plain launch reloads no
  * runbook save, and `--disable-live-file-reload` reads no script file
  * again.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -70,7 +68,6 @@ async function editRunbook(page: Page, file: string): Promise<void> {
   }).toPass({ timeout: 15_000 })
 }
 
-/** Runs greet and waits for it to be done. */
 async function runGreet(page: Page): Promise<Locator> {
   const block = page.locator("#runbook-block-greet")
   await block.getByRole("button", { name: "Run" }).click()
@@ -183,7 +180,6 @@ test.describe("Watch mode", () => {
     })
     const page = await launchOn(launch, ["--watch"], folder)
     const block = page.locator("#runbook-block-greet")
-    // The block's source view, closed at first, shows the script once opened.
     const source = block.getByRole("region", { name: "Source of greet.sh" })
     await source.getByRole("button", { name: "View Source Code" }).click()
     const code = source.getByLabel("Source code")

@@ -8,8 +8,6 @@
  * what Update would change, and only Update writes it. A variable the form
  * it reads (`inputsId`) has is that form's, read-only. A file named for a
  * block's output waits for that block to run.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

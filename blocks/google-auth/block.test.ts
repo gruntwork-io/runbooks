@@ -403,7 +403,6 @@ describe("GoogleAuth's request", () => {
 })
 
 describe("GoogleAuth's props, as the parser reports them", () => {
-  /** Each configuration error in `runbook`, with its code, line, prop and message. */
   const errorsIn = (...blocks: ReadonlyArray<string>) =>
     configErrors(
       parseRunbook(blocks.join("\n\n"), REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }),
@@ -942,7 +941,6 @@ const trusted = <A>(
   )
 }
 
-/** The sign-in block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
   Effect.gen(function* () {
     for (;;) {
@@ -971,7 +969,6 @@ const viewWhen = <V extends BlockView>(
     }
   })
 
-/** The task's view once it is done or failed. */
 const ran = (s: Opened, block: string) =>
   Effect.gen(function* () {
     yield* s.client.RunBlock({ session: s.session, block: blockId(block) })
@@ -2703,7 +2700,6 @@ describe("the Google fake, reading a sign-in's fields trimmed as Rust's trim doe
   })
 })
 
-/** The sign-in methods a SignedOut view offers. */
 const offeredMethods = (view: BlockView) => {
   const { credential } = asCredential(view)
   return credential?._tag === "SignedOut" ? credential.methods : []

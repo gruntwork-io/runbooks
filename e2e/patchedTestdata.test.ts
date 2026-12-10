@@ -55,7 +55,6 @@ describe("patchedTestdata", () => {
     const copy = patchedTestdata(path.join(repo, "test-results", "copy"), RUNBOOK, [PATCH])
 
     expect(copy).toBe(path.join(repo, "test-results", "copy", "testdata", RUNBOOK))
-    // Each file the patch names changed, and holds every line it adds.
     for (const [index, name] of NAMED.entries()) {
       const section = patchText
         .split(/^diff --git /mu)
@@ -68,7 +67,6 @@ describe("patchedTestdata", () => {
       expect(patched, name).not.toBe(originals[index])
       expect(patched.split("\n"), name).toEqual(expect.arrayContaining(added))
     }
-    // The runbook it copied, and the repository's own copy of it, are as they were.
     expect(NAMED.map((name) => read(path.join(ROOT, name)))).toEqual(originals)
     expect(git(["status", "--porcelain"])).toBe("?? test-results/\n")
   })

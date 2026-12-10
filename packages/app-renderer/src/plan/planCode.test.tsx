@@ -43,7 +43,6 @@ function resource(subscription: string, address: string): PlanResourceChange {
   return found
 }
 
-/** The text between an element's <wbr>s. */
 function wbrParts(element: Element): string[] {
   const parts: string[] = []
   let current = ""
@@ -61,7 +60,6 @@ function wbrParts(element: Element): string[] {
   return parts
 }
 
-/** The token span whose text is exactly this. */
 const tokenWithText = (container: HTMLElement, text: string): HTMLElement => {
   const found = [...container.querySelectorAll<HTMLElement>("[role=group] > div > span")].find(
     (span) => span.textContent === text,

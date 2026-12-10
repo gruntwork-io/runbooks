@@ -75,7 +75,6 @@ const untrusted = (
   })
 }
 
-/** The runbook as `GetDocument` gives it with `hash`, holding `blocks`. */
 const held = (hash: string, blocks: ReadonlyArray<unknown> = []) => ({
   hash,
   tree: { type: "root", children: [] },
@@ -121,7 +120,6 @@ const followed = <A>(
     ).pipe(Effect.timeout("2 seconds")),
   )
 
-/** The payload of each `TrustSession` the window sent `main`. */
 const sentTo = (main: FakeMain) =>
   main.asked.flatMap(({ tag, payload }) => (tag === "TrustSession" ? [payload] : []))
 

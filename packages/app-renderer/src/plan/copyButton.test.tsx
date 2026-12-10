@@ -28,7 +28,6 @@ beforeEach(() => {
 })
 afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
 
-/** What the open tooltip says. */
 const says = (): string =>
   screen
     .queryAllByRole("tooltip")

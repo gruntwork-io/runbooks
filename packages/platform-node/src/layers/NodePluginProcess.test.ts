@@ -62,7 +62,6 @@ const PLATFORM = Schema.decodeUnknownSync(Platform)(
   `${process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`,
 )
 const BINARY = binaryName("credential", "stub", PLATFORM)
-/** What the owner is told the person can do about a binary that is missing or not the pinned one. */
 const WHEN_MISSING = "Install the stub again."
 /** Bun for the stub's `#!`, and `/bin` for its `sleep`: the only environment a test gives it. */
 const PATH = `${path.dirname(process.execPath)}:/usr/bin:/bin`
@@ -304,7 +303,6 @@ const gone = async (pid: number) => {
   return true
 }
 
-/** The stub's process id, from the file it writes when it starts. */
 const stubPid = () => Number(readFileSync(started, "utf8"))
 
 describe("starting a plugin", () => {
@@ -724,7 +722,6 @@ describe("an exit", () => {
       expect.objectContaining({ _tag: "PluginExited", plugin: "stub", code: 3, stderr: "dying\n" }),
     )
     expect(after).toBe(exited)
-    // All it wrote is kept, so none of it was cut.
     expect(exited).not.toHaveProperty("stderrCut")
   })
 
@@ -857,7 +854,7 @@ describe("standard output closing", () => {
     "",
   ].join("\n")
 
-  // #636's test did not pin this kill, about 10 s after standard output closes.
+  // Pins the kill, about 10 s after standard output closes.
   it("while the plugin ignores standard input closing too, kills its group a grace period after the session ends", async () => {
     writeFileSync(path.join(bin, BINARY), CLOSES_STDOUT_IGNORES_STDIN)
     const kill = process.kill

@@ -247,10 +247,6 @@ const signIn = (provider: CredentialProvider, fields: Record<string, string> = {
     ),
   )
 
-// ---------------------------------------------------------------------------
-// The process
-// ---------------------------------------------------------------------------
-
 describe("the plugin's process", () => {
   it("starts on the provider's first call, not when it is opened, and serves every call after", async () => {
     const started = await withProvider(
@@ -502,10 +498,6 @@ describe("plugin credential providers", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// What the engine gets
-// ---------------------------------------------------------------------------
-
 describe("what the engine gets", () => {
   it("describes the methods, levels and names configure answered, an unavailable method's reason as an error", async () => {
     const info = await withProvider({}, (provider) => provider.describe)
@@ -668,10 +660,6 @@ describe("what the engine gets", () => {
     )
   })
 })
-
-// ---------------------------------------------------------------------------
-// The secret rules
-// ---------------------------------------------------------------------------
 
 describe("the strings a secret scan reads", () => {
   it("are every string and object key, through arrays and objects, each object once", () => {
@@ -1104,10 +1092,6 @@ describe("the plugin's own time", () => {
     expect(result.started).toBe(2)
   })
 })
-
-// ---------------------------------------------------------------------------
-// Targets beyond the chosen one
-// ---------------------------------------------------------------------------
 
 /** A plugin whose `tenant` level checks targets and signs in to them. */
 const REACHING: Wire.ConfigureResult = {

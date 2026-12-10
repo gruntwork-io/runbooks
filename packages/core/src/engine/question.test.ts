@@ -79,7 +79,6 @@ const withSession = <A, E>(
   )
 }
 
-/** Sends `command` as an agent. */
 const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 

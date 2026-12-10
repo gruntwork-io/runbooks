@@ -5,7 +5,6 @@
  * settings file or turned on from the Header's Menu, a task's command to
  * copy in place of its view, and Mark as done in its corner.
  *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  * Only the test that turns instruction mode on from the Menu trusts its
  * runbook, so its Command offers Run until then; every other session is
  * untrusted (trust.spec.ts trusts one).
@@ -128,7 +127,6 @@ test.describe("a block's frame", () => {
     await expect(block.getByText("Run this command:")).toBeVisible()
     await expect(block.locator(".block-command code")).toHaveText("touch ran-on-open")
     await expect(run).toHaveCount(0)
-    // The engine keeps the mode in the settings file.
     await expect.poll(() => savedInstructionMode(userDataDir)).toBe(true)
   })
 

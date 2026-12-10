@@ -46,7 +46,6 @@ const runbooksTest = (
   return { code: ran.status, out: ran.stdout + ran.stderr, home }
 }
 
-/** A runbook folder holding `files`, under the test's folder. */
 const runbookOf = (name: string, files: Record<string, string>) => {
   const runbook = nodePath.join(folder, name)
   for (const [file, text] of Object.entries(files)) {
@@ -56,10 +55,8 @@ const runbookOf = (name: string, files: Record<string, string>) => {
   return runbook
 }
 
-/** `text` quoted for sh, as one word. */
 const shQuoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
 
-/** Writes `text` to `file`, executable or not. */
 const toolFile = (file: string, text: string, executable: boolean) => {
   nodeFs.writeFileSync(file, text)
   nodeFs.chmodSync(file, executable ? 0o755 : 0o644)

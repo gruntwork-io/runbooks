@@ -15,7 +15,6 @@ const decodeProps = Schema.decodeUnknownSync(iframePage.props)
 /** The window's asset URLs for the session `s1` (the frame binds the core's `assetUrl`). */
 const ASSET = (url: string) => assetUrl(url, "s1")
 
-/** The view of `props`, with the asset URLs `asset` gives. */
 const drawnWith = (props: unknown, asset: (url: string) => string | undefined) =>
   renderToStaticMarkup(<IframeView props={decodeProps(props)} assetUrl={asset} />)
 

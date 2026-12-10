@@ -30,8 +30,6 @@
  *   nothing runs.
  * - With access off, the app writes no endpoint, and `runbooks mcp --app`
  *   answers each call AppUnavailable.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import net from "node:net"
@@ -246,7 +244,6 @@ test.describe("Agent access", () => {
         greet: { greeting: { _tag: "Shown", value: "hi-e2e" } },
       })
 
-      // The window shows the run, and the request is gone.
       const greet = page.locator("#runbook-block-greet")
       await expect(greet).toHaveAttribute("data-status", "Done")
       await expect(greet).toHaveAttribute("data-outcome", "success")
@@ -275,7 +272,6 @@ test.describe("Agent access", () => {
       const { sequence } = await call("get_session", { session })
       const filled = await call("set_inputs", { session, block: "config", values: { Name: "e2e" } })
       expect(filled).toMatchObject({ errors: {}, rejected: {}, unreviewed: [] })
-      // Typed into the window's form.
       await expect(page.locator("#runbook-block-config").getByLabel("Name")).toHaveValue("e2e")
       const { approval, request } = await askToGreet(page, call, session)
       await request.getByRole("button", { name: "Deny" }).click()
@@ -328,7 +324,6 @@ test.describe("Agent access", () => {
     await expect.poll(() => fs.existsSync(endpointFile), { timeout: 10_000 }).toBe(false)
     await expect(indicator).toHaveCount(0)
     await expect(dialog.locator("code")).toHaveCount(0)
-    // On again: listening, with the launch's token.
     await enabled.click()
     await expect(enabled).toBeChecked()
     const url = dialog.locator("code").first()

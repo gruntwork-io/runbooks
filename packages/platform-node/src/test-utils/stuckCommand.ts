@@ -12,7 +12,6 @@ export interface StuckCommand {
   readonly started: () => Promise<{ readonly pid: number; readonly parent: number }>
 }
 
-/** How long `started` waits for the command to start. */
 const START_WAIT_MS = 10_000
 
 /** How long `stopsWithin`'s callers give a killed process to be gone, zombie reaping included. */

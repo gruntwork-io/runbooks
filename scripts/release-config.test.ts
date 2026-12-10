@@ -13,7 +13,6 @@ const ROOT = path.join(import.meta.dir, "..")
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** The value `keys` reach from `value`, or undefined where one is missing. */
 const at = (value: unknown, ...keys: ReadonlyArray<string>): unknown =>
   keys.reduce<unknown>((each, key) => (isRecord(each) ? each[key] : undefined), value)
 

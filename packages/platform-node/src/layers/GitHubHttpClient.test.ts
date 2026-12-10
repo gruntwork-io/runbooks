@@ -165,8 +165,6 @@ describe("GitHubHttpClient bounds", () => {
     expect(pages).toBe(FORGE_HTTP.maxPages)
   })
 
-  // A refused
-  // answer's body went whole, up to 8 MiB, into the error's message.
   it("quotes a refused answer's body as ERROR_TEXT_BOUNDS keeps a failure's text", async () => {
     const lines = Array.from({ length: 200 }, (_, i) => `${i}:${"x".repeat(5_000)}`)
     mockFetch(() => new Response(lines.join("\n"), { status: 500 }))
@@ -180,7 +178,6 @@ describe("GitHubHttpClient bounds", () => {
     expect(quoted.at(-1)).toBe(`199:${"x".repeat(lineChars - 4)} [4004 more characters]`)
   })
 
-  // A refused answer with no body has only its status line to say.
   it("says a refused answer's status when it has no body, with or without its reason", async () => {
     mockFetch(() => new Response(null, { status: 502, statusText: "Bad Gateway" }))
     const named = await Effect.runPromise(Effect.flip(withClient(getRepo)))
@@ -601,9 +598,8 @@ describe("GitHubHttpClient pull requests", () => {
     ])
   })
 
-  // "Wait" said no more, though the headers said how
-  // long. The wait is measured with the Clock, a TestClock here, set far
-  // from the real time so that Date.now() would give other waits.
+  // The wait is measured with the Clock, a TestClock here, set far from the real time so that
+  // Date.now() would give other waits.
   it("says how long a rate limit's headers say to wait, by the Clock, and nothing for a time past or more than a day off", async () => {
     const NOW = Date.UTC(2031, 2, 1, 12, 0, 0)
     /** `x-ratelimit-reset`, `s` seconds from NOW. */
@@ -1072,10 +1068,6 @@ describe("GitHubHttpClient OAuth device flow", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Host routing (GitHub Enterprise Server / ghe.com)
-// ---------------------------------------------------------------------------
-
 describe("GitHubHttpClient host routing", () => {
   /** Record every fetch (URL, method, auth header) and answer with `respond`. */
   const recordFetch = (respond: (url: string) => Response = () => json({})) => {
@@ -1392,10 +1384,8 @@ describe("GitHubHttpClient host routing", () => {
     })
   })
 
-  // The owner and the repository went into the
-  // request's path as given, so a clone whose origin was
-  // git@github.com:../../user/keys.git sent its pull request, token and all,
-  // to /user/keys/pulls.
+  // An owner and repository put into the request's path as given let a clone whose origin is
+  // git@github.com:../../user/keys.git send its pull request, token and all, to /user/keys/pulls.
   describe("owner and repository names", () => {
     const OWNER_RULE = 'an owner\'s name holds only letters, digits, "-" and "_"'
     const REPO_RULE =
@@ -1622,9 +1612,8 @@ describe("GitHubHttpClient over a replaced endpoint resolver", () => {
   })
 })
 
-// fetch followed a redirect anywhere. GitHub's
-// client sends only Authorization, which Bun and Node drop at another
-// origin, but the request went there all the same, and over http.
+// fetch follows a redirect anywhere. GitHub's client sends only Authorization, which Bun and
+// Node drop at another origin, but the request still goes there, and over http.
 describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
   const TOKEN = "fake-github-token-0001"
   const USER = { login: "octocat", id: 1 }

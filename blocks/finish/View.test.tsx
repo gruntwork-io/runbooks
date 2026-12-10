@@ -37,7 +37,6 @@ describe("Finish's view", () => {
   })
 
   it("once it passes, draws today's success message above its next steps", () => {
-    // The message in today's green; the next steps in their own box, in the text colour.
     expect(drawn(PASSED)).toMatch(
       /^<div class="mb-3"><p class="mt-0 mb-3 text-sm font-semibold text-success">You finished this runbook!<\/p><div class="[^"]* text-foreground"><p>Next: tell your team.<\/p><\/div><\/div>$/,
     )

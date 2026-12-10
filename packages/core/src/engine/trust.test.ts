@@ -290,8 +290,8 @@ describe("an untrusted session", () => {
           ...READING_THE_RUNBOOK,
           ...STATE_FOLDERS(session),
           FileSystemCall("mkdir", working, { recursive: true }),
-          // Each path the task names: inside its folder, then not led into a `.git` by a link
-          // (row 4u): the path and the folder with their links followed, as the kernel follows them.
+          // Each path the task names: inside its folder, then not led into a `.git` by a link:
+          // the path and the folder with their links followed, as the kernel follows them.
           FileSystemCall("isContainedInReal", "/rb/deploy.sh", "/rb"),
           FileSystemCall("canonicalPath", "/rb/deploy.sh"),
           FileSystemCall("canonicalPath", "/rb"),

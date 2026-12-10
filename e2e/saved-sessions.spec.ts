@@ -17,8 +17,6 @@
  * What the window says of a resumed session, and the Sessions dialog that
  * switches between saved sessions, are sessions.spec.ts's, ported from
  * today's electron/e2e/sessions.spec.ts.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -48,7 +46,6 @@ test.describe("Saved sessions", () => {
     const config = page.locator("#runbook-block-config")
     await expect(config.getByRole("textbox", { name: "Name" })).toHaveValue("web")
     await expect(config).toHaveAttribute("data-status", "Idle")
-    // Trusted, as it was left: no prompt.
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
   })
 
@@ -95,7 +92,6 @@ test.describe("Saved sessions", () => {
     return { v0, beside }
   }
 
-  /** What `writeTodaysSessions` wrote, read back: it is all there. */
   function expectTodaysSessionsKept(v0: string): void {
     expect(fs.readFileSync(path.join(v0, "sessions", "db", "sessions.db"), "utf8")).toBe("sqlite")
     expect(fs.readFileSync(path.join(v0, "sessions", "dirs", "s-1", "values.tfvars"), "utf8")).toBe(

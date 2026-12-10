@@ -68,7 +68,6 @@ function treeFor(entry: string, also: ReadonlyArray<string> = []): string {
   return root
 }
 
-/** Writes `files`, by path, into the tree at `root`. */
 function write(root: string, files: Readonly<Record<string, string>>): void {
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true })

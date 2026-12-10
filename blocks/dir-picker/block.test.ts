@@ -79,7 +79,6 @@ interface Session {
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly fields: (block: string) => Effect.Effect<ReadonlyArray<FieldView>, unknown>
-  /** Each output `block` publishes, by name, with its value. */
   readonly outputs: (block: string) => Effect.Effect<Record<string, unknown>, unknown>
   /** What the reader `block` shows of the outputs it reads. */
   readonly shown: (block: string) => Effect.Effect<string | undefined, unknown>
@@ -193,7 +192,6 @@ const withSession = <A>(
   )
 }
 
-/** The errors of each block that has some: its id, and each error's code, line and message. */
 const errorsOf = (runbook: string): Promise<ReadonlyArray<unknown>> =>
   withSession(runbook, (s) =>
     Effect.succeed(
@@ -214,7 +212,6 @@ const errorsOf = (runbook: string): Promise<ReadonlyArray<unknown>> =>
     ),
   )
 
-/** The text of a markdown tree, its parts joined. */
 const textOf = (node: unknown): string => {
   if (typeof node !== "object" || node === null) return ""
   const value = "value" in node && typeof node.value === "string" ? node.value : ""

@@ -81,14 +81,12 @@ async function shown(answer: (payload: unknown) => unknown = saved) {
   return { main, control }
 }
 
-/** Main streams `values` down `tag`, and the page takes them in. */
 const streamed = (main: FakeMain, tag: string, ...values: ReadonlyArray<unknown>) =>
   act(async () => {
     main.stream(tag, values)
     await Bun.sleep(10)
   })
 
-/** The changes the window asked main to make, in order. */
 const changesAsked = (main: FakeMain) =>
   main.asked.flatMap(({ tag, payload }) => (tag === "ChangeSettings" ? [payload] : []))
 

@@ -46,7 +46,6 @@ const SETTINGS = {
   hiddenInRunbooks: [],
 }
 
-/** The `greet` block as the document places it. */
 const placed = (fields: Record<string, unknown> = {}) =>
   Schema.decodeUnknownSync(DocumentBlock)({
     _tag: "Configured",
@@ -163,7 +162,6 @@ const pageOf = (
   )
 }
 
-/** `pageOf`'s page as the markup it holds. */
 const page = (...args: Parameters<typeof pageOf>) => renderToStaticMarkup(pageOf(...args))
 
 /** The text of the diff, as a test reading the page's text gets it. */
@@ -179,8 +177,6 @@ const diffOf = (markup: string) =>
     .replaceAll("&#x27;", "'")
 
 describe("a block's Script changed notice", () => {
-  // The button's click
-  // failed no test, as the trust button's did.
   it("asks the engine to reload the block's files at the hash it shows when the person clicks Reload script", async () => {
     const user = userEvent.setup()
     const asked: Array<readonly [string, string]> = []

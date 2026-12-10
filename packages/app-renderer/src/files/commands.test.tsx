@@ -109,7 +109,6 @@ function layout(wide: boolean) {
   }
 }
 
-/** The window over `main`, once it shows `heading`. */
 async function windowOver(main: FakeMain, heading: string) {
   const user = userEvent.setup()
   const scope = await Effect.runPromise(Scope.make())

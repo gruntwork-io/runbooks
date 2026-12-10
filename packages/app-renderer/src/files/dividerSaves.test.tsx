@@ -47,7 +47,6 @@ const NARROWEST = 400
 const WIDEST = SPLIT - 432
 /** The pane's width while the split shows the layout's own: jsdom lays nothing out, so the test gives it. */
 const LAYOUT = 600
-/** Where each press starts. */
 const PRESS_X = 600
 /**
  * How far past its last move a release is reported: the pointer can go on
@@ -98,7 +97,6 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)({
 
 type Width = Settings["runbookWidth"]
 
-/** The settings the engine holds with the runbook `width`, as main sends them. */
 const settingsWith = (width: Width) => ({
   settings: { ...SETTINGS, runbookWidth: width },
   file: "/s.json",
@@ -110,7 +108,6 @@ const askedWidth = Schema.decodeUnknownSync(
   Schema.Struct({ changes: Schema.Struct({ runbookWidth: Settings.fields.runbookWidth }) }),
 )
 
-/** What the engine makes of an ask it takes. */
 type Outcome = "applied" | "refused" | "lost"
 
 /** Main's answer to an ask the engine took, which holds `holds` after it. */
@@ -147,7 +144,6 @@ type Step =
   | { readonly _tag: "Take"; readonly outcome: Outcome; readonly index: number }
   /** The engine's watch reads the settings it holds, once for every change since it last read. */
   | { readonly _tag: "Watch" }
-  /** Main sends the window its oldest message. */
   | { readonly _tag: "Send" }
   | { readonly _tag: "Elsewhere"; readonly width: Width }
 
@@ -308,7 +304,6 @@ async function play(seed: number): Promise<Played> {
     return `asks for ${px(width)}`
   }
 
-  /** Runs `step`, and gives what it did. */
   const run = (step: Step): string => {
     switch (step._tag) {
       case "Press":

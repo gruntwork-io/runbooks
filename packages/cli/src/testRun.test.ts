@@ -725,7 +725,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     readonly run: string
     readonly start: number
     readonly lines: ReadonlyArray<string>
-    /** Whether the run is still going. */
     readonly running?: boolean
   }
 

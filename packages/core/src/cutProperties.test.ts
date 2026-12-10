@@ -22,7 +22,6 @@ import { namedWord } from "./domain/exec/blockEnv.ts"
 // otherwise its longest start that fits, then `…`: each property says which
 // start, so a function that keeps the right length of the wrong text fails.
 
-/** A character, or the few that make one, from its code points. */
 const atom = (...codePoints: ReadonlyArray<number>): string => String.fromCodePoint(...codePoints)
 
 /**
@@ -53,13 +52,11 @@ const ATOMS: ReadonlyArray<string> = [
   atom(0x23, 0xfe0f),
 ]
 
-/** Every text of one, two or three atoms. */
 const TEXTS: ReadonlyArray<string> = ATOMS.flatMap((first) => [
   first,
   ...ATOMS.flatMap((second) => [first + second, ...ATOMS.map((third) => first + second + third)]),
 ])
 
-/** The limits each text is cut at. */
 const MAXES: ReadonlyArray<number> = Array.from({ length: 15 }, (_, max) => max)
 
 /** A surrogate with no partner: no UTF-8 holds one. With the `u` flag a whole character past U+FFFF is not a match. */
@@ -77,14 +74,12 @@ interface Mismatch {
   readonly expected?: string
 }
 
-/** A case a property fails: the text, the limit, and the mismatch. */
 type Failure = Mismatch & {
   readonly property: string
   readonly text: string
   readonly max: number
 }
 
-/** Nothing when `result` is `expected`, and the mismatch when it isn't. */
 const differs = (result: string, expected: string): Mismatch | undefined =>
   result === expected ? undefined : { result, expected }
 
@@ -270,7 +265,6 @@ const CUT_EXEMPTIONS: ReadonlyArray<Exemption> = [
   },
 ]
 
-/** Every text at every limit that breaks `property`, once. */
 const failuresOf = ({ name, broken }: Property): ReadonlyArray<Failure> =>
   TEXTS.flatMap((text) =>
     MAXES.flatMap((max) => {
@@ -279,7 +273,6 @@ const failuresOf = ({ name, broken }: Property): ReadonlyArray<Failure> =>
     }),
   )
 
-/** How many texts at how many limits each property is held to. */
 const CASES = TEXTS.length * MAXES.length
 
 /** The first of the failures a property has, as a reader reads them. */

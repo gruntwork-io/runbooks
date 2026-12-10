@@ -49,7 +49,6 @@ interface Dump {
   >
 }
 
-/** The justfile, as just dumps it. */
 function dump(root: string): Dump {
   const dumped = Bun.spawnSync(
     ["just", "--justfile", path.join(root, "justfile"), "--dump", "--dump-format", "json"],
@@ -59,7 +58,6 @@ function dump(root: string): Dump {
   return JSON.parse(dumped.stdout.toString()) as Dump
 }
 
-/** Each recipe's dependencies, by name. */
 function dependenciesOf(root: string): ReadonlyMap<string, ReadonlyArray<string>> {
   return new Map(
     Object.entries(dump(root).recipes).map(([name, recipe]) => [

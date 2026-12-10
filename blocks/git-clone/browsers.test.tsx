@@ -73,7 +73,6 @@ const repository = (
   ...(more.defaultBranch === undefined ? {} : { defaultBranch: more.defaultBranch }),
 })
 
-/** What a fake account holds: each owner's repositories, and each repository's refs. */
 interface Account {
   readonly source: BrowseReply
   readonly owners: ReadonlyArray<ReturnType<typeof owner>>
@@ -138,7 +137,6 @@ const GITLAB: Account = {
   },
 }
 
-/** The reply of `account` to `request`, as the block's lookup gives it. */
 const answerOf = (account: Account, request: BrowseRequest): LookedUp => {
   switch (request._tag) {
     case "Source":
@@ -173,10 +171,8 @@ const answerOf = (account: Account, request: BrowseRequest): LookedUp => {
   }
 }
 
-/** What answers each request the view asks of its block's lookup: an account, or a test's own answers. */
 type Answers = Account | ((request: BrowseRequest) => LookedUp)
 
-/** What a held request is answered with, from the request it was. */
 type Reply = (request: BrowseRequest) => LookedUp
 
 /**
@@ -266,7 +262,6 @@ const sentValues = (sent: ReadonlyArray<ViewRequest>) => sent.map((request) => r
 
 const browserButton = (name: RegExp | string) => screen.findByRole("button", { name })
 
-/** Opens the combobox that says `name` and picks the option `option` in its list. */
 async function pickIn(user: ReturnType<typeof userEvent.setup>, name: RegExp, option: RegExp) {
   await user.click(await screen.findByRole("combobox", { name }))
   await user.click(await screen.findByRole("option", { name: option }))

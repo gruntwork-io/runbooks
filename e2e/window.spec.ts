@@ -3,9 +3,6 @@
  * the renderer, runs no string as code, has no Node, runs in the OS sandbox,
  * stays on its page, which it may reload, opens no other window, denies
  * every permission, and keeps nothing in storage across a restart.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- * Each test launches it through the shared fixture (fixtures.ts).
  */
 import fs from "node:fs"
 import http from "node:http"
@@ -140,8 +137,8 @@ test.describe("the app's window", { tag: "@packaged" }, () => {
     // Chromium logs the inline script it refuses ("Executing inline script
     // violates the following Content Security Policy directive ..."). Run
     // through `runAsPage`, eval and Function log no refusal: each throws an
-    // EvalError, which the test catches, and this test's CI run on #1580
-    // (46684052131) logged the inline script's refusal alone. Run from a
+    // EvalError, which the test catches, so the inline script's refusal is
+    // the only one logged. Run from a
     // page's own script, a caught eval does log one ("Evaluating a string
     // as JavaScript violates ..."), as seen in headless
     // Chromium 143.

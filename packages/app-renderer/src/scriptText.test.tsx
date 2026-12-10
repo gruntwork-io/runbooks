@@ -59,7 +59,6 @@ const drawn = (text: string) => {
   return { ...view, pre, code }
 }
 
-/** Selects from `from` to `to`, each a node and an offset in it, as a drag does. */
 function select(from: readonly [Node, number], to: readonly [Node, number]): Range {
   const range = globalThis.document.createRange()
   range.setStart(...from)
@@ -139,7 +138,6 @@ describe("a copy of a script's box", () => {
         spans.push({ start: at, end: at + length, mark })
         at += length
       }
-      // The parts add up to the script.
       expect(at).toBe(script.length)
       // Each place a range can start or end in, with the place it is in the script for each side.
       const places: {
@@ -241,7 +239,6 @@ describe("a copy of a script's box", () => {
     } finally {
       Reflect.deleteProperty(globalThis.document, "getSelection")
     }
-    // And with no range at all.
     globalThis.document.getSelection()?.removeAllRanges()
     expect(copying(code)).toEqual({ text: undefined, types: [], leftToBrowser: true })
   })
@@ -265,13 +262,11 @@ describe("a copy of a script's box", () => {
     const tail = copying(note!).text ?? ""
     expect(tail.length).toBeGreaterThan(0)
     expect(script.endsWith(tail)).toBe(true)
-    // None of the characters were drawn, past the marks or among them.
     expect(code.innerHTML.match(INVISIBLE_EACH)).toBeNull()
   })
 })
 
 describe("a text drawn in colours", () => {
-  /** `text` in `classed`'s parts, drawn: its box. */
   const coloured = (text: string, classed: ReadonlyArray<readonly [string, string]> | undefined) =>
     render(<ScriptText text={text} classed={classed} />).container
 

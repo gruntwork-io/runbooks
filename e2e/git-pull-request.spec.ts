@@ -36,8 +36,6 @@
  * Then a page of two requests, which the test writes (`twoRequests`): each
  * block shows only its own log, status, request and outputs while the other
  * runs, and a rerun after a Cancel mid-run has a log of its own.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -230,13 +228,11 @@ test.describe("GitPullRequest in the window", () => {
         `${github.web}/acme/infra/pull/7`,
       ])
 
-      // origin has the branch, with the change committed on main's commit.
       expect(git(origin, "log", "--format=%s", "add-vpc").split("\n")).toEqual([
         "Changes from runbook",
         "First commit",
       ])
       expect(git(origin, "show", "add-vpc:modules/vpc/main.tf")).toBe('module "vpc" {}')
-      // GitHub got the pull request and its label, each with the token.
       const opened = github.received.filter((r) => r.method === "POST")
       expect(opened.map((r) => [r.url, JSON.parse(r.body)])).toEqual([
         [
@@ -304,7 +300,6 @@ test.describe("GitPullRequest in the window", () => {
         "First commit",
       ])
       expect(git(origin, "show", "add-vpc:modules/vpc/variables.tf")).toBe('variable "cidr" {}')
-      // GitHub was asked for the open pull request from the branch, with the token.
       const looked = github.received.filter((r) => r.method === "GET" && r.url.includes("/pulls?"))
       expect(looked.map((r) => [r.url, r.authorization])).toEqual([
         [
@@ -472,7 +467,6 @@ const OCTO_USER = { login: "octo-e2e", name: "Octo E2E", email: "octo@example.co
 const UNNAMED_CLONE_WARNING =
   /^Line \d+: <GitClone id="infra"> names no git credential, and the runbook has one, <GitHubAuth id="git">\./
 
-/** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /** Signs `git`, a GitHubAuth that pins no host, in to the stand-in at `host` with the token typed. */
@@ -605,12 +599,10 @@ test.describe("GitPullRequest's Labels in the window", () => {
         ],
         ["/api/v3/repos/acme/infra/issues/7/labels", { labels: ["bug"] }],
       ])
-      // Every request carried the token typed.
       expect(
         github.received.every(({ authorization }) => authorization === `Bearer ${TYPED}`),
       ).toBe(true)
 
-      // The token is in no page, main's output or file the app left.
       expect(secretsIn(await page.content(), [TYPED])).toEqual([])
       await app.close()
       expect(secretsIn(output(), [TYPED])).toEqual([])
@@ -683,7 +675,6 @@ test.describe("GitPullRequest's Labels in the window", () => {
       await expect(pr.locator(".form-label")).toHaveText(["PR Title*", "PR Description"])
       await expect(pr.getByRole("combobox", { name: "Labels", exact: true })).toHaveCount(0)
 
-      // Each ask carried the token typed, and the token is nowhere.
       expect(
         github.received.every(({ authorization }) => authorization === `Bearer ${TYPED}`),
       ).toBe(true)
@@ -787,11 +778,9 @@ async function twoRequests(testInfo: TestInfo, answer: Answer) {
   }
 }
 
-// Main's #669: before it, a second PR/MR block on a page showed the first
-// one's log, status and request, and registered its outputs. This app
-// carries none of that fix: this test shows each block keeps its own. Each
-// state asserted here was first read from the app's engine on the same
-// runbook.
+// A second PR/MR block on a page shows its own log, status and request, not
+// the first one's, and registers its own outputs. Each state asserted here
+// was first read from the app's engine on the same runbook.
 test.describe("Two GitPullRequest blocks on one page", () => {
   test("each shows only its own log, status, request and outputs, the second run while the first waits for GitHub", async ({
     launch,
@@ -878,7 +867,6 @@ test.describe("Two GitPullRequest blocks on one page", () => {
       await run("links")
       await expect(log("links")).toContainText(`infra ${github.web}/acme/infra/pull/1`)
       await expect(log("links")).toContainText(`platform ${github.web}/acme/platform/pull/2`)
-      // GitHub got one create from each branch, and each origin got its own branch alone.
       expect(
         github.received
           .filter((r) => r.method === "POST")
@@ -944,7 +932,6 @@ test.describe("Two GitPullRequest blocks on one page", () => {
       )
       await pr.getByRole("button", { name: "Cancel", exact: true }).click()
       await expect(pr.locator(".block-status")).toHaveText("Cancelled")
-      // The cancelled run's lines stay in its own log.
       await expect(log).toContainText("from runbook/infra-vpc into main")
 
       await pr.getByRole("textbox", { name: "Branch Name" }).fill("runbook/infra-vpc-again")
@@ -961,7 +948,6 @@ test.describe("Two GitPullRequest blocks on one page", () => {
         "1",
         request,
       ])
-      // The cancelled run pushed nothing: origin has the rerun's branch alone.
       expect(git(origin("infra"), "branch", "--list", "--format=%(refname:short)")).toBe(
         "main\nrunbook/infra-vpc-again",
       )

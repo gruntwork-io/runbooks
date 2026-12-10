@@ -34,7 +34,6 @@ const PREVIEW_TREE = {
   children: [{ type: "paragraph", children: [{ type: "text", value: "Adds the VPC module" }] }],
 }
 
-/** A main with a trusted session whose folder is WORKING, and whose dialog picks `picked`. */
 const mainPicking = (picked: unknown, answers: Readonly<Record<string, unknown>> = {}) =>
   fakeMain((tag) => {
     if (tag in answers) return answers[tag]

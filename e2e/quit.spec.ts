@@ -2,18 +2,12 @@
  * Quitting the app while a script runs, as a user would: the script
  * is stopped with SIGTERM and has its grace to clean up before the app
  * exits. The page drives the engine over IPC, as the window will.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
 import { call } from "./bridge.ts"
 import { expect, test } from "./fixtures.ts"
 
-/**
- * A script that writes `started`, runs until stopped, and on SIGTERM takes
- * a second to clean up before it writes `stopped`.
- */
 const TRAPS_TERM = `#!/usr/bin/env bash
 trap 'sleep 1; echo stopped > "$QUIT_PROBE/stopped"; exit 0' TERM
 echo started > "$QUIT_PROBE/started"

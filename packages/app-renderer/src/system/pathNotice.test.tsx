@@ -62,7 +62,6 @@ async function shown(dismissals = sessionDismissals()) {
   return { main, control }
 }
 
-/** Main streams `values` down `WatchLoginPath`, and the page takes them in. */
 const streamed = (main: FakeMain, ...values: ReadonlyArray<unknown>) =>
   act(async () => {
     main.stream("WatchLoginPath", values)

@@ -4,8 +4,6 @@
  * prompt, then run in the window as their runbook_test.yml runs them,
  * block by block, with the Check button: each block's status, log and
  * outputs as the window shows them, and "Checking" while one runs.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -58,7 +56,6 @@ test.describe("Check in the window", () => {
     await expect(missing.locator(".block-status")).toHaveText(
       "Failed: The script exited with code 1.",
     )
-    // A failed check can run again.
     await expect(missing.getByRole("button", { name: "Check", exact: true })).toBeVisible()
   })
 

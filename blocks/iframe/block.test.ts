@@ -33,14 +33,11 @@ interface Opened {
   readonly document: DocumentView
   /** What the window is sent for the block with id `block`. */
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
-  /** The session as the window is sent it. */
   readonly session: Effect.Effect<SessionView, unknown>
-  /** The window's client, and the session's id. */
   readonly client: Effect.Success<ReturnType<typeof makeInProcessClient>>
   readonly id: SessionView["session"]
-  /** Trusts the runbook, as the person does. */
   readonly trust: Effect.Effect<void, unknown>
-  /** Saves `runbook` as the runbook, and waits until the session reloads it: in a session opened with `watch`. */
+  /** Saves `runbook` and waits until the session reloads it: in a session opened with `watch`. */
   readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
@@ -96,7 +93,6 @@ const opened = <A>(
   )
 }
 
-/** Each misconfigured block's errors: its code, line and message. */
 const errorsIn = (runbook: string) =>
   opened(runbook, ({ document }) =>
     Effect.succeed(
@@ -108,7 +104,6 @@ const errorsIn = (runbook: string) =>
     ),
   )
 
-/** The errors of one `<Iframe>` with these attributes, each message alone. */
 const refusals = async (attributes: string) =>
   (await errorsIn(`<Iframe ${attributes} />`)).map(([, , message]) => message)
 
@@ -370,7 +365,6 @@ describe("Iframe", () => {
           region: { _tag: "Shown", value: "eu-west-1" },
           zone: { _tag: "Shown", value: "b" },
         })
-        // Once done, what the page sets again is its outputs at once.
         yield* client.SetValues({ ...picker, values: { zone: "c" } })
         expect((yield* outputs)?.["zone"]).toEqual({ _tag: "Shown", value: "c" })
         // The view's Reload resets it: its outputs go, and the values stay for the page to set again.

@@ -146,7 +146,6 @@ describe("isSymbolicLink", () => {
   })
 })
 
-// Every failure of these three was a FileNotFoundError.
 describe("stat, realpath and isSymbolicLink", () => {
   /** What each of the three fails with at `at`: its tag, and its cause's code for a read error. */
   const failures = (at: string) =>
@@ -217,8 +216,8 @@ describe("walk", () => {
     expect(Result.isFailure(walked) && walked.failure._tag).toBe("FileReadError")
   })
 
-  // A file removed between readdir and lstat
-  // failed the whole walk. The reader removes it at that point.
+  // A file removed between readdir and lstat would fail the whole walk. The reader removes it at
+  // that point.
   it("skips a file removed after its folder was read, and a folder removed before its own read", async () => {
     nodeFs.mkdirSync(nodePath.join(root, "gone-folder", "inner"), { recursive: true })
     nodeFs.writeFileSync(nodePath.join(root, "gone-folder", "inner", "f.txt"), "1")
@@ -240,8 +239,8 @@ describe("walk", () => {
     ])
   })
 
-  // A folder replaced by a file mid-walk failed
-  // the walk with ENOTDIR. The reader replaces each at its point.
+  // A folder replaced by a file mid-walk would fail the walk with ENOTDIR. The reader replaces
+  // each at its point.
   it("skips what was in a folder replaced by a file, before its own read or its entries' lstat; a file as the folder walked still fails", async () => {
     for (const folder of ["swapped", "swapped-later"]) {
       nodeFs.mkdirSync(nodePath.join(root, folder))
@@ -367,7 +366,6 @@ describe("watchErrorOf", () => {
   })
 })
 
-// The measure's walk is bounded.
 describe("folderUse", () => {
   /** A folder: each entry a file of that many bytes, or a folder. */
   type Tree = { readonly [name: string]: number | Tree }

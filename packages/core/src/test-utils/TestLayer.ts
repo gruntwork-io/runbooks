@@ -17,10 +17,6 @@ import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import type { BoilerplateRendererShape } from "../services/BoilerplateRenderer.ts"
 import { GitHubApiError, GitLabApiError, GitError, SpawnError } from "../errors/index.ts"
 
-// ---------------------------------------------------------------------------
-// Stub helpers
-// ---------------------------------------------------------------------------
-
 const notConfigured = (service: string, method: string) =>
   `TestLayer: ${service}.${method} not configured`
 
@@ -293,10 +289,6 @@ const makeStubBoilerplate = (
   ...overrides,
 })
 
-// ---------------------------------------------------------------------------
-// Public layer factories
-// ---------------------------------------------------------------------------
-
 export const makeTestGitHubClient = (overrides: Partial<GitHubClientShape> = {}) =>
   Layer.succeed(GitHubClient, makeStubGitHubClient(overrides))
 
@@ -308,10 +300,6 @@ export const makeTestGitClient = (overrides: Partial<GitClientShape> = {}) =>
 
 export const makeTestBoilerplate = (overrides: Partial<BoilerplateRendererShape> = {}) =>
   Layer.succeed(BoilerplateRenderer, makeStubBoilerplate(overrides))
-
-// ---------------------------------------------------------------------------
-// Combined test layer
-// ---------------------------------------------------------------------------
 
 export interface TestLayerOptions {
   readonly files?: Record<string, string>

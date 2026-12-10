@@ -678,11 +678,6 @@ describe("detectConfigHosts", () => {
   })
 })
 
-// The credential-exfiltration guard moved to the binding rule:
-// <GitAuth host="attacker.example"/> must NOT cause the env GITLAB_TOKEN to
-// be sent there — and (tightened vs the old gate) neither must a glab-config
-// host that is not the env token's bound host. See "envTokenHost" above.
-
 describe("readGlabHostMeta", () => {
   const yaml = `hosts:
     gitlab.com:

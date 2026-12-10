@@ -58,16 +58,12 @@ const announced = async (): Promise<ReadonlyArray<ReadonlyArray<string | null>>>
 }
 afterEach(cleanup)
 
-// The frame the walk draws each block in, over document blocks as the
-// engine sends them, rendered to the markup the page would hold.
-
 type TreeNode = DocumentView["tree"]
 
 const RUNBOOK = "/work/demo/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 
-/** The settings as the engine sends them, instruction mode off. */
 const SETTINGS = {
   theme: "system",
   instructionMode: false,
@@ -108,7 +104,6 @@ const text = (value: string): TreeNode => ({
   children: [{ type: "text", value }],
 })
 
-/** The page with `block` alone in it, `children` as its markdown. */
 const framed = (block: DocumentBlock, ...children: TreeNode[]) =>
   renderToStaticMarkup(
     <Markdown
@@ -165,13 +160,11 @@ describe("a block's frame", () => {
   })
 
   describe("its author's text", () => {
-    /** `word`, then a U+202E, a U+200B, a tab and a line break. */
     const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
     /** As one line draws it: each of those a mark, its code point's name. */
     const line = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
     /** As prose draws it: the U+202E and the U+200B marks, its tab and line break kept. */
     const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
-    /** What `markup` draws in `selector`, and how many marks. */
     const drawn = (markup: string, selector: string) => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = markup
@@ -394,7 +387,6 @@ describe("a block's frame", () => {
     })
     expect(ready).toMatch(/Sign in first\..*Signed in\..*dev@example\.com.*eu-west-1/)
     expect(ready).not.toContain('<p class="block-status">Done</p>')
-    // With no state yet, the frame says the status.
     expect(credentialShown({})).toContain('<p class="block-status">Done</p>')
   })
 
@@ -621,7 +613,6 @@ describe("a block's id", () => {
   afterEach(() => {
     Reflect.deleteProperty(navigator, "clipboard")
   })
-  /** `block` framed in the page, the window following no views. */
   const shown = (block: DocumentBlock) =>
     render(
       <FollowingContext value={followingViews()}>
@@ -705,15 +696,12 @@ describe("a block's id", () => {
   })
 })
 
-/** View data that waits for `by`, as the engine sends it. */
 const waitingOn = (by: ReadonlyArray<unknown>) => {
   const viewData = Schema.decodeUnknownSync(ViewDataView)({ _tag: "Waiting", by })
   if (viewData._tag !== "Waiting") throw new Error("not waiting view data")
   return viewData
 }
 
-/** A block's view as the engine sends it, for `following`. */
-/** When a log's lines were taken. */
 const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
 const view = (
@@ -749,7 +737,6 @@ const FOLDER_QUESTION = {
   ],
 } as const
 
-/** A form's field, as the engine sends it. */
 const REGION = {
   name: "region",
   type: "string",
@@ -803,7 +790,6 @@ const followingViews = (...views: BlockView[]): Following => {
   }
 }
 
-/** The page with `blocks` in it, in order, the window following `following`. */
 const page = (following: Following, ...blocks: DocumentBlock[]) =>
   renderToStaticMarkup(
     <FollowingContext value={following}>
@@ -1155,7 +1141,6 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain(
       '<a href="#runbook-block-build" class="block-link">build</a> to run successfully',
     )
-    // A form it waits on that says no field it needs: the form, linked.
     expect(shown).toContain("Waiting for input values:")
     expect(shown).toContain(
       '<li><a href="#runbook-block-config" class="block-link">config</a></li>',
@@ -1381,7 +1366,6 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain(
       `${link} to reach the denied tenant, which the sign-in has no access to`,
     )
-    // A role its row no longer lists is named alone.
     expect(shown).toContain(`${link} to reach the nowhere tenant`)
   })
 
@@ -1512,7 +1496,6 @@ describe("a block's frame, as the engine has the block", () => {
       ],
     ])
     expect(document.querySelector(".block-said")).toBeNull()
-    // A listed one's answer the frame says, as before.
     await user.click(screen.getByRole("button", { name: "gitlab.com (https://gitlab.com)" }))
     expect(document.querySelector(".block-said")?.textContent).toBe(refusal)
   })
@@ -1693,7 +1676,6 @@ describe("a block's frame, as the engine has the block", () => {
       expect(frame.getAttribute("tabindex")).toBe("-1")
       await user.click(screen.getByRole("button", { name: "Elsewhere" }))
       expect(frame.hasAttribute("tabindex")).toBe(false)
-      // A click inside it now focuses nothing of it.
       await user.click(inside)
       expect(globalThis.document.activeElement).not.toBe(frame)
       screen.getByRole("link", { name: "producer" }).focus()
@@ -1743,8 +1725,6 @@ describe("a block's frame, as the engine has the block", () => {
     }
   })
 
-  // The fold button's
-  // click failed no test.
   it("opens a folded block on Open, folds it on Fold, and folds it again each time it is done", async () => {
     const user = userEvent.setup()
     const done = view("setup", { _tag: "Done", outcome: "success" })
@@ -1777,7 +1757,6 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual({ folded: "false", button: "Fold", described: true })
     await user.click(screen.getByRole("button", { name: "Fold" }))
     expect(shown()).toEqual(folded)
-    // Opened, then run again: it folds when it is done again.
     await user.click(screen.getByRole("button", { name: "Open" }))
     inReact(() => live.set({ blocks: new Map([["setup", view("setup", { _tag: "Running" })]]) }))
     expect(shown()).toEqual({ folded: "false", button: undefined, described: true })
@@ -2164,7 +2143,6 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none, and Cancel for one the engine offers a cancel", () => {
-    // As view data that waits gives them (`ViewDataView`).
     const { by } = waitingOn([
       { _tag: "EmptyInput", block: "config", input: "id" },
       { _tag: "WaitingFor", block: "build", capability: "run" },
@@ -2487,7 +2465,6 @@ describe("a task's default view", () => {
       expect(row[2]?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
       expect(row[2]?.off).toBe(false)
     }
-    // Its words are the block's own.
     expect(labelsOf(shown(passed, ["reset"], { ...RESETTABLE, reset: "Start over" }))).toEqual([
       "Run",
       "Stop",
@@ -2553,7 +2530,6 @@ describe("a task's default view", () => {
     expect(again?.look).toBe(cn(buttonVariants(OUTLINE)))
     expect(labelsOf(shown(passed, ["run", "reset", "setValues"]))).toEqual(["Clone again"])
     expect(labelsOf(shown(warned, ["reset", "setValues"]))).toEqual(["Clone again"])
-    // Its run is there before it has run, while it runs, and once a run failed.
     const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 128" } }
     expect(labelsOf(shown({ _tag: "Idle" }, ["run", "setValues"]))).toEqual(["Clone"])
     expect(labelsOf(shown({ _tag: "Running" }, ["cancel", "reset", "setValues"]))).toEqual([
@@ -2561,7 +2537,6 @@ describe("a task's default view", () => {
       "Cancel",
     ])
     expect(labelsOf(shown(failed, ["run", "reset", "setValues"]))).toEqual(["Clone"])
-    // A block that names none keeps its run, and has no Reset.
     const plain = { run: "Clone", running: "Cloning" }
     expect(labelsOf(shown(passed, ["run", "reset", "setValues"], plain))).toEqual(["Clone"])
 
@@ -2673,7 +2648,6 @@ describe("a task's default view", () => {
       ["Probe", true],
       ["Stop", false],
     ])
-    // A block without its own words says Run and Running.
     expect(
       page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
     ).toContain('<p class="block-status">Running...</p>')
@@ -2831,7 +2805,6 @@ describe("a task's default view", () => {
     expect(shown).toContain(
       '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region <p>Its markdown.</p></div>',
     )
-    // In this order: the view, the markdown in it, the field, Submit.
     const order = [
       '<div class="picks">',
       "<p>Its markdown.</p>",
@@ -2842,7 +2815,6 @@ describe("a task's default view", () => {
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
-    // A form that writes none of the props it shows still draws its view, with none.
     expect(configured({})).toContain('<div class="picks">{} region <p>Its markdown.</p></div>')
   })
 
@@ -2955,7 +2927,6 @@ describe("a task's default view", () => {
 
   const region = () => screen.getByRole("region", { name: "Local path already exists" })
 
-  /** The question's buttons, as the person reaches them. */
   const answers = () => {
     const named = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
     return [named("Delete & Clone"), named("Use existing"), named("Cancel")] as const
@@ -2978,7 +2949,6 @@ describe("a task's default view", () => {
         FOLDER_QUESTION.message,
       ])
       expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
-      // The whole subject on hover.
       expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
       expect(question.textContent).not.toContain("AI agent")
       // Its buttons stand in for the block's own: no Clone again or Reset beside them.
@@ -3014,7 +2984,6 @@ describe("a task's default view", () => {
     expect(offs()).toEqual([false, false, false])
     await user.click(screen.getByRole("button", { name: "Delete & Clone" }))
     expect(offs()).toEqual([true, true, true])
-    // Neither another press nor Escape sends a second answer meanwhile.
     await user.click(screen.getByRole("button", { name: "Use existing" }))
     await user.keyboard("{Escape}")
     expect(asked).toHaveLength(1)
@@ -3261,7 +3230,6 @@ describe("a task's default view", () => {
       )
       return {
         logOpen: screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded"),
-        // Out of sight, and its buttons out of the tab order.
         reserved:
           reserved !== null &&
           reserved.style.visibility === "hidden" &&
@@ -3274,14 +3242,12 @@ describe("a task's default view", () => {
       }
     }
     const shown = { region: { _tag: "Shown", value: "eu" } }
-    // A running run opens its log, and a block with no outputs has no bar.
     expect(drawn({ _tag: "Running" }, {})).toEqual({
       logOpen: "true",
       reserved: false,
       bars: 0,
       bar: [],
     })
-    // One that folds its log keeps it closed through the run, and holds the bar's room.
     const held = drawn({ _tag: "Running" }, {}, ["log"])
     expect(held).toMatchObject({ logOpen: "false", reserved: true, bars: 0 })
     // Its outputs, once it has them, take that room: the bar is real, and nothing is held.
@@ -3459,7 +3425,6 @@ describe("a task's default view", () => {
       move: 0,
       ...fields,
     })
-    /** A unit that creates one resource. */
     const creates = (name: string) => ({
       name,
       planned: true,
@@ -3622,7 +3587,6 @@ describe("a task's default view", () => {
       banner: { _tag: "Shown", value: "<b>bold</b>" },
       token: { _tag: "Hidden" },
     })
-    // Each value as text, escaped, then its copy button; a hidden one masked.
     for (const part of [
       '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd><span class="block-output-value">us-east-1</span><button',
       '<dt>banner</dt><dd><span class="block-output-value">&lt;b&gt;bold&lt;/b&gt;</span><button',
@@ -3927,7 +3891,6 @@ describe("a task's default view", () => {
 
   it("draws today's Name and Value over its outputs, and a value in the session's folder from `session`, its whole on hover and copied whole", async () => {
     const FOLDER = "/work/sessions/s1"
-    // The session's folder, as the window has read it.
     const folder = { get: () => FOLDER, subscribe: () => () => undefined }
     render(
       <FollowingContext
@@ -3971,7 +3934,6 @@ describe("a task's default view", () => {
     ])
     await userEvent.setup().click(screen.getByRole("button", { name: "Copy value of clone_path" }))
     expect(await navigator.clipboard.readText()).toBe(`${FOLDER}/infra`)
-    // The head folds with the list.
     await userEvent.setup().click(screen.getByRole("button", { name: "View Outputs (3)" }))
     expect(head?.hidden).toBe(true)
   })
@@ -4071,7 +4033,6 @@ describe("a task's default view", () => {
     const long = screen.getByTitle("x".repeat(120))
     expect([long.className, long.textContent]).toEqual(["block-output-value", "x".repeat(120)])
     expect(screen.getByText("us-east-1").title).toBe("")
-    // A copy button for each value the window has: none for the hidden one.
     expect(
       screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
     ).toEqual(["Copy value of region", "Copy value of long"])
@@ -4084,7 +4045,6 @@ describe("a task's default view", () => {
       long: "x".repeat(120),
       token: "<redacted>",
     })
-    // The bar folds them, and opens them again.
     await user.click(bar)
     expect(bar.getAttribute("aria-expanded")).toBe("false")
     expect(outputs?.hidden).toBe(true)
@@ -4157,11 +4117,9 @@ describe("a task's default view", () => {
       const html = drawn({ fromEarlierRun: true })
       expect(times(html, WORDS)).toBe(2)
       expect(times(html, `title="${TITLE}"`)).toBe(2)
-      // Under the status line, in a place of its own.
       expect(html).toMatch(
         /<p class="block-status">Done<\/p><div class="block-earlier-run"><span class="earlier-run-badge"[^>]*>.*?From an earlier run/,
       )
-      // On the bar that folds the outputs, beside their count.
       expect(html).toMatch(/View Outputs \(1\) <span class="earlier-run-badge"/)
     })
 
@@ -4250,9 +4208,7 @@ describe("a task's default view", () => {
     const at = order.map((part) => shown.indexOf(part))
     expect(at.every((place) => place >= 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
-    // A task that writes none of the props it shows still draws its view, with none.
     expect(drawn(Toy)).toContain('<div class="toy">{} Done <p>Its markdown.</p></div>')
-    // A view that draws no children hides them.
     expect(drawn(() => <div className="quiet" />)).not.toContain("Its markdown.")
     // A task's own form's fields are the frame's to draw, below the view, which gets them to read.
     const Fields: View<Schema.Json, Schema.Json, Schema.Json> = ({ fields }) => (
@@ -4283,7 +4239,6 @@ describe("a block's show condition", () => {
     negate: false,
     whenUnknown: "show",
   }
-  /** `following`, with the engine's `shown` for each place. */
   const showing = (following: Following, shown: ReadonlyArray<ShownView>): Following => {
     const live = makeLiveStore()
     live.set({
@@ -4316,7 +4271,6 @@ describe("a block's show condition", () => {
     ])
     // Its state stays drawn, inside the hidden frame, for when it shows again.
     expect(shown).toContain('<p class="block-status">Done</p>')
-    // Outside instruction mode, no block says its condition.
     expect(shown).not.toContain("block-condition")
   })
 
@@ -4901,7 +4855,6 @@ describe("a block's frame, following the engine", () => {
       },
       { _tag: "Submitted" },
     )
-    // The press goes after the value, and only once the engine answered it.
     expect([before, after]).toEqual([["SetValues"], ["SetValues", "RunBlock"]])
     expect(errors).toEqual([])
   })
@@ -5001,7 +4954,6 @@ describe("a block's frame, following the engine", () => {
               />
             </FollowingContext>,
           )
-          /** Types `more` after the field's value, and has the engine answer it. */
           const typed = (more: string) =>
             Effect.promise(async () => {
               await user.click(screen.getByRole("textbox", { name: /^region/i }))
@@ -5246,7 +5198,6 @@ describe("a block's frame, following the engine", () => {
   })
 })
 
-/** `following`, with instruction mode `on`. */
 const inInstructionMode = (following: Following, on = true): Following => ({
   ...following,
   settings: makeSettingsStore(
@@ -5609,7 +5560,6 @@ describe("instruction mode", () => {
     expect(task).toContain('<p class="toy">not instruction mode</p>')
   })
 
-  /** A view that says the session's folder it is told, or that it is told none. */
   const SaysFolder: View<Schema.Json, Schema.Json, Schema.Json> = ({ sessionFolder }) => (
     <p className="toy">{sessionFolder ?? "no folder yet"}</p>
   )
@@ -5835,7 +5785,6 @@ describe("a person's mark that a step is done, in instruction mode", () => {
   const deploy = (fields: Record<string, unknown> = {}, status: Record<string, unknown> = IDLE) =>
     view("deploy", status, { actions: ["run"], instruction: DEPLOY, ...fields })
   const IDLE = { _tag: "Idle" }
-  /** How many times `shown` offers the mark. */
   const offers = (shown: string) => shown.split('aria-label="Mark as done: ').length - 1
 
   it("offers each progress step Mark as done first in its corner, a task, a sign-in and a form alike, and none out of instruction mode, on a misconfigured block, which is no step, or on a block with no id", () => {
@@ -6027,7 +5976,6 @@ describe("a person's mark that a step is done, in instruction mode", () => {
     beforeEach(() => {
       bursts.length = 0
     })
-    /** How many times the window has celebrated since the test began. */
     const celebrations = () => bursts.length / 2
 
     const FINISH_AND_DEPLOY = [
@@ -6096,7 +6044,6 @@ describe("a person's mark that a step is done, in instruction mode", () => {
       engineHolds(["finish"])
       expect(celebrations()).toBe(1)
 
-      // The mark taken off.
       await user.click(marks()[0]!)
       expect(asked.at(-1)).toBe("finish false")
       engineHolds([])
@@ -6177,7 +6124,6 @@ describe("instruction mode's script", () => {
     return { pre, code }
   }
 
-  /** Selects from `[node, offset]` to `[node, offset]`, as a person's drag does. */
   const select = (from: readonly [Node, number], to: readonly [Node, number]) => {
     const range = globalThis.document.createRange()
     range.setStart(...from)
@@ -6262,7 +6208,6 @@ describe("instruction mode's script", () => {
     // From inside the override's mark to inside the zero-width spaces' mark: both whole.
     select([override.firstChild, 2], [zeroWidth.firstChild, 3])
     expect(copying(override).text).toBe("\u202E/\u2066json.json\u200B\u200B")
-    // A tail of the text, after every mark.
     select([part(6), 1], [part(6), 11])
     expect(copying(code).text).toBe("echo done\n")
   })

@@ -195,11 +195,9 @@ const pageOf = (
   )
 }
 
-/** `pageOf`'s page as the markup it holds. */
 const page = (blocks: ReadonlyArray<Record<string, unknown>>, shown: Shown = {}) =>
   renderToStaticMarkup(pageOf(blocks, shown))
 
-/** The items the prompt lists, as text. */
 const listedIn = (markup: string): ReadonlyArray<string> => {
   const list = /<ul aria-label="What trusting it allows">(.*?)<\/ul>/.exec(markup)?.[1] ?? ""
   return [...list.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) =>
@@ -211,8 +209,6 @@ const listedIn = (markup: string): ReadonlyArray<string> => {
 }
 
 describe("the trust prompt", () => {
-  // The button's click
-  // failed no test.
   it("asks the engine to trust the session each time the person clicks its button", async () => {
     const user = userEvent.setup()
     let asked = 0

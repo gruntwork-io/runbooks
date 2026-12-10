@@ -92,7 +92,6 @@ const publisher = defineTask({
   instruction: () => [],
 })
 
-/** One call of the stand-in renderer. */
 interface Rendered {
   readonly templateDir: string
   readonly outputDir: string
@@ -207,11 +206,8 @@ interface Session {
 }
 
 interface Options {
-  /** The files beside the runbook, by their path in its folder. */
   readonly files?: Record<string, string>
-  /** Whether the person trusts the session once it opens. */
   readonly trust?: boolean
-  /** The renderer fails, with this message. */
   readonly renderFails?: string
   /** The renderer never ends a render while `when` holds, until it is stopped. */
   readonly renderHangs?: Hang
@@ -221,7 +217,6 @@ interface Options {
   readonly database?: MemorySessionDatabase
   /** The file system: a second session on the same one sees what the first wrote. */
   readonly fs?: FileSystemShape
-  /** The settings, as a person set them. */
   readonly settings?: SettingsChange
 }
 
@@ -318,7 +313,6 @@ const withSession = <A>(
   )
 }
 
-/** The errors of each block that has some: its id, and each error's code and message. */
 const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> =>
   blocks.flatMap((block) =>
     block._tag === "Misconfigured"
@@ -1053,7 +1047,6 @@ describe("Template's contract", () => {
   })
 })
 
-/** The session's generated folder. */
 const generatedOf = (s: Session) => `/work/${s.session}/generated`
 
 describe("Template's Generate", () => {
@@ -1565,7 +1558,7 @@ describe("Template's Generate", () => {
     })
   })
 
-  // Row 4u: a cloned repository is no one's review, and a link it holds can lead a
+  // A cloned repository is no one's review, and a link it holds can lead a
   // file the template writes into its `.git`, where git reads it as config
   // or runs it as a hook at the next commit.
   it("refuses a rendered file a link in the repository leads into its .git, and writes nothing there", async () => {

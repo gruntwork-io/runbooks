@@ -54,8 +54,6 @@
  * starting on the host it has, with no Reload and no Sign out. A token the
  * host refuses, and Cancel, leave the login as it was, and a token it takes
  * replaces it.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -104,7 +102,6 @@ const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
  */
 const AFTER_STORE_READ = 10_000 + 10_000 + 5_000 + 5_000
 
-/** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /** The card of who the block with id `id` signed in as: each term, then its value. */
@@ -469,7 +466,6 @@ test.describe("GitAuth in the window", () => {
       await expect(deploy).toHaveAttribute("data-outcome", "success")
       expect(forge.received).toEqual(checked)
 
-      // The token is in no page, main's output or file the app left.
       expect(secretsIn(await page.content(), [TYPED])).toEqual([])
       await app.close()
       expect(secretsIn(output(), [TYPED])).toEqual([])
@@ -597,7 +593,6 @@ test.describe("GitAuth in the window", () => {
       ])
       await hosts.getByRole("button", { name: `${forge.host} (${forge.web})` }).click()
       await expect(gitlab.getByText("Signed in.")).toBeVisible()
-      // The host checked glab's token, then the one typed, and no other.
       const checks = forge.received.filter(({ url }) => url === "/api/v4/user")
       expect(checks.map(({ authorization }) => authorization)).toEqual([
         `Bearer ${GLAB_TOKEN}`,
@@ -690,7 +685,6 @@ test.describe("GitAuth in the window", () => {
         "host",
         `${forge.host} (${forge.web})`,
       ])
-      // The host got the token typed for it, once picked, and no other: none over http://.
       expect(forge.received.filter(({ url }) => url === "/api/v4/user")).toEqual([
         { method: "GET", url: "/api/v4/user", authorization: `Bearer ${TYPED}`, body: "" },
       ])
@@ -803,7 +797,6 @@ test.describe("GitAuth in the window", () => {
       await expect(gitlab.getByText("Signed in.")).toBeVisible()
       await expect(cardOf(page, "gitlab")).toHaveText(card)
 
-      // glab's token went to the stand-in's host, which it is glab's for, and nothing else did.
       expect(
         new Set(
           forge.received
@@ -1039,7 +1032,6 @@ test.describe("GitAuth in the window", () => {
       await expect(refused).toContainText(
         "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again.",
       )
-      // Nothing reached the host: glab's token went nowhere.
       expect(forge.received).toEqual([])
 
       // The test CA, chosen as the words say. The OS's file dialog can't be driven: make it pick the CA.

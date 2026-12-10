@@ -108,7 +108,6 @@ const laterRuns = { deployThenHang: 0, deployThenFail: 0 }
 /** How many times the `counted` script has run (`SCRIPTS`). Each test that uses it empties it. */
 const counted = { runs: 0 }
 
-/** What each `<Run command>` does. */
 const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskError>>> = {
   deploy: Stream.make(
     line("deploying"),
@@ -1852,10 +1851,6 @@ describe("resuming a session", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Credentials
-// ---------------------------------------------------------------------------
-
 const CLOUD_INFO: ProviderInfo = {
   methods: [],
   levels: [
@@ -3364,7 +3359,6 @@ describe("a launch", () => {
         ? Effect.succeed(result.session)
         : Effect.die(new Error(`The launch answered ${result._tag}.`)),
     )
-  /** Each saved session's folder, by id. */
   const foldersOf = (on: Machine) =>
     Object.fromEntries(
       on.database.sessions().map(({ id, launchedFrom }) => [id, Option.getOrNull(launchedFrom)]),
@@ -3395,7 +3389,6 @@ describe("a launch", () => {
       }),
     ).pipe(Layer.provide(on.fileSystem)),
   })
-  /** `program`, and every warning it logged. */
   it("with no runbook, resumes the session last used of those launched from its folder, of any runbook, or of all with none", async () => {
     const on = machine(FORM, { [OTHER_RUNBOOK]: FORM })
     const infra = await start(
@@ -3482,7 +3475,6 @@ describe("a launch", () => {
     Effect.flatMap(Engine, (engine) => engine.listSessions),
     (sessions) => sessions.map(({ session, path }) => [session, path] as const),
   )
-  /** What the session's form holds for `region`. */
   const regionOf = (session: SessionId) =>
     Effect.map(
       Effect.flatMap(Engine, (engine) =>
@@ -3490,7 +3482,6 @@ describe("a launch", () => {
       ),
       (form) => valuesOf(asForm(form).fields).region,
     )
-  /** Sets the session's form `region`. */
   const setRegion = (session: SessionId, region: string) =>
     Effect.flatMap(Engine, (engine) =>
       engine.setValues({ session, block: blockId("form"), values: { region } }),
@@ -3554,9 +3545,7 @@ describe("a launch", () => {
       Effect.gen(function* () {
         const first = (yield* launched({ path: CLONE_A, remote: SOURCE })).session
         yield* setRegion(first, "eu-west-1")
-        // The same source, cloned again.
         const again = (yield* launched({ path: CLONE_B, remote: SOURCE })).session
-        // Another source, in a clone of the same text.
         const other = (yield* launched({ path: CLONE_C, remote: `${SOURCE}2` })).session
         return { first, again, other, region: yield* regionOf(again), open: yield* listed }
       }),
@@ -4175,7 +4164,6 @@ describe("resuming a credential", () => {
       return yield* rb.until("git", "Ready")
     })
     const wasReady = await start(on, signIn, { providers: { git: gitForm } })
-    // What is saved, whenever it was.
     const savedLogin = () =>
       on.database
         .events()
@@ -4235,7 +4223,6 @@ describe("resuming a credential", () => {
         fields: { token: Redacted.make(token) },
         ...(host === undefined ? {} : { targets: { host } }),
       }) as const
-    // What is saved, whenever it was.
     const savedLogin = () =>
       on.database
         .events()
@@ -4757,10 +4744,6 @@ describe("resuming a credential", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Saving
-// ---------------------------------------------------------------------------
-
 describe("saving a session", () => {
   const NOTE = ['<Form id="note">', "```yaml", "- name: text", "  type: string", "```", "</Form>"]
   /** A runbook with a block of each kind a session saves, and `note`, a form no part reads. */
@@ -5075,10 +5058,6 @@ describe("saving a session", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Retention
-// ---------------------------------------------------------------------------
-
 /** Saves `row` in the machine's database as it would be after time passed. */
 const putSession = (on: Machine, row: SessionRow) =>
   Effect.runPromise(
@@ -5252,7 +5231,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       return made
     })
 
-  /** Waits until the session sends `tag` about `block`. */
   const eventAbout = (
     session: SessionId,
     tag: "OutputsWithdrawn" | "NoticesChanged",
@@ -5269,7 +5247,6 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       ),
     )
 
-  /** Waits until the session withdraws `block`'s outputs. */
   const withdrawn = (session: SessionId, block: string) =>
     eventAbout(session, "OutputsWithdrawn", block)
 
@@ -5886,7 +5863,6 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
       }),
       IN_ENVIRONMENT,
     )
-    // A run of this session's is not from an earlier one.
     expect(first.fromEarlierRun).toBeUndefined()
 
     const resumed = await start(
@@ -6337,7 +6313,6 @@ describe("resuming a session's form fields", () => {
   const OLD = { region: "us-west-2", count: 3, tags: ["web"] }
   const NEW = { region: "us-east-1", count: 4, tags: ["web", "cache"], note: "hello" }
 
-  /** Each field's value as the resumed session's form shows it. */
   const resumedValues = (on: Machine) =>
     start(
       on,
@@ -6618,7 +6593,6 @@ describe("a person's mark that a block is done (MarkDone)", () => {
   ]
   const EACH = ["note", "form", "deploy", "cloud"]
 
-  /** The blocks a session's view shows marked done, in its order. */
   const markedIn = (view: {
     readonly blocks: ReadonlyArray<BlockSummary>
   }): ReadonlyArray<string> =>
@@ -6630,7 +6604,6 @@ describe("a person's mark that a block is done (MarkDone)", () => {
       event._tag === "MarkedDoneChanged" || event._tag === "SessionFinished" ? [event] : [],
     )
 
-  /** The blocks the database holds a mark for. */
   const savedMarks = (on: Machine) =>
     on.database
       .events()

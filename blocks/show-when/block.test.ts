@@ -29,7 +29,6 @@ const withShowWhen = (props: string) =>
     "</ShowWhen>",
   ].join("\n")
 
-/** Each configuration error's code, line, prop and message. */
 const errorsOf = (runbook: string) =>
   configErrors(parsed(runbook)).map((e) => [
     e.code,

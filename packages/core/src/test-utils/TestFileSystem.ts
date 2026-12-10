@@ -14,7 +14,6 @@ import {
 } from "../errors/index.ts"
 import { isContainedIn } from "../path-validation.ts"
 
-/** A file's content: text, or the bytes written. */
 type Content = string | Uint8Array
 
 export const makeTestFileSystem = (files: Record<string, string> = {}) =>

@@ -6,7 +6,6 @@ import type { Token } from "./syntaxTokens.ts"
 // ended counted; and over stand-ins for a worker that fails as a real one
 // can.
 
-/** `size` characters of `line` on each line. */
 const linesOf = (line: string, size: number) =>
   `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
 
@@ -14,7 +13,6 @@ const linesOf = (line: string, size: number) =>
 const SLOW = linesOf("~*~", 8192)
 const HCL = 'terraform {\n  source = "git::git@github.com:acme/modules.git//vpc"\n}\n'
 
-/** The colourer over syntax workers, and what it did with them. */
 const counted = () => {
   const workers = { started: 0, ended: 0, asked: [] as string[] }
   const colourer = makeColourer(() => {
@@ -37,7 +35,6 @@ const counted = () => {
 
 interface Answered {
   readonly tokens: ReadonlyArray<Token> | undefined
-  /** When, from the ask. */
   readonly after: number
 }
 
@@ -143,7 +140,6 @@ class StandIn implements SyntaxWorker {
   readonly #target = new EventTarget()
   readonly #reply: (request: { readonly id: number; readonly text: string }) => unknown
   ended = false
-  /** The error events it sent. */
   readonly failures: Event[] = []
   constructor(
     reply: (request: { readonly id: number; readonly text: string }) => unknown,

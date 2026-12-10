@@ -59,7 +59,6 @@ describe("embedPartitionFor", () => {
 })
 
 describe("vetAttach", () => {
-  /** The built relay's path, as main gives it. */
   const RELAY = "/app/preload/embed.cjs"
 
   /** What a tag asks for, as the window's will-attach-webview gets it. */

@@ -1,12 +1,7 @@
 /**
- * Integration tests for the live GitClient implementation, run against a real
- * temporary git repository (not a stub).
- *
- * These are the regression guard for the `git.diff()` originalContent bug: the
- * workspace unit tests stub `git.diff` to *return* `originalContent`, so they
- * pass even when the real implementation never populates it. Only a test that
- * drives the actual `GitCliClientLive` layer against real git catches that.
- * The same goes for path quoting: stubs hand back clean paths, while real git
+ * Runs the live GitClient against a real temporary git repository: the workspace unit tests stub
+ * `git.diff` to *return* `originalContent`, so they pass even when the real implementation never
+ * populates it. The same goes for path quoting: stubs hand back clean paths, while real git
  * C-quotes any path with a space or non-ASCII character unless run with -z.
  */
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "bun:test"
@@ -120,7 +115,6 @@ const runCommitResult = (
 /** Stand-in for the authenticated GitLab/GitHub user threaded into commits. */
 const TEST_AUTHOR = { name: "Authed User", email: "authed@example.com" }
 
-/** git config args shared by the deterministic helpers below. */
 const GIT_CONFIG = [
   "-c",
   "user.email=test@example.com",
@@ -151,7 +145,6 @@ function gitOut(repoPath: string, ...args: string[]): string {
   }).toString()
 }
 
-/** Restore (or delete) a process.env var captured before a test mutated it. */
 function restoreEnv(key: string, saved: string | undefined): void {
   if (saved === undefined) {
     delete process.env[key]
@@ -836,7 +829,6 @@ describe("GitCliClientLive.stageAll (real repo)", () => {
   beforeEach(() => {
     repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitstage-"))
     git(repoPath, "init")
-    // A plain untracked file that SHOULD be staged.
     fs.writeFileSync(path.join(repoPath, "normal.txt"), "hello\n")
     // An embedded git repository (nested .git) — git reports it as `sub/` and
     // `git add -A` would otherwise stage it as a submodule gitlink (mode 160000).
@@ -857,7 +849,6 @@ describe("GitCliClientLive.stageAll (real repo)", () => {
 
     const staged = gitOut(repoPath, "ls-files", "--stage")
     expect(staged).toContain("normal.txt")
-    // No gitlink (mode 160000) for the embedded repo.
     expect(staged).not.toContain("160000")
     expect(staged).not.toContain("sub")
   })
@@ -892,7 +883,6 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitsparse-"))
-    // git runs with a sandboxed HOME and no global or system config.
     for (const key of SANDBOX_VARS) savedEnv[key] = process.env[key]
     fs.mkdirSync(path.join(root, "home"))
     process.env.HOME = path.join(root, "home")
@@ -918,8 +908,6 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     )
     for (const step of steps) git(root, ...step.args)
 
-    // An edit to a tracked file outside the cone, and new files outside and
-    // inside it.
     fs.mkdirSync(path.join(work, "modules", "eks"), { recursive: true })
     fs.writeFileSync(path.join(work, "modules", "eks", "main.tf"), "# eks, edited\n")
     fs.mkdirSync(path.join(work, "live"))
@@ -1131,7 +1119,6 @@ describe("GitCliClientLive option-like branch names (real repo)", () => {
     }
     expect(result.failure.stderr).toContain("invalid refspec")
     expect(fs.existsSync(marker)).toBe(false)
-    // Nothing reached origin: its main is still the first commit.
     expect(gitOut(work, "rev-parse", "origin/main")).toBe(gitOut(work, "rev-parse", "HEAD~1"))
   })
 
@@ -1151,11 +1138,9 @@ describe("GitCliClientLive.commit (real repo)", () => {
   let savedConfigSystem: string | undefined
 
   beforeEach(() => {
-    // Make git ignore any *ambient* (global/system) identity so these tests
-    // exercise the layer's own identity handling deterministically — the repo
-    // starts with NO resolvable identity on every machine, dev laptop or clean
-    // CI runner. (GitCliClientLive runs git via gitSpawnEnvIn(cwd, process.env), which spreads
-    // process.env, so these reach the real commit too.)
+    // Ignore any ambient (global/system) identity, so the repo starts with no resolvable identity
+    // on every machine. GitCliClientLive runs git via gitSpawnEnvIn(cwd, process.env), which
+    // spreads process.env, so these reach the real commit too.
     savedConfigGlobal = process.env.GIT_CONFIG_GLOBAL
     savedConfigSystem = process.env.GIT_CONFIG_SYSTEM
     process.env.GIT_CONFIG_GLOBAL = "/dev/null"
@@ -1179,7 +1164,7 @@ describe("GitCliClientLive.commit (real repo)", () => {
   it("surfaces git's stdout reason when there is nothing to commit (exit 1)", async () => {
     // `git commit` with a clean tree exits 1 and prints "nothing to commit,
     // working tree clean" to STDOUT (not stderr). The error must carry that
-    // reason instead of a bare "exit 1" — this is exactly the MR-block failure.
+    // reason instead of a bare "exit 1".
     // A fallback author is supplied so the failure is the clean-tree one, not
     // "author identity unknown".
     const result = await runCommitResult(repoPath, "[skip ci] no-op commit", {
@@ -1191,8 +1176,6 @@ describe("GitCliClientLive.commit (real repo)", () => {
       const gitErr = result.failure as GitError
       expect(gitErr.exitCode).not.toBe(0)
       expect(gitErr.stderr.toLowerCase()).toContain("nothing to commit")
-      // command carries the "git " prefix exactly once, and the injected
-      // identity is passed via env — never leaked into the command string.
       expect(gitErr.command.startsWith("git commit")).toBe(true)
       expect(gitErr.command).not.toContain("authed@example.com")
     }
@@ -1217,7 +1200,6 @@ describe("GitCliClientLive.commit (real repo)", () => {
   })
 
   it("respects the repo's configured identity over the fallback author", async () => {
-    // When the user HAS a git identity, theirs wins — the fallback is ignored.
     git(repoPath, "config", "user.name", "Local Dev")
     git(repoPath, "config", "user.email", "local@example.com")
     fs.writeFileSync(path.join(repoPath, "tracked.txt"), "one\ntwo\n")
@@ -1234,9 +1216,7 @@ describe("GitCliClientLive.commit (real repo)", () => {
   })
 
   it("fails with 'author identity unknown' when no identity and no fallback author", async () => {
-    // Regression guard: without the fallback author, an unconfigured machine
-    // can't commit — exactly the bug the author option fixes. useConfigOnly
-    // disables git's gecos-based auto-detection so the failure is deterministic
+    // useConfigOnly disables git's gecos-based auto-detection so the failure is deterministic
     // on dev machines too (CI runners have an empty gecos and fail anyway).
     git(repoPath, "config", "user.useConfigOnly", "true")
     fs.writeFileSync(path.join(repoPath, "tracked.txt"), "one\ntwo\n")
@@ -2391,11 +2371,6 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
   )
 })
 
-// ---------------------------------------------------------------------------
-// cloneSimple — the remote-runbook clone: refs that may be a commit rather
-// than a branch or tag.
-// ---------------------------------------------------------------------------
-
 describe("GitCliClientLive.cloneSimple (real repo)", () => {
   let srcPath: string
   let workPath: string
@@ -2555,13 +2530,11 @@ function startGitHttpServer(projectRoot: string, expectedAuthorization: string) 
   }
 }
 
-/** Every `git` spawn the layer makes, captured before it runs. */
 interface GitSpawn {
   readonly args: string[]
   readonly env?: Record<string, string | undefined> | undefined
 }
 
-/** GitCliClientLive over the real spawner, recording each git invocation. */
 const recordingLayer = (spawns: GitSpawn[]) =>
   GitCliClientLive.pipe(
     Layer.provide(
@@ -2777,7 +2750,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
     )
 
     expect(server.seenAuthorization).not.toContain(basic("oauth2", TOKEN))
-    // No auth config appended.
     const push = spawns.find((s) => s.args[0] === "push")
     expect(authConfig(push?.env)).toEqual([])
   }, 30_000)
@@ -2885,7 +2857,6 @@ describe("GitCliClientLive token auth (real git over HTTP)", () => {
 
     expect(spawns.some((s) => s.args.includes("set-url"))).toBe(false)
     expect(tokenInAnyArg()).toBe(false)
-    // No auth config appended.
     const push = spawns.find((s) => s.args[0] === "push")
     expect(authConfig(push?.env)).toEqual([])
     expect(gitOut(work, "remote", "get-url", "origin").trim()).toBe(sshUrl)

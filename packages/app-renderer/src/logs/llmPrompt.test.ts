@@ -9,7 +9,6 @@ import { llmPrompt } from "./llmPrompt.ts"
 
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
 const decodeStatus = Schema.decodeUnknownSync(BlockStatus)
-/** A block's status as the engine sends it; absent for none. */
 const status = (shown: unknown) => (shown === undefined ? undefined : decodeStatus(shown))
 
 const FAILED =

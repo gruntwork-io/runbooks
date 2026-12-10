@@ -88,7 +88,6 @@ describe("which characters are invisible", () => {
       "[U+202E][U+FE0F]",
       "a[U+FE0F ×2]b",
     ])
-    // One line's marks hold it alike.
     expect(markedOneLine("x\uFE0F\n\u26A0\uFE0F")).toBe("x[U+FE0F][U+000A]\u26A0\uFE0F")
   })
 
@@ -114,7 +113,6 @@ describe("which characters are invisible", () => {
       "\u{1F3F3}\uFE0F",
     ]
     expect(unmarked.map(marked)).toEqual(unmarked)
-    // The same characters with no keycap after them, and a keycap with another character between.
     expect([
       marked("1\uFE0F"),
       marked("#\uFE0F"),
@@ -186,7 +184,6 @@ describe("which characters are invisible", () => {
       const sequence = String.fromCodePoint(...codePoints)
       expect([markedInvisible(sequence), markedOneLine(sequence)]).toEqual([sequence, sequence])
       expect(Array.from(invisibleCharactersIn(sequence))).toEqual([])
-      // In a name with text on both sides, and one of them beside another.
       expect(markedOneLine(`in${sequence}fra ${sequence}${sequence}`)).toBe(
         `in${sequence}fra ${sequence}${sequence}`,
       )
@@ -319,7 +316,6 @@ describe("which characters are invisible", () => {
     expect(markedInvisible(`${ENGLAND.slice(0, -2)}${ZWJ}`)).toBe(
       "\u{1F3F4}[U+E0067][U+E0062][U+E0065][U+E006E][U+E0067][U+200D]",
     )
-    // One line's marks agree.
     expect(markedOneLine(tagged("usca"))).toBe(markedInvisible(tagged("usca")))
   })
 
@@ -542,7 +538,6 @@ describe("a text's invisible characters marked for a reader with no window", () 
     expect(markedOneLineWithin("\u{1F600}\u{1F600}", 3)).toBe("\u{1F600}…")
     const long = `${"x".repeat(1_000_000)}\u202e`
     expect(markedOneLineWithin(long, 100)).toBe(`${"x".repeat(99)}…`)
-    // Each result fits, whatever the text holds.
     for (const text of ["\u202e".repeat(50), "\n\t".repeat(30), "ab\u200b".repeat(40)])
       expect(markedOneLineWithin(text, 40).length).toBeLessThanOrEqual(40)
   })
@@ -565,7 +560,6 @@ describe("a text's invisible characters marked for a reader with no window", () 
     // The keycap doesn't fit: the start ends before it, with the digit, never after the digit's selector marked alone.
     expect(markedOneLineWithin(`${letters(97)}${keycap}tail`, 100)).toBe(`${letters(97)}1…`)
     expect(startMarkedWithin(`${letters(97)}${keycap}`, 99, markedOneLine)).toBe(`${letters(97)}1`)
-    // Each result fits, whatever the keycaps and marks in the text.
     for (const text of [
       keycap.repeat(40),
       `${keycap}\u202E`.repeat(20),
@@ -644,7 +638,6 @@ describe("a text's invisible characters marked for a reader with no window", () 
       for (let max = 1; max <= 20; max++) {
         const shown = markedOneLineWithin(text, max)
         expect({ max, fits: shown.length <= max }).toEqual({ max, fits: true })
-        // Whole, or a start and "…".
         expect({ max, whole: shown === text || shown.endsWith("…") }).toEqual({ max, whole: true })
         // The whole sequence ends in its last tag, which is no mark: it is no cut.
         expect({ max, hidden: shown !== text && hidden.test(shown) }).toEqual({
@@ -666,7 +659,6 @@ describe("a text's invisible characters marked for a reader with no window", () 
   )
 
   it("writes a lone surrogate, half of a character, as a mark, a run of one as one, and leaves a whole character", () => {
-    // A high surrogate no low one follows, and a low one no high one precedes.
     expect(markedInvisible("a\uD800b\uDC00c")).toBe("a[U+D800]b[U+DC00]c")
     expect(markedOneLine("a\uD800\uD800b\n")).toBe("a[U+D800 ×2]b[U+000A]")
     // An emoji is two units and one character: written whole, or as the pair it is.

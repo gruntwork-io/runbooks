@@ -17,7 +17,6 @@ function textAt(path: string, text: string): FileText {
   return { path, text, bytes: new TextEncoder().encode(text), mode: 0o644 }
 }
 
-/** A file a block names, with `text`. */
 const file = (path: string, text: string): FileFact => ({
   _tag: "Found",
   hash: hashOf(`${path}:${text}`),

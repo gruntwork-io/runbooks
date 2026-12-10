@@ -344,7 +344,6 @@ const listField = (name: string, value: ReadonlyArray<string>) =>
   })
 
 describe("a view's slot options for a list field in its block's form", () => {
-  /** What the form sent each time the person changed a field. */
   const sent: Array<Readonly<Record<string, unknown>>> = []
   const drawnWith = (
     slot: {

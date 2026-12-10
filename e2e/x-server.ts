@@ -177,7 +177,6 @@ function setUp(socket: net.Socket, request: Buffer, display: string): Promise<Se
   })
 }
 
-/** Whether the server closes `socket` within `ms`. */
 function closedWithin(socket: net.Socket, ms: number): Promise<boolean> {
   if (socket.closed) return Promise.resolve(true)
   return new Promise((resolve) => {

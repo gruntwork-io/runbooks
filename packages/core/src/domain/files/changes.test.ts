@@ -120,7 +120,6 @@ describe("reading a repository's changed files", () => {
       ],
       total: 3,
     })
-    // What the engine gives, the protocol takes.
     expect(Schema.decodeUnknownSync(RepositoryChanges)(changes)).toEqual(changes)
   })
 
@@ -513,7 +512,6 @@ describe("summarizing a repository's changed files", () => {
       ],
       ahead: 2,
     })
-    // The tab's own numbers: the same lines, summed.
     const changes = await read(repository)
     expect(summary.additions).toBe(changes.files.reduce((total, file) => total + file.additions, 0))
     expect(summary.deletions).toBe(changes.files.reduce((total, file) => total + file.deletions, 0))

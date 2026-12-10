@@ -84,13 +84,11 @@ function rgbOf(colour: string): readonly [number, number, number] {
   ]
 }
 
-/** The relative luminance of a colour. */
 function luminance(colour: string): number {
   const [r, g, b] = rgbOf(colour).map(linear) as [number, number, number]
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-/** WCAG's contrast ratio of two colours. */
 function contrast(text: string, surface: string): number {
   const [x, y] = [luminance(text), luminance(surface)]
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)

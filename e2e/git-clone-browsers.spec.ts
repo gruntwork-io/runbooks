@@ -12,8 +12,6 @@
  * lists show; what picking fills in the form; the note under an SSH URL on
  * the instance's host, and the button that rewrites it; and that the token
  * is in no page, output or file the app left.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
@@ -27,7 +25,6 @@ const testdata = (name: string) =>
 /** The token typed in, which nothing else holds. */
 const TYPED = "fake-typed-token-browsers-9f31"
 
-/** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /**
@@ -107,7 +104,6 @@ test.describe("GitClone's repository browsers in the window", () => {
       await expect(url).toBeVisible()
       await expect(browse).toHaveCount(0)
 
-      // Sign in to the instance with the token typed, at the host typed.
       const git = blockOf(page, "git")
       await git.getByRole("tab", { name: "Personal Access Token" }).click()
       await git.getByLabel("GitHub host:").selectOption({ label: "Other instance…" })
@@ -116,13 +112,11 @@ test.describe("GitClone's repository browsers in the window", () => {
       await git.getByRole("button", { name: "Authenticate" }).click()
       await expect(git.getByText("Signed in.")).toBeVisible()
 
-      // The button, and the instance's own URL in the empty box.
       await expect(browse).toBeVisible()
       await expect(url).toHaveAttribute("placeholder", `https://${forge.host}/org/repo.git`)
       const listed = () => forge.received.map(({ url: asked }) => asked)
       expect(listed()).toEqual([`${API}/user`])
 
-      // Opened, it lists the organizations by name; picking one lists its repositories.
       await browse.click()
       await open(clone.getByRole("combobox", { name: /Select organization/ }))
       const options = page.getByRole("option")
@@ -133,7 +127,6 @@ test.describe("GitClone's repository browsers in the window", () => {
       await expect(options.first().locator("svg.lucide-lock")).toHaveCount(0)
       await expect(options.last().locator("svg.lucide-lock")).toHaveCount(1)
 
-      // Picking a repository fills the URL, and the Ref with its default branch.
       await options.filter({ hasText: /^infra$/ }).click()
       await expect(url).toHaveValue(`https://${forge.host}/acme/infra`)
       await clone.getByRole("button", { name: "Additional Settings" }).click()
@@ -144,13 +137,11 @@ test.describe("GitClone's repository browsers in the window", () => {
       await options.filter({ hasText: /^release$/ }).click()
       await expect(ref).toHaveValue("release")
 
-      // Another repository clears that ref and takes its own default branch.
       await open(clone.getByRole("combobox", { name: /infra/ }))
       await options.filter({ hasText: /^secrets$/ }).click()
       await expect(url).toHaveValue(`https://${forge.host}/acme/secrets`)
       await expect(ref).toHaveValue("trunk")
 
-      // Every request carried the token typed, and only the lists asked for were made.
       expect(forge.received.every(({ authorization }) => authorization === `Bearer ${TYPED}`)).toBe(
         true,
       )
@@ -175,7 +166,6 @@ test.describe("GitClone's repository browsers in the window", () => {
       await url.fill("git@elsewhere.example:acme/infra.git")
       await expect(clone.getByText(note)).toHaveCount(0)
 
-      // The token is in no page, main's output or file the app left.
       expect(secretsIn(await page.content(), [TYPED])).toEqual([])
       await app.close()
       expect(secretsIn(output(), [TYPED])).toEqual([])

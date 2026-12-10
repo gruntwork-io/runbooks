@@ -85,7 +85,6 @@ const realGit = Layer.merge(
   ),
 )
 
-/** The repository's changes, read with real git and the real filesystem. */
 const reading = Effect.suspend(() => readRepositoryChanges(at("repo"))).pipe(
   Effect.provide(realGit),
 )

@@ -480,7 +480,6 @@ describe("the live PATH", () => {
           fail: (why) => reject(new Error(why)),
         })
       })
-    /** The `at`th read the reader was asked for, from 0. */
     const nth = (at: number) => {
       const held = reads[at]
       if (held === undefined) throw new Error(`There was no read ${at}.`)

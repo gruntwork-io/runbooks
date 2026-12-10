@@ -21,8 +21,6 @@
  * GoogleAuth renders with no errors, on the `sign-in` runbook here. The
  * kitchen sink's list of block ids is the kitchen sink's, which this row
  * does not port.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -43,7 +41,6 @@ const WRONG_KEY = "fake-google-wrong-key-5e1b"
 /** The fake credential providers, for this launch only. */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
-/** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /** The card of who the block with id `id` signed in as: each term, then its value. */
@@ -97,7 +94,6 @@ test.describe("GoogleAuth in the window", () => {
     await expect(key.getByLabel("Key file", { exact: true })).toBeVisible()
     await expect(key.getByRole("button", { name: "Authenticate" })).toBeDisabled()
 
-    // The deploy waits for the sign-in: its Run is drawn, and off.
     const deploy = blockOf(page, "deploy")
     await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
@@ -145,7 +141,6 @@ test.describe("GoogleAuth in the window", () => {
     expect(messages.filter((message) => secretsIn(message, secrets).length > 0)).toEqual([])
     expect(secretsIn(await page.content(), secrets)).toEqual([])
 
-    // Signing out offers the tabs again.
     await key.getByRole("button", { name: "Sign out" }).click()
     await expect(key.getByRole("tab", { selected: true })).toHaveText("Service Account Key")
     await expect(key.getByLabel(/^Service account key/)).toHaveValue("")
@@ -292,7 +287,6 @@ test.describe("GoogleAuth in the window", () => {
       "Fake Development (fake-project-dev)",
     ])
 
-    // The other block is still signed out.
     await expect(blockOf(page, "key").getByRole("tab", { selected: true })).toHaveText(
       "Service Account Key",
     )

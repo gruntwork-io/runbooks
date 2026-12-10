@@ -23,10 +23,6 @@ function runFs<A, E>(effect: Effect.Effect<A, E, FileSystem>, files: Record<stri
   return Effect.runPromise(effect.pipe(Effect.provide(makeTestFileSystem(files))))
 }
 
-// ---------------------------------------------------------------------------
-// detectInterpreter
-// ---------------------------------------------------------------------------
-
 describe("detectInterpreter", () => {
   it("returns provided language when specified", () => {
     expect(detectInterpreter("#!/bin/bash\necho hi", "python3")).toEqual(["python3", []])
@@ -64,10 +60,6 @@ describe("detectInterpreter", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// isBashInterpreter
-// ---------------------------------------------------------------------------
-
 describe("isBashInterpreter", () => {
   it.each(["bash", "sh", "/bin/bash", "/bin/sh", "/usr/bin/bash", "/usr/bin/sh"])(
     "returns true for %s",
@@ -83,10 +75,6 @@ describe("isBashInterpreter", () => {
     },
   )
 })
-
-// ---------------------------------------------------------------------------
-// resolveScriptRunner
-// ---------------------------------------------------------------------------
 
 describe("resolveScriptRunner", () => {
   it("runs a #!/bin/sh script under bash with sh's echo behavior", () => {
@@ -145,10 +133,6 @@ describe("resolveScriptRunner", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// wrapBashScript
-// ---------------------------------------------------------------------------
-
 describe("wrapBashScript", () => {
   it("includes user script", () => {
     const wrapped = wrapBashScript("echo hello", "/tmp/env", "/tmp/pwd")
@@ -181,10 +165,6 @@ describe("wrapBashScript", () => {
     expect(wrapped.startsWith("#!/bin/bash")).toBe(true)
   })
 })
-
-// ---------------------------------------------------------------------------
-// parseEnvCapture
-// ---------------------------------------------------------------------------
 
 describe("parseEnvCapture", () => {
   it("parses NUL-delimited env output", async () => {
@@ -262,10 +242,6 @@ describe("parseEnvCaptureContent", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// isValidEnvVarName
-// ---------------------------------------------------------------------------
-
 describe("isValidEnvVarName", () => {
   it.each(["PATH", "HOME", "_PRIVATE", "__DOUBLE", "FOO_BAR_BAZ", "x", "A1", "_"])(
     "accepts %s",
@@ -288,21 +264,16 @@ describe("isValidEnvVarName", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// wrapBashScript — behavioural tests
-//
 // String-matching the wrapped template only catches typos. These tests spawn
-// real bash against the wrapper to verify the *runtime contract* — trap
-// chaining, log-level filtering, and env capture — that production blocks
+// real bash against the wrapper to verify the *runtime contract* (trap
+// chaining, log-level filtering, and env capture) that production blocks
 // depend on. Skipped on Windows (no /bin/bash) and when bash isn't on PATH.
-// ---------------------------------------------------------------------------
 
 const bashAvailable = process.platform !== "win32" && nodeFs.existsSync("/bin/bash")
 
 const skipIfNoBash = bashAvailable ? describe : describe.skip
 
 skipIfNoBash("wrapBashScript (real bash)", () => {
-  // Per-test temp dir for env / pwd / script files.
   function makeTmp() {
     return nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "script-wrap-test-"))
   }
@@ -415,7 +386,6 @@ skipIfNoBash("wrapBashScript (real bash)", () => {
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("running")
     expect(result.stdout).toContain("USER_CLEANUP")
-    // Env capture ran (file exists and contains user var).
     expect(result.capturedEnv).not.toBeNull()
     expect(result.capturedEnv!.MY_VAR).toBe("hello")
   })

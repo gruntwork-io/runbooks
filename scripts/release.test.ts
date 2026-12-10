@@ -19,7 +19,6 @@ import path from "node:path"
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** `value`'s `key`, when `value` is a map. */
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
 
 // A test runs a script with bash once or more, each starting gh and jq: on a
@@ -32,7 +31,6 @@ const workflow: unknown = Bun.YAML.parse(
 )
 const jobs = at(workflow, "jobs")
 
-/** A job's steps. */
 const stepsOf = (job: string): ReadonlyArray<unknown> => {
   const steps = at(at(jobs, job), "steps")
   return Array.isArray(steps) ? steps : []
@@ -46,7 +44,6 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
-/** Writes an executable bash script into `dir`. */
 const writeTool = (dir: string, name: string, body: string) => {
   mkdirSync(dir, { recursive: true })
   writeFileSync(path.join(dir, name), `#!/usr/bin/env bash\n${body}\n`)
@@ -315,7 +312,6 @@ const NOT_A_SHA = [
 ]
 const RELEASES = "repos/o/r/releases?per_page=100"
 
-/** A release as GitHub's API lists it. */
 const release = (tag: string, state: "draft" | "published" | "prerelease", target = SHA) => ({
   tag_name: tag,
   draft: state === "draft",
@@ -1112,13 +1108,11 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     createWith(notesAs(GENERATED), ...releases)
   const created = (calls: ReadonlyArray<string>) =>
     calls.filter((call) => call.startsWith("release create"))
-  /** The calls that ask GitHub to generate notes, as the arguments gh was given. */
   const generating = (argv: ReadonlyArray<ReadonlyArray<string>>) =>
     argv.filter((args) => args.includes(GENERATE))
   /** The `-f` fields a call was given, in name order: the order gh is given them in doesn't matter. */
   const fieldsOf = (args: ReadonlyArray<string>) =>
     args.filter((_, index) => args[index - 1] === "-f").sort()
-  /** The warning lines of a run's output. */
   const warnings = (out: string) => out.split("\n").filter((line) => line.startsWith("::warning"))
   /** Notes of a PR list's shape, of more than a release body holds. */
   const TOO_LONG = Array.from({ length: 9000 }, (_, index) => `* Add a thing (#${index})`).join(
@@ -1701,7 +1695,6 @@ describe("Validate Release in release.yml: the released app's data folder", () =
 describe("Upload Release Assets in release.yml: a rerun replaces what an earlier run left", () => {
   const SCRIPT = ".github/scripts/release/upload-assets.sh"
   const BUILT = ["Runbooks-0.35.1-arm64.dmg", "SHA256SUMS", "latest-mac.yml"]
-  /** The release as `gh release view` shows it. */
   const view = (draft: {
     isDraft: boolean
     targetCommitish: string

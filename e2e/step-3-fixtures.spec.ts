@@ -30,8 +30,6 @@
  * It reads only the part of the format these fixtures use, and fails on
  * any other key, expectation or assertion, so a fixture that grows one is
  * not quietly passed.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -95,10 +93,6 @@ const isKind = (value: string): value is Kind => KINDS.some((kind) => kind === v
 /** The button that runs a task or form, or the block's own where it names one. */
 const ACTION = { task: "Run", form: "Submit" } as const
 const OWN_ACTION: Readonly<Record<string, string>> = { "<Check> block": "Check" }
-
-// ---------------------------------------------------------------------------
-// runbook_test.yml, as much of it as these fixtures use
-// ---------------------------------------------------------------------------
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -240,10 +234,6 @@ function testCasesOf(file: string): ReadonlyArray<TestCase> {
     testCaseOf(t, `${file}: tests[${i}]`),
   )
 }
-
-// ---------------------------------------------------------------------------
-// Each test case, in the window
-// ---------------------------------------------------------------------------
 
 /**
  * The frame of the block with id `id`, as a step writes it: `fix-plan` is

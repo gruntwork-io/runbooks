@@ -7,7 +7,6 @@ import { type EngineBridge, makeEngineClient } from "./engine.ts"
 // main: it reads each message the client sends and answers in the JSON main
 // sends.
 
-/** A message the client sent, as main reads it. */
 interface Sent {
   readonly _tag: string
   readonly id?: string | number
@@ -15,7 +14,6 @@ interface Sent {
   readonly requestId?: string | number
 }
 
-/** The settings the engine shows, encoded. */
 const VIEW = {
   settings: {
     theme: "system",

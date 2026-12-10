@@ -48,7 +48,6 @@ const drawn = (shown: BlockStatus | undefined, findings: CloneFindings | undefin
     </GitCloneView>,
   )
 
-/** The text of each paragraph in `markup`, its tags left out. */
 const lines = (markup: string) =>
   Array.from(markup.matchAll(/<p[^>]*>(.*?)<\/p>/g), ([, inner]) =>
     (inner ?? "").replace(/<[^>]+>/g, ""),

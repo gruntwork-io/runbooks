@@ -12,8 +12,6 @@
  * The old app has no e2e check of either; its component tests
  * (ShowWhen.test.tsx, ScriptBlock.showWhenBlock.test.tsx) are what this
  * follows.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -23,7 +21,6 @@ import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "show-when", "testdata", name))
 
-/** The frame of the block with id `id`. */
 const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /** Runs the task with id `id` by its button, "Run" unless the task names its own, and waits until it says `ends`. */
@@ -78,7 +75,6 @@ test.describe("ShowWhen in the window", () => {
     await expect(picked).toBeVisible()
     await expect(frameOf(page, "gitlab_extra")).toBeHidden()
 
-    // It follows the output: GitLab's steps show, GitHub's hide, and the nested block shows.
     await pick(page, "gitlab")
     await expect(gitlab).toBeVisible()
     await expect(github).toBeHidden()
@@ -98,7 +94,6 @@ test.describe("ShowWhen in the window", () => {
     await expectCleanRunbook(page)
     await trust(page)
 
-    // Neither shows until the check has a result.
     await expect(frameOf(page, "fix_plan")).toBeHidden()
     await expect(frameOf(page, "apply")).toBeHidden()
 
@@ -108,7 +103,6 @@ test.describe("ShowWhen in the window", () => {
     await expect(frameOf(page, "apply")).toBeHidden()
     await run(page, "fix_plan")
 
-    // The check passes: the fix hides again, done, and the apply shows.
     await run(page, "check_plan", "Check", "The plan passed.")
     await expect(frameOf(page, "fix_plan")).toBeHidden()
     await expect(frameOf(page, "fix_plan")).toHaveAttribute("data-status", "Done")

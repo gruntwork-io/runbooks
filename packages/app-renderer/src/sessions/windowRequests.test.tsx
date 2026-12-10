@@ -98,7 +98,6 @@ const engineOf = async (main: FakeMain): Promise<EngineClient> => {
   return Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
 }
 
-/** The window over `engine`, with its own commands, as the page makes it. */
 const Window = ({ engine }: { readonly engine: EngineClient }) => {
   const [commands] = useState(() => makeWindowCommands(engine))
   return <App engine={engine} commands={commands} version="0.31.0" />

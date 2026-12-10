@@ -89,8 +89,6 @@ async function advance(ms: number) {
   await flush()
 }
 
-// The workers.
-
 /** What a fake worker that fails to start says went wrong. */
 const FAILED_WITH = "Uncaught ReferenceError: document is not defined"
 
@@ -98,7 +96,6 @@ const FAILED_WITH = "Uncaught ReferenceError: document is not defined"
 type Start = "now" | "delay" | "error" | "never"
 
 interface Posted extends ColourRequest {
-  /** The time it was posted. */
   readonly at: number
 }
 
@@ -111,7 +108,6 @@ class FakeWorker implements SyntaxWorker {
   /** When it first answered each request, by id. */
   readonly repliedAt = new Map<number, number>()
   readonly requests: Posted[] = []
-  /** The `error` events it sent. */
   readonly failures: MessageEvent[] = []
   readonly #message: Array<(event: MessageEvent) => void> = []
   readonly #error: Array<(event: MessageEvent) => void> = []
@@ -162,7 +158,6 @@ class FakeWorker implements SyntaxWorker {
     for (const listener of this.#error) listener(failure)
   }
 
-  /** The request posted last. */
   lastRequest(): Posted {
     const last = this.requests.at(-1)
     if (last === undefined) throw new Error("the worker has no request")
@@ -187,9 +182,6 @@ const coloured = (request: ColourRequest) => ({
   id: request.id,
   tokens: [["token x", request.text]],
 })
-
-// A random run: asks, withdrawals, time, and a worker saying what it should
-// and what it shouldn't, in an order a seed gives.
 
 const rng = (seed: number) => {
   let state = seed >>> 0

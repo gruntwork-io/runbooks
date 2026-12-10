@@ -10,8 +10,6 @@
  * `$CONCURRENT_FLAGS` names, the test's own, so the test decides how long
  * each run lasts. Each state asserted here was first read from the app's
  * engine on the same runbook.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

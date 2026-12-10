@@ -102,7 +102,6 @@ const withSession = <A>(
 /** The script a spawn ran, without the log helpers it starts with. */
 const written = (spawn: BashSpawn | undefined) => spawn?.script.split("; ").at(-1)
 
-/** Waits until `count` scripts have started. */
 const spawned = (s: Session, count: number) =>
   Effect.gen(function* () {
     while (s.spawns.length < count) yield* Effect.sleep(5)

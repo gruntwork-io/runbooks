@@ -546,7 +546,6 @@ describe("summarizePlan", () => {
     })
 
     it("shows a short side whole when cutting from the start, and from the cut's place when not", () => {
-      // From the start: the short side is whole, the long one cut.
       const head = attribute(`${"x".repeat(40)}a`, `${"x".repeat(40)}b${"y".repeat(500)}`)!
       expect(head.before).toBe(JSON.stringify(`${"x".repeat(40)}a`))
       expect(head.after!.startsWith("…")).toBe(false)
@@ -564,14 +563,11 @@ describe("summarizePlan", () => {
     it("says when the values change again past what the cut shows", () => {
       const value = (first: string, second: string) =>
         `${"x".repeat(40)}${first}${"y".repeat(800)}${second}${"z".repeat(100)}`
-      // From the start, with a second change far past it.
       expect(attribute(value("a", "c"), value("b", "d"))!.changesPastCut).toBe(true)
-      // Only the first change.
       expect(attribute(value("a", "c"), value("b", "c"))).not.toHaveProperty("changesPastCut")
 
       const far = (first: string, second: string) =>
         `${"x".repeat(500)}${first}${"y".repeat(800)}${second}${"z".repeat(100)}`
-      // Around a change far in, with another past the window.
       const windowed = attribute(far("a", "c"), far("b", "d"))!
       expect(windowed.before!.startsWith("…")).toBe(true)
       expect(windowed.changesPastCut).toBe(true)

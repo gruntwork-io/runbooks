@@ -22,8 +22,6 @@
  * A search starts where the reader is, and every match, even one far
  * along a code line or under the find bar, which floats over the top of
  * the runbook, scrolls into view: jsdom lays nothing out, so this checks it.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

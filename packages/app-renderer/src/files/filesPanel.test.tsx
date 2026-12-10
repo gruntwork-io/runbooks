@@ -52,7 +52,6 @@ const text = (path: string, body: string) => ({
   content: { _tag: "Text", text: body },
 })
 
-/** The Template's three files, as the engine reads them. */
 const TEMPLATE = [
   text("README.md", "# alpha\n\nThis line stays the same.\n"),
   text("config/app.yaml", "name: alpha\nport: 8080\n"),
@@ -100,7 +99,6 @@ interface Main {
   colourer?: Colourer
 }
 
-/** The split around a pane, following a main that answers as `given` says. */
 const shown = async (given: Main = {}) => {
   const settingsNow = { ...SETTINGS, ...given.settings }
   const main = fakeMain((tag, payload) => {
@@ -217,7 +215,6 @@ describe("the Files panel", () => {
     await userEvent.keyboard("{ArrowLeft}")
     expect(items()).toHaveLength(2)
 
-    // A file picks itself, and each file's card holds its text.
     const readme = screen.getByRole("treeitem", { name: "README.md" })
     await userEvent.click(readme)
     expect(readme.getAttribute("aria-selected")).toBe("true")
@@ -563,7 +560,6 @@ describe("the Files panel's repository", () => {
     expect(screen.getByTitle(INFRA.folder).textContent).toBe("./infra")
     expect(screen.getByRole("button", { name: `Copy full path: ${INFRA.folder}` })).toBeDefined()
     expect(screen.getByTestId("diff-file-main.tf")).toBeDefined()
-    // Nothing to switch to without generated files.
     expect(screen.queryByRole("button", { name: "Repository" })).toBeNull()
     expect(main.asked.filter(({ tag }) => tag === "GetRepositoryChanges").at(-1)?.payload).toEqual({
       session: SESSION,
@@ -592,7 +588,6 @@ describe("the Files panel's repository", () => {
     await screen.findByRole("button", { name: "Repository" })
     expect(pressed("Repository")).toBe("true")
     expect(pressed("Generated files 3")).toBe("false")
-    // All files first, and no count while nothing changed.
     expect(pressed("All files")).toBe("true")
     expect(pressed("Changed files")).toBe("false")
     await screen.findByText("The repository has no files.")
@@ -706,7 +701,6 @@ describe("the Files panel's repository", () => {
     await userEvent.click(modules)
     await screen.findByRole("treeitem", { name: "vpc" })
     expect(allItems().slice(0, 2)).toEqual(["modules@1", "vpc@2"])
-    // Closed and opened again, it is listed once.
     await userEvent.click(modules)
     expect(screen.queryByRole("treeitem", { name: "vpc" })).toBeNull()
     await userEvent.click(modules)
@@ -733,7 +727,6 @@ describe("the Files panel's repository", () => {
     const { live } = await shown(given)
     await screen.findByRole("tree", { name: "All files" })
 
-    // The first change shows the changes.
     given.changes = changed(["main.tf"])
     ran(live)
     await screen.findByText("1 changed file")
@@ -748,7 +741,6 @@ describe("the Files panel's repository", () => {
     given.changes = changed(["main.tf", "old.txt"])
     ran(live, { _tag: "Running" })
     await screen.findByText("# second", { exact: false })
-    // More changes stay on the tab the person chose.
     expect(pressed("All files")).toBe("true")
     expect(pressed("Changed files 2")).toBe("false")
 
@@ -820,7 +812,6 @@ describe("the Files panel's repository", () => {
     }
     ran(live)
     const detached = await screen.findByRole("img", { name: "Detached at" })
-    // No commit twice.
     expect(detached.closest("p")?.textContent).toBe("infra4b825dc")
 
     checkout.value = fails({
@@ -920,7 +911,6 @@ describe("the Files panel's repository", () => {
     expect(screen.queryByRole("alert")).toBeNull()
     await userEvent.click(screen.getByRole("treeitem", { name: "modules" }))
     expect((await screen.findByRole("alert")).textContent).toBe("modules is no longer there.")
-    // Closed, it says nothing of it.
     await userEvent.click(screen.getByRole("treeitem", { name: "modules" }))
     expect(screen.queryByRole("alert")).toBeNull()
   })
@@ -960,7 +950,6 @@ const marks = (card: HTMLElement) => ({
   ),
 })
 
-/** A tree item's description: what it says of the item's marks. */
 const described = (name: string) =>
   screen.getByRole("treeitem", { name }).getAttribute("aria-description")
 
@@ -1021,7 +1010,6 @@ describe("the generated files' review marks", () => {
     const { reviews, live, reads } = await shown({ generated })
     await screen.findByText("2 changed")
     await userEvent.click(screen.getByRole("treeitem", { name: "config" }))
-    // Picked, it stays marked.
     await userEvent.click(screen.getByRole("treeitem", { name: "README.md" }))
     expect(reviews()).toEqual([])
     expect(described("README.md")).toBe(ADDED)
@@ -1120,7 +1108,6 @@ describe("the generated files' review marks", () => {
     // A jump to a change finds the first line of each run, and a scroll past one its last.
     for (const line of [2, 3, 5])
       expect(document.getElementById(`generated-file-runs.txt:${line}`)).not.toBeNull()
-    // Its Dismiss is named for its file.
     expect(screen.getByRole("button", { name: "Dismiss runs.txt" }).textContent).toBe("Dismiss")
   })
 
@@ -1293,7 +1280,6 @@ describe("scrolling down past the generated files' marks", () => {
     await scrollTo(200)
     await scrollTo(250)
     expect(reviews()).toEqual([])
-    // Both in one scroll down.
     await scrollTo(700)
     expect(reviews()).toEqual([
       [
@@ -1492,7 +1478,6 @@ describe("the divider's presses", () => {
   })
 })
 
-/** The settings the engine holds with the runbook `width`, as main sends them. */
 const settingsWith = (width: number | null) => ({
   settings: { ...SETTINGS, runbookWidth: width },
   file: "/s.json",
@@ -1513,7 +1498,6 @@ const settingsEngine = (initial: number | null) => {
   let holds = initial
   const asks: Array<{ readonly width: number | null; readonly answer: (value: unknown) => void }> =
     []
-  /** Answers one ask, and waits for the answer to land. */
   const answer = async (which: "oldest" | "newest", outcome: "applied" | "refused" = "applied") => {
     const ask = which === "oldest" ? asks.shift() : asks.pop()
     if (ask === undefined) throw new Error("No width is asked for.")
@@ -1525,7 +1509,6 @@ const settingsEngine = (initial: number | null) => {
     }
     await landed()
   }
-  /** Streams the settings the engine holds now. */
   const echo = async (main: FakeMain) => {
     main.stream("WatchSettings", [settingsWith(holds)])
     await landed()
@@ -1548,10 +1531,8 @@ const settingsEngine = (initial: number | null) => {
     } satisfies Main,
     /** The widths asked for and not answered, oldest first. */
     asked: () => asks.map(({ width }) => width),
-    /** The width the engine holds. */
     holds: () => holds,
     answer,
-    /** Answers one ask, then streams the settings. */
     settle,
     /** Settles the asks, `which` first each time, until the window sends no more. */
     settleAll: async (main: FakeMain, which: "oldest" | "newest") => {
@@ -1570,9 +1551,7 @@ const settingsEngine = (initial: number | null) => {
 }
 
 describe("the divider's saves", () => {
-  /** The divider dragged from 600px to 450px. */
   const dragTo450 = ({ drag }: Laid) => drag(600, 450)
-  /** The divider dragged from 600px to 450px, then the browser takes the pointer back. */
   const cancelledAt450 = ({ down, move, cancel }: Laid) => {
     down(600)
     move(450)
@@ -1700,7 +1679,6 @@ describe("a card's syntax colours", () => {
         expect(document.querySelectorAll('.files-text[data-colour="colouring"]')).toHaveLength(0),
       { timeout: 5000 },
     )
-  /** The text of each token of `kind` in a file's card, in order. */
   const tokens = (path: string, kind = "token") =>
     Array.from(
       screen.getByTestId(`code-file-${path}`).querySelectorAll(`.files-text .token.${kind}`),
@@ -1786,7 +1764,6 @@ describe("a card's syntax colours", () => {
       expect([path, tokens(path, kind)]).toEqual([path, [...want]])
   })
 
-  /** Each token in a file's card, in order: its classes and its text. */
   const drawnTokens = (path: string) =>
     Array.from(
       screen.getByTestId(`code-file-${path}`).querySelectorAll(".files-text .token"),
@@ -2057,7 +2034,6 @@ describe("colouring a card off the window's thread", () => {
   const CARD_TIME = 1000
   /** How soon the window answers a click, at most. */
   const ANSWERS_IN = 100
-  /** `size` characters of `line` on each line. */
   const linesOf = (line: string, size: number) =>
     `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
   /**
@@ -2068,7 +2044,6 @@ describe("colouring a card off the window's thread", () => {
     "slow.md": linesOf("~*~", MAX_CHARS),
     "slow.sh": linesOf("'`", MAX_CHARS),
   }
-  /** A Terragrunt unit's file. */
   const TERRAGRUNT = [
     'include "root" {',
     "  path = find_in_parent_folders()",
@@ -2085,7 +2060,6 @@ describe("colouring a card off the window's thread", () => {
     "}",
     "",
   ].join("\n")
-  /** A module's main.tf. */
   const MAIN_TF = [
     'variable "name" {',
     "  type = string",
@@ -2214,7 +2188,6 @@ describe("colouring a card off the window's thread", () => {
     ].join("\n"),
   }
 
-  /** A file's card's text. */
   const shownText = (path: string) => {
     const found = screen.getByTestId(`code-file-${path}`).querySelector<HTMLElement>(".files-text")
     if (found === null) throw new Error(`no text in ${path}'s card`)

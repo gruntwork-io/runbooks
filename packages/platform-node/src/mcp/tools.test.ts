@@ -48,7 +48,6 @@ const RUNBOOK = "/rb/runbook.mdx"
 const HOSTILE_CHARACTERS = "\u202e\u200b\u{e0041}"
 /** The same, as every tool gives them: each one's code point. */
 const MARKED_CHARACTERS = "[U+202E][U+200B][U+E0041]"
-/** `label` with the hostile characters after it. */
 const h = (label: string) => `${label}${HOSTILE_CHARACTERS}`
 /** `label` as an agent reads it from a tool. */
 const marked = (label: string) => `${label}${MARKED_CHARACTERS}`
@@ -63,7 +62,6 @@ type Script = () => Stream.Stream<TaskEvent<string>, TaskError>
 /** 200 lines of 16,000 characters: a log page of all of them is over MCP_LIMITS.maxResultChars. */
 const LOUD = Array.from({ length: 200 }, (_, i) => `${i} `.padEnd(16_000, "x"))
 
-/** `again`'s runs so far. */
 let againRuns = 0
 
 const greeting: Script = () =>
@@ -640,7 +638,6 @@ const served = (
     Layer.provide(Layer.succeed(FileSystem, fs)),
   )
 
-/** The files the runbooks are, by path. */
 const FILES = () =>
   testFileSystem(
     {
@@ -833,7 +830,6 @@ describe("the MCP tools", () => {
       return { ...said, of }
     }
     const [headless, window] = [await listed("headless"), await listed("window")]
-    // The same tools and schemas wherever served: only the words differ.
     expect(headless.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema])).toEqual(
       window.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema]),
     )
@@ -860,10 +856,7 @@ describe("the MCP tools", () => {
     expect(run.indexOf(ANSWER_IT)).toBeLessThan(run.indexOf("ahead: true"))
     expect(headless.of("wait_for_block")).toMatch(NO_WINDOW)
     expect(headless.of("wait_for_block")).toMatch(/don't wait/i)
-    // What each sentence must still say.
-    // Headless, no one but the agent answers the block's question.
     expect(run).toMatch(/no window is open to answer, so you do/i)
-    // `ahead: true` only as the agent's own answer, to any question the block may ask.
     expect(run).toMatch(
       /`ahead: true`[^]*only as your own explicit answer to any question the block may ask/,
     )
@@ -878,13 +871,10 @@ describe("the MCP tools", () => {
       expect(said.of("run_block")).toMatch(
         /While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged/,
       )
-    // Headless, a credential action awaits no approval.
     expect(headless.of("act_on_block")).not.toMatch(/may await/i)
-    // Beside the window, the person may answer the block's question there: the agent waits.
     expect(window.of("run_block")).toMatch(
       /The person may answer in the window: follow with wait_for_block\./,
     )
-    // Beside the window, the agent may still answer, with a choice the person alone doesn't give, or withdraw it.
     expect(window.of("run_block")).toContain(
       "Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     )
@@ -909,11 +899,9 @@ describe("the MCP tools", () => {
       expect(said.of("run_block")).toContain(
         "Only the person gives a `personOnly` choice: yours is Forbidden. A choice the block, or in a reply the question, doesn't offer is Refused NotOffered.",
       )
-      // What Asked means, and where the question's words and choices are.
       expect(said.of("run_block")).toContain(
         "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly` with any `effects` it has beyond the block's.",
       )
-      // With a subject, cancel_block withdraws that question alone, and says when it's no longer asked.
       expect(said.of("cancel_block")).toContain(
         "With `subject`, what that question is about, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
       )

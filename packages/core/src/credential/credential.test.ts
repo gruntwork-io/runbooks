@@ -218,8 +218,6 @@ describe("credential wire schema", () => {
     ).toThrow()
   })
 
-  // The engine's copy of
-  // the wire's limits on `oneOf` was tested only at its least.
   it("lets a method name at most 10 groups, each of at most 10 of its fields, on the wire and in the engine", () => {
     const names = (count: number, from = 0) =>
       Array.from({ length: count }, (_, i) => `f${from + i}`)

@@ -13,8 +13,6 @@
  * obey; a checkout outside the working folder, adopted by its full
  * path, which this file makes; and Browse… beside the checkout fields,
  * over a folder dialog main is made to answer.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -114,7 +112,6 @@ test.describe("GitClone in the window", () => {
     await source.getByRole("tab", { name: "Clone from remote" }).click()
     await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toHaveCount(0)
 
-    // The folded settings, opened.
     await clone.getByRole("button", { name: "Additional Settings" }).click()
     await expect(clone.locator(".form-label")).toHaveText([
       "Git URL*",

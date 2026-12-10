@@ -367,7 +367,6 @@ const commandsFor = (view: SessionView) =>
     }
   })
 
-/** The statuses a block's `BlockStatusChanged` events gave it, in order. */
 const statusesOf = (events: ReadonlyArray<EventEnvelope>, block: string) =>
   events.flatMap(({ event }) =>
     event._tag === "BlockStatusChanged" && event.block === blockId(block) ? [event.status] : [],
@@ -403,7 +402,6 @@ const gated =
 const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 
-/** The fields each of a block's `FieldsChanged` events gave it, in order. */
 const fieldsChangedOf = (events: ReadonlyArray<EventEnvelope>, block: string) =>
   events.flatMap(({ event }) =>
     event._tag === "FieldsChanged" && event.block === blockId(block) ? [event.fields] : [],
@@ -413,7 +411,6 @@ const fieldsChangedOf = (events: ReadonlyArray<EventEnvelope>, block: string) =>
 const withFields = (openTag: string, lines: ReadonlyArray<string>, closeTag = "</Form>") =>
   [openTag, "```yaml", ...lines, "```", closeTag].join("\n")
 
-/** Region, with a default, and a count, with a default. */
 const CONFIG = withFields('<Form id="config">', [
   "- name: region",
   "  type: string",
@@ -1433,7 +1430,6 @@ describe("Engine", () => {
         return session.session
       }),
     )
-    // Only the good block ran, in the session's working folder.
     expect(ran).toEqual([`/work/${id}`])
   })
 
@@ -1477,7 +1473,6 @@ describe("Engine", () => {
         )
         expect(logged.flatMap((e) => e.lines)).toEqual([...lines])
         expect(logged[0]?.offset).toBe(0)
-        // A page names the run its events name.
         expect(new Set(logged.map((e) => e.run))).toEqual(new Set([started.run]))
       }),
     )
@@ -3043,7 +3038,6 @@ describe("Engine values", () => {
           yield* rb.set(block, { target: "prod" })
           yield* rb.run(block)
           yield* rb.wait(block)
-          // Done, its field emptied.
           yield* rb.set(block, { target: "" })
         }
         const [ask, kept] = [yield* rb.task("ask"), yield* rb.task("kept")]
@@ -4511,7 +4505,6 @@ describe("an agent's run awaiting approval", () => {
     | { readonly requested: Approval }
     | { readonly resolved: ApprovalId; readonly approved: boolean }
 
-  /** The session's approval events, in order. */
   const approvalsIn = (events: ReadonlyArray<EventEnvelope>): ReadonlyArray<ApprovalSeen> =>
     events.flatMap(({ event }): ReadonlyArray<ApprovalSeen> => {
       if (event._tag === "ApprovalRequested") return [{ requested: event.approval }]
@@ -6520,11 +6513,9 @@ describe("a task that stays done once a run passes", () => {
 })
 
 describe("show conditions", () => {
-  /** The places of the blocks hidden now. */
   const hiddenIn = (view: SessionView) =>
     view.shown.flatMap((shown) => (shown.hidden === true ? [shown.index] : []))
 
-  /** The actions a block offers now. */
   const actionsOf = (view: SessionView, block: string) =>
     view.blocks.find((summary) => summary.block === blockId(block))?.actions
 

@@ -12,7 +12,6 @@ const { ask } = await import("./app.tsx")
 // What the window shows, from what main answers over the bridge: each
 // answer below is the JSON main sends.
 
-/** A message the client sent, as main reads it. */
 interface Sent {
   readonly _tag: string
   readonly id?: string

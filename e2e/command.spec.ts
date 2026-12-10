@@ -16,8 +16,6 @@
  * shows of its next run before Run: its script, its env as a run would get
  * it, following the form it reads; Run runs what it shows; and a sensitive
  * value never shows.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
@@ -57,7 +55,6 @@ test.describe("Command in the window", () => {
     await setup.getByRole("button", { name: "Run" }).click()
     await expect(setup).toHaveAttribute("data-status", "Done")
     await expect(setup).toHaveAttribute("data-outcome", "success")
-    // A log_info line: its timestamp, its level, and what it says.
     await expect(setup.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[INFO\] +setting up\n$/,
     )
@@ -89,7 +86,6 @@ test.describe("Command in the window", () => {
       "Failed: The script exited with code 3.",
     )
     await expect(fails.getByLabel("Outputs", { exact: true })).toHaveCount(0)
-    // A failed block can run again.
     await expect(fails.getByRole("button", { name: "Run" })).toBeVisible()
   })
 
@@ -160,14 +156,12 @@ test.describe("Command in the window", () => {
     await expect(envOf(greet).locator("dt")).toHaveText(["GREETING_NAME", "API_TOKEN"])
     await expect(envOf(greet).locator("dd")).toHaveText(["world", "Token hidden: it is sensitive"])
     await expect(greet.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
-    // later's env waits for greet's output, and links to greet.
     await expect(envOf(later).locator("dd")).toHaveText(["greet.greeted waits for greet"])
     await expect(envOf(later).getByRole("link", { name: "greet" })).toHaveAttribute(
       "href",
       "#runbook-block-greet",
     )
 
-    // Submitted, the form's values reach the env; Token stays hidden.
     await who.getByRole("textbox", { name: "Name" }).fill("Ada")
     await who.getByRole("textbox", { name: "Token" }).fill(TOKEN)
     await who.getByRole("button", { name: "Submit", exact: true }).click()
@@ -244,7 +238,6 @@ test.describe("Command in the window", () => {
     await plan.getByRole("button", { name: "Run" }).click()
     await expect(plan).toHaveAttribute("data-status", "Done")
 
-    // First at the block's foot, open, with the stack's totals.
     const viewPlan = plan.getByTestId("view-plan")
     await expect(plan.locator(".block-foot > :first-child")).toHaveAttribute(
       "data-testid",

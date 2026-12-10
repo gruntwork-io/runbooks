@@ -27,8 +27,6 @@
  *   GitClone's local source has no "Git repository found" or "Using local
  *   checkout": it runs with Use This Repo, and says Done, as
  *   e2e/git-clone.spec.ts does.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
@@ -289,7 +287,6 @@ function panelText(page: Page, text: string | RegExp): Locator {
   return page.getByText(text, { exact: true }).filter({ visible: true })
 }
 
-/** A file or folder in the panel's file tree, by its name. */
 function treeItem(page: Page, name: string): Locator {
   return page.getByRole("treeitem", { name, exact: true })
 }
@@ -305,7 +302,6 @@ function generatedFile(page: Page, filePath: string): Locator {
     .getByTestId(`code-file-${filePath}`)
 }
 
-/** A changed repository file's diff, by its path. */
 function fileDiff(page: Page, filePath: string): Locator {
   return page.getByTestId(`diff-file-${filePath}`).filter({ visible: true })
 }
@@ -504,7 +500,6 @@ test("a changed repository file opens to its diff against the committed version"
     /\+\s*region = "eu-west-1"$/,
   )
 
-  // Its header folds the diff away and opens it again.
   const header = diff.getByRole("button", { name: /^main\.tf/ })
   await header.click()
   await expect(diff.getByRole("row")).toHaveCount(0)
@@ -543,7 +538,6 @@ test("a registered repository shows in the panel, and the panel switches between
   // With only generated files there is nothing to switch to.
   await expect(page.getByRole("button", { name: "Repository", exact: true })).toHaveCount(0)
 
-  // Registering the checkout switches the panel to it.
   await useCheckout(page)
   const repository = page.getByRole("button", { name: "Repository", exact: true })
   const generated = page.getByRole("button", { name: "Generated files 3" })
@@ -558,7 +552,6 @@ test("a registered repository shows in the panel, and the panel switches between
     "README.md",
   ])
 
-  // Its files open to their content, and its folders expand.
   await treeItem(page, "main.tf").click()
   await expect(page.getByTestId("code-file-main.tf").filter({ visible: true })).toContainText(
     'region = "us-east-1"',
@@ -618,7 +611,6 @@ test("generated files changed since the user reviewed them are marked until revi
   await generate(page)
   await expect(panelText(page, "3 files generated")).toBeVisible({ timeout: 20_000 })
 
-  // Every new file is unreviewed.
   await expect(panelText(page, "3 changed")).toBeVisible()
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(ADDED)
   await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
@@ -657,7 +649,6 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "app.yaml")).toHaveAccessibleDescription(MODIFIED)
   await expect(panelText(page, "1 changed")).toBeVisible()
 
-  // Dismiss on the file reviews it.
   await generatedFile(page, "config/app.yaml")
     .getByRole("button", { name: "Dismiss config/app.yaml", exact: true })
     .click()

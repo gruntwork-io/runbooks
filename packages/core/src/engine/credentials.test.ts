@@ -93,10 +93,6 @@ const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 const done: BlockStatus = { _tag: "Done", outcome: "success" }
 
-// ---------------------------------------------------------------------------
-// The toy provider
-// ---------------------------------------------------------------------------
-
 const CLOUD_INFO: ProviderInfo = {
   methods: [
     {
@@ -217,10 +213,6 @@ const followingItsRolePin = (config: ProviderConfig): ScriptedProvider => {
   })(config)
 }
 
-// ---------------------------------------------------------------------------
-// The session
-// ---------------------------------------------------------------------------
-
 /** Every provider call the latest session's blocks made. */
 let calls: ProviderCall[] = []
 /** Every process the latest session's `Shell` blocks spawned. */
@@ -228,7 +220,6 @@ let spawns: RecordedSpawn[] = []
 /** The latest session's whole event log. */
 let log: ReadonlyArray<Envelope> = []
 
-/** The methods `block`'s provider was called with, in order. */
 const callsOf = (block: string) =>
   calls.filter((call) => call.block === block).map((call) => call.method)
 
@@ -267,13 +258,11 @@ function expectEveryMoveAllowed(events: ReadonlyArray<Envelope>) {
   }
 }
 
-/** The tags `block` moved through. */
 const movesOf = (block: string) =>
   log.flatMap(({ event }) =>
     event._tag === "CredentialChanged" && event.block === block ? [event.state._tag] : [],
   )
 
-/** The credential block `block` as it is now, which the test made one. */
 const credentialOf = (rb: EnvSession, block: string) => Effect.map(rb.view(block), asCredential)
 
 /**
@@ -395,7 +384,6 @@ const walking = (env: () => Holds) =>
       }),
   })
 
-/** A resolved source's name: `env`, or the block a values source reads. */
 const nameOf = (source: ResolvedSource | undefined) =>
   source?.kind === "values" ? source.from : source?.kind
 
@@ -405,15 +393,10 @@ const askedOf = (block: string) =>
     (sources as ReadonlyArray<ResolvedSource>).map(nameOf),
   )
 
-/** The statuses `block` went through, as the session logged them. */
 const statusesOf = (block: string) =>
   log.flatMap(({ event }) =>
     event._tag === "BlockStatusChanged" && event.block === block ? [event.status] : [],
   )
-
-// ---------------------------------------------------------------------------
-// Detection
-// ---------------------------------------------------------------------------
 
 describe("detecting a credential", () => {
   it("opens the block's provider once trusted, with its own state folder and settings", async () => {
@@ -1464,10 +1447,6 @@ describe("detecting a credential", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// runbooks test: a step's env_prefix is a source its block asks first
-// ---------------------------------------------------------------------------
-
 describe("confirming a found login", () => {
   /** A provider that finds 111 in the environment and gives its values once `answer` completes. */
   const answersLate = (answer: Deferred.Deferred<CredentialEnv>) =>
@@ -1877,10 +1856,6 @@ describe("a credential block the engine gives a prefix (a test step's env_prefix
   })
 })
 
-// ---------------------------------------------------------------------------
-// Master plan problem 6: a credential block's sources are walked in order
-// ---------------------------------------------------------------------------
-
 describe("walking a credential block's detection sources in order", () => {
   // testdata/feature-demos/aws-auth: "Check env first; wait for block only if env has no creds".
   it("takes a login the environment holds before a block source that has not run, and never waits for that block", async () => {
@@ -2131,7 +2106,6 @@ describe("walking a credential block's detection sources in order", () => {
   const keptName = (letter: string) =>
     `[REDACTED]${letter.repeat(MAX_UNMET_NAME - 1 - "[REDACTED]".length)}…`
 
-  // No test held a role or its scope to the cut, nor counted roles.
   it("keeps at most MAX_UNMET_NAMES roles, each role and scope redacted and cut, and counts the rest in unmetMore", async () => {
     const others = Array.from({ length: 22 }, (_, at) => ({
       role: `Role${at + 1}`,
@@ -2188,7 +2162,6 @@ describe("walking a credential block's detection sources in order", () => {
     })
   })
 
-  // An error's `unmet` (a last error, an Unavailable's, a method's) had no test.
   it("keeps at most MAX_UNMET_NAMES of what a login lacks in a refused confirmation's last error, each cut, and counts the rest", async () => {
     const scopes = [longName("s"), ...Array.from({ length: 24 }, (_, at) => `scope${at + 1}`)]
     let state: unknown
@@ -2415,10 +2388,6 @@ describe("walking a credential block's detection sources in order", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// No click when the pins match
-// ---------------------------------------------------------------------------
-
 describe("a detected login the block pins", () => {
   // useAwsAuth.sso.test.ts
   it("signs straight in when the block pins the account and role", async () => {
@@ -2580,10 +2549,6 @@ describe("a detected login the block pins", () => {
     expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "Admin" }]])
   })
 })
-
-// ---------------------------------------------------------------------------
-// Signing in
-// ---------------------------------------------------------------------------
 
 const HOSTS = [
   { id: "github.com", name: "GitHub" },
@@ -4753,7 +4718,6 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
           ])
         }),
       )
-      // Detection pinned no host, both times.
       expect(pinsOfDetect()).toEqual([{}, {}])
     })
 
@@ -5443,7 +5407,6 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
           Effect.gen(function* () {
             const open = (count: number) => openNow(counts, count)
             yield* readyBlock(rb)
-            // The block's own, and no other.
             expect(yield* open(1)).toBe(1)
             expect(counts.opened).toBe(1)
             const form = Effect.gen(function* () {
@@ -5460,7 +5423,6 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
             yield* rb.until("git", "SigningIn")
             expect(yield* open(1)).toBe(1)
             expect(counts.opened).toBe(2)
-            // A sign-in the provider refuses.
             yield* rb.act("git", withToken("bad", "gitlab.com"))
             expect(yield* open(1)).toBe(1)
             expect(counts.opened).toBe(3)
@@ -5469,7 +5431,6 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
             expect(yield* open(2)).toBe(2)
             yield* rb.act("git", { _tag: "Cancel" })
             expect(yield* open(1)).toBe(1)
-            // The form's Cancel opens none.
             yield* cancel
             expect(yield* open(1)).toBe(1)
             expect(counts.opened).toBe(4)
@@ -5793,10 +5754,6 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     })
   })
 })
-
-// ---------------------------------------------------------------------------
-// A level with no target
-// ---------------------------------------------------------------------------
 
 /** CLOUD_INFO with `role` optional: a login may have none, as an Azure tenant may have no subscription. */
 const OPTIONAL_ROLE: ProviderInfo = {
@@ -6174,7 +6131,6 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
       ),
   })
 
-  /** Whether `cloud`'s provider was asked to look in the block's own values. */
   const triedAgain = () => askedOf("cloud").includes("cloud")
 
   it("takes back the login it signed in with, once started over, only while it still offers that method", async () => {
@@ -6468,10 +6424,6 @@ describe("a level with no target", () => {
     expect(argsOf("cloud", "select")).toEqual([[{ account: "111" }]])
   })
 })
-
-// ---------------------------------------------------------------------------
-// Requirements and an unavailable provider
-// ---------------------------------------------------------------------------
 
 describe("a login that cannot be used", () => {
   // AzureAuth.test.tsx
@@ -6815,10 +6767,6 @@ describe("a login that cannot be used", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The provider's words
-// ---------------------------------------------------------------------------
-
 describe("the provider's words, in each place the state carries them", () => {
   /** A megabyte of words, as a plugin's line may hold, and the page of them every client gets. */
   const MEGABYTE = "x".repeat(1_048_000)
@@ -7114,10 +7062,6 @@ describe("a secret in the provider's words", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Signing out
-// ---------------------------------------------------------------------------
-
 /** Two steps that name no credential block, one that runs until it is stopped and one that ends at once. */
 const UNRELATED = runbookOf(
   '<Script id="other" label="other" ends={["never"]} />',
@@ -7209,7 +7153,6 @@ describe("changing a ready block's target", () => {
   it("refuses a level the request fixes for the login's kind, to ChangeTarget and to ChooseTarget alike, and takes it for another kind", async () => {
     const fixedFor = (kind: string) =>
       `<CloudLogin id="cloud" account="111" changeFixedFor={{ role: ["${kind}"] }} />`
-    // The login is a role's.
     await withCloud(fixedFor("role"), { cloud: changing() }, (rb) =>
       Effect.gen(function* () {
         yield* rb.until("cloud", "Ready")
@@ -7385,7 +7328,6 @@ describe("changing a ready block's target", () => {
         expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
         expect(calls.length).toBe(made)
         expect((yield* rb.outputs).cloud).toEqual(outputs)
-        // A run gets the values it would have had.
         expect(yield* rb.run("deploy")).toEqual(done)
         expect(rb.envOf("deploy")).toMatchObject({
           CLOUD_TOKEN: "tok-SECRET",
@@ -8243,10 +8185,6 @@ describe("signing out", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// What a run gets
-// ---------------------------------------------------------------------------
-
 describe("a run that names the block in envFrom", () => {
   it("confirms a detected login and then gives a run in envFrom the provider's variables", async () => {
     await withCloud(
@@ -8820,7 +8758,6 @@ describe("a task that names the block for its git credential", () => {
   })
 
   it("gives each task the credential of the block it names, of two, and none to a task that names neither", async () => {
-    /** One variable, given to a run's environment. */
     const only = (name: string, token: string): CredentialEnv => ({
       values: [{ name, value: Redacted.make(token), sensitive: true, to: ["env"], file: false }],
       expiresAt: Option.none(),
@@ -8949,10 +8886,6 @@ describe("a task that names the block for its git credential", () => {
     )
   })
 })
-
-// ---------------------------------------------------------------------------
-// Expiry
-// ---------------------------------------------------------------------------
 
 const MINUTE = 60_000
 /** On the test clock, which starts at the epoch: `minutes` after it. */
@@ -9287,10 +9220,6 @@ describe("a provider that does not answer", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Isolation and secrets
-// ---------------------------------------------------------------------------
-
 describe("each block's own credential", () => {
   const twoBlocks = runbookOf(
     '<CloudLogin id="a" account="111" />',
@@ -9496,10 +9425,6 @@ describe("each block's own credential", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The credential store
-// ---------------------------------------------------------------------------
-
 describe("the credential store", () => {
   it("holds a block's values exactly while the block is Ready", async () => {
     const id = blockId("cloud")
@@ -9653,10 +9578,6 @@ describe("the credential store", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// An agent's action, awaiting the person's approval
-// ---------------------------------------------------------------------------
-
 describe("an agent's credential action awaiting approval", () => {
   /** Agents may drive the app, and the person approves what an agent does with a login: the default. */
   const AGENTS = { settings: testSettingsStore({ agentAccess: true }) }
@@ -9680,7 +9601,6 @@ describe("an agent's credential action awaiting approval", () => {
       return yield* engine.resolveApproval({ session: open.session, approval, approve })
     })
 
-  /** What the session logged of approvals, in order. */
   const approvals = () =>
     log.flatMap(({ event }) => {
       if (event._tag === "ApprovalRequested")
@@ -10235,10 +10155,6 @@ describe("an agent's credential action awaiting approval", () => {
     expect(approvals()).toEqual([])
   })
 })
-
-// ---------------------------------------------------------------------------
-// What a state takes
-// ---------------------------------------------------------------------------
 
 describe("the actions a block's view lists (credentialActions)", () => {
   /**

@@ -293,7 +293,6 @@ const commandsFor = (session: SessionId) =>
     return {
       session,
       nextRuns,
-      /** The one next run the session shows. */
       nextRun: Effect.map(nextRuns, (all): NextRun => {
         const [only, ...others] = all
         if (only === undefined || others.length > 0) throw new Error(`${all.length} next runs`)
@@ -318,7 +317,6 @@ const commandsFor = (session: SessionId) =>
       confirm: (block: string) => engine.confirmValues(target(block)),
       approve: (approval: ApprovalId) =>
         engine.resolveApproval({ session, approval, approve: true }),
-      /** Every event the session logged, in order. */
       events: Effect.gen(function* () {
         const events: EngineEvent[] = []
         for (let after: number | undefined, more = true; more;) {

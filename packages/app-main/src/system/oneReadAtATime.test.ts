@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Cause, Effect, Exit } from "effect"
 import { oneReadAtATime } from "./oneReadAtATime.ts"
 
-/** Rejections no one handled while a test ran. */
 let unhandled: Array<unknown>
 const hear = (reason: unknown) => unhandled.push(reason)
 beforeEach(() => {

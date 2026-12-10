@@ -15,8 +15,6 @@
  * runbook, the chapters feature demo on the blocks the registry has: the
  * bar, Contents's counts, the move by the links, and its runs across
  * chapters.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -27,7 +25,6 @@ import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "chapter", "testdata", name))
 
-/** The frame of the block with id `id`. */
 const frameOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /** Runs the task with id `id` by its button, "Run" unless the task names its own, and waits until it is done. */
@@ -38,7 +35,6 @@ const run = async (page: Page, id: string, button = "Run") => {
   await expect(block).toHaveAttribute("data-outcome", "success")
 }
 
-/** The chapter bar. */
 const barOf = (page: Page) => page.getByRole("navigation", { name: "Chapter bar" })
 
 /** Opens Contents and returns its items. */
@@ -127,7 +123,6 @@ test.describe("Chapter in the window", () => {
       frameOf(page, "verify").getByLabel("Outputs", { exact: true }).locator("dd"),
     ).toHaveText(["up from /tmp/hello-world"])
 
-    // Contents goes to the chapter picked.
     await (await contents(page)).filter({ hasText: "Set up" }).click()
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
 
@@ -236,7 +231,6 @@ test.describe("Chapter in the window", () => {
     const bar = barOf(page)
     const next = bar.getByRole("button", { name: /^Next chapter/ })
 
-    // An untitled chapter is named by its number.
     await expect(bar).toContainText("Chapter 1 of 4 · Chapter 1")
     await expect(frameOf(page, "untitled")).toHaveAttribute("aria-label", "<Chapter> block")
     await expect(

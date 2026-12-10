@@ -114,7 +114,6 @@ const FIFTH_CLASS_SHOWN: ReadonlyArray<readonly [string, string, string]> = [
   ],
 ]
 
-/** The edits that add the class `fifth`: to the block contract, and to what the protocol shows of a block. */
 const FIFTH_CLASS = [...FIFTH_CLASS_CONTRACT, ...FIFTH_CLASS_SHOWN]
 
 /**
@@ -216,7 +215,6 @@ function copyProjects(root: string, into: string, env?: Record<string, string>):
   )
 }
 
-/** Each error `bun check` finds in the copy at `dir`. */
 function typeErrors(dir: string): ReadonlyArray<CheckError> {
   const run = Bun.spawnSync([process.execPath, "check", "--all", "--no-pretty"], { cwd: dir })
   return run.stdout

@@ -40,7 +40,6 @@ const placed = (kind: "form" | "task") =>
 const actionButtons = () =>
   screen.queryAllByRole("button").filter((b) => b.closest(".block-corner") === null)
 
-/** The form's one field, holding `value` if given. */
 const regionField = (value?: string) => ({
   name: "region",
   type: "string",

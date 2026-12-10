@@ -201,7 +201,6 @@ interface GitSpawn {
   readonly cwd: string | undefined
 }
 
-/** The path of `folder` from the working folder (`/work/<session>`). */
 const fromWorking = (folder: string) => folder.replace(/^\/work\/[^/]+\/?/, "")
 
 /**
@@ -509,17 +508,14 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
   return { spawner, spawns, killed: (): ReadonlyArray<ReadonlyArray<string>> => killed }
 }
 
-/** A task's view, which GitClone's is. */
 type TaskView = Extract<BlockView, { readonly class: "task" }>
 
 interface Session {
   readonly client: EngineClient
   readonly session: SessionId
-  /** The session's working folder. */
   readonly working: string
   readonly fs: ReturnType<typeof testFileSystem>
   readonly spawns: ReadonlyArray<GitSpawn>
-  /** The arguments of each git that was stopped. */
   readonly killed: () => ReadonlyArray<ReadonlyArray<string>>
   readonly trust: Effect.Effect<unknown, unknown>
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
@@ -665,7 +661,6 @@ const withSession = <A>(
 const REPO_URL = "https://github.com/acme/infra.git"
 const REMOTE: World = { remotes: { [REPO_URL]: { files: ["README.md", "main.tf"] } } }
 
-/** What GitHub's client is asked: the token it got, the repository and the host. */
 interface Asked {
   readonly token: string
   readonly owner: string
@@ -704,11 +699,9 @@ const isThere = (s: Session, folder: string) =>
     ([made, head]) => made || head,
   )
 
-/** The message of a failed block's error, or `""`. */
 const messageOf = (status: BlockStatus | undefined): string =>
   status?._tag === "Failed" && "message" in status.error ? status.error.message : ""
 
-/** The outputs as `GetOutputs` shows them: every one shown. */
 const shown = (outputs: Record<string, string>) =>
   Object.fromEntries(Object.entries(outputs).map(([k, value]) => [k, { _tag: "Shown", value }]))
 
@@ -719,7 +712,6 @@ const configOf = (env: GitSpawn["env"]): ReadonlyArray<readonly [string, string]
     env[`GIT_CONFIG_VALUE_${i}`] ?? "",
   ])
 
-/** The value git takes for `key` from a spawn's environment: the last entry for it. */
 const lastValue = (env: GitSpawn["env"], key: string) =>
   [...configOf(env)].reverse().find(([k]) => k === key)?.[1]
 
@@ -3823,8 +3815,6 @@ describe("a local checkout", () => {
     }
   })
 
-  // A checkout folder Runbooks can't read was "no folder",
-  // and one it couldn't resolve was compared unresolved.
   it("refuses a checkout it can't read, saying why, never as absent", async () => {
     const inWorking =
       /^Runbooks can't read infra-live in the session's working folder \(\/work\/[^/]+\/infra-live\): permission denied$/

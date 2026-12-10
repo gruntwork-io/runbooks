@@ -233,7 +233,6 @@ const TEMPLATE_FIXTURE = path.resolve(
   "../../../blocks/template/testdata/generate",
 )
 
-/** Opens the runbook in `fixture`, and trusts it as a person does. */
 const openTrusted = (client: EngineClient, fixture: string) =>
   Effect.gen(function* () {
     const result = yield* client.OpenSession({ path: path.join(fixture, "runbook.mdx") })
@@ -282,7 +281,6 @@ const echoGreeting = (client: EngineClient, session: SessionId, value: string) =
     let preview: string | undefined
     for (let tries = 0; preview !== expected && tries < 250; tries++) {
       const { shown } = yield* client.GetSession({ session })
-      // TemplateInline's view data: the file it rendered, as JSON.
       const hello = shown.find((block) => block.viewData !== undefined)?.viewData
       const file: unknown = hello?._tag === "Read" ? hello.data : undefined
       preview =
@@ -380,7 +378,6 @@ describe("the app's engine", () => {
           yield* client.RunBlock(block("derived"))
           const form = asForm(yield* client.GetBlock(block("derived")))
           const { shown } = yield* client.GetSession({ session })
-          // The third block.
           const use = shown.find((view) => view.index === 2)
           yield* client.CloseSession({ session })
           return { set, form, use, events: yield* Fiber.join(recording) }

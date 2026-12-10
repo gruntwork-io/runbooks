@@ -8,8 +8,6 @@
  * blocks/azure-auth/fake.ts), found in the environment, so no click signs
  * in. Every launch has its own mock Keychain's key, the same one
  * (fixtures.ts); Linux CI takes the hardcoded key only when asked.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -57,10 +55,8 @@ test.describe("Outputs from an earlier run", () => {
     // The block, under its status, and its outputs' bar: two badges.
     await expect(resumed.getByText(WORDS)).toHaveCount(2)
     await expect(resumed.getByRole("button", { name: /^View Outputs \(2\)/ })).toContainText(WORDS)
-    // A script that read nothing outside the session is not badged.
     await expect(blockOf(page, "plain")).toHaveAttribute("data-status", "Done")
     await expect(blockOf(page, "plain").getByText(WORDS)).toHaveCount(0)
-    // The field whose default reads the outputs says so, and links the block.
     const field = page.getByTestId("field-Subscription")
     await expect(field.locator(".form-earlier-run")).toHaveText(
       "From an earlier run of read_landing_zone. Run it again to refresh.",

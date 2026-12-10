@@ -90,7 +90,6 @@ function decode(text: string, schema: Schema.Codec<TestFile, unknown> = bound) {
     : { file: undefined, message: result.failure.message }
 }
 
-/** A test file with one test case whose steps are `steps`, as YAML. */
 const withSteps = (steps: string) =>
   `version: 1\ntests:\n  - name: one\n    steps:\n${steps
     .split("\n")
@@ -373,7 +372,6 @@ describe("runbook_test.yml", () => {
       "a",
       { b: [1, true] },
     ])
-    // Left empty, it is not given.
     expect(input("").file?.tests[0]?.inputs?.["config.region"]).toBeNull()
     expect(input("[a, ~]").message).toContain(
       'runbook_test.yml:5:26: tests[0].inputs["config.region"][1]: Expected string | number | boolean | array | object',

@@ -5,7 +5,6 @@ type Parsed = NonNullable<ReturnType<typeof parseGitRemoteUrl>>
 
 /** Remotes that parse, and the parts each must yield. */
 const PARSES: Array<[string, Partial<Parsed>]> = [
-  // https
   [
     "https://github.com/o/r.git",
     {
@@ -31,7 +30,6 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
     "http://gitlab.local/g/sub/p.git",
     { scheme: "http", host: "gitlab.local", path: "/g/sub/p.git" },
   ],
-  // ssh://
   [
     "ssh://git@host.example.com:2222/o/r.git",
     {
@@ -50,7 +48,6 @@ const PARSES: Array<[string, Partial<Parsed>]> = [
   ["ssh://Git.Example.com/o/r", { hostname: "git.example.com", user: undefined }],
   ["git://git.example.com/o/r.git", { scheme: "git", host: "git.example.com" }],
   ["file:///srv/git/o/r.git", { scheme: "file", hostname: "", host: "", path: "/srv/git/o/r.git" }],
-  // scp-like
   [
     "git@github.com:o/r.git",
     {

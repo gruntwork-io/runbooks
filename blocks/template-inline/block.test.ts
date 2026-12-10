@@ -71,7 +71,6 @@ const publisher = defineTask({
   instruction: () => [],
 })
 
-/** One render the renderer was asked for. */
 interface Rendered {
   readonly template: string
   readonly variables: Record<string, unknown>
@@ -169,7 +168,6 @@ type Shown = ViewDataDecoded<RenderedFile>
 const decodeFile = Schema.decodeUnknownSync(RenderedFile)
 
 interface Options {
-  /** Whether the person trusts the session once it opens. */
   readonly trust?: boolean
   /** The file system: a test that makes links gives its own. */
   readonly fs?: FileSystemShape
@@ -262,7 +260,6 @@ const withSession = <A>(
   )
 }
 
-/** The errors of each block that has some: its id, and each error's code and message. */
 const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> =>
   blocks.flatMap((block) =>
     block._tag === "Misconfigured"
@@ -982,7 +979,7 @@ describe("TemplateInline's Generate", () => {
     ])
   })
 
-  // Row 4u: a cloned repository is no one's review, and a link it holds can
+  // A cloned repository is no one's review, and a link it holds can
   // lead the file into its `.git`, where git reads it as config or runs it
   // as a hook at the next commit.
   it("refuses a file a link in the repository leads into its .git, and writes nothing there", async () => {

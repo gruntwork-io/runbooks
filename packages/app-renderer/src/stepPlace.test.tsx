@@ -73,7 +73,6 @@ const configured = (index: number, tag: string) => ({
   span: SPAN,
   effects: [],
 })
-/** A page block whose noun is "part", titled `title`. */
 const part = (index: number, title: string) => ({
   ...configured(index, "Part"),
   props: { title },
@@ -184,7 +183,6 @@ async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
   return { commands }
 }
 
-/** The title bar's status regions. */
 const regions = () =>
   screen.queryAllByRole("status").filter((status) => status.closest(".title-bar-center") !== null)
 

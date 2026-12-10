@@ -128,7 +128,6 @@ const forge = (config: ProviderConfig) => {
   }
 }
 
-/** What a fake client was asked: the call, its arguments, and the token and host it was sent. */
 interface Call {
   readonly call: string
   readonly token: string

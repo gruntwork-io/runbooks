@@ -25,8 +25,6 @@
  * The auth blocks, GitClone, GitHubPullRequest and the Commands that use
  * them need a cloud or a forge, so here they are only counted among the
  * frames; their own specs run them.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import type { Locator, Page, TestInfo } from "@playwright/test"
 import {
@@ -51,7 +49,6 @@ const kitchenSink = (testInfo: TestInfo) =>
  */
 const blockId = (written: string): string => written.replaceAll("-", "_")
 
-/** The frame of the block the runbook writes as `id`. */
 const block = (page: Page, id: string) => page.locator(`#runbook-block-${blockId(id)}`)
 
 /** Each line of the file a TemplateInline's view shows, its number aside (blocks/template-inline/View.tsx). */
@@ -119,7 +116,6 @@ const AUTH_ID_WARNINGS = [
 const UNNAMED_GIT_CREDENTIAL_WARNING =
   /^Line \d+: <GitClone id="clone-test"> names no git credential, and the runbook has one, <GitHubAuth id="gh-auth-test">\. .* Add gitAuthId="gh-auth-test" to name it; the block then waits for it to sign in\.$/
 
-/** Every warning the window lists, in the runbook's order. */
 const WARNINGS = [...AUTH_ID_WARNINGS, UNNAMED_GIT_CREDENTIAL_WARNING]
 
 test.describe("kitchen-sink in the window", () => {
@@ -261,7 +257,6 @@ test.describe("kitchen-sink in the window", () => {
   }, testInfo) => {
     const { page } = await launch({ args: [kitchenSink(testInfo)], env: DEV_MODE })
     await trust(page)
-    /** Presses the block's button and waits for its run to succeed. */
     const succeeds = async (id: string, button: "Run" | "Check") => {
       const frame = block(page, id)
       await frame.getByRole("button", { name: button, exact: true }).click()

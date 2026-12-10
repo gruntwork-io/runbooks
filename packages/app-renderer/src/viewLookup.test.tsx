@@ -67,7 +67,6 @@ interface Asked {
   readonly block: string
   readonly request: Schema.Json
   stopped: boolean
-  /** Answers the lookup, as the engine would. */
   readonly answer: (outcome: LookedUp) => void
 }
 

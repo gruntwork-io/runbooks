@@ -211,7 +211,6 @@ function computer(
   return { spawner, spawns, most: () => most, kills: () => kills }
 }
 
-/** Git, OpenTofu 1.8.2 and kubectl 1.29 in /usr/bin; nothing else. */
 const USUAL: Readonly<Record<string, Installed>> = {
   git: { path: "/usr/bin/git", prints: "git version 2.43.0" },
   tofu: { path: "/usr/bin/tofu", prints: "OpenTofu v1.8.2\non darwin_arm64" },
@@ -224,7 +223,6 @@ interface Session {
   readonly computer: Computer
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly start: (block: string) => Effect.Effect<unknown, unknown>
-  /** Waits for the block's run to end, and gives its status. */
   readonly wait: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly stop: (block: string) => Effect.Effect<unknown, unknown>
   readonly block: (block: string) => Effect.Effect<BlockView, unknown>
@@ -296,7 +294,6 @@ const withSession = <A>(
   )
 }
 
-/** A Prerequisites block with `yaml` in its fence. */
 const block = (attributes: string, yaml: string) =>
   [`<Prerequisites ${attributes}>`, "```yaml", yaml.trim(), "```", "</Prerequisites>"].join("\n")
 

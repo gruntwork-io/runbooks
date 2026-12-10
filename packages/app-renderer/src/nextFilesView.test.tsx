@@ -464,7 +464,6 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)({
 })
 
 describe("the window reading a task's next files", () => {
-  /** A follower of a main that answers `GetNextFiles` with `answer`, and runs `test`. */
   const reading = (
     answer: unknown,
     test: (

@@ -9,9 +9,6 @@
  * writes the generated assets beside its checked-in WebM: a 1x1 PNG, the
  * same PNG in a nested folder with a space in its name, a PNG outside
  * assets/ with a symlink to it inside, and a 2-minute WAV, about 1.9 MB.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
- * Each test launches it through the shared fixture (fixtures.ts).
  */
 import fs from "node:fs"
 import path from "node:path"

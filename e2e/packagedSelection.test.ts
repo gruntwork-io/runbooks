@@ -41,7 +41,6 @@ function listed(config: string): ReadonlyArray<Listed> {
   return found
 }
 
-/** What only a packaged app does. */
 const PACKAGED_ONLY = [
   "saved-sessions.spec.ts: removes the folder today's app keeps its sessions in, v0, when it starts packaged, and nothing beside it",
   "launch.spec.ts: hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",

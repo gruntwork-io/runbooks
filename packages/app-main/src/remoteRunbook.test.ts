@@ -24,9 +24,7 @@ import {
   resolveRemoteRunbook,
 } from "./remoteRunbook.ts"
 
-// ---------------------------------------------------------------------------
-// authHintForHost: golang parity (TestAuthHintForHost)
-// ---------------------------------------------------------------------------
+// golang parity (TestAuthHintForHost)
 
 describe("authHintForHost (golang parity)", () => {
   it.each([
@@ -52,11 +50,8 @@ describe("authHintForHost (golang parity)", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The host in the command a hint names: a person pastes it, so the owner
-// quotes it (`shellWord`), and the command ends the hint, in no quotes of
-// its own, which a copy could take with it.
-// ---------------------------------------------------------------------------
+// A person pastes the command, so the owner quotes the host (`shellWord`), and the command ends
+// the hint, in no quotes of its own, which a copy could take with it.
 
 describe("the host in the command an auth hint names", () => {
   /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
@@ -155,10 +150,7 @@ describe("the host in the command an auth hint names", () => {
     )
 })
 
-// ---------------------------------------------------------------------------
-// classifyCloneError: golang parity (TestClassifyCloneError); the
-// remote-open strings are contracts.
-// ---------------------------------------------------------------------------
+// golang parity (TestClassifyCloneError); the remote-open strings are contracts.
 
 describe("classifyCloneError (golang parity)", () => {
   it("auth error without token gives the exact auth-required hint", () => {
@@ -394,10 +386,6 @@ describe("classifyCloneError (golang parity)", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// GitHub Enterprise hosts (GHES / ghe.com)
-// ---------------------------------------------------------------------------
-
 describe("authHintForHost: GitHub enterprise hosts", () => {
   it("GHES (provider github): GH_ENTERPRISE_TOKEN + GH_HOST binding and gh --hostname", () => {
     expect(authHintForHost("ghes.example.com", "github")).toEqual({
@@ -597,10 +585,6 @@ describe("classifyCloneError: SSH and owner-less sources", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// The clones folder
-// ---------------------------------------------------------------------------
-
 describe("clonesFolder", () => {
   it("is v1/clones in the user data folder", () => {
     expect(clonesFolder("/data/runbooks")).toBe(nodePath.join("/data/runbooks", "v1", "clones"))
@@ -630,13 +614,10 @@ describe("removeClones", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// resolveRemoteRunbook: the whole remote open against real git. The true
-// boundaries are replaced: the remote host (git's own url.<base>.insteadOf,
-// in a global config of the test's own, points it at a local fixture repo),
-// ssh (a stub first on PATH), and the user's credential store (a
-// VcsCredentials that hands out TOKEN for any host).
-// ---------------------------------------------------------------------------
+// The whole remote open against real git. The true boundaries are replaced: the remote host
+// (git's own url.<base>.insteadOf, in a global config of the test's own, points it at a local
+// fixture repo), ssh (a stub first on PATH), and the user's credential store (a VcsCredentials
+// that hands out TOKEN for any host).
 
 describe("resolveRemoteRunbook (real git)", () => {
   const TOKEN = "ghp_REMOTE_OPEN_TEST_TOKEN"

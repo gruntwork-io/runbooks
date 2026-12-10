@@ -153,7 +153,6 @@ describe("an agent's request in its block's frame", () => {
     expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", true)
     act(() => live.set({ blocks: new Map([["deploy", viewOf(undefined)]]) }))
     expect(request()).toBeNull()
-    // Another request, from scratch.
     act(() => live.set({ blocks: new Map([["deploy", viewOf({ ...RUN, approval: "a-2" })]]) }))
     await user.click(screen.getByRole("button", { name: "Deny" }))
     expect(answered.at(-1)).toEqual({ block: "deploy", approval: "a-2", approve: false })

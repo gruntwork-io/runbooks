@@ -119,7 +119,6 @@ describe("a repository's changed files", () => {
     expect(card("old.txt").dataset.selected).toBeUndefined()
     expect(rows("main.tf")).toHaveLength(4)
 
-    // Enter picks a file too.
     const old = screen.getByRole("treeitem", { name: "old.txt" })
     old.focus()
     await userEvent.keyboard("{Enter}")
@@ -244,7 +243,6 @@ describe("a repository's changed files", () => {
     const modules = screen.getByRole("treeitem", { name: "modules" })
     await userEvent.click(modules)
     expect(items()).toEqual(["modules@1:"])
-    // Space opens it again.
     modules.focus()
     await userEvent.keyboard(" ")
     expect(items()).toHaveLength(27)

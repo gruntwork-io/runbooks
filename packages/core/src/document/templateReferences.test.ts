@@ -94,9 +94,7 @@ describe("templateReferences", () => {
     ).toEqual(["region", "deploy.result", "env", "region"])
   })
 
-  // Before the fix, this scanner ended an
-  // action at its first `}}`, where Go and valueTemplate.ts read on past a
-  // string constant.
+  // Go and valueTemplate.ts read on past a string constant.
   it("reads a `}}` in a string constant as the constant's, and no reference inside one", () => {
     expect(templateReferences('{{ "}}{{ .outputs.a.b }}" }}')).toEqual([])
     expect(

@@ -60,10 +60,7 @@ const SCOPED = {
  */
 const MAX_QUOTING_MESSAGE = 1_000
 
-/**
- * What `run` returns, and how many warnings it built. The spy builds the
- * real one: a class can't be called without `new`, so it can't just wrap it.
- */
+/** The spy builds the real one: a class can't be called without `new`, so it can't just wrap it. */
 const warningsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
   const Original = configErrorModule.ConfigWarning
   const spy = spyOn(configErrorModule, "ConfigWarning").mockImplementation(((
@@ -77,10 +74,7 @@ const warningsBuilt = <A>(run: () => A): { readonly result: A; readonly count: n
   }
 }
 
-/**
- * What `run` returns, and how many errors it built. The spy builds the real
- * one: a class can't be called without `new`, so it can't just wrap it.
- */
+/** The spy builds the real one: a class can't be called without `new`, so it can't just wrap it. */
 const errorsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
   const Original = configErrorModule.ConfigError
   const spy = spyOn(configErrorModule, "ConfigError").mockImplementation(((
@@ -110,7 +104,6 @@ const errors = (source: string): ReadonlyArray<ConfigError> => {
   return found
 }
 
-/** Code, line and message of each error or warning, for compact assertions. */
 const brief = (problems: ReadonlyArray<ConfigError | ConfigWarning>) =>
   problems.map((p) => [p.code, p.location.span.start.line, p.message] as const)
 
@@ -377,7 +370,6 @@ describe("parseRunbook", () => {
       expect(form?.block).toBe(SCOPED.Form)
       expect(run?.block).toBe(SCOPED.Run)
       expect(login?.block).toBe(SCOPED.CloudLogin)
-      // An alias's node holds the block it names, and its props hold what it locks.
       expect(alias?.block).toBe(SCOPED.GitLogin)
       expect(doc.blocks.map(propsOf)).toEqual([
         { type: "info" },
@@ -519,7 +511,6 @@ describe("parseRunbook", () => {
       ])
       expect(doc.blocks[0]?.shared.inputsId).toBeUndefined()
       expect(doc.edges.filter((edge) => edge.from === 0)).toEqual([])
-      // Still drawn where it is written: inside the task's children.
       expect(doc.tree.children?.[0]).toMatchObject({
         type: "block",
         index: 0,
@@ -1298,7 +1289,6 @@ describe("parseRunbook", () => {
   describe("the time its expressions take to read", () => {
     /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes, far below what it took. */
     const MOST_MILLIS = 3_000
-    /** `source` parsed, and the codes of its errors, with how long that took. */
     const timed = (source: string) => {
       const began = performance.now()
       const found = configErrors(parse(source))
@@ -1852,7 +1842,6 @@ describe("parseRunbook", () => {
       }
     })
 
-    /** `count` blocks that name `scripts/use.sh`, one per paragraph. */
     const namingTheFile = (count: number) =>
       Array.from({ length: count }, (_, n) => `<Sh id="b${n}" path="scripts/use.sh" />`).join(
         "\n\n",
@@ -2712,7 +2701,6 @@ describe("parseRunbook", () => {
         ["unknownProp", 1, "<Rule> has no `description` prop, so it is ignored."],
       ])
       expect(result.document.blocks[0]?.shared).toEqual({ title: "Named for agents" })
-      // One with its own takes it, as its own and as a shared prop.
       const note = parsed('<Note description="Shown by the note" />')
       expect(note.warnings).toEqual([])
       expect(propsOf(note.blocks[0])).toEqual({ description: "Shown by the note" })
@@ -3177,7 +3165,6 @@ describe("parseRunbook", () => {
           '`githubAuthId` on <Run id="a"> names <Run id="setup">, and `githubAuthId` names only a block that gives git credentials: <GitHubLogin>, <GitLogin>. To give the run the variables of <Run id="setup">, name it in `envFrom` in place of `githubAuthId`.',
         ],
       ])
-      // No edge, and no warning that says it still works.
       const doc = parsed(source)
       expect(doc.edges).toEqual([])
       expect(doc.warnings).toEqual([])

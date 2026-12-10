@@ -47,7 +47,6 @@ describe("what a runbook's display blocks were hidden under", () => {
 
 const SESSION_ID = Schema.decodeSync(SessionId)(SESSION)
 
-/** The settings with `key` hidden in A, as main answers `HideInRunbook`. */
 const hiddenInA = (payload: unknown) => {
   const { key } = payload as { readonly key: string }
   return {

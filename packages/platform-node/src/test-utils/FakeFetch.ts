@@ -38,7 +38,6 @@ export interface HeldFetch {
   readonly fetch: typeof globalThis.fetch
   /** Each request's signal, in the order the requests came, or undefined for one given none. */
   readonly signals: Array<AbortSignal | undefined>
-  /** How many requests wait for an answer. */
   readonly waiting: () => number
   /** Answers every waiting request with `respond`'s answer to its URL. */
   readonly answerAll: (respond: (url: string) => Response) => void

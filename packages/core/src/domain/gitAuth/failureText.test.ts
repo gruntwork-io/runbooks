@@ -184,7 +184,6 @@ const firstLeakInSignInErrors = async (hidden: Hidden): Promise<Leak | undefined
   return undefined
 }
 
-/** How long one kind's splits may take, every character of it through every answer. */
 const SPLIT_KIND_TIMEOUT_MILLIS = 60_000
 
 const expectNone = (problem: string | undefined): void => {

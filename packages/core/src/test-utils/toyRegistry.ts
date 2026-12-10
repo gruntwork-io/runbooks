@@ -654,20 +654,6 @@ const gitLogin = defineCredential({
 /** A detection source as AwsAuth's `detectCredentials` lists one: the environment, or a block's outputs. */
 const CloudSource = Schema.Union([Schema.Literal("env"), Schema.Struct({ block: BlockId })])
 
-/**
- * Credential with every part of a request: detection from the environment
- * (off with `detect={false}`) and from an earlier block's outputs, `account`
- * and `role` pins, required scopes, a region setting, a default method and
- * per-method field defaults. Its provider is named "cloud". `keysFrom` names
- * a block directly, a source after the environment. `sources` lists the
- * sources in place of the environment, naming its blocks inside its
- * entries, as AwsAuth's `detectCredentials` does. `named` lists sources
- * the provider names itself, after those. `methods` lists the sign-in
- * methods it offers, as written: an empty list offers every one. Shows
- * `note`, which a reload may change and keep its login (`cosmetic`). Its
- * scope is AwsAuth's, "aws", so `awsAuthId` may name it.
- */
-/** CloudLogin's look of its `keys` method, which names a field the method lacks, and none of `sso`. */
 /** Two regions to pick from, as a block's look lists them. */
 export const TOY_PICKER: FieldPicker = {
   choices: [
@@ -679,6 +665,7 @@ export const TOY_PICKER: FieldPicker = {
   none: "No default region",
 }
 
+/** CloudLogin's look of its `keys` method, which names a field the method lacks, and none of `sso`. */
 const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
   keys: {
     icon: "key-round",
@@ -733,6 +720,19 @@ const lookWithPickerOf = (size: number): { readonly [method: string]: MethodLook
   )
 }
 
+/**
+ * Credential with every part of a request: detection from the environment
+ * (off with `detect={false}`) and from an earlier block's outputs, `account`
+ * and `role` pins, required scopes, a region setting, a default method and
+ * per-method field defaults. Its provider is named "cloud". `keysFrom` names
+ * a block directly, a source after the environment. `sources` lists the
+ * sources in place of the environment, naming its blocks inside its
+ * entries, as AwsAuth's `detectCredentials` does. `named` lists sources
+ * the provider names itself, after those. `methods` lists the sign-in
+ * methods it offers, as written: an empty list offers every one. Shows
+ * `note`, which a reload may change and keep its login (`cosmetic`). Its
+ * scope is AwsAuth's, "aws", so `awsAuthId` may name it.
+ */
 const cloudLogin = defineCredential({
   name: "CloudLogin",
   since: "0.1.0",

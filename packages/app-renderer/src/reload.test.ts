@@ -34,11 +34,9 @@ const SETTINGS = Schema.decodeUnknownSync(Settings)({
   hiddenInRunbooks: [],
 })
 
-/** The runbook the window opened, whose hash is DRAWN, as `GetDocument` gives it. */
 const OPENED_JSON = { hash: DRAWN, tree: { type: "root", children: [] }, blocks: [], warnings: [] }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
 
-/** A main whose session is trusted for DRAWN, and which answers `ReloadFiles` with `answer`. */
 const reloadingWith = (answer: unknown) =>
   fakeMain((tag) => {
     switch (tag) {

@@ -30,7 +30,6 @@ afterEach(() => {
 })
 
 describe("runbooks test", () => {
-  /** Runs `runbooks test` on a copy of the fixture, its test file `testFile` if given. */
   const runTest = (testFile?: string) => {
     const runbook = path.join(folder.path, "end-to-end")
     const home = path.join(folder.path, "home")
@@ -149,7 +148,6 @@ describe("stopping runbooks test", () => {
     return stat !== "" && !stat.startsWith("Z")
   }
 
-  /** Polls `check` until it holds, and fails the test after `millis`. */
   async function eventually(what: string, millis: number, check: () => boolean): Promise<void> {
     const deadline = Date.now() + millis
     while (!check()) {

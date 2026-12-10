@@ -195,7 +195,6 @@ const withProtocol = <A>(
     ),
   )
 
-/** The server's answer to `requestId`, as it sends one. */
 const exitOf = (requestId: string, value: string): RpcMessage.FromServerEncoded => ({
   _tag: "Exit",
   requestId,
@@ -226,7 +225,6 @@ const pageClient = Effect.fnUntraced(function* () {
   return client
 })
 
-/** A page that sends raw messages, and keeps what main sends it. */
 const rawPage = () => {
   const frame = contents.mainFrame
   const heard: RpcMessage.FromServerEncoded[] = []
@@ -246,7 +244,6 @@ const request = (id: string, tag: string, payload: unknown = null) => ({
   headers: [],
 })
 
-/** Waits until `ready` holds, for at most two seconds. */
 const until = (ready: () => boolean) =>
   Effect.promise(async () => {
     for (let waited = 0; !ready(); waited += 5) {
@@ -1142,7 +1139,6 @@ describe("a runbook a later launch names", () => {
     expect(lines).toHaveLength(11)
     expect(lines.slice(0, 10).every((line) => line.startsWith(`${refused}:`))).toBe(true)
     expect(lines.at(-1)).toBe("…and 2 more.")
-    // The log has every one.
     expect(logged.filter((line) => line.startsWith(`  ${refused}:`))).toHaveLength(links)
   })
 

@@ -3,7 +3,6 @@
  * the runbook lets each block do, and trust taking effect through the
  * session's events, each block's frame then offering what it takes.
  *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  * The engine's hash is always the one the window shows, so the changed
  * runbook case is the fake main's (packages/app-renderer/src/trust.test.ts).
  */

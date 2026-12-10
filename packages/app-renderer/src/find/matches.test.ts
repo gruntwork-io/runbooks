@@ -190,7 +190,6 @@ describe("firstMatchInView", () => {
 
   it("passes over a match above the view, and one under the find bar for the next on screen", () => {
     expect(firstMatchInView(matches(300), BAR)).toBe(2)
-    // Nothing in the way: the match at the top of the view.
     expect(firstMatchInView(matches(300))).toBe(1)
   })
 

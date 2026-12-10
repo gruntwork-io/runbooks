@@ -80,7 +80,6 @@ const VALUES: Readonly<Record<string, string>> = {
 /** A block that gives the output `host`, which the values above read. */
 const MINT = `<Command id="mint" command="make" outputs={["host"]} />`
 
-/** A runbook's text, one block per paragraph. */
 const runbook = (...blocks: ReadonlyArray<string>): string => `${blocks.join("\n\n")}\n`
 
 /**
@@ -185,7 +184,6 @@ const DEPRECATED_IDS: ReadonlyArray<Case> = [
   },
 ]
 
-/** A configuration error or warning, which a parse lists. */
 type Problem = ConfigError | ConfigWarning
 
 /** Every error and warning a parse lists, as the document or the refusal holds them. */

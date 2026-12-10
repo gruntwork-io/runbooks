@@ -38,7 +38,6 @@ if (hook === undefined) throw new Error(".pre-commit-config.yaml has no docs-spe
 const docsPackage = Schema.decodeUnknownSync(DocsPackage)(JSON.parse(read("docs/package.json")))
 const cspellConfig = Schema.decodeUnknownSync(CSpellConfig)(JSON.parse(read("docs/cspell.json")))
 
-/** The files `glob` names from `cwd`, relative to the repository. */
 function filesOf(glob: string, cwd: string): string[] {
   const up = glob.match(/^(?:\.\.\/)*/u)?.[0] ?? ""
   const base = path.join(cwd, up)

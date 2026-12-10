@@ -30,7 +30,6 @@ const shown = (menu: MenuItemConstructorOptions | undefined): string[] =>
 const named = (template: MenuItemConstructorOptions[], label: string) =>
   template.find((menu) => menu.label === label)
 
-/** The item labelled `label` in the menu labelled `menu`. */
 const itemOf = (template: MenuItemConstructorOptions[], menu: string, label: string) =>
   (named(template, menu)?.submenu as MenuItemConstructorOptions[] | undefined)?.find(
     (i) => i.label === label,
@@ -39,7 +38,6 @@ const itemOf = (template: MenuItemConstructorOptions[], menu: string, label: str
 const noActions = { openRunbook: () => {}, closeRunbook: () => {}, openInBrowser: () => {} }
 const noSend = () => {}
 
-/** Clicks `item`, as Electron does. */
 const click = (item: MenuItemConstructorOptions | undefined) => {
   if (item?.click === undefined) throw new Error(`${item?.label ?? "The item"} does nothing`)
   ;(item.click as () => void)()
@@ -419,7 +417,6 @@ describe("the runbook the window shows", () => {
   })
   afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
-  /** Runs `use` with a person's client of the app's engine. */
   const withEngine = <A>(
     use: (client: EngineClient) => Effect.Effect<A, unknown, Scope.Scope | EngineServed>,
   ) =>

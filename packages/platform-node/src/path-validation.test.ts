@@ -29,9 +29,7 @@ describe("isContainedInReal", () => {
     mkdirSync(outside)
     writeFileSync(path.join(container, "real.txt"), "inside")
     writeFileSync(path.join(outside, "secret.txt"), "secret")
-    // A symlink inside the container pointing OUT to the sibling dir.
     symlinkSync(outside, path.join(container, "escape-dir"))
-    // A symlink inside the container pointing to a real file inside it.
     symlinkSync(path.join(container, "real.txt"), path.join(container, "inside-link"))
     // A dangling symlink inside the container pointing OUT (write-through escape).
     symlinkSync(path.join(outside, "ghost.txt"), path.join(container, "dangling-escape"))
@@ -50,7 +48,6 @@ describe("isContainedInReal", () => {
     // s really is <root>/outside/deep, so s/.. is <root>/outside, not the container.
     symlinkSync("../outside/deep", path.join(container, "s"))
     symlinkSync("s/../escaped-dotdot.txt", path.join(container, "dangling-dotdot"))
-    // A self-referencing symlink cycle.
     symlinkSync("loop", path.join(container, "loop"))
     // down-link really is a/b/c, so down-link/../.. is a/ for the kernel but
     // the container's parent once `..` is collapsed lexically.

@@ -315,7 +315,6 @@ const assumeRole = defineTask({
   instruction: () => [],
 })
 
-/** A task that gives the account it was run in, from the credential `envFrom` names. */
 const accountProbe = defineTask({
   name: "AccountProbe",
   since: "0.1.0",
@@ -331,7 +330,6 @@ const accountProbe = defineTask({
   instruction: () => [],
 })
 
-/** A task that gives the region a run of it got, from the credential `envFrom` names. */
 const regionProbe = defineTask({
   name: "RegionProbe",
   since: "0.1.0",
@@ -397,7 +395,7 @@ interface Opened {
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
   /** Every event the session has sent since it was trusted, as it would cross to a window. */
   readonly sent: () => Effect.Effect<ReadonlyArray<unknown>>
-  /** Saves `runbook` as the runbook, and waits until the session reloads it: in a session opened with `watch`. */
+  /** Saves `runbook` and waits until the session reloads it: in a session opened with `watch`. */
   readonly save: (runbook: string) => Effect.Effect<void, unknown>
 }
 
@@ -469,7 +467,6 @@ const trusted = <A>(
   )
 }
 
-/** The sign-in block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
   Effect.gen(function* () {
     for (;;) {

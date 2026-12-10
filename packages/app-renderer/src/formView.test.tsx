@@ -402,7 +402,6 @@ describe("FormView", () => {
       name: "Browse for Local Checkout",
     })
     expect(browse.textContent).toBe("Browse…")
-    // Beside the box, in one row with it.
     expect(browse.parentElement).toBe(box("Local Checkout").parentElement)
     expect(inside(screen.getByTestId("field-ref")).queryByRole("button")).toBeNull()
   })
@@ -1039,7 +1038,6 @@ describe("FormView's options from a block's output that has not run", () => {
     expect(waits("Size")).toBeNull()
     expect(screen.queryByRole("tablist")).toBeNull()
     expect(globalThis.document.querySelector("input[type=password]")).toBeNull()
-    // Only the field whose options are listed draws a control.
     expect(screen.getAllByRole("combobox")).toHaveLength(1)
   })
 
@@ -1134,7 +1132,6 @@ describe("FormView's Write and Preview", () => {
     expect(chosen()).toEqual(["Write"])
     expect(box("PR Description").tagName).toBe("TEXTAREA")
     expect(box("PR Description").value).toBe(TEXT)
-    // Nothing is previewed until Preview is clicked.
     expect(engine.previewed).toEqual([])
   })
 
@@ -1176,7 +1173,6 @@ describe("FormView's Write and Preview", () => {
     expect(inside(panel()).getByRole("listitem").textContent).toBe("Adds the VPC module")
     expect(screen.queryByRole("textbox", { name: "PR Description" })).toBeNull()
     expect(engine.previewed).toEqual([TEXT])
-    // A second click on the chosen tab asks nothing more.
     await user.click(tab("Preview"))
     expect(engine.previewed).toEqual([TEXT])
   })
@@ -2000,7 +1996,6 @@ describe("FormView's sections and resets", () => {
 })
 
 describe("FormView's labels", () => {
-  /** A field's name, `word` then a U+202E, a U+200B, a tab and a line break. */
   const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
   /** Its label as a name or a tooltip says it, each of those marked as the frame marks a field's name. */
   const said = (word: string) => `${word}[U+202E]a[U+200B]b[U+0009]c[U+000A]d`
@@ -2460,7 +2455,6 @@ describe("FormView's templates as today's chips", () => {
       await user.keyboard("{Enter}")
       expect(scrolled).toEqual([toBlock, toBlock])
       expect(globalThis.document.activeElement).toBe(frame)
-      // Following it types nothing.
       expect(engine.partsSent).toEqual([])
       // The pencil puts a box, empty, in the chip's place; Escape puts the link back.
       await user.click(
@@ -2506,7 +2500,6 @@ describe("FormView's templates as today's chips", () => {
     const user = userEvent.setup()
     const engine = lateEngine([bucket(ready("acme"))])
     engine.page()
-    // Escape drops what was typed.
     await user.click(
       inside(group("Bucket Name")).getByRole("button", { name: "Project Name: acme" }),
     )
@@ -2951,7 +2944,6 @@ describe("FormView's templates as today's chips", () => {
     expect(box("Project Name").value).toBe("acme")
     expect(group("Region (locked)").textContent).toBe("eu-west-1")
     expect(screen.queryByRole("button", { name: "Clear linked value" })).toBeNull()
-    // Its chip can't be typed over.
     expect(chips("Region (locked)")).toEqual([["linked", "eu-west-1"]])
     expect(inside(group("Region (locked)")).queryByRole("button")).toBeNull()
   })

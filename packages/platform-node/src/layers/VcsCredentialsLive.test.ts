@@ -55,8 +55,6 @@ const makeHarness = (options: HarnessOptions = {}) => {
   return { use, calls: spawner.calls }
 }
 
-// Spawn responders ----------------------------------------------------------
-
 const ghVersion: SpawnResponse = {
   lines: [{ line: "gh version 2.40.1 (2023-12-13)", source: "stdout" }],
   exitCode: 0,
@@ -609,10 +607,6 @@ describe("VcsCredentialsLive — tokenForHost classification (golang parity)", (
     expect(await harness.use((vcs) => vcs.tokenForHost("git.corp.example"))).toBe("gl-bound")
   })
 })
-
-// ---------------------------------------------------------------------------
-// GitHub Enterprise (GHES / ghe.com) hosts
-// ---------------------------------------------------------------------------
 
 describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
   const GHES = "ghes.example.com"

@@ -55,7 +55,6 @@ const CA_NAME = "Runbooks TLS Test Fixture CA"
 const LEAF_FILE = path.join(FIXTURES, "localhost-cert.pem")
 const KEY_FILE = path.join(FIXTURES, "ca-key.pem")
 const LEAF_KEY_FILE = path.join(FIXTURES, "localhost-key.pem")
-/** Main trusting the fixture CA, read from its file. */
 const CA_TRUSTED = trustedFrom(CA_FILE, parseCustomCa(readFileSync(CA_FILE)))
 const DEFAULT = "-----BEGIN CERTIFICATE-----\nDEFAULT\n-----END CERTIFICATE-----\n"
 const SYSTEM = "-----BEGIN CERTIFICATE-----\nSYSTEM\n-----END CERTIFICATE-----\n"
@@ -258,7 +257,6 @@ describe("the custom CA setting", () => {
     ).then((result) => ({ result, tls, logged, env }))
   }
 
-  /** Waits until `holds`, or fails after two seconds. */
   const until = (holds: () => boolean) =>
     Effect.promise(async () => {
       for (let i = 0; i < 200 && !holds(); i++) await Bun.sleep(10)

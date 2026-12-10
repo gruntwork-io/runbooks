@@ -12,8 +12,6 @@
  * `{{ }}` in it renders, and becomes a chip once the person leaves its box.
  * A default as written with no place to break wraps inside the form, and
  * shows on hover.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Locator } from "@playwright/test"
@@ -99,7 +97,6 @@ test.describe("Linked defaults in the window", () => {
     await waiting.click()
     await expect(createAccount).toBeInViewport()
     await expect(createAccount).toBeFocused()
-    // Enter on the chip goes there too.
     await waiting.focus()
     await expect(waiting).toBeFocused()
     await page.keyboard.press("Enter")
@@ -119,7 +116,6 @@ test.describe("Linked defaults in the window", () => {
     await expect(accountId).toHaveAttribute("data-state", "entered")
     await alias.getByRole("button", { name: "Reset create_account.account_id" }).click()
     await expect(waiting).toBeVisible()
-    // Then it shows the value once the block has run.
     await createAccount.getByRole("button", { name: "Run" }).click()
     await expect(createAccount.locator(".block-status")).toHaveText("Done")
     await expect(alias).toHaveText("acme-123456789012")
@@ -192,7 +188,6 @@ test.describe("Linked defaults in the window", () => {
     await serviceName.getByRole("button", { name: "Clear linked value" }).click()
     const box = naming.getByRole("textbox", { name: "Service Name" })
     await expect(box).toBeFocused()
-    // A box while the person types in it, `{{ }}` and all.
     await box.fill("{{ .AppName | upper }}-svc")
     await expect(box).toHaveValue("{{ .AppName | upper }}-svc")
     await box.press("Tab")

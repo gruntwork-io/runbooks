@@ -55,7 +55,6 @@ describe("a theme", () => {
   })
 })
 
-/** The settings view main streams, with `theme`, as the engine encodes it. */
 const view = (theme: string) => ({
   settings: {
     theme,

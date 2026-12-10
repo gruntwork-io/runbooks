@@ -21,8 +21,6 @@
  * at face value, with git's url.insteadOf sending the prefilled GitHub URL
  * to a local bare repository: no network, and git reads no config of the
  * person's.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -55,7 +53,6 @@ const patched = (testInfo: TestInfo, name: string) =>
  */
 const blockId = (written: string): string => written.replaceAll("-", "_")
 
-/** The frame of the block the runbook writes as `id`. */
 const block = (page: Page, id: string) => page.locator(`#runbook-block-${blockId(id)}`)
 
 /** Widens the window to the app's default size, which shows the Files panel beside the runbook (from 1250px wide). */
@@ -71,7 +68,6 @@ async function wide({ app, page }: Launched): Promise<void> {
 const panelText = (page: Page, text: string) =>
   page.getByText(text, { exact: true }).filter({ visible: true })
 
-/** A generated file's card in the Files panel, by its path. */
 const generatedFile = (page: Page, filePath: string) =>
   page
     .getByTestId("filetree-generated")

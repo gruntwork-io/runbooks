@@ -108,7 +108,6 @@ const startedOnTheClock = (ssh: StuckCommand) =>
     return { pid: started.pid, moved }
   })
 
-// A remote that never answers.
 describe("a ref lookup against a remote that never answers (real git)", () => {
   let tmp: string
   beforeEach(() => {
@@ -168,7 +167,7 @@ describe("a ref lookup against a remote that never answers (real git)", () => {
   }, 30_000)
 })
 
-// A push was bounded only by git's http stall settings (#927); PUSH_DEADLINE_MS bounds it as a whole.
+// git's http stall settings alone don't bound a push; PUSH_DEADLINE_MS bounds it as a whole.
 describe("a push to a remote that never answers (real git)", () => {
   let tmp: string
   // GitCliClient runs git with this process's environment.

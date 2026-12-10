@@ -21,7 +21,6 @@ afterEach(async () => {
   for (const scope of scopes.splice(0)) Effect.runSync(Scope.close(scope, Exit.void))
 })
 
-/** How many times the welcome opened the Open from URL dialog. */
 let openedFromUrl = 0
 
 /**

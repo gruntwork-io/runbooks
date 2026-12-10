@@ -29,7 +29,6 @@ interface FakeOptions {
   readonly keyStore?: boolean
   /** Replaces encryptString, as a refused Keychain prompt does. */
   readonly encryptString?: (plainText: string) => Buffer
-  /** Replaces decryptString. */
   readonly decryptString?: (encrypted: Buffer) => string
 }
 

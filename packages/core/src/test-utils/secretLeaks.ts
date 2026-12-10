@@ -28,7 +28,6 @@ const PLAIN_TOKEN = "Kx7aq2ZpkW9mR3tY2vLb8NcD4hQ"
 /** A token with `/`, `+` and `=`, which each encoding changes. */
 const SYMBOL_TOKEN = "Kx7/q+Zp=W9mR3tY2vLb8NcD4hQ"
 
-/** Where a split cuts a token: after this many characters. */
 const SPLIT_AFTER = 13
 
 const splitBy = (token: string, separator: string): string =>
@@ -48,7 +47,6 @@ export interface Hidden {
   readonly secrets: ReadonlyArray<string>
 }
 
-/** A host's sentence that holds `shown`. */
 const said = (shown: string): string => `the host said: ${shown} (end)`
 
 const inSentence = (
@@ -342,11 +340,9 @@ export const SPLIT_KINDS: ReadonlyArray<SplitKind> = (() => {
   ]
 })()
 
-/** What names a split by one character of `kind` in the exemptions. */
 const splitName = (kind: SplitKind, codePoint: number): string =>
   `${kind.name} ${codePointName(codePoint)}`
 
-/** The token, split by the character `codePoint` of `kind`. */
 const splitByCharacter = (kind: SplitKind, codePoint: number): Hidden =>
   inSentence(
     splitName(kind, codePoint),
@@ -355,7 +351,6 @@ const splitByCharacter = (kind: SplitKind, codePoint: number): Hidden =>
     splitBy(PLAIN_TOKEN, String.fromCodePoint(codePoint)),
   )
 
-/** What names an exemption that holds for a split by each character of the kind called `kind`. */
 const everyOf = (kind: string): string => `every ${kind}`
 
 /** A scrubber under test, where it is, and what it is given. */

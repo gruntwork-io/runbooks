@@ -110,7 +110,6 @@ const finding = (count: number, note?: string): TaskEvent<never, typeof Found.Ty
   findings: note === undefined ? { count } : { count, note },
 })
 
-/** What each `<Finds command>` run gives. */
 const FINDERS: Readonly<
   Record<string, () => Stream.Stream<TaskEvent<never, typeof Found.Type>, TaskError>>
 > = {
@@ -242,7 +241,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
       running: "Shipping",
     }),
   }),
-  /** An alias of Probe, which has its words. */
   Prober: { name: "Prober", since: "0.1.0", of: "Probe", locked: { shell: "sh" } },
   /** A task whose words for its run come from its props, as a pull request block's provider picks them. */
   Opens: defineTask({
@@ -272,19 +270,15 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   },
   /** A task whose `doneMessage` is its message once done with a pass, as Command's `successMessage` is. */
   Tells: defineTask({ ...TOY_REGISTRY.Run, name: "Tells", messages: { success: "doneMessage" } }),
-  /** An alias of Tells, which has its messages. */
   Teller: { name: "Teller", since: "0.1.0", of: "Tells", locked: { shell: "sh" } },
   /** A task with a picture of its own, as Command's terminal. */
   Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "square-terminal" }),
-  /** An alias of Pictured, which has its picture. */
   PicturedAlias: { name: "PicturedAlias", since: "0.1.0", of: "Pictured", locked: { shell: "sh" } },
   /** A task whose run finishes the session, as Finish's does. */
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
-  /** An alias of Wrap, whose runs finish it too. */
   Wrapper: { name: "Wrapper", since: "0.1.0", of: "Wrap", locked: { shell: "sh" } },
   /** A task that folds its form once done, and its outputs, as GitClone does, one of them named twice. */
   Folds: defineTask({ ...TOY_REGISTRY.Run, name: "Folds", folds: ["form", "outputs", "form"] }),
-  /** An alias of Folds, which folds them too. */
   Folder: { name: "Folder", since: "0.1.0", of: "Folds", locked: { shell: "sh" } },
   /** A task that names no part to fold. */
   FoldsNone: defineTask({ ...TOY_REGISTRY.Run, name: "FoldsNone", folds: [] }),
@@ -300,7 +294,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
       ask: () => Effect.succeed(Option.none()),
     },
   }),
-  /** An alias of Seeds, whose question's choices are its. */
   Seeder: { name: "Seeder", since: "0.1.0", of: "Seeds", locked: { shell: "sh" } },
   /** A task whose instruction prints each value it reads, as a careless block's might. */
   Says: defineTask({
@@ -2790,10 +2783,6 @@ describe("the in-process transport's lifetime", () => {
     )
   })
 })
-
-// ---------------------------------------------------------------------------
-// The transport alone, over stand-in handlers
-// ---------------------------------------------------------------------------
 
 const unused = () => Effect.die("not used in this test")
 

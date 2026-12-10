@@ -18,14 +18,12 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
-/** Waits until `holds`, or fails after two seconds. */
 const until = (holds: () => boolean) =>
   Effect.promise(async () => {
     for (let i = 0; i < 200 && !holds(); i++) await Bun.sleep(10)
     if (!holds()) throw new Error("It did not happen within two seconds.")
   })
 
-/** The app's engine, its data in the test's folder. */
 const engine = () =>
   appEngine({
     systemTrust: unchangedSystemTrust,
@@ -91,7 +89,6 @@ describe("the app commands the window sends", () => {
 })
 
 describe("Close Runbook after a switch", () => {
-  /** The runbook `name`, in its own folder of the test's. */
   const runbook = (name: string) => {
     mkdirSync(path.join(folder, name))
     writeFileSync(path.join(folder, name, "runbook.mdx"), `# The ${name} runbook\n`)

@@ -77,7 +77,6 @@ const runbooksTest = (
   )
 }
 
-/** A runbook folder holding `files`, under the test's folder. */
 const runbookOf = (name: string, files: Record<string, string>) => {
   const runbook = nodePath.join(folder, name)
   for (const [file, text] of Object.entries(files)) {
@@ -376,7 +375,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       ],
       { cwd, stdio: "pipe" },
     )
-  /** Every file under `dir`, by its path from there, with its mode and what it holds. */
   const snapshot = (dir: string) =>
     Object.fromEntries(
       nodeFs

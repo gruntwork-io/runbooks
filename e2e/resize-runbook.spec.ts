@@ -10,8 +10,6 @@
  * window, at the size of the old spec's page (1280 wide, the panel's
  * layout from 1250); the runbook's pane is `.app-main`, the window's
  * scroller, where the old one was `runbook-scroller`.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -61,12 +59,10 @@ test.describe("runbook resize handle", () => {
     await dragBy(page, handle, 120)
     await expect.poll(off(defaultWidth + 120)).toBeLessThanOrEqual(1)
 
-    // The arrow keys move a focused handle.
     await handle.focus()
     await page.keyboard.press("ArrowLeft")
     await expect.poll(off(defaultWidth + 104)).toBeLessThanOrEqual(1)
 
-    // A click doesn't change the width.
     await handle.click()
     await expect.poll(off(defaultWidth + 104)).toBeLessThanOrEqual(1)
 
@@ -74,7 +70,6 @@ test.describe("runbook resize handle", () => {
     await dragBy(page, handle, -1000)
     await expect.poll(width).toBe(400)
 
-    // The dragged width comes back after a reload.
     await dragBy(page, handle, 50)
     await expect.poll(width).toBeCloseTo(450, 0)
     // The saved width comes from the engine's settings after the page draws.
@@ -83,7 +78,6 @@ test.describe("runbook resize handle", () => {
     await showFiles(page)
     await expect.poll(width).toBeCloseTo(450, 0)
 
-    // Double-clicking the handle puts back the default width.
     await handle.dblclick()
     await expect.poll(width).toBeCloseTo(defaultWidth, 0)
     await expect.poll(() => savedWidth(userDataDir)).toBe(null)

@@ -18,8 +18,6 @@
  * AzureAuth renders with no errors, on the `sign-in` runbook here. The
  * kitchen sink's list of block ids is the kitchen sink's, which this row
  * does not port.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -49,7 +47,6 @@ const WRONG_SECRET = "fake-azure-wrong-secret-7c2d"
 /** The fake credential providers, for this launch only. */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
-/** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
 /** The card of who the block with id `id` signed in as: each term, then its value. */
@@ -91,7 +88,6 @@ test.describe("AzureAuth in the window", () => {
       "Give one of: Client Secret, Certificate (PEM file path), Federated Token.",
     )
 
-    // The deploy waits for the sign-in.
     const deploy = blockOf(page, "deploy")
     await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
@@ -243,7 +239,6 @@ test.describe("AzureAuth in the window", () => {
       named("Fake Fabrikam Production", FABRIKAM_PROD),
     ])
 
-    // The other block is still signed out.
     await expect(blockOf(page, "sp").getByRole("tab", { selected: true })).toHaveText(
       "Service Principal",
     )

@@ -10,8 +10,6 @@
  * open is a new one. In instruction mode, a Finish the person marks done
  * finishes it the same way, with the confetti, and a step's mark is kept
  * until then.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -94,7 +92,6 @@ test.describe("Finish in the window", () => {
     await expect(failed.locator(".block-status")).toHaveText(
       "Failed: The script exited with code 1.",
     )
-    // A failed final check can run again.
     await expect(failed.getByRole("button", { name: "Finish", exact: true })).toBeVisible()
   })
 

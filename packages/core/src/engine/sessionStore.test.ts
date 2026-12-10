@@ -1329,10 +1329,6 @@ describe("retention", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// What a resumed session takes back
-// ---------------------------------------------------------------------------
-
 const RESUMED_RUNBOOK = [
   ['<Form id="form">', "```yaml", "- name: region", "  type: string", "```", "</Form>"].join("\n"),
   '<Run id="deploy" path="deploy.sh" />',

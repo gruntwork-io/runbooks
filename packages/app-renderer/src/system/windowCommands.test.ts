@@ -12,7 +12,6 @@ const until = (done: () => boolean) =>
     while (!done()) yield* Effect.sleep(1)
   })
 
-/** What the last `following` logged. */
 let logged: string[] = []
 
 /**

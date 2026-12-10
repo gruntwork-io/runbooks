@@ -173,8 +173,6 @@ describe("GitLabHttpClient bounds", () => {
     expect(pages).toBe(FORGE_HTTP.maxPages)
   })
 
-  // A refused
-  // answer's body went whole, up to 8 MiB, into the error's message.
   it("quotes a refused answer's body as ERROR_TEXT_BOUNDS keeps a failure's text", async () => {
     const lines = Array.from({ length: 200 }, (_, i) => `${i}:${"x".repeat(5_000)}`)
     mockFetch(() => new Response(lines.join("\n"), { status: 500 }))
@@ -188,7 +186,6 @@ describe("GitLabHttpClient bounds", () => {
     expect(quoted.at(-1)).toBe(`199:${"x".repeat(lineChars - 4)} [4004 more characters]`)
   })
 
-  // A refused answer with no body has only its status line to say.
   it("says a refused answer's status when it has no body, with or without its reason", async () => {
     mockFetch(() => new Response(null, { status: 502, statusText: "Bad Gateway" }))
     const named = await Effect.runPromise(Effect.flip(listLabels))
@@ -384,7 +381,6 @@ describe("GitLabHttpClient.validateToken", () => {
     expect(result.user.login).toBe("odgrim")
     expect(result.scopes).toEqual(["read_user", "write_repository", "api"])
     expect(infoAuth!).toBe("Bearer oauth-token-xyz")
-    // Bearer-first: /user succeeds on the single Bearer attempt.
     expect(calls.filter((u) => u.endsWith("/api/v4/user"))).toHaveLength(1)
   })
 
@@ -581,7 +577,6 @@ describe("GitLabHttpClient.validateToken", () => {
     const result = await Effect.runPromise(validate("glpat-self", "gitlab.gruntwork.io"))
 
     expect(result.user.login).toBe("root")
-    // Every request must hit the self-managed instance, not gitlab.com.
     expect(urls.length).toBeGreaterThan(0)
     expect(urls.every((u) => u.startsWith("https://gitlab.gruntwork.io/"))).toBe(true)
     expect(urls).toContain("https://gitlab.gruntwork.io/api/v4/user")
@@ -651,7 +646,6 @@ describe("GitLabHttpClient.createPullRequest", () => {
 
     const result = await Effect.runPromise(createMR("glpat-abc"))
 
-    // group/subgroup/project -> group%2Fsubgroup%2Fproject
     expect(requestedUrl!).toBe(
       "https://gitlab.com/api/v4/projects/group%2Fsubgroup%2Fproject/merge_requests",
     )
@@ -1235,9 +1229,8 @@ describe("GitLabHttpClient over a replaced origin resolver", () => {
   })
 })
 
-// fetch followed a redirect anywhere, and Bun
-// and Node send PRIVATE-TOKEN on to the new origin, so a host answering 401
-// and then 302 to http://127.0.0.1 got the token there in plaintext.
+// fetch follows a redirect anywhere, and Bun and Node send PRIVATE-TOKEN on to the new origin,
+// so a host answering 401 and then 302 to http://127.0.0.1 would get the token in plaintext.
 describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
   const TOKEN = "fake-gitlab-token-0001"
   const USER = { id: 1, username: "tanuki", name: "Tanuki" }

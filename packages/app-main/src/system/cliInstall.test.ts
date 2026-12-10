@@ -35,7 +35,6 @@ function runWithSh(command: string): Promise<void> {
   return Promise.resolve()
 }
 
-/** Records every command, then runs it. */
 function recordingRunner() {
   const commands: string[] = []
   const run = (command: string) => {
@@ -66,10 +65,6 @@ beforeEach(() => {
 afterEach(() => {
   fs.rmSync(tmp, { recursive: true, force: true })
 })
-
-// ---------------------------------------------------------------------------
-// What the launcher runs
-// ---------------------------------------------------------------------------
 
 describe("resolveLaunchTarget", () => {
   const macExec = "/Applications/Runbooks.app/Contents/MacOS/Runbooks"
@@ -154,10 +149,6 @@ describe("resolveLaunchTarget", () => {
     ).toThrow(/Applications folder/)
   })
 })
-
-// ---------------------------------------------------------------------------
-// Launcher contents
-// ---------------------------------------------------------------------------
 
 describe("renderTemplate", () => {
   it("drops note lines, indented ones too, and writes the given line endings", () => {
@@ -457,10 +448,6 @@ describe("renderWindowsLauncher", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// What is already at the launcher path
-// ---------------------------------------------------------------------------
-
 describe("classifyLauncher", () => {
   const expected = renderUnixLauncher("/Applications/Runbooks.app/Contents/MacOS/Runbooks")
 
@@ -545,10 +532,6 @@ describe.skipIf(isWindows)("probeLauncher + classifyLauncher on a real directory
     expect(state(p)).toBe("occupied")
   })
 })
-
-// ---------------------------------------------------------------------------
-// Install and uninstall guards
-// ---------------------------------------------------------------------------
 
 describe.skipIf(isWindows)("installUnixLauncher", () => {
   const content = renderUnixLauncher("/Applications/Runbooks.app/Contents/MacOS/Runbooks")
@@ -674,10 +657,7 @@ describe.skipIf(isWindows)("uninstallUnixLauncher", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Commands and escalation. These run with administrator privileges, so a
-// hostile path must not be able to compose them.
-// ---------------------------------------------------------------------------
+// These run with administrator privileges, so a hostile path must not be able to compose them.
 
 describe("install and remove commands", () => {
   it("quotes every path", () => {

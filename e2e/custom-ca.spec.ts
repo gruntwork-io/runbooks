@@ -14,8 +14,6 @@
  * from the native menu's item. The old dialog shows the path shortened
  * (~/...); this app's shows it in full, and in full on hover too,
  * which is what both check.
- *
- * Runs against the build in app-out/: `just build` builds it first.
  */
 import { X509Certificate } from "node:crypto"
 import fs from "node:fs"
@@ -48,7 +46,6 @@ const mainTrust = (app: ElectronApplication) =>
     CA_PEM,
   )
 
-/** Clicks the native menu's Custom CA Certificate… item. */
 const openFromMenu = (app: ElectronApplication) =>
   runInMain(
     app,

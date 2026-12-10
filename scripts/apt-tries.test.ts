@@ -22,7 +22,6 @@ import path from "node:path"
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-/** `value`'s `key`, when `value` is a map. */
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
 
 const ROOT = path.join(import.meta.dir, "..")
@@ -36,7 +35,6 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
-/** Writes an executable bash script `name` into `dir`. */
 const stub = (dir: string, name: string, body: string) => {
   writeFileSync(path.join(dir, name), `#!/usr/bin/env bash\n${body}\n`)
   chmodSync(path.join(dir, name), 0o755)

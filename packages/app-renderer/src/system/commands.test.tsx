@@ -109,7 +109,6 @@ const groupRows = (heading: string) => {
         .map((option) => option.textContent)
 }
 
-/** The app commands the window sent main, in order. */
 const sent = (main: FakeMain) =>
   main.asked.flatMap(({ tag, payload }) =>
     tag === "SendAppCommand" ? [(payload as { readonly command: string }).command] : [],
@@ -258,7 +257,6 @@ describe("Close Runbook", () => {
     }, STREAMS)
   }
 
-  /** The window over `main`, switched from Deploy to Verify in the Sessions dialog. */
   async function switched(main: FakeMain) {
     const user = await windowOver(main, "Deploy")
     await user.click(screen.getByRole("button", { name: "Menu" }))

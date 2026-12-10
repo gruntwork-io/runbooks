@@ -82,7 +82,6 @@ const inline = (lines: number, invisible: unknown[] = [], cut?: number) => ({
   ...(cut === undefined ? {} : { invisibleCut: cut }),
 })
 
-/** What the block at `index` shows: its next run, of `scripts` and `env`. */
 const shownAt = (index: number, nextRun: Record<string, unknown>) =>
   Schema.decodeUnknownSync(ShownView)({
     index,
@@ -135,7 +134,6 @@ const following = (
   }
 }
 
-/** The page with `blocks` in it, in order, the window following `with`. */
 const pageOf = (blocks: ReadonlyArray<DocumentBlock>) => (
   <Markdown
     document={{
@@ -153,7 +151,6 @@ const pageOf = (blocks: ReadonlyArray<DocumentBlock>) => (
 const drawn = (with_: Following, ...blocks: DocumentBlock[]) =>
   render(<FollowingContext value={with_}>{pageOf(blocks)}</FollowingContext>)
 
-/** The frame of the block `id`. */
 const frameOf = (id: string): HTMLElement => {
   const frame = document.getElementById(`runbook-block-${id}`)
   if (frame === null) throw new Error(`The page drew no frame for ${id}.`)
@@ -436,7 +433,6 @@ describe("a task's next run, in its frame", () => {
     expect(box.getAttribute("type")).toBe("password")
     await user.type(box, "Typed by hand{Enter}")
     expect(asked).toEqual([["greet", "fetch.title", "Typed by hand"]])
-    // Escape drops what was typed.
     await user.click(screen.getByRole("button", { name: "fetch.title: Waiting for fetch to run." }))
     await user.type(screen.getByLabelText("Value for fetch.title"), "no{Escape}")
     expect(asked).toHaveLength(1)
@@ -452,7 +448,6 @@ describe("a task's next run, in its frame", () => {
     )
     const entered = screen.getByRole("textbox", { name: "Value for fetch.title" })
     expect((entered as HTMLInputElement).value).toBe("Typed by hand")
-    // Leaving the box with a change keeps it.
     await user.clear(entered)
     await user.type(entered, "Changed")
     await user.tab()
@@ -614,7 +609,6 @@ describe("a task's next run, in its frame", () => {
     expect(within(frameOf("greet")).getByRole("alert").textContent).toBe(
       `Too long to enter: it comes to ${sent.toLocaleString("en-US")} characters as JSON, more than the 1,048,576 Runbooks takes at once. A quote or a backslash counts as two.`,
     )
-    // Escape drops it, and why.
     await user.click(box)
     await user.keyboard("{Escape}")
     expect(screen.queryByLabelText("Value for fetch.title")).toBeNull()
@@ -699,7 +693,6 @@ describe("a task's next run, in its frame", () => {
   })
 })
 
-/** The links in `element`. */
 const linksIn = (element: Element | null): ReadonlyArray<Element> =>
   Array.from(element?.querySelectorAll("a") ?? [])
 

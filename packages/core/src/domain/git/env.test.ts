@@ -396,7 +396,6 @@ describe("gitSpawnEnvIn", () => {
       for (const sub of [{ configExit: 128 }, { indexExit: 128 }]) {
         const { failure } = await envIn({ "/repo": { gitlinks: ["sub"] }, "/repo/sub": sub })
         expect(failure).toMatchObject({ _tag: "GitError", exitCode: 128 })
-        // git failed: Runbooks didn't stop it.
         expect(failure).not.toHaveProperty("stoppedByRunbooks")
       }
     })
@@ -875,7 +874,6 @@ describe("gitSpawnEnvIn", () => {
 })
 
 describe("gitSpawnEnv's locale", () => {
-  /** The locale variables of gitSpawnEnv of `inherited`. */
   const localeOf = (inherited: Record<string, string>) =>
     Object.fromEntries(
       Object.entries(gitSpawnEnv(inherited)).filter(

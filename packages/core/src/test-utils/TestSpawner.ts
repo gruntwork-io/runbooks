@@ -11,13 +11,10 @@ export interface SpawnExpectation {
   readonly source?: "stdout" | "stderr"
 }
 
-// ---------------------------------------------------------------------------
-// Recording spawner — richer fake for the child-hygiene and exit-contract
-// tests: records each spawn's argv + received env, supports mixed
+// Recording spawner: records each spawn's argv + received env, supports mixed
 // stdout/stderr lines, spawn-ENOENT simulation, per-spawn delay (for
 // serialization assertions), and tracks the max number of concurrently
 // running children.
-// ---------------------------------------------------------------------------
 
 export interface SpawnResponse {
   readonly lines: OutputLine[]
@@ -79,12 +76,10 @@ export const makeRecordingSpawner = (
   return { layer, calls, maxConcurrent: () => maxConcurrent }
 }
 
-// ---------------------------------------------------------------------------
-// Controlled spawner — every spawned process keeps running until the test
+// Controlled spawner: every spawned process keeps running until the test
 // finishes it or something kills it, so tests can interrupt, supersede or
 // abandon work while a subprocess is live. Records each spawn and counts
 // kills.
-// ---------------------------------------------------------------------------
 
 export interface ControlledProcess {
   readonly command: string

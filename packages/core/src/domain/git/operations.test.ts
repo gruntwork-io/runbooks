@@ -10,10 +10,6 @@ import {
 } from "../../errors/index.ts"
 import type { PushAuth, PushOptions } from "../../services/GitClient.ts"
 
-// ---------------------------------------------------------------------------
-// isValidGitURL
-// ---------------------------------------------------------------------------
-
 describe("isValidGitURL", () => {
   it.each([
     "https://github.com/owner/repo",
@@ -59,10 +55,6 @@ describe("isValidGitURL", () => {
     expect(isValidGitURL(url)).toBe(true)
   })
 })
-
-// ---------------------------------------------------------------------------
-// deleteBranch — protected branch guard
-// ---------------------------------------------------------------------------
 
 describe("deleteBranch", () => {
   const protectedBranches = [
@@ -125,10 +117,6 @@ describe("deleteBranch", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// createMergeRequest
-// ---------------------------------------------------------------------------
-
 describe("createMergeRequest", () => {
   const params = {
     owner: "group/subgroup",
@@ -173,7 +161,6 @@ describe("createMergeRequest", () => {
       createMergeRequest("tok", params).pipe(Effect.provide(layer)),
     )
 
-    // git half ran in order, then the MR was opened
     expect(steps).toEqual(["stageAll", "createBranch", "commit", "push"])
     // iid surfaces as the user-facing number
     expect(result.number).toBe(7)
@@ -374,10 +361,6 @@ describe("createMergeRequest", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Nothing new to open a request with
-// ---------------------------------------------------------------------------
-
 describe("a new branch with nothing new", () => {
   // The block's run again with an empty Branch Name after a request was
   // opened: HEAD is on the request's branch, every commit of it is on
@@ -422,10 +405,6 @@ describe("a new branch with nothing new", () => {
     expect(steps).toEqual(["stageAll"])
   })
 })
-
-// ---------------------------------------------------------------------------
-// The commit's fallback author
-// ---------------------------------------------------------------------------
 
 describe("the commit's fallback author", () => {
   // Looked up with the token, so the token goes only where the request goes:
@@ -587,10 +566,6 @@ describe("the commit's fallback author, when the token's check fails", () => {
     },
   )
 })
-
-// ---------------------------------------------------------------------------
-// Push credential username
-// ---------------------------------------------------------------------------
 
 describe("push credential username, and the URL its token is for", () => {
   // Every PR/MR/seed push authenticates with its provider's username, the same

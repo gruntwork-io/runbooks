@@ -30,7 +30,6 @@ const withSession = <A>(files: Record<string, string>, use: UseEnvSession<A>): P
     use,
   )
 
-/** Each block's outputs, revealed. */
 const revealedOutputs = (outputs: BlockOutputs | undefined) =>
   Object.fromEntries(
     Array.from(outputs ?? [], ([block, keys]) => [

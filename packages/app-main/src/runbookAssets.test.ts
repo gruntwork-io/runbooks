@@ -81,7 +81,6 @@ describe("runbookAsset", () => {
 
   it("refuses another runbook's host", async () => {
     expect(await find(`runbook-asset://${OTHER}/ok.png`, sessions(work))).toBeUndefined()
-    // A session that is not open.
     const closed = "3f2c8e41-5d7a-4b9e-8c1f-0a6b2d9e7c55"
     expect(await find(`runbook-asset://${closed}/ok.png`, sessions(work))).toBeUndefined()
     // The host every runbook shared in the old app, before hosts were per runbook.

@@ -15,8 +15,6 @@
  * and outputs bar below its view with it, keeps its height and each
  * tool's place at every change between. The view's height is watched too,
  * so a change in it can't hide in the frame's.
- *
- * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -128,7 +126,6 @@ test.describe("Prerequisites in the window", () => {
     await expect(
       page.locator("#runbook-block-broken").locator('[data-testid="tool-runbooks-demo-tool"]'),
     ).toContainText("Reads its version with runbooks-demo-tool --refused")
-    // Nothing is checked yet: no tool is marked, and an install hint waits for a problem.
     await expect(list.locator('[data-status="unchecked"]')).toHaveCount(6)
     await expect(list.locator('[data-testid="install-runbooks-optional-tool"]')).toBeHidden()
   })
@@ -180,7 +177,6 @@ test.describe("Prerequisites in the window", () => {
     )
     // The message's line was there before the run, so the tools stay where they were.
     expect(await layout()).toEqual(listBefore)
-    // A failed check can run again, and its button says so.
     await expect(before.getByRole("button", AGAIN)).toBeVisible()
     await expect(before.getByRole("button", CHECK)).toHaveCount(0)
 
@@ -194,7 +190,6 @@ test.describe("Prerequisites in the window", () => {
     await expect(
       tools.getByText("The optional tool isn't installed. The runbook works without it."),
     ).toBeVisible()
-    // Each tool's line, then the warning, once.
     await tools.getByRole("button", { name: "View Logs", exact: true }).click()
     await expect(tools.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[INFO\] +bash [\d.]+ \(needs >= 3\): found at \/.*\n\[[\dTZ:-]+\] \[INFO\] +runbooks-demo-tool 1\.2\.3 \(needs >= 1\.2\): found at \/.*\/bin\/runbooks-demo-tool\n\[[\dTZ:-]+\] \[INFO\] +runbooks-no-such-tool: not found on PATH\. sh is installed instead\.\n\[[\dTZ:-]+\] \[INFO\] +sh: found at \/.*\n\[[\dTZ:-]+\] \[WARN\] +runbooks-optional-tool: not found on PATH\. This tool is optional\.\nThe required tools are installed\. Optional tools to install or update: runbooks-optional-tool\.\n$/,
@@ -305,7 +300,6 @@ test.describe("Prerequisites in the window", () => {
     await expect(standInHint).toBeHidden()
     await expect(optionalTool).toHaveAttribute("data-status", "missing")
 
-    // The block was watched through both checks, and kept one layout throughout.
     const { layouts, messages } = await seen()
     expect(messages).toEqual(
       expect.arrayContaining([

@@ -1037,7 +1037,6 @@ describe("the fake's reach and signInTo", () => {
 describe("the fake plugin's answers as the Azure plugin gives them", () => {
   const HOME = "00000000-0000-0000-0000-00000000a0a0"
   const BILLING = "00000000-0000-0000-0000-0000000b1111"
-  /** A tenant's GUID, or its domain. */
   const TENANT_ID =
     "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$"
   const BILLING_SUBSCRIPTION = "00000000-0000-0000-0000-0000000b5b5b"

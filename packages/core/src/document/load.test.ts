@@ -393,10 +393,6 @@ describe("parseRunbook without the files", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// Further files: a block's files name more (`runbookFilesFrom`)
-// ---------------------------------------------------------------------------
-
 const asRunbookPath = Schema.decodeSync(RunbookPath)
 const toyRun = TOY_REGISTRY.Run
 if (toyRun === undefined || !("class" in toyRun) || toyRun.class !== "task")
@@ -428,7 +424,6 @@ const loadBundle = (
   Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem
-      // Each folder the files are in.
       for (const file of ["/rb/x", ...Object.keys(files)])
         yield* fs.mkdir(file.slice(0, file.lastIndexOf("/")), { recursive: true })
       const linked = {
@@ -531,10 +526,6 @@ describe("a block whose files name further files", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// A block's files: what `runbookFiles` names, then its script files
-// ---------------------------------------------------------------------------
-
 const PathsProps = Schema.Struct({
   path: Schema.optionalKey(RunbookPath),
   script: Schema.optionalKey(RunbookPath),
@@ -628,10 +619,6 @@ describe("a block's files", () => {
     ).toEqual({ files: ["./a.sh", "a.sh"], errors: [] })
   })
 })
-
-// ---------------------------------------------------------------------------
-// The patterns a document's blocks compile: once for the document
-// ---------------------------------------------------------------------------
 
 describe("a block that compiles a pattern in each of the parser's steps", () => {
   it("gets the document's one compile of it, whether it asks for further files or for its ignored settings", async () => {

@@ -43,7 +43,6 @@ const values = (text: string, file: RunFile = "RUNBOOK_OUTPUT") => {
   return Object.fromEntries(Object.entries(written).map(([name, { value }]) => [name, value]))
 }
 
-/** The lines `text` has problems at, and what each is. */
 const problemsIn = (text: string, file: RunFile = "RUNBOOK_OUTPUT") =>
   parse(text, file).problems.map(({ line, problem }) => [line, problem._tag])
 
@@ -392,7 +391,7 @@ describe("the generated files", () => {
     expect(Object.keys(gen)).toHaveLength(LIMITS.maxRunFiles + 1)
   })
 
-  // Row 4u: a repository cloned into the
+  // A repository cloned into the
   // generated folder is no one's review, and a link it holds could lead a
   // copied file into its `.git`, as config or as a hook git runs.
   it("refuses a file that a link in the generated folder leads into a repository's .git, and one named into a .git, copying neither", async () => {

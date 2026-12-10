@@ -8,7 +8,6 @@ import { shownText, stripAnsi, stripNonColorAnsi } from "./ansi.ts"
 
 const ESC = "\u001b"
 const BEL = "\u0007"
-/** OSC's other end: ESC \. */
 const ST = `${ESC}\\`
 
 /**

@@ -55,7 +55,6 @@ describe("reading the generated folder", () => {
     })
     // The SHA-256 of the text, in lowercase hex.
     expect(hashOf("z")).toBe("594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06")
-    // What the engine gives, the protocol takes.
     expect(Schema.decodeUnknownSync(GeneratedFiles)(generated)).toEqual(generated)
   })
 
