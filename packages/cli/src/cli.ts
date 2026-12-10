@@ -59,7 +59,8 @@ export interface CliOptions<R extends Registry = Registry> {
   readonly env: Readonly<Record<string, string>>
   /**
    * Completes on the first Ctrl-C or SIGTERM. `runbooks test` then cancels
-   * what is running and ends with its report; `runbooks mcp` stops serving
+   * what is running and ends with its report; `runbooks validate` checks no
+   * more runbooks and ends with its report; `runbooks mcp` stops serving
    * and stops what runs. The entry point stops the process at once on the
    * next one.
    */
@@ -239,27 +240,43 @@ const refusedReport = (command: "test" | "validate", failure: CliFailure): unkno
  */
 const BUILT_IN_FLAGS = GlobalFlag.BuiltIns.filter((flag) => flag !== GlobalFlag.Wizard)
 
+/**
+ * What the first Ctrl-C or SIGTERM completes, after saying on stderr that
+ * the command is `stopping`, as a clause. It lasts as long as the scope.
+ */
+const stopOnInterrupt = <R extends Registry>(options: CliOptions<R>, stopping: string) =>
+  Effect.gen(function* () {
+    const stop = yield* Deferred.make<void>()
+    yield* options.interrupted.pipe(
+      Effect.andThen(Console.error(`Stopping: ${stopping}. Press Ctrl-C again to stop at once.`)),
+      Effect.andThen(Deferred.succeed(stop, undefined)),
+      Effect.forkScoped,
+    )
+    return stop
+  })
+
 /** `runbooks test`, stopped by the first Ctrl-C or SIGTERM. */
 const testUntilInterrupted = <R extends Registry>(
   args: Parameters<typeof test>[0],
   options: CliOptions<R>,
 ) =>
   Effect.gen(function* () {
-    const stop = yield* Deferred.make<void>()
-    yield* options.interrupted.pipe(
-      Effect.andThen(
-        Console.error(
-          "Stopping: cancelling the running blocks. Press Ctrl-C again to stop at once.",
-        ),
-      ),
-      Effect.andThen(Deferred.succeed(stop, undefined)),
-      Effect.forkScoped,
-    )
+    const stop = yield* stopOnInterrupt(options, "cancelling the running blocks")
     return yield* test(args, {
       ...options,
       credentialProviders: options.credentialProviders.test,
       stop,
     })
+  }).pipe(Effect.scoped)
+
+/** `runbooks validate`, stopped by the first Ctrl-C or SIGTERM. */
+const validateUntilInterrupted = <R extends Registry>(
+  args: Parameters<typeof validate>[0],
+  options: CliOptions<R>,
+) =>
+  Effect.gen(function* () {
+    const stop = yield* stopOnInterrupt(options, "checking no more runbooks")
+    return yield* validate(args, { ...options, stop })
   }).pipe(Effect.scoped)
 
 /** Runs `runbooks <argv>`, writes what it reports, and gives the exit code. */
@@ -285,7 +302,7 @@ export const runCli = <R extends Registry>(
         mcpEnded,
       ),
     test: (args) => Effect.flatMap(testUntilInterrupted(args, options), failUnless),
-    validate: (args) => Effect.flatMap(validate(args, options), failUnless),
+    validate: (args) => Effect.flatMap(validateUntilInterrupted(args, options), failUnless),
   })
   return Command.runWith(cli, { version: options.appVersion })(argv).pipe(
     Effect.as<ExitCode>(EXIT.success),

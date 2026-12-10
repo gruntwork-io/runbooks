@@ -34,11 +34,13 @@ Each path is a runbook file or a folder. End a folder with `/...` to test every 
 | `--max-parallel N` | `RUNBOOKS_MAX_PARALLEL` | `1` | Tests this many runbooks at once, at least 1. Each runbook's tests still run in order. |
 | `--fuzz-seed SEED` | `RUNBOOKS_FUZZ_SEED` | a new seed for each run | Draws fuzz inputs from this seed. A report names the seed it used, and passing that seed draws the same values again. An empty `--fuzz-seed` is refused. An empty `RUNBOOKS_FUZZ_SEED` counts as unset. |
 
+Before anything runs, it opens each runbook to find its configuration errors, in an empty folder it makes in the system's temporary folder (`TMPDIR`, or `TEMP` on Windows) and removes. If it can't make that folder, nothing runs, and the report's `failure` is `NoTempFolder`.
+
 The first Ctrl-C or SIGTERM stops the test run. The running block is cancelled, nothing after it runs, and the report says `Cancelled`. A second one ends the command at once and kills the processes its scripts started.
 
 ## `runbooks validate`
 
-Prints the configuration errors and warnings of each runbook, each with its file, line and column: those the app shows when it opens the runbook, and those `runbooks test` reports. It opens each runbook as the app does, without trusting it, and runs nothing: no script starts, no credential block signs in and no session is saved. It makes an empty temporary folder for the engine and removes it.
+Prints the configuration errors and warnings of each runbook, each with its file, line and column: those the app shows when it opens the runbook, and those `runbooks test` reports. It opens each runbook as the app does, without trusting it, and runs nothing: no script starts, no credential block signs in and no session is saved. It makes an empty temporary folder for the engine in the system's temporary folder (`TMPDIR`, or `TEMP` on Windows) and removes it. If it can't make it, the command fails with `NoTempFolder`.
 
 It reads each runbook and the files its blocks name, so it finds what only reading them shows: a form's fields (a `boilerplate.yml` that names a field twice, for one), an output that names a field its form doesn't have, and a key of a field that isn't a map, such as `{{ .inputs.region.name }}` of a string field.
 
@@ -57,6 +59,8 @@ The paths are the same as for `runbooks test`.
 `RUNBOOKS_OUTPUT` is one variable for both commands, so a CI job can set it once. `validate` writes no JUnit, so it reads `junit` in the variable as `text`, and it refuses `--output junit`.
 
 A runbook with warnings and no errors is valid. The first path that names nothing, or a runbook that can't be read, stops the command, and the report holds the runbooks checked before it.
+
+The first Ctrl-C or SIGTERM stops the command: it checks no more runbooks, removes its temporary folder, and writes the report of the runbooks checked, with the failure `Cancelled`. A second one ends the command at once, before it writes a report.
 
 A runbook's own words reach a terminal, so `text` writes each character a reader doesn't see in them, such as one that reverses the text after it (U+202E), as its code point, `[U+202E]`. That holds for a message, the path of a runbook, a test's name, a failed step's log, whose colors stay, and each line of the log that `runbooks test` streams to stderr when it prints every step's log, colors kept. A name a message quotes, such as an `env` variable's, is put in quotes with each such character written as `<U+202E>`, and cut at 60 characters. `json` and `junit` are data for programs: a message there marks only what Runbooks quotes of the runbook, and a test's name, a log and the other words stay as written.
 
@@ -86,10 +90,10 @@ This CLI, `runbooks-test` in a packaged app's `bin` folder or run from source, h
 | Code | Meaning |
 |------|---------|
 | `0` | It did what was asked: every test passed, every runbook is valid, or the MCP client closed stdin. `--help` and `--version` exit 0 too. |
-| `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, `--test` named no test case, a flag was wrong, the command doesn't exist (such as `open`), a runbook given to `runbooks mcp` didn't open, runbooks were given with `--app`, or `--user-data-dir` without it. With `--output json`, the report's `failure` says which, but a command that doesn't exist writes no report. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
+| `1` | A test failed or a runbook is invalid. Or the command couldn't do what was asked: no runbook matched, `--test` named no test case, a flag was wrong, `runbooks test` or `runbooks validate` couldn't make its temporary folder, the command doesn't exist (such as `open`), a runbook given to `runbooks mcp` didn't open, runbooks were given with `--app`, or `--user-data-dir` without it. With `--output json`, the report's `failure` says which, but a command that doesn't exist writes no report. A `runbook_test.yml` that can't be loaded is a failed test case named `config`, whose message says why. |
 | `2` | `runbooks mcp` closed the connection on a message over 4 MiB, which it refuses, and served no more. The 4 MiB is what it holds unread at once, a message not yet ended and the chunk read after it, so a message just under 4 MiB can reach it. |
-| `130` | A second Ctrl-C ended `runbooks test` before it wrote its report, so there is no report. This is 128 plus the signal's number, as a shell reports a process that a signal ended. |
-| `143` | A second SIGTERM ended `runbooks test` before it wrote its report, so there is no report. |
+| `130` | A second Ctrl-C ended `runbooks test` or `runbooks validate` before it wrote its report, so there is no report. This is 128 plus the signal's number, as a shell reports a process that a signal ended. |
+| `143` | A second SIGTERM ended `runbooks test` or `runbooks validate` before it wrote its report, so there is no report. |
 
 If a second Ctrl-C or SIGTERM comes after the report is written, the code is `0` or `1`, as above.
 
@@ -247,7 +251,8 @@ The app, `runbooks validate`, `runbooks test` and an AI agent get the errors the
 | `TooManyFiles` | `path`, `limit` | A folder given with `/...` holds more files and folders than the command looks through. |
 | `TestCaseNotFound` | `name`, `runbooks` | `--test` named a test case that none of the runbooks tested has. |
 | `BadFlag` | `flag`, `message` | The command line was refused: `flag` is the flag as written, or the variable whose value was refused, and `message` says why. |
-| `Cancelled` | | Ctrl-C or SIGTERM stopped `runbooks test`: the running block was cancelled, and nothing after it ran. |
+| `Cancelled` | | Ctrl-C or SIGTERM stopped the command. `runbooks test` cancelled the running block, and nothing after it ran. `runbooks validate` checked no more runbooks. |
+| `NoTempFolder` | `message` | `runbooks test` or `runbooks validate` couldn't make the temporary folder it opens runbooks in, such as when `TMPDIR` names no folder you can write to. `message` is the system's reason. |
 
 ### JUnit
 

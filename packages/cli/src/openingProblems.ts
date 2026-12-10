@@ -12,10 +12,14 @@
  * removed when the scope ends.
  */
 import { Effect, Layer } from "effect"
+import type { RpcClientError } from "effect/rpc"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import type { ParseResult } from "@runbooks/core/document/document"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
+import { bugInRunbooks } from "@runbooks/core/errors/bug"
+import { errorMessage } from "@runbooks/core/errors/message"
+import type { Forbidden } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { CliFailure } from "./contract.ts"
 import { countErrors, documentErrors } from "./documentErrors.ts"
@@ -46,19 +50,38 @@ const refused = (
 ): OpeningProblems => ({ errors, warnings, total: countErrors(errors) })
 
 /**
+ * What the in-process engine can't do to its one caller, a person: refuse a
+ * command, or fail to carry one over a transport that is in process. Each is
+ * a bug in Runbooks.
+ */
+const cannotHappen = {
+  Forbidden: ({ command }: Forbidden) =>
+    bugInRunbooks(`the in-process engine refused a person's ${command}`),
+  RpcClientError: ({ message }: RpcClientError.RpcClientError) =>
+    bugInRunbooks(`the in-process transport failed: ${message}`),
+}
+
+/**
  * One engine for every runbook the scope opens, and what finds a runbook's
  * problems in it: `parsed`, the runbook as `loadRunbook` read it. A
  * runbook the parse refuses opens no session and has the errors of its
  * refusal. Any other is opened in a session, as the person who ran the
- * command, and closed once its document is read. Fails when the runbook
- * can't be read after it was.
+ * command, and closed once its document is read. Fails with `NoTempFolder`
+ * when the temporary folder can't be made; `ProblemsOf` fails with
+ * `Unreadable` when the runbook can't be read after it was.
  */
 export const openingProblems = <R extends Registry>(options: OpeningOptions<R>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
-    const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-open-"), (dir) =>
-      Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
-    ).pipe(Effect.orDie)
+    const folder = yield* Effect.acquireRelease(
+      fs.mkdtemp("runbooks-open-").pipe(
+        Effect.mapError(({ cause }): CliFailure => ({
+          _tag: "NoTempFolder",
+          message: errorMessage(cause),
+        })),
+      ),
+      (dir) => Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
+    )
     const engine = yield* Layer.build(
       engineFor(
         {
@@ -77,21 +100,22 @@ export const openingProblems = <R extends Registry>(options: OpeningOptions<R>) 
       Effect.gen(function* () {
         if (parsed._tag === "Invalid") return refused(parsed.errors, parsed.warnings)
         const file = parsed.document.file
-        // The caller is a person and the only one of this engine, so a refused command or a failed
-        // transport is a bug in Runbooks.
         const opened = yield* client.OpenSession({ path: file }).pipe(
           Effect.catchTags({
             RunbookUnreadable: ({ message }) =>
               Effect.fail<CliFailure>({ _tag: "Unreadable", path: file, message }),
-            Forbidden: Effect.die,
-            RpcClientError: Effect.die,
+            ...cannotHappen,
           }),
         )
         if (opened._tag === "Invalid") return refused(opened.errors, opened.warnings)
         const { session } = opened.session
-        const document = yield* client
-          .GetDocument({ session })
-          .pipe(Effect.orDie, Effect.ensuring(Effect.ignore(client.CloseSession({ session }))))
+        const document = yield* client.GetDocument({ session }).pipe(
+          Effect.catchTags({
+            UnknownSession: () => bugInRunbooks("the session OpenSession opened was not open"),
+            ...cannotHappen,
+          }),
+          Effect.ensuring(Effect.ignore(client.CloseSession({ session }))),
+        )
         const { errors, total } = documentErrors(
           document.blocks.flatMap((block) => (block._tag === "Misconfigured" ? [block] : [])),
           file,

@@ -29,10 +29,11 @@ export const CLI_ALIASES = ["runbooks-test"] as const
 /**
  * Documented. A script may rely on them.
  *
- * A second Ctrl-C or SIGTERM during `runbooks test`'s stop ends it at once,
- * and kills the processes its scripts started. It exits with the code below
- * if the report was written; if not, with 128 plus the signal's number (130
- * for Ctrl-C, 143 for SIGTERM) and no report.
+ * A second Ctrl-C or SIGTERM during the stop of `runbooks test` or
+ * `runbooks validate` ends it at once, and kills the processes `test`'s
+ * scripts started. It exits with the code below if the report was written;
+ * if not, with 128 plus the signal's number (130 for Ctrl-C, 143 for
+ * SIGTERM) and no report.
  */
 export const EXIT = {
   /** Every test passed; every runbook is valid; the MCP client closed stdin. */
@@ -40,9 +41,10 @@ export const EXIT = {
   /**
    * A test failed or a runbook is invalid; a `runbook_test.yml` that could
    * not be loaded is a failed test, `config`, whose message says why. Or no
-   * runbook matched, `--test` named no test case, or a flag was wrong:
-   * `--output json` says which, in `failure`. For `runbooks mcp`, a runbook
-   * it was given did not open, or runbooks were given with `--app`.
+   * runbook matched, `--test` named no test case, a flag was wrong, or the
+   * temporary folder could not be made: `--output json` says which, in
+   * `failure`. For `runbooks mcp`, a runbook it was given did not open, or
+   * runbooks were given with `--app`.
    */
   failure: 1,
   /**
@@ -261,8 +263,18 @@ export const CliFailure = Schema.Union([
   Schema.TaggedStruct("TooManyFiles", { path: Schema.String, limit: Schema.Int }),
   Schema.TaggedStruct("TestCaseNotFound", { name: Schema.String, runbooks: Schema.Int }),
   Schema.TaggedStruct("BadFlag", { flag: Schema.String, message: Schema.String }),
-  /** Ctrl-C or SIGTERM stopped `runbooks test`: the block running then was cancelled, and nothing after it ran. */
+  /**
+   * Ctrl-C or SIGTERM stopped the command. `runbooks test` cancelled the block
+   * running then, and nothing after it ran; `runbooks validate` checked no
+   * more runbooks.
+   */
   Schema.TaggedStruct("Cancelled", {}),
+  /**
+   * The temporary folder `runbooks test` and `runbooks validate` open runbooks
+   * in could not be made, as when `TMPDIR` names no folder that can be written
+   * to. `message` is the system's reason.
+   */
+  Schema.TaggedStruct("NoTempFolder", { message: Schema.String }),
 ])
 export type CliFailure = typeof CliFailure.Type
 

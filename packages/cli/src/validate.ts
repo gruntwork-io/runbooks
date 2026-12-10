@@ -4,7 +4,7 @@
  * (`openingProblems.ts`). Nothing runs and nothing is trusted: it reads each
  * runbook and the files its blocks name, and nothing else.
  */
-import { Console, Effect, type Scope, Schema } from "effect"
+import { Console, Deferred, Effect, type Scope, Schema } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
@@ -24,6 +24,8 @@ export interface ValidateOptions<R extends Registry> {
   readonly cwd: string
   /** The environment the engine opens each runbook with. */
   readonly env: Readonly<Record<string, string>>
+  /** Completes on the first Ctrl-C or SIGTERM. No runbook is checked after it does. */
+  readonly stop: Deferred.Deferred<void>
 }
 
 type Services<R extends Registry> =
@@ -82,8 +84,9 @@ const encode = Schema.encodeSync(ValidateReport)
 /**
  * Validates the runbooks `args` names and writes the report: the data to
  * stdout, a failure's message to stderr. True when every runbook is valid.
- * The first path that names nothing, or a runbook that cannot be read, stops
- * the command; the report holds the runbooks checked before it.
+ * The first path that names nothing, a runbook that cannot be read, a
+ * temporary folder that cannot be made, or a Ctrl-C or SIGTERM (`stop`)
+ * stops the command; the report holds the runbooks checked before it.
  */
 export const validate = <R extends Registry>(
   args: ValidateArgs,
@@ -94,18 +97,19 @@ export const validate = <R extends Registry>(
     let failure: CliFailure | undefined
     const files = yield* Effect.result(findRunbooks(args.paths, options.cwd))
     if (files._tag === "Failure") failure = files.failure
-    else
-      yield* Effect.gen(function* () {
-        const problemsOf = yield* openingProblems(options)
-        for (const file of files.success) {
-          const result = yield* Effect.result(check(file, problemsOf, options))
-          if (result._tag === "Failure") {
-            failure = result.failure
-            break
+    else {
+      const checking = yield* Effect.result(
+        Effect.gen(function* () {
+          const problemsOf = yield* openingProblems(options)
+          for (const file of files.success) {
+            if (yield* Deferred.isDone(options.stop))
+              return yield* Effect.fail<CliFailure>({ _tag: "Cancelled" })
+            checked.push(yield* check(file, problemsOf, options))
           }
-          checked.push(result.success)
-        }
-      }).pipe(Effect.scoped)
+        }).pipe(Effect.scoped),
+      )
+      if (checking._tag === "Failure") failure = checking.failure
+    }
     const valid = failure === undefined && checked.every(({ errors }) => errors === 0)
     const report: ValidateReport = {
       version: 1,
@@ -113,7 +117,7 @@ export const validate = <R extends Registry>(
       runbooks: checked.map(({ runbook }) => runbook),
       ...(failure === undefined ? {} : { failure }),
     }
-    if (failure !== undefined) yield* Console.error(describeFailure(failure))
+    if (failure !== undefined) yield* Console.error(describeFailure(failure, "validate"))
     switch (args.output) {
       case "json":
         yield* Console.log(JSON.stringify(encode(report), null, 2))
