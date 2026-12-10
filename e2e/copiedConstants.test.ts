@@ -434,6 +434,13 @@ describe("what the specs share is written once", () => {
   const SHARED: ReadonlyArray<readonly [string, RegExp]> = [
     ["the key that lets Linux save a session", /RUNBOOKS_TEST_INSECURE_SESSION_KEY/],
     ["the stub of the OS's open dialog", /showOpenDialog/],
+    ["the record of what the page's policy refuses", /(?:function|const) watchPolicy\b/],
+    ["the Files panel's text on screen", /(?:function|const) panelText\b/],
+    [
+      "the files named under the session folders",
+      /(?:function|const) (?:filesNamed|writtenNamed)\b/,
+    ],
+    ["the card of who a block signed in as", /(?:function|const) cardOf\b/],
   ]
 
   it.each(SHARED)("%s", (_what, pattern) => {

@@ -1,24 +1,103 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { type Argument, parseSync, Visitor, type VisitorObject } from "oxc-parser"
+import {
+  type BindingPattern,
+  type CallExpression,
+  type Expression,
+  type ImportDeclaration,
+  type ImportExpression,
+  type Node,
+  parseSync,
+  type Program,
+  type TaggedTemplateExpression,
+  Visitor,
+  type VisitorObject,
+} from "oxc-parser"
 import { trackedText } from "./tracked-text.ts"
 
 const ROOT = path.resolve(import.meta.dirname, "../..")
 const FIXTURES = "e2e/fixtures.ts"
 const LOOPBACK = "127.0.0.1"
 const CODE = /\.(?:ts|tsx|mjs)$/u
+const ELECTRON_PACKAGE = /^electron(?:\/|$)/u
+const PLAYWRIGHT_PACKAGE = /^(?:@playwright\/test|playwright(?:-core)?)(?:\/|$)/u
+const SPAWNING_MODULE = /^(?:node:)?child_process$|^bun$/u
+const SPAWNERS: ReadonlySet<string> = new Set([
+  "spawn",
+  "spawnSync",
+  "exec",
+  "execSync",
+  "execFile",
+  "execFileSync",
+  "fork",
+])
+const UNKNOWN = String.fromCodePoint(0)
+const MOST_TEXTS = 64
 
 type Report = (offset: number, what: string) => void
 
+interface Span {
+  readonly start: number
+  readonly end: number
+}
+
+interface Facts {
+  readonly names: ReadonlyArray<Span & { readonly name: string }>
+  readonly declared: ReadonlyArray<{ readonly id: BindingPattern; readonly init: Expression }>
+  readonly imports: ReadonlyArray<ImportDeclaration>
+  readonly calls: ReadonlyArray<CallExpression>
+  readonly tagged: ReadonlyArray<TaggedTemplateExpression>
+  readonly dynamicImports: ReadonlyArray<ImportExpression>
+}
+
 const lineOf = (source: string, offset: number) => source.slice(0, offset).split("\n").length
 
-function scan(file: string, source: string, rule: (report: Report) => VisitorObject): string[] {
+function factsOf(program: Program): Facts {
+  const facts = {
+    names: new Array<Span & { name: string }>(),
+    declared: new Array<{ id: BindingPattern; init: Expression }>(),
+    imports: new Array<ImportDeclaration>(),
+    calls: new Array<CallExpression>(),
+    tagged: new Array<TaggedTemplateExpression>(),
+    dynamicImports: new Array<ImportExpression>(),
+  }
+  new Visitor({
+    Identifier(node) {
+      facts.names.push({ name: node.name, start: node.start, end: node.end })
+    },
+    VariableDeclarator(node) {
+      if (node.init) facts.declared.push({ id: node.id, init: node.init })
+    },
+    ImportDeclaration(node) {
+      facts.imports.push(node)
+    },
+    CallExpression(node) {
+      facts.calls.push(node)
+    },
+    TaggedTemplateExpression(node) {
+      facts.tagged.push(node)
+    },
+    ImportExpression(node) {
+      facts.dynamicImports.push(node)
+    },
+  }).visit(program)
+  return facts
+}
+
+function scan(
+  file: string,
+  source: string,
+  rule: (report: Report, facts: Facts) => VisitorObject,
+): string[] {
   const parsed = parseSync(file, source)
   const first = parsed.errors[0]
   if (first) throw new Error(`${file} does not parse: ${first.message}`)
   const found: string[] = []
   new Visitor(
-    rule((offset, what) => found.push(`${file}:${lineOf(source, offset)}: ${what}`)),
+    rule(
+      (offset, what) => found.push(`${file}:${lineOf(source, offset)}: ${what}`),
+      factsOf(parsed.program),
+    ),
   ).visit(parsed.program)
   return found
 }
@@ -27,101 +106,297 @@ interface Named {
   readonly type: string
   readonly name?: unknown
   readonly value?: unknown
+  readonly quasis?: ReadonlyArray<{ readonly value: { readonly cooked?: string | null } }>
+  readonly expressions?: ReadonlyArray<unknown>
 }
 
 const nameOf = (node: Named | null | undefined): string | undefined => {
   if (node === null || node === undefined) return undefined
   if (node.type === "Identifier") return typeof node.name === "string" ? node.name : undefined
+  if (node.type === "TemplateLiteral" && node.expressions?.length === 0)
+    return node.quasis?.[0]?.value.cooked ?? undefined
   return node.type === "Literal" && typeof node.value === "string" ? node.value : undefined
 }
 
 const isText = (node: Named | null | undefined, text: string) =>
   node?.type === "Literal" && node.value === text
 
-/** Playwright's launcher of an Electron app: a spec that uses it starts the app without the fixtures' switches and start gate. */
+const bindings = (pattern: BindingPattern | null | undefined): string[] => {
+  if (pattern?.type === "Identifier") return [pattern.name]
+  if (pattern?.type === "AssignmentPattern") return bindings(pattern.left)
+  if (pattern?.type === "ArrayPattern")
+    return pattern.elements.flatMap((element) =>
+      element?.type === "RestElement" ? bindings(element.argument) : bindings(element),
+    )
+  if (pattern?.type === "ObjectPattern")
+    return pattern.properties.flatMap((property) =>
+      bindings(property.type === "RestElement" ? property.argument : property.value),
+    )
+  return []
+}
+
+const mentions = (facts: Facts, within: Span, names: ReadonlySet<string>) =>
+  facts.names.some(
+    (each) => each.start >= within.start && each.end <= within.end && names.has(each.name),
+  )
+
+const takenFrom = (pattern: BindingPattern, key: string): string[] =>
+  pattern.type === "ObjectPattern"
+    ? pattern.properties.flatMap((property) =>
+        property.type === "Property" && nameOf(property.key) === key
+          ? bindings(property.value)
+          : [],
+      )
+    : []
+
+const takenOut = (facts: Facts, key: string): string[] =>
+  facts.declared.flatMap(({ id }) => takenFrom(id, key))
+
+function derivedNames(facts: Facts, from: Iterable<string>): Set<string> {
+  const names = new Set(from)
+  let grown = true
+  while (grown) {
+    grown = false
+    for (const { id, init } of facts.declared)
+      if (mentions(facts, init, names))
+        for (const name of bindings(id))
+          if (!names.has(name)) {
+            names.add(name)
+            grown = true
+          }
+  }
+  return names
+}
+
+const product = (parts: ReadonlyArray<ReadonlyArray<string>>): string[] =>
+  parts.reduce<string[]>(
+    (joined, part) =>
+      joined.flatMap((head) => part.map((tail) => head + tail)).slice(0, MOST_TEXTS),
+    [""],
+  )
+
+function textEvaluator(facts: Facts): (node: Node | null | undefined) => string[] {
+  const bound = new Map<string, Expression[]>()
+  for (const { id, init } of facts.declared)
+    if (id.type === "Identifier") bound.set(id.name, [...(bound.get(id.name) ?? []), init])
+  const texts = (
+    node: Node | null | undefined,
+    seen: ReadonlySet<string>,
+  ): string[] | undefined => {
+    const part = (inner: Node | null | undefined) => texts(inner, seen) ?? [UNKNOWN]
+    if (node?.type === "Literal")
+      return typeof node.value === "string" || typeof node.value === "number"
+        ? [String(node.value)]
+        : undefined
+    if (node?.type === "TemplateLiteral")
+      return product(
+        node.quasis.flatMap((quasi, at) => {
+          const hole = node.expressions[at]
+          return [[quasi.value.cooked ?? quasi.value.raw], ...(hole ? [part(hole)] : [])]
+        }),
+      )
+    if (node?.type === "BinaryExpression")
+      return node.operator === "+" ? product([part(node.left), part(node.right)]) : undefined
+    if (node?.type === "Identifier") {
+      const { name } = node
+      if (seen.has(name)) return undefined
+      return bound.get(name)?.flatMap((init) => texts(init, new Set([...seen, name])) ?? [UNKNOWN])
+    }
+    if (node?.type === "CallExpression") {
+      const { callee } = node
+      if (callee.type !== "MemberExpression" || nameOf(callee.property) !== "join") return undefined
+      const held = callee.object
+      const lists = held.type === "Identifier" ? (bound.get(held.name) ?? []) : [held]
+      const [separator] = node.arguments
+      return lists.flatMap((list) =>
+        list.type !== "ArrayExpression"
+          ? []
+          : (separator ? part(separator) : [","]).map((between) =>
+              list.elements
+                .map((element) =>
+                  element === null || element.type === "SpreadElement"
+                    ? UNKNOWN
+                    : (part(element)[0] ?? UNKNOWN),
+                )
+                .join(between),
+            ),
+      )
+    }
+    if (
+      node?.type === "ParenthesizedExpression" ||
+      node?.type === "TSAsExpression" ||
+      node?.type === "TSSatisfiesExpression" ||
+      node?.type === "TSNonNullExpression"
+    )
+      return texts(node.expression, seen)
+    return undefined
+  }
+  return (node) => texts(node, new Set()) ?? []
+}
+
+const calledName = (call: CallExpression): string | undefined =>
+  call.callee.type === "MemberExpression" ? nameOf(call.callee.property) : nameOf(call.callee)
+
+function spawnerNames(facts: Facts): Set<string> {
+  const names = new Set(SPAWNERS)
+  for (const declaration of facts.imports)
+    if (SPAWNING_MODULE.test(declaration.source.value))
+      for (const specifier of declaration.specifiers)
+        if (specifier.type === "ImportSpecifier" && SPAWNERS.has(nameOf(specifier.imported) ?? ""))
+          names.add(specifier.local.name)
+  for (const { id, init } of facts.declared) {
+    if (id.type === "ObjectPattern")
+      for (const property of id.properties)
+        if (property.type === "Property" && SPAWNERS.has(nameOf(property.key) ?? ""))
+          for (const name of bindings(property.value)) names.add(name)
+    const read = init.type === "MemberExpression" ? nameOf(init.property) : nameOf(init)
+    if (id.type === "Identifier" && SPAWNERS.has(read ?? "")) names.add(id.name)
+  }
+  return names
+}
+
+/** The app starts from the fixtures alone: a spec that starts Electron itself has no mock keychain, start gate or focus guard. */
 const launchesElectron = (file: string, source: string) =>
-  scan(file, source, (report) => ({
-    ImportSpecifier(node) {
-      if (nameOf(node.imported) === "_electron") report(node.start, "imports _electron")
-    },
-    MemberExpression(node) {
-      if (nameOf(node.property) === "_electron") report(node.start, "reads _electron")
-    },
-    Property(node) {
-      if (nameOf(node.key) === "_electron") report(node.start, "takes _electron out of a module")
-    },
-  }))
+  scan(file, source, (report, facts) => {
+    const textsOf = textEvaluator(facts)
+    const named = (node: Node | null | undefined, computed: boolean) =>
+      nameOf(node) === "_electron" || (computed && textsOf(node).includes("_electron"))
+    const isElectron = (node: Node | null | undefined) =>
+      textsOf(node).some((text) => ELECTRON_PACKAGE.test(text))
+
+    const spawners = spawnerNames(facts)
+    const spawns =
+      facts.calls.some((call) => spawners.has(calledName(call) ?? "")) ||
+      facts.tagged.some(
+        ({ tag }) =>
+          nameOf(tag) === "$" || (tag.type === "MemberExpression" && nameOf(tag.property) === "$"),
+      )
+    if (spawns) {
+      const takes = (offset: number) =>
+        report(offset, "takes the electron package's binary in a file that starts a process")
+      for (const declaration of facts.imports)
+        if (
+          ELECTRON_PACKAGE.test(declaration.source.value) &&
+          declaration.importKind !== "type" &&
+          declaration.specifiers.some(
+            (specifier) => specifier.type !== "ImportSpecifier" || specifier.importKind !== "type",
+          )
+        )
+          takes(declaration.start)
+      for (const call of facts.calls)
+        if (
+          (call.callee.type === "Identifier" || call.callee.type === "CallExpression") &&
+          isElectron(call.arguments[0])
+        )
+          takes(call.start)
+      for (const load of facts.dynamicImports) if (isElectron(load.source)) takes(load.start)
+    }
+
+    return {
+      ImportSpecifier(node) {
+        if (nameOf(node.imported) === "_electron") report(node.start, "imports _electron")
+      },
+      ExportSpecifier(node) {
+        if (nameOf(node.local) === "_electron") report(node.start, "exports _electron")
+      },
+      ExportAllDeclaration(node) {
+        if (PLAYWRIGHT_PACKAGE.test(node.source.value))
+          report(node.start, "exports all of Playwright, _electron too")
+      },
+      MemberExpression(node) {
+        if (named(node.property, node.computed)) report(node.start, "reads _electron")
+      },
+      Property(node) {
+        if (named(node.key, node.computed)) report(node.start, "takes _electron out of a module")
+      },
+    }
+  })
 
 /** A test server that names no host binds every interface of the machine. */
 const listensBeyondLoopback = (file: string, source: string) =>
-  scan(file, source, (report) => ({
-    CallExpression(call) {
-      const { callee } = call
-      if (callee.type !== "MemberExpression") return
-      const [first, second] = call.arguments
-      const named = (options: typeof first, key: string) =>
-        options?.type === "ObjectExpression" &&
-        options.properties.some(
-          (property) =>
-            property.type === "Property" &&
-            nameOf(property.key) === key &&
-            isText(property.value, LOOPBACK),
+  scan(file, source, (report, facts) => {
+    const buns = new Set(["Bun"])
+    const serves = new Set<string>()
+    for (const declaration of facts.imports)
+      if (declaration.source.value === "bun")
+        for (const specifier of declaration.specifiers)
+          if (specifier.type !== "ImportSpecifier") buns.add(specifier.local.name)
+          else if (nameOf(specifier.imported) === "serve") serves.add(specifier.local.name)
+    const isBun = (node: Node): boolean =>
+      (node.type === "Identifier" && buns.has(node.name)) ||
+      (node.type === "MemberExpression" && nameOf(node.property) === "Bun")
+    for (const { id, init } of facts.declared) {
+      if (isBun(init)) for (const name of takenFrom(id, "serve")) serves.add(name)
+      if (id.type === "Identifier" && init.type === "MemberExpression")
+        if (nameOf(init.property) === "serve" && isBun(init.object)) serves.add(id.name)
+    }
+
+    return {
+      CallExpression(call) {
+        const { callee } = call
+        const [first, second] = call.arguments
+        const named = (options: typeof first, key: string) =>
+          options?.type === "ObjectExpression" &&
+          options.properties.some(
+            (property) =>
+              property.type === "Property" &&
+              nameOf(property.key) === key &&
+              isText(property.value, LOOPBACK),
+          )
+        if (
+          callee.type === "MemberExpression" &&
+          nameOf(callee.property) === "listen" &&
+          !isText(second, LOOPBACK) &&
+          !named(first, "host")
         )
-      if (
-        nameOf(callee.property) === "listen" &&
-        !isText(second, LOOPBACK) &&
-        !named(first, "host")
-      )
-        report(call.start, `listens without the host ${LOOPBACK}`)
-      if (
-        nameOf(callee.property) === "serve" &&
-        nameOf(callee.object) === "Bun" &&
-        !named(first, "hostname")
-      )
-        report(call.start, `serves without the hostname ${LOOPBACK}`)
-    },
-  }))
+          report(call.start, `listens without the host ${LOOPBACK}`)
+        const serving =
+          callee.type === "MemberExpression"
+            ? nameOf(callee.property) === "serve" && isBun(callee.object)
+            : callee.type === "Identifier" && serves.has(callee.name)
+        if (serving && !named(first, "hostname"))
+          report(call.start, `serves without the hostname ${LOOPBACK}`)
+      },
+    }
+  })
 
-const isOutputRead = (node: Argument): boolean => {
-  const read = node.type === "CallExpression" ? node.callee : node
-  return (
-    nameOf(read) === "output" ||
-    (read.type === "MemberExpression" && nameOf(read.property) === "output")
-  )
-}
-
-const textOf = (node: Argument): string | undefined => {
-  if (node.type === "Literal") return typeof node.value === "string" ? node.value : undefined
-  if (node.type !== "TemplateLiteral") return undefined
-  return node.quasis.map(({ value }) => value.cooked ?? value.raw).join("\u0000")
-}
+const holdsLines = (texts: ReadonlyArray<string>) =>
+  texts.some((text) => text.replace(/\n$/u, "").includes("\n"))
 
 /** output() has Chromium's own lines between main's, so a line break inside the text it must hold is for mainOutput() to read. */
 const expectsLinesTogetherFromOutput = (file: string, source: string) =>
-  scan(file, source, (report) => ({
-    CallExpression(call) {
-      const { callee } = call
-      if (callee.type !== "MemberExpression" || nameOf(callee.property) !== "toContain") return
-      let subject = callee.object
-      while (subject.type === "MemberExpression") subject = subject.object
-      if (subject.type !== "CallExpression") return
-      const asked = subject.callee
-      const expects =
-        nameOf(asked) === "expect" ||
-        (asked.type === "MemberExpression" &&
-          nameOf(asked.object) === "expect" &&
-          nameOf(asked.property) === "poll")
-      const read = subject.arguments[0]
-      const wanted = call.arguments[0]
-      if (!expects || read === undefined || wanted === undefined) return
-      const text = textOf(wanted)
-      if (isOutputRead(read) && text !== undefined && text.replace(/\n$/u, "").includes("\n"))
-        report(call.start, "expects two lines of output() together: read mainOutput()")
-    },
-  }))
+  scan(file, source, (report, facts) => {
+    const outputs = derivedNames(facts, ["output", ...takenOut(facts, "output")])
+    const textsOf = textEvaluator(facts)
+    const message = "expects two lines of output() together: read mainOutput()"
+    return {
+      CallExpression(call) {
+        const { callee } = call
+        if (callee.type !== "MemberExpression") return
+        const method = nameOf(callee.property)
+        const wanted = call.arguments[0]
+        if (wanted === undefined || !holdsLines(textsOf(wanted))) return
+        if (method === "includes" && mentions(facts, callee.object, outputs))
+          report(call.start, message)
+        if (method !== "toContain") return
+        let subject = callee.object
+        while (subject.type === "MemberExpression") subject = subject.object
+        if (subject.type !== "CallExpression") return
+        const asked = subject.callee
+        const expects =
+          nameOf(asked) === "expect" ||
+          (asked.type === "MemberExpression" &&
+            nameOf(asked.object) === "expect" &&
+            ["poll", "soft"].includes(nameOf(asked.property) ?? ""))
+        const read = subject.arguments[0]
+        if (expects && read !== undefined && mentions(facts, read, outputs))
+          report(call.start, message)
+      },
+    }
+  })
 
 describe("the e2e specs' launch", () => {
-  it("is found where _electron is imported, read from a module or taken out of one, and not where a parameter is named so", () => {
+  it("is found where _electron is imported, exported, read from a module by any spelling or taken out of one, and not where a parameter is named so", () => {
     const named = `import { _electron as electron, expect } from "@playwright/test"`
     expect(launchesElectron("a.ts", named)).toEqual(["a.ts:1: imports _electron"])
     expect(launchesElectron("a.ts", "const app = await pw._electron.launch()")).toEqual([
@@ -130,7 +405,57 @@ describe("the e2e specs' launch", () => {
     expect(launchesElectron("a.ts", 'const { _electron } = require("playwright")')).toEqual([
       "a.ts:1: takes _electron out of a module",
     ])
+    for (const source of [
+      "pw[`_electron`].launch()",
+      'pw["_electron"].launch()',
+      'const key = "_electron"\npw[key].launch()',
+      'const key = "_elec" + "tron"\npw[key].launch()',
+      'const { [`_electron`]: electron } = require("playwright")',
+    ])
+      expect(launchesElectron("a.ts", source), source).toHaveLength(1)
+    for (const source of [
+      'export { _electron } from "@playwright/test"',
+      'export { _electron as electron } from "playwright"',
+      "export { _electron }",
+    ])
+      expect(launchesElectron("a.ts", source), source).toEqual(["a.ts:1: exports _electron"])
+    for (const source of ['export * from "@playwright/test"', 'export * from "playwright-core"'])
+      expect(launchesElectron("a.ts", source), source).toEqual([
+        "a.ts:1: exports all of Playwright, _electron too",
+      ])
     expect(launchesElectron("a.ts", "app.evaluate((_electron, pem) => pem)")).toEqual([])
+    expect(launchesElectron("a.ts", 'export * from "./fixtures.ts"')).toEqual([])
+  })
+
+  it("is found where a file takes the electron package's binary and starts a process, by any spelling of either", () => {
+    const takes = (source: string) => launchesElectron("a.ts", source).map((line) => line.slice(5))
+    const TAKES = "takes the electron package's binary in a file that starts a process"
+    for (const source of [
+      'import { createRequire } from "node:module"\nconst bin = createRequire(import.meta.url)("electron")\nspawn(bin, ["."])',
+      'const bin = createRequire(import.meta.url)("electron")\nspawn(bin, ["."])',
+      'const require = createRequire(import.meta.url)\nexecFileSync(require("electron"), ["."])',
+      'const bin: unknown = require("electron")\nBun.spawn([bin as string, "."])',
+      'const bin = require("electron")\nBun.spawnSync({ cmd: [bin, "."] })',
+      'import electron from "electron"\nspawn(electron, ["."])',
+      'import * as electron from "electron"\nrequire("node:child_process").exec(`${electron} .`)',
+      'const { spawn: go } = require("node:child_process")\nconst bin = require("electron")\ngo(bin)',
+      'import { spawn as go } from "node:child_process"\nconst bin = require("electron")\ngo(bin)',
+      'import { fork } from "bun"\nconst bin = require("electron")\nfork(bin)',
+      'const { default: bin } = await import("electron")\nBun.$`${bin} .`',
+      'const bin = require("electron")\nconst run = child_process.spawn\nrun(bin)',
+      'const bin = require("electron/index.js")\nspawn(bin)',
+      'const name = "electron"\nconst bin = require(name)\nspawn(bin)',
+    ])
+      expect(takes(source), source).toEqual([expect.stringContaining(TAKES)])
+    for (const source of [
+      'import { app } from "electron"\napp.quit()',
+      'const bin = require("electron")\nconsole.log(bin)',
+      'import type { Rectangle } from "electron"\nspawn("git", [])',
+      'import { type Rectangle } from "electron"\nspawn("git", [])',
+      'const bin = require("playwright")\nspawn("git", [])',
+      'import "electron"\nspawn("git", [])',
+    ])
+      expect(takes(source), source).toEqual([])
   })
 
   const specs = trackedText(ROOT).filter(([file]) => file.startsWith("e2e/") && CODE.test(file))
@@ -146,20 +471,31 @@ describe("the e2e specs' launch", () => {
     ).toEqual([])
   })
 
-  it("finds the launch in e2e/fixtures.ts, so it is not reading nothing", () => {
+  it("finds both launches in e2e/fixtures.ts, so it is not reading nothing", () => {
     const fixtures = specs.find(([file]) => file === FIXTURES)
-    expect(launchesElectron(FIXTURES, fixtures?.[1] ?? "").length).toBeGreaterThan(0)
+    const found = launchesElectron(FIXTURES, fixtures?.[1] ?? "")
+    expect(found.some((line) => line.endsWith("imports _electron"))).toBe(true)
+    expect(found.some((line) => line.includes("takes the electron package's binary"))).toBe(true)
   })
 })
 
 describe("the e2e test servers", () => {
-  it("are found where listen or Bun.serve names no loopback host", () => {
+  it("are found where listen or Bun.serve names no loopback host, by any way to reach Bun.serve", () => {
     for (const source of [
       "server.listen(0, resolve)",
       "server.listen(0)",
       'server.listen(0, "0.0.0.0", resolve)',
       "server.listen({ port: 0 })",
+      "server[`listen`](0)",
       "Bun.serve({ port: 0, fetch })",
+      'import { serve } from "bun"\nserve({ port: 0, fetch })',
+      'import { serve as start } from "bun"\nstart({ port: 0, fetch })',
+      'import * as bun from "bun"\nbun.serve({ port: 0, fetch })',
+      'import bun from "bun"\nbun.serve({ port: 0, fetch })',
+      "const { serve } = Bun\nserve({ port: 0, fetch })",
+      "const { serve: start } = globalThis.Bun\nstart({ port: 0, fetch })",
+      "const start = Bun.serve\nstart({ port: 0, fetch })",
+      "globalThis.Bun.serve({ port: 0, fetch })",
     ])
       expect(listensBeyondLoopback("a.ts", source), source).toHaveLength(1)
     expect(listensBeyondLoopback("a.ts", "server.listen(0, '127.0.0.1', resolve)")).toEqual([])
@@ -167,6 +503,16 @@ describe("the e2e test servers", () => {
       [],
     )
     expect(listensBeyondLoopback("a.ts", 'Bun.serve({ hostname: "127.0.0.1", fetch })')).toEqual([])
+    expect(
+      listensBeyondLoopback(
+        "a.ts",
+        'import { serve } from "bun"\nserve({ hostname: "127.0.0.1", fetch })',
+      ),
+    ).toEqual([])
+    expect(listensBeyondLoopback("a.ts", 'import { serve } from "./serve.ts"\nserve(0)')).toEqual(
+      [],
+    )
+    expect(listensBeyondLoopback("a.ts", "const { serve } = stand\nserve(0)")).toEqual([])
     expect(listensBeyondLoopback("a.ts", 'const text = "server.listen(0)" // listen(0)')).toEqual(
       [],
     )
@@ -180,17 +526,36 @@ describe("the e2e test servers", () => {
 })
 
 describe("a spec that reads main's output", () => {
-  it("is found where output() is made to hold two lines together, and not for one line, a count, a poll of mainOutput or a regular expression", () => {
+  it("is found where output() is made to hold two lines together, however it is asked and however the text is made, and not for one line, a count, a poll of mainOutput or a regular expression", () => {
     for (const source of [
       "expect(output()).toContain(`first\\nsecond`)",
       'await expect.poll(output).toContain("first\\nsecond")',
       "expect(launched.output()).not.toContain(`first ${name}\\n  second`)",
+      'await expect.poll(() => output()).toContain("first\\nsecond")',
+      'await expect.poll(async () => await output(), { timeout: 5_000 }).toContain("first\\nsecond")',
+      'expect.soft(output()).toContain("first\\nsecond")',
+      'const out = output()\nexpect(out).toContain("first\\nsecond")',
+      'const { output: read } = launched\nexpect(read()).toContain("first\\nsecond")',
+      'const { output: read } = launched\nconst out = read()\nexpect(out).toContain("first\\nsecond")',
+      'const text = "first\\nsecond"\nexpect(output()).toContain(text)',
+      'expect(output()).toContain("first\\n" + "second")',
+      'expect(output()).toContain(["first", "second"].join("\\n"))',
+      'const lines = ["first", "second"]\nexpect(output()).toContain(lines.join("\\n"))',
+      'expect(output()).toContain(`first${"\\n"}second`)',
+      'expect(output().includes("first\\nsecond")).toBe(true)',
+      'expect(await output()).toContain("first\\nsecond")',
     ])
       expect(expectsLinesTogetherFromOutput("a.spec.ts", source), source).toHaveLength(1)
     for (const source of [
       'expect(output()).toContain("first\\n")',
       'expect(output()).toContain("first")',
       'await expect.poll(mainOutput).toContain("first\\nsecond")',
+      'await expect.poll(() => mainOutput()).toContain("first\\nsecond")',
+      'const out = await mainOutput()\nexpect(out).toContain("first\\nsecond")',
+      'expect.soft(files()).toContain("first\\nsecond")',
+      'const text = "first\\nsecond"\nexpect(files()).toContain(text)',
+      'expect(output()).toContain(["first", "second"].join(" "))',
+      'expect(output().includes("first")).toBe(true)',
       "expect(output()).toMatch(/first\\n[\\s\\S]*second/)",
       'expect(files()).toContain("first\\nsecond")',
     ])
