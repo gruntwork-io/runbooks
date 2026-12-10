@@ -535,7 +535,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A block that reads a key of a field that isn't a map, such as {{ .inputs.region.name }} of a string field, waits forever",
     after:
-      "A configuration error at the place it is written, naming the field, its form and its type; runbooks validate doesn't report it",
+      "A configuration error at the place it is written, naming the field, its form and its type, which the app, runbooks validate and runbooks test report when they open the runbook",
     unpinned:
       "No baseline fixture reads a key of a field (testdata/ has no {{ .inputs.X.Y }}), and no old e2e spec does. packages/core/src/engine/engine.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts test the error.",
   },
