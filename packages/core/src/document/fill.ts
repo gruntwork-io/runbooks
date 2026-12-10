@@ -1,26 +1,3 @@
-/**
- * Filling, as the block contract names it: the text a block shows, and a
- * credential block's props, with the values they read put in. It reads the
- * actions as the value grammar does (valueTemplate.ts), and evaluates, in
- * the text a block shows:
- *
- * - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value;
- * - `{{ if C }}`, `{{ else if C }}`, `{{ else }}` and `{{ end }}`, nested,
- *   C a reference, true as Go's `if` decides (`isTemplateTrue`), or `eq`
- *   or `ne` of two operands' text, a reference with no value empty in C;
- * - comments, string constants and the `{{-` and `-}}` trims.
- *
- * A sensitive value is `<redacted>`, an empty one empty (`maskOutput`), in
- * `eq` and `ne` too; a bare reference decides on the value itself, as the
- * template a block renders does. Anything else stays as written: a
- * reference with no value, any other action, and every conditional of a
- * text whose conditionals do not pair. An action left as written trims
- * nothing beside it.
- *
- * Markdown (`fillMarkdown`) is filled as the contract's Filling says: each
- * reference a hole, the author's text parsed, then each hole its value, as
- * text.
- */
 import { Redacted, Result, Schema, SchemaIssue } from "effect"
 import type { BlockId, ViewInput } from "@runbooks/blocks-core/contract"
 import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
@@ -38,12 +15,6 @@ import {
   type ValueNames,
 } from "./valueTemplate.ts"
 
-/**
- * What a fill reads: the value a reference names, `Redacted` when it is
- * sensitive, or undefined where it has none. A form's value is as the form
- * holds it (a bool, a number, a list, a map or text), so an `if` decides
- * on it as a template does; an output is text.
- */
 export interface FillSources {
   readonly input: (
     path: ReadonlyArray<string>,
@@ -51,10 +22,6 @@ export interface FillSources {
   readonly output: (block: BlockId, key: string) => OutputValue | undefined
 }
 
-/**
- * What a text a read of view data shows reads (`ViewInput`): its values and
- * outputs, each as every client may see it, a sensitive one `<redacted>`.
- */
 export const viewFillSources = (input: Pick<ViewInput, "values" | "outputs">): FillSources => ({
   input: ([name, ...keys]) =>
     name === undefined ? undefined : valueAt(input.values.get(name), keys),
@@ -63,7 +30,6 @@ export const viewFillSources = (input: Pick<ViewInput, "values" | "outputs">): F
 
 export interface Filled<A> {
   readonly value: A
-  /** Each reference left as written for want of a value, as written, in the order met. */
   readonly missing: ReadonlyArray<string>
 }
 
@@ -71,7 +37,6 @@ type Item =
   | { readonly _tag: "Text"; text: string }
   | { readonly _tag: "Action"; readonly action: TemplateAction }
 
-/** `text` filled from `sources`, its values named as `names` says. */
 export function fill(
   text: string,
   sources: FillSources,
@@ -87,11 +52,6 @@ export function fill(
   return { value, missing }
 }
 
-/**
- * `text` filled as `fill` fills it, or undefined where that would come to
- * more than `limit` characters: the fill stops before it does, so it never
- * holds more.
- */
 export function fillWithin(
   text: string,
   sources: FillSources,
@@ -102,14 +62,6 @@ export function fillWithin(
   return over ? undefined : { value, missing }
 }
 
-/**
- * The tree `fillMarkdown` made last of each text it was given, by the text
- * as written, and what it made it from: the text it parsed, which is the
- * written text with a hole for each reference, and each value put in. A
- * caller that fills the same texts again and again keeps one, so a text
- * that fills to the same is neither parsed nor put together again, and its
- * tree is the same one.
- */
 export type FilledMarkdown = Map<
   string,
   {
@@ -119,18 +71,6 @@ export type FilledMarkdown = Map<
   }
 >
 
-/**
- * `text`, the author's markdown, filled from `sources` as the tree the
- * window walks (`markdownTree`), each value text in it: a value is never
- * parsed. Undefined where the tree nests too deep to draw, the text is too
- * long to draw as markdown (`drawsAsMarkdown`), as written, or it holds more
- * references than there are holes.
- *
- * What is parsed is the text with a hole for each reference, which changes
- * only with the text the author's conditionals choose. With `kept`, a fill
- * of `text` that parses the same and has the same values gives the tree the
- * last one made.
- */
 export function fillMarkdown(
   text: string,
   sources: FillSources,
@@ -177,20 +117,11 @@ export function fillMarkdown(
   return { value: tree, missing }
 }
 
-/**
- * The characters a hole may be: the Private Use Area, which no Unicode
- * text means anything by, each one UTF-16 unit, so the parser cannot split
- * one. A hole is one the author's text does not hold.
- */
+/** Private Use Area: markdown gives it no meaning, and each is one UTF-16 unit it can't split. */
 const HOLE_FIRST = 0xe000
 const HOLE_LAST = 0xf8ff
 const HOLES = /[\ue000-\uf8ff]/g
 
-/**
- * `text` filled from `sources`, each reference's text, or its written text
- * where it has no value, as `put` gives it; `over`, and no more of it, once
- * the next part would take it past `limit` characters.
- */
 function filledWith(
   text: string,
   sources: FillSources,
@@ -224,7 +155,6 @@ function filledWith(
     else out += part
   }
   const missing: string[] = []
-  /** Each open `if`: whether its text shows, whether the `if` around it does, and whether a branch was taken. */
   const open: Array<{ shows: boolean; outer: boolean; taken: boolean }> = []
   const shows = () => open.at(-1)?.shows ?? true
   const branch = (holds: Extract<ActionHolds, { readonly _tag: "If" | "Else" | "End" }>) => {
@@ -234,7 +164,6 @@ function filledWith(
       open.push({ shows: taken, outer, taken })
       return
     }
-    // `paired` found every `else` and `end` inside an `if`.
     const at = open.at(-1)!
     if (holds._tag === "End") open.pop()
     else if (at.taken) at.shows = false
@@ -278,7 +207,6 @@ function filledWith(
   return { value: out, missing, over }
 }
 
-/** Every string in `value`, a JSON value, filled from `sources`. */
 export function fillJson(value: Schema.Json, sources: FillSources): Filled<Schema.Json> {
   const missing: string[] = []
   const walk = (at: Schema.Json): Schema.Json => {
@@ -295,13 +223,11 @@ export function fillJson(value: Schema.Json, sources: FillSources): Filled<Schem
   return { value: walk(value), missing }
 }
 
-/** A reference a block's prop left as written for want of a value: the prop, and the reference as written. */
 export interface MissingIn {
   readonly prop: string
   readonly written: string
 }
 
-/** A prop whose text still holds `{{ }}` once filled, and the first such text, filled. */
 export interface TemplatedIn {
   readonly prop: string
   readonly text: string
@@ -309,18 +235,10 @@ export interface TemplatedIn {
 
 export interface FilledProps<P> {
   readonly value: P
-  /** Each reference left as written for want of a value, in the order met. */
   readonly missing: ReadonlyArray<MissingIn>
-  /**
-   * Each prop whose references all have values, and whose text still holds
-   * `{{ }}` once filled (`isTemplateString`): an action the fill leaves as
-   * written, a constant's `{{`, or a value that holds one, which the fill
-   * puts in as text and never fills.
-   */
   readonly templated: ReadonlyArray<TemplatedIn>
 }
 
-/** The prop a block's schema refused once filled, and why, as the schema says of that prop. */
 export interface RefusedProp {
   readonly prop: string
   readonly message: string
@@ -328,11 +246,6 @@ export interface RefusedProp {
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
-/**
- * A block's props, decoded with its schema `props`, filled: encoded, each
- * string filled but those of the props `asWritten` names, and decoded
- * again. Fails naming the first prop the schema refuses filled.
- */
 export function fillProps<P>(
   props: Schema.Codec<P, unknown>,
   value: P,
@@ -342,7 +255,6 @@ export function fillProps<P>(
   const encoded = Result.flatMap(Schema.encodeUnknownResult(props)(value), (written) =>
     Schema.decodeUnknownResult(Schema.Json)(written),
   )
-  // The props decoded with this schema, so they encode with it.
   if (Result.isFailure(encoded)) return Result.fail({ prop: "", message: encoded.failure.message })
   const missing: MissingIn[] = []
   const templated: TemplatedIn[] = []
@@ -373,7 +285,6 @@ export function fillProps<P>(
   })
 }
 
-/** The first string in `value`, a JSON value, that holds `{{ }}`. */
 function templateIn(value: Schema.Json): string | undefined {
   if (typeof value === "string") return isTemplateString(value) ? value : undefined
   if (value === null || typeof value !== "object") return undefined
@@ -384,7 +295,6 @@ function templateIn(value: Schema.Json): string | undefined {
   return undefined
 }
 
-/** Whether `text` reads a value: a reference in an action, or in a condition the fill evaluates. */
 export function holdsReference(text: string): boolean {
   for (const action of templateActions(text)) {
     if (action._tag === "Unclosed") continue
@@ -396,7 +306,6 @@ export function holdsReference(text: string): boolean {
   return false
 }
 
-/** Whether a string in `value`, a JSON value, reads a value. */
 export function jsonHoldsReference(value: Schema.Json): boolean {
   if (typeof value === "string") return holdsReference(value)
   if (Array.isArray(value)) return value.some(jsonHoldsReference)
@@ -405,12 +314,6 @@ export function jsonHoldsReference(value: Schema.Json): boolean {
   return false
 }
 
-/**
- * Why the fill would leave part of `text` as written whatever its values,
- * at the index of its `{{`: an unclosed `{{`, an action it does not
- * evaluate (`Other`: a function, a pipe, another condition), or, at 0,
- * conditionals that do not pair. Undefined when it fills every part.
- */
 export function unfilledPart(
   text: string,
   names: ValueNames,
@@ -422,7 +325,6 @@ export function unfilledPart(
   return paired(itemsOf(text, names)) ? undefined : { at: 0, why: "unpaired" }
 }
 
-/** Each reference `text` reads, in an action or a condition the fill evaluates, in order. */
 export function referencesIn(text: string, names: ValueNames): ReadonlyArray<Reference> {
   return Array.from(templateActions(text, names)).flatMap((action): ReadonlyArray<Reference> => {
     if (action._tag === "Unclosed") return []
@@ -434,7 +336,6 @@ export function referencesIn(text: string, names: ValueNames): ReadonlyArray<Ref
   })
 }
 
-/** The text between actions, and each action, in order. An unclosed `{{` is text. */
 function itemsOf(text: string, names: ValueNames): Item[] {
   const items: Item[] = []
   let at = 0
@@ -447,9 +348,7 @@ function itemsOf(text: string, names: ValueNames): Item[] {
   return items
 }
 
-/** Whether the text's `if`, `else if`, `else` and `end` nest, each `else` last in its `if`. */
 function paired(items: ReadonlyArray<Item>): boolean {
-  /** For each open `if`, whether it has had its `else`. */
   const open: boolean[] = []
   for (const item of items) {
     if (item._tag !== "Action") continue
@@ -477,7 +376,6 @@ function paired(items: ReadonlyArray<Item>): boolean {
   return open.length === 0
 }
 
-/** Drops the white space beside each action evaluated that trims it, as Go does. */
 function trim(items: Item[], evaluated: (holds: ActionHolds) => boolean): void {
   for (const [i, item] of items.entries()) {
     if (item._tag !== "Action" || !evaluated(item.action.holds)) continue
@@ -490,7 +388,6 @@ function trim(items: Item[], evaluated: (holds: ActionHolds) => boolean): void {
   }
 }
 
-/** A value a template reads: `.inputs.<path>` (or a name, as `boilerplate` reads one), or `.outputs.<block>.<key>`. */
 export type Reference = Extract<ActionHolds, { readonly _tag: "Input" | "Output" }>
 
 function lookup(
@@ -502,7 +399,6 @@ function lookup(
     : sources.output(reference.block, reference.key)
 }
 
-/** A reference's value as a template prints it, a sensitive one `<redacted>`, or undefined where it has none. */
 function textOf(reference: Reference, sources: FillSources): string | undefined {
   const value = lookup(reference, sources)
   if (value === undefined) return undefined
@@ -511,12 +407,10 @@ function textOf(reference: Reference, sources: FillSources): string | undefined 
     : templateText(value)
 }
 
-/** An operand's text: a reference with no value is empty, a sensitive one `<redacted>`. */
 function operandText(operand: Operand, sources: FillSources): string {
   return operand._tag === "Constant" ? operand.text : (textOf(operand, sources) ?? "")
 }
 
-/** Whether an operand is true in an `if`, from its value in clear: a reference with no value is false. */
 function operandTrue(operand: Operand, sources: FillSources): boolean {
   if (operand._tag === "Constant") return isTemplateTrue(operand.text)
   const value = lookup(operand, sources)

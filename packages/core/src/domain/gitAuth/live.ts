@@ -1,16 +1,4 @@
-/**
- * The `git` provider's two forms (`InProcessForms`), which the entry points
- * serve in process (`@runbooks/blocks/inProcess`):
- *
- * - `gitCredentialProvider`, live, for the app and `runbooks mcp`: it
- *   checks a token against its host's API (GitHubClient, GitLabClient),
- *   signs in with GitHub's device flow, and reads gh's and glab's logins.
- * - `faceValueGitCredentialProvider`, for `runbooks test`, and for the app
- *   and `runbooks mcp` from source with the fake providers on: it takes a
- *   token from the environment or a block's values at face value and sends
- *   it nowhere, as the fakes stand in for every other provider. It reads
- *   no CLI and opens no browser.
- */
+/** The face-value provider reads no CLI, opens no browser, and sends a token nowhere. */
 import { DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type { InProcessProvider } from "../../credential/inProcess.ts"
@@ -41,17 +29,8 @@ import {
 } from "./provider.ts"
 import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
 
-/** The block's steps that try again, after a failure it can't fix itself. */
 const RETRY = "Check again or sign in again"
 
-/**
- * What a host's refusal means for the block: a kind it branches on, and
- * words for the person, quoting the error only as `quoted` lets it.
- * `secret` is what the call sent the host: the token checked, or the
- * device code polled with. A rate limit is `network`, as a host that
- * didn't answer is, with words that say to wait (`rateLimitText`): the
- * host refused the request for now, not the token.
- */
 const refusalOf =
   (provider: GitProvider, host: string, trust: Option.Option<SystemTrustShape>, secret?: string) =>
   (error: ForgeApiError): CredentialError => {
@@ -84,14 +63,6 @@ const checked = (validation: {
   expiresAt: expiryOf(validation.expiresAt),
 })
 
-/**
- * The app's `git` provider: tokens checked over the network, GitHub's
- * device flow, and gh's and glab's logins, each CLI run with the
- * provider's environment, never the app's own. A call to the host that
- * fails on a certificate no authority Runbooks trusts signed is tried once
- * more after the system's trust store is read again, where the entry point
- * gives `SystemTrust` (`withTrustReread`).
- */
 export const gitCredentialProvider: Effect.Effect<
   InProcessProvider,
   never,
@@ -103,7 +74,6 @@ export const gitCredentialProvider: Effect.Effect<
   const files = yield* FileSystem
   const { platform } = yield* Environment
   const trust = yield* Effect.serviceOption(SystemTrust)
-  /** The CLI readers' services: the app's spawner and files, and the provider's environment. */
   const asProvider = (environment: Readonly<Record<string, string>>) =>
     Layer.mergeAll(
       Layer.succeed(ProcessSpawner, spawner),
@@ -164,7 +134,6 @@ export const gitCredentialProvider: Effect.Effect<
   return makeGitProvider(services)
 })
 
-/** The face-value `git` provider: tokens at face value, sent nowhere. */
 export const faceValueGitCredentialProvider: Effect.Effect<InProcessProvider> = Effect.succeed(
   makeGitProvider({
     check: () =>

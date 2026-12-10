@@ -1,26 +1,7 @@
-/**
- * Plan summaries: what a script's OpenTofu or Terraform plans will change,
- * read from the JSON a plan's `show -json` prints, for a task's View Plan.
- *
- * Every run of a task that runs commands gets a folder named by
- * `$RUNBOOK_PLAN_DIR` (runFiles.ts). A script writes plans there as JSON:
- * Terragrunt does it for every unit of a `run --all plan` given
- * `--json-out-dir "$RUNBOOK_PLAN_DIR"`, and a single plan can be written
- * with `tofu show -json`. A Terragrunt run report written there in JSON
- * (`--report-file "$RUNBOOK_PLAN_DIR/report.json"`) adds each unit's
- * result, so a unit that failed before it planned still shows.
- *
- * Pure: the engine reads the folder (planDir.ts) and every client gets the
- * summary through the protocol, which re-exports its schema. Sensitive
- * values never leave it: a value the plan marks sensitive is summarized as
- * `sensitive: true` with no value, so the summary can go to every client
- * and be saved with the session.
- */
 import { Predicate, Schema } from "effect"
 import { cutText } from "../../cut-text.ts"
 import { nestsTooDeeply, TOO_DEEP } from "./jsonLimits.ts"
 
-/** What a plan does to one resource. */
 export const PlanAction = Schema.Literals([
   "create",
   "update",
@@ -35,32 +16,14 @@ export type PlanAction = typeof PlanAction.Type
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-/**
- * One attribute of a resource change. Values are JSON, cut to MAX_VALUE_CHARS
- * with … where cut: from the start, or where two long values first differ
- * past that, both from the same place ahead of the first difference.
- */
 export const PlanAttributeChange = Schema.Struct({
-  /** e.g. `tags.Name`, `ingress[0].cidr_blocks[1]` */
   path: Schema.String,
-  /** The value before, absent for a create, or when it was null */
   before: Schema.optionalKey(Schema.String),
-  /** The value after, absent for a delete, when it was null, or when it's unknown */
   after: Schema.optionalKey(Schema.String),
-  /** The values differ again past where they're cut */
   changesPastCut: Schema.optionalKey(Schema.Literal(true)),
-  /** The value is only known after apply */
   unknownAfter: Schema.optionalKey(Schema.Literal(true)),
-  /** The plan marks the value sensitive. Its values are left out. */
   sensitive: Schema.optionalKey(Schema.Literal(true)),
-  /** A change to this attribute is why the resource is replaced */
   forcesReplacement: Schema.optionalKey(Schema.Literal(true)),
-  /**
-   * Set on an entry of its own for an object or list that is null on one side,
-   * ahead of the entries for its leaves: `before` when it appears from null,
-   * `after` when it becomes null. OpenTofu writes the first as a create and the
-   * second as a delete, `-> null`, where a value emptied to `{}` is an update.
-   */
   nullSide: Schema.optionalKey(Schema.Literals(["before", "after"])),
 })
 export type PlanAttributeChange = typeof PlanAttributeChange.Type
@@ -68,32 +31,13 @@ export type PlanAttributeChange = typeof PlanAttributeChange.Type
 export const PlanResourceChange = Schema.Struct({
   address: Schema.String,
   action: PlanAction,
-  /** Where a moved resource was before */
   previousAddress: Schema.optionalKey(Schema.String),
-  /** The resource is also imported */
   importing: Schema.optionalKey(Schema.Literal(true)),
-  /**
-   * Why the plan takes this action, as the plan's `action_reason` gives it,
-   * e.g. `delete_because_count_index` or `replace_because_tainted`
-   */
   actionReason: Schema.optionalKey(Schema.String),
-  /**
-   * A replace creates the new object before it destroys the old one, as
-   * `create_before_destroy` does, which the plan writes as `+/-`. Absent, a
-   * replace destroys first: `-/+`.
-   */
   createBeforeDestroy: Schema.optionalKey(Schema.Literal(true)),
-  /** The attributes that change. A delete lists none. */
   attributes: Schema.Array(PlanAttributeChange),
-  /** How many changed attributes were left out past MAX_ATTRIBUTES */
   omittedAttributes: Schema.optionalKey(Count),
-  /**
-   * How many top-level attributes the change leaves as they were. Only a change
-   * with a value before and after has any: an update, a replace, an import or a
-   * move. OpenTofu's own "(N unchanged attributes hidden)" can be lower, since
-   * it always prints the attributes that identify a resource, such as id, name
-   * and tags. The panel prints none of them.
-   */
+  /** OpenTofu's unchanged count can be lower: it always prints `id`, `name` and `tags`. */
   unchangedAttributes: Schema.optionalKey(Count),
 })
 export type PlanResourceChange = typeof PlanResourceChange.Type
@@ -109,31 +53,21 @@ export const PlanCounts = Schema.Struct({
 })
 export type PlanCounts = typeof PlanCounts.Type
 
-/** A Terragrunt run report's result for a unit. */
 export const UnitResult = Schema.Literals(["succeeded", "failed", "early exit", "excluded"])
 export type UnitResult = typeof UnitResult.Type
 
 export const PlanOutputChange = Schema.Struct({ name: Schema.String, action: PlanAction })
 
 export const PlanUnit = Schema.Struct({
-  /** The unit's path relative to the plan folder, or the plan file's name */
   name: Schema.String,
-  /** Whether a plan was found for the unit */
   planned: Schema.Boolean,
-  /** The plan says planning errored partway */
   errored: Schema.optionalKey(Schema.Literal(true)),
-  /** Why the unit's plan file couldn't be read */
   error: Schema.optionalKey(Schema.String),
   counts: PlanCounts,
-  /** The resources that change, most destructive first */
   resources: Schema.Array(PlanResourceChange),
-  /** How many changed resources were left out past MAX_RESOURCES */
   omittedResources: Schema.optionalKey(Count),
-  /** The outputs that change, by name */
   outputs: Schema.Array(PlanOutputChange),
-  /** How many changed outputs were left out past MAX_OUTPUTS */
   omittedOutputs: Schema.optionalKey(Count),
-  /** From the run report, when there is one */
   result: Schema.optionalKey(UnitResult),
   reason: Schema.optionalKey(Schema.String),
   cause: Schema.optionalKey(Schema.String),
@@ -142,14 +76,8 @@ export type PlanUnit = typeof PlanUnit.Type
 
 export const PlanSummary = Schema.Struct({
   units: Schema.Array(PlanUnit),
-  /** Every unit's counts added up, those left out too */
   totals: PlanCounts,
-  /** How many units `fitPlan` left out, from the end, to fit a size */
   omittedUnits: Schema.optionalKey(Count),
-  /**
-   * The folder held more than Runbooks reads (planDir.ts), so some of it
-   * was left unread: its units may be missing.
-   */
   unread: Schema.optionalKey(Schema.Literal(true)),
 })
 export type PlanSummary = typeof PlanSummary.Type
@@ -157,20 +85,12 @@ export type PlanSummary = typeof PlanSummary.Type
 const MAX_RESOURCES = 500
 const MAX_ATTRIBUTES = 100
 const MAX_VALUE_CHARS = 300
-/** A unit's outputs listed; the rest are counted. */
 const MAX_OUTPUTS = 500
-/**
- * Each text a plan or a run report gives that nothing else bounds: a unit's
- * name, a resource's address, an attribute's path, an output's name, a
- * reason, a cause. Values are cut to MAX_VALUE_CHARS.
- */
 const MAX_TEXT_CHARS = 4096
 
-/** `text`, cut to MAX_TEXT_CHARS with … in the last place, as a value is cut. */
 const bounded = (text: string): string =>
   text.length <= MAX_TEXT_CHARS ? text : `${cutText(text, MAX_TEXT_CHARS - 1)}…`
 
-/** Counts are built up as a plan is read, then given as `PlanCounts`. */
 type Counting = { -readonly [K in keyof PlanCounts]: number }
 
 export const emptyCounts = (): Counting => ({
@@ -183,7 +103,6 @@ export const emptyCounts = (): Counting => ({
   move: 0,
 })
 
-/** Whether `counts` has any change in it. */
 export function hasChanges(counts: PlanCounts): boolean {
   return Object.values(counts).some((n) => n > 0)
 }
@@ -212,7 +131,6 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 const isObject = Predicate.isObject
 
-/** Whether `value` is the JSON a plan's `show -json` prints. */
 export function isPlanJson(value: unknown): value is { readonly [key: string]: unknown } {
   return (
     isObject(value) &&
@@ -221,10 +139,6 @@ export function isPlanJson(value: unknown): value is { readonly [key: string]: u
   )
 }
 
-/**
- * The action a change's `actions` list stands for, or null for a no-op.
- * OpenTofu lists a replace as delete and create, in either order.
- */
 function actionOf(actions: unknown): PlanAction | null {
   if (!Array.isArray(actions)) return null
   const set = new Set(actions)
@@ -237,7 +151,6 @@ function actionOf(actions: unknown): PlanAction | null {
   return null
 }
 
-/** Most destructive first, so a delete is never below the fold. */
 const ACTION_ORDER: Record<PlanAction, number> = {
   delete: 0,
   replace: 1,
@@ -249,11 +162,6 @@ const ACTION_ORDER: Record<PlanAction, number> = {
   read: 7,
 }
 
-/**
- * Whether the mask (`before_sensitive`, `after_unknown`, ...) marks `path`:
- * the mask mirrors the value, with `true` where it applies, at a leaf or over
- * a whole subtree.
- */
 function marked(mask: unknown, path: readonly (string | number)[]): boolean {
   let node = mask
   for (const key of path) {
@@ -272,15 +180,9 @@ function marksAny(mask: unknown): boolean {
   return false
 }
 
-/**
- * Whether the value at `path` is, or has in it, something the mask marks.
- * A value shown whole (one only known after apply on the other side, say) is
- * hidden whole when any part of it is sensitive.
- */
 const marksAnyAt = (mask: unknown, path: readonly (string | number)[]): boolean =>
   marked(mask, path) || marksAny(maskAt(mask, path))
 
-/** The part of a mask at `path`, or undefined when it has none there. */
 function maskAt(mask: unknown, path: readonly (string | number)[]): unknown {
   let node = mask
   for (const key of path) {
@@ -291,13 +193,8 @@ function maskAt(mask: unknown, path: readonly (string | number)[]): unknown {
   return node
 }
 
-/** A key that can follow a dot in a path, as an attribute or a plain map key can. */
 const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/
 
-/**
- * `tags.Name`, `ingress[0].cidr_blocks[1]`. A map key that isn't a plain name
- * is quoted, so a dot in it doesn't read as nesting: `tags["k8s.io/role"]`.
- */
 const formatPath = (path: readonly (string | number)[]): string => bounded(formatPathWhole(path))
 
 const formatPathWhole = (path: readonly (string | number)[]): string =>
@@ -313,10 +210,8 @@ const formatPathWhole = (path: readonly (string | number)[]): string =>
     )
     .join("")
 
-/** How much of a long value a cut keeps ahead of its first difference from the other side. */
 const CUT_LEAD = 60
 
-/** Where two texts first differ, or 0 when there's only one. */
 function firstDifference(a: string | undefined, b: string | undefined): number {
   if (a === undefined || b === undefined) return 0
   let i = 0
@@ -324,10 +219,6 @@ function firstDifference(a: string | undefined, b: string | undefined): number {
   return i
 }
 
-/**
- * Where each text's change ends, past `from`: the texts are the same from
- * there to the end.
- */
 function changeEnds(a: string, b: string, from: number): [number, number] {
   let i = a.length
   let j = b.length
@@ -338,10 +229,6 @@ function changeEnds(a: string, b: string, from: number): [number, number] {
   return [i, j]
 }
 
-/**
- * `at`, or the nearest place before it where a cut keeps an escape such as
- * `\n` or `é`, and a character outside the BMP, whole.
- */
 function cutPoint(text: string, at: number): number {
   if (at >= text.length) return text.length
   for (let i = text.indexOf("\\"); i !== -1 && i < at;) {
@@ -349,12 +236,10 @@ function cutPoint(text: string, at: number): number {
     if (at < end) return i
     i = text.indexOf("\\", end)
   }
-  // A low surrogate: its high one is just before it.
   const code = text.charCodeAt(at)
   return code >= 0xdc00 && code <= 0xdfff ? at - 1 : at
 }
 
-/** `text` from `start`, MAX_VALUE_CHARS of it at most, with … where it's cut, and where it ends. */
 function cutFrom(text: string, start: number): { text: string; end: number } {
   if (start === 0 && text.length <= MAX_VALUE_CHARS) return { text, end: text.length }
   const from = cutPoint(text, start)
@@ -365,13 +250,6 @@ function cutFrom(text: string, start: number): { text: string; end: number } {
   }
 }
 
-/**
- * A value's JSON before and after, cut to MAX_VALUE_CHARS where either is
- * longer, with … where cut. Both are cut from the start, unless they first
- * differ too far in for that to show it: then both are cut from the same
- * place, CUT_LEAD characters ahead of the difference, so they line up.
- * `changesPastCut` says they differ again past what the cut shows.
- */
 function cutValues(
   before: string | undefined,
   after: string | undefined,
@@ -390,11 +268,6 @@ function cutValues(
   return { before: cutBefore?.text, after: cutAfter?.text, changesPastCut }
 }
 
-/**
- * The leaves of `before` and `after` that differ, by path. An object or array
- * on one side only, or an empty one, is a leaf. A sensitive subtree is one
- * leaf, so nothing in it is compared or kept.
- */
 function diffLeaves(
   before: Json | undefined,
   after: Json | undefined,
@@ -424,7 +297,6 @@ function diffLeaves(
     typeof before === "object" &&
     typeof after === "object" &&
     Array.isArray(before) === Array.isArray(after)
-  // A container on one side only is compared by its leaves too, against nothing.
   const unknownPart = maskAt(masks.afterUnknown, path) as Json | undefined
   const oneSidedContainer =
     !sensitive &&
@@ -434,8 +306,6 @@ function diffLeaves(
         (before === undefined || before === null)))
 
   if (bothContainers || oneSidedContainer) {
-    // An object or list that is null on one side is a create or a delete as a
-    // whole, not an update of its parts.
     const nullSide =
       oneSidedContainer && path.length > 0
         ? before === null
@@ -452,8 +322,7 @@ function diffLeaves(
       })
     }
     const keys = new Set<string | number>()
-    // A value only known after apply is missing from `after`; its key is
-    // only in the after_unknown mask.
+    // A value only known after apply is missing from `after`: its key is only in after_unknown.
     for (const side of [before, after, unknownPart]) {
       if (Array.isArray(side)) side.forEach((_, i) => keys.add(i))
       else if (isObject(side)) Object.keys(side).forEach((k) => keys.add(k))
@@ -474,8 +343,6 @@ function diffLeaves(
     return
   }
 
-  // This value is shown whole. If any part of it is sensitive, all of it is
-  // hidden.
   if (
     !sensitive &&
     ((isContainer(before) && marksAnyAt(masks.beforeSensitive, path)) ||
@@ -490,13 +357,10 @@ function diffLeaves(
     return
   }
 
-  // Compared whole: two long values can differ only past where they're cut.
   const beforeJson = before === undefined || before === null ? undefined : JSON.stringify(before)
   const afterJson =
     unknownAfter || after === undefined || after === null ? undefined : JSON.stringify(after)
   if (!unknownAfter && beforeJson === afterJson) return
-  // A value the plan doesn't mark can still hold a sensitive one: OpenTofu
-  // loses the mark when a resource copies it into another attribute.
   const holdsSecret = [beforeJson, afterJson].some(
     (text) => text !== undefined && masks.secrets.some((secret) => text.includes(secret)),
   )
@@ -514,18 +378,12 @@ function diffLeaves(
   })
 }
 
-/**
- * How many top-level attributes are the same before and after: set on both
- * sides, equal, and not only known after apply. The panel leaves these out
- * and says how many.
- */
 function countUnchanged(before: unknown, after: unknown, afterUnknown: unknown): number {
   if (!isObject(before) || !isObject(after)) return 0
   let count = 0
   for (const [key, value] of Object.entries(before)) {
     const next = after[key]
     if (value === null || value === undefined || next === null || next === undefined) continue
-    // Not an object with something in it that's only known after apply.
     if (marksAnyAt(afterUnknown, [key])) continue
     if (JSON.stringify(value) === JSON.stringify(next)) count++
   }
@@ -538,10 +396,8 @@ const isContainer = (value: Json | undefined): boolean =>
 const isNonEmptyContainer = (value: Json | undefined): boolean =>
   (Array.isArray(value) && value.length > 0) || (isObject(value) && Object.keys(value).length > 0)
 
-/** Shorter values aren't looked for in others: they'd match by chance. */
 const MIN_SECRET_CHARS = 4
 
-/** The scalar values in `value` that `mask` marks, as their JSON writes them, unquoted. */
 function collectMarked(value: unknown, mask: unknown, out: Set<string>): void {
   if (mask === true) {
     const walk = (v: unknown): void => {
@@ -569,10 +425,6 @@ const arrayAt = (value: { readonly [key: string]: unknown }, key: string): reado
   return Array.isArray(at) ? at : []
 }
 
-/**
- * Every value the plan marks sensitive: in a resource's before or after, or
- * a root module variable declared sensitive.
- */
 function sensitiveValues(plan: { readonly [key: string]: unknown }): string[] {
   const out = new Set<string>()
   for (const rc of arrayAt(plan, "resource_changes")) {
@@ -591,7 +443,6 @@ function sensitiveValues(plan: { readonly [key: string]: unknown }): string[] {
   return [...out]
 }
 
-/** The elements of `value` that are paths: arrays of keys. */
 const pathsIn = (value: unknown): (readonly (string | number)[])[] =>
   Array.isArray(value)
     ? value.filter(
@@ -638,13 +489,12 @@ function resourceChange(
       pathsIn(change["replace_paths"]),
     )
   }
-  // An attribute that forces the replacement comes first.
   attributes.sort((a, b) => Number(!!b.forcesReplacement) - Number(!!a.forcesReplacement))
   const actionReason =
     typeof rc["action_reason"] === "string" && rc["action_reason"]
       ? bounded(rc["action_reason"])
       : undefined
-  // A replace's actions are in the order OpenTofu takes them.
+  // OpenTofu lists a replace's actions in its order: `create` first is create_before_destroy.
   const createBeforeDestroy =
     action === "replace" && Array.isArray(actions) && actions[0] === "create"
   const unchangedAttributes = countUnchanged(
@@ -669,22 +519,11 @@ function resourceChange(
   }
 }
 
-/**
- * A value of the parsed plan, as JSON: what `JSON.parse` gave, so nothing
- * in it is anything but JSON. An absent one is null, as the plan writes a
- * value that isn't there.
- */
 const asJson = (value: unknown): Json => (value === undefined ? null : (value as Json))
 
-/** Whether `path` is inside `parent`: `a.b` and `a[0]` are in `a`. */
 const isInside = (path: string, parent: string): boolean =>
   path.startsWith(`${parent}.`) || path.startsWith(`${parent}[`)
 
-/**
- * The first MAX_ATTRIBUTES attributes. A marker for a value that is null on
- * one side, whose parts were all cut, is left out with them, so the count of
- * those left out has it too: kept, it would print as nothing.
- */
 function withinMaxAttributes(
   attributes: readonly PlanAttributeChange[],
 ): readonly PlanAttributeChange[] {
@@ -713,11 +552,6 @@ function countsOf(resources: readonly PlanResourceChange[]): PlanCounts {
   return counts
 }
 
-/**
- * The summary of one unit's plan, given the JSON `show -json` printed for
- * it: a unit with an error when the plan nests deeper than `MAX_JSON_DEPTH`,
- * which the reading below recurses through.
- */
 export function summarizePlan(name: string, plan: { readonly [key: string]: unknown }): PlanUnit {
   if (nestsTooDeeply(plan)) return unreadUnit(name, TOO_DEEP)
   const secrets = sensitiveValues(plan)
@@ -759,7 +593,6 @@ export interface ReportEntry {
 
 const isUnitResult = Schema.is(UnitResult)
 
-/** An entry of a Terragrunt run report, as it is written. */
 interface ReportItem {
   readonly Name: string
   readonly Result: UnitResult
@@ -777,16 +610,9 @@ const entryOf = ({ Name, Result, Reason, Cause }: ReportItem): ReportEntry => ({
   ...(typeof Cause === "string" && Cause ? { cause: bounded(Cause) } : {}),
 })
 
-/**
- * The entries of a Terragrunt run report in JSON (schema run/report), made
- * one at a time as they are read, or null when `items` aren't one: each
- * is read before the first is made, and none is kept.
- */
 function reportEntries(items: () => Iterable<unknown>): Iterable<ReportEntry> | null {
   let any = false
   let allEntries = true
-  // Every item is read, a chunk at a time, though one that isn't an entry settles it: a list
-  // that isn't JSON past it throws, and is shown as not JSON, as one parsed whole is.
   for (const item of items()) {
     if (!isReportItem(item)) allEntries = false
     any = true
@@ -799,54 +625,31 @@ function reportEntries(items: () => Iterable<unknown>): Iterable<ReportEntry> | 
   }
 }
 
-/**
- * The entries of a Terragrunt run report in JSON (schema run/report), or null
- * when `value` isn't one.
- */
 export function parseRunReport(value: unknown): ReportEntry[] | null {
   const entries = Array.isArray(value) ? reportEntries(() => value) : null
   return entries === null ? null : [...entries]
 }
 
-/** A JSON file found in the plan folder. */
 export interface PlanDirFile {
-  /** Its path relative to the plan folder, with `/` separators */
   readonly relativePath: string
-  /**
-   * Its parsed JSON; its items, for a JSON list too long to parse whole
-   * (jsonList.ts), which a run report is; or why it couldn't be read
-   */
   readonly content:
     | { readonly json: unknown }
     | { readonly items: () => Iterable<unknown> }
     | { readonly error: string }
 }
 
-/** Why a file that is not JSON couldn't be read. */
 export const NOT_JSON = "The file isn't valid JSON."
 
-/**
- * The name a plan file stands for: the folder it's in, as Terragrunt's
- * `--json-out-dir` mirrors each unit's path, or for a file at the top, its
- * name without `.json`.
- */
 export function unitNameOf(relativePath: string): string {
   const slash = relativePath.lastIndexOf("/")
   return bounded(slash >= 0 ? relativePath.slice(0, slash) : relativePath.replace(/\.json$/i, ""))
 }
 
-/**
- * What one file of the plan folder gives: a unit for a plan, or one that
- * couldn't be read; the entries of a run report; or nothing, for JSON that
- * is neither. A file is summarized as soon as it is read, so the folder
- * holds one file's parse at a time, and `mergeFileSummaries` joins what each gave.
- */
 export type FileSummary =
   | { readonly _tag: "Unit"; readonly unit: PlanUnit }
   | { readonly _tag: "Report"; readonly entries: Iterable<ReportEntry> }
   | { readonly _tag: "Neither" }
 
-/** What `file` gives (`FileSummary`). */
 export function summarizeFile(file: PlanDirFile): FileSummary {
   const name = unitNameOf(file.relativePath)
   const { content } = file
@@ -856,7 +659,6 @@ export function summarizeFile(file: PlanDirFile): FileSummary {
       const entries = reportEntries(content.items)
       return entries === null ? { _tag: "Neither" } : { _tag: "Report", entries }
     } catch {
-      // A chunk of the list that isn't JSON: the list's text is checked here, not before.
       return { _tag: "Unit", unit: unreadUnit(name, NOT_JSON) }
     }
   }
@@ -866,7 +668,6 @@ export function summarizeFile(file: PlanDirFile): FileSummary {
   return entries === null ? { _tag: "Neither" } : { _tag: "Report", entries }
 }
 
-/** A unit, and the length of its JSON. */
 interface Sized {
   readonly unit: PlanUnit
   readonly size: number
@@ -874,26 +675,14 @@ interface Sized {
 
 const sized = (unit: PlanUnit): Sized => ({ unit, size: JSON.stringify(unit).length })
 
-/**
- * The most JSON a folder's units hold while its files are read
- * (`mergingFileSummaries`): 4 MiB, four times the 1 MiB a run keeps
- * (`LIMITS.maxPlanChars`). A unit of 500 resources of 100 short attributes
- * is 1.6 MB of JSON and some 11 MB of heap, so a folder of 400 of them held
- * whole is 630 MB of JSON, more than a string can be (512 Mi characters),
- * and 4 GB of heap. What is cut at 4 MiB is what `fitPlan` cuts at 1 MiB,
- * made sooner and never more of it, so nothing is lost by it.
- */
+/** Four times `LIMITS.maxPlanChars`. */
 export const HELD_PLAN_CHARS = 4 * 1024 * 1024
 
-/** What a folder's files give, joined a file at a time (`mergingFileSummaries`). */
 export interface FileMerge {
-  /** Joins what one more file gave. */
   readonly add: (part: FileSummary) => void
-  /** The summary of every file added, or null when none gave a plan or a report. */
   readonly finish: () => PlanSummary | null
 }
 
-/** What a report gives a unit: its result, and its reason and cause where it has them. */
 interface FromReport {
   readonly result?: UnitResult
   readonly reason?: string
@@ -906,49 +695,17 @@ const fromReport = (entry: ReportEntry): FromReport => ({
   ...(entry.cause ? { cause: entry.cause } : {}),
 })
 
-/** The shortest JSON a unit that only a report names can be, less its name. */
 const REPORT_UNIT_CHARS = JSON.stringify({ ...unplannedUnit(""), result: "failed" }).length
 
-/**
- * The summary of every plan and report in the plan folder, as each file
- * gave it: `add` each, then `finish`. A unit a later file names again
- * takes its place; a report gives each unit it names its result, and a unit
- * of its own where no plan was written.
- *
- * The units held are cut to `heldChars` of JSON as they come: from the
- * last unit back, as `fitPlan` cuts, each unit's attributes, then its
- * resources and outputs, then whole units. A unit left out is counted
- * (`omittedUnits`), and its changes are in the totals. A report's entries
- * are joined as they come and none is kept, so a report of millions of
- * entries costs no more than its units held: one for a unit held gives it
- * its result, one for a unit a plan names and left out gives nothing, and
- * one for a unit no plan names is a unit of no changes, held or counted as
- * left out (without being made, when it sorts after what is held and the
- * units are cut to their names). The units only a report names are counted
- * each time they are left out, as one named twice is, and a report read
- * before the plan of a unit it left out counts it again.
- *
- * `fitPlan` of the result is `fitPlan` of the whole when `heldChars` is at
- * least four times its size, which is how it is used. Nearer, they can
- * differ, because a unit cut while it was the last held stays cut, though a
- * unit that comes later and sorts after it is one `fitPlan` cuts first.
- */
 export function mergingFileSummaries(heldChars: number): FileMerge {
-  /** The units held, in order by name. */
   const held: Sized[] = []
   const heldNames = new Set<string>()
-  /** The length of the held units' JSON. */
   let size = 0
-  /** Whether a held unit lists a resource or an output: if not, every cut but of whole units is made. */
   let hasDetail = false
-  /** What each unit a plan names counted, those left out among them, by name: the totals are their sum. */
   const counts = new Map<string, PlanCounts>()
-  /** The units a plan names that are left out. */
   const omittedPlans = new Set<string>()
-  /** The units only a report names that are left out. */
   let omittedReports = 0
 
-  /** Where a unit named `name` goes: after the held units that sort before it or with it. */
   const placeOf = (name: string): number => {
     let low = 0
     let high = held.length
@@ -960,7 +717,6 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
     return low
   }
 
-  /** Where the held unit named `name` is: the unit before the place a unit of that name goes. */
   const indexOf = (name: string): number => {
     for (let i = placeOf(name) - 1; i >= 0; i--) {
       const unit = held[i]?.unit
@@ -979,10 +735,8 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
     return entry
   }
 
-  /** Cuts the held units as `fitPlan` cuts them, until what is held is `heldChars` or less. */
   const shrink = (): void => {
     size = cutDetail(held, size, heldChars)
-    // Past every cut but whole units: none lists a resource or an output.
     if (size > heldChars) hasDetail = false
     while (size > heldChars) {
       const last = held.pop()
@@ -994,7 +748,6 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
     }
   }
 
-  /** Holds `unit`, in its place by name, and cuts what is held if it is past `heldChars`. */
   const hold = (unit: PlanUnit): void => {
     const entry = sized(unit)
     held.splice(placeOf(unit.name), 0, entry)
@@ -1004,7 +757,6 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
     if (size > heldChars) shrink()
   }
 
-  /** What a report has given `unit` already, to give a unit that takes its place. */
   const fromReportOf = (unit: PlanUnit): FromReport => ({
     ...(unit.result === undefined ? {} : { result: unit.result }),
     ...(unit.reason === undefined ? {} : { reason: unit.reason }),
@@ -1033,9 +785,7 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
       if (size > heldChars) shrink()
       return
     }
-    // A unit a plan names that was left out has no detail to give a result to.
     if (counts.has(name)) return
-    // Once held units are cut to their names, one that sorts after the last is the first cut.
     const last = held.at(-1)?.unit.name
     if (
       !hasDetail &&
@@ -1066,21 +816,15 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
   }
 }
 
-/** The summary of the files `parts` give, all held (`mergingFileSummaries`). */
 export function mergeFileSummaries(parts: Iterable<FileSummary>): PlanSummary | null {
   const merge = mergingFileSummaries(Number.POSITIVE_INFINITY)
   for (const part of parts) merge.add(part)
   return merge.finish()
 }
 
-/**
- * The summary of every plan and report in the plan folder, or null when
- * there's neither. JSON that is neither a plan nor a report is ignored.
- */
 export const summarizePlanDir = (files: readonly PlanDirFile[]): PlanSummary | null =>
   mergeFileSummaries(files.map(summarizeFile))
 
-/** `unit` with no resource's attributes listed, each counted. */
 function withoutAttributes(unit: PlanUnit): PlanUnit {
   if (!unit.resources.some((r) => r.attributes.length > 0)) return unit
   return {
@@ -1097,7 +841,6 @@ function withoutAttributes(unit: PlanUnit): PlanUnit {
   }
 }
 
-/** `unit` with no resource or output listed, each counted. */
 function withoutResources(unit: PlanUnit): PlanUnit {
   if (unit.resources.length === 0 && unit.outputs.length === 0) return unit
   const resources = (unit.omittedResources ?? 0) + unit.resources.length
@@ -1111,13 +854,6 @@ function withoutResources(unit: PlanUnit): PlanUnit {
   }
 }
 
-/**
- * Cuts the detail of `units`, the length of whose JSON is `size`, from the
- * last unit back until it is `maxChars` or less: each unit's attributes
- * first, then, if that is not enough, each unit's resources and outputs.
- * Gives the length they come to. Each unit is measured again only when it is
- * cut.
- */
 function cutDetail(units: Sized[], size: number, maxChars: number): number {
   for (const cut of [withoutAttributes, withoutResources]) {
     for (let i = units.length - 1; i >= 0 && size > maxChars; i--) {
@@ -1133,11 +869,6 @@ function cutDetail(units: Sized[], size: number, maxChars: number): number {
   return size
 }
 
-/**
- * What stands for a summary that couldn't be measured or cut, because its
- * JSON was longer than a string can be: one unit that says so, the totals
- * whole, and each unit counted as left out.
- */
 const unfitted = (summary: PlanSummary): PlanSummary => ({
   units: [unreadUnit("(all units)", "The plans are too large for Runbooks to summarize.")],
   totals: summary.totals,
@@ -1145,25 +876,11 @@ const unfitted = (summary: PlanSummary): PlanSummary => ({
   ...(summary.unread === true ? { unread: true as const } : {}),
 })
 
-/**
- * `summary`, its JSON at most `maxChars` characters long, as a run's view
- * and its saved run hold it. Past that, it leaves out detail from the last
- * unit back, least first: each resource's attributes, then the resources
- * and outputs, then whole units, and counts each where it went
- * (`omittedAttributes`, `omittedResources`, `omittedOutputs`,
- * `omittedUnits`). The counts and totals stay whole, so what each unit
- * changes is still told. With no room for even the totals, it gives them
- * and no unit.
- *
- * Each unit's JSON is measured once, and again only when it is cut: the
- * summary's size is theirs and the rest's, so no string is longer than one
- * unit's. A summary too large for even that gives `unfitted`.
- */
 export function fitPlan(summary: PlanSummary, maxChars: number): PlanSummary {
   try {
     return fitted(summary, maxChars)
   } catch (error) {
-    // JSON.stringify refuses a string past the engine's limit.
+    // JSON.stringify throws a RangeError for a string past the engine's length limit.
     if (error instanceof RangeError) return unfitted(summary)
     throw error
   }
@@ -1177,8 +894,6 @@ function fitted(summary: PlanSummary, maxChars: number): PlanSummary {
   size = cutDetail(units, size, maxChars)
   if (size <= maxChars) return { ...summary, units: units.map((entry) => entry.unit) }
 
-  // Whole units, from the end: each takes its JSON and a comma with it. The count of units left
-  // out is a key of the summary's own, which its size has already, where it had one.
   const omittedKey = (count: number): number => `,"omittedUnits":${count}`.length
   const allowance =
     omittedKey(summary.units.length + (summary.omittedUnits ?? 0)) -

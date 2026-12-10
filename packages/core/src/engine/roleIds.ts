@@ -1,37 +1,19 @@
-/**
- * What a credential block's role names now (`Reach`): the target its own
- * sign-in has, one its `id` gives once what it reads has a value, or none
- * yet. A role's id is read apart from the block's other props: nothing
- * waits for it, and each role waits for what its own id reads.
- */
 import { type BlockId, type ReachRole, reachIdIssue } from "@runbooks/blocks-core/contract"
 import { cutText } from "../cut-text.ts"
 import { fill, type FillSources, referencesIn } from "../document/fill.ts"
 
-/** What a role names. */
 export type RoleId =
-  /** No `id`: the target the block signed in at the level. */
   | { readonly _tag: "Own" }
   | { readonly _tag: "Known"; readonly id: string }
-  /** An optional role whose id is empty: the runbook does not need it this time. */
   | { readonly _tag: "NotNeeded" }
-  /**
-   * An id that is no target of the level: what is wrong with it, as a phrase
-   * for after the role's name, and its start, quoted, never the whole;
-   * none for an id that is empty.
-   */
+  /** An id that is no target is reported with its start quoted, never the whole. */
   | { readonly _tag: "Invalid"; readonly problem: string; readonly quoted?: string }
-  /**
-   * The id has no value yet: the blocks whose outputs it reads that have
-   * none, and the fields it reads that have none, each by its path.
-   */
   | {
       readonly _tag: "Pending"
       readonly blocks: ReadonlyArray<BlockId>
       readonly inputs: ReadonlyArray<string>
     }
 
-/** A role and what it names. */
 export interface RoleRead {
   readonly role: ReachRole
   readonly id: RoleId
@@ -39,14 +21,9 @@ export interface RoleRead {
 
 const MAX_QUOTED = 40
 
-/** The start of `id`, in quotes, with "…" where it was cut, never in half a character. */
 export const quoted = (id: string): string =>
   `"${id.length <= MAX_QUOTED ? id : `${cutText(id, MAX_QUOTED)}…`}"`
 
-/**
- * `role`'s id, filled from `sources`. An id `reachIdIssue` or `idProblem`
- * finds wrong is `Invalid` with the problem and its start, never the whole.
- */
 export function roleIdOf(
   role: ReachRole,
   sources: FillSources,

@@ -1,20 +1,10 @@
-/**
- * A validation written as Boilerplate writes one with arguments: `length(1, 64)`
- * or `regex("^[a-z]+$")`, as a string in `validations`, or as the object
- * form's `type`. Read as Boilerplate reads it: the rule is trimmed and its
- * name is case-sensitive; `min` and `max` are integers, with any spaces
- * around them; the pattern is quoted with backticks (taken as is) or double
- * quotes, inside which only `\"` and `\\` are escapes, so `\d` stays `\d`.
- */
 import { Result } from "effect"
 import { said } from "./said.ts"
 
-/** A rule with arguments, read. */
 export type RuleText =
   | { readonly kind: "length"; readonly min: number; readonly max: number }
   | { readonly kind: "regex"; readonly pattern: string }
 
-/** Which rule `text` is, and what is wrong with how it is written. */
 export interface RuleTextProblem {
   readonly kind: RuleText["kind"]
   /** A clause, with no closing period. */
@@ -31,11 +21,6 @@ function bound(which: "min" | "max", text: string): Result.Result<number, string
     : Result.fail(`${which} "${said(text)}" is too large`)
 }
 
-/**
- * `text` as a `length(min, max)` or `regex(pattern)` rule: the rule, or what
- * is wrong with it; none for any other text, which is no rule with
- * arguments.
- */
 export function parseRuleText(text: string): Result.Result<RuleText, RuleTextProblem> | undefined {
   const trimmed = text.trim()
   const argsOf = (name: string) =>
@@ -67,7 +52,6 @@ export function parseRuleText(text: string): Result.Result<RuleText, RuleTextPro
   return undefined
 }
 
-/** Boilerplate's unquoting of a `regex(...)` pattern (`parseRuleText`), or none when it isn't quoted. */
 function unquote(quoted: string): Result.Result<string, string> | undefined {
   if (quoted.length < 2) return undefined
   const opener = quoted[0]

@@ -4,10 +4,6 @@ import { Effect } from "effect"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { FileNotFoundError, FileReadError } from "../../errors/index.ts"
 
-/**
- * Runbook asset extensions mapped to their MIME types, for the Content-Type
- * of the runbook-asset:// protocol's responses.
- */
 const ASSET_CONTENT_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -28,23 +24,11 @@ const ASSET_CONTENT_TYPES: Record<string, string> = {
   ".mov": "video/quicktime",
 }
 
-/**
- * Return the MIME content-type for a filename based on its extension.
- * Falls back to `"application/octet-stream"` for unknown extensions.
- */
 export function getContentType(filename: string): string {
   const ext = path.extname(filename).toLowerCase()
   return ASSET_CONTENT_TYPES[ext] ?? "application/octet-stream"
 }
 
-/**
- * Resolve a path that may be either a file or a directory containing a
- * `runbook.mdx` file. If the path points to a directory, looks for
- * `runbook.mdx` inside it.
- *
- * Returns the resolved absolute file path, or fails with
- * `FileNotFoundError` if the runbook cannot be located.
- */
 export const resolveRunbookPath = (
   inputPath: string,
 ): Effect.Effect<string, FileNotFoundError | FileReadError, FileSystem> =>

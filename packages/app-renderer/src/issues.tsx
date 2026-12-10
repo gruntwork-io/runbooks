@@ -1,21 +1,11 @@
-/**
- * The bar that says a runbook has issues: floating under the title bar, it
- * counts the configuration errors of the runbook's misconfigured blocks and its
- * warnings, copies them, and goes to each place the page shows one, in page
- * order (Show details, then Next issue), back to the first after the last. Each
- * misconfigured block still shows its own errors in its frame (frame.tsx), and
- * the warnings their list (runbook.tsx): those are the places it goes to.
- */
 import { AlertTriangle, CheckIcon, Copy, XCircle } from "lucide-react"
 import { useRef, useState } from "react"
 import { blockErrorLine, type DocumentView, didYouMean, place } from "@runbooks/core/protocol"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { FIND_IGNORE } from "./find/matches.ts"
 
-/** The class of a misconfigured frame's list of errors (frame.tsx): a place the bar goes to. */
 export const BLOCK_ERRORS_CLASS = "block-errors"
 
-/** The class of the runbook's list of warnings (runbook.tsx): the other place the bar goes to. */
 export const WARNINGS_CLASS = "warnings"
 
 const ISSUE_PLACES = `.${WARNINGS_CLASS}, .${BLOCK_ERRORS_CLASS}`
@@ -23,7 +13,6 @@ const ISSUE_PLACES = `.${WARNINGS_CLASS}, .${BLOCK_ERRORS_CLASS}`
 interface Shown {
   readonly position: number
   readonly total: number
-  /** How many issues there were then: the count goes once that changes. */
   readonly issues: number
 }
 
@@ -37,9 +26,7 @@ function nextIndex(places: ReadonlyArray<Element>, last: Element | null): number
   return index === -1 ? 0 : index
 }
 
-/** Outlines `element` for a moment, so it stands out where it lands. */
 function flash(element: Element, error: boolean) {
-  // jsdom has no animations.
   if (typeof element.animate !== "function") return
   const outline = `3px solid var(${error ? "--color-destructive" : "--color-warning"})`
   element.animate(
@@ -57,7 +44,6 @@ export function IssuesBar({
   runbook,
 }: {
   readonly document: DocumentView
-  /** The runbook's path, which each issue's place is relative to. */
   readonly runbook: string
 }) {
   const { result, copy: copyIssues } = useCopyToClipboard()

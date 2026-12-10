@@ -2,9 +2,6 @@
 
 set -euo pipefail
 
-# Script to generate SHA256 checksums for all release files.
-# Usage: generate-checksums.sh <artifacts-directory>
-
 function main {
 	local -r bin_dir="${1:-artifacts}"
 
@@ -13,13 +10,9 @@ function main {
 		exit 1
 	fi
 
-	# Use pushd/popd to avoid side effects on caller's working directory
 	pushd "$bin_dir" >/dev/null || return 1
 
-	# Checksum the user-facing installers/archives. The latest*.yml update
-	# manifests are uploaded but excluded here (electron-updater
-	# verifies them via its own sha512). *.blockmap delta files are not uploaded
-	# to the release at all (omitted at the upload-artifact step in release.yml).
+	# The extensions of the installers release.yml uploads: all it uploads but latest*.yml.
 	shopt -s nullglob
 	local -a files=(*.dmg *.zip *.AppImage *.deb *.exe)
 	shopt -u nullglob

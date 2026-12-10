@@ -1,35 +1,3 @@
-/**
- * GitClone's view: its markdown, then, once a run is done, a green
- * summary. A clone's has a check and "Clone complete", a folder and how
- * many files it downloaded, and the local path in the session's working
- * folder. A local checkout's has a check and "Using local checkout", a
- * folder and how many files it tracks, its remote and its repository
- * path. The path is shown as `session/target-repo`, the whole path on
- * hover, with a button that copies the whole path, as a terminal or an
- * editor wants it. The path and the remote are drawn as the frame draws
- * one line (`ViewProps.oneLine`), and said in each tooltip with their
- * invisible characters, tabs and line breaks marked (`markedOneLine`), so
- * none reorders what the person reads. It draws the summary from what the
- * run found (`CloneFindings`), which a run that is Use existing's doesn't
- * give, so that one draws only the markdown. "Clone again" and "Stop
- * using this repo" are the frame's button below the summary, the words
- * the block names for its reset (`TaskLabels.reset`). The frame's task
- * view below draws the form, the buttons, the log and the outputs. As the
- * block folds them (`folds`), the frame draws no form while the summary
- * shows, and the outputs start folded.
- *
- * Under the form's Local Path it draws where the clone will go before any
- * run: `session/<Local Path, or the repository's name>` (`Destination`),
- * once the window has read the session's folder.
- *
- * Under the form's Git URL it draws, once its block's credential names a
- * forge to browse (its lookup's Source), the repository browser
- * (`RepositoryBrowser`) and, for an SSH URL on that forge's host, the note
- * that the URL uses SSH keys, not the sign-in (`SshUrlNote`); and it puts
- * that forge's instance in the URL's empty box. None while the block waits
- * for its credential, which has no account to list, or in instruction mode,
- * which asks for no trust and so lists nothing.
- */
 import { Check, CheckCircle, Copy, FolderOpen, Info } from "lucide-react"
 import type { ReactNode } from "react"
 import { type BlockStatus, foldedFindings } from "@runbooks/blocks-core/status"
@@ -59,33 +27,23 @@ export function GitCloneView({
   children,
 }: {
   readonly status: BlockStatus | undefined
-  /** What its latest clone found, once it has ended (`CloneFindings`). */
   readonly findings?: CloneFindings
-  /** The frame's drawing of one line of text (`ViewProps.oneLine`). */
   readonly oneLine: (text: string) => ReactNode
-  /** Whether the window is in instruction mode: `ViewProps.instructionMode`. */
   readonly instructionMode: boolean
-  /** The session's folder, once the window has read it (`ViewProps.sessionFolder`). */
   readonly sessionFolder?: string
-  /** Sets the form's Git URL and Ref (`ViewProps.act`). */
   readonly act: (request: {
     readonly _tag: "SetValues"
     readonly values: Readonly<Record<string, string>>
   }) => void
-  /** Asks the block's lookup (`ViewProps.lookup`). */
   readonly lookup: Lookup
-  /** Draws in the block's own form (`ViewProps.slot`). */
   readonly slot: (
     field: string,
     content: { readonly node?: ReactNode; readonly placeholder?: string },
   ) => ReactNode
-  /** The form's fields, as the engine has them (`ViewProps.fields`). */
   readonly fields?: ReadonlyArray<FieldView>
   readonly children?: ReactNode
 }) {
-  // The frame folds the form on the same question (`TaskBlock.folds`).
   const found = foldedFindings(status, findings)
-  // Which forge its credential is for, once the block can ask: its lookup is refused while it waits for the credential.
   const source = useListing(
     lookup,
     status?._tag === "Blocked" || instructionMode ? undefined : { _tag: "Source" },
@@ -103,7 +61,6 @@ export function GitCloneView({
     return typeof written === "string" ? written : undefined
   }
   const set = (values: Readonly<Record<string, string>>) => act({ _tag: "SetValues", values })
-  // Where the clone goes, as the form says it: none until the form's two fields are read.
   const [localPath, gitUrl] = [enteredText(fields, "localPath"), enteredText(fields, "gitUrl")]
   const destination =
     sessionFolder === undefined || localPath === undefined || gitUrl === undefined
@@ -145,12 +102,6 @@ export function GitCloneView({
   )
 }
 
-/**
- * What the text field `name` holds as its readers get it, once the form has
- * it: its typed value, or what a template in it comes to, and `""` for a
- * field that holds nothing yet. None until the form is read, and while the
- * field waits for an output.
- */
 const enteredText = (
   fields: ReadonlyArray<FieldView> | undefined,
   name: string,
@@ -165,23 +116,12 @@ const enteredText = (
 const placeholderOf = (forge: Forge, host: string): string =>
   forge === "gitlab" ? `https://${host}/group/project.git` : `https://${host}/org/repo.git`
 
-/**
- * The repository the runbook's own URL names on the forge's `host`, as
- * `owner/repository`, for the browser to start on; none for another host's
- * URL, whose path means nothing there, or a path with no owner.
- */
 const seedOf = (url: string | undefined, host: string): string | undefined => {
   if (url === undefined || parseGitRemoteUrl(url)?.host !== host) return undefined
   const named = gitRemoteOwnerRepo(url)
   return named === undefined ? undefined : `${named.owner}/${named.repo}`
 }
 
-/**
- * The note under the Git URL: an SSH URL on the forge's host uses the
- * person's SSH keys, not the sign-in, which the clone sends a token only
- * over HTTPS. The button puts the same repository's HTTPS URL in the Git
- * URL, where there is one.
- */
 function SshUrlNote({
   forge,
   host,
@@ -217,7 +157,6 @@ function SshUrlNote({
   )
 }
 
-/** The words for the files: what a clone downloaded, or a checkout tracks. */
 const filesSaid = (files: number, tracked: boolean): string => {
   const noun = files === 1 ? "file" : "files"
   return tracked ? `${files} tracked ${noun}` : `Downloaded ${files} ${noun}`

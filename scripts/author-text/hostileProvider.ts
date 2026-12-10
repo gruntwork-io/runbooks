@@ -1,21 +1,3 @@
-/**
- * Credential providers whose text hides characters: each provider of a
- * layer (`fakeCredentialProviders`) with what it says of the account and
- * the machine written after a label that names it, then `INVISIBLE`, so a
- * text a window draws with the characters as they are can be named
- * (guard.test.ts), as hostile.ts does for a runbook's own text:
- *
- * - the principal, each target's name, and a warning the identity gains;
- * - the targets a level lists, and each row's name and message that
- *   `reach` answers;
- * - the label of each choice a field lists;
- * - or, in place of all of those, a tool it needs and doesn't find: its
- *   name, and where to get it.
- *
- * A target's id, a choice's value and a method's own words are left as they
- * are: an id and a value are what a sign-in sends, and the rest is the
- * plugin's, which ships with the app.
- */
 import { Effect, Layer, Option, Stream } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import {
@@ -26,7 +8,6 @@ import {
 } from "@runbooks/core/credential/provider"
 import { INVISIBLE } from "./hostile.ts"
 
-/** Each label a provider's text carries, in the order the guard looks for them. */
 export const PROVIDER_LABELS = [
   "provider.principal",
   "provider.target",
@@ -35,10 +16,8 @@ export const PROVIDER_LABELS = [
   "provider.reach",
 ] as const
 
-/** The labels of the tool a provider needs and doesn't find: its name, and where to get it. */
 export const TOOL_LABELS = ["provider.tool", "provider.install"] as const
 
-/** What a provider says that hides characters: its words, or the tool it needs and doesn't find. */
 export type Hostility = "words" | "missingTool"
 
 const hide = (text: string, label: (typeof PROVIDER_LABELS | typeof TOOL_LABELS)[number]) =>
@@ -61,7 +40,6 @@ const hostileIdentity = (identity: Identity): Identity => ({
   warnings: [...(identity.warnings ?? []), { message: hide("", "provider.warning") }],
 })
 
-/** `provider` as it answers with its text hostile. */
 export function hostileProvider(
   provider: CredentialProvider,
   hostility: Hostility,
@@ -69,7 +47,6 @@ export function hostileProvider(
   if (hostility === "missingTool")
     return {
       ...provider,
-      // No login is looked for: the provider can't, for the tool it needs is not there.
       detect: () =>
         Effect.fail(
           new CredentialError({
@@ -127,7 +104,6 @@ export function hostileProvider(
   }
 }
 
-/** `providers` with each provider it opens hostile (`hostileProvider`). */
 export const hostileProviders = <E, R>(
   providers: Layer.Layer<CredentialProviders, E, R>,
   hostility: Hostility,

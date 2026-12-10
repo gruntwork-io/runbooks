@@ -1,18 +1,3 @@
-/**
- * GitPullRequest's lookup (`TaskBlock.lookup`): what its form asks while it
- * is open. Labels are the names of the labels of the repository the
- * request is opened in, as the account the block's git credential
- * (`gitAuthId`) is signed in as, for the dropdown of the Labels field.
- *
- * - It asks the provider only where the run would send its token: the
- *   provider, the token and the host are `origin.ts`'s, the repository is
- *   the one the engine gives (`LookupInput.repository`, never the
- *   request's), and origin is read from it through git. A block with no
- *   `gitAuthId` has no list: the token in its variables is the run's, which
- *   a lookup is never given.
- * - The provider's failure is its words, quoted with no token in them, and
- *   for a rate limit or a certificate what to do (`lookupFailureText`).
- */
 import { Effect, Option } from "effect"
 import { defineLookup, LookupFailed, type LookupInput } from "@runbooks/blocks-core/contract"
 import { LONE_SURROGATE } from "@runbooks/core/document/invisible"
@@ -45,7 +30,6 @@ import {
   TOKEN_VARIABLES,
 } from "./origin.ts"
 
-/** What an answer asks for, as a block's functions together do (`defineTask` takes the widest, which `run` also asks for). */
 type Services = GitClient | GitHubClient | GitLabClient | FileSystem
 
 type NoLabels = Extract<PullRequestReply, { readonly _tag: "NoLabels" }>
@@ -74,16 +58,11 @@ const noLabelsOf = (refused: OriginRefused): NoLabels => {
 interface Located {
   readonly provider: Provider
   readonly token: string
-  /** The host the token goes to, as `host[:port]`. */
   readonly host: string
   readonly owner: string
   readonly repo: string
 }
 
-/**
- * The repository's place on the provider, and the token bound to it, or
- * why there is none (`NoLabels`, as the failure).
- */
 const locate = (p: GitPullRequestProps, { gitCredential, repository }: LookupInput) =>
   Effect.gen(function* () {
     if (Option.isNone(gitCredential)) return yield* Effect.fail(none("noCredential"))
@@ -106,7 +85,6 @@ const locate = (p: GitPullRequestProps, { gitCredential, repository }: LookupInp
     return located
   })
 
-/** `error`, the provider's failure, in words the person acts on, with no token in them. */
 const failureText = (
   error: GitHubApiError | GitLabApiError,
   { provider, host, token }: Located,
@@ -125,10 +103,6 @@ const failureText = (
     }),
   )
 
-/**
- * The names of the repository's labels, as the provider lists them, and
- * whether it has more than its client read: its failure as the lookup's.
- */
 const listed = (
   found: Located,
 ): Effect.Effect<ForgeLabels, LookupFailed, GitHubClient | GitLabClient> => {
@@ -145,30 +119,17 @@ const listed = (
       ).pipe(Effect.catch(failed))
 }
 
-/**
- * Drops a blank name, one over MAX_LABEL_CHARS, and one with a control
- * character or half a surrogate pair; the window marks every other invisible
- * character when it draws a label.
- */
 const listable = (name: string): boolean =>
   name.trim() !== "" &&
   name.length <= MAX_LABEL_CHARS &&
   !/\p{Cc}/u.test(name) &&
   !LONE_SURROGATE.test(name)
 
-/** Code unit order of the name without its case, then with it: the same on every system. */
 const byName = (a: string, b: string): number => {
   const [x, y] = [a.toLowerCase(), b.toLowerCase()]
   return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0
 }
 
-/**
- * The names a reply lists of what the provider listed: those it takes,
- * sorted, each once in any case, the first `MAX_LABELS`. It is `truncated`
- * when more were left out, or when the provider has more than its client
- * read (`ForgeLabels.truncated`): the names sorted are those of the pages
- * read.
- */
 const tidy = ({ names, truncated }: ForgeLabels) => {
   const kept = new Map<string, string>()
   for (const name of names.filter(listable).sort(byName)) {
@@ -179,12 +140,6 @@ const tidy = ({ names, truncated }: ForgeLabels) => {
   return { names: all.slice(0, MAX_LABELS), truncated: truncated || all.length > MAX_LABELS }
 }
 
-/**
- * What the repository's changes come to: nothing till the block that makes
- * it has. The commits ahead are counted from `base` as typed, else the
- * branch that block checked out, the base the run will use; a base that is
- * no branch name counts none.
- */
 const changes = (
   { repository }: LookupInput,
   base: string | undefined,
@@ -200,7 +155,6 @@ const changes = (
     named !== undefined && branchProblem(named) === undefined ? named : undefined,
   ).pipe(
     Effect.map((summary): ChangesReply => ({ _tag: "Changes", ...summary })),
-    // git's words, as the host's are: one line, with no control character.
     Effect.mapError((error) => new LookupFailed({ message: quoted(error.message, undefined) })),
   )
 }

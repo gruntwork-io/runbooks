@@ -1,10 +1,3 @@
-/**
- * Every block's run log as one zip, "Download logs (Raw)" and "Download logs
- * (JSON)": a file for each block whose latest run wrote a line, `<block>.log`
- * or `<block>.json`, as the block's own download writes it (`download.ts`), in
- * `runbook-logs-<when>.zip`. Each log is the whole log the session keeps, read
- * as a block's download reads it (`runLog.ts`).
- */
 import { Effect } from "effect"
 import JSZip from "jszip"
 import type { BlockView } from "@runbooks/core/protocol"
@@ -15,26 +8,17 @@ import type { RunLogStore } from "./runLog.ts"
 
 type BlockId = BlockView["block"]
 
-/**
- * The blocks whose latest run wrote a line, as the window has them now
- * (`Live.blocks`): what the zip holds. None, and the commands are
- * disabled.
- */
 export const blocksWithLogs = (live: LiveStore): ReadonlyArray<BlockId> =>
   [...live.get().blocks.values()]
     .filter((view) => (logOf(view)?.total ?? 0) > 0)
     .map((view) => view.block)
 
-/** A zip of the blocks' logs, and why a block's log is not in it. */
 export interface LogsZip {
   readonly zip: ArrayBuffer
-  /** How many logs it holds. */
   readonly files: number
-  /** For each block whose log couldn't be read, why. */
   readonly unread: ReadonlyArray<string>
 }
 
-/** `blocks`' whole logs in `format`, one file each, as a zip. */
 export const logsZip = (
   store: RunLogStore,
   blocks: ReadonlyArray<BlockId>,
@@ -48,7 +32,6 @@ export const logsZip = (
     const unread: string[] = []
     let files = 0
     for (const { block, got } of read) {
-      // A block reset since has no run, so no log; one that wrote nothing since has no lines.
       if (got._tag === "NoRun") continue
       if (got._tag === "Failed") {
         unread.push(`${block}: ${got.line}`)
@@ -65,15 +48,9 @@ export const logsZip = (
     return { zip: bytes, files, unread }
   })
 
-/** The name the zip is offered under: `runbook-logs-<when>.zip`. */
 export const logsZipName = (now: Date): string =>
   `runbook-logs-${now.toISOString().replace(/[:.]/g, "-")}.zip`
 
-/**
- * Downloads the zip of every block's log that `live` shows a line of, in
- * `format`, which Electron's main asks the person where to save. A zip of
- * no logs is not offered. Gives why each log it left out couldn't be read.
- */
 export const downloadLogs = (
   store: RunLogStore,
   live: LiveStore,

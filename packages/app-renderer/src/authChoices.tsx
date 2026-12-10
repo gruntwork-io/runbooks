@@ -1,23 +1,3 @@
-/**
- * The levels a sign-in form asks (SignedOut's `choices`): above the tabs, a
- * select of the targets the engine listed, then the chosen one's badges and
- * Reload, which looks for a login again (CheckAgain). Signed out, picking a
- * target looks for a login there alone (CheckAgain with `targets`); in the
- * method's form, above its fields, the block's field for a typed target takes
- * the place of the one picked when it holds text. At a level that takes a
- * typed target, the select's last choice is the level's own ("Other
- * instance…"): it focuses that field, or opens one labelled as the picker is
- * when the block gives none.
- *
- * A level shows when it offers a choice: two targets or more, or one
- * typed. It starts on the target the engine marks as the default (the
- * environment's, else the CLI's own, else the public one), else on the only
- * one listed, else on none, and Authenticate stays off until one is picked.
- * What the person picked is kept by id; once a listing no longer holds it, as
- * after Reload, none is shown until they pick again, and the token typed
- * while it was shown goes (`key`): a token reaches only the target that was
- * shown when it was typed.
- */
 import { RefreshCw } from "lucide-react"
 import { type BlockView, MAX_TYPED_TARGET, providerWords } from "@runbooks/core/protocol"
 import { CodeMarkdown } from "./markdown.tsx"
@@ -27,20 +7,16 @@ type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["c
 type Choice = NonNullable<Extract<State, { readonly _tag: "SignedOut" }>["choices"]>[number]
 type Target = Choice["options"][number]
 
-/** What the person did at one level: the target they picked, the text they typed, and whether they asked to type one. */
 export interface Picked {
   readonly id?: string
   readonly text?: string
   readonly typing?: boolean
 }
 
-/** What the person did at each level the form asks, by level name. */
 export type Picks = ReadonlyMap<string, Picked>
 
-/** The select's value for the level's own choice, which no target's is: each target's is its index. */
 const OTHER = "other"
 
-/** What a level shows when the text typed in its field is the target: with the text, in the form's key. */
 const TYPED = "typed"
 
 const NONE = ""
@@ -48,11 +24,6 @@ const NONE = ""
 const shows = (choice: Choice): boolean =>
   choice.options.length > 1 || choice.level.typed !== undefined
 
-/**
- * The target shown at the level: the one picked, none once the listing
- * lacks it; with none picked, the one the engine marks, else the only one
- * listed.
- */
 const shownOf = (choice: Choice, picked: Picked | undefined): Target | undefined => {
   if (picked?.id !== undefined) return choice.options.find((target) => target.id === picked.id)
   return (
@@ -68,7 +39,6 @@ const typedFieldOf = (choice: Choice, picked: Picked | undefined) => {
   return undefined
 }
 
-/** That a listing left targets out, and where to type one of them: the level's field, else the select's own choice. */
 const moreWords = (choice: Choice): string => {
   const left = `and ${choice.optionsMore ?? 0} more not listed`
   if (choice.look.typed !== undefined)
@@ -83,15 +53,6 @@ const optionName = (choice: Choice, target: Target): string =>
     ? `${target.name} (${target.id})`
     : target.name
 
-/**
- * What a SignIn sends from the form's levels: each shown level's target
- * as `targets`, or the text typed in its place as `typed`; `ready` is
- * false while a field the person opened is empty, or a level has several
- * targets and none is shown. `key` says what each level shows: its target,
- * or the text typed in its place, a host an Instance URL names as much as one
- * listed. The form's token is bound to it, so a token goes to the host it was
- * typed for and no other.
- */
 export function formTargets(
   choices: ReadonlyArray<Choice>,
   picks: Picks,
@@ -128,10 +89,8 @@ export function formTargets(
   }
 }
 
-/** Whether any level the form asks shows, so its picker row carries Reload in place of Check again. */
 export const anyShown = (choices: ReadonlyArray<Choice>): boolean => choices.some(shows)
 
-/** The picker rows above the tabs: one per level that shows, the last with Reload. */
 export function ChoiceRows({
   id,
   choices,
@@ -145,11 +104,8 @@ export function ChoiceRows({
   readonly choices: ReadonlyArray<Choice>
   readonly picks: Picks
   readonly pick: (level: string, picked: Picked) => void
-  /** Looks for a login again: CheckAgain. Absent: no Reload, where a form looks for none. */
   readonly reload: (() => void) | undefined
-  /** Looks for a login at the target picked at a level: absent where a pick looks for none. */
   readonly lookAt: ((level: string, id: string) => void) | undefined
-  /** Focuses the level's typed field. */
   readonly focusTyped: (level: string) => void
 }) {
   const shown = choices.filter(shows)
@@ -161,7 +117,6 @@ export function ChoiceRows({
     const selectId = `${id}-${level.name}-pick`
     const choose = (value: string) => {
       if (value !== OTHER) {
-        // A pick takes the place of what was typed.
         const listed = options[Number(value)]?.id
         pick(level.name, { id: listed ?? "" })
         if (listed !== undefined) lookAt?.(level.name, listed)
@@ -225,11 +180,6 @@ export function ChoiceRows({
   })
 }
 
-/**
- * The typed fields in the method's form, above its fields: one per level
- * that shows one, with the block's help, and what the engine said of the
- * text sent, until the person edits it.
- */
 export function ChoiceFields({
   id,
   choices,
@@ -242,7 +192,6 @@ export function ChoiceFields({
   readonly choices: ReadonlyArray<Choice>
   readonly picks: Picks
   readonly pick: (level: string, picked: Picked) => void
-  /** What the engine said of the typed text last sent, which it did not take. */
   readonly refused: string | undefined
   readonly fieldRef: (level: string) => (field: HTMLInputElement | null) => void
 }) {
@@ -269,7 +218,6 @@ export function ChoiceFields({
           maxLength={MAX_TYPED_TARGET}
           spellCheck={false}
           autoComplete="off"
-          // A field the person opened from the select: theirs to type in at once.
           autoFocus={choice.look.typed === undefined}
           placeholder={field.placeholder}
           aria-invalid={refused !== undefined}

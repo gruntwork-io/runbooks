@@ -1,16 +1,3 @@
-/**
- * A log body: a run's lines on a dark box, each as a terminal shows it
- * (`terminalText.tsx`), as text find in page reads, after the time the engine
- * took it, in the person's locale ("10:00:14 PM"). The stylesheet draws the
- * time (`data-time`), so find in page, the log's search and a copy leave it
- * out. While it `paints`, its search's matches are painted over the text
- * (`highlights.ts`), the current one as such, and marked along its right edge;
- * with only matching lines shown, those, and how many of the lines show. It
- * scrolls itself and keeps to its end as lines arrive while it is there. Jump
- * to top and Jump to bottom show when they would move it, as Home and End do;
- * while a run goes, the second counts the lines that arrived since the person
- * scrolled up.
- */
 import { DateTime } from "effect"
 import { ArrowDown, ArrowDownToLine, ArrowUpToLine } from "lucide-react"
 import {
@@ -29,13 +16,11 @@ import { FIND_IGNORE } from "../find/matches.ts"
 import { type LogMatch, matchingLines, matchMarks } from "./logSearch.ts"
 import { TerminalText } from "./terminalText.tsx"
 
-/** A view within this many pixels of its end counts as at its end, and follows new lines. */
 const END_SLACK = 32
 
 export const atEnd = (el: HTMLElement) =>
   el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK
 
-/** A run's log in a body: inline under the block, or filling the maximized log. */
 export function LogBody({
   id,
   variant,
@@ -49,32 +34,23 @@ export function LogBody({
   filtering,
   paints,
 }: {
-  /** The log's id, which the View Logs button names as what it opens and closes. */
   readonly id?: string | undefined
   readonly variant: "inline" | "maximized"
   readonly bodyRef: RefObject<HTMLPreElement | null>
-  /** Whether new lines scroll the body to its end: until the person scrolls up. */
   readonly followingRef: RefObject<boolean>
   readonly page: LogPage
-  /** Whether the run goes on, which counts new lines and keeps jumps instant. */
   readonly running: boolean
-  /** Whether long lines wrap; else they scroll. */
   readonly wrap: boolean
-  /** The search's matches, in order, and the index of the current one. */
   readonly matches: ReadonlyArray<LogMatch>
   readonly current: number
-  /** Whether it shows only the lines with a match. */
   readonly filtering: boolean
-  /** Whether this body paints and marks the matches: the one on screen. */
   readonly paints: boolean
 }) {
   const [showTop, setShowTop] = useState(false)
   const [showBottom, setShowBottom] = useState(false)
-  /** Where the run's log ended when the person scrolled up from its end. */
   const [pausedAt, setPausedAt] = useState<{ readonly run: string; readonly total: number } | null>(
     null,
   )
-  // A new run starts its log over.
   if (pausedAt !== null && pausedAt.run !== page.run)
     setPausedAt({ run: page.run, total: page.total })
 
@@ -83,7 +59,6 @@ export function LogBody({
     if (el !== null && followingRef.current) el.scrollTop = el.scrollHeight
   }, [bodyRef, followingRef, page, filtering, wrap])
 
-  // Who painted this body's matches (`highlights.ts`).
   const [owner] = useState(() => ({}))
   useLayoutEffect(() => {
     const el = bodyRef.current
@@ -91,8 +66,6 @@ export function LogBody({
       clearLogMatches(owner)
       return
     }
-    // Each line's drawn text, where it is the text the search matched
-    // (`shownText`): a line ansi-to-react drew otherwise paints nothing.
     const drawn = new Map<number, Element | null>()
     const lineOf = (number: number) => {
       if (!drawn.has(number)) {
@@ -119,7 +92,6 @@ export function LogBody({
   }, [bodyRef, owner, page, matches, current, filtering, paints])
   useEffect(() => () => clearLogMatches(owner), [owner])
 
-  /** Shows the jump buttons that would move the view, and counts new lines from when it left the end. */
   const updateControls = (el: HTMLElement) => {
     const end = atEnd(el)
     setShowTop(el.scrollTop > el.clientHeight)
@@ -128,9 +100,6 @@ export function LogBody({
     else if (pausedAt === null) setPausedAt({ run: page.run, total: page.total })
   }
 
-  // A change in size without a scroll, such as only matching lines leaving
-  // nothing below, or a resized window: a following view keeps to its end,
-  // and the jump buttons keep up.
   const onResize = useEffectEvent(() => {
     const el = bodyRef.current
     if (el === null) return
@@ -150,9 +119,6 @@ export function LogBody({
     const el = bodyRef.current
     if (el === null) return
     const top = to === "top" ? 0 : el.scrollHeight - el.clientHeight
-    // Smooth over a few screens; further would take seconds. Never while a
-    // run goes: a new line would scroll a view near its end back to it, or
-    // move the end on.
     const smooth =
       Math.abs(top - el.scrollTop) <= el.clientHeight * 4 &&
       !running &&
@@ -160,7 +126,6 @@ export function LogBody({
     followingRef.current = to === "bottom"
     if (smooth && typeof el.scrollTo === "function") el.scrollTo({ top, behavior: "smooth" })
     else el.scrollTop = top
-    // Without a scroll event when the view was already there.
     updateControls(el)
     el.focus({ preventScroll: true })
   }
@@ -216,8 +181,6 @@ export function LogBody({
           id={id}
           role="region"
           aria-label="Log output"
-          // Focusable, so Home, End and the arrow keys scroll it, and Find…
-          // knows the log has focus.
           tabIndex={0}
           onScroll={(event) => {
             followingRef.current = atEnd(event.currentTarget)
@@ -247,7 +210,6 @@ export function LogBody({
               {"\n"}
             </span>
           ))}
-          {/* Under the last line while the run goes on. */}
           {running ? (
             <span className="log-running" {...FIND_IGNORE}>
               Running...
@@ -301,7 +263,6 @@ export function LogBody({
   )
 }
 
-/** A button floating in a log body's corner, drawn for its dark background. */
 function JumpButton({
   label,
   shortcut,

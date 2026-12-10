@@ -1,13 +1,3 @@
-/**
- * What effect's command-line parser (`effect/cli`) asks of the process: the
- * standard streams and whether each is a terminal (`Stdio`), the terminal's
- * size (`Terminal`) and `Path`. The `runbooks` entry point passes the
- * arguments in itself.
- *
- * The CLI reads nothing from standard input and declares no file flag and no
- * prompt, so the parser never calls its `FileSystem` or `ChildProcessSpawner`.
- * The first finds no file; the second fails, naming what was asked of it.
- */
 import { Effect, FileSystem, Layer, Path, Sink, Stdio, Stream, Terminal } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { bugInRunbooks } from "@runbooks/core/errors/bug"
@@ -32,7 +22,6 @@ const stdio = Stdio.make({
   stderrIsTerminal: Effect.sync(() => process.stderr.isTTY === true),
 })
 
-/** A terminal's size when standard output is not one. */
 const DEFAULT_COLUMNS = 80
 const DEFAULT_ROWS = 24
 

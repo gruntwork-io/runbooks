@@ -1,27 +1,3 @@
-/**
- * TemplateInline: a Go template written in the runbook, the last code
- * fence in the block's children, shown rendered under the file name
- * `outputPath` gives it. With `generateFile`, Generate writes that file.
- *
- * - The template is the runbook's own text, so trusting the runbook covers
- *   it; the block reads no file.
- * - The file rendered is its view data (`viewData` in the block contract):
- *   once the session is trusted, the engine renders the template with the
- *   values the block reads, each as data and a sensitive one `<redacted>`,
- *   and again as they change. A task's render (`renderOutput`) gets a
- *   sensitive value in clear.
- * - With `generateFile` true, the run, Generate the first time and Update
- *   after, writes that file into the session's generated folder or, with
- *   `target="worktree"`, the repository `repository` names, and removes the
- *   one its run before wrote when a value moved it, each as a `File` event
- *   (`writeRendered`). A path that leaves that folder, as written, once
- *   filled or through a symbolic link, or that goes into a folder git reads
- *   as `.git`, fails the run.
- * - Only a run writes: neither an open, a resume nor a change of a value
- *   does. Once it has run, the engine renders again as what it reads
- *   changes, and shows what Update would write, change and remove
- *   (`ShownView.nextFiles`); an Update the person clicks writes that.
- */
 import { Effect, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
@@ -65,16 +41,8 @@ import { hasUpPart, isAbsoluteAnywhere } from "@runbooks/core/relative-path"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 
-/** The file's name when `outputPath` gives none. */
 export const DEFAULT_FILE = "template.txt"
 
-/**
- * What a path must be that `written` is not, as the path of the file in
- * its folder, or undefined: relative, with `/` between its folders, inside
- * the folder, into no folder git reads as `.git`, and ending in a name.
- * The `.git` part it names goes through `shown`: in a filled path, a value
- * may fill it.
- */
 export function filePathProblem(
   written: string,
   shown: (part: string) => string = (part) => part,
@@ -95,15 +63,8 @@ export function filePathProblem(
 const leaves = (written: string): boolean =>
   isAbsoluteAnywhere(written) || hasUpPart(written) || gitFolderPart(written) !== undefined
 
-/** A value for every reference, to read the path a prop holds around its references. */
 const ANY_VALUE: FillSources = { input: () => "x", output: () => "x" }
 
-/**
- * `outputPath`: the file's path, which may read values and outputs as any
- * text a block shows does (the contract's Filling), and no other part of a
- * template. With a value in place of each reference it must be a path
- * `filePathProblem` takes; a run checks it again, filled.
- */
 const OutputPath = Schema.String.check(
   Schema.makeFilter((written: string) => {
     const filled = fill(written, ANY_VALUE).value
@@ -132,7 +93,6 @@ const onlyWithGenerate = (prop: string) =>
 const DEFAULT_TARGET = "generated"
 
 const DisplayProps = Schema.Struct({
-  /** The template: the text of the last code fence in its children. */
   template: Schema.String,
   outputPath: Schema.optionalKey(OutputPath),
   generateFile: Schema.optionalKey(
@@ -184,67 +144,26 @@ const TaskProps = Schema.Struct({
 )
 export type TaskProps = typeof TaskProps.Type
 
-/**
- * The template the block renders: its code fence's text, and a line break
- * after it, so the file ends in one, as a text file does.
- */
 const templateOf = (p: DisplayProps | TaskProps): string => `${p.template}\n`
 
-/**
- * The characters of the template it renders, and of the text it shows:
- * 256 KB, counted in characters as the protocol's bounds are. A longer
- * template is not rendered; a longer text is cut, saying so.
- */
+/** With a text's marks and escapes, it must fit LIMITS.maxViewDataChars. */
 export const MAX_PREVIEW_CHARS = 262_144
 
 const PreviewText = Schema.String.check(Schema.isMaxLength(MAX_PREVIEW_CHARS))
 
-/**
- * The file the block shows rendered (its view data), as the engine last
- * read it. `file` is its name, filled as the text a block shows is. A
- * sensitive value in either is `<redacted>`. Each invisible character in
- * the text, the name and a failure's message is marked (`[U+202E]`), as
- * a block's question is, for every client: none is drawn, so the file a
- * person reads is the file Generate writes, characters a reader doesn't
- * see among them. Only shown: Generate renders its own.
- */
 export const RenderedFile = Schema.Union([
-  /**
-   * The text. One over `MAX_PREVIEW_CHARS` is cut there, and `cut` says how
-   * many characters it left out.
-   */
   Schema.TaggedStruct("Rendered", {
     file: Schema.String,
     text: PreviewText,
     cut: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-    /**
-     * The file's own text, for the window's Copy raw file, when it differs
-     * from `text`: the file holds an invisible character, which `text`
-     * marks. It is never drawn, and an agent is given it marked, as it is
-     * every string of a block's view data. Absent for a text `cut` shows
-     * part of, which has no Copy raw file, and for one with no invisible
-     * character, which `text` is.
-     */
     raw: Schema.optionalKey(PreviewText),
   }),
-  /** The template could not be rendered: boilerplate's message, which holds no sensitive value. */
   Schema.TaggedStruct("Failed", { file: Schema.String, message: PreviewText }),
-  /** The render took over `LIMITS.previewTimeLimitMillis`, and was stopped. */
   Schema.TaggedStruct("TookTooLong", { file: Schema.String }),
-  /** The template is over `MAX_PREVIEW_CHARS`, so it is not rendered. */
   Schema.TaggedStruct("TooLarge", { file: Schema.String }),
 ])
 export type RenderedFile = typeof RenderedFile.Type
 
-/**
- * `text` as the block shows it: each invisible character marked
- * (`markedInvisible`), then cut to `MAX_PREVIEW_CHARS` with its marks,
- * never inside a character a surrogate pair makes or inside a mark, with
- * how many characters of a whole text of `length` it left out. A renderer
- * gives a text already cut to the bound, and its whole length. A text kept
- * whole that holds an invisible character gives its own text too (`raw`),
- * which Copy raw file copies.
- */
 export function shownPreview(
   text: string,
   length: number = text.length,
@@ -259,15 +178,6 @@ export function shownPreview(
   return shown === kept ? { text: shown } : { text: shown, raw: kept }
 }
 
-/**
- * Renders the block's file (its view data): its template, with what the
- * read gets, each value as data, under `outputPath`'s name filled. A
- * template over `MAX_PREVIEW_CHARS` is not rendered; the renderer cuts a
- * text over it and stops a render past `LIMITS.previewTimeLimitMillis`,
- * which shows as one that took too long. A failure is the renderer's
- * message, marked and cut as a text is (`shownPreview`), and the name is
- * marked as one line (`markedOneLine`).
- */
 export const renderFile = (
   p: DisplayProps | TaskProps,
   input: ViewInput,
@@ -305,14 +215,12 @@ const viewData = {
   read: renderFile,
 }
 
-/** `generateFile` absent or false: the rendered file alone. */
 export const templateInlinePreview = defineDisplay({
   name: "TemplateInline",
   since: "0.1.0",
   class: "display",
   props: DisplayProps,
   children: { kind: "fence", prop: "template" },
-  // In instruction mode, before trust, its view draws the template as written.
   asWritten: ["template"],
   references: {},
   runbookFiles: () => [],
@@ -323,7 +231,6 @@ export const templateInlinePreview = defineDisplay({
 
 const failed = (message: string) => new TaskFailed({ message })
 
-/** What the file's path reads in a run: the values and outputs the run reads, each in clear. */
 const runSources = (reads: TaskReads): FillSources => ({
   input: ([name, ...keys]) => {
     const held = name === undefined ? undefined : reads.values.get(name)
@@ -340,22 +247,11 @@ const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) 
 const rootOf = (p: TaskProps) =>
   (p.target ?? DEFAULT_TARGET) === "worktree" ? ("repository" as const) : ("generated" as const)
 
-/**
- * A run's render: strict, as a preview's, stopped at the command preview's
- * time limit, timed once it has the renderer, and its text kept whole up to
- * the most a render gives (`LIMITS.maxRenderedBytes`): a longer one is
- * refused (`renderTooLarge`), by the whole length the renderer reports.
- */
 const RENDER_BOUNDS = {
   timeLimitMillis: RENDER_TIME_LIMIT_MILLIS,
   maxChars: LIMITS.maxRenderedBytes,
 }
 
-/**
- * The file's render: its path, filled and checked as written, then the
- * template rendered strictly within `RENDER_BOUNDS`, into `into`, the
- * folder the engine gives it.
- */
 const renderGenerated = Effect.fnUntraced(function* (
   p: TaskProps,
   reads: TaskReads,
@@ -364,8 +260,6 @@ const renderGenerated = Effect.fnUntraced(function* (
   const fs = yield* FileSystem
   const renderer = yield* BoilerplateRenderer
   const name = fill(p.outputPath ?? DEFAULT_FILE, runSources(reads)).value
-  // What a refusal says of the path: a value that fills it is the value,
-  // shown redacted, as the run's values don't say which one is sensitive.
   const redacted = (text: string) => withoutValues(text, reads.values, reads.outputs)
   const shown = redacted(name)
   const problem = filePathProblem(name, redacted)
@@ -391,12 +285,6 @@ const renderGenerated = Effect.fnUntraced(function* (
   )
 })
 
-/**
- * Generate, and Update: writes the file the engine rendered
- * (`TaskInput.rendered`) into the output folder, once its place there is
- * checked as the write follows it, and removes the one its run before
- * wrote when a value moved it.
- */
 const write = (p: TaskProps, input: TaskInput<"output">) =>
   input.rendered === undefined
     ? Stream.fail(failed("Runbooks did not render the file before the run."))
@@ -407,13 +295,6 @@ const write = (p: TaskProps, input: TaskInput<"output">) =>
         shown: (path) => withoutValues(path, input.values, input.outputs),
       })
 
-/**
- * What instruction mode shows in place of Generate: where to save the
- * file. When the session reads its view data, the frame draws the file
- * rendered above the instruction (the task's own view of it). When it
- * doesn't, as before trust, the instruction gives the template itself, to
- * fill in, and the path as written.
- */
 function instruction(p: TaskProps, _reads: TaskReads, view?: InstructionView): Instruction {
   const where = p.target === "worktree" ? "the repository" : "your generated files folder"
   return view?.viewDrawn === true
@@ -427,7 +308,6 @@ function instruction(p: TaskProps, _reads: TaskReads, view?: InstructionView): I
       ]
 }
 
-/** `generateFile` true: the rendered file, and Generate, which writes its file. */
 export const templateInlineFile = defineTask({
   name: "TemplateInline",
   since: "0.1.0",
@@ -452,11 +332,6 @@ export const templateInlineFile = defineTask({
   viewData,
 })
 
-/**
- * The tag: the task when `generateFile` is written true, as a bare prop,
- * `{true}` or `"true"`, and the display otherwise, whose props refuse a
- * `generateFile` that is not false, such as a template, at its line.
- */
 export const templateInline = defineChooser({
   name: "TemplateInline",
   since: "0.1.0",

@@ -1,4 +1,4 @@
-/* Copied from https://github.com/github/github-markdown-css/blob/main/github-markdown.css */
+/* Adapted from https://github.com/sindresorhus/github-markdown-css/blob/main/github-markdown.css */
 
 @layer components {
   .markdown-body {
@@ -12,14 +12,11 @@
     --base-text-weight-semibold: 600;
     --fontStack-monospace:
       ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, Liberation Mono, monospace;
-    /* A block's frame draws its text in it too (frame.tsx). */
     --fontStack-sansSerif:
       -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif,
       "Apple Color Emoji", "Segoe UI Emoji";
     --fgColor-accent: Highlight;
   }
-  /* Keyed off the app's `.dark` class on <html> (system/colorScheme.ts),
-     so markdown content tracks the app's theme like the rest of the UI. */
   html.dark .markdown-body,
   .markdown-body[data-theme="dark"] {
     color-scheme: dark;
@@ -214,10 +211,7 @@
     font-size: 90%;
   }
 
-  /*
-   * Raised and lowered by vertical-align, which moves their text and grows
-   * the line. `static` undoes Tailwind's preflight, which offsets them.
-   */
+  /* `position: static` undoes Tailwind preflight's relative offset of sub and sup. */
   .markdown-body sub,
   .markdown-body sup {
     font-size: 75%;

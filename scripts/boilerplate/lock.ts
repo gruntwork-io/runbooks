@@ -1,48 +1,4 @@
-/**
- * The boilerplate recipes over `resources/boilerplate.lock`: `just
- * fetch-boilerplate`, `just check-boilerplate-pins` and `just
- * bump-boilerplate`. The lock names the gruntwork-io/boilerplate release the
- * app bundles and pins the SHA-256 of each of its files the app runs: the
- * CLI for every platform, the WASM build and its `wasm_exec.js`.
- *
- *   bun scripts/boilerplate/lock.ts fetch [--os <os>] [--arch <arch>]
- *   bun scripts/boilerplate/lock.ts pins
- *   bun scripts/boilerplate/lock.ts bump <version>
- *
- * - fetch: downloads the CLI for one OS and architecture (the host's by
- *   default), the WASM build and `wasm_exec.js` into a temporary folder
- *   beside `resources/bin`, and checks each one's SHA-256. A download that
- *   fails or doesn't match moves none of them in. When every one matches,
- *   they are moved in one at a time: the CLI to `resources/bin/boilerplate`
- *   (`boilerplate.exe` for Windows, and the other name is removed), mode
- *   755, the rest to `resources/wasm`, mode 644. A file system error partway
- *   through can leave some moved and the rest not; the next fetch moves the
- *   rest, as a file already there with its pinned hash is not downloaded
- *   again.
- * - pins: every pin in the lock is the digest GitHub's API gives for that
- *   asset of the release. The release publishes no checksums file, so the
- *   API's digest, which GitHub computes as the asset is uploaded, is what a
- *   pin is checked against.
- * - bump: rewrites the lock with a release's digests, from the API, and
- *   prints each pin it changes, the old hash and the new, and says when the
- *   release is older than the lock's (`isOlder`). The API is the only source of a
- *   digest, with no checksums file to agree with it, so bump refuses to
- *   change a pin of the release the lock already names: a digest that
- *   changed under the same version is an asset swapped since the pin, which
- *   is what the pins are there to catch.
- *
- * fetch and pins print `<sha256>  <file>` per file on standard output.
- * Problems go to standard error, all of them in one pass. A request is asked
- * again as `just fetch-plugins` asks (scripts/plugins/lock.ts's `get`).
- *
- * The API is read with GH_TOKEN when it is set, as CI sets it, since its
- * unauthenticated rate limit is per address and CI's runners share theirs.
- *
- * Exit codes: 0 done. 1 a download, a pin or the release does not match the
- * lock, a download failed, or bump was asked to change a pin of the version
- * the lock names; fetch and bump then change nothing. 2 a usage error, or the
- * lock is not valid.
- */
+/** gruntwork-io/boilerplate's releases publish no checksums file, so pins are the API's digests. */
 import * as fs from "node:fs/promises"
 import path from "node:path"
 import { parseArgs } from "node:util"
@@ -64,38 +20,30 @@ const REPO = "gruntwork-io/boilerplate"
 const LOCK_FILE = "resources/boilerplate.lock"
 const BIN_DIR = "resources/bin"
 const WASM_DIR = "resources/wasm"
-/** Where fetch stages its downloads: beside `resources/bin`, on its filesystem, and outside what is bundled. */
+/** Beside resources/bin, as a rename can't cross filesystems, and outside what is bundled. */
 const STAGING_PREFIX = ".boilerplate-download-"
 
 export const LIMITS = {
   ...PLUGIN_LIMITS,
-  /** One file. The largest of v0.17.1 is the macOS amd64 CLI, 51.4 MB. */
   binaryBytes: 128 * 1024 * 1024,
 }
 type Limits = typeof LIMITS
 
-/** The WASM build's files, by their names in the release and in `resources/wasm`. */
 const WASM_FILES = ["boilerplate-full.wasm.br", "wasm_exec.js"] as const
 
-/** `resources/boilerplate.lock`'s content: a release, and each file's SHA-256. */
 export const BoilerplateLock = Schema.Struct({
-  /** The release's version, without the tag's `v`. */
   version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)),
-  /** The CLI's hash for every platform the app is built for. */
   cli: Schema.Record(Platform, Sha256),
   wasm: Schema.Struct({ "boilerplate-full.wasm.br": Sha256, "wasm_exec.js": Sha256 }),
 })
 export type BoilerplateLock = typeof BoilerplateLock.Type
 
 export interface Context {
-  /** The repo root: the lock is `<root>/resources/boilerplate.lock`. */
   readonly root: string
-  /** Where releases are downloaded from (`https://github.com`) and described (`https://api.github.com`). */
   readonly releases: { readonly download: string; readonly api: string }
   readonly limits: Limits
-  /** `process.platform` and `process.arch`, for the default OS and architecture. */
   readonly host: { readonly platform: string; readonly arch: string }
-  /** A token the API's reads send, when one is given. */
+  /** GitHub limits unauthenticated API reads per IP address, which CI's hosted runners share. */
   readonly githubToken: string | undefined
   readonly out: (line: string) => void
   readonly err: (line: string) => void
@@ -109,7 +57,6 @@ const USAGE = `usage:
 platforms: ${Platform.literals.join(", ")}`
 
 class UsageError extends Error {}
-/** The lock can't be read, or isn't one: said without the usage, which is not what's wrong. */
 class LockError extends Error {}
 
 export async function main(argv: ReadonlyArray<string>, context: Context): Promise<number> {
@@ -195,7 +142,6 @@ const decodeLock = Schema.decodeUnknownExit(Schema.fromJsonString(BoilerplateLoc
   onExcessProperty: "error",
 })
 
-/** The lock, or an error that says what is wrong with it: each entry, and what it should be. */
 export async function readLock(context: Pick<Context, "root">): Promise<BoilerplateLock> {
   let text
   try {
@@ -209,7 +155,6 @@ export async function readLock(context: Pick<Context, "root">): Promise<Boilerpl
   throw new LockError(`${LOCK_FILE} is not a lock:\n  ${why}`)
 }
 
-/** What the release names the CLI for `platform`: `boilerplate_darwin_arm64`, `.exe` for Windows. */
 const cliAsset = (platform: Platform) => {
   const [os, arch] = platform.split("-")
   return `boilerplate_${os}_${arch}${os === "windows" ? ".exe" : ""}`
@@ -223,7 +168,6 @@ const pinnedAssets = (lock: BoilerplateLock): ReadonlyArray<readonly [string, st
 interface Wanted {
   readonly asset: string
   readonly sha256: string
-  /** Where it is installed, from the repo root. */
   readonly file: string
   readonly mode: number
 }
@@ -288,7 +232,6 @@ async function fetchBoilerplate(
       await fs.rename(from, path.join(context.root, file.file))
     }
     for (const file of present) await fs.chmod(path.join(context.root, file.file), file.mode)
-    // One platform's CLI at a time, so a bundle never holds both names.
     const other = platform.startsWith("windows-") ? "boilerplate" : "boilerplate.exe"
     await fs.rm(path.join(context.root, BIN_DIR, other), { force: true })
     for (const file of wanted) context.out(`${file.sha256}  ${file.file}`)
@@ -339,7 +282,6 @@ async function releaseDigests(context: Context, version: string): Promise<Digest
   }
 }
 
-/** `asset`'s SHA-256 as the API gives it, or why it gives none. */
 function digestOf(
   digests: ReadonlyMap<string, string | null | undefined>,
   release: string,
@@ -433,12 +375,6 @@ async function bump(context: Context, version: string): Promise<number> {
   return EXIT.ok
 }
 
-/**
- * Whether release `a` is older than `b`: by number, as 0.9.0 is older than
- * 0.10.0, then a pre-release older than its release. Of two pre-releases of
- * one version, neither is: their order takes semver's rules for each part,
- * which the note isn't worth.
- */
 function isOlder(a: string, b: string): boolean {
   const parse = (version: string) => {
     const [core = "", pre] = version.split(/-(.*)/s)

@@ -1,16 +1,7 @@
-/**
- * Admonition: a callout box for a note, info, a warning or a danger, which
- * its view draws (`View.tsx`). Its `title` and `description` are its own
- * props as well as the shared ones, since its view draws all of it (the
- * frame's `drawsItself`). They are inline markdown (`markdown`); its
- * `confirmationText` is plain text. A description takes the place of the
- * markdown written inside it.
- */
 import { Schema } from "effect"
 import { defineDisplay } from "@runbooks/blocks-core/contract"
 import { HIDDEN_LIMITS, HiddenKey } from "@runbooks/core/protocol"
 
-/** The kinds of callout, each drawn in its own colors. */
 export const AdmonitionType = Schema.Literals(["note", "info", "warning", "danger"])
 export type AdmonitionType = typeof AdmonitionType.Type
 

@@ -1,15 +1,3 @@
-/**
- * The welcome screen's ways that main runs: Open Runbook, which asks for a
- * runbook in the OS's dialog as File > Open Runbook… does, and Install command
- * line tool, which installs the `runbooks` command as the menu's item does.
- * Open Runbook sends its app command (`openRunbook`), and main runs the menu's
- * own action: only a command the engine did not take is said here. Install
- * command line tool asks main to install (`InstallCli`) and waits for its
- * answer: main says an install in its own dialog, as the menu's item does, and
- * why it couldn't install shows here, under the button, as an alert, in main's
- * words. And Open from URL, which opens the window's dialog for a link
- * (openFromUrl.tsx), as File > Open from URL… does.
- */
 import { Effect } from "effect"
 import type { RpcClientError } from "effect/rpc"
 import { Download, FileText, Globe, Loader2, Terminal } from "lucide-react"
@@ -20,7 +8,6 @@ import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 const NOT_SENT = failureLines(", so nothing was asked of Runbooks")
 const NOT_INSTALLED = failureLines(", so nothing was installed")
 
-/** Why main installed nothing, as the welcome screen says it: main's own words for its reason. */
 const notInstalled = (
   error: CliInstallError | Forbidden | RpcClientError.RpcClientError,
 ): string => {
@@ -34,7 +21,6 @@ const notInstalled = (
   }
 }
 
-/** A way that is a button, and what came of the last click under it, as an alert. */
 function WayButton({
   onClick,
   waiting = false,
@@ -43,7 +29,6 @@ function WayButton({
   children,
 }: {
   readonly onClick: () => void
-  /** Disables it while what it asked runs. */
   readonly waiting?: boolean
   readonly icon: ReactNode
   readonly said: string | undefined
@@ -64,7 +49,6 @@ function WayButton({
   )
 }
 
-/** A way to open a runbook that is a button: it sends `command` to main. */
 function AppCommandWay({
   engine,
   command,
@@ -96,7 +80,6 @@ function AppCommandWay({
   )
 }
 
-/** Open Runbook: the OS's dialog, as File > Open Runbook… shows it. */
 export function OpenRunbookWay({ engine }: { readonly engine: EngineClient }) {
   return (
     <AppCommandWay engine={engine} command="openRunbook" icon={<FileText />}>
@@ -108,7 +91,6 @@ export function OpenRunbookWay({ engine }: { readonly engine: EngineClient }) {
   )
 }
 
-/** Open from URL: the window's dialog, which `open` opens, as File > Open from URL… does. */
 export function OpenFromUrlWay({ open }: { readonly open: () => void }) {
   return (
     <div>
@@ -123,11 +105,6 @@ export function OpenFromUrlWay({ open }: { readonly open: () => void }) {
   )
 }
 
-/**
- * Install command line tool: as the menu's Install 'runbooks' command in
- * PATH, but why main couldn't install shows under it, and it waits, with a
- * spinner, until main answers.
- */
 export function InstallCliWay({ engine }: { readonly engine: EngineClient }) {
   const [installing, setInstalling] = useState(false)
   const [said, setSaid] = useState<string | undefined>(undefined)

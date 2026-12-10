@@ -1,8 +1,3 @@
-/**
- * `runbooks validate`: each runbook parsed against the registry, and its
- * configuration errors and warnings printed with their lines. Nothing runs:
- * it reads each runbook and the files its blocks name, and nothing else.
- */
 import { Console, Effect, Schema } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/document/document"
@@ -15,9 +10,7 @@ import { findRunbooks } from "./runbookPaths.ts"
 
 export interface ValidateOptions {
   readonly registry: Registry
-  /** Checked against each runbook's `runbooks:` requirement. */
   readonly appVersion: string
-  /** Where relative paths resolve, and what printed paths are relative to. */
   readonly cwd: string
 }
 
@@ -61,12 +54,6 @@ function text(report: ValidateReport, cwd: string): string {
 
 const encode = Schema.encodeSync(ValidateReport)
 
-/**
- * Validates the runbooks `args` names and writes the report: the data to
- * stdout, a failure's message to stderr. True when every runbook is valid.
- * The first path that names nothing, or a runbook that cannot be read, stops
- * the command; the report holds the runbooks checked before it.
- */
 export const validate = (
   args: ValidateArgs,
   options: ValidateOptions,

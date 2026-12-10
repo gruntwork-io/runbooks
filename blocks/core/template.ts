@@ -1,20 +1,7 @@
-/**
- * What a Go template a block renders reads of a run, and a render's failure
- * with the run's values taken out. Template and TemplateInline both render
- * one, and a block may not import another block's folder, so the two share
- * these here.
- */
 import { Predicate, Redacted } from "effect"
 import type { BlockOutputs, TaskValues, ViewInput } from "./contract.ts"
 import type { FieldValue } from "./form.ts"
 
-/**
- * What the template reads: each value at the top level and under `inputs`,
- * and each output under `outputs`, by block and key. A value named
- * `inputs` or `outputs` is only under `inputs`, so it cannot hide either.
- * A template writes files, so it gets every value, a sensitive one too;
- * the renderer gives each to the CLI as text, never as a template.
- */
 export function templateVariables(
   values: TaskValues,
   outputs: BlockOutputs,
@@ -26,20 +13,13 @@ export function templateVariables(
     read[block] = Object.fromEntries(
       Array.from(keys, ([key, value]) => [key, Redacted.value(value)]),
     )
-  // `inputs` and `outputs` last, so a value of either name is only under `inputs`.
   return { ...inputs, inputs, outputs: read }
 }
 
-/**
- * What a template a read of view data renders reads (`ViewInput`), in the
- * shape `templateVariables` gives a run's: each value and output as every
- * client may see it, a sensitive one `<redacted>`, as data, never as a
- * template.
- */
 export function viewTemplateVariables(
   input: Pick<ViewInput, "values" | "outputs">,
 ): Record<string, unknown> {
-  // Entries, not assignment: a field named `__proto__` is a key like any other.
+  // Entries, not assignment: assigning to `__proto__` makes no key of that name.
   const inputs = Object.fromEntries(input.values)
   const read = Object.fromEntries(
     Array.from(input.outputs, ([block, keys]) => [block, Object.fromEntries(keys)]),
@@ -47,7 +27,6 @@ export function viewTemplateVariables(
   return { ...inputs, inputs, outputs: read }
 }
 
-/** Each text in `value` as the CLI prints it: a map's keys too, a number's and a bool's. */
 const textsOf = (value: unknown): ReadonlyArray<string> =>
   typeof value === "string"
     ? [value]
@@ -59,7 +38,6 @@ const textsOf = (value: unknown): ReadonlyArray<string> =>
           ? Object.entries(value).flatMap(([key, item]) => [key, ...textsOf(item)])
           : []
 
-/** Go's escape for each rune strconv.Quote writes as one. */
 const GO_ESCAPES: Readonly<Record<string, string>> = {
   '"': '\\"',
   "\\": "\\\\",
@@ -72,10 +50,8 @@ const GO_ESCAPES: Readonly<Record<string, string>> = {
   "\v": "\\v",
 }
 
-/** A rune Go's strconv.IsPrint says is not printable: other than a letter, mark, number, punctuation, symbol or ASCII space. */
 const UNPRINTABLE = /^(?! )[\p{C}\p{Z}]$/u
 
-/** `text` as Go's strconv.Quote writes it, inside the quotes: as strconv's errors quote a value (`parsing "…"`). */
 const goQuoted = (text: string): string =>
   Array.from(text, (rune) => {
     const escape = GO_ESCAPES[rune]
@@ -86,12 +62,6 @@ const goQuoted = (text: string): string =>
     return `\\${mark}${code.toString(16).padStart(width, "0")}`
   }).join("")
 
-/**
- * `message` with each text of each value and output the run gave the
- * renderer replaced by `<redacted>`, as written and as Go quotes it. Every
- * one, a sensitive one or not: the run's values don't say which is which.
- * Where two overlap, or one holds another, all of both is replaced.
- */
 export function withoutValues(message: string, values: TaskValues, outputs: BlockOutputs): string {
   const given = [
     ...Array.from(values.values(), (value) => textsOf(Redacted.value(value))),

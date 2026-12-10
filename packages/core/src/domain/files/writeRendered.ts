@@ -1,17 +1,3 @@
-/**
- * What the run of a task that renders its output (`TaskBlock.renderOutput`
- * in the block contract) does with the render the engine gives it
- * (`TaskInput.rendered`): writes each file into the output folder, and
- * removes each file the render no longer gives that the block's run before
- * wrote there, each as a `File` event. Template's and TemplateInline's
- * Generate and Update.
- *
- * A file written or removed outside the folder through a symbolic link, or
- * in a folder git reads as `.git`, fails the run there. A file to remove
- * that is one of the files the run wrote, under other letters on a file
- * system that ignores case (`sameAsWritten`), stays: it is the file just
- * written.
- */
 import { Effect, Predicate, Stream } from "effect"
 import {
   PathOutsideRoot,
@@ -25,28 +11,17 @@ import { gitFolderPartReal } from "../git/git-folder.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
 
-/** How a run's messages name the files it writes. */
 export interface Naming {
-  /** The root the output folder is in, as a refusal names it. */
   readonly root: "generated" | "repository"
-  /** What a file is, before its name: "file", or "template's file". */
   readonly noun: string
-  /** What renders the files, as a log line names it: "the template". */
   readonly renderer: string
-  /** A file's path as a message may show it: a value that filled it redacted. */
   readonly shown: (path: string) => string
 }
 
 const failed = (message: string) => new TaskFailed({ message })
 
-/** The folder `file`, an absolute path written with `/`, is in. */
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
 
-/**
- * Refuses `to`, the place of the file `name` in `into`, when it leads out
- * of `into` through a symbolic link, or into a folder git reads as `.git`,
- * as written or through a link a cloned repository holds into its own.
- */
 const checkPlace = (
   fs: FileSystemShape,
   to: string,
@@ -81,15 +56,10 @@ const checkPlace = (
       })
   })
 
-/** Whether a write failed for want of permission: EACCES, or EPERM where a read-only attribute is one. */
+/** Windows refuses a write over a read-only file with EPERM, where POSIX gives EACCES. */
 const isPermissionDenied = (cause: unknown): boolean =>
   Predicate.isObject(cause) && (cause["code"] === "EACCES" || cause["code"] === "EPERM")
 
-/**
- * Copies `from` over `to`. A file its owner may only read, as a template's
- * 0444 file is kept, can't be opened for writing, so one there that the OS
- * refuses is replaced: removed, then copied.
- */
 const copyOver = (fs: FileSystemShape, from: string, to: string) =>
   fs
     .copyFile(from, to)
@@ -101,7 +71,6 @@ const copyOver = (fs: FileSystemShape, from: string, to: string) =>
       ),
     )
 
-/** Writes each file of the render into `into`, as a `File` event with its change. */
 const writeFiles = (
   fs: FileSystemShape,
   folder: string,
@@ -132,12 +101,6 @@ const writeFiles = (
     ),
   )
 
-/**
- * Removes each of `removed`, by its path in `into`, as a `File` event
- * `deleted`: one gone already is skipped, and so is one that is the same
- * file as one of `written`, the paths the run wrote, as the file system
- * counts files.
- */
 const removeFiles = (
   fs: FileSystemShape,
   removed: ReadonlyArray<string>,
@@ -173,10 +136,6 @@ const removeFiles = (
     }),
   )
 
-/**
- * Writes `rendered` into `into`, the task's output folder: each file the
- * render gave, then removes each it names as removed.
- */
 export const writeRendered = (
   rendered: RenderedOutput,
   into: string,

@@ -1,31 +1,8 @@
-/**
- * `just compile-test-cli`: compiles the `runbooks` CLI (packages/cli/src/main.ts)
- * into one executable that runs without Bun or a checkout.
- *
- *   bun scripts/cli/compile.ts [--os <os>] [--arch <arch>]
- *
- * - It writes resources/bin/runbooks-test, or runbooks-test.exe for
- *   Windows: a script that ran `resources/bin/runbooks-test test` or `mcp` still
- *   runs. Help and `--version` call it `runbooks`.
- * - electron-builder's extraResources ships resources/bin as the packaged
- *   app's bin folder, where the compiled CLI finds the boilerplate CLI, the
- *   WASM and the plugins (packages/cli/src/vendoredBoilerplate.ts,
- *   packages/cli/src/credentialProviders.ts).
- * - The boilerplate WASM's worker is a second entry point. Bun embeds it at
- *   its path from the repository's root (`--root`), where the compiled CLI
- *   starts it (`WASM_WORKER` in vendoredBoilerplate.ts).
- * - `--os` and `--arch` default to this host's. Another platform's makes Bun
- *   download its runtime for that target, as the release's Intel macOS pass
- *   does on an Apple silicon runner.
- *
- * Exit codes: 0 compiled. 1 `bun build` failed. 2 a usage error.
- */
 import path from "node:path"
 import { parseArgs } from "node:util"
 import { Option, Schema } from "effect"
 import { Platform } from "@runbooks/core/plugin/transport"
 
-/** The CLI's entry, and the worker it starts, each from the repository's root. */
 const ENTRY_POINTS = [
   "packages/cli/src/main.ts",
   "packages/platform-node/src/layers/wasmWorker.ts",
@@ -39,26 +16,18 @@ const BUN_TARGET: Readonly<Record<Platform, string>> = {
   "windows-amd64": "bun-windows-x64",
 }
 
-/** The compiled CLI's file name for `platform`. */
 export const cliFileName = (platform: Platform): string =>
   platform.startsWith("windows-") ? "runbooks-test.exe" : "runbooks-test"
 
 export const EXIT = { ok: 0, failed: 1, usage: 2 } as const
 
-/** What a compile needs from outside: the repository, Bun, the host, and where its output goes. */
 export interface Context {
-  /** The repository's root. */
   readonly root: string
-  /** The Bun that compiles: `process.execPath`. */
   readonly bun: string
   readonly host: { readonly platform: string; readonly arch: string }
   readonly err: (line: string) => void
 }
 
-/**
- * Compiles the CLI for `platform` into `outfile`. Bun prints its progress
- * and errors on this process's standard output and error.
- */
 export function compileCli(context: Context, platform: Platform, outfile: string): number {
   const compiled = Bun.spawnSync(
     [
@@ -68,11 +37,7 @@ export function compileCli(context: Context, platform: Platform, outfile: string
       `--target=${BUN_TARGET[platform]}`,
       `--root=${context.root}`,
       `--outfile=${outfile}`,
-      // It runs from folders of downloaded runbooks, and Bun's compiled
-      // executable would otherwise read a bunfig.toml (whose `preload` runs
-      // code) and a .env (whose values reach every block's script) from the
-      // folder it starts in. tsconfig.json and package.json are off by
-      // default; these keep them off.
+      // A compiled Bun binary loads the bunfig.toml and .env of the folder it runs in by default.
       "--no-compile-autoload-bunfig",
       "--no-compile-autoload-dotenv",
       "--no-compile-autoload-tsconfig",
@@ -99,7 +64,6 @@ const HOST_OS: Readonly<Record<string, string>> = {
 }
 const HOST_ARCH: Readonly<Record<string, string>> = { arm64: "arm64", x64: "amd64" }
 
-/** The platform `os` and `arch` name, each the host's unless given: one the app is built for, or the name it isn't. */
 export function platformOf(
   host: Context["host"],
   os = HOST_OS[host.platform] ?? host.platform,
@@ -114,7 +78,6 @@ export function platformOf(
     : { _tag: "NotBuilt", name }
 }
 
-/** Compiles the CLI into resources/bin for the platform `argv` names, or the host's. */
 export function main(argv: ReadonlyArray<string>, context: Context): number {
   let values
   try {

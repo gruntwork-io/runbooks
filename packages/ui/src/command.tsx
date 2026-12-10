@@ -19,11 +19,6 @@ function CommandRoot({ className, ...props }: React.ComponentProps<typeof Comman
   )
 }
 
-/**
- * A command list in the window's kind of dialog (`AppModal`), with its
- * title and description for assistive technology, inside its content, so
- * what marks the content marks them too.
- */
 function CommandDialog({
   title = "Command Palette",
   description = "Search for a command to run...",
@@ -34,7 +29,6 @@ function CommandDialog({
 }: React.ComponentProps<typeof AppModal> & {
   title?: string
   description?: string
-  /** false: the caller filters and orders the items itself. */
   shouldFilter?: boolean
 }) {
   return (

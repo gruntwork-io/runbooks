@@ -1,13 +1,3 @@
-/**
- * Reads a repository for the Files panel's Repository context: what it has
- * checked out (`GetRepositoryInfo`), one of its folders
- * (`GetRepositoryFolder`) and one of its files (`GetRepositoryFile`). git
- * runs through `GitClient`, which runs no command the repository's own
- * config names. Nothing in a `.git` is listed or read, however it is
- * named, no link is followed out of the repository, and a read writes
- * nothing. A path is read at the real path it was checked at, and not at
- * all when it has none.
- */
 import path from "node:path"
 import { Effect, Option } from "effect"
 import {
@@ -26,24 +16,10 @@ import { stripUrlCredentials } from "../git/url.ts"
 const gitFailure = (error: GitError | SpawnError): string =>
   error._tag === "GitError" && error.stderr !== "" ? `: ${error.stderr}` : "."
 
-/**
- * Whether a path in the repository, its parts joined with `/`, is in git's
- * own folder or is one, or a worktree's file that names it: a part `.git`
- * in any case. Where names ignore case (macOS, Windows) `.GIT` is that
- * folder, and git refuses the name where they don't (core.protectNTFS).
- */
 const isGits = (relative: string): boolean =>
   relative.split("/").some((part) => part.toLowerCase() === ".git")
 
-/**
- * Where `at`, in the repository at `folder`, is once every link in it is
- * followed: its real path, and that path in the repository, its parts
- * joined with `/`, which `isGits` and the containment judge. None when
- * either has no real path: a file that is gone, or a name the runtime
- * can't resolve. Bun's realpath on macOS takes a `\` in a name for a
- * separator, and fails, or gives another file. The read is of the real
- * path, so it reads what was judged, or nothing.
- */
+/** Workaround: Bun 1.4.3's realpath on macOS takes a `\` in a name for a separator. */
 const realIn = (folder: string, at: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -54,18 +30,14 @@ const realIn = (folder: string, at: string) =>
     }))
   })
 
-/** Whether a path `realIn` gives is outside the repository. */
 const outside = (inside: string): boolean =>
   inside === ".." || inside.startsWith("../") || path.isAbsolute(inside)
 
-/** A name no file can have: one holding a NUL byte. */
 const hasNul = (relative: string): boolean => relative.includes("\0")
 
-/** Where `relative`, a `RepositoryPath`, is under `folder`. */
 const under = (folder: string, relative: string): string =>
   path.join(folder, ...relative.split("/"))
 
-/** What the repository at `folder`, its top folder, has checked out, and its `origin`. */
 export const readRepositoryInfo = (
   folder: string,
 ): Effect.Effect<RepositoryInfo, RepositoryUnreadable, GitClient> =>
@@ -85,22 +57,16 @@ export const readRepositoryInfo = (
       ref: info.branch,
       refType: info.refType,
       ...(info.commitSha === undefined || info.commitSha === "" ? {} : { commit: info.commitSha }),
-      // The layer strips them too; the contract is the engine's to keep.
       ...(info.remoteUrl === undefined || info.remoteUrl === ""
         ? {}
         : { remoteUrl: stripUrlCredentials(info.remoteUrl) }),
     }
   })
 
-/** Code unit order, the same on every system. */
+/** Code unit order, not the locale's. */
 const byName = (a: RepositoryEntry, b: RepositoryEntry): number =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : 0
 
-/**
- * The folder at `relative` in the repository at `folder`, the top when
- * it is absent: its first `LIMITS.maxRepositoryEntries` entries in name
- * order, with no `.git`, each marked when git ignores it.
- */
 export const readRepositoryFolder = (
   folder: string,
   relative?: string,
@@ -122,7 +88,6 @@ export const readRepositoryFolder = (
     if (Option.isNone(real)) return yield* unreadable("is no longer there.")
     const { resolved: at, inside } = real.value
     if (outside(inside)) return yield* unreadable("leads outside the repository.")
-    // Nor into git's own folder, by another name.
     if (isGits(inside)) return yield* gits()
     const stat = yield* fs
       .stat(at)
@@ -147,8 +112,7 @@ export const readRepositoryFolder = (
     const entries = all.slice(0, LIMITS.maxRepositoryEntries)
     const from = (entry: RepositoryEntry) =>
       `${relative === undefined ? "" : `${relative}/`}${entry.name}${entry.kind === "folder" ? "/" : ""}`
-    // Unmarked when git can't say: the tree still shows every entry. git
-    // gives back each ignored path as it was asked, a folder's with its `/`.
+    // git check-ignore gives each path back as asked, so a folder's keeps its `/`.
     const ignored = yield* git
       .checkIgnored(folder, entries.map(from))
       .pipe(Effect.orElseSucceed(() => new Set<string>()))
@@ -162,7 +126,6 @@ export const readRepositoryFolder = (
     }
   })
 
-/** The file at `relative` in the repository at `folder`, with its text if it has one. */
 export const readRepositoryFile = (
   folder: string,
   relative: string,
@@ -178,14 +141,12 @@ export const readRepositoryFile = (
     if (isGits(relative)) return without(gits)
     if (hasNul(relative)) return without("It names no file: a name can't hold a NUL byte.")
     const asked = under(folder, relative)
-    // A link the repository holds may lead anywhere: none is read past its folder.
     if (!(yield* fs.isContainedInReal(asked, folder)))
       return without("It leads outside the repository.")
     const real = yield* realIn(folder, asked)
     if (Option.isNone(real)) return without("It is no longer there.")
     const { resolved: at, inside } = real.value
     if (outside(inside)) return without("It leads outside the repository.")
-    // Nor into git's own folder, by another name.
     if (isGits(inside)) return without(gits)
     const stat = yield* fs.stat(at)
     if (stat.isDirectory) return without("It is a folder.")

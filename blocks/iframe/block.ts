@@ -1,51 +1,19 @@
-/**
- * Iframe: a web page shown in the runbook, which its view draws
- * (`View.tsx`): an external site, or an HTML page from the runbook's
- * `assets/` folder with the files it references. One tag, two blocks
- * (`defineChooser`), by `outputs` as written:
- *
- * - Without outputs (`iframePage`), a display block.
- * - With a non-empty list of them (`iframeForm`), a form whose page sets
- *   them: a required field for each, which only its view sets
- *   (`Field.setBy`), from the page's `runbooks:set-outputs` messages
- *   (`messages.ts`). Each output is its own field's value. It is a progress
- *   step, done once the page set every one and the view submitted them.
- *
- * Either way, a local page gets the values of the forms its `inputsId`
- * names (`viewValues`), a sensitive one as `<redacted>`; a site's gets none.
- *
- * - `src` is an `https://` URL, an `http://` URL on `localhost` or
- *   `127.0.0.1`, or a path in the runbook's assets folder that starts with
- *   `./assets/`. It is literal: a `{{ }}` in it is a configuration error,
- *   so a value cannot choose the site the frame loads.
- * - `outputs` names the values a page from `./assets/` gives the runbook,
- *   each by Command's output names' rule, and each once. A site's page
- *   sets none: an Iframe of a site with outputs is a configuration error.
- *   `outputs={[]}` is taken as no outputs.
- */
 import { Effect, Schema, SchemaGetter } from "effect"
 import { defineChooser, defineDisplay, defineForm } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { assetPath } from "@runbooks/core/document/assetUrl"
 
-/** The plain-http hosts a frame may load: their traffic never leaves the machine. */
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"])
 
 const IN_ASSETS = "./assets/"
 
-/** A name a page's output may have: Command's output names' rule. */
+/** A copy of Command's output name rule, OUTPUT_NAME in core's scriptTask.ts. */
 const OUTPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-/**
- * Where a frame loads from, as the view reads it: `src` as written, and
- * what the title bar shows for it, the host of a site or the path of a page
- * in the assets folder.
- */
 const FrameSource = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("web"),
     src: Schema.String,
-    /** `src` as a URL, which the frame loads. */
     url: Schema.String,
     location: Schema.String,
   }),
@@ -53,12 +21,9 @@ const FrameSource = Schema.Union([
 ])
 export type FrameSource = typeof FrameSource.Type
 
-/** Why `src` names no page a frame may load, or nothing when it names one. */
 function srcProblem(src: string): string | undefined {
   if (src.includes("{{"))
     return "it is a URL or a path as written, and can't read a value: write the page's address in full"
-  // The rule the window makes an asset's URL by, so a page the block takes is
-  // one its view gets a URL for (`ViewProps.assetUrl`).
   if (src.startsWith(IN_ASSETS))
     return assetPath(src) === undefined
       ? "a path in assets/ names a file below it as written: no empty, `.` or `..` part, no backslash, no `%` that starts no character, and no tab, newline or trailing space, such as ./assets/site/index.html"
@@ -72,12 +37,10 @@ function srcProblem(src: string): string | undefined {
 
 function frameSourceOf(src: string): FrameSource {
   if (src.startsWith(IN_ASSETS)) return { kind: "assets", src, location: src }
-  // `srcProblem` takes only a URL that URL.parse reads, so `?? src` is never used.
   const url = URL.parse(src)
   return { kind: "web", src, url: url?.href ?? src, location: url?.host ?? src }
 }
 
-/** A `src`, checked, decoded to where the frame loads from, and encoded back as written. */
 const IframeSrc = Schema.String.check(Schema.makeFilter(srcProblem)).pipe(
   Schema.decodeTo(FrameSource, {
     decode: SchemaGetter.transform(frameSourceOf),
@@ -85,7 +48,6 @@ const IframeSrc = Schema.String.check(Schema.makeFilter(srcProblem)).pipe(
   }),
 )
 
-/** A CSS length the frame's height may be: a positive number and a unit. */
 const CSS_LENGTH =
   /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ex|ch|lh|vh|vw|vmin|vmax|svh|lvh|dvh|cm|mm|in|pt|pc|%)$/
 
@@ -111,16 +73,11 @@ const Height = Schema.Union([
 
 const DEFAULT_HEIGHT = 500
 
-/**
- * `height` as the frame's CSS height: a number, or a string of digits, is
- * pixels, so `height="600"` is 600 pixels, as on an HTML iframe.
- */
 export function cssHeight(height: typeof Height.Type | undefined): string {
   if (height === undefined) return `${DEFAULT_HEIGHT}px`
   return typeof height === "number" || /^\d+(?:\.\d+)?$/.test(height) ? `${height}px` : height
 }
 
-/** The outputs a list may name: none. The chooser takes any other list to the form. */
 const NoOutputs = Schema.Unknown.check(
   Schema.makeFilter((written) =>
     Array.isArray(written) && written.length === 0
@@ -156,7 +113,6 @@ const LocalSrc = IframeSrc.check(
   ),
 )
 
-/** The tag's props table takes its props' descriptions from here, and only `outputs`'s from `iframeForm`. */
 const IframePageProps = Schema.Struct({
   src: IframeSrc.annotate({
     description:
@@ -175,7 +131,6 @@ const IframePageProps = Schema.Struct({
       default: DEFAULT_HEIGHT,
     }),
   ),
-  /** `[]` only, as no outputs: an Iframe with outputs is `iframeForm`. */
   outputs: Schema.optionalKey(NoOutputs),
 })
 export type IframePageProps = typeof IframePageProps.Type
@@ -191,14 +146,11 @@ const IframeFormProps = Schema.Struct({
 })
 export type IframeFormProps = typeof IframeFormProps.Type
 
-/** Either variant's props, as the view gets them. */
 export type IframeProps = IframePageProps | IframeFormProps
 
-/** The outputs a page may set: none for a page that sets none. */
 export const outputsOf = (props: IframeProps): ReadonlyArray<string> =>
   Array.isArray(props.outputs) ? props.outputs.filter((name) => typeof name === "string") : []
 
-/** Without outputs: the page, which gives the runbook nothing. */
 export const iframePage = defineDisplay({
   name: "Iframe",
   since: "0.24.0",
@@ -227,7 +179,6 @@ const formOf = (p: IframeFormProps): FormSpec => ({
   sections: [],
 })
 
-/** With outputs: a form whose page sets its fields. */
 export const iframeForm = defineForm({
   name: "Iframe",
   since: "0.24.0",
@@ -245,11 +196,6 @@ export const iframeForm = defineForm({
   viewValues: () => true,
 })
 
-/**
- * The tag: a form when `outputs` is written as a non-empty list, and the
- * page otherwise, by its shape alone. The page's schema takes `[]`, and
- * refuses any other `outputs` that is no list.
- */
 export const iframe = defineChooser({
   name: "Iframe",
   since: "0.24.0",

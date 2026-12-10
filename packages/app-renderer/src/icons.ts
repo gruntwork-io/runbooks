@@ -1,8 +1,3 @@
-/**
- * The icons a block names (`IconName`), each lucide's icon of that name. The
- * set is closed: a name added to it fails the typecheck here until the window
- * draws it.
- */
 import type { IconName } from "@runbooks/core/protocol"
 import {
   CircleQuestionMark,

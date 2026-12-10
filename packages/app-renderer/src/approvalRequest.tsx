@@ -1,26 +1,3 @@
-/**
- * What an agent asked of a block that waits for the person to approve it
- * (`BlockView.approval`), drawn in the block's frame with Approve and Deny,
- * which answer it as the person (`Following.resolve`, the engine's
- * `ResolveApproval`): approving starts what the agent asked, and denying
- * starts nothing. The engine holds the request, whichever client the agent
- * came through, and the frame shows it for as long as the block's view
- * holds it: the engine withdraws one that no longer holds (`Approval`).
- *
- * An agent's run of a task with a next run names its version
- * (`RunApproval.nextRunVersion`), and the request draws that next run
- * (`nextRun.tsx`), in place of the body above Run, so the person approves
- * what they read. While the window shows another, which may be a lag or a
- * change (a version has no order), the request says why without saying
- * which (a status, so a screen reader reads it), and Approve does nothing: it
- * stays focusable, `aria-disabled` and described by that line, so a
- * keyboard reaches it and hears why. The engine withdraws a request whose
- * next run changed, and the agent can ask again.
- *
- * It shows on a block folded once done too, since nothing else answers it.
- * Instruction mode runs nothing, so there it offers Deny alone and says to
- * turn the mode off to approve.
- */
 import { Effect } from "effect"
 import { type ReactNode, useContext, useId, useState } from "react"
 import type { Approval, ApprovalTarget, BlockView } from "@runbooks/core/protocol"
@@ -28,7 +5,6 @@ import { Button } from "@runbooks/ui/button"
 import { FollowingContext, useInstructionMode } from "./following.ts"
 import { ScriptText } from "./scriptText.tsx"
 
-/** Where the person's answer is: not given, sent and not yet answered, or taken. */
 type Answering = "open" | "asking" | "taken"
 
 export function ApprovalRequest({
@@ -39,15 +15,7 @@ export function ApprovalRequest({
 }: {
   readonly block: BlockView["block"]
   readonly approval: Approval
-  /**
-   * Whether the block is switching (`Switching`): an agent's SignIn then
-   * replaces the login the block keeps, at the target the card names.
-   */
   readonly switching: boolean
-  /**
-   * For a run's request that names a next run's version: that next run,
-   * drawn, while the window shows it, else nothing.
-   */
   readonly nextRun: ReactNode
 }) {
   const following = useContext(FollowingContext)
@@ -66,9 +34,7 @@ export function ApprovalRequest({
     )
   }
   const off = answering !== "open"
-  // A run's request may name its next run and its answer to the block's question; a credential action's names neither.
   const run = approval.action === "run" ? approval : undefined
-  // A run of a next run this window doesn't show can't be approved here.
   const changed = run?.nextRunVersion !== undefined && nextRun === null
   const changedId = useId()
   return (
@@ -126,12 +92,6 @@ export function ApprovalRequest({
   )
 }
 
-/**
- * What a credential action acts on: the role, the level, and the target by
- * its name and ID, or None. The agent chose some of the text and the
- * provider the rest, so each is drawn as text of a line, each invisible
- * character marked where it is (`ScriptText`).
- */
 function Target({ target }: { readonly target: ApprovalTarget }) {
   const line = (text: string) => <ScriptText text={text} oneLine />
   const both = target.name !== undefined && target.id != null

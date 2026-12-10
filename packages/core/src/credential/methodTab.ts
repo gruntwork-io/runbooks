@@ -1,22 +1,13 @@
-/**
- * A credential block's props that name its sign-in methods, by the id of
- * each: `defaultTab`, the one it opens on, and `methods`, the ones it
- * offers. Every auth block takes both. Each refuses the same way: an id it has no method for is a
- * configuration error at the prop, naming the ids it has. A `defaultTab` that reads a value, `{{ .inputs.Tab }}`, is
- * checked once filled, so a filled value that names no method fails the
- * block. `methods` is checked as written: its ids read no value.
- */
+/** Every credential block takes `defaultTab` and `methods` from here, refused the same way. */
 import { Array as Arr, Option, Schema } from "effect"
 import { said } from "../domain/boilerplate/said.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 
-/** Each method's id with the name its tab shows: `"a" (A), "b" (B) or "c" (C)`. */
 const choicesOf = (methods: Readonly<Record<string, string>>, ids = Object.keys(methods)) => {
   const named = ids.map((id) => `"${id}" (${methods[id] ?? id})`)
   return named.length > 1 ? `${named.slice(0, -1).join(", ")} or ${named.at(-1)}` : named.join("")
 }
 
-/** `methods` maps each method's id to the name its tab shows. */
 export const methodTab = (methods: Readonly<Record<string, string>>) => {
   const choices = choicesOf(methods)
   return Schema.String.check(
@@ -30,12 +21,6 @@ export const methodTab = (methods: Readonly<Record<string, string>>) => {
   })
 }
 
-/**
- * `methods`: the ids of the sign-in methods the block offers, in the order
- * its tabs show them, one at least, each an id of `methods` (the map). An
- * id named twice is offered once. Without the prop, the block offers every
- * one.
- */
 export const methodList = (methods: Readonly<Record<string, string>>) => {
   const choices = choicesOf(methods)
   return Schema.Array(Schema.String)
@@ -59,16 +44,6 @@ interface NamesMethods {
   readonly detectCredentials?: false | ReadonlyArray<unknown>
 }
 
-/**
- * Where a block's `methods` leaves out a method another of its props
- * needs, each at the prop to change: a `defaultTab` it leaves out, and a
- * detection source in `detectCredentials` that reads the login of a method
- * it leaves out. `ties` maps each such source to its method's id: gcloud's
- * Application Default Credentials to gcloud Config. A login is used only
- * if the block offers its method, so the source would find nothing it
- * may use. Nothing without `methods`; a `defaultTab` that reads a value
- * is checked once filled.
- */
 export const methodsIssues = (
   p: NamesMethods,
   methods: Readonly<Record<string, string>>,
@@ -106,7 +81,6 @@ export const methodsIssues = (
   ]
 }
 
-/** The methods a block's `methods` lists, as its request names them: none without the prop. */
 export const requestMethods = (
   methods: ReadonlyArray<string> | undefined,
 ): Option.Option<Arr.NonEmptyReadonlyArray<string>> =>
@@ -114,22 +88,12 @@ export const requestMethods = (
     ? Option.some(methods)
     : Option.none()
 
-/**
- * The method a block opens on: `defaultTab`, else the first `methods`
- * lists, else `fallback`. Each is taken only if it is one of `ids`, the
- * block's methods: a value a prop read may name none.
- */
 export const openingMethod = <M extends string>(
   ids: ReadonlyArray<M>,
   fallback: M,
   p: { readonly defaultTab?: string; readonly methods?: ReadonlyArray<string> },
 ): M => ids.find((id) => id === p.defaultTab) ?? ids.find((id) => id === p.methods?.[0]) ?? fallback
 
-/**
- * A block's default detection sources for the methods it offers: each
- * whose login a method it leaves out makes (`ties`, as `methodsIssues`
- * takes them) left out. Every one without `methods`.
- */
 export const defaultSources = <S extends string>(
   sources: ReadonlyArray<S>,
   methods: ReadonlyArray<string> | undefined,

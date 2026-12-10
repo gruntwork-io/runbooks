@@ -1,49 +1,3 @@
-/**
- * GoogleAuth: signs in to Google Cloud, and gives the blocks that name it in
- * `envFrom` (or `googleAuthId`) the credential's environment. A credential
- * block: it does no I/O, and turns its props into one request for the
- * `google` provider, whose answers the engine moves the block through. The
- * common auth view draws it.
- *
- * - It must have a `title` (`requiredTitle`).
- * - Its sign-in methods are the provider's: Service Account Key, Google
- *   Sign-In and gcloud Config. `methods` lists those it offers, in its
- *   order, and none offers all three. `defaultTab` names the one it opens
- *   on, which `methods` must list; none opens the first listed, else
- *   Service Account Key. An id it has no method for, or no method
- *   listed, is a configuration error (`methodTab`, `methodList`).
- * - The `adc` and `gcloud` sources find gcloud's own login, a gcloud
- *   Config login (`TIES`): a block whose `methods` leaves out gcloud
- *   Config may not list them, and by default looks in the environment
- *   only. Instruction mode then leaves out the configuration, and the
- *   gcloud command too when it leaves out Google Sign-In as well.
- * - `detectCredentials` lists where to look for a login first: the
- *   environment (`"env"`), the environment under a prefix, gcloud's
- *   Application Default Credentials (`"adc"`), its active configuration
- *   (`"gcloud"`), and a block's outputs (`{ block }`, at most one). `false`
- *   turns detection off. By default it looks in the environment, then the
- *   Application Default Credentials. A `{ block }` source is a reference:
- *   an id no block has is a configuration error, and so is a block that
- *   runs nothing, such as a form or another sign-in block. Detection waits
- *   there for that block to run unless a source before it has a login. A
- *   prefix is one the plugin reads (`PREFIX`), so another is a
- *   configuration error at its line, not a refusal once the block starts.
- * - It takes `inputsId`, and the engine fills its props from the forms that
- *   names and other blocks' outputs (the block contract's Filling), each
- *   form as of its latest Submit. A change to a value a sign-in prop reads
- *   starts the block over; one only its title or description reads does
- *   not.
- * - `project` pins the project: a login that cannot reach it is refused,
- *   one that can needs no confirmation, and the Service Account Key tab's
- *   Project ID starts on it. `scopes` are the scopes Google Sign-In asks
- *   for, and every login must hold (a service account is exempt: the
- *   plugin's rule). `defaultRegion` and `defaultZone` are the region and
- *   zone a run gets, over the ones the login comes with. `defaultRegion`
- *   also fills in each tab's Default Region, picked from the list of
- *   regions, in the field the Google plugin describes on each method.
- * - Its outputs are identity. The credential, and the file that holds it,
- *   reach a run only through `envFrom`.
- */
 import { Option, Schema } from "effect"
 import {
   BlockId,
@@ -69,12 +23,6 @@ import { drawsAsMarkdown } from "@runbooks/core/document/markdown"
 import { shellPath, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { GOOGLE_REGIONS } from "./regions.ts"
 
-/**
- * Every name the provider may set for a run (the plugin's `names`), the
- * ones it only reads in detection last: GOOGLE_CREDENTIALS and
- * GCLOUD_PROJECT are stripped from every run's base environment, as the
- * OpenTofu google provider prefers GOOGLE_CREDENTIALS to the block's file.
- */
 const GOOGLE_NAMES = [
   "GOOGLE_APPLICATION_CREDENTIALS",
   "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
@@ -95,7 +43,6 @@ const GOOGLE_NAMES = [
   "GCLOUD_PROJECT",
 ] as const
 
-/** The names among them that say who signed in and where: what another block may read. */
 const IDENTITY_OUTPUTS = [
   "GOOGLE_CLOUD_PROJECT",
   "CLOUDSDK_CORE_PROJECT",
@@ -119,7 +66,6 @@ const LABELS = {
   gcloud: "gcloud Config",
 } satisfies Record<(typeof METHODS)[number], string>
 
-/** "How do I get a key?", the key given in either field: pasted, or as a file chosen with Browse…. */
 const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) and select a project.
 2. Click the email address of the service account you want to use.
 3. On the **Keys** tab, click **Add key**, then **Create new key**.
@@ -128,11 +74,6 @@ const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https
 
 Organizations created on or after 3 May 2024 block new keys by default.`
 
-/**
- * "How do I create an OAuth client?", in two parts so that each is drawn as
- * markdown (`drawsAsMarkdown`): Google Sign-In needs a Desktop app OAuth
- * client, which the tab takes as an ID and secret or as a file.
- */
 const OAUTH_STEPS = `1. Select a project you administer in the Google Cloud [project selector](https://console.cloud.google.com/projectselector2/home/dashboard), or create one.
 2. Turn on the [Cloud Resource Manager API](https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview) for it. The block lists your projects through it after you sign in.
 3. Open [Branding](https://console.developers.google.com/auth/branding). Give an **App name** you will recognize, such as \`Runbooks\`, your email as **User support email** and **Contact information**, and **Internal** as **Audience**. Accept the policy and click **Create**.
@@ -140,12 +81,6 @@ const OAUTH_STEPS = `1. Select a project you administer in the Google Cloud [pro
 5. Download the JSON file from the dialog that opens. Keep it safe: you cannot download it again.
 6. Enter the file's path in **OAuth client file**, or choose it with **Browse…**.`
 
-/**
- * "If using an External OAuth app", for a project that is not in an
- * organization: the scopes the block asks for are the ones to add in Data
- * Access. A list that would take the text past what is drawn as markdown
- * (`drawsAsMarkdown`) is cut, saying how many more.
- */
 const externalSteps = (scopes: ReadonlyArray<string>): string => {
   const written = (listed: ReadonlyArray<string>, more: number): string =>
     [
@@ -167,7 +102,6 @@ const externalSteps = (scopes: ReadonlyArray<string>): string => {
   return written(scopes.slice(0, shown), scopes.length - shown)
 }
 
-/** The login steps for gcloud Config, shown there when no login was found. */
 const GCLOUD_STEPS = `1. If you do not have gcloud, [install the Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install).
 2. Run \`gcloud auth application-default login\` in a terminal. It opens your browser.
 3. Choose the account you want to sign in as.
@@ -176,13 +110,6 @@ const GCLOUD_STEPS = `1. If you do not have gcloud, [install the Google Cloud CL
 
 To sign in as another account, run the command again and choose that account.`
 
-/**
- * Each tab's Default Region, picked from the list of regions. A region is
- * optional, so the list has a row that empties the field, whether or not
- * the block names a `defaultRegion`: a sign-in the person emptied it for
- * gives the plugin the field empty, and the run then gets the region the
- * credentials name.
- */
 const REGION_LOOK = {
   defaultRegion: {
     placeholder: "Select region...",
@@ -196,7 +123,6 @@ const REGION_LOOK = {
   },
 }
 
-/** `scopes` are the ones Google Sign-In asks for, which its External app's steps list. */
 const looksOf = (scopes: ReadonlyArray<string>) =>
   ({
     service_account: {
@@ -235,23 +161,23 @@ const looksOf = (scopes: ReadonlyArray<string>) =>
     },
   }) satisfies Record<(typeof METHODS)[number], MethodLook>
 
-/** The detection sources that find a method's login, by source: gcloud's own login is gcloud Config's. */
 const TIES = { adc: "gcloud", gcloud: "gcloud" } as const
 
-/** The detection sources the provider names itself. */
 const NAMED_SOURCES = ["adc", "gcloud"] as const
 
-/** Where the block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", "adc"] as const
 
-/** The scopes Google Sign-In asks for when the block requires none: the plugin's own. */
+/** The scopes the plugin asks for when a block requires none, copied, as fake.ts's are. */
 const DEFAULT_SCOPES = [
   "https://www.googleapis.com/auth/cloud-platform",
   "https://www.googleapis.com/auth/userinfo.email",
   "openid",
 ]
 
-/** The plugin's rule for a prefix: it refuses any other. */
+/**
+ * The plugin's prefix rule, copied: upper-case letters, digits and underscores,
+ * starting with a letter, ending with an underscore.
+ */
 const PREFIX = /^[A-Z][A-Z0-9_]*_$/
 
 const Prefix = Schema.String.check(
@@ -268,8 +194,8 @@ const Source = Schema.Union([
 ])
 
 /**
- * Text with something in it, trimmed as the plugin trims it (Rust's trim, not
- * JavaScript's), or undefined for none: a blank prop sets nothing.
+ * Trims as Rust's trim does, as the plugin does; azure-auth holds a copy,
+ * and git-auth one that trims as JavaScript does.
  */
 const given = (text: string | undefined): string | undefined => {
   const trimmed = text === undefined ? undefined : trimLikeRust(text)
@@ -418,18 +344,7 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
   }
 }
 
-/**
- * Instruction mode's "Log into Google Cloud", with what the block names to
- * sign in by hand, and gcloud's command for it, which runs as copied: it
- * asks Google for the scopes the block requires (gcloud's defaults with
- * none), through the Desktop OAuth client `oauthClientFile` names, or
- * gcloud's own, which Google refuses some scopes. Each word is quoted by
- * the one owner (`shellWord`, `shellPath`); one that can't be pasted
- * (`unsafeShellWord`: a control or invisible character, or too long)
- * leaves its flag out, and a step says why.
- * A block that offers neither gcloud Config nor Google Sign-In shows no
- * command, and one that leaves out gcloud Config no configuration.
- */
+/** Each word of the gcloud command is quoted by shellWord or shellPath, never by hand. */
 export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> => {
   const offers = (method: (typeof METHODS)[number]) =>
     p.methods === undefined || p.methods.includes(method)
@@ -443,11 +358,10 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
     ["Project", project],
     ["Region", given(p.defaultRegion)],
     ["gcloud configuration", offers("gcloud") ? given(p.gcloudConfiguration) : undefined],
-    // Joined as the command joins them, so the hint and the command leave the same list out.
     ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(",")],
   ])
   const shownProject = pastedCode(project)
-  // A separate word, not `--client-id-file=`: bash expands a `~` only at a word's start.
+  // A separate word, not `--client-id-file=`: bash leaves a `~` after `--flag=` unexpanded.
   const askScopes = scopes !== undefined && scopesWhy === undefined
   const useFile = clientFile !== undefined && fileWhy === undefined
   const login = [
@@ -504,7 +418,6 @@ export const googleAuth = defineCredential({
   props: GoogleAuthProps,
   children: { kind: "none" },
   references: {
-    // A source reads the block's outputs once it has run, as `{{ .outputs }}` does.
     detectCredentials: {
       capability: "run",
       ids: (sources) =>

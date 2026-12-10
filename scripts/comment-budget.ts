@@ -1,4 +1,3 @@
-// Counts comment lines against BUDGET, by file kind: AGENTS.md says what is counted.
 import { readFileSync, realpathSync } from "node:fs"
 import path from "node:path"
 import type Input from "postcss/lib/input"
@@ -27,7 +26,6 @@ export interface DirectiveKind {
 
 const EXPECT_ERROR = ["@ts", "expect", "error"].join("-")
 
-/** The comments a tool reads, which count as neither comment nor code. */
 export const DIRECTIVES: readonly DirectiveKind[] = [
   {
     name: "shebang",
@@ -490,7 +488,6 @@ function analyzeWith(tools: Tools, file: string, source: string): Analysis {
   }
 }
 
-/** The class of each line of `source`, read as the file `file` (repo-relative, `/` separators). */
 export function classifyLines(file: string, source: string): LineClass[] {
   return [...analyze(file, source).classes]
 }
@@ -689,7 +686,6 @@ function baseOf(root: string, given: string | undefined): string {
   throw new NotMeasuredError("no base: neither origin/main nor main has a merge base with HEAD")
 }
 
-/** What the working tree adds to `base`, committed or not; throws NotMeasuredError when it can't measure. */
 export async function measureDiff(repoDir: string, base?: string): Promise<DiffReport> {
   toolsOrThrow()
   const root = git(repoDir, ["rev-parse", "--show-toplevel"]).trim()
@@ -864,7 +860,7 @@ function parseArguments(argv: readonly string[]): Options | string {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null
 
-// A PostToolUse hook's JSON on stdin names the edited file in tool_input.file_path or notebook_path.
+// A PostToolUse hook's stdin JSON names the edited file in tool_input.file_path or notebook_path.
 async function editedFile(): Promise<string | undefined> {
   if (process.stdin.isTTY) return undefined
   try {

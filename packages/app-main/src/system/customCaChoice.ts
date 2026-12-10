@@ -1,19 +1,4 @@
-/**
- * The Custom CA Certificate menu item, and its dialog's Choose File…, in
- * main:
- *
- * - The item opens the window's dialog: it sends the `customCa` window
- *   command. It is in the app menu's settings on macOS, and Help's
- *   elsewhere.
- * - Choose File… (`chooseCustomCa`, which the window asks for with the
- *   `chooseCustomCa` app command) shows the OS's file dialog, then trusts
- *   the file's certificates in main and hands them on to scripts before it
- *   saves the setting. When the file gives no certificate, the bundle can't
- *   be written or the setting can't be saved, nothing changes, and main's
- *   message box says why.
- *
- * Only `import type` from electron, so bun tests it with stand-ins.
- */
+/** Only `import type` from electron, so bun tests it with stand-ins. */
 import path from "node:path"
 import type { BrowserWindow, Dialog, OpenDialogOptions } from "electron"
 import { Effect, type Scope } from "effect"
@@ -25,7 +10,6 @@ import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { MenuEntry } from "./menu.ts"
 import { type MainTrust, trustedFrom } from "./trust.ts"
 
-/** The Custom CA Certificate item on `platform`: the app menu's settings on macOS, Help's elsewhere. */
 export function customCaMenu(platform: NodeJS.Platform): MenuEntry[] {
   return [
     {
@@ -37,7 +21,6 @@ export function customCaMenu(platform: NodeJS.Platform): MenuEntry[] {
   ]
 }
 
-/** The OS's file dialog for a certificate file, starting in the folder of the one set now. */
 export const chooseDialogOptions = (current: string | null): OpenDialogOptions => ({
   title: "Choose a CA Certificate",
   buttonLabel: "Trust",
@@ -49,15 +32,8 @@ export const chooseDialogOptions = (current: string | null): OpenDialogOptions =
   ],
 })
 
-/** The message box's title when the file chosen changed nothing. */
 export const NOT_TRUSTED = "The certificate file wasn't trusted"
 
-/**
- * Asks for a certificate file in the OS's dialog over `window`, and makes
- * it the custom CA: in main and in scripts, then in the settings. Cancelled,
- * it does nothing. What keeps it from changing anything goes to a message
- * box over `window`.
- */
 export const chooseCustomCa = ({
   window,
   dialog,
@@ -82,7 +58,6 @@ export const chooseCustomCa = ({
     const parsed = yield* readCustomCa(file)
     if (!parsed.ok) return yield* refuse(parsed.error)
     const before = trust.custom()
-    /** Puts back the custom CA trusted before, as far as it can, and says why nothing changed. */
     const undo = (detail: string) =>
       Effect.andThen(
         Effect.sync(() => {
@@ -112,7 +87,4 @@ export const chooseCustomCa = ({
           ? "The setting can't be saved: a newer Runbooks wrote the settings file."
           : `The setting can't be saved: the settings file can't be read: ${saved.problem.reason}`,
       )
-  }).pipe(
-    // Refused (Forbidden) or the engine gone: nothing was asked of the person to answer.
-    Effect.catch(() => Effect.void),
-  )
+  }).pipe(Effect.catch(() => Effect.void))

@@ -1,10 +1,3 @@
-/**
- * A changed repository file's card in the Files panel: a header that folds
- * the card, with how the file changed, its path, a button that copies the
- * path, and its counts of added and deleted lines; and under it the file's
- * diff against the commit, its unchanged runs folded behind "Expand N
- * hidden lines", or why it has none.
- */
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -43,10 +36,6 @@ export function ChangeIcon({ change }: { readonly change: Change }) {
 
 const BOXES = ["first", "second", "third", "fourth", "fifth"] as const
 
-/**
- * Five boxes of a file's or a repository's added and deleted lines: each kind
- * that has a line at least one box, and grey for none.
- */
 export const proportionOf = (
   additions: number,
   deletions: number,
@@ -77,11 +66,6 @@ export function Proportion({
   )
 }
 
-/**
- * The id of a file's card, which a tree item scrolls to. An id is never
- * drawn, so none needs a mark for a reader (see `cardId` in filesPanel.tsx,
- * which marks its path the same way, for the same reasons).
- */
 export const diffCardId = (path: string) => `diff-file-${markedOneLine(path)}`
 
 export function DiffCard({
@@ -92,7 +76,6 @@ export function DiffCard({
 }: {
   readonly file: RepositoryChange
   readonly folded: boolean
-  /** Picked in the tree: a ring around the card. */
   readonly selected: boolean
   readonly onFold: () => void
 }) {
@@ -160,7 +143,6 @@ function DiffBody({ diff }: { readonly diff: RepositoryDiff }) {
   }
 }
 
-/** A folded run's place, which stays put as lines around it change: its first line's numbers. */
 const foldKey = (section: DiffSection) => {
   const [first] = section.lines
   return `${first?.before ?? ""}:${first?.after ?? ""}`
@@ -168,7 +150,6 @@ const foldKey = (section: DiffSection) => {
 
 const FOLD_ICONS = { start: ArrowUpToLine, between: UnfoldVertical, end: ArrowDownToLine } as const
 
-/** The lines, each change with its context, and each other unchanged run folded until expanded. */
 export function DiffTable({ lines }: { readonly lines: ReadonlyArray<DiffLine> }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   return (

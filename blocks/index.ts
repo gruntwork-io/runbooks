@@ -1,9 +1,3 @@
-/**
- * The registry: one line per block or alias, re-exported under its MDX tag.
- *
- * `import * as registry from "@runbooks/blocks"` is the tag-to-entry map
- * (`@runbooks/blocks-core/registry`).
- */
 export { admonition as Admonition } from "./admonition/block.ts"
 export { awsAuth as AwsAuth } from "./aws-auth/block.ts"
 export { azureAuth as AzureAuth } from "./azure-auth/block.ts"

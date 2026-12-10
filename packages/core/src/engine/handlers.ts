@@ -1,22 +1,3 @@
-/**
- * The engine protocol's handlers: each command served by the `Engine`, the
- * settings commands by the `SettingsStore`, `WatchAgentListener` by the
- * `AgentListener` in context, the window and app commands by relays of the
- * handlers' own (`windowCommands.ts`), `OpenFromUrl` by the
- * `RemoteRunbooks` in context, or else by its default, which opens
- * nothing (`remoteRunbooks.ts`), `InstallCli` by the `CliInstaller` in
- * context, or else by its default, which installs nothing
- * (`cliInstaller.ts`), `PickPath` by the `PathPicker` in context, or else
- * by its default, which shows no dialog (`pathPicker.ts`),
- * `TakeLaunchNotice` by the `FirstLaunch` in context, or else by its
- * default, which gives none (`firstLaunch.ts`), and the custom CA by the
- * `TrustedCustomCa` in context, or else by its default, which reads the
- * file through the `FileSystem` (`customCa.ts`), behind the agent access check
- * (`AgentAccessMiddleware`), which tells that store of each agent command
- * it lets through. Every transport serves this one layer: the in-process
- * transport here, and IPC and MCP. A transport adds only `CallerMiddleware`,
- * which says who is calling.
- */
 import { Effect, Layer, Option, Stream } from "effect"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
@@ -39,13 +20,6 @@ import {
 import { SettingsStore } from "./settings.ts"
 import { makeAppCommandRelay, makeWindowCommandRelay } from "../domain/system/windowCommands.ts"
 
-/**
- * An agent's command, while the settings say agents may not drive the app,
- * is `Forbidden`. One it lets through, the store of agent access, where
- * there is one, hears of as it arrives, and, once the engine has taken one
- * that changes something, of what it did: its command and the block it
- * named (`actionOf`), so a block the session has.
- */
 const agentAccess = Layer.effect(
   AgentAccessMiddleware,
   Effect.gen(function* () {
@@ -73,11 +47,6 @@ const agentAccess = Layer.effect(
   }),
 )
 
-/**
- * The settings as `origin` reads them. The runbooks a person hid notes in
- * name the runbooks they opened, and where they keep them: an agent's
- * settings list none.
- */
 const readBy =
   (origin: Origin) =>
   (view: SettingsView): SettingsView =>
@@ -87,45 +56,36 @@ const handlers = EngineProtocol.toLayer(
   Effect.gen(function* () {
     const engine = yield* Engine
     const settings = yield* SettingsStore
-    // Only the app listens for agents, and provides one. No other engine does.
+    // Only the app's main provides the agent listener, URL opener, CLI installer, path picker,
+    // launch notice and custom CA trust: every other engine takes each one's default.
     const listener = Option.match(yield* Effect.serviceOption(AgentListener), {
       onNone: () => NEVER_LISTENING,
       onSome: ({ watch }) => watch,
     })
     const windowCommands = yield* makeWindowCommandRelay
     const appCommands = yield* makeAppCommandRelay
-    // Only the app's main opens a runbook from a URL, and provides what does.
     const remoteRunbooks = Option.getOrElse(
       yield* Effect.serviceOption(RemoteRunbooks),
       () => RemoteRunbooks.none,
     )
-    // Only the app's main installs the `runbooks` command, and provides what does.
     const cliInstaller = Option.getOrElse(
       yield* Effect.serviceOption(CliInstaller),
       () => CliInstaller.none,
     )
-    // Only the app's main shows the OS's dialog to pick a path, and provides what does.
     const pathPicker = Option.getOrElse(
       yield* Effect.serviceOption(PathPicker),
       () => PathPicker.none,
     )
-    // Only the app's main opens a runbook its launch names, and keeps why one didn't.
     const firstLaunch = Option.getOrElse(
       yield* Effect.serviceOption(FirstLaunch),
       () => FirstLaunch.none,
     )
-    // Only the app's main trusts a custom CA, and provides what it trusts.
-    // Every other engine reads the file the settings name, as asked.
     const trusted = yield* Option.match(yield* Effect.serviceOption(TrustedCustomCa), {
       onSome: Effect.succeed,
       onNone: () =>
         Effect.service(TrustedCustomCa).pipe(Effect.provide(TrustedCustomCa.readingTheFile)),
     })
     const caBundleFile = Effect.map(settings.get, ({ settings: now }) => now.caBundleFile)
-    /**
-     * The custom CA as main trusts it, read once per change of the setting,
-     * once main has read the file the setting names now.
-     */
     const getCustomCa = Effect.gen(function* () {
       const { origin } = yield* Caller
       if (origin !== "person")
@@ -194,7 +154,6 @@ const handlers = EngineProtocol.toLayer(
             return Stream.map(settings.watch, readBy(origin))
           }),
         ),
-      // Person only: the store says what agents do, which is the person's to watch.
       WatchAgentListener: () =>
         Stream.unwrap(
           Effect.gen(function* () {
@@ -253,14 +212,8 @@ const handlers = EngineProtocol.toLayer(
 export const EngineHandlers: Layer.Layer<EngineServed, never, Engine | SettingsStore | FileSystem> =
   Layer.merge(handlers, agentAccess)
 
-/** What an entry point gives `serveEngine` as `liveEnvironment`, and what its read of PATH gives. */
 export type { LiveEnvironment } from "./engine.ts"
 export type { PathNotRead } from "./env.ts"
 
-/**
- * `EngineHandlers` over an engine of their own, made from `options`: what an
- * entry point serves. The `Engine` stays inside the layer, so a client
- * drives it only through the protocol.
- */
 export const serveEngine = <R extends Registry>(options: EngineOptions<R>) =>
   EngineHandlers.pipe(Layer.provide(Engine.layer(options)))

@@ -1,6 +1,6 @@
 import type { FieldPicker } from "@runbooks/blocks-core/contract"
 
-/** GoogleAuth's regions, each code beside its name, in its order. */
+/** Each value is unique and a region name by the plugin's rule. */
 export const GOOGLE_REGIONS = [
   { value: "us-central1", label: "Iowa" },
   { value: "us-east1", label: "South Carolina" },

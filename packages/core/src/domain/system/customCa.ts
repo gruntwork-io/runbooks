@@ -1,14 +1,3 @@
-/**
- * The custom CA certificate: the file the `caBundleFile` setting names,
- * whose certificates Runbooks trusts besides the ones it already does, for
- * servers signed by a private CA. Reading it, as main trusts it and the
- * Custom CA Certificate dialog shows what main trusts (`TrustedCustomCa`,
- * `GetCustomCa`), and the variables that hand main's trust on to the
- * processes runs start.
- *
- * node:crypto's X509Certificate is only a parser here; the file is read
- * through the FileSystem service.
- */
 import { X509Certificate } from "node:crypto"
 import { Context, Duration, Effect, Layer, Option, Ref, Stream } from "effect"
 import { errorMessage } from "../../errors/message.ts"
@@ -20,26 +9,19 @@ import { dedupePems } from "../tls/system-ca.ts"
 export type ParsedCustomCa =
   | {
       readonly ok: true
-      /** Each certificate, PEM-encoded as Node encodes its own lists, so they dedupe. */
       readonly pems: ReadonlyArray<string>
       readonly certificates: ReadonlyArray<CaCertificateSummary>
     }
   | { readonly ok: false; readonly error: string }
 
-/**
- * Bigger than any certificate bundle: a file this size was picked by
- * mistake. The credential plugins cap the file they get
- * (`SystemTrust.caBundleFile`) at the same 1 MiB.
- */
+/** The credential plugins cap the caBundleFile they get at the same 1 MiB. */
 export const MAX_CUSTOM_CA_BYTES = 1024 * 1024
 
 const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g
 
-/** The PEM certificate blocks in `text`, in order. Anything around them is ignored. */
 export const pemCertificateBlocks = (text: string): ReadonlyArray<string> =>
   text.match(PEM_CERTIFICATE) ?? []
 
-/** A distinguished name's CN, or the whole name when it has none. Node puts one RDN per line. */
 const commonName = (name: string): string => {
   const rdns = name.split("\n").filter((rdn) => rdn.length > 0)
   const cn = rdns.find((rdn) => rdn.startsWith("CN="))
@@ -55,13 +37,6 @@ const summarize = (cert: X509Certificate): CaCertificateSummary => ({
   isCa: cert.ca,
 })
 
-/**
- * Reads a certificate file's contents: PEM with one or more certificates (a
- * bundle, such as a root and its intermediates), or a single DER-encoded
- * certificate, which is how Windows exports a `.cer` by default. Fails with
- * a sentence fit to show the person when it holds no certificate, or one
- * that can't be parsed.
- */
 export const parseCustomCa = (contents: Uint8Array): ParsedCustomCa => {
   const text = new TextDecoder().decode(contents)
   const blocks = pemCertificateBlocks(text)
@@ -77,7 +52,6 @@ export const parseCustomCa = (contents: Uint8Array): ParsedCustomCa => {
       }
     }
   } else if (text.includes("-----BEGIN ")) {
-    // PEM, but no certificate in it: most often a private key picked by mistake.
     return {
       ok: false,
       error: "The file has no certificates. Choose the CA's certificate, not a key.",
@@ -100,15 +74,12 @@ export const parseCustomCa = (contents: Uint8Array): ParsedCustomCa => {
   }
 }
 
-/** Reads and parses the certificate file at `file`, with a sentence fit to show the person on failure. */
 export const readCustomCa = (file: string): Effect.Effect<ParsedCustomCa, never, FileSystem> =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem
     const stat = yield* fileSystem.stat(file)
     if (stat.isDirectory)
       return { ok: false, error: "That's a folder. Choose a certificate file." } as const
-    // A FIFO would hold the read until something writes to it, and a
-    // device such as /dev/zero would read without end.
     if (!stat.isFile)
       return { ok: false, error: "That isn't a regular file. Choose a certificate file." } as const
     if (stat.size > MAX_CUSTOM_CA_BYTES)
@@ -126,16 +97,13 @@ export const readCustomCa = (file: string): Effect.Effect<ParsedCustomCa, never,
     }),
   )
 
-/** The custom CA as the dialog shows it with no file set: nothing trusted. */
 export const NO_CUSTOM_CA: CustomCaView = { certificates: [] }
 
-/** The custom CA as the dialog shows it, read from `file`: its certificates, or why none are trusted. */
 export const customCaViewOf = (file: string, parsed: ParsedCustomCa): CustomCaView =>
   parsed.ok
     ? { path: file, certificates: parsed.certificates }
     : { path: file, certificates: [], error: parsed.error }
 
-/** The custom CA as the dialog shows it: the file `caBundleFile` names, read now. */
 export const customCaView = (
   caBundleFile: string | null,
 ): Effect.Effect<CustomCaView, never, FileSystem> =>
@@ -143,31 +111,12 @@ export const customCaView = (
     ? Effect.succeed(NO_CUSTOM_CA)
     : Effect.map(readCustomCa(caBundleFile), (parsed) => customCaViewOf(caBundleFile, parsed))
 
-/**
- * The custom CA the entry point trusts, as `GetCustomCa` answers: what it
- * read of the file the setting named when the setting last changed, or
- * when it started. The app's main provides it (app-main's trust.ts), whose
- * one read of the file per change serves both its trust and the dialog, so
- * the dialog lists the certificates main and the scripts trust, though the
- * file has changed or gone since.
- */
 export class TrustedCustomCa extends Context.Service<
   TrustedCustomCa,
   {
-    /**
-     * What is trusted now, then again after each read the entry point makes
-     * of the file: what `GetCustomCa` waits on, until it is of the file the
-     * setting names now.
-     */
     readonly changes: Stream.Stream<CustomCaView>
   }
 >()("@runbooks/core/domain/system/TrustedCustomCa") {
-  /**
-   * For an entry point that trusts no custom CA of its own (the CLI, the
-   * MCP server): the file the settings name, read as each subscriber
-   * subscribes, and nothing after it. GetCustomCa answers by it when no
-   * other `TrustedCustomCa` is in context.
-   */
   static readonly readingTheFile: Layer.Layer<TrustedCustomCa, never, SettingsStore | FileSystem> =
     Layer.effect(
       TrustedCustomCa,
@@ -186,18 +135,8 @@ export class TrustedCustomCa extends Context.Service<
     )
 }
 
-/** How long GetCustomCa waits for the entry point to read the file the setting names now. */
 const CATCH_UP_BOUND = Duration.seconds(5)
 
-/**
- * What `changes` gives, once it is of the file `setting` names now: the
- * dialog asks as the setting changes, and main may not have read the new
- * file yet. It waits on `changes`, which gives what is trusted now and
- * then each read main makes, and reads the setting again at each, so a
- * change after the ask doesn't leave it waiting on a file main skipped.
- * After CATCH_UP_BOUND, or once `changes` ends, the last it gave, of
- * whatever file: still what main trusts.
- */
 export const trustedCustomCaView = (
   changes: Stream.Stream<CustomCaView>,
   setting: Effect.Effect<string | null>,
@@ -216,43 +155,24 @@ export const trustedCustomCaView = (
     })
   })
 
-/**
- * The variables that point a spawned process's TLS client at a CA bundle
- * file, with what reads each. All but NODE_EXTRA_CA_CERTS replace the tool's
- * own trust list, so the file they point at holds everything the app trusts
- * (Node's bundled roots, the OS store) and the custom CA, never the custom
- * CA alone.
- *
- * Go programs (OpenTofu, Terragrunt, gh, glab) read SSL_CERT_FILE on Linux,
- * and on macOS and Windows from Go 1.27, where it replaces the OS trust store
- * (GODEBUG x509sslcertoverrideplatform). Built with an older Go, they use the
- * OS trust store alone there: OpenTofu 1.12 and earlier, for one. Those still
- * read AWS_CA_BUNDLE for their S3 backend and AWS provider, and fetch git
- * module sources with git.
- */
+/** Each but NODE_EXTRA_CA_CERTS replaces its tool's roots: the bundle holds all the app trusts. */
 export const CA_BUNDLE_ENV_VARS = [
-  "NODE_EXTRA_CA_CERTS", // Node, added to its own roots
-  "SSL_CERT_FILE", // OpenSSL's default file (Python's ssl, Ruby); Go, see above
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE", // OpenSSL's default file: Python's ssl, Ruby, and Go on Linux
   "GIT_SSL_CAINFO", // git over HTTPS; outranks http.sslCAInfo in git config
-  "CURL_CA_BUNDLE", // curl
+  "CURL_CA_BUNDLE",
   "REQUESTS_CA_BUNDLE", // Python requests, which ignores SSL_CERT_FILE
-  "AWS_CA_BUNDLE", // AWS CLI and SDKs
-  "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE", // gcloud
+  "AWS_CA_BUNDLE",
+  "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE",
 ] as const
 
 export type CaBundleEnvVar = (typeof CA_BUNDLE_ENV_VARS)[number]
 
-/** The CA bundle file CA_BUNDLE_ENV_VARS point at: `pems`, deduped, one after another. */
 export const caBundleText = (pems: ReadonlyArray<string>): string =>
   `${dedupePems([...pems])
     .map((pem) => pem.trim())
     .join("\n")}\n`
 
-/**
- * What to set CA_BUNDLE_ENV_VARS to: all of them to `bundlePath` while a
- * custom CA is trusted, else back to `original`, the values the app started
- * with (undefined: unset).
- */
 export const caBundleEnv = (
   bundlePath: string | undefined,
   original: Readonly<Partial<Record<CaBundleEnvVar, string>>>,

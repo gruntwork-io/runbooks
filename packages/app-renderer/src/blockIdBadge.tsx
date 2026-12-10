@@ -1,19 +1,7 @@
-/**
- * A block's id: a small "ID" that opens to "ID <id> [copy]" once the
- * pointer rests on it, or the keyboard focuses it, and copies the id on a
- * click. The frame pins it to the block's top right, so it opens leftward
- * over the block without moving anything. When the copy fails, this one
- * says why in its name.
- */
 import { CheckIcon, Copy } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 
-/**
- * How long the pointer must rest on the badge before it opens: a pointer
- * only passing over it, on its way to the fold button beside it, leaves it
- * closed.
- */
 const HOVER_INTENT_MS = 200
 
 export function BlockIdBadge({ id }: { readonly id: string }) {
@@ -41,7 +29,6 @@ export function BlockIdBadge({ id }: { readonly id: string }) {
     setHovered(false)
   }
   const copy = () => {
-    // A click is deliberate: it opens the badge at once, so the check mark shows as the copy lands.
     if (hoverTimer.current !== undefined) {
       stopWaiting()
       setHovered(true)
@@ -55,13 +42,12 @@ export function BlockIdBadge({ id }: { readonly id: string }) {
       className="block-id"
       data-open={open}
       onClick={copy}
-      // A click doesn't focus it: focus opens it too, so a clicked badge would stay open after the pointer left.
+      // No focus on press: a focused badge stays open after the pointer leaves.
       onMouseDown={(event) => event.preventDefault()}
       onMouseEnter={enter}
       onMouseLeave={leave}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      // Its name stays fixed, so a name such as /run/i never matches an id such as "run-setup".
       aria-label={
         copied === undefined
           ? "Copy block ID"
@@ -74,7 +60,6 @@ export function BlockIdBadge({ id }: { readonly id: string }) {
       ID
       {open ? (
         <>
-          {/* A long id is cut short on screen; a click still copies all of it. */}
           <span className="block-id-text">{id}</span>
           {copied?._tag === "Copied" ? (
             <CheckIcon aria-hidden className="block-id-copied" />

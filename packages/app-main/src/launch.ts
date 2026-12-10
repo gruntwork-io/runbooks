@@ -1,70 +1,3 @@
-/**
- * The runbook a launch of the app names, and opening it for the person who
- * launched it.
- *
- * - The command line's first argument that is not a switch names it, but
- *   for a first `open`, the command the installed `runbooks` passes on
- *   (`runbooks open ./rb`): a folder named `open` is written `./open`. An
- *   unpackaged run (`electron <entry> ...`) passes the app's entry first,
- *   which is not a runbook. Chromium's and Electron's switches start with
- *   `-`, as `-psn_...` does, which macOS adds to an app it starts.
- * - A remote source (`isRemoteSource`: a GitHub or GitLab URL, or a
- *   go-getter source) is cloned into the clones folder, and the runbook it
- *   names there opens (`remoteRunbook.ts`).
- * - Otherwise it is a path. A relative path resolves against the folder the
- *   app was started in, and a folder names the `runbook.mdx` in it.
- * - Main opens it with a client of its own on the engine it serves the page,
- *   with a person's origin: the person launched the app with that path. Main
- *   serves the page only once that open is done. A page that asks before then
- *   waits in main's queue (`ipcServer.ts`), and `ListSessions` finds the
- *   session.
- * - It asks with `LaunchRunbook`, which records the folder the launch came
- *   from (`Launch.launchedFrom`) in the session. A launch that names no
- *   runbook resumes the session last used of those launched from its folder,
- *   or of all of them from none (the dock, a shortcut, the home folder). When
- *   there is none, the page shows its welcome screen. File > Open Runbook...
- *   came from no folder, and the session keeps its own.
- * - It opens in the watch mode the command line's flags ask for
- *   (`watchModeOf`), as does each runbook a later launch names: the flags are
- *   read only when they start the app, so a later launch's runbook opens in
- *   the first launch's mode, whatever flags it passes.
- * - What keeps it from opening goes to `log`, one line each: main's standard
- *   error. A line shows a remote source without its credentials, and no
- *   token (`redactSecrets`). Main keeps it for the window too
- *   (`Launches.keepFirst`), which takes it once (`TakeLaunchNotice`) and
- *   says it over the welcome screen, as the page finds no session.
- * - A later launch on the same user data folder hands its runbook to this
- *   app, which opens them one at a time once the first is open. Each that
- *   changes the session the window shows is shown (`Launches.show`): main
- *   reloads the page, and the page shows the session the engine lists last.
- *   One that doesn't open leaves the page as it is: its line goes to this
- *   app's standard error, and main tells the window why (`Launches.tell`).
- *   File > Open Runbook…, Open from URL… and a drop open later launches too.
- * - A launch that names a runbook shows the session it is open in: the
- *   engine answers the session a person has open of it, one that no run or
- *   mark finished and that holds the file as it is on disk now, with that
- *   session as it is, and lists it last. A remote source's is the one open
- *   on a clone of the same source, whichever clone, that holds the new
- *   clone's file. A runbook with none, as one edited since it opened or
- *   written over by another file, opens a session of it, resumed or new,
- *   which reads the file as it is. A launch that names none resumes one only
- *   from a folder, and shows it only if it was not open: one open already
- *   answers as it is, and stays where it is listed.
- * - A file the OS asks the app to open (macOS's `open-file`: a double-click in
- *   Finder, Open With, a drop on the Dock icon) is a launch too
- *   (`makeFileLaunches`), from no folder. Windows and Linux put the path on
- *   the command line instead.
- * - File > Open from URL… (`OpenFromUrl`, which main serves as
- *   `RemoteRunbooks`: `remoteRunbooksLayer`) clones the source the window
- *   sends, answers the window with why it couldn't, and opens the runbook
- *   the clone holds as File > Open Runbook… opens a file: one launch more,
- *   in place of the shown runbook (`openFromUrl`).
- * - A file or folder dropped onto the window is one launch more too
- *   (`openDropped`), but a file opens only if its name is a runbook's
- *   (`RUNBOOK_EXTENSIONS`). File > Open Runbook…'s dialog shows those
- *   unless the person chooses All Files, and refuses no file by its name.
- *   Of several dropped together the first opens, and the window is told so.
- */
 import path from "node:path"
 import { Cause, Effect, Layer, Queue, Ref } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
@@ -95,21 +28,13 @@ import { isAppPage, serveEngineToPage, type WindowContents } from "./ipcServer.t
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
 import { type DesktopFolders, launchFolder } from "./sessions/launchFolder.ts"
 
-/** The file a folder given on the command line names. */
 export const RUNBOOK_FILE = "runbook.mdx"
 
-/** The extensions of a runbook file: what File > Open Runbook…'s dialog shows first, and what a drop opens. */
 export const RUNBOOK_EXTENSIONS = ["mdx", "md"] as const
 
-/** Whether `file`'s name is a runbook file's, by its extension in any case. */
 const isRunbookFile = (file: string): boolean =>
   RUNBOOK_EXTENSIONS.some((extension) => path.extname(file).toLowerCase() === `.${extension}`)
 
-/**
- * The runbook argument in `argv` (`process.argv`), if any. `defaultApp` is
- * `process.defaultApp`: true in an unpackaged run, whose first argument that
- * is not a switch is the app's entry.
- */
 export function launchArgument(
   argv: ReadonlyArray<string>,
   defaultApp: boolean,
@@ -119,43 +44,23 @@ export function launchArgument(
   return positional[positional[first] === "open" ? first + 1 : first]
 }
 
-/** The flag that has the app reload a runbook each time it is saved. */
 const WATCH_FLAG = "--watch"
 
-/** The flag that, with `--watch`, keeps the files a runbook's blocks name at the text the session holds. */
 const DISABLE_LIVE_FILE_RELOAD_FLAG = "--disable-live-file-reload"
 
-/**
- * The watch mode `argv` (`process.argv`) asks for. Each flag is a switch,
- * matched whole, anywhere on the line. Any other switch is Chromium's or
- * Electron's, and ignored, as `launchArgument` ignores it.
- *
- * - No flags: `notice`. A session watches the files its blocks name, and a
- *   block whose files change says so until the person reloads them.
- * - `--watch`: `runbookAndFiles`. Each save of the runbook reloads it, and
- *   the files it names are read again.
- * - `--watch --disable-live-file-reload`: `runbook`. Each save reloads the
- *   runbook, and the files it names keep the text the session holds.
- * - `--disable-live-file-reload` alone: `notice`. It says what a reload of
- *   the runbook reads, and without `--watch` the runbook doesn't reload.
- */
 export function watchModeOf(argv: ReadonlyArray<string>): WatchMode {
   const flags = new Set(argv.slice(1))
   if (!flags.has(WATCH_FLAG)) return "notice"
   return flags.has(DISABLE_LIVE_FILE_RELOAD_FLAG) ? "runbook" : "runbookAndFiles"
 }
 
-/** Why the runbook a launch names could not be found. */
 export type LaunchProblem =
   | { readonly _tag: "Missing"; readonly path: string }
   | { readonly _tag: "NoRunbookInFolder"; readonly folder: string }
   | { readonly _tag: "UnknownFolder"; readonly argument: string }
-  /** Something is at `path`, but it can't be read: a cycle of links, a folder on the way the app may not search. */
   | { readonly _tag: "Unreadable"; readonly path: string; readonly message: string }
-  /** A dropped file whose name is not a runbook file's (`RUNBOOK_EXTENSIONS`). */
   | { readonly _tag: "NotARunbook"; readonly path: string }
 
-/** A failed stat of `at` as a launch problem: `absent` where nothing is, `Unreadable` where something is. */
 const problemAt =
   (at: string, absent: LaunchProblem) =>
   (error: FileNotFoundError | FileReadError): LaunchProblem =>
@@ -163,12 +68,6 @@ const problemAt =
       ? absent
       : { _tag: "Unreadable", path: at, message: errorMessage(error.cause) }
 
-/**
- * The runbook file `argument` names: itself, or the `runbook.mdx` in the
- * folder it names. `startedIn` is the folder the app was started in, or
- * undefined when it can't be read (it was deleted), and a relative argument
- * then names nothing.
- */
 export const findLaunchRunbook = (
   argument: string,
   startedIn: string | undefined,
@@ -189,56 +88,20 @@ export const findLaunchRunbook = (
     return runbook
   })
 
-/** What a launch gives: the argument, and the folder it was started in. */
 export interface Launch {
-  /** The runbook it names; absent, it resumes the session last launched from `launchedFrom`. */
   readonly argument?: string
   readonly startedIn: string | undefined
-  /**
-   * The folder the sessions know the launch came from (`launchFolder`):
-   * absent for one the desktop starts the app in, or File > Open
-   * Runbook….
-   */
   readonly launchedFrom?: string
-  /**
-   * Opens in place of the runbook the window shows, as File > Open
-   * Runbook… does: once it opens, the session the window showed
-   * before it (`shownSession`) closes, unless the launch answered that
-   * session, and an agent's stay open. A later launch opens beside it.
-   */
   readonly inPlace?: boolean
-  /**
-   * Dropped onto the window, the first of `files` files dropped together:
-   * a file opens only if its name is a runbook file's
-   * (`RUNBOOK_EXTENSIONS`), and the window is told when others were
-   * dropped with it.
-   */
   readonly dropped?: { readonly files: number }
-  /**
-   * `argument` is a clone File > Open from URL… made of this remote source,
-   * which opens as remote (`LaunchRunbook`'s `remote`), as a launch that
-   * names a remote source does. It is the source through
-   * `redactSourceCredentials`: an http(s) URL and a scheme-less
-   * `user:password@host` lose their whole userinfo, an ssh:// URL keeps its
-   * user and loses its password, an scp-style `git@host:` address keeps its
-   * user, an `sshkey` parameter loses its value, and a `token` parameter and
-   * a `#fragment` stay.
-   */
   readonly remote?: string
 }
 
-/** What main knows of where a launch starts. */
 export interface LaunchContext {
-  /** `process.defaultApp`: true in an unpackaged run (`launchArgument`). */
   readonly defaultApp: boolean
   readonly desktop: DesktopFolders
 }
 
-/**
- * The launch `argv` makes, started in `folder`: the runbook it names, if
- * any, and the folder the sessions record for it (`launchFolder`). The first
- * launch always opens it: with no runbook, the session it resumes.
- */
 export function launchOf(
   argv: ReadonlyArray<string>,
   folder: string | undefined,
@@ -253,14 +116,6 @@ export function launchOf(
   }
 }
 
-/**
- * What a later launch on the same user data folder opens, started in
- * `workingDirectory`, or none. A folder that is not absolute names nothing:
- * a relative argument then names nothing, rather than a runbook in this
- * app's folder. A launch that names no runbook and comes from no folder (the
- * dock, a shortcut, the home folder) opens nothing: the window, which main
- * focuses, already shows a session or the welcome screen.
- */
 export function laterLaunch(
   argv: ReadonlyArray<string>,
   workingDirectory: string,
@@ -271,14 +126,11 @@ export function laterLaunch(
   return later.argument === undefined && later.launchedFrom === undefined ? undefined : later
 }
 
-/** How many later launches may wait to open. One past them is refused. */
 export const MAX_WAITING_LAUNCHES = 16
 
-/** The line that waits for the runbooks later launches name. */
 export const makeLaterLaunches = (): Effect.Effect<Queue.Queue<Launch>> =>
   Queue.dropping<Launch>(MAX_WAITING_LAUNCHES)
 
-/** `argument` as a line shows it: a remote source without its credentials. */
 const shownArgument = (argument: string): string =>
   isRemoteSource(argument) ? redactSourceCredentials(argument) : argument
 
@@ -289,10 +141,6 @@ const shownLaunch = ({ argument, launchedFrom }: Launch): string => {
     : `the session last launched from ${launchedFrom}`
 }
 
-/**
- * Puts `launch` in `later` to open, or says on `log` that it can't when
- * `MAX_WAITING_LAUNCHES` already wait.
- */
 export function waitToOpen(
   later: Queue.Enqueue<Launch>,
   launch: Launch,
@@ -306,20 +154,6 @@ export function waitToOpen(
   )
 }
 
-/**
- * The app's first launch, and the files the OS asks it to open: macOS's
- * `open-file`, which a cold start gets before the app is ready, and a
- * running app any time. A file is a launch as a path on the command line
- * is, from no folder: only an absolute path opens, as a drop's does.
- *
- * - `takeFirst` gives the first launch, which `serveLaunch` opens before
- *   anything else. Until it is taken, a file opens in place of a first
- *   launch that names no runbook, which would resume a session or show
- *   the welcome screen: a double-click starts the app on its runbook.
- * - Any other file waits with the later launches (`waitToOpen`), and opens
- *   as a path on a second launch's command line does, beside the runbook
- *   the window shows.
- */
 export function makeFileLaunches(
   first: Launch,
   later: Queue.Enqueue<Launch>,
@@ -351,10 +185,6 @@ type LaunchFailure =
   | Forbidden
   | RpcClientError.RpcClientError
 
-/**
- * Why a launch's runbook did not open: `Failed`, for a reason, or
- * `Refused`, for the errors the engine found in it, each with its place.
- */
 type NotOpened =
   | { readonly _tag: "Failed"; readonly what: string; readonly reason: string }
   | { readonly _tag: "Refused"; readonly what: string; readonly errors: ReadonlyArray<string> }
@@ -386,7 +216,6 @@ const failureOf = (failure: LaunchFailure): NotOpened => {
       return notOpened(failure.url, failure.message)
     case "RunbookUnreadable":
       return notOpened(failure.path, failure.message)
-    // Main opens as a person, whom the engine refuses nothing; this says so if it ever does.
     case "Forbidden":
       return notOpened(
         "the runbook",
@@ -401,14 +230,12 @@ const failureOf = (failure: LaunchFailure): NotOpened => {
   }
 }
 
-/** That the engine failed opening `shown`: a defect, not an answer. */
 const defectOf = (shown: string, cause: Cause.Cause<unknown>): NotOpened => {
   const defect = Cause.squash(cause)
   const reason = defect instanceof Error ? `${defect.name}: ${defect.message}` : String(defect)
   return { _tag: "Failed", what: shown, reason: `the engine failed: ${reason}` }
 }
 
-/** The lines main logs of `notOpened`: one with its reason, or one for the runbook and one for each of its errors. */
 const linesOf = (notOpened: NotOpened): ReadonlyArray<string> =>
   notOpened._tag === "Failed"
     ? [`Runbooks could not open ${notOpened.what}: ${notOpened.reason}`]
@@ -417,40 +244,17 @@ const linesOf = (notOpened: NotOpened): ReadonlyArray<string> =>
         ...notOpened.errors.map((error) => `  ${error}`),
       ]
 
-/**
- * What a launch came to: it opened or answered a session (`shownChanged`:
- * the session the window shows is another now), there was nothing to
- * resume, or it didn't open.
- */
 type Outcome =
   | { readonly _tag: "Opened"; readonly runbook: string; readonly shownChanged: boolean }
   | { readonly _tag: "NothingToResume" }
   | NotOpened
 
-/**
- * At most this many of the errors that refused a runbook go in a notice
- * (`LaunchNotice`), the rest counted. The log has them all.
- */
 export const MAX_NOTICE_ERRORS = 10
 
-/**
- * At most this many characters of a line go in a notice: its path, and
- * each line of its detail. The rest is cut, and counted. The log has the
- * line whole.
- */
 export const MAX_NOTICE_LINE = 300
 
 const COUNT = new Intl.NumberFormat("en-US")
 
-/**
- * `line` as a notice says it: without a secret (`redactSecrets`), each
- * invisible character, tab and line break marked (`markedOneLine`), so
- * none reorders what the person reads or passes for a space, then cut to
- * its first `MAX_NOTICE_LINE` characters and how many were cut. It is
- * redacted first: before it is cut, so a cut can't leave a secret's
- * start, and before it is marked, as a tab's mark after an Authorization
- * header's colon would pass for its credentials and leave the value.
- */
 const noticeLine = (line: string): string => {
   const marked = markedOneLine(redactSecrets(line))
   if (marked.length <= MAX_NOTICE_LINE) return marked
@@ -460,11 +264,6 @@ const noticeLine = (line: string): string => {
 
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
 
-/**
- * What main tells the window of `launch`, which came to `outcome`
- * (`LaunchNotice`), as a box's `type`, `message` and `detail`: nothing for
- * one that opened alone.
- */
 const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined => {
   const files = launch.dropped?.files ?? 1
   switch (outcome._tag) {
@@ -505,14 +304,6 @@ const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined =>
   }
 }
 
-/**
- * `show` for `Launches.tell`, one box at a time, `show` ending once its box
- * closes: a notice that comes while a box is up isn't shown. A failure is
- * counted, and once the box closes one box says how many came meanwhile;
- * that a drop opened its first file is left out, as the window shows the
- * runbook. A box `show` could not show frees the window as a closed one
- * does: `show` says why itself.
- */
 export function oneBoxAtATime(
   show: (notice: LaunchNotice) => Promise<unknown>,
 ): (notice: LaunchNotice) => void {
@@ -542,36 +333,17 @@ export function oneBoxAtATime(
 
 type RemoteServices = VcsCredentials | GitClient | ProcessSpawner | Environment
 
-/** The launches main opens runbooks for, and what it does with them. */
 export interface Launches {
-  /**
-   * Takes the app's own launch: the runbook its command line names or a
-   * file the OS gave first (`makeFileLaunches`), if any. `serveLaunch`
-   * calls it once, as it starts.
-   */
   readonly takeFirst: () => Launch | undefined
-  /** The runbooks later launches name (`waitToOpen`). */
   readonly later: Queue.Dequeue<Launch>
-  /** The watch mode each runbook opens in: the one the app's own command line asks for (`watchModeOf`). */
   readonly watch: WatchMode
-  /** The folder a remote source is cloned into. */
   readonly clones: string
-  /** Main's standard error, one line at a time. */
   readonly log: (line: string) => void
-  /** Shows in the window the session a later launch opened or answered, once it is another than the window shows. */
   readonly show: () => void
-  /** Tells the window why a later launch did not open, or that it was the first of several files dropped (`LaunchNotice`). */
   readonly tell: (notice: LaunchNotice) => void
-  /** Keeps why the first launch did not open, for the window to take (`firstLaunchNotice`). */
   readonly keepFirst: (notice: LaunchNotice) => void
 }
 
-/**
- * Why the app's own launch did not open, kept for the window: `keep`, for
- * `Launches.keepFirst`, and `service`, which main gives its engine as
- * `FirstLaunch`, for `TakeLaunchNotice`. The first ask takes it; each
- * after gets `null`.
- */
 export function firstLaunchNotice(): {
   readonly keep: (notice: LaunchNotice) => void
   readonly service: FirstLaunch["Service"]
@@ -583,23 +355,12 @@ export function firstLaunchNotice(): {
   }
 }
 
-/** Where File > Open from URL… clones, and has the runbook open. */
 export interface OpenFromUrlOptions {
-  /** The runbooks waiting to open, which the clone's joins. */
   readonly later: Queue.Enqueue<Launch>
-  /** The folder a remote source is cloned into. */
   readonly clones: string
-  /** Main's standard error, one line at a time. */
   readonly log: (line: string) => void
 }
 
-/**
- * Clones the repository the remote source `source` names into `clones`,
- * then has the runbook it names there open as File > Open Runbook… has a
- * file open: it waits with the later launches (`waitToOpen`), and opens in
- * place of the runbook the window shows. `RemoteSourceError` when the
- * clone or the source fails, and nothing waits to open.
- */
 export const openFromUrl = (
   source: string,
   { later, clones, log }: OpenFromUrlOptions,
@@ -629,15 +390,6 @@ const isDropped = (dropped: unknown): dropped is Dropped =>
   Number.isInteger(dropped.files) &&
   dropped.files >= 1
 
-/**
- * Has the runbook file or folder dropped onto the window (`dropped`, as
- * the preload sends it on `DROPPED`, dropped.ts) open as File > Open
- * Runbook… has one chosen open: it waits with the later launches, and
- * opens in place of the runbook the window shows (`Launch.dropped`). Only
- * a drop of an absolute path and a count of files opens, as the preload
- * sends one; anything else the page could send, a remote source among it,
- * is ignored.
- */
 export function openDropped(
   dropped: unknown,
   later: Queue.Enqueue<Launch>,
@@ -656,12 +408,6 @@ export function openDropped(
   )
 }
 
-/**
- * Opens each drop the app's page sends on `DROPPED` (`openDropped`). One
- * any other frame, page or sender sends (`isAppPage`) opens nothing: a
- * page the window navigated to, or an iframe in a runbook, could otherwise
- * name any path on the disk to open.
- */
 export function followDropped(
   contents: WindowContents,
   page: URL,
@@ -673,7 +419,6 @@ export function followDropped(
   })
 }
 
-/** What serves `OpenFromUrl` in main's engine: `openFromUrl`, with the services it clones with. */
 export const remoteRunbooksLayer = (
   options: OpenFromUrlOptions,
 ): Layer.Layer<RemoteRunbooks, never, RemoteServices | FileSystem> =>
@@ -686,23 +431,11 @@ export const remoteRunbooksLayer = (
     ),
   )
 
-/** The runbook file `argument` names, a remote source's cloned into `clones`. */
 const runbookOf = (argument: string, startedIn: string | undefined, clones: string) =>
   isRemoteSource(argument)
     ? resolveRemoteRunbook(argument, clones)
     : findLaunchRunbook(argument, startedIn)
 
-/**
- * Opens what `launch` asks for, as the person who launched the app, on the
- * engine in context, in the app's watch mode (`Launches.watch`), and
- * succeeds with what it came to (`Outcome`). A remote source is cloned
- * into `clones` first, and a dropped file that isn't a runbook by its name
- * is refused. What kept it from opening goes to `log`: a line for the
- * runbook, then one for each error the engine found in it. When the engine
- * fails instead of answering, as a runbook nested deep enough to overflow
- * its stack makes it, that is one line too, and main still serves the
- * page. Nothing to resume is no line: the page shows its welcome screen.
- */
 const openLaunch = (
   launch: Launch,
   { clones, log, watch }: Launches,
@@ -721,7 +454,6 @@ const openLaunch = (
     const client = yield* makeInProcessClient("person")
     const shownBefore = shownSession(yield* client.ListSessions())
     const replaced = launch.inPlace === true ? shownBefore : undefined
-    // A clone Open from URL… made, or one this launch made of the source it names.
     const remote =
       launch.remote ??
       (argument !== undefined && isRemoteSource(argument)
@@ -735,14 +467,10 @@ const openLaunch = (
     })
     if (result._tag === "NothingToResume") return result
     if (result._tag === "Opened") {
-      // The engine answers the session the shown runbook is open in with that session: it stays.
       if (replaced !== undefined && replaced.session !== result.session.session)
-        yield* (
-          client
-            .CloseSession({ session: replaced.session })
-            // Closed meanwhile: nothing is left to close.
-            .pipe(Effect.catchTag("UnknownSession", () => Effect.void))
-        )
+        yield* client
+          .CloseSession({ session: replaced.session })
+          .pipe(Effect.catchTag("UnknownSession", () => Effect.void))
       const shownAfter = shownSession(yield* client.ListSessions())
       return {
         _tag: "Opened",
@@ -769,15 +497,6 @@ const openLaunch = (
   )
 }
 
-/**
- * Opens the runbook the first launch names, if any, and keeps why it did
- * not open for the window (`Launches.keepFirst`), then serves the page
- * over `protocol` until interrupted. The page's commands wait in the
- * protocol's queue until that open is done. Meanwhile it opens the runbooks
- * later launches name, one at a time, shows each that opens, and tells the
- * window why one did not, or that it opened the first of several files
- * dropped (`Launches.tell`).
- */
 export const serveLaunch = (
   protocol: RpcServer.Protocol["Service"],
   launches: Launches,

@@ -2,13 +2,6 @@
 
 set -euo pipefail
 
-# Script to check if a GitHub release exists for a given tag
-# Usage: check-release-exists.sh
-# Environment variables:
-#   VERSION: The version/tag to check for
-#   GH_TOKEN: GitHub token for authentication
-#   GITHUB_OUTPUT: Path to GitHub output file
-
 function main {
 	: "${VERSION:?ERROR: VERSION is a required environment variable}"
 	: "${GH_TOKEN:?ERROR: GH_TOKEN is a required environment variable}"

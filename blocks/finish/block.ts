@@ -1,11 +1,3 @@
-/**
- * Finish: the end of a runbook. Its markdown children are the author's next
- * steps, and take no form of their own (`ownForm: false`): an `<Inputs>` in
- * them is a block of its own. Its first clean pass, or a person's mark that
- * it is done (`MarkDone`), finishes the session (`finishesSession`), so the
- * runbook's next open starts a new one; a warning does not. It is a script
- * task (`@runbooks/core/domain/exec/scriptTask`), as Command and Check are.
- */
 import { Schema, Stream } from "effect"
 import { defineTask, requiredTitle, type ScriptSource } from "@runbooks/blocks-core/contract"
 import {
@@ -20,7 +12,6 @@ import {
   scriptTimeLimit,
 } from "@runbooks/core/domain/exec/scriptTask"
 
-/** At most one of `command` and `path`: a Finish with neither has no final check. */
 const atMostOneScript = Schema.makeFilter((p: ScriptProps) =>
   p.command !== undefined && p.path !== undefined
     ? { path: ["path"], issue: "set `command` or `path`, not both" }
@@ -58,7 +49,6 @@ const FinishProps = Schema.Struct({
   ),
 }).check(atMostOneScript)
 
-/** Its props, which `scripts` names so that they, not the script task props it shares, are the block's. */
 type FinishProps = typeof FinishProps.Type
 
 export const finish = defineTask({
@@ -68,7 +58,6 @@ export const finish = defineTask({
   props: FinishProps,
   children: { kind: "markdown", ownForm: false },
   references: { repository: "repository" },
-  // Nothing besides its script file, which the engine reads through `scripts`.
   runbookFiles: () => [],
   runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: FinishProps): ReadonlyArray<ScriptSource<FinishProps>> => scriptSources(p),
@@ -80,7 +69,6 @@ export const finish = defineTask({
   icon: "flag",
   outputs: declaredOutputs,
   run: (p, input) => (hasFinalCheck(p) ? runScript(p, input) : Stream.empty),
-  // A Finish with no final check has nothing to say to run.
   instruction: (p, reads) =>
     hasFinalCheck(p)
       ? scriptInstruction(p, reads, {
@@ -88,22 +76,18 @@ export const finish = defineTask({
           file: "Run this final check script:",
         })
       : [],
-  // The frame's status line has no ellipsis, as Check's "Checking" has none.
-  // A Finish with no final check names a Reset: once it is done it has no Finish to press again.
-  // With a final check, Finish runs it again.
+  // The running label has no ellipsis: the frame adds none to its status line.
   labels: (p) => ({
     run: "Finish",
     running: "Running the final check",
     ...(hasFinalCheck(p) ? {} : { reset: "Reset" }),
   }),
   finishesSession: true,
-  // A Finish with no final check stays done once it passed: a run again would do nothing.
   staysDone: (p) => !hasFinalCheck(p),
   shown: {
     props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
   },
-  // Not its successMessage, which its view draws with its next steps.
   messages: { warning: "warnMessage", failure: "failMessage", running: "runningMessage" },
   cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

@@ -1,28 +1,3 @@
-/**
- * The baseline gate's e2e specs: for each of the old app's specs the
- * baseline names (`E2E_SPECS`, and step 0's two), the tests in e2e/ that
- * test what it tests, and each thing it tests that none of them does:
- *
- *   just gate-e2e-specs   (bun baseline/gate/e2eSpecs.ts)
- *
- * A credit is a `Proof`, as fakes.ts's guards have: a test in e2e/ by its
- * title, and one assertion of its body that asserts what the old spec did,
- * as whole lines of code: `expect(`, `expect.poll(` or a call of a helper
- * of fixtures.ts's that ASSERTION_HELPERS allows, that the test makes
- * once, and the test not skipped, marked to fail or left unrun by a test
- * focused with `only`. An item that says what
- * a test in e2e/ does cites it the same way, not by a line number. Each
- * thing no test covers is one of three (`Uncovered`): a behaviour the
- * rebuild changes, which CHANGES names; work still owed, said in a
- * sentence; or left, which nothing covers and nothing owes. The gate exits
- * 1, naming each, while a spec has no counterpart in e2e/, anything is
- * left, or a credit or citation is stale (`faultOf`): it is no assertion,
- * its file can't be read as code, or its test is gone, no longer makes it,
- * makes it twice, or is skipped or left unrun. e2eSpecs.test.ts checks,
- * with the unit tests, that the map names every spec of the baseline's and
- * only those, that each credit and citation holds, in a spec
- * `just test-e2e` runs.
- */
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { E2E_SPECS, STEP_0_E2E_SPECS } from "../baseline.ts"
@@ -42,65 +17,40 @@ import {
 const ROOT = path.resolve(import.meta.dir, "../..")
 const E2E = path.join(ROOT, "e2e")
 
-/** One of the old app's specs the baseline names. */
 export type OldSpec = (typeof E2E_SPECS)[number] | (typeof STEP_0_E2E_SPECS)[number]
 
-/** The three things an old spec's test can be that no test in e2e/ does as it did. */
 type UncoveredKind =
-  /** A behaviour the rebuild changes, as CHANGES names it. */
   | { readonly what: string; readonly change: BehaviourChange }
-  /** Work still owed, said in a sentence. */
   | { readonly what: string; readonly owed: string }
-  /** Nothing in e2e/ covers it, and nothing owes it. */
   | { readonly left: string }
 
-/**
- * What an old spec tests that no test in e2e/ does as it did, and each
- * test in e2e/ the item says something of (`cites`), by a line of it.
- */
 export type Uncovered = UncoveredKind & { readonly cites?: ReadonlyArray<Proof> }
 
-/** What in e2e/ covers one of the old specs. */
 export interface Counterpart {
-  /** The tests in e2e/ that test what it tests, each by an assertion in it. Empty: none does. */
   readonly covers: ReadonlyArray<Proof>
   readonly uncovered?: ReadonlyArray<Uncovered>
 }
 
-/** e2e/script-env.spec.ts's test of an output entered by hand in place of the chip. */
 const ENTERED_BY_HAND = "runs with an output entered by hand, then goes back to the output"
 
-/**
- * The check of the errors the app's page logs, which fixtures.ts's
- * teardown makes after every test in e2e/, against the errors the test
- * names (`consoleErrors`), none unless it sets them. A teardown has no
- * line in a test to credit, so this credits clean-checks.spec.ts's test
- * that the launch hears, as the check counts them, a console error and an
- * uncaught exception from the app's page. Its two tests that the check
- * then fails a test (`test.fail()`) are left uncredited: a credit names
- * what a test asserts, and theirs is only that the test fails.
- */
 const CHECKS_CONSOLE: Proof = {
   file: "e2e/clean-checks.spec.ts",
   test: "passes a console error and an uncaught exception the test names",
   asserts: 'expect(errors().map((e) => e.kind)).toEqual(["console", "uncaught"])',
 }
 
-/** resize-runbook.spec.ts finding my-first-runbook drawn with no warning, misconfigured block or part the window can't show. */
 const DRAWS_CLEAN: Proof = {
   file: "e2e/resize-runbook.spec.ts",
   test: "drags the runbook's width beside the files workspace",
   asserts: "await expectCleanRunbook(page)",
 }
 
-/** A block waiting for the block its dependsOn names. */
 const WAITS_FOR: Proof = {
   file: "e2e/block-frame.spec.ts",
   test: "says which block a Command waits for, and its link scrolls to that block",
   asserts: 'await expect(deploy.getByText("Waiting for:")).toBeVisible()',
 }
 
-/** The window denying the page the permissions it asks for. */
 const DENIES_PERMISSIONS: Proof = {
   file: "e2e/window.spec.ts",
   test: "denies the page every permission it asks for",
@@ -135,7 +85,6 @@ const THEME_DARK =
   "Dark draws dark, is kept in the settings file and main's native theme across a reload, and Light draws light"
 const CHAPTERS =
   "chapters: one chapter at a time, with the chapter bar, Contents and links, whose blocks use each other's outputs"
-/** e2e/block-frame.spec.ts's test of Mark as done. */
 const MARK_DONE =
   "marks a step done in instruction mode from its corner: the block turns green and counts as done, until the mark comes off"
 const INSTRUCTION_MODE =
@@ -807,7 +756,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(pane.scroll).toBe(pane.client)",
       },
-      // The command box clear of the block id label.
       {
         file: "e2e/long-paths.spec.ts",
         test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
@@ -1081,7 +1029,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
         asserts: 'await expect(gitlab.getByText("Signed in.")).toBeVisible()',
       },
-      // Check again, offered beside the hint once nothing is found. The test asserts it is offered, and that the click shows no refusal.
       {
         file: "e2e/check-again.spec.ts",
         test: "a sign-in block that looks in no source offers no Check again, nor Reload, and one that looked and found nothing offers it, and the engine takes it",
@@ -1192,7 +1139,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           "])",
         ].join("\n"),
       },
-      // deploy-env's chip showing "/tmp/hello-world" before Run.
       {
         file: "e2e/chapter.spec.ts",
         test: CHAPTERS,
@@ -1304,7 +1250,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "waits for the output it reads, then gets it as data, and only that block does",
         asserts: 'await expect(fetch.locator(".block-status")).toHaveText("Done")',
       },
-      // A Check's chip naming the output it waits for, then showing it.
       {
         file: "e2e/script-env.spec.ts",
         test: "waits for the output it reads, then gets it as data, and only that block does",
@@ -1316,8 +1261,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "waits for the output it reads, then gets it as data, and only that block does",
         asserts: 'await expect(env.locator("dd")).toHaveText([TITLE])',
       },
-      // Typing a value in place of the chip, data-state entered, the run printing it,
-      // Reset back to waiting, and the field for a long title inside the block.
       {
         file: "e2e/script-env.spec.ts",
         test: ENTERED_BY_HAND,
@@ -1554,8 +1497,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           ').toHaveText(["src", "components", "WelcomeCard.tsx"])',
         ].join("\n"),
       },
-      // dual-clone's overwrite dialog: a second clone into the folder asks first, its
-      // heading "Local path already exists", with Delete & Clone and Cancel.
       {
         file: "e2e/git-clone.spec.ts",
         test: GIT_CLONE_EXISTING_FOLDER,
@@ -1572,7 +1513,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           "])",
         ].join("\n"),
       },
-      // Its Cancel dismisses the dialog.
       {
         file: "e2e/git-clone.spec.ts",
         test: GIT_CLONE_EXISTING_FOLDER,
@@ -1706,11 +1646,6 @@ interface Stale extends SpecProof {
   readonly why: string
 }
 
-/**
- * Whether a file, by its path from the root, is a spec `just test-e2e`
- * runs: one in e2e/ itself that exists and that its Playwright config's
- * `testMatch` matches.
- */
 export async function playwrightRuns(): Promise<(file: string) => boolean> {
   const config: {
     readonly default: { readonly testDir?: string; readonly testMatch?: string }
@@ -1731,16 +1666,9 @@ export async function playwrightRuns(): Promise<(file: string) => boolean> {
 
 const FIXTURES = "e2e/fixtures.ts"
 
-/** Whether `fixtures` exports a function `helper`, as code. */
 export const definesHelper = (fixtures: string, helper: string): boolean =>
   new RegExp(`^export (?:async )?function ${helper}\\(`, "mu").test(codeOf(fixtures, FIXTURES).code)
 
-/**
- * The statements of a credit's lines: a line starts one, unless it goes on
- * with the one before, inside its brackets or chained on with a leading
- * `.`. Each is its lines joined, so `await expect` then `.poll(read)`
- * reads `await expect.poll(read)`.
- */
 export function statementsOf(asserts: string): ReadonlyArray<string> {
   const codes = codeOf(asserts).code.split("\n")
   const statements: Array<string> = []
@@ -1756,14 +1684,6 @@ export function statementsOf(asserts: string): ReadonlyArray<string> {
   return statements
 }
 
-/**
- * Why a credit or citation doesn't hold, or undefined while it does: its
- * lines are not one assertion (`assertionCallOf`); its file can't be read as code
- * (`faultsOf`); its test is gone, or doesn't make the assertion, or makes
- * it more than once, so the credit doesn't say which; the test is skipped,
- * marked to fail or left unrun by a focused test (`unrunOf`); or the helper
- * it calls is not one fixtures.ts exports.
- */
 export function faultOf(proof: Proof, textOf: (file: string) => string): string | undefined {
   const shown = `\`${proof.asserts.split("\n").join(" ")}\``
   const statements = statementsOf(proof.asserts)
@@ -1787,10 +1707,6 @@ export function faultOf(proof: Proof, textOf: (file: string) => string): string 
   return undefined
 }
 
-/**
- * What the gate finds: the old specs with no counterpart in e2e/, each
- * thing left, and each credit or citation that no longer holds, by spec.
- */
 export interface Verdict {
   readonly withoutCounterpart: ReadonlyArray<string>
   readonly left: ReadonlyArray<{ readonly spec: string; readonly left: string }>
@@ -1813,25 +1729,21 @@ export function verdictOf(map: Counterparts, textOf: (file: string) => string): 
   }
 }
 
-/** Every item the map types, with its spec. */
 export const itemsOf = (map: Counterparts) =>
   Object.entries(map).flatMap(([spec, { uncovered = [] }]) =>
     uncovered.map((item) => ({ spec, item })),
   )
 
-/** Every credit, then every citation, with its spec. */
 export const proofsOf = (map: Counterparts): ReadonlyArray<SpecProof> =>
   Object.entries(map).flatMap(([spec, { covers, uncovered = [] }]) =>
     [...covers, ...uncovered.flatMap(({ cites = [] }) => cites)].map((proof) => ({ spec, proof })),
   )
 
-/** The gate's exit code: 1 while an old spec has no counterpart, anything is left, or a credit or citation is stale, and 0 otherwise. */
 export const exitCodeOf = (verdict: Verdict): 0 | 1 =>
   verdict.withoutCounterpart.length === 0 && verdict.left.length === 0 && verdict.stale.length === 0
     ? 0
     : 1
 
-/** The line the gate prints for a credit or citation that doesn't hold. */
 export const staleLineOf = ({ spec, proof, why }: Stale): string =>
   `STALE ${spec}: ${proof.file}'s "${proof.test}" ${why}`
 

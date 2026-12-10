@@ -1,16 +1,7 @@
-/**
- * A fuzz input's value: drawn at random within its `fuzz` settings in
- * `runbook_test.yml`, as the testing docs describe it. A setting left
- * empty is unset.
- *
- * It draws from the `Random` service and reads the time from `Clock`, so
- * the same seed and time draw the same value.
- */
 import { Array as Arr, Clock, DateTime, Effect, Option, Random, Schema } from "effect"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { FuzzConfig } from "./testFile.ts"
 
-/** Settings that draw nothing, such as a maximum below its minimum. */
 export class FuzzError extends Schema.TaggedError<FuzzError>()("FuzzError", {
   message: Schema.String,
 }) {}
@@ -49,7 +40,6 @@ const DOMAINS = ["example.com", "test.org", "demo.net", "sample.io"] as const
 
 const DAY_MILLIS = 24 * 60 * 60 * 1000
 
-/** A setting, undefined when it is absent or left empty. */
 const setting = <K extends keyof FuzzConfig>(
   config: FuzzConfig,
   key: K,
@@ -68,11 +58,6 @@ type Bound =
 const fail = (config: FuzzConfig, problem: string) =>
   Effect.fail(new FuzzError({ message: `fuzz ${config.type}: ${problem}` }))
 
-/**
- * The [lo, hi] a pair of bounds allows. A lone maximum lowers the minimum's
- * default to fit, and the maximum defaults to the minimum plus `span`, so a
- * lone bound is kept. Equal bounds give that one value.
- */
 function range(
   config: FuzzConfig,
   minKey: Bound,
@@ -88,7 +73,6 @@ function range(
     : Effect.succeed([lo, hi] as const)
 }
 
-/** A whole number in a pair of bounds, both included. */
 const sizeIn = (
   config: FuzzConfig,
   minKey: Bound,
@@ -118,7 +102,6 @@ const drawString = Effect.fnUntraced(function* (config: FuzzConfig) {
   return `${setting(config, "prefix") ?? ""}${text}${setting(config, "suffix") ?? ""}`
 })
 
-/** min defaults to 0, or to max - 100 for a lone max of 0 or less, which has no floor to keep. */
 function numbers(config: FuzzConfig) {
   const max = setting(config, "max")
   return range(config, "min", "max", max !== undefined && max <= 0 ? max - 100 : 0, 100)
@@ -157,7 +140,7 @@ const drawUrl = Effect.fnUntraced(function* (config: FuzzConfig) {
 const drawUuid = Effect.gen(function* () {
   const bytes: number[] = []
   for (let i = 0; i < 16; i++) bytes.push(yield* Random.nextIntBetween(0, 255))
-  // Version 4, variant 10.
+  // RFC 9562: version 4 in byte 6's high nibble, variant 10 in byte 8's top bits.
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80
   const hex = bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")
@@ -166,11 +149,7 @@ const drawUuid = Effect.gen(function* () {
 
 const DATE_FORMS = [/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/u, /^\d{4}-\d{2}-\d{2}$/u]
 
-/**
- * A `minDate` or `maxDate` as epoch milliseconds, undefined when it is
- * unset or empty. A date-time with no offset is read in the machine's
- * zone.
- */
+/** new Date reads a date-time with no offset in the machine's zone. */
 function instant(
   config: FuzzConfig,
   key: "minDate" | "maxDate",
@@ -185,7 +164,6 @@ function instant(
     : fail(config, `${key} "${text}" is not a date such as 2024-01-31 or 2024-01-31T09:30:00Z`)
 }
 
-/** An instant between `minDate` (a year ago) and `maxDate` (now), a whole number of `unit`s past `minDate`. */
 const drawInstant = Effect.fnUntraced(function* (config: FuzzConfig, unit: number) {
   const now = yield* Clock.currentTimeMillis
   const min = (yield* instant(config, "minDate")) ?? now - 365 * DAY_MILLIS
@@ -202,12 +180,7 @@ const drawInstant = Effect.fnUntraced(function* (config: FuzzConfig, unit: numbe
 
 const pad = (n: number) => String(n).padStart(2, "0")
 
-/**
- * `layout` as a Go reference layout, in UTC: 2006 (year), 01 (month), 02
- * (day), 15 (hour), 04 (minute), 05 (second), and the zones Z07:00,
- * -07:00, Z0700, -0700 and MST written as UTC. One pass, longest tokens
- * first, so a value put in is never matched again.
- */
+/** A Go reference layout: 2006 year, 01 month, 02 day, 15 hour, 04 minute, 05 second. */
 function formatted(instantAt: DateTime.Utc, layout: string): string {
   const parts = DateTime.toPartsUtc(instantAt)
   const tokens: Record<string, string> = {
@@ -251,7 +224,6 @@ const drawWords = Effect.fnUntraced(function* (config: FuzzConfig) {
   return words.join(" ")
 })
 
-/** A list of text items, as JSON text. */
 const drawList = Effect.fnUntraced(function* (config: FuzzConfig) {
   const count = setting(config, "count") ?? (yield* sizeIn(config, "minCount", "maxCount", 2, 3))
   const [minLength, maxLength] = yield* range(config, "minLength", "maxLength", 5, 7)
@@ -261,10 +233,6 @@ const drawList = Effect.fnUntraced(function* (config: FuzzConfig) {
   return JSON.stringify(items)
 })
 
-/**
- * Entries of random names: with a `schema`, each a map of its names to
- * text, as a map; without, each text, as JSON text.
- */
 const drawMap = Effect.fnUntraced(function* (config: FuzzConfig) {
   const count = setting(config, "count") ?? (yield* sizeIn(config, "minCount", "maxCount", 2, 2))
   const key = { type: "string", minLength: 5, maxLength: 12 } as const
@@ -290,7 +258,6 @@ const drawMap = Effect.fnUntraced(function* (config: FuzzConfig) {
   return JSON.stringify(Object.fromEntries(entries))
 })
 
-/** A value drawn within `config`, or why its settings draw nothing. */
 export function fuzzValue(config: FuzzConfig): Effect.Effect<FieldValue, FuzzError> {
   switch (config.type) {
     case "string":

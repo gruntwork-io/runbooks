@@ -1,9 +1,3 @@
-/**
- * A repository's All files tab: a tree of its files, folders closed at
- * first and listed as the person opens them, what git ignores dimmed, and
- * the file picked, read from the engine. Each folder and the file picked
- * are read again as what changed in the repository does (allFiles.ts).
- */
 import { useEffect, useState, useSyncExternalStore } from "react"
 import type { EngineClient, Repository, SessionId } from "@runbooks/core/protocol"
 import {
@@ -21,7 +15,6 @@ import type { TreeNode } from "./tree.ts"
 
 const IGNORED = "Ignored by git"
 
-/** The id of the picked file's card, which picking it scrolls to. */
 const PICKED_ID = "repository-file-picked"
 
 export function AllFilesTab({
@@ -33,7 +26,6 @@ export function AllFilesTab({
   readonly engine: EngineClient
   readonly session: SessionId
   readonly repository: Repository
-  /** What changed in the repository, as `changedKey` gives it: the tab reads again as it does. */
   readonly changed: string
 }) {
   const [store] = useState(() => makeAllFilesStore(engine, session, repository.block, changed))
@@ -115,7 +107,6 @@ function Picked({ picked }: { readonly picked: FileRead | undefined }) {
         </p>
       )
     case "Read":
-      // Each file read is a page of its own (syntax.tsx).
       return <FileCard id={PICKED_ID} file={picked.file} colour={{ page: picked }} />
     default: {
       const unhandled: never = picked

@@ -1,19 +1,6 @@
-/**
- * The security regression tests the rebuild must carry, by name. Each guard
- * lists tests word for word, in the old app's files, as the record
- * of where each came from. The new tree ports each test under the same
- * name, at the place `portsTo` names, or under the name `PORTED_AS` gives.
- *
- * `security-tests.test.ts` fails while a test file in packages/ or blocks/
- * declares neither.
- */
-
 export interface Guard {
-  /** What the guard stops. */
   readonly guard: string
-  /** The fix that added it. */
   readonly fix: string
-  /** Where the new tree holds the code the tests exercise. */
   readonly portsTo: string
   readonly tests: ReadonlyArray<{ readonly file: string; readonly names: ReadonlyArray<string> }>
 }
@@ -185,14 +172,12 @@ export const SECURITY_TESTS: ReadonlyArray<Guard> = [
   },
 ]
 
-/** Where the new tree holds a listed test under another name, and why it is the same guard. */
 export interface Port {
   readonly file: string
   readonly name: string
   readonly why: string
 }
 
-/** Each listed test, by its name in `SECURITY_TESTS`, that the new tree holds under another name. */
 export const PORTED_AS: Readonly<Record<string, Port>> = {
   "session:set-env refuses a var an <AwsAuth> block doesn't write, and sets nothing": {
     file: "packages/core/src/credential/plugin.test.ts",

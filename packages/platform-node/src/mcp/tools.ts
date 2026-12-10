@@ -1,10 +1,3 @@
-/**
- * The MCP tools, as contract.ts says: each in `TOOLS`, with its command's
- * payload as its input schema and its command's success as its result.
- * `makeMcpServer` answers each call with an engine client, whose origin
- * is the caller's: nothing here chooses one. `makeToolServer` answers them
- * another way, as `runbooks mcp --app` does with the app's answers.
- */
 import {
   type CallToolResult,
   McpServer,
@@ -25,7 +18,6 @@ import {
 } from "./contract.ts"
 import { refusedMarks } from "./markedInput.ts"
 
-/** Who answers what a call asks, in the instructions, where the tools are `served`. */
 const ANSWERS: { readonly [S in ToolsServed]: string } = {
   window:
     "A run may await the person's approval: tell them to answer in the Runbooks window, then wait_for_block.",
@@ -33,7 +25,6 @@ const ANSWERS: { readonly [S in ToolsServed]: string } = {
     "No window is open: nothing awaits the person's approval, and you answer a block's question yourself.",
 }
 
-/** What an agent reads first: how the tools fit together, where they are `served`. */
 const instructionsFor = (served: ToolsServed) =>
   [
     "Runbooks runs a runbook's blocks on the person's machine: forms, tasks that run scripts, and sign-in blocks.",
@@ -44,21 +35,15 @@ const instructionsFor = (served: ToolsServed) =>
     "Each character a reader doesn't see in any string of a result, such as U+202E, is written as its code point, `[U+202E]`: a runbook's own words may hold text the person can't see and you can read. A tool refuses what you send that holds a mark, a name or option too: send the character itself, not the text `[U+202E]`.",
   ].join(" ")
 
-/** What a tool reads of its command: its schemas, none of which needs a service. */
 interface Schemas {
   readonly payloadSchema: Schema.Codec<unknown, unknown>
   readonly successSchema: Schema.Codec<unknown, unknown>
   readonly errorSchema: Schema.Codec<unknown, unknown>
 }
 
-/** Every problem at its path, and a key the payload does not have refused by name. */
 const PARSE_OPTIONS = { errors: "all", onExcessProperty: "error" } as const
 
-/**
- * `document` with every struct closed: Effect's JSON Schema lets a struct
- * have any key it does not name, and the decoder refuses one. A record's
- * `additionalProperties` is its values' schema, and stays.
- */
+/** Effect's JSON Schema leaves a struct open to keys it doesn't name, which the decoder refuses. */
 const closed = (document: unknown): unknown => {
   if (Array.isArray(document)) return document.map(closed)
   if (typeof document !== "object" || document === null) return document
@@ -71,11 +56,6 @@ const closed = (document: unknown): unknown => {
     : node
 }
 
-/**
- * A schema's JSON codec as the SDK takes one: its validation and its JSON
- * Schema. An input also refuses each text that holds a mark
- * (`refusedMarks`), whatever else it refuses, so every tool does.
- */
 function standardOf(
   schema: Schema.Codec<unknown, unknown>,
   input: boolean,
@@ -103,7 +83,6 @@ function standardOf(
   }
 }
 
-/** A command with no payload, as `ListSessions`, takes `{}` and nothing else: an empty struct takes anything. */
 const payloadOf = (rpc: Schemas): Schema.Codec<unknown, unknown> =>
   rpc.payloadSchema.ast._tag === "Void"
     ? Schema.Record(Schema.String, Schema.Never)
@@ -126,10 +105,8 @@ const answer = (structured: Record<string, unknown>, isError: boolean): CallTool
   }
 }
 
-/** The tool error for `fault`. */
 export const faultAnswer = (fault: McpFault): CallToolResult => answer({ error: fault }, true)
 
-/** How a server answers a tool's call, by the command it names. */
 export type ToolCall = (
   tag: AgentCommand,
   args: unknown,
@@ -143,17 +120,10 @@ const COMMANDS = (Object.keys(TOOLS) as Array<AgentCommand>).map((tag) => {
   return [tag, rpc] as const
 })
 
-/** The schema of a tool's result: its command's success, or what the tool gives of it (`AGENT_RESULTS`). */
 const resultSchemaOf = (tag: AgentCommand, rpc: Schemas): Schema.Codec<unknown, unknown> =>
   AGENT_RESULTS[tag]?.schema ?? rpc.successSchema
 
-/**
- * One tool's call: the command, sent by `client`, its success encoded as
- * the protocol encodes it, and its typed error as a tool error. Anything
- * else is a defect, which the SDK answers as a tool error with its text.
- */
 function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
-  // Each method of the client is the command of its name, as RpcClient makes them.
   const send = client[tag] as (payload: unknown) => Effect.Effect<unknown, unknown>
   const noPayload = rpc.payloadSchema.ast._tag === "Void"
   const project = AGENT_RESULTS[tag]?.project ?? ((success: unknown) => success)
@@ -180,10 +150,6 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
     )
 }
 
-/**
- * An MCP server with every tool, each sending its command with `client`,
- * its words for where it is `served`. Connect it to one transport.
- */
 export function makeMcpServer(
   client: EngineClient,
   version: string,
@@ -193,11 +159,6 @@ export function makeMcpServer(
   return makeToolServer((tag, args, signal) => calls.get(tag)!(args, signal), version, served)
 }
 
-/**
- * An MCP server with every tool, each call answered by `call` once its
- * arguments decode, its words for where it is `served`. Connect it to one
- * transport.
- */
 export function makeToolServer(call: ToolCall, version: string, served: ToolsServed): McpServer {
   const server = new McpServer(
     { name: "runbooks", version },

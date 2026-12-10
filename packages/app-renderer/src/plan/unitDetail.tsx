@@ -35,16 +35,10 @@ import {
 } from "./planView.ts"
 import { Tip } from "./tooltip.tsx"
 
-/** Show in logs' hover, which shows on the panel's surface, where the title bar's wouldn't. */
 const HOVER_ON_PANEL = "hover:bg-panel-selected"
 
-/** How far the tablist fades at an edge it has more tabs past, in pixels. */
 const FADE = 24
 
-/**
- * Fades the tablist's edges that have more tabs past them, so a tab cut off
- * at the edge reads as more to scroll to.
- */
 function fadeEdges(list: HTMLElement) {
   const start = list.scrollLeft > 1
   const end = list.scrollLeft < list.scrollWidth - list.clientWidth - 1
@@ -54,13 +48,7 @@ function fadeEdges(list: HTMLElement) {
       : ""
 }
 
-/**
- * Scrolls the tablist so a tab is in view and clear of the fade on the side
- * it's scrolled from. At either end the scroll stops short, where there's no
- * fade. Only the tablist scrolls, not the page.
- */
 function keepInView(list: HTMLElement, tab: HTMLElement) {
-  // The tablist is the tabs' offset parent.
   const start = tab.offsetLeft - FADE
   const end = tab.offsetLeft + tab.offsetWidth + FADE
   if (start < list.scrollLeft) list.scrollLeft = start
@@ -68,7 +56,6 @@ function keepInView(list: HTMLElement, tab: HTMLElement) {
   fadeEdges(list)
 }
 
-/** An output's change, signed as OpenTofu's "Changes to Outputs" signs it. */
 function outputSign(action: PlanAction): { sign: string; className: string } {
   if (action === "create") return { sign: "+", className: "text-panel-success" }
   if (action === "delete") return { sign: "-", className: "text-panel-destructive" }
@@ -77,24 +64,13 @@ function outputSign(action: PlanAction): { sign: string; className: string } {
 
 interface UnitDetailProps {
   unit: PlanUnit
-  /** The tab the reader last opened in this unit, if any */
   tab?: TabKey | undefined
-  /** Keeps the tab the reader opens, for when the unit opens again */
   onTabChange: (tab: TabKey) => void
-  /** Opens the logs on this unit's lines, when they have any */
   onShowInLogs?: (() => void) | undefined
-  /** Opens another unit, as a stopped-early unit's link to the one that failed does */
   onOpenUnit: (name: string) => void
-  /** Whether a unit by this name is in the plan, so a link to it can open it */
   hasUnit: (name: string) => boolean
 }
 
-/**
- * One unit opened under its overview row. Its header counts what it changes
- * by action, and each count is a tab: its resources, with the selected one
- * in plan notation, or its outputs. A unit that changes nothing, or didn't
- * plan, says why.
- */
 export function UnitDetail({
   unit,
   tab: lastTab,
@@ -104,18 +80,14 @@ export function UnitDetail({
   hasUnit,
 }: UnitDetailProps) {
   const tabs = unitTabs(unit)
-  // The first tab is the most destructive.
   const current = tabs.find((t) => t.key === lastTab) ?? tabs[0] ?? null
   const tab = current?.key ?? null
   const firstOf = (key: TabKey | null) =>
     key && key !== "outputs" ? firstResource(unit.resources, key) : null
   const [address, setAddress] = useState(() => firstOf(tab))
   const group = resourceGroups(unit.resources).find((g) => g.action === tab) ?? null
-  // The tab's list, in its order, which holds an imported or moved resource
-  // under its own action's tab too.
   const listed = group ? groupAddresses(group) : []
   const shown = address && listed.includes(address) ? address : (listed[0] ?? null)
-  // From the tab's own list: the unit can have two changes at one address.
   const resource = group && shown ? groupResource(group, shown) : null
   const listRef = useRef<HTMLElement>(null)
   const paneRef = useRef<HTMLDivElement>(null)
@@ -125,7 +97,6 @@ export function UnitDetail({
   const tabId = (key: TabKey) => `${ids}-tab-${key}`
   const panelId = `${ids}-panel`
 
-  /** Show a resource. Where the pane is under the list, not beside it, bring it into view. */
   const pick = (next: string) => {
     setAddress(next)
     const list = listRef.current
@@ -140,22 +111,18 @@ export function UnitDetail({
     }
   }
 
-  /** Open a tab on its first resource, so the code always matches the list. The open tab stays as it is. */
   const openTab = (key: TabKey) => {
     if (key === tab) return
     onTabChange(key)
     setAddress(firstOf(key))
   }
 
-  // The open tab in view, as it opens and as the unit does, even one the
-  // reader left past the edge.
   useLayoutEffect(() => {
     const list = tablistRef.current
     const open = tab ? tabRefs.current.get(tab) : undefined
     if (list && open) keepInView(list, open)
   }, [tab])
 
-  // The edges' fades, as the tablist scrolls and as its width changes.
   const tabCount = tabs.length
   useEffect(() => {
     const list = tablistRef.current
@@ -177,7 +144,6 @@ export function UnitDetail({
     if (!next) return
     event.preventDefault()
     openTab(next.key)
-    // Not the browser's scroll to the focus, which would leave the tab under a fade.
     const reached = tabRefs.current.get(next.key)
     reached?.focus({ preventScroll: true })
     if (reached && tablistRef.current) keepInView(tablistRef.current, reached)
@@ -188,7 +154,6 @@ export function UnitDetail({
       aria-label={markedOneLine(unit.name)}
       className="overflow-hidden rounded-sm border border-border bg-panel"
     >
-      {/* One row at any width: the tabs scroll sideways, and the buttons stay on the right. */}
       <div className="flex items-stretch gap-2.5 border-b border-border pr-1.5 pl-1.5">
         {tabs.length > 0 && (
           <div
@@ -215,8 +180,6 @@ export function UnitDetail({
                   onClick={() => openTab(key)}
                   onKeyDown={(event) => moveFrom(event, index)}
                   className={cn(
-                    // The focus ring inside the tab, where the tablist's scrolling
-                    // doesn't cut it off, and the padding keeps the label clear of it.
                     "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-1.5 text-xs whitespace-nowrap text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground",
                     !selected && "hover:shadow-[inset_0_-2px_0_var(--border)]",
                   )}
@@ -270,7 +233,6 @@ export function UnitDetail({
           role="tabpanel"
           id={panelId}
           aria-labelledby={tabId(tab)}
-          // The outputs have nothing to focus, so their panel takes the focus.
           tabIndex={group ? undefined : 0}
         >
           {group ? (
@@ -300,7 +262,6 @@ export function UnitDetail({
   )
 }
 
-/** Show in logs, as an icon button the size of the copy button beside it. */
 function ShowInLogsButton({ onClick }: { onClick: () => void }) {
   return (
     <Tip text="Show in logs" side="bottom" delay={400}>
@@ -319,7 +280,6 @@ function ShowInLogsButton({ onClick }: { onClick: () => void }) {
   )
 }
 
-/** The errors block's ignore that let a unit's run go on past its error: by name, when the report has it. */
 function IgnoreBlock({ cause }: { cause: string | undefined }) {
   if (!cause) return "an ignore block"
   return (
@@ -333,7 +293,6 @@ function IgnoreBlock({ cause }: { cause: string | undefined }) {
   )
 }
 
-/** Why, in parentheses after the words it explains: nothing where the report gave none. */
 function Because({ reason }: { reason: string | undefined }) {
   if (!reason) return null
   return (
@@ -345,7 +304,6 @@ function Because({ reason }: { reason: string | undefined }) {
   )
 }
 
-/** Why a unit has nothing to show: it changes nothing, or didn't plan. */
 function UnitMessage({
   unit,
   onOpenUnit,
@@ -435,12 +393,9 @@ function ResourceList({
   selected: string | null
   onSelect: (address: string) => void
 }) {
-  // A run is open once toggled, or while it holds the selected resource.
   const [runsOpen, setRunsOpen] = useState<Record<string, boolean>>({})
   const runIds = useId()
   return (
-    // Beside the pane, a long list scrolls on its own, so the pane stays in
-    // view next to whichever resource is picked.
     <nav
       ref={ref}
       aria-label={`Resources in ${markedOneLine(unit.name)}`}
@@ -460,7 +415,7 @@ function ResourceList({
         const holdsSelected = item.members.some((m) => m.resource.address === selected)
         const open = runsOpen[item.id] ?? holdsSelected
         const first = item.members[0]?.parts
-        // By position: an address can hold a space, as a module key can, and an id can't.
+        // By position: an address can hold a space, as a module key can, and an element id can't.
         const runId = `${runIds}-${itemIndex}`
         return (
           <div key={item.id}>
@@ -568,17 +523,11 @@ function ResourceButton({
   )
 }
 
-/** What else happens to a resource another tab lists too: "also updated". */
 function AlsoNote({ text }: { text: string }) {
   return <span className="font-sans text-panel-muted-foreground"> · {text}</span>
 }
 
-/**
- * The outputs a unit changes, each signed as OpenTofu signs it. The plan
- * keeps no output values, only what happens to each.
- */
 function OutputList({ unit }: { unit: PlanUnit }) {
-  // Those left out to fit the plan's size, which the log still has.
   const omitted = unit.omittedOutputs ?? 0
   return (
     <>
@@ -626,7 +575,6 @@ function ResourcePane({
 }) {
   const parts = splitAddress(resource.address)
   return (
-    // Clear of the pinned chapter bar when it's scrolled into view.
     <div ref={ref} className="flex min-w-0 scroll-mt-14 flex-col">
       <div className="flex items-center gap-2 border-b border-border py-1.5 pr-2 pl-3">
         <span className="min-w-0 flex-1 font-mono text-xs [overflow-wrap:anywhere]">

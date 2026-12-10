@@ -1,17 +1,3 @@
-/**
- * The window reading what a task's Update would write (`GetNextFiles`), for
- * the view the frame draws above its Update, in a store React reads:
- *
- * - It reads a block's next files once a view shows them rendered at a
- *   version (`ShownView.nextFiles`), and again for each newer version
- *   while the view is open. It reads nothing for a block no view shows,
- *   and drops what it read once the last view of that version closes.
- * - The engine answers with the render it keeps, which may be newer than
- *   the version the view asked at: the view shows that one, and Update
- *   names it (`RunBlock.nextFilesVersion`). One the engine no longer keeps
- *   (`NoNextFiles`) shows it is reading: the state that comes next says
- *   what replaced it.
- */
 import { Effect, type Fiber } from "effect"
 import type {
   BlockView,
@@ -25,7 +11,6 @@ import { makeListeners } from "./store.ts"
 
 type BlockId = BlockView["block"]
 
-/** What a view of a block's next files shows. */
 export type NextFilesShown =
   | { readonly _tag: "Reading" }
   | { readonly _tag: "Read"; readonly next: NextFiles }
@@ -34,15 +19,11 @@ export type NextFilesShown =
 const READING: NextFilesShown = { _tag: "Reading" }
 
 export interface NextFilesStore {
-  /** What the open views of `block` at `version` show, or nothing while none is open. */
   readonly get: (block: BlockId, version: NextFilesVersion) => NextFilesShown | undefined
-  /** Calls `listener` after each change, until the function it returns is called. */
   readonly subscribe: (listener: () => void) => () => void
-  /** A view of `block`'s next files at `version` is open until the function it returns is called. */
   readonly open: (block: BlockId, version: NextFilesVersion) => () => void
 }
 
-/** A store no window follows: it reads nothing, and an open view shows it is reading. */
 export const NO_NEXT_FILES: NextFilesStore = {
   get: () => undefined,
   subscribe: () => () => {},
@@ -51,10 +32,6 @@ export const NO_NEXT_FILES: NextFilesStore = {
 
 const keyOf = (block: BlockId, version: NextFilesVersion) => `${block}\u0000${version}`
 
-/**
- * The next files of `session`'s blocks, read from `engine`. `stop` stops
- * every read on its way.
- */
 export function makeNextFilesStore(
   engine: EngineClient,
   session: SessionId,
@@ -115,7 +92,6 @@ export function makeNextFilesStore(
 
 const NOT_SHOWN = failureLines(", so what Update would write can't be shown")
 
-/** Reads `block`'s next files in `session`. Every failure but a newer render is a line that says why there are none. */
 const readNextFiles = (
   engine: EngineClient,
   session: SessionId,

@@ -1,15 +1,7 @@
-/**
- * The line the window draws under each field whose options or default read
- * outputs from an earlier run (`FieldView.fromEarlierRun`). The badge on a
- * block and on its outputs' bar is `EarlierRunBadge` (earlierRunBadge.tsx).
- * The engine decides each; the window only says it. None holds anything
- * back: the outputs are still read.
- */
 import { History } from "lucide-react"
 import { Fragment } from "react"
 import { BlockLink } from "./blockLink.tsx"
 
-/** The line under a field that reads the outputs of `blocks`, each linked where the page draws it. */
 export function EarlierRunHint({
   blocks,
   onPage,

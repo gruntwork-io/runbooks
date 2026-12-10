@@ -1,24 +1,3 @@
-/**
- * What a task that renders its output (Template, TemplateInline with
- * `generateFile`) would write if the person clicked Update, drawn above
- * its buttons once it has run (`ShownView.nextFiles`): the button reads
- * Generate the first time and Update after, so the person reviews a live
- * diff of what it would write before it does.
- *
- * - While the engine renders it, it says so, and Update waits.
- * - Rendered, it lists each file Update would add, change or remove in
- *   the output folder, against what is there now, with its lines, drawn
- *   as the Files panel draws a repository's diff (`files/diffCard.tsx`):
- *   at most `LIMITS.maxNextFiles` files, and a line that says how many
- *   more there are; a file lists at most `LIMITS.maxNextFileLines` lines,
- *   and a line says how many more. Update then names that render, and writes exactly it
- *   (`RunBlock.nextFilesVersion`): a file edited since shows in the next
- *   diff instead, and nothing is written.
- * - With nothing to change, it says so and Update is not offered: a click
- *   would write the same files again.
- * - A render that failed says why. Update is still offered: the run
- *   renders again, and its status says why it fails.
- */
 import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 import {
@@ -33,14 +12,6 @@ import { ChangeIcon, changeWord, DiffTable, Proportion } from "./files/diffCard.
 import { sizeText } from "./files/words.ts"
 import type { NextFilesShown } from "./nextFiles.ts"
 
-/**
- * What a task's run button does while it shows its next files: a run as
- * it is (none shown: Generate, or a run that renders again), none while
- * they are on their way, none at all when nothing would change and the
- * block is done, or Update at the version shown. A block that is not done,
- * as after a reset, is run even when nothing would change: its run is what
- * makes it done.
- */
 export type UpdateOffer =
   | { readonly _tag: "Run" }
   | { readonly _tag: "Waiting" }
@@ -55,7 +26,6 @@ export function updateOffer(
   if (state === undefined || state._tag === "Failed") return { _tag: "Run" }
   if (state._tag === "Rendering" || shown === undefined) return { _tag: "Waiting" }
   switch (shown._tag) {
-    // No diff shown, so no Update writes one unseen.
     case "Reading":
     case "Failed":
       return { _tag: "Waiting" }
@@ -74,7 +44,6 @@ export function updateOffer(
 
 const CHECKING = "Checking what Update would change…"
 
-/** What Update would write, as `state` and the read of it (`shown`) say. */
 export function NextFilesView({
   state,
   shown,
@@ -152,7 +121,6 @@ function NextFileCard({ file }: { readonly file: NextFile }) {
         >
           <ChevronRight aria-hidden data-open={folded ? undefined : ""} />
           <ChangeIcon change={file.change} />
-          {/* A name the template made: an invisible character, a tab or a line break in it is marked, as in a tooltip. */}
           <span className="files-card-path">{markedOneLine(file.path)}</span>
           {file.additions > 0 ? (
             <span className="files-additions">{` +${file.additions}`}</span>

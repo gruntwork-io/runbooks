@@ -1,37 +1,3 @@
-/**
- * AwsAuth: signs in to AWS, and gives the blocks that name it in `envFrom`
- * (or `awsAuthId`) the credential's environment. A credential block: it
- * does no I/O, and turns its props into one request for the `aws`
- * provider, whose answers the engine moves the block through. The common
- * auth view draws it.
- *
- * - Its sign-in methods are the provider's: Static Credentials, AWS SSO
- *   and Local Profile. `methods` lists those it offers, in its order, and
- *   none offers all three. `defaultTab` names the one it opens on, which
- *   `methods` must list; none opens the first listed, else Static
- *   Credentials. An id it has no method for, or no method listed, is a
- *   configuration error (`methodTab`, `methodList`). Detection is the same
- *   whatever it offers: a source holds keys, not a method.
- * - `detectCredentials` lists where to look for a login first: the
- *   environment (`"env"`), the environment under a prefix, and a block's
- *   outputs (`{ block }`, at most one). `false` turns detection off. By
- *   default it looks in the environment. A `{ block }` source is a
- *   reference: an id no block has is a configuration error, and so is a
- *   block that runs nothing, such as a form, whose outputs are what the
- *   person typed, or another sign-in block, whose outputs hold no keys.
- *   Detection waits there for that block to run unless a source before it
- *   has a login. It names its block as written: it fills no template.
- * - It takes `inputsId`, and the engine fills its props from the forms
- *   that names and other blocks' outputs (the block contract's Filling),
- *   each form as of its latest Submit. A change to a value a sign-in prop
- *   reads starts the block over; one only its title or description reads
- *   does not.
- * - `ssoAccountId` with `ssoRoleName` pins the account and role: a login
- *   that cannot reach them is refused, and one that can needs no
- *   confirmation. `ssoAccountId` alone pins nothing.
- * - Its outputs are the region and the credential's expiry: identity, not
- *   keys. The keys reach a run only through `envFrom`.
- */
 import { Option, Schema } from "effect"
 import {
   BlockId,
@@ -52,7 +18,6 @@ import {
 } from "@runbooks/core/credential/methodTab"
 import { AWS_REGIONS } from "./regions.ts"
 
-/** Every name the provider may set for a run, the keys among them. */
 const AWS_NAMES = [
   "AWS_ACCESS_KEY_ID",
   "AWS_SECRET_ACCESS_KEY",
@@ -73,10 +38,6 @@ const LABELS = {
   profile: "Local Profile",
 } satisfies Record<(typeof METHODS)[number], string>
 
-/**
- * Each tab's Default Region, picked from the list of regions. It has no row
- * that empties it: every tab has a default, `defaultRegion` or us-east-1.
- */
 const REGION_LOOK = {
   defaultRegion: {
     placeholder: "Select region...",
@@ -105,12 +66,11 @@ const LOOKS = {
   profile: { icon: "user", submit: "Use Selected Profile", fields: REGION_LOOK },
 } satisfies Record<(typeof METHODS)[number], MethodLook>
 
-/** What the block uses when the author names no region. */
 const US_EAST_1 = "us-east-1"
 
 /**
- * Where to look for a login. A prefix is any string: `PROD_` reads
- * PROD_AWS_ACCESS_KEY_ID.
+ * An env prefix takes any string here, though the plugin and the fake refuse all
+ * but upper-case letters, digits and underscores.
  */
 const Source = Schema.Union([
   Schema.Literal("env"),
@@ -207,12 +167,6 @@ export const request = (p: AwsAuthProps): CredentialRequest => {
   }
 }
 
-/**
- * Instruction mode's "Log into AWS", with the SSO details to sign in by
- * hand while it offers AWS SSO. A value that can't be pasted is left out
- * (`hintLines`); an account the heading can't name is a hint that says
- * why.
- */
 export const instruction = (p: AwsAuthProps): ReadonlyArray<InstructionStep> => {
   const sso = p.methods === undefined || p.methods.includes("sso")
   const account = pastedCode(p.ssoAccountId)
@@ -238,7 +192,6 @@ export const awsAuth = defineCredential({
   props: AwsAuthProps,
   children: { kind: "none" },
   references: {
-    // A source reads the block's outputs once it has run, as `{{ .outputs }}` does.
     detectCredentials: {
       capability: "run",
       ids: (sources) =>

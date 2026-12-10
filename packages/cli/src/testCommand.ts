@@ -1,17 +1,3 @@
-/**
- * `runbooks test`: each runbook's `runbook_test.yml`, run by the engine in
- * process (`testRun.ts`), and one report in the format asked for.
- *
- * Every runbook and every test file is loaded before anything runs, so a
- * test file that does not decode stops the command before any block runs.
- * Then the runbooks run, up to `--max-parallel` at once; a runbook whose
- * settings say `parallelizable: false` runs alone, after the others. The
- * report keeps the runbooks in path order, however they ran.
- *
- * Ctrl-C or SIGTERM (`stop`) cancels the running block of each runbook,
- * starts nothing more, and ends with the report so far, the failure
- * `Cancelled` and exit 1.
- */
 import path from "node:path"
 import {
   Clock,
@@ -50,13 +36,9 @@ const TEST_FILE = "runbook_test.yml"
 interface TestOptions<R extends Registry> {
   readonly registry: R
   readonly appVersion: string
-  /** Where relative paths resolve, and what printed paths are relative to. */
   readonly cwd: string
-  /** The environment each test case's blocks start from. */
   readonly env: Readonly<Record<string, string>>
-  /** Completes on the first Ctrl-C or SIGTERM. */
   readonly stop: Deferred.Deferred<void>
-  /** What each test case's credential blocks sign in with. */
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
 }
 
@@ -66,28 +48,19 @@ type Services<R extends Registry> =
   | GitClient
   | Exclude<ServicesOf<R>, Scope.Scope>
 
-/** A runbook found, before its tests run. `document` is undefined when it does not open. */
 interface Found extends Omit<Loaded, "document" | "testFile"> {
   readonly document: Loaded["document"] | undefined
-  /** The test file, or why it could not be loaded: the runbook then fails one test, `config`. */
   readonly testFile: Result.Result<TestFile, string>
-  /**
-   * Every configuration error the parse finds: the runbook's, or each block's,
-   * whether or not a step runs the block. The report holds the session
-   * document's instead, which has the engine's too, when a test case opened one.
-   */
   readonly errors: RunbookTestReport["errors"]
   readonly warnings: RunbookTestReport["warnings"]
 }
 
-/** A runbook to test, and the test cases chosen from its test file: none when it could not be loaded. */
 interface Chosen extends Found {
   readonly tests: TestFile["tests"]
 }
 
 const causeText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
-/** The runbooks the paths name that have a test file. A runbook named on its own without one is a warning. */
 const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -101,8 +74,6 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
       )
       for (const file of files) {
         if (found.has(file)) continue
-        // A test file there that can't be read is tested, to fail its
-        // `config` test saying why: only one that isn't there is skipped.
         const tested = yield* fs.stat(path.join(path.dirname(file), TEST_FILE)).pipe(
           Effect.as(true),
           Effect.catchTags({
@@ -122,7 +93,6 @@ const runbooksWithTests = (paths: ReadonlyArray<string>, cwd: string) =>
     return [...found].sort()
   })
 
-/** The runbook and its test file, decoded against the runbook's blocks. */
 const load = <R extends Registry>(file: string, options: TestOptions<R>) =>
   Effect.gen(function* () {
     const parsed = yield* loadRunbook(file, options.registry, {
@@ -135,12 +105,8 @@ const load = <R extends Registry>(file: string, options: TestOptions<R>) =>
       }),
     )
     const testPath = path.join(path.dirname(file), TEST_FILE)
-    // A runbook that does not open still has its test file read, unbound to
-    // its blocks, so a broken test file is reported either way.
     const targets = parsed._tag === "Parsed" ? targetsOf(parsed.document) : new Map()
-    // A test file that can't be loaded fails its runbook's `config` test; the other runbooks still run.
     const testFile = yield* Effect.result(
-      // Its message names the file as the report shows paths, with the line and column.
       readTestFile(
         testPath,
         parsed._tag === "Parsed" ? boundTestFile(targets) : undefined,
@@ -155,7 +121,6 @@ const load = <R extends Registry>(file: string, options: TestOptions<R>) =>
     }
   })
 
-/** The one test of a runbook whose test file could not be loaded. */
 const badTestFile = (message: string): TestCaseReport => ({
   name: "config",
   outcome: "failed",
@@ -165,7 +130,6 @@ const badTestFile = (message: string): TestCaseReport => ({
   assertions: [],
 })
 
-/** A test case of a runbook that does not open: failed, with nothing run. */
 const notOpened = (name: string): TestCaseReport => ({
   name,
   outcome: "failed",
@@ -175,11 +139,6 @@ const notOpened = (name: string): TestCaseReport => ({
   assertions: [],
 })
 
-/**
- * Runs `runbooks test` and writes its report: the data to stdout, or to
- * `--output-file`, and a failure's message to stderr. True when every test
- * passed and nothing failed.
- */
 export const test = <R extends Registry>(
   args: TestArgs,
   options: TestOptions<R>,
@@ -187,7 +146,6 @@ export const test = <R extends Registry>(
   Effect.gen(function* () {
     const runbooks: RunbookTestReport[] = []
     let failure: CliFailure | undefined
-    // Reported when a test case chosen draws from it, so its values can be drawn again.
     const fuzzSeed = Option.isSome(args.fuzzSeed)
       ? args.fuzzSeed.value
       : String(yield* Random.nextIntBetween(0, 2 ** 32 - 1))

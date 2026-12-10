@@ -28,15 +28,8 @@ import { Tip, tipName } from "./tooltip.tsx"
 import { UnitDetail } from "./unitDetail.tsx"
 
 interface ViewPlanProps {
-  /**
-   * What the plans the script wrote to $RUNBOOK_PLAN_DIR will change, and
-   * whether it was restored from an earlier run, so what it describes may
-   * have changed
-   */
   readonly plan: PlanView
-  /** Whether the run's log has a line with this text in it, as typed */
   readonly logHas: (text: string) => boolean
-  /** Shows the log's lines for a unit: those with `[unit]` in them */
   readonly onShowInLogs: (unit: string) => void
 }
 
@@ -48,64 +41,33 @@ const RESULT_CHIPS: readonly { kind: ResultKind; label: string }[] = [
   { kind: "excluded", label: "excluded" },
 ]
 
-/**
- * The overview's grid: unit, result and bar. The result's column has room to
- * spare for "Planned on retry", whatever the font, and cuts a longer one
- * short. Where the panel is narrow, the unit and the bar share what's left,
- * two to one, and the bar keeps room for seven segments.
- */
 const ROW_GRID =
   "grid grid-cols-[minmax(0,2fr)_8rem_minmax(3rem,1fr)] @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(7.5rem,16rem)] items-center gap-x-3 px-2.5"
 
 const barTotal = (counts: PlanCounts): number =>
   barPhrases(counts).reduce((sum, { count }) => sum + count, 0)
 
-/** A segment is never narrower than this, in pixels, so the smallest can still be seen and hit. */
 const SEGMENT_MIN = 6
 
-/**
- * How far a unit bar's tooltip stands off its segment, so that its arrow
- * doesn't sit on the segment's focus ring, which reaches 3px out. The arrow's
- * tip is about 2px out before any offset, so this leaves it about 3px clear.
- */
 const UNIT_BAR_TIP_OFFSET = 4
 
-/**
- * SEGMENT_MIN as classes, for the header's bar: as its least width, and as a
- * none line's width. A none line keeps clear of its neighbours, so two in a
- * row don't run together.
- */
 const SEGMENT_MIN_WIDTH = "min-w-1.5"
 const NONE_WIDTH = "mx-0.5 w-1.5"
 
-/**
- * The block's plan as a stack overview: the stack's totals as one bar, and a
- * row per unit with its result and a bar of what it changes, on one scale for
- * the whole stack. A segment says its count on hover or focus, and a unit's
- * opens the unit on that action. A unit opens under its row, with a tab for
- * each action it changes resources by, which gives the exact counts, and
- * each one's change in plan notation. Units with no changes fold into one
- * line.
- */
 export function ViewPlan({
   plan: { summary: plan, fromEarlierRun },
   logHas,
   onShowInLogs,
 }: ViewPlanProps) {
   const [open, setOpen] = useState(true)
-  // The open unit: undefined until the reader picks one, null once they close it.
   const [chosen, setChosen] = useState<string | null | undefined>(undefined)
   const [showQuiet, setShowQuiet] = useState(false)
-  // Each unit's open tab, so a unit opened again shows the tab the reader left.
   const [tabs, setTabs] = useState<Record<string, TabKey>>({})
-  // Each bar's Tab stop: the segment the reader last moved to, else its first.
   const [barStops, setBarStops] = useState<Record<string, PlanAction>>({})
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const detailIds = useId()
 
   const units = plan.units
-  // Units left out, from the end, to fit the plan's size: the header counts
-  // them, and a line under the list says the log has them.
   const omittedUnits = plan.omittedUnits ?? 0
   const unitCount = units.length + omittedUnits
   const openUnit = chosen === undefined ? (units.length === 1 ? units[0]!.name : null) : chosen
@@ -114,7 +76,6 @@ export function ViewPlan({
   const scale = Math.max(1, ...units.map((u) => barTotal(u.counts)))
   const hasUnit = (name: string) => units.some((u) => u.name === name)
 
-  /** Open a unit, showing it if it's folded away, and move to its row. */
   const goToUnit = (name: string) => {
     const unit = units.find((u) => u.name === name)
     if (!unit) return
@@ -128,7 +89,6 @@ export function ViewPlan({
     setChosen(name)
   }
 
-  // Only a unit whose name the log has in `[unit]` offers Show in logs.
   const inLogs = (name: string) => logHas(`[${name}]`)
 
   const unitRow = (unit: PlanUnit) => {
@@ -137,7 +97,6 @@ export function ViewPlan({
     const phrases = countPhrases(unit.counts)
     const segments = barPhrases(unit.counts)
     const counted = segments.length > 0
-    // In place of a bar: a planned unit with no counts can still change its outputs.
     const note =
       result.kind === "planned"
         ? "Only outputs change"
@@ -145,18 +104,14 @@ export function ViewPlan({
           ? "Nothing changes"
           : unplannedNote(unit)
     const crumb = unitCrumb(unit.name)
-    // The parent without the " / " before the leaf, which stays whole.
     const parent = crumb.parent.replace(/ \/ $/, "")
     const label = [`${unit.name}: ${result.text}`, ...phrases.map((p) => p.text)].join(", ")
-    // A note that says more than the label (why a unit didn't plan, or that
-    // only its outputs change) ends the label too.
     const noteSaysMore = !counted && result.kind !== "unchanged"
     const detailId = `${detailIds}-${units.indexOf(unit)}`
     const lastStop = barStops[unit.name]
     const stop = segments.some((s) => s.action === lastStop) ? lastStop : segments[0]?.action
     return (
       <div key={unit.name} className="border-border not-first:border-t">
-        {/* The row and its bar: hovering either shows the row as hovered. */}
         <div className="group/row relative">
           <button
             type="button"
@@ -170,23 +125,12 @@ export function ViewPlan({
             onClick={() => setChosen(isOpen ? null : unit.name)}
             className={cn(
               ROW_GRID,
-              // A row with a bar is as tall as the bar's segments. One with a
-              // note grows with it.
               counted ? "h-9" : "min-h-9 gap-y-0.5 py-1.5 @2xl:h-9 @2xl:gap-y-0 @2xl:py-0",
               "w-full cursor-pointer text-left text-[13px]",
               isOpen ? "bg-panel-selected" : "group-hover/row:bg-foreground/5",
             )}
           >
             <span className="@container/crumb flex min-w-0 font-mono text-xs whitespace-pre">
-              {/* Not truncate: its nowrap would drop the space before the leaf.
-              The parent is cut from the left, so the part next to the leaf
-              stays, and two leaves of one name ("eastus / identity",
-              "westus2 / identity") still differ. The leaf with its " / " is
-              capped to leave it 5 characters, and is cut at the end beyond
-              that, but not below 11 and a pixel, the pixel being what a rounded
-              "ch" can overflow by: a leaf of 8 characters stays whole.
-              Where the cell has no room for even those, the parent and its
-              " / " go and the leaf has the cell. */}
               {parent && (
                 <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground [direction:rtl] @max-[5.5rem]/crumb:hidden">
                   <bdi>
@@ -217,23 +161,13 @@ export function ViewPlan({
               <span className="min-w-0 truncate">{result.text}</span>
             </span>
             {!counted && (
-              // Under the unit's name, across the row, where the bar's column is
-              // too narrow for it. In the wide layout it's in the bar's column.
               <span className="col-[1/-1] line-clamp-3 text-xs whitespace-normal text-foreground [overflow-wrap:anywhere] @2xl:col-[3/-1] @2xl:block @2xl:text-ellipsis @2xl:whitespace-nowrap">
                 <ScriptText text={note} oneLine />
               </span>
             )}
           </button>
           {counted && (
-            // Over the row's bar column, beside the row's button rather than in
-            // it. Only the segments take clicks: one beside the bar reaches the row.
             <div className={cn(ROW_GRID, "pointer-events-none absolute inset-x-0 top-0 h-9")}>
-              {/* As long as the unit's share of the largest total, and its
-              segments share that by count. One too small to see or hit keeps
-              SEGMENT_MIN, which the larger ones give up, so the bar never
-              runs past its column. Each segment is as tall as the row.
-              The bar is one Tab stop, a toolbar: the arrows, Home and End
-              move along its segments. */}
               <span
                 role="toolbar"
                 aria-label={`Changes in ${markedOneLine(unit.name)}`}
@@ -268,11 +202,6 @@ export function ViewPlan({
                         onClick={() => openOn(unit.name, action)}
                         className={cn(
                           "pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125",
-                          // The focus ring is between two halos in the row's own
-                          // surface: segments are 1px apart, so a ring on its
-                          // own would touch a neighbour's fill, and the ring
-                          // itself never touches a fill. Raised, so a later
-                          // segment or row doesn't paint over the halo.
                           "focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground",
                           isOpen
                             ? "focus-visible:shadow-[0_0_0_4px_var(--panel-selected,var(--surface-neutral-selected))]"
@@ -307,14 +236,10 @@ export function ViewPlan({
   }
 
   const legend = legendPhrases(plan.totals)
-  // The bar's name: what the plan does, without the main actions it has none
-  // of, and why its replace count isn't OpenTofu's, as its tooltip can't take
-  // the focus.
   const totals = countPhrases(plan.totals)
   const totalsName =
     totals.length === 0
-      ? // A unit can change only its outputs, which the row says.
-        units.some((u) => u.outputs.length > 0)
+      ? units.some((u) => u.outputs.length > 0)
         ? "No resource changes"
         : "No changes"
       : `${totals.map((p) => p.text).join(", ")}${plan.totals.replace > 0 ? `. ${REPLACE_HINT}` : ""}`
@@ -337,10 +262,6 @@ export function ViewPlan({
           <FileDiff aria-hidden className="size-4 text-muted-foreground" />
           <span className="text-sm text-foreground">View Plan</span>
         </span>
-        {/* The stack's totals as one bar, in the units' fills, and so its
-          legend: create, update, replace and destroy always, a line where
-          there are none, and the rarer actions where the plan has them. Each
-          segment says its count on hover. */}
         <span role="img" aria-label={totalsName} className="flex h-2.5 w-44 gap-px">
           {[...legend].reverse().map(({ action, count, text }) => {
             const n = unitsWith(action)
@@ -366,7 +287,6 @@ export function ViewPlan({
         <span className="text-xs text-panel-muted-foreground">
           {unitCount} {unitCount === 1 ? "unit" : "units"}
         </span>
-        {/* In the header, so a folded panel says it too. */}
         {plan.unread && (
           <span className="text-xs text-warning-foreground">
             Some units may be missing: the plan folder held more than Runbooks reads.
@@ -465,12 +385,6 @@ export function ViewPlan({
   )
 }
 
-/**
- * A bar segment's count, as a tooltip: after a moment on hover, so a sweep
- * across the rows doesn't flash one on each, and at once on focus. It takes
- * no pointer and closes as the pointer leaves its segment, so it never
- * covers the bar of the row it sits over.
- */
 function BarTip({
   text,
   side,
@@ -479,7 +393,6 @@ function BarTip({
 }: {
   text: string
   side: "top" | "bottom"
-  /** How far the arrow stands off the segment. For one with a focus ring, past the ring. */
   sideOffset?: number
   children: ReactElement
 }) {

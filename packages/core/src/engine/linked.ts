@@ -1,22 +1,4 @@
-/**
- * A form's templates: a value that holds `{{ }}`, which a person or an
- * agent typed, or a default the runbook wrote (`Field.default`). It reads
- * the form's other fields by name, as boilerplate does (`{{ .Name }}`, or
- * `{{ .inputs.Name }}`), those of the forms its block reads, and other
- * blocks' outputs, and renders as boilerplate renders it: Go's templates
- * with boilerplate's functions, `shell` off. The fill renders what it
- * fills (fill.ts): a reference, and `if`, `else if`, `else` and `end` with
- * `eq` and `ne`. The boilerplate renderer renders the rest
- * (`LinkLookup.render`). While a field holds a template, it gives what the
- * template comes to now: a value, a wait for a block that has not run or
- * for the renderer, or why it can't.
- *
- * A template is in parts (`piecesOf`): its text, and each action that
- * reads a value, or, for one that calls a function or holds a
- * conditional, a loop or a variable, the whole of it. A value entered in
- * place of a part stands for it, and for each other part of the field
- * that reads the same (`Piece.key`).
- */
+/** A template renders as boilerplate renders it, with boilerplate's functions and `shell` off. */
 import { Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import {
@@ -39,59 +21,27 @@ import { type Held, hold, reveal, visible } from "./held.ts"
 import { fieldLabel } from "./label.ts"
 import { LIMITS, type PartState, type ValueLine, type ValuePart } from "./protocol.ts"
 
-/** A block id as the boilerplate reader wrote it (`OptionsSource.block`), as valueTemplate.ts reads one. */
 export const toBlockId = Schema.decodeSync(BlockId)
 
-/** What a template, or a field's options from an output, come to now. */
 export type Linked<A> =
   | { readonly _tag: "Ready"; readonly value: A }
-  /** It reads an output of each of these blocks, which have not run, by the key it reads first. */
   | { readonly _tag: "Waiting"; readonly outputs: ReadonlyMap<BlockId, string> }
-  /**
-   * It never can as things stand: a reference names nothing, or an output
-   * its block did not give. `cause` "unrendered": the renderer could not
-   * render a part, so the string that holds it is kept as written
-   * (`combine`), a default's as a typed value's; its `error` reaches
-   * nobody. `cause` "outOfTime": the renderer was stopped at the time the
-   * part had (`ValueRender`), and `error`, the field's error whatever it
-   * holds, says so.
-   */
   | {
       readonly _tag: "Failed"
       readonly error: string
       readonly cause?: "unrendered" | "outOfTime"
     }
-  /** The boilerplate renderer renders a part of it, and has not answered yet. */
   | { readonly _tag: "Rendering" }
 
-/**
- * What the boilerplate renderer made of a template: its text, or why it
- * could not render it; or that it was stopped at the time the template
- * had, `error` saying so in the engine's words, none of the renderer's.
- */
 export type ValueRender =
   | { readonly _tag: "Rendered"; readonly text: string }
   | { readonly _tag: "Failed"; readonly error: string }
   | { readonly _tag: "OutOfTime"; readonly error: string }
 
-/** What a template reads. */
 export interface LinkLookup {
-  /** A field, by name, as a reference to it reads it; undefined for a name no field has. */
   readonly field: (name: string) => Linked<Held<FieldValue>> | undefined
-  /** An output its block gave; `notRun` while the block is not done; undefined once it is done without it. */
   readonly output: (block: BlockId, key: string) => Held<string> | "notRun" | undefined
-  /**
-   * Whether what `source` names is a secret whatever it holds now, waiting
-   * or empty too: a sensitive field, or an output its block declares
-   * sensitive. Absent, only what it holds says.
-   */
   readonly sensitive?: (source: ReadSource) => boolean
-  /**
-   * What the boilerplate renderer made of `template` with `variables`, or
-   * undefined while it renders: asking for one it has not rendered starts it.
-   * `field` names the field whose value or default holds it, whose renders
-   * share a preview's time between them.
-   */
   readonly render: (
     template: string,
     variables: Readonly<Record<string, unknown>>,
@@ -99,12 +49,10 @@ export interface LinkLookup {
   ) => ValueRender | undefined
 }
 
-/** What a template may read: a field, by name, or a block's output. */
 export type ReadSource =
   | { readonly _tag: "Field"; readonly name: string }
   | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
 
-/** Each string in a value: itself, a list's items, a map's keys and values, nested. */
 function stringsIn(value: FieldValue): ReadonlyArray<string> {
   if (typeof value === "string") return [value]
   if (typeof value !== "object") return []
@@ -113,13 +61,8 @@ function stringsIn(value: FieldValue): ReadonlyArray<string> {
     : Object.entries(value).flatMap(([key, inner]) => [key, ...stringsIn(inner)])
 }
 
-/** Whether a value is a template: a `{{ }}` in it, its items, or its keys or values. */
 export const isLinked = (value: FieldValue): boolean => stringsIn(value).some(isTemplateString)
 
-/**
- * Each output a template reads, anywhere in it, by block: the fill's
- * references, and those in an action only the boilerplate renderer renders.
- */
 export function outputsReadBy(value: FieldValue): ReadonlyMap<BlockId, ReadonlySet<string>> {
   const read = new Map<BlockId, Set<string>>()
   for (const text of stringsIn(value).filter(isTemplateString))
@@ -128,7 +71,6 @@ export function outputsReadBy(value: FieldValue): ReadonlyMap<BlockId, ReadonlyS
   return read
 }
 
-/** The fields of its own form a template reads by name, each once, in order. */
 export const namesRead = (value: FieldValue): ReadonlyArray<string> =>
   Array.from(
     new Set(
@@ -143,11 +85,6 @@ export const namesRead = (value: FieldValue): ReadonlyArray<string> =>
     ),
   )
 
-/**
- * Why `value` holds too many parts for a value (`LIMITS.maxValues`, the
- * parts one SetValues may enter), or undefined when it does not: each part
- * is read, and may be rendered, on its own, and a view lists each.
- */
 export function tooManyParts(value: FieldValue): string | undefined {
   const count = partsIn(shapeOf(value)).length
   return count > LIMITS.maxValues
@@ -160,17 +97,6 @@ const WHY = {
   unpaired: "an `if`, `range`, `with`, `else` or `end` that doesn't pair",
 } as const
 
-/**
- * Why the form cannot hold its fields' linked defaults: for each field in
- * order, one whose default never renders, as written: a `{{` left open,
- * or Go's control actions that don't pair (`unwrittenPart`); then each
- * that reads itself, by name or through the fields it reads, their
- * defaults or their `showWhen`: a field's readers get its default while
- * its `showWhen` hides it (form.ts), so a default that reads it reads what
- * decides that too. A function or a pipe is no problem: the boilerplate
- * renderer renders it, as it renders one typed. Nothing is quoted of a
- * default, which may be a secret, but the character it goes wrong at.
- */
 export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string> {
   const linked = new Map(
     fields.flatMap((field) =>
@@ -218,12 +144,6 @@ export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string
   })
 }
 
-/**
- * Why `text` never renders, whatever it reads, at the index of its `{{`:
- * a `{{` with no `}}`, or, at 0, Go's control actions that don't pair:
- * each `if`, `range`, `with`, `define` and `block` ended by its `end`,
- * and each `else` inside an `if`, `range` or `with`.
- */
 function unwrittenPart(
   text: string,
 ): { readonly at: number; readonly why: keyof typeof WHY } | undefined {
@@ -241,20 +161,13 @@ function unwrittenPart(
   return paired && open.length === 0 ? undefined : { at: 0, why: "unpaired" }
 }
 
-/** The control word an action's code starts with, of those that open, go on or end a block. */
 const CONTROL_WORD = /^\s*(if|range|with|define|block|else|end)\b/
 
-/** A field a field reads: by its default, or by its `showWhen`. */
 interface Step {
   readonly to: string
   readonly by: "default" | "showWhen"
 }
 
-/**
- * The fields `name` reads, one after another, back to `name`, its default
- * first, or undefined if none leads back. Each step names how the field
- * before reads the next (`by`).
- */
 function loopFrom(
   name: string,
   reads: ReadonlyMap<string, ReadonlyArray<Step>>,
@@ -274,44 +187,23 @@ function loopFrom(
   return walk(name, [])
 }
 
-/** What a part reads, which names it: a field, a block's output, or, for one that computes, the fields it uses. */
 export type PartSource =
-  /** `.Name`, `.inputs.Name`, or a map field's key: `.Tags.env`. */
   | { readonly _tag: "Field"; readonly path: ReadonlyArray<string> }
   | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
-  /** A function or a pipe, or a whole template with a conditional, a loop or a variable. */
   | { readonly _tag: "Computed"; readonly names: ReadonlyArray<string> }
 
-/** One piece of a template string: text as it renders, or a part, which renders on its own. */
 export type Piece =
   | { readonly _tag: "Text"; readonly text: string }
   | {
       readonly _tag: "Part"
-      /**
-       * What a value entered in its place is kept under, which each part
-       * that reads the same shares: `inputs.<path>` for a field,
-       * `outputs.<block>.<key>` for an output, `=<string>` for a whole
-       * string.
-       */
       readonly key: string
-      /** What renders the part alone: one action, or the whole string. */
       readonly code: string
-      /** The part as written. */
       readonly written: string
       readonly source: PartSource
     }
 
-/** The first word of an action that makes the actions around it one: Go's control actions. */
 const CONTROL = /^(?:if|else|end|range|with|define|block|template|break|continue)\b/
 
-/**
- * `text`, a template string, in pieces: the text between its actions, with
- * the white space a trim marker trims taken out, a constant's text, and a
- * part for each action that reads a value. A comment is nothing, and text
- * next to text is one piece. A string with a function or a pipe, a control
- * action (`if`, `range`, `with`, ...), a variable (`$x`), or a `{{` left
- * open is one part, the whole string.
- */
 export function piecesOf(text: string): ReadonlyArray<Piece> {
   const whole: ReadonlyArray<Piece> = [
     { _tag: "Part", key: `=${text}`, code: text, written: text, source: computedSource(text) },
@@ -386,7 +278,6 @@ const computedSource = (text: string): PartSource => ({
   ),
 })
 
-/** What the window calls a part: its field's label, `<block>.<key>`, or what it is based on. */
 export function partLabel(source: PartSource): string {
   switch (source._tag) {
     case "Field": {
@@ -402,19 +293,8 @@ export function partLabel(source: PartSource): string {
   }
 }
 
-/**
- * A field chain from the template's root in an action the fill does not
- * evaluate: `.Name.key`, not `$x.Name` or `(...).Name`, with Go's string
- * and character constants blanked so a name in one is not read.
- */
 const ROOT_CHAIN = /(?<![\w$)\]])\.([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/g
 
-/**
- * The fields by name each action the fill does not evaluate reads: the
- * first name of each root field chain, or the one after `.inputs`. One may
- * name no field, as `.Name` inside a `range` names an item's: the render
- * then decides.
- */
 function namesBeyondFill(text: string): ReadonlyArray<string> {
   const names: string[] = []
   for (const span of actionSpans(text)) {
@@ -430,7 +310,6 @@ function namesBeyondFill(text: string): ReadonlyArray<string> {
   return names
 }
 
-/** Each output `text` reads: the fill's references, and those any other action of it reads. */
 function outputsIn(
   text: string,
 ): ReadonlyArray<{ readonly block: BlockId; readonly key: string; readonly guarded: boolean }> {
@@ -446,18 +325,11 @@ function outputsIn(
   ]
 }
 
-/**
- * A value with each template string in it as its pieces, each part with
- * its place (`at`), counted through the value in order: a string, a list's
- * items, a map's keys and values, nested.
- */
 export type Shape =
   | { readonly _tag: "Plain"; readonly value: FieldValue }
   | {
       readonly _tag: "Pieces"
-      /** Its place among the value's template strings, from 0. */
       readonly index: number
-      /** The string as written. */
       readonly text: string
       readonly pieces: ReadonlyArray<NumberedPiece>
     }
@@ -468,7 +340,6 @@ export type NumberedPiece =
   | Extract<Piece, { readonly _tag: "Text" }>
   | (Extract<Piece, { readonly _tag: "Part" }> & { readonly at: number })
 
-/** `value` as its shape, its parts numbered from 0. */
 export function shapeOf(value: FieldValue): Shape {
   let next = 0
   let strings = 0
@@ -494,7 +365,6 @@ export function shapeOf(value: FieldValue): Shape {
   return of(value)
 }
 
-/** Each part of a shape, in order. */
 export function partsIn(shape: Shape): ReadonlyArray<Extract<NumberedPiece, { _tag: "Part" }>> {
   switch (shape._tag) {
     case "Plain":
@@ -508,75 +378,38 @@ export function partsIn(shape: Shape): ReadonlyArray<Extract<NumberedPiece, { _t
   }
 }
 
-/** A part of a template, as `readTemplate` read it. */
 export type PartRead = {
   readonly at: number
-  /** What a value entered in its place is kept under (`Piece.key`). */
   readonly key: string
   readonly written: string
   readonly source: PartSource
-  /** It may read a secret (`readsSecret`). */
   readonly sensitive: boolean
 } & (
   | {
-      /** What it links to comes to now. */
       readonly comesTo: Linked<Held<string>>
       readonly entered?: undefined
     }
   | {
-      /**
-       * The value entered in its place, which it stands for: a secret when
-       * the part may read one. The part is not read for it, nor rendered.
-       */
       readonly entered: Held<string>
       readonly comesTo?: undefined
     }
 )
 
-/** A template as a field holds it, read. */
 export interface TemplateRead {
-  /** What it comes to: each part as it comes to, or as entered, made the field's type. */
   readonly value: Linked<Held<FieldValue>>
   readonly shape: Shape
-  /** Each part, by `at`. */
   readonly parts: ReadonlyArray<PartRead>
-  /**
-   * The template strings a typed value keeps as typed (`ReadOptions.typed`),
-   * by their `index`: each with a part that can't render, or that comes to
-   * text still holding a `{{ }}`.
-   */
   readonly kept: ReadonlySet<number>
-  /** Some template string of it renders: one a typed value does not keep as typed. */
   readonly rendered: boolean
 }
 
-/** No part has a value entered in its place. */
 export const NONE_ENTERED: ReadonlyMap<string, Held<string>> = new Map()
 
-/** How `readTemplate` reads a template. */
 interface ReadOptions {
-  /** The value entered in place of the parts, by their `key`, which each stands for. */
   readonly entered?: ReadonlyMap<string, Held<string>>
-  /**
-   * A value a person or agent typed, not a default: a string of it that
-   * can't render, or comes to text that still holds a `{{ }}`, stays as
-   * typed.
-   */
   readonly typed?: boolean
 }
 
-/**
- * What `value`, a template `field` holds, comes to now, from `lookup`, each
- * part that has a value entered in its place (`entered`, by `key`) standing
- * for that: its parts rendered, then made the field's type, held sensitive
- * if the field is or any value it read is. It waits while a part reads an
- * output of a block that has not run, or a field it reads waits, and while
- * the renderer renders a part; it fails while a reference names nothing,
- * or an output its block did not give, and when it would come to more
- * than `LIMITS.maxValuesChars` characters, its strings together. A string
- * with a part the renderer can't render is kept as written (`combine`). Each value it reads is read once, however often it
- * names it, and it stops at that bound, so neither ever holds more.
- */
 export function readTemplate(
   field: Field,
   value: FieldValue,
@@ -586,7 +419,6 @@ export function readTemplate(
   const shape = shapeOf(value)
   const many = tooManyParts(value)
   if (many !== undefined)
-    // Not one read: a typed value is as typed, a default fails (`linkProblems` refuses it first).
     return unread(
       value,
       options.typed === true
@@ -600,7 +432,6 @@ export function readTemplate(
     const { at, key, written, source } = part
     const sensitive = readsSecret(part, reads)
     const own = options.entered?.get(part.key)
-    // What is typed in place of a secret is one too, from a person, an agent or a saved session.
     if (own !== undefined)
       return { at, key, written, source, sensitive, entered: hold(sensitive, reveal(own)) }
     const comesTo = over ? TOO_LONG : partComesTo(field.name, part, reads, left)
@@ -614,19 +445,12 @@ export function readTemplate(
   return { ...combined, rendered, shape, parts }
 }
 
-/** `value`, a template, read as nothing: it comes to `comesTo`, each string of it as written. */
 export function unread(value: FieldValue, comesTo: Linked<Held<FieldValue>>): TemplateRead {
   const shape = shapeOf(value)
   const all = new Set(templatesIn(shape).map((template) => template.index))
   return { value: comesTo, kept: all, rendered: false, shape, parts: [] }
 }
 
-/**
- * Whether `part` may read a secret: a field or an output it reads is
- * declared one (`LinkLookup.sensitive`), holds one, or is not known yet,
- * as one that waits for its block or renders may come to one. A field it
- * reads that has an error holds nothing, so only its declaration counts.
- */
 function readsSecret(part: Extract<NumberedPiece, { _tag: "Part" }>, reads: Reads): boolean {
   const { sensitive: declared } = reads.lookup
   const { source } = part
@@ -656,7 +480,6 @@ function readsSecret(part: Extract<NumberedPiece, { _tag: "Part" }>, reads: Read
 const standsFor = (part: PartRead): Linked<Held<string>> =>
   part.entered === undefined ? part.comesTo : { _tag: "Ready", value: part.entered }
 
-/** What a part of `field` reads, once each: the field it names at each path, and each output. */
 interface Reads {
   readonly lookup: LinkLookup
   readonly field: (path: ReadonlyArray<string>) => {
@@ -700,7 +523,7 @@ const failed = (why: string): Extract<Linked<never>, { _tag: "Failed" }> => ({
   error: `The default ${why}.`,
 })
 
-/** What a part the renderer could not render comes to: nothing of the renderer's words, which may quote a secret. */
+/** A part the renderer could not render comes to none of its words, which may quote a secret. */
 const UNRENDERED: Extract<Linked<never>, { _tag: "Failed" }> = {
   ...failed("could not be rendered"),
   cause: "unrendered",
@@ -710,11 +533,6 @@ const TOO_LONG = failed(
   `would come to more than ${LIMITS.maxValuesChars} characters, the most a form's values may hold`,
 )
 
-/**
- * What one part of `field`'s template comes to, from `reads`, at most
- * `left` characters: each value it reads first, then the fill's text of
- * it, or the renderer's.
- */
 function partComesTo(
   field: string,
   part: Extract<NumberedPiece, { _tag: "Part" }>,
@@ -725,7 +543,6 @@ function partComesTo(
   const fills = unfilledPart(code, "boilerplate") === undefined
   const waiting = new Map<BlockId, string>()
   let sensitive = false
-  /** The fields the renderer gets, by name: each one the part reads that holds a value. */
   const variables = new Map<string, FieldValue>()
   const given = new Map<BlockId, Map<string, string>>()
   for (const reference of referencesIn(code, "boilerplate")) {
@@ -811,7 +628,6 @@ function partComesTo(
   return { _tag: "Ready", value: hold(sensitive, rendered.text) }
 }
 
-/** What a reference the fill evaluates reads, as `partComesTo` takes it. */
 function readReference(
   reference: Reference,
   reads: Reads,
@@ -820,7 +636,6 @@ function readReference(
   | {
       readonly _tag: "Read"
       readonly sensitive: boolean
-      /** The field it names, whole, as the renderer gets it. */
       readonly root: FieldValue
       readonly text: string
     } {
@@ -857,23 +672,11 @@ function readReference(
   }
 }
 
-/** A reference as a message names it: `.Name`, `.Tags.env`, or `.outputs.<block>.<key>`. */
 const written = (reference: Reference): string =>
   reference._tag === "Input"
     ? `.${reference.path.join(".")}`
     : `.outputs.${reference.block}.${reference.key}`
 
-/**
- * The value `shape` makes with each part as it stands (`stands`): a
- * failure first, in order, then the blocks its parts wait for, then the
- * renderer, then the value, made the field's type, held sensitive if the
- * field is or any part is. A string with a part the renderer could not
- * render (`unrendered`) is as written instead (`kept`), a default's as a
- * typed value's. For a `typed` value, a string with a part that failed
- * otherwise, or that comes to text still holding a `{{ }}`, is as typed
- * too, and fails nothing. A part the renderer was stopped for at its
- * time (`outOfTime`) fails the value, typed or not.
- */
 function combine(
   field: Field,
   shape: Shape,
@@ -890,7 +693,6 @@ function combine(
     const states = pieces.flatMap((piece) => (piece._tag === "Part" ? [stands.get(piece.at)!] : []))
     const fails = states.filter((state) => state._tag === "Failed")
     if (fails.length > 0) {
-      // Typed or a default: never as written, which would look like a part that can't render.
       const late = fails.find((state) => state.cause === "outOfTime")
       if (late !== undefined) return { value: late, kept }
       const read = fails.find((state) => state.cause === undefined)
@@ -936,10 +738,8 @@ function combine(
     }
   }
   const result = made(shape)
-  // Its parts stopped at the bound; its text, its items, keys and values together may not pass it either.
   if (stringsIn(result).reduce((chars, text) => chars + text.length, 0) > LIMITS.maxValuesChars) {
     if (!typed) return { value: TOO_LONG, kept }
-    // A typed value is within it as typed: the whole of it stays so.
     const all = new Set(templatesIn(shape).map((template) => template.index))
     return { value: { _tag: "Ready", value: hold(field.sensitive, shapeText(shape)) }, kept: all }
   }
@@ -980,12 +780,6 @@ function templatesIn(shape: Shape): ReadonlyArray<Extract<Shape, { _tag: "Pieces
   }
 }
 
-/**
- * `read`, a field's template, in lines of parts as a view shows it
- * (`FieldView.parts`): one for a string, each of a list's items, or each
- * of a map's entries. A string a typed value keeps as typed is its text,
- * and so is a list's or map's within an item.
- */
 export function linesOf(read: TemplateRead): ReadonlyArray<ValueLine> {
   const parts = new Map(read.parts.map((part) => [part.at, part]))
   const lineParts = (shape: Shape): ReadonlyArray<ValuePart> => {
@@ -1023,7 +817,6 @@ export function linesOf(read: TemplateRead): ReadonlyArray<ValueLine> {
   }
 }
 
-/** Where a part is, as a view shows it: the value entered in its place, else what it comes to. */
 function partState(part: PartRead): PartState {
   if (part.entered !== undefined) return { _tag: "Entered", value: visible(part.entered) }
   const { comesTo } = part
@@ -1041,22 +834,12 @@ function partState(part: PartRead): PartState {
   }
 }
 
-/**
- * What `field`'s template comes to now (`readTemplate`), with no part
- * entered.
- */
 export const linkedValue = (
   field: Field,
   value: FieldValue,
   lookup: LinkLookup,
 ): Linked<Held<FieldValue>> => readTemplate(field, value, lookup).value
 
-/**
- * `text`, what a template written as one string came to, as the field's
- * type takes it: a whole number, a number, true or false, or a list or map
- * as JSON. Text it doesn't read as one stays text, which the field's check
- * then refuses for its type.
- */
 function asType(field: Field, text: string): FieldValue {
   switch (field.type) {
     case "string":
@@ -1076,10 +859,8 @@ function asType(field: Field, text: string): FieldValue {
   }
 }
 
-/** A list's or map's JSON as a form value, its depth checked (`FieldValue`). */
 const decodeValue = Schema.decodeUnknownResult(Schema.fromJsonString(FieldValue))
 
-/** Each output a field waits for, as one message for each block. */
 export const waitMessages = (
   outputs: ReadonlyMap<BlockId, string>,
   what: "default" | "value" | "options",
@@ -1090,11 +871,6 @@ export const waitMessages = (
       : `Waits for ${block} to run: the ${what} reads its output ${key}.`,
   )
 
-/**
- * What a field's options from an output (`OptionsSource`) come to, from
- * what its block gave (`LinkLookup.output`). The boilerplate reader took
- * the block's id from a `{{ .outputs.<block>.<key> }}`, so it is one.
- */
 export function linkedOptions(
   source: OptionsSource,
   output: LinkLookup["output"],

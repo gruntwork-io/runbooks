@@ -1,15 +1,3 @@
-/**
- * Finish's view: the author's next steps, its markdown children, under the
- * success message, drawn only once the block is done with a pass. Before that, and
- * after a warning or a failure, it draws nothing, and the frame's task view below it
- * says how the block stands. The message is `successMessage`, filled, or "You
- * finished this runbook!".
- *
- * It celebrates (`@runbooks/ui/celebrate`) as the block goes from a status it had to
- * done with a pass, each time it does, and never for one it first draws
- * done: a block the window finds finished, or one it draws again, as an
- * `autoCollapse` block is opened.
- */
 import { type ReactNode, useEffect, useRef } from "react"
 import { MarkdownChildren } from "@runbooks/ui/markdown-children"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -19,18 +7,11 @@ import { celebrate } from "@runbooks/ui/celebrate"
 
 type Props = ViewPropsOf<typeof finish>
 
-/** The success message. */
 export const FINISHED = "You finished this runbook!"
 
-/** Whether `status` is done with a pass: undefined until the window has the block's status. */
 export const passedIn = (status: BlockStatus | undefined): boolean | undefined =>
   status === undefined ? undefined : status._tag === "Done" && status.outcome === "success"
 
-/**
- * Whether the view celebrates as the block goes from `before`, the last
- * status it knew (`passedIn`), to `now`: only from one that did not pass
- * to one that does.
- */
 export const celebrates = (before: boolean | undefined, now: boolean | undefined): boolean =>
   before === false && now === true
 
@@ -41,7 +22,6 @@ export function FinishView({
   children,
 }: {
   readonly props: Props
-  /** `successMessage` drawn as markdown, where the window has a tree of it. */
   readonly markdown: { readonly successMessage?: ReactNode }
   readonly status: BlockStatus | undefined
   readonly children?: ReactNode

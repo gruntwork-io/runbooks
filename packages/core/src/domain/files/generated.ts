@@ -1,10 +1,3 @@
-/**
- * Reads a session's generated folder for the Files panel
- * (`GetGeneratedFiles`): each regular file in it, with its size and text,
- * within the protocol's bounds, and the hash of what was read of it, which
- * the person's review names (review.ts). A read writes nothing, follows no
- * symbolic link, and lists nothing in a folder git reads as `.git`.
- */
 import { createHash } from "node:crypto"
 import path from "node:path"
 import { Effect, Stream } from "effect"
@@ -19,20 +12,13 @@ import {
 import { FileSystem, type WalkEntry } from "../../services/FileSystem.ts"
 import { gitFolderPart } from "../git/git-folder.ts"
 
-/**
- * The entries, files and folders, one read looks at: past it, the read
- * stops and says the folder may hold more (`truncated`). It bounds a read
- * of a folder holding a clone, whose `.git` it walks but never lists.
- */
 export const GENERATED_WALK_LIMIT = 20_000
 
-/** A file the walk found, and its path in the folder. */
 interface Found {
   readonly entry: WalkEntry
   readonly path: string
 }
 
-/** What the walk found: the first `LIMITS.maxGeneratedFiles` files, and whether there may be more. */
 const walk = (folder: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -61,21 +47,14 @@ const walk = (folder: string) =>
     return { found, truncated }
   })
 
-/** The hash of a text the engine read (`GeneratedHash`). */
 export const hashOf = (text: string): GeneratedHash =>
   createHash("sha256").update(text, "utf8").digest("hex")
 
-/**
- * A file's content, its text if it is no larger than
- * `LIMITS.maxGeneratedFileBytes` and fits `room`, and the hash of what was
- * read of it, when it was.
- */
 const contentOf = (folder: string, { entry }: Found, room: number) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const without = (content: GeneratedContent) => ({ content })
     if (entry.size > LIMITS.maxGeneratedFileBytes) return without({ _tag: "TooLarge" })
-    // A file the walk found may since be a link: none leads out of the folder.
     if (!(yield* fs.isContainedInReal(entry.path, folder)))
       return without({ _tag: "Unreadable", reason: "It leads outside the generated folder." })
     const head = yield* fs.readFileUpTo(entry.path, LIMITS.maxGeneratedFileBytes)
@@ -97,15 +76,9 @@ const contentOf = (folder: string, { entry }: Found, room: number) =>
     }),
   )
 
-/** Code unit order, the same on every system. */
+/** Code unit order, not the locale's. */
 const byPath = (a: Found, b: Found): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
 
-/**
- * The generated folder `folder`, absolute, as `GetGeneratedFiles` gives it:
- * empty when it is not there yet. Files are read in path order, and a text
- * that would take the answer past `LIMITS.maxGeneratedChars` is left out
- * (`Skipped`), so a later, smaller one may still be given.
- */
 export const readGeneratedFiles = (
   folder: string,
 ): Effect.Effect<GeneratedFiles, GeneratedFolderUnreadable, FileSystem> =>

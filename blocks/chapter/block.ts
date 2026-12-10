@@ -1,17 +1,3 @@
-/**
- * Chapter: a part of a long runbook, named by its `title`, whose content is
- * the markdown and blocks written inside it. The blocks inside it are the
- * runbook's as much as any: their ids, values, outputs and progress steps
- * are shared with the whole runbook.
- *
- * - It is a page of the runbook (`page`), whose noun is "chapter": in a
- *   runbook with two or more, the window shows one at a time, with the
- *   chapter bar, Contents and links to the previous and next chapters.
- *   Content outside every chapter shows with each.
- * - It is written at the top of the runbook: one inside another block or
- *   chapter is a configuration error (`nestedPage`), its content shown
- *   where it is.
- */
 import { Schema } from "effect"
 import { defineDisplay, requiredTitle } from "@runbooks/blocks-core/contract"
 

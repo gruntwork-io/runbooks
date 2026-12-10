@@ -1,22 +1,8 @@
-/**
- * What the person asked a runbook's display blocks not to show again, as a
- * note's "Don't show me this again" asks: the `hiddenInRunbooks` setting.
- * A key hides only in the runbook it was hidden in, so two runbooks' notes
- * with the same key are hidden apart, and it lasts across launches, since
- * the engine keeps the settings.
- *
- * The window names its session and the key (`HideInRunbook`), and the
- * engine hides it in the session's runbook, merged into the settings it
- * holds, so two windows hiding at once each keep their hide. When the
- * engine keeps nothing, the window says why, by key (`NotKeptStore`), and
- * the note says it shows again next time.
- */
 import { Effect } from "effect"
 import type { EngineClient, SessionId, Settings } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted } from "./defect.ts"
 import { makeStore, type Store } from "./store.ts"
 
-/** The keys hidden in `runbook`, the one hidden last first. */
 export function hiddenKeysIn(
   hidden: Settings["hiddenInRunbooks"],
   runbook: string,
@@ -24,7 +10,6 @@ export function hiddenKeysIn(
   return hidden.find((entry) => entry.runbook === runbook)?.keys ?? []
 }
 
-/** Why each key's hide in this window was not kept, by key. */
 export type NotKeptStore = Store<ReadonlyMap<string, string>> & {
   readonly keep: (key: string, why: string | undefined) => void
 }
@@ -44,11 +29,6 @@ export function makeNotKeptStore(): NotKeptStore {
 
 const UNANSWERED = "The app did not answer as it should."
 
-/**
- * Asks the engine, as the person, to keep `key` hidden in `session`'s
- * runbook, and keeps the settings it answers with in `settings`. It gives
- * why the engine did not keep the hide, or nothing once it did.
- */
 export const askToHide = (
   engine: EngineClient,
   settings: { readonly set: (settings: Settings) => void },

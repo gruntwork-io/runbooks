@@ -1,8 +1,3 @@
-/**
- * Live implementation of the GitHubClient service: GitHub's REST API, each
- * request through `forgeHttp` (cancelled with its call, bounded in time and
- * size, its answer decoded by a schema).
- */
 import { Effect, Layer, Option, Redacted, Result, Schema, SchemaIssue } from "effect"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitHubClientShape, GitHubRepo } from "@runbooks/core/services/GitHubClient"
@@ -19,29 +14,16 @@ import { FORGE_HTTP, type ForgeAnswer, makeForgeHttp } from "./forgeHttp.ts"
 
 const http = makeForgeHttp("GitHub", (fields) => new GitHubApiError(fields))
 
-/**
- * A name GitHub never gives, refused before any request is made: status 400,
- * a caller's error, as resolveHost's.
- */
 const notGitHubName = (problem: string) =>
   Effect.fail(
     new GitHubApiError({ status: 400, message: `${problem} Runbooks sent GitHub no request.` }),
   )
 
-/**
- * `owner`, as one segment of an API path. Refused when it is no GitHub
- * owner: a raw `..`, `/`, `?` or `#` would take the request, token and all,
- * off the owner's path.
- */
 const ownerSegment = (owner: string): Effect.Effect<string, GitHubApiError> => {
   const problem = githubOwnerProblem(owner)
   return problem === undefined ? Effect.succeed(encodeURIComponent(owner)) : notGitHubName(problem)
 }
 
-/**
- * `repos/{owner}/{repo}`, the API path of a repository. Refused when the two
- * name no GitHub repository: `repos/../../user/keys/pulls` is `/user/keys/pulls`.
- */
 const repoPath = (owner: string, repo: string): Effect.Effect<string, GitHubApiError> => {
   const problem = githubRepoProblem(owner, repo)
   return problem === undefined
@@ -49,12 +31,6 @@ const repoPath = (owner: string, repo: string): Effect.Effect<string, GitHubApiE
     : notGitHubName(problem)
 }
 
-/**
- * Resolve the caller's `host` (default github.com) with the STRICT parse: an
- * unparseable host fails instead of falling back to github.com, so a token
- * meant for an enterprise host can never be sent to github.com (status 400:
- * a caller error, not a transport failure).
- */
 const resolveHost = (host?: string): Effect.Effect<string, GitHubApiError> => {
   if (host === undefined) return Effect.succeed(DEFAULT_GITHUB_HOST)
   const normalized = tryNormalizeGitHubHost(host)
@@ -68,16 +44,14 @@ const resolveHost = (host?: string): Effect.Effect<string, GitHubApiError> => {
       )
 }
 
-/** RFC 8628 §3.2: a client polls every 5 seconds when the host gives no interval. */
+/** RFC 8628 §3.2: with no interval given, a client polls every 5 seconds. */
 const DEFAULT_POLL_SECONDS = 5
 
-/** GitHub's device code lasts 15 minutes; used when its answer gives no expires_in. */
+/** GitHub's device code lasts 15 minutes. */
 const DEFAULT_CODE_SECONDS = 900
 
-/** Seconds between polls, as a host gives them: a finite number, at least 0. */
 const PollSeconds = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
-/** The device authorization answer (RFC 8628 §3.2), as GitHub sends it. */
 const DeviceCodeAnswer = Schema.Struct({
   device_code: Schema.String,
   user_code: Schema.String,
@@ -86,7 +60,6 @@ const DeviceCodeAnswer = Schema.Struct({
   expires_in: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
 })
 
-/** A poll's answer (RFC 8628 §3.5): a token, or an error code. */
 const PollAnswer = Schema.Struct({
   access_token: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String),
@@ -95,12 +68,6 @@ const PollAnswer = Schema.Struct({
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
-/**
- * A device flow answer as `schema` reads it. A body that is no JSON fails as
- * any other answer does; JSON that `schema` refuses is a GitHubApiError at
- * the answer's HTTP status naming each field it refused. It quotes none of
- * their values: the answer is the host's.
- */
 const deviceFlowAnswer = <A>(
   schema: Schema.Decoder<A>,
   answer: ForgeAnswer,
@@ -134,7 +101,6 @@ const githubSend = (
   return http.send(url, { ...init, headers })
 }
 
-/** A request whose 2xx answer `schema` reads; `what` names the answer. */
 const githubJson = <A>(
   url: string,
   schema: Schema.Codec<A, unknown>,
@@ -148,12 +114,6 @@ const githubJson = <A>(
 
 const PER_PAGE = 100
 
-/**
- * The pages of a list of `what`, up to `FORGE_HTTP.maxPages` and
- * `FORGE_HTTP.maxListBytes`, read within `FORGE_HTTP.listMillis` (a list
- * with more, or slower, fails, in either mode). A list with more pages is
- * `truncated`, or with `past: "fail"` fails once the last page is full.
- */
 const paginate = <A>(
   baseUrl: string,
   token: string,
@@ -175,11 +135,6 @@ const paginate = <A>(
     }),
   )
 
-/**
- * Every page of a list of `what`, up to `FORGE_HTTP.maxPages` and
- * `FORGE_HTTP.maxListBytes`, read within `FORGE_HTTP.listMillis`: a list
- * with more, or slower, fails.
- */
 const paginateAll = <A>(
   baseUrl: string,
   token: string,
@@ -188,7 +143,6 @@ const paginateAll = <A>(
 ): Effect.Effect<A[], GitHubApiError> =>
   Effect.map(paginate(baseUrl, token, item, what, "fail"), ({ items }) => items)
 
-/** A field GitHub sends as null when it is not set. */
 const Nullable = <A>(schema: Schema.Codec<A, unknown>) => Schema.optional(Schema.NullOr(schema))
 
 const Named = Schema.Struct({ name: Schema.String })
@@ -212,11 +166,6 @@ const Org = Schema.Struct({
   description: Nullable(Schema.String),
 })
 
-/**
- * A GitHub numeric database ID. A host that sends one that is negative,
- * fractional or past the safe integers (`1e+300`) is not one GitHub's:
- * the answer is unreadable, and a block that gives it as an output gives none.
- */
 const DatabaseId = Schema.Natural
 
 const Repo = Schema.Struct({
@@ -239,12 +188,11 @@ const PullRequest = Schema.Struct({
   head: Schema.Struct({ ref: Schema.String }),
 })
 
-/** A pull request as GitHub lists one: its state, and its head and base, each with its repository. */
 const ListedPullRequest = Schema.Struct({
   html_url: Schema.String,
   number: Schema.Number,
   state: Schema.String,
-  // Null once the fork it came from is deleted.
+  // GitHub sends null once the fork it came from is deleted.
   head: Schema.Struct({ ref: Schema.String, repo: Nullable(Schema.Struct({ id: Schema.Number })) }),
   base: Schema.Struct({ ref: Schema.String, repo: Schema.Struct({ id: Schema.Number }) }),
 })
@@ -258,10 +206,7 @@ const toRepo = (r: typeof RepoOfOwner.Type): GitHubRepo => ({
   defaultBranch: r.default_branch,
 })
 
-// GitHub App installation tokens (ghs_) can't call /user: GitHub returns
-// 403 "Resource not accessible by integration" because the token has no user
-// context. Probe /installation/repositories instead and synthesize an
-// identity from the installation owner.
+// A GitHub App installation token (ghs_) gets 403 from /user: it has no user context.
 const validateInstallationToken = (
   token: string,
   apiBase: string,
@@ -281,12 +226,6 @@ const validateInstallationToken = (
     }
   })
 
-/**
- * When the request's token expires, from the
- * GitHub-Authentication-Token-Expiration header ("2026-11-30 21:04:01 UTC",
- * or with a "+0000" style offset), as an ISO timestamp. Undefined when the
- * header is missing or unreadable.
- */
 function tokenExpiration(headers: Headers): string | undefined {
   const header = headers.get("github-authentication-token-expiration")
   const match = header?.trim().match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) (UTC|[+-]\d{4})$/)
@@ -329,13 +268,6 @@ const postJson = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-/**
- * The client, reaching each host where `endpointsFor` says: its API base
- * for API calls, its web origin for the device flow. The live layer uses
- * `githubEndpoints` (https, per host kind); a test's stand-in names its own
- * origins. The resolver is given the strictly parsed host (see resolveHost),
- * github.com when the caller names none.
- */
 export const makeGitHubHttpClient = (
   endpointsFor: (host: string) => GitHubEndpoints = githubEndpoints,
 ): GitHubClientShape => {
@@ -410,8 +342,6 @@ export const makeGitHubHttpClient = (
     listRepos: (token, owner, query, host) =>
       Effect.gen(function* () {
         const API_BASE = yield* apiBaseFor(host)
-        // Only a 404 means "not an org"; any other failure is reported rather
-        // than listing some other owner's repos under this one.
         const ownerPath = yield* ownerSegment(owner)
         const probe = yield* githubSend(`${API_BASE}/orgs/${ownerPath}`, { token })
         let repos: ReadonlyArray<typeof RepoOfOwner.Type>
@@ -423,10 +353,7 @@ export const makeGitHubHttpClient = (
             "repositories",
           )
         } else if (probe.status === 404) {
-          // A user account. /user/repos covers the caller's own private repos
-          // plus every repo they can reach elsewhere, so keep only the ones
-          // this owner owns. For another user those are just the repos shared
-          // with the caller, so add the owner's public repos, each repo once.
+          // /user/repos has every repo the caller reaches; /users/<owner>/repos only public ones.
           const o = owner.toLowerCase()
           const [reachable, pub] = yield* Effect.all(
             [
@@ -514,8 +441,7 @@ export const makeGitHubHttpClient = (
         const opened = { url: data.html_url, number: data.number, branch: data.head.ref }
         const labels = params.labels ?? []
         if (labels.length === 0) return opened
-        // GitHub's pulls endpoint takes no labels: a pull request is labelled
-        // as its issue. It is open by now, so a refusal is part of the answer.
+        // GitHub's pulls endpoint takes no labels: a pull request is labelled as its issue.
         return yield* githubSend(`${API_BASE}/${path}/issues/${data.number}/labels`, {
           token,
           ...postJson({ labels }),
@@ -545,8 +471,6 @@ export const makeGitHubHttpClient = (
           ListedPullRequest,
           "pull requests",
         )
-        // The head's repository by id, as the base's: a fork in the same
-        // owner has the owner's name and the branch's, and another id.
         const open = pulls.find(
           (pull) =>
             pull.state === "open" &&

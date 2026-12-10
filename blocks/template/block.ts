@@ -1,37 +1,3 @@
-/**
- * Template: a form whose fields are a boilerplate template's variables, and
- * a Generate that renders the template's files with the form's values.
- *
- * - `path` names the template's folder. The engine reads and hashes every
- *   file in it when the runbook opens, and in each folder in the runbook's
- *   folder a dependency renders from (`dependencyFolders`), beside the
- *   template's too, refused as `path` is. A folder with no `boilerplate.yml`
- *   or `boilerplate.yaml`, or a malformed config, is a configuration error
- *   at `path`.
- * - Its form is its own (`TaskBlock.fields`), and it provides `values`, so
- *   another block's `inputsId` may name it and read its fields. A variable
- *   a form its `inputsId` names has too is that form's, read-only
- *   (`TaskBlock.inheritsFields`).
- * - It renders (`renderOutput`) the bytes the person trusted with each
- *   one's permission bits (`TaskReads.fileBytes`), never the folder on
- *   disk, with the values it reads and the outputs its files read (which
- *   the engine waits for), into a folder the engine gives it, never its
- *   output folder.
- * - A run, Generate the first time and Update after, writes the files the
- *   engine rendered into its output folder, the session's generated folder
- *   or, with `target="worktree"`, the repository `repository` names, and
- *   removes each file its run before wrote there that the template no
- *   longer renders, each as a `File` event (`writeRendered`). A file that
- *   would leave the folder through a symbolic link, or go into `.git`,
- *   fails the run.
- * - A render that takes over the command preview's time limit
- *   (`RENDER_TIME_LIMIT_MILLIS`) is stopped, its CLI with it, and fails the
- *   run, or shows as the next files' failure.
- * - Only a run writes: neither an open, a resume nor a change of a value
- *   does. Once it has run, the engine renders again as what it reads
- *   changes, and shows what Update would write, change and remove
- *   (`ShownView.nextFiles`); an Update the person clicks writes that.
- */
 import { Array as Arr, Effect, Result, Schema, Stream } from "effect"
 import {
   BlockId,
@@ -110,17 +76,7 @@ export type TemplateProps = typeof TemplateProps.Type
 
 const encoder = new TextEncoder()
 
-/**
- * Each file of the template's folder and of each dependency's
- * (`dependencyFolders`), by its path in the runbook's folder, so a
- * dependency's template-url leads where it does there: its bytes as read,
- * a binary file's whole, with its permission bits (`TaskReads.fileBytes`).
- * The CLI reads only a boilerplate.yml, so a template whose config is a
- * boilerplate.yaml gives it under that name. The CLI takes only a list of
- * strings as an enum's options, and the form has checked each value
- * against the options already, so a config with options from an output or
- * with labels is given with options it takes (`boilerplateOptionsConfig`).
- */
+/** The boilerplate CLI reads its config only from boilerplate.yml, never boilerplate.yaml. */
 function templateFiles(
   p: TemplateProps,
   texts: RunbookTexts,
@@ -141,7 +97,6 @@ function templateFiles(
   return all
 }
 
-/** The mode of a config the block writes itself: the umask decides the rest, as for any file a run makes. */
 const DEFAULT_MODE = 0o644
 
 function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<FormSpec, PropErrors> {
@@ -176,7 +131,6 @@ const failed = (message: string) => new TaskFailed({ message })
 
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
 
-/** A private folder of the run's own, removed when the run ends, however it ends. */
 const runFolder = (fs: FileSystemShape, prefix: string) =>
   Effect.acquireRelease(
     Effect.mapError(fs.mkdtemp(prefix), () =>
@@ -185,10 +139,6 @@ const runFolder = (fs: FileSystemShape, prefix: string) =>
     (folder) => Effect.ignore(fs.rm(folder, { recursive: true, force: true })),
   )
 
-/**
- * Renders the template's texts, as the engine read them, copied into a
- * folder of the render's own, into `into`, the folder the engine gives it.
- */
 const renderTemplate = (
   p: TemplateProps,
   reads: TaskReads,
@@ -198,14 +148,11 @@ const renderTemplate = (
     Effect.gen(function* () {
       const fs = yield* FileSystem
       const renderer = yield* BoilerplateRenderer
-      // The runbook's files the block named, each at its path there: its template's and its
-      // dependencies', byte for byte with its permission bits.
       const copy = yield* runFolder(fs, "runbooks-template-")
       for (const [file, read] of templateFiles(p, reads.files, reads.fileBytes)) {
         const at = joinedPath(copy, file)
         yield* Effect.andThen(
           fs.mkdir(parentOf(at), { recursive: true }),
-          // The file's own bits, as the CLI keeps them: the umask clears what it does for any file a run makes.
           fs.writeFile(at, Buffer.from(read.bytes), { mode: read.mode }),
         ).pipe(Effect.mapError(() => failed(`Runbooks could not copy the template's ${file}.`)))
       }
@@ -222,7 +169,6 @@ const renderTemplate = (
               `The template could not be rendered: ${withoutValues(error.message, reads.values, reads.outputs)}`,
             ),
           ),
-          // Stopping the render ends the CLI it runs.
           Effect.timeoutOrElse({
             duration: RENDER_TIME_LIMIT_MILLIS,
             orElse: () => Effect.fail(renderTookTooLong()),
@@ -231,11 +177,6 @@ const renderTemplate = (
     }),
   )
 
-/**
- * Generate, and Update: writes the files the engine rendered
- * (`TaskInput.rendered`) into the output folder, and removes each its run
- * before wrote there that the template no longer renders.
- */
 const write = (
   p: TemplateProps,
   input: TaskInput<"output">,
@@ -249,11 +190,6 @@ const write = (
         shown: (path) => withoutValues(path, input.values, input.outputs),
       })
 
-/**
- * The instruction: the boilerplate command that renders the same files. A
- * path or a variable's name that can't be pasted (`unsafeShellWord`) gives
- * way to a placeholder or is left out, and a step says why.
- */
 function instruction(p: TemplateProps, values: TaskValues): Instruction {
   const into = p.target === "worktree" ? "<repository folder>" : "./generated"
   const refused: Array<string> = []
@@ -262,7 +198,6 @@ function instruction(p: TemplateProps, values: TaskValues): Instruction {
     refused.push(`The command leaves out path, as it can't be pasted: ${pathWhy}.`)
   const command = [
     `boilerplate --template-url ${shellQuote(pathWhy === undefined ? p.path : "<template path>")} --output-folder ${shellQuote(into)} --non-interactive --no-hooks --no-shell`,
-    // Each value is redacted here, so the command names each one for the person to fill in.
     ...Array.from(values.keys()).flatMap((name) => {
       const why = unsafeShellWord(name)
       if (why !== undefined)
@@ -290,7 +225,6 @@ export const template = defineTask({
   references: { repository: "repository" },
   runbookFiles: (p) => [p.path],
   runbookFilesFrom: (p, texts) => dependencyFolders(p.path, texts),
-  // A file at `path` is an error at session open (`templateForm`), so its settings are none.
   ignoredSettings: (p, texts) => (texts.has(p.path) ? [] : ignoredInFile(texts, p.path, "path")),
   runbookFileNoun: "template directory",
   provides: ["run", "values"],
@@ -307,7 +241,6 @@ export const template = defineTask({
   renderOutput: renderTemplate,
   run: write,
   instruction: (p, reads) => instruction(p, reads.values),
-  // Generate is a button of the kit's default size, where Clone and Create Pull Request are small.
   labels: {
     run: "Generate",
     running: "Generating",

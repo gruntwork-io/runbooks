@@ -1,22 +1,3 @@
-/**
- * The window's agent access: the AI Agent Access dialog, which the menu's
- * "AI Agent Access…" opens (`AgentAccessControl.open`), and the indicator
- * at the bottom left.
- *
- * - The dialog's two switches are the `agentAccess` and `confirmAgentRuns`
- *   settings. While access is on, it says where agents reach the app, with
- *   the command and the configuration that connect Claude Code, each with
- *   a copy icon at the top right of its box, or why no agent can.
- * - The indicator shows while access is on. For two minutes after an
- *   agent's last command it says so, with what the agent last did that
- *   changes something, as the engine says it (`AgentAccessState.agent`): a
- *   command and a block. It opens the dialog, and its X turns access off.
- * - Neither shows the token. The HTTP configuration names the headers file,
- *   which a client's `headersHelper` reads.
- * - The dialog is the window's kind (`@runbooks/ui/app-modal`): a backdrop
- *   dims the page, and a click on it, Escape, the dialog's X or focus
- *   leaving it closes it.
- */
 import { Bot, X } from "lucide-react"
 import { type ReactNode, useEffect, useSyncExternalStore } from "react"
 import type { AgentAction, AgentListenerView } from "@runbooks/core/protocol"
@@ -27,9 +8,6 @@ import { CopyButton } from "../files/copy.tsx"
 import type { CommandSource } from "../palette/commands.ts"
 import type { AgentAccessControl, AgentAccessView } from "./control.ts"
 
-/**
- * The Header menu's AI Agent Access… item: it opens the dialog.
- */
 export const agentAccessCommands =
   (control: AgentAccessControl): CommandSource =>
   () => [
@@ -45,7 +23,6 @@ export const agentAccessCommands =
     },
   ]
 
-/** Connects Claude Code through `runbooks mcp --app`, which reads the app's endpoint file at each call. */
 const STDIO_COMMAND = "claude mcp add runbooks -- runbooks mcp --app"
 
 export function AgentAccess({ control }: { readonly control: AgentAccessControl }) {
@@ -64,7 +41,6 @@ interface Shown {
   readonly control: AgentAccessControl
 }
 
-/** What an agent last did. */
 export function actionWords({ command, block }: AgentAction): string {
   const named = block ?? "a block"
   switch (command) {
@@ -91,7 +67,6 @@ export function actionWords({ command, block }: AgentAction): string {
   }
 }
 
-/** The indicator's line: an agent acting, or that access is on. */
 function indicatorLine({ agent, listener }: AgentAccessView): string {
   if (agent !== null)
     return agent.lastAction === null
@@ -148,8 +123,6 @@ function AgentAccessDialog({ view, control }: Shown) {
       onClose={() => control.close()}
       backdrop="agent-access-backdrop"
       {...FIND_IGNORE}
-      // One column that can shrink below its content, so long commands wrap
-      // inside their boxes instead of widening the dialog past its edge.
       className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
       data-testid="agent-access-dialog"
     >
@@ -218,10 +191,6 @@ function Reached({ listener }: { readonly listener: AgentListenerView | undefine
   }
 }
 
-/**
- * A command or configuration with a copy icon at its box's top right. The
- * box leaves room for the icon, so it covers none of the text.
- */
 function CopyBox({
   text,
   label,
@@ -240,7 +209,7 @@ function CopyBox({
 }
 
 function Connect({ url, headersFile }: { readonly url: string; readonly headersFile: string }) {
-  // Single-quoted for the shell, with any ' in the path closed, escaped and reopened
+  // A single-quoted shell word can't hold a ', so each one is closed, escaped and reopened.
   const helper = `cat '${headersFile.replaceAll("'", "'\\''")}'`
   const mcpJson = JSON.stringify(
     { mcpServers: { runbooks: { type: "http", url, headersHelper: helper } } },
@@ -254,7 +223,7 @@ function Connect({ url, headersFile }: { readonly url: string; readonly headersF
       </p>
       <div className="space-y-1">
         <p className="font-medium">Connect Claude Code</p>
-        {/* Tailwind's `block` by its property: app.css's `.block` is a block's frame. */}
+        {/* `[display:block]`, not `block`: app.css's `.block` is a block's frame. */}
         <CopyBox text={STDIO_COMMAND} label="Copy Claude Code command">
           <code className="min-w-0 rounded bg-muted p-2 pr-9 text-xs break-all whitespace-pre-wrap select-text [display:block]">
             {STDIO_COMMAND}

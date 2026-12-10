@@ -1,18 +1,3 @@
-/**
- * GitPullRequest: a task that commits a repository's changes to a new
- * branch, pushes it, and opens a pull request (GitHub) or merge request
- * (GitLab) from it. GitHubPullRequest and GitLabMergeRequest are this block
- * with `provider` locked (at the end of this file).
- *
- * - The repository is the one `repository` names, a block that provides
- *   one, such as a GitClone. Every GitPullRequest names it.
- * - The token is the login's `gitAuthId` names, else the provider's from
- *   the run's variables (`envFrom`, `variablesTokens`), and goes only to
- *   the host it is for, which must be the host of the repository's origin
- *   (`run.ts`).
- * - It pushes (`push`), so it is external: a runbook test never runs it.
- * - Its outputs are `PR_ID` and `PR_URL`.
- */
 import { Effect, Schema } from "effect"
 import {
   type Alias,
@@ -32,15 +17,8 @@ import { PullRequestFindings } from "./findings.ts"
 import { pullRequestLookup } from "./lookup.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
 
-/** The folded section the commit's settings are in. */
 export const COMMIT_SECTION = "Customize commit"
 
-/**
- * A branch prop: empty means unset; otherwise a name git takes for a new
- * branch. One that reads other values (`add-{{ .inputs.Name }}`) is not
- * checked here: the form fills it from the forms the block reads, and a run
- * checks the name it comes to.
- */
 const BranchName = Schema.String.check(
   Schema.makeFilter((written: string) =>
     written.trim() === "" || isTemplateString(written) ? undefined : branchProblem(written.trim()),
@@ -104,7 +82,6 @@ export type GitPullRequestProps = typeof GitPullRequestProps.Type
 
 const references = { repository: "repository", gitAuthId: "git-credential" } as const
 
-/** What GitPullRequest's run gets of the blocks its props name, as `defineTask` gives it. */
 export type GitPullRequestReferenced = ReferencedBy<GitPullRequestProps, typeof references>
 
 const field = (name: string, description: string) => ({
@@ -188,13 +165,6 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
   }
 }
 
-/**
- * What instruction mode shows: `gh pr create` or `glab mr create`, from the
- * props as written. A value that can't be pasted (`unsafeShellWord`; the
- * title and body may hold line breaks) gives way to a placeholder, or its
- * label is left out, and a step says why, naming the label in code
- * (`namedWord`): it is the author's text, which would draw as markdown.
- */
 export const instructionOf = (p: GitPullRequestProps): Instruction => {
   const noun = formNoun(p.provider)
   const refused: Array<string> = []
@@ -258,21 +228,12 @@ export const gitPullRequest = defineTask({
     const { title } = formNoun(p.provider)
     return { run: `Create ${title}`, running: `Creating ${title}...` }
   },
-  // The view says "pull request" or "merge request" in what it draws.
   shown: { props: ["provider"] },
   cosmetic: ["title"],
 })
 
-/*
- * GitPullRequest's two other tags, each with `provider` locked: an author
- * who sets `provider` on one gets a configuration error. Each needs `title`
- * and `repository`, as GitPullRequest does, and its form, words and
- * instruction are the provider's, from the locked prop.
- */
-
 export const gitHubPullRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitHubPullRequest",
-  // It first shipped in v0.11.0, as a block of its own.
   since: "0.11.0",
   of: "GitPullRequest",
   locked: { provider: "github" },

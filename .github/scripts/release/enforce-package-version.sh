@@ -2,21 +2,6 @@
 
 set -euo pipefail
 
-# Script to refuse a release whose commit's package.json holds another
-# version. The uptick pull request sets package.json's version to the
-# release's, without its v, so this shows that pull request merged. A
-# beta's keeps its suffix: v0.36.0-beta.1 needs 0.36.0-beta.1, not 0.36.0.
-#
-# It reads package.json at the release's commit, through GitHub's API: the
-# job's checkout is the ref the workflow was started from, not the release's.
-#
-# Usage: enforce-package-version.sh <version> <commit SHA>
-# Or via environment variables:
-#   VERSION=v1.2.3 COMMIT=abc123... enforce-package-version.sh
-# Environment variables:
-#   GH_TOKEN: GitHub token for authentication (required)
-#   GITHUB_REPOSITORY: owner/repo, which GitHub Actions sets (required)
-
 function main {
 	local -r version="${1:-${VERSION:-}}"
 	local -r commit="${2:-${COMMIT:-}}"
@@ -27,7 +12,6 @@ function main {
 		echo "ERROR: Pass the version and the commit as arguments, or set VERSION and COMMIT." >&2
 		exit 1
 	fi
-	# Run alone, nothing has checked the commit, and it goes into an API path.
 	[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { printf '::error::Input commit is %q: expected the full 40-character SHA of a commit.\n' "$commit"; exit 1; }
 
 	local -r expected="${version#v}"

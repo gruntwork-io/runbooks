@@ -1,11 +1,3 @@
-/**
- * The folders in the runbook's folder a template's dependencies render
- * from, as the `<Template>` block names them for the engine to read
- * (`runbookFilesFrom`). The boilerplate CLI renders a dependency from its
- * `template-url`, joined to the folder of the config that names it, so a
- * template may share a folder with another beside it, as
- * testdata/sample-runbooks/lambda's `../lambda-src/python` does.
- */
 import { Predicate, Result, Schema } from "effect"
 import { RunbookPath, type RunbookTexts } from "@runbooks/blocks-core/contract"
 import { readYamlData } from "../../document/yamlData.ts"
@@ -13,19 +5,16 @@ import { boilerplateFileIn, joinedPath } from "./formSpec.ts"
 
 const toPath = Schema.decodeSync(RunbookPath)
 
-/** `{{ templateFolder }}` at the start of a template-url: the config's own folder. */
 const TEMPLATE_FOLDER = /^\{\{\s*templateFolder\s*\}\}(?=\/|$)/
 
 /**
- * A folder name the CLI reads as local (go-getter detects none of its
- * remote forms in it): `.`, `..`, or a name with no `.` or `:`. The render
- * check (`boilerplateWrites.ts`) refuses any other before rendering.
+ * A folder name go-getter reads as local: `.`, `..`, or a name with no `.` or `:`.
+ * platform-node's boilerplateWrites.ts holds a copy of this regex.
  */
 const LOCAL_PART = /^(?:\.\.?|[^.:]*)$/
 
 function templateUrls(config: string): ReadonlyArray<string> {
   const read = readYamlData(config)
-  // The form reports a config it can't read: it names nothing.
   if (Result.isFailure(read)) return []
   const data = read.success
   const dependencies = Predicate.isObject(data) ? data["dependencies"] : undefined
@@ -36,25 +25,13 @@ function templateUrls(config: string): ReadonlyArray<string> {
   })
 }
 
-/** Whether `inner` is `folder` or in it, both relative to the runbook's folder. */
 const isIn = (inner: string, folder: string) =>
   folder === "." || inner === folder || inner.startsWith(`${folder}/`)
 
-/**
- * Each folder the template at `template` renders a dependency from, and
- * each one's own dependencies, that its own folder doesn't hold, relative
- * to the runbook's folder, given the texts read so far. A template-url is
- * named when it is a relative path, or one from `{{ templateFolder }}`,
- * whose folder names the CLI reads as local; one that holds another value,
- * is absolute, or may be fetched names nothing, and the render refuses it.
- * One that leaves the runbook's folder is named, so the engine refuses it,
- * as it does a path a block names there.
- */
 export function dependencyFolders(
   template: string,
   texts: RunbookTexts,
 ): ReadonlyArray<RunbookPath> {
-  // Each template whose config is read: the template, then each dependency, inside its folder or not.
   const visited: string[] = [template]
   const named: string[] = []
   for (let at = 0; at < visited.length; at++) {
@@ -68,7 +45,6 @@ export function dependencyFolders(
       const dependency = joinedPath(folder, relative)
       if (visited.includes(dependency)) continue
       visited.push(dependency)
-      // The template's own folder is read already, and so is a folder in one named.
       if (!isIn(dependency, template) && !named.some((outer) => isIn(dependency, outer)))
         named.push(dependency)
     }

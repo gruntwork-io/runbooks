@@ -20,15 +20,7 @@ function DropdownMenuTrigger({
   return <DropdownMenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
-/**
- * A menu's content. It leaves a pointerdown on its own trigger, which its
- * `aria-labelledby` names, to the trigger, which opens and closes the menu
- * on pointerdown. A closing menu stays on the page while it fades out
- * (animate-out), and Radix keeps it listening for a click outside it until
- * then: without this, a click on the trigger in that time opened the menu
- * and the closing one took the same pointerdown as a click outside it and
- * closed it again at once.
- */
+/** Workaround: Radix DropdownMenu 2.2.1's fading menu takes a trigger press as an outside click. */
 function DropdownMenuContent({
   className,
   sideOffset = 4,

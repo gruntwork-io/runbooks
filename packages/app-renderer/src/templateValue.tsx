@@ -1,38 +1,4 @@
-/**
- * A field that holds a template (`FieldView.parts`), its linked default as
- * written or a value typed with `{{ }}` in it, drawn in a box the size of a
- * text box, its text, and a chip for each part, with an X at the right that
- * clears the field for a value of the person's own. The template as written
- * shows on hover.
- *
- * A chip is mono text, grey with a link icon while the part comes to a value,
- * which it shows ("(empty)", in italics, for an empty one); yellow, naming the
- * `block.output` it reads, while that block has not run; red while it can't
- * come to one; blue with a pencil once a value is entered in its place. A part
- * that reads a secret shows its label, never its value, and a box for it is a
- * password box that starts empty. Clicking a chip types over that part alone,
- * in a box in its place, which keeps what is typed on Enter or on leaving it
- * and drops it on Escape. A part with a value entered in its place stays that
- * box, blue, with a reset icon that links the part again; a locked field's is
- * the blue chip. Each part of the field that reads the same shows the one value
- * entered for them (`ValuePart.key`). A part the engine is still working out
- * (`Rendering`) is grey with its label, busy (`aria-busy`): its render ends
- * within a preview's 2 seconds.
- *
- * A waiting chip is a link to the block it waits for: clicked, or Enter,
- * it scrolls to the block's frame and focuses it (`BlockLink`'s `focus`).
- * A pencil beside it types over the part.
- *
- * A task's next run draws each output its `env` reads with this chip too
- * (nextRun.tsx).
- *
- * A chip a person presses shows this app's focus ring (`ring-2`), as
- * its other controls do.
- *
- * Its look is Tailwind's classes here, with the theme's tokens, which dark
- * mode sets again (packages/ui/src/theme.css), not app.css's, as the
- * blocks' views draw theirs.
- */
+/** A part still rendering ends within the preview's 2 seconds (`LIMITS.previewTimeLimitMillis`). */
 import { Equal } from "effect"
 import { Link2, Pencil, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useRef, useState } from "react"
@@ -51,14 +17,12 @@ import { ValueNote } from "./valueNote.tsx"
 type FieldValue = NonNullable<FieldView["default"]>
 type Part = Extract<ValuePart, { readonly _tag: "Part" }>
 
-/** Whether `field` holds its linked default as written, `value` being what it holds now. */
 export const holdsLinkedDefault = (field: FieldView, value: FieldValue | undefined): boolean =>
   field.linkedDefault &&
   field.default !== undefined &&
   value !== undefined &&
   Equal.equals(value, field.default)
 
-/** Whether a value is entered in place of a part of the template `field` holds. */
 export const holdsEnteredPart = (field: FieldView): boolean =>
   (field.parts ?? []).some((line) =>
     [...(line.key ?? []), ...line.value].some(
@@ -66,7 +30,6 @@ export const holdsEnteredPart = (field: FieldView): boolean =>
     ),
   )
 
-/** How a chip looks. */
 export type Look = "entered" | "linked" | "waiting" | "failed"
 
 const lookOf = (state: Part["state"]): Look => {
@@ -97,14 +60,11 @@ const ICON_LOOK: Readonly<Record<Look, string>> = {
   waiting: "text-warning",
   failed: "text-destructive",
 }
-/** A chip a person presses, with a focus ring. */
 const PRESSED =
   "cursor-pointer outline-none hover:border-ring focus-visible:ring-2 focus-visible:ring-ring"
-/** A small icon button beside a chip. */
 const ICON_BUTTON =
   "cursor-pointer rounded-sm p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 
-/** What a part stands for, as text: undefined while it is not known, or not shown. */
 function valueOf(state: Part["state"]): string | undefined {
   switch (state._tag) {
     case "Ready":
@@ -117,7 +77,6 @@ function valueOf(state: Part["state"]): string | undefined {
   }
 }
 
-/** What a part reads, from its key (`ValuePart.key`): a field, a block's output, or values it works out. */
 function sourceOf(part: Part): {
   readonly linked: string
   readonly entered: string
@@ -132,7 +91,6 @@ function sourceOf(part: Part): {
     }
   }
   if (part.key.startsWith("outputs.")) {
-    // Safe: a key that starts with "outputs." splits at that dot, so it has a second piece.
     const block = part.key.split(".")[1]!
     return {
       linked: `The output of ${block}.`,
@@ -147,25 +105,14 @@ function sourceOf(part: Part): {
   }
 }
 
-/**
- * A value a chip stands for, as `ValueChip` draws it: a form field's part
- * (`chipOf`), or an output a task's next run reads (nextRun.tsx).
- */
 export interface Chip {
   readonly look: Look
-  /** What it reads, as its template names it. */
   readonly label: string
-  /** The value it stands for, when that is known and shown. */
   readonly value: string | undefined
-  /** It reads a secret: it shows no value, and its box is a password box that starts empty. */
   readonly secret: boolean
-  /** Where its value comes from, which shows on hover. */
   readonly description: string
-  /** The block it waits for, which a waiting chip links to. */
   readonly waitsFor: string | undefined
-  /** What its reset does, which shows on hover. */
   readonly reset: string
-  /** Its value is still being worked out. */
   readonly busy: boolean
 }
 
@@ -180,7 +127,6 @@ const chipOf = (part: Part): Chip => ({
   busy: part.state._tag === "Rendering",
 })
 
-/** Where a part's value comes from, which shows on hover. */
 function describe(part: Part): string {
   const source = sourceOf(part)
   switch (part.state._tag) {
@@ -197,14 +143,6 @@ function describe(part: Part): string {
   }
 }
 
-/**
- * One value: a chip that shows its value when that is known and shown, else
- * what it links to; pressed, a box in its place for a value to use instead.
- * A waiting chip is a link to its block, and its pencil puts the box in its
- * place. A value that can't be entered (`refuse`) stays in the box, with
- * why under it. A box whose value holds a character a reader doesn't see
- * has the form's note under it (`ValueNote`), but a password box.
- */
 export function ValueChip({
   chip: { look, label, value, secret, description, waitsFor, reset, busy },
   disabled,
@@ -215,22 +153,16 @@ export function ValueChip({
 }: {
   readonly chip: Chip
   readonly disabled: boolean
-  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
   readonly onPage: ReadonlySet<string>
-  /** Why `value` can't be entered, or undefined when it can. */
   readonly refuse: (value: string) => string | undefined
   readonly onEnter: (value: string) => void
   readonly onReset: () => void
 }) {
-  // What's in the box while the person is in it, or null when they aren't.
   const [draft, setDraft] = useState<string | null>(null)
-  // Why what's in the box wasn't entered.
   const [refused, setRefused] = useState<string>()
-  // How the person is leaving the box: Enter keeps what's in it, Escape drops it.
   const leaving = useRef<"enter" | "escape" | null>(null)
   const initial = value === undefined || secret ? "" : value
   const text = value === undefined ? label : value === "" ? "(empty)" : value
-  // As a name, a tooltip or a placeholder says the label: no mark can be drawn there.
   const named = markedOneLine(label)
   const Icon = look === "entered" ? Pencil : Link2
   const content = (
@@ -242,14 +174,12 @@ export function ValueChip({
     </>
   )
   const chip = `${CHIP} ${CHIP_LOOK[look]}`
-  // A link to the block it waits for, a chip that reads as one where the page has its frame.
   const link =
     waitsFor !== undefined && draft === null ? (
       <BlockLink
         block={waitsFor}
         onPage={onPage}
         focus
-        // No underline on hover, as the runbook's prose gives a link (github-markdown.css).
         className={onPage.has(waitsFor) ? `${chip} ${PRESSED} hover:no-underline` : chip}
         title={
           onPage.has(waitsFor)
@@ -261,7 +191,6 @@ export function ValueChip({
         {content}
       </BlockLink>
     ) : undefined
-  // The pencil types over the part; a locked field has none.
   if (link !== undefined)
     return (
       <span data-state={look} className="inline-flex max-w-full items-center align-middle">
@@ -289,8 +218,6 @@ export function ValueChip({
     const how = leaving.current
     leaving.current = null
     const entered = draft ?? initial
-    // Enter keeps the value even as it was, so a part can be given that value,
-    // or an empty one. Leaving the box otherwise keeps a change.
     const keep =
       how === "enter"
         ? look !== "entered" || entered !== initial
@@ -313,7 +240,6 @@ export function ValueChip({
           placeholder={secret ? "<redacted>" : named}
           value={boxed}
           aria-invalid={refused === undefined ? undefined : true}
-          // Only when it has just taken the chip's place.
           autoFocus={look !== "entered"}
           onFocus={(event) => {
             if (draft === null) setDraft(initial)
@@ -372,7 +298,6 @@ export function ValueChip({
   )
 }
 
-/** One line's pieces: its text as text, each part a chip. */
 function Pieces({
   pieces,
   chip,
@@ -399,16 +324,11 @@ export function TemplateValue({
   onClear,
   onPart,
 }: {
-  /** The id of the field's label, which names the value. */
   readonly labelId: string
   readonly field: FieldView
-  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
   readonly onPage: ReadonlySet<string>
-  /** The template's lines (`FieldView.parts`): none while the engine has not sent them. */
   readonly lines: ReadonlyArray<ValueLine>
-  /** Empties the field for a value of the person's own; absent for one nobody may change. */
   readonly onClear: (() => void) | undefined
-  /** Enters `value` in place of the parts with `key`, or links them again (`null`). */
   readonly onPart: (key: string, value: string | null) => void
 }) {
   const disabled = onClear === undefined

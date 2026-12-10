@@ -1,18 +1,4 @@
-/**
- * The sessions database on disk: `sessions.db` in the app's data folder,
- * which the entry point passes in. It is opened with the `node:sqlite`
- * module built into Electron's Node, so the app ships no native SQLite
- * addon; `bun test` runs Bun's implementation of the same module.
- *
- * The file is created readable and writable by its owner only before SQLite
- * opens it, and SQLite gives its journal files the file's mode. A missing
- * data folder is created for its owner only.
- *
- * A file this version cannot use is left as it is: one that is not a
- * database, one this layer did not make (0.35's `sessions.db` has a schema
- * version too), or one a newer version's schema. This run's sessions are
- * then kept in memory and forgotten at quit, so runbooks still open.
- */
+/** SQLite gives its journal files the database file's mode. */
 import { constants } from "node:fs"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
@@ -28,17 +14,11 @@ import {
   type SessionRow,
 } from "@runbooks/core/services/SessionDatabase"
 
-/**
- * Marks a database as this layer's, in the header SQLite keeps for it
- * (`PRAGMA application_id`): "RBSS". A database with a schema version and
- * another mark is not one this layer made.
- */
 export const SESSIONS_APPLICATION_ID = 0x52_42_53_53
 
 const OWNER_ONLY_FILE = 0o600
 const OWNER_ONLY_FOLDER = 0o700
 
-/** Each step brings the schema up one version. `PRAGMA user_version` counts the steps taken. */
 export const MIGRATIONS = [
   `CREATE TABLE sessions (
      id TEXT PRIMARY KEY,
@@ -60,18 +40,12 @@ export const MIGRATIONS = [
      payload BLOB NOT NULL,
      PRIMARY KEY (session_id, block, kind)
    ) STRICT;`,
-  // When a run or a mark finished the session (`SessionRow.finishedAt`).
   "ALTER TABLE sessions ADD COLUMN finished_at INTEGER;",
-  // The session's name (`SessionRow.name`). One saved before sessions had
-  // names is named by its id, which no other session has.
   `ALTER TABLE sessions ADD COLUMN name TEXT NOT NULL DEFAULT '';
    UPDATE sessions SET name = id;
    CREATE UNIQUE INDEX sessions_by_name ON sessions (name);`,
-  // The folder a session was last launched from (`SessionRow.launchedFrom`).
-  // One saved before has none: a launch with no folder resumes it.
   `ALTER TABLE sessions ADD COLUMN launched_from TEXT;
    CREATE INDEX sessions_by_launch ON sessions (launched_from, used_at);`,
-  // The runbooks a person chose to trust until they change (`RememberedTrustRow`).
   `CREATE TABLE remembered_trust (
      runbook TEXT PRIMARY KEY,
      hashes TEXT NOT NULL,
@@ -152,20 +126,11 @@ const toEventRow = (row: unknown): EventRow => {
   }
 }
 
-/**
- * How long a statement waits for another connection's lock: a second
- * Runbooks saving at the same moment. `node:sqlite` waits on this thread,
- * so it is short; a write holds the lock for a row or two.
- */
+/** node:sqlite waits for a lock on this thread, so the wait is short. */
 const BUSY_TIMEOUT_MILLIS = 1_000
 
-/** SQLite's result code for a lock another connection holds. */
 const SQLITE_BUSY = 5
 
-/**
- * The schema version `db` is at, once its version and mark show this
- * layer made it, at a version this one reads. It throws otherwise.
- */
 function versionOf(db: DatabaseSync): number {
   const { user_version: version } = decodeUserVersion(db.prepare("PRAGMA user_version").get())
   const { application_id: mark } = decodeApplicationId(db.prepare("PRAGMA application_id").get())
@@ -180,12 +145,6 @@ function versionOf(db: DatabaseSync): number {
   return version
 }
 
-/**
- * Brings `db`'s schema up to this version's, in one transaction. It reads
- * the version and the mark before it writes anything, so a newer version's
- * database, or another program's, is left as it is; and again once it
- * holds the write lock, as another Runbooks may have brought it up since.
- */
 function migrate(db: DatabaseSync): void {
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MILLIS}`)
   db.exec("PRAGMA foreign_keys = ON")
@@ -202,12 +161,6 @@ function migrate(db: DatabaseSync): void {
   })
 }
 
-/**
- * Throws when SQLite finds pages of `db` missing or overwritten, as in a
- * file cut short. Its header and schema can still read well, but every save
- * into it would fail. It reads the whole file; a store keeps at most
- * `MAX_KEPT_SESSIONS` sessions.
- */
 function checkIntact(db: DatabaseSync): void {
   const { quick_check: found } = decodeQuickCheck(db.prepare("PRAGMA quick_check(1)").get())
   if (found !== "ok")
@@ -219,12 +172,7 @@ function checkIntact(db: DatabaseSync): void {
 const isBusy = (error: unknown): boolean =>
   error instanceof Error && "errcode" in error && error.errcode === SQLITE_BUSY
 
-/**
- * Puts `db` in WAL mode, so a reader does not wait for a writer. SQLite
- * does not wait for another connection's lock to change the journal mode,
- * as it does for a statement, so this tries again until
- * `BUSY_TIMEOUT_MILLIS` has passed. Once in WAL mode, it changes nothing.
- */
+/** SQLite doesn't wait for another connection's lock to change the journal mode: this retries. */
 async function switchToWal(db: DatabaseSync): Promise<void> {
   const until = Date.now() + BUSY_TIMEOUT_MILLIS
   for (;;) {
@@ -249,7 +197,6 @@ function transaction(db: DatabaseSync, run: () => void): void {
   }
 }
 
-/** Creates the file, owner only, if there is none, so SQLite never creates it with the process's default mode. */
 async function createOwnerOnly(file: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: OWNER_ONLY_FOLDER })
   try {
@@ -264,7 +211,6 @@ async function createOwnerOnly(file: string): Promise<void> {
   }
 }
 
-/** The database file at `file`, migrated; or, if it cannot be used, one in memory, and why. */
 async function openDatabase(
   file: string,
 ): Promise<{ readonly db: DatabaseSync; readonly unusable: Option.Option<string> }> {
@@ -286,7 +232,6 @@ async function openDatabase(
   }
 }
 
-/** The sessions database in `dataFolder`. */
 export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionDatabase> =>
   Layer.effect(
     SessionDatabase,
@@ -468,7 +413,6 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
         putRememberedTrust: (row, keep) =>
           attempt("remember a runbook's trust", () =>
             transaction(db, () => {
-              // Deleted first, so the row saved again is the latest saved, as its rowid says.
               run("DELETE FROM remembered_trust WHERE runbook = ?", row.runbook)
               run(
                 "INSERT INTO remembered_trust (runbook, hashes, at) VALUES (?, ?, ?)",

@@ -1,22 +1,3 @@
-/**
- * Prerequisites: checks that the tools a runbook needs are installed, from
- * the list in the ```yaml fence inside it (`toolList.ts`): each tool on
- * PATH, at a version that meets its constraint, or any one tool of an
- * `anyOf` list. A required tool not met fails the block; only optional
- * ones not met is a warning, whose outputs are kept. It gives each tool's
- * path, and the version it read, as outputs (`toolOutputs`).
- *
- * It runs no script of the runbook's, so it is not a script task: bash looks
- * the tools up, then runs each version command (`check.ts`). What it runs is
- * the tool list, in the runbook's text, so trust covers it, and its view
- * shows each version command as it runs it. It runs processes
- * (`effects: ["process"]`), so, as every task with that effect does, it waits
- * for an exclusive task and holds one back, and takes `envFrom` and `env`,
- * which set the PATH it looks on. Before each check the app reads PATH again
- * from the login shell (`freshPath`), so it finds a tool installed since; a
- * read that fails or is stopped leaves PATH as it was, and the engine says
- * so under the block and in its log.
- */
 import { Schema } from "effect"
 import { defineTask, type Instruction, requiredTitle } from "@runbooks/blocks-core/contract"
 import { runCheck } from "./check.ts"
@@ -33,7 +14,6 @@ import {
 
 const PrerequisitesProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Tools this runbook needs"'),
-  /** The tools, from the ```yaml fence inside it: only there, as the parser reads it. */
   yaml: ToolListYaml,
   successMessage: Schema.optionalKey(
     Schema.String.annotate({
@@ -80,7 +60,6 @@ function requirementLines(requirement: Requirement): ReadonlyArray<string> {
   ]
 }
 
-/** Instruction mode: the tools, with every install hint, and the commands that check them. */
 const instruction = (list: ToolList): Instruction => [
   { kind: "text", markdown: list.requirements.flatMap(requirementLines).join("\n") },
   { kind: "text", markdown: "To check them, run:" },
@@ -103,11 +82,8 @@ export const prerequisites = defineTask({
   run: (p, input) => runCheck(p.yaml, input),
   findings: CheckFindings,
   instruction: (p) => instruction(p.yaml),
-  // "Check" names another block here (the lint's block-name rule), so the button says what it
-  // checks, then "Check again". The frame's status line has no ellipsis, as Check's "Checking" has
-  // none.
+  // The running label has no ellipsis: the frame adds none to its status line.
   labels: { run: "Check the tools", running: "Checking the tools", again: "Check again" },
-  // The tool list shows what the check found: the log and the outputs stay closed, and the block its size.
   folds: ["log", "outputs"],
   shown: {
     props: ["yaml", "successMessage", "warnMessage", "failMessage", "runningMessage"],

@@ -1,26 +1,4 @@
-/*
- * A Files card's syntax colours (syntax.tsx), on the classes Prism gives
- * each token. Light is coy (react-syntax-highlighter's
- * styles/prism/coy.js), on the card's light background. Dark is VS Code's
- * Dark+ (styles/prism/vsc-dark-plus.js), whose background is the nearest of
- * Prism's dark themes to the card's. Each keeps its own groups of tokens,
- * keyed off the app's `.dark` class on <html> (system/colorScheme.ts), as
- * github-markdown.css's colours are.
- *
- * Those themes leave some colours under 4.5:1 on the panel or on a
- * changed line's mark. Coy's comment #7d8b99, string #2f9c0a, operator
- * #a67f59, keyword #1990b8 and regex #e90 are 2.1 to 3.5 on the panel;
- * Dark+'s comment #6a9955 and regex #d16969 are 4.4 and 4.2 on the mark.
- * Each is replaced here by a colour of nearly its hue, darker in the light
- * theme and lighter in the dark, that reaches 4.58 on both. The lowest of
- * all is 4.584, the dark regex on a changed line's mark, which
- * syntax.test.ts pins; it asks 4.5 of the rest.
- *
- * A token inside another is one span with the classes of both, as is a
- * token and its alias (syntaxTokens.ts). Rules of equal weight, the later
- * one wins, so each theme's rules run from the tokens that hold others (a
- * string holds an interpolation) to those inside them (punctuation).
- */
+/* A token inside another is one span with both classes: each theme's rules go outer to inner. */
 @layer components {
   html:not(.dark) .files-text .token {
     &:is(.comment, .prolog, .doctype, .cdata) {

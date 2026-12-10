@@ -1,22 +1,7 @@
-/**
- * Script preparation and environment capture.
- */
 import { Effect, type Scope } from "effect"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type { FileWriteError } from "../../errors/index.ts"
 
-/**
- * Logging functions injected into every bash script wrapper.
- * Provides log_info, log_warn, log_error, log_debug.
- *
- * All four append to the one file named by RUNBOOK_LOG (see logChannels.ts),
- * so their lines keep the order the script wrote them in, and each line names
- * its level. They never write to stdout, so a function that logs and then
- * prints a value returns only that value through `$(...)`. When RUNBOOK_LOG
- * is unset, or the file can't be written (a background job still logging
- * after the run ended and the file was deleted), they write to stderr
- * instead of failing.
- */
 export const LOGGING_FUNCTIONS = `
 # --- Runbooks Logging Functions ---
 # (auto-injected; see also scripts/logging.sh for local development)
@@ -69,16 +54,11 @@ export interface ScriptSetup {
   readonly pwdCapturePath: string
 }
 
-/**
- * Detect the interpreter from a shebang line or the provided language parameter.
- * Returns [interpreter, args].
- */
 export function detectInterpreter(script: string, providedLang: string): [string, string[]] {
   if (providedLang) {
     return [providedLang, []]
   }
 
-  // split always returns at least one element.
   const firstLine = script.split("\n", 1)[0]!
   if (firstLine.startsWith("#!")) {
     const shebang = firstLine.slice(2).trim()
@@ -98,11 +78,6 @@ export function detectInterpreter(script: string, providedLang: string): [string
   return ["bash", []]
 }
 
-/**
- * Returns true for shells whose scripts get the bash wrapper (bash and sh).
- * The wrapper is bash code, so those scripts always run under bash; see
- * resolveScriptRunner.
- */
 export function isBashInterpreter(interpreter: string): boolean {
   switch (interpreter) {
     case "bash":
@@ -117,18 +92,7 @@ export function isBashInterpreter(interpreter: string): boolean {
   }
 }
 
-/**
- * Decide how to run a script. Scripts whose interpreter is bash or sh get the
- * env-capture wrapper, and the wrapper is bash code, so they always run under
- * `bash`, even with a `#!/bin/sh` shebang. dash (/bin/sh on Debian/Ubuntu)
- * can't parse the `trap()` override. bash-as-sh (macOS) runs in POSIX mode,
- * where the special builtin `trap` wins over the override, so a user EXIT trap
- * disables env capture. Shebang args (e.g. `-e`) are kept.
- *
- * sh scripts also get `-O xpg_echo`. dash and macOS /bin/sh both expand
- * backslash escapes in `echo` ("a\nb" prints two lines), and plain bash does
- * not, so without it a `#!/bin/sh` script's echo output would change.
- */
+/** dash can't parse the wrapper's trap() override, and bash as sh lets the builtin trap win. */
 export function resolveScriptRunner(
   content: string,
   language: string,
@@ -140,15 +104,6 @@ export function resolveScriptRunner(
   return { interpreter: "bash", args: isSh ? ["-O", "xpg_echo", ...args] : args, wrap }
 }
 
-/**
- * Wraps a user script with Runbooks infrastructure:
- *  1. Environment capture -- dumps env vars and pwd to temp files on exit
- *  2. Logging injection -- defines log_info, log_warn, log_error, log_debug
- *  3. EXIT trap interception -- chains user EXIT traps with our capture handler
- *
- * Uses `env -0` for NUL-terminated output to handle values with embedded newlines.
- * The result is bash code: run it with `bash`, never `sh` (see resolveScriptRunner).
- */
 export function wrapBashScript(
   script: string,
   envCapturePath: string,
@@ -298,13 +253,6 @@ ${script}
 `
 }
 
-/**
- * Prepare a script for execution. Writes a temp file, detects the interpreter,
- * and optionally wraps bash scripts with env capture and logging injection.
- *
- * The returned ScriptSetup's temp files are cleaned up automatically via the
- * Effect Scope (addFinalizer).
- */
 export const prepareScript = (
   content: string,
   language: string,
@@ -355,19 +303,10 @@ export const prepareScript = (
     } satisfies ScriptSetup
   })
 
-/** Check if a string is a valid environment variable name. */
 export function isValidEnvVarName(name: string): boolean {
   return IDENT_RE.test(name)
 }
 
-/**
- * Parse the contents of an env capture file written by the bash wrapper.
- * Entries are NUL-terminated (from `env -0`) to handle multiline values.
- * Falls back to newline-delimited parsing if no NUL characters found.
- *
- * Pure, so the test CLI (which runs scripts synchronously) shares this parser
- * with the app. Returns undefined when the capture holds no variables.
- */
 export function parseEnvCaptureContent(data: string): Record<string, string> | undefined {
   const parsed: Record<string, string> = {}
 
@@ -380,8 +319,6 @@ export function parseEnvCaptureContent(data: string): Record<string, string> | u
       }
     }
   } else {
-    // Newline-delimited fallback: handle multiline values by detecting
-    // continuation lines (lines that don't start a new KEY=VALUE pair)
     let currentKey = ""
     let valueLines: string[] = []
 
@@ -405,12 +342,6 @@ export function parseEnvCaptureContent(data: string): Record<string, string> | u
   return Object.keys(parsed).length > 0 ? parsed : undefined
 }
 
-/**
- * Parse the captured environment from temp files written by the bash wrapper.
- * See parseEnvCaptureContent for the env file format.
- *
- * Returns { env, pwd } where env may be undefined if the file was empty/missing.
- */
 export const parseEnvCapture = (
   envCapturePath: string,
   pwdCapturePath: string,

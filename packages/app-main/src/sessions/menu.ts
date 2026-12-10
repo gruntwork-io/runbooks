@@ -1,8 +1,3 @@
-/**
- * The sessions package's menu entries: File's Switch Session…, Rename
- * Session… and Reset Session. The window runs each (`command`):
- * packages/app-renderer/src/sessions/windowCommands.ts.
- */
 import type { MenuEntry } from "../system/menu.ts"
 
 export const SESSIONS_MENU: ReadonlyArray<MenuEntry> = [
@@ -22,7 +17,6 @@ export const SESSIONS_MENU: ReadonlyArray<MenuEntry> = [
     menu: "File",
     section: "session",
     command: "resetSession",
-    // No accelerator: it starts over what the runbook's blocks have done.
     item: { id: "reset-session", label: "Reset Session" },
   },
 ]

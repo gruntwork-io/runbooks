@@ -1,23 +1,3 @@
-/**
- * The Custom CA Certificate dialog: the file the custom CA setting names,
- * and its certificates or why they aren't trusted (`GetCustomCa`, read
- * again after each change to the settings). The `customCa` window command
- * opens it.
- *
- * - Choose File… asks main (the `chooseCustomCa` app command), which shows
- *   the OS's file dialog, trusts the file and saves the setting, or says in
- *   its own message box why it didn't. The dialog then shows the setting
- *   main saved.
- * - Remove clears the setting; main stops trusting the file as the
- *   settings change.
- * - It shows what main trusts: the file as main read it when the setting
- *   changed, which a file changed or removed since doesn't change.
- * - It is the window's kind of dialog (`@runbooks/ui/app-modal`): focus
- *   moves into it as it opens, Escape, its X, Done, a click on the
- *   backdrop (in the portal with it, out of any block frame's clip) or
- *   focus leaving it close it, and closed, it gives focus back as that
- *   kind does.
- */
 import { Effect, Stream } from "effect"
 import { Loader2, ShieldAlert, ShieldCheck } from "lucide-react"
 import { useEffect, useState, useSyncExternalStore } from "react"
@@ -35,7 +15,6 @@ import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import { FIND_IGNORE } from "../find/matches.ts"
 import type { CommandSource } from "../palette/commands.ts"
 
-/** Whether the dialog is open, for main.tsx to open it from the window command. */
 export interface DialogOpener {
   readonly open: () => void
   readonly close: () => void
@@ -62,11 +41,6 @@ export function makeDialogOpener(): DialogOpener {
   }
 }
 
-/**
- * The `customCa` window command, which opens the dialog: the application
- * menu's Custom CA Certificate… item runs it, and the palette lists it in
- * its Certificates group and the Header menu in its Connections section.
- */
 export const customCaCommands =
   (opener: DialogOpener): CommandSource =>
   () => [
@@ -85,11 +59,6 @@ export const customCaCommands =
 const NOT_READ = failureLines(", so the dialog can't show the custom CA")
 const NOT_DONE = failureLines(", so nothing changed")
 
-/**
- * Gives `show` the custom CA as the engine reads it, after each change to
- * the settings, the first at once, until interrupted. A failure goes to
- * `fail`, and the dialog shows no more changes.
- */
 export const followCustomCa = (
   engine: EngineClient,
   show: (view: CustomCaView) => void,
@@ -105,7 +74,6 @@ export const followCustomCa = (
     catchUnlessInterrupted((cause) => Effect.sync(() => fail(NOT_READ.failed(cause)))),
   )
 
-/** Why asking the engine to change something failed, as the dialog says it. */
 const notDone = (
   error:
     | Forbidden
@@ -122,7 +90,6 @@ const notDone = (
   }
 }
 
-/** Why the settings file took no change, as the dialog says it. */
 const readOnly = (
   problem: { readonly _tag: "Newer" } | { readonly _tag: "Unreadable"; readonly reason: string },
 ): string =>
@@ -162,7 +129,6 @@ function OpenDialog({
   readonly close: () => void
 }) {
   const [view, setView] = useState<CustomCaView | undefined>(undefined)
-  // When `view` arrived, which the certificates' expiry is shown against.
   const [now, setNow] = useState(0)
   const [problem, setProblem] = useState<string | undefined>(undefined)
   useEffect(() => {
@@ -274,7 +240,6 @@ function OpenDialog({
   )
 }
 
-/** One of the file's certificates: who it is, who issued it, and until when, as of `now`. */
 function CertificateRow({
   cert,
   now,

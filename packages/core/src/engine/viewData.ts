@@ -1,8 +1,3 @@
-/**
- * One read of a block's view data (`ViewData` in the block contract): what
- * it gets, and what the engine keeps of what it gives. When it reads, and
- * which read's result wins, is the session's (session.ts).
- */
 import { Effect, Option, Redacted, Result, Schema } from "effect"
 import type { BlockId, ViewData, ViewInput } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
@@ -10,18 +5,9 @@ import { maskOutput } from "../domain/exec/outputValues.ts"
 import { type Held, reveal } from "./held.ts"
 import { LIMITS, type ViewDataView } from "./protocol.ts"
 
-/**
- * A held value as a read gets it (`ViewInput`): a sensitive one
- * `<redacted>`, or empty when it is, as a fill shows it. Every client is
- * sent what the read gives.
- */
 export const shownValue = <A extends FieldValue>(held: Held<A>): A | string =>
   held.sensitive ? maskOutput(Redacted.make(templateText(reveal(held)))) : held.value
 
-/**
- * What a read gets, as `ViewInput` has it: each value and output as
- * `shownValue` shows it.
- */
 export const viewInputOf = (
   values: ReadonlyMap<string, Held<FieldValue>>,
   outputs: ReadonlyMap<BlockId, ReadonlyMap<string, Held<string>>>,
@@ -37,10 +23,6 @@ export const viewInputOf = (
   ...rest,
 })
 
-/**
- * What a read reads, as one text: the block's props (`props`, already a
- * text) and what it gets. Two reads of the same key read the same.
- */
 export const viewReadKey = (props: string, input: ViewInput): string =>
   JSON.stringify([
     props,
@@ -50,14 +32,6 @@ export const viewReadKey = (props: string, input: ViewInput): string =>
     Option.getOrNull(input.repository),
   ])
 
-/**
- * What the engine keeps of what a read gave (`data`): `Read`, encoded with
- * the block's schema, at most `LIMITS.maxViewDataChars` characters as JSON.
- * The schema's type says it encodes JSON, but a number that isn't finite,
- * or a schema cast to that type, can give a value that isn't, so it is
- * checked here too, as a run's findings are. What fails either is not
- * kept: `Unencodable`, or `TooLarge`.
- */
 export function keptViewData(
   schema: ViewData<any, unknown, any>["schema"],
   data: unknown,
@@ -71,11 +45,6 @@ export function keptViewData(
     : { _tag: "Read", data: encoded.success }
 }
 
-/**
- * What one bounded read gave (`boundedRead`): its view data, and, when it
- * failed (`ReadFailed`), the defect's message as the block wrote it, for
- * the session's log only: no view or event holds it.
- */
 export interface BoundedRead {
   readonly view: ViewDataView
   readonly failure?: string
@@ -88,15 +57,6 @@ const messageOf = (defect: unknown): string =>
       ? defect
       : `a ${typeof defect}, not an Error`
 
-/**
- * `read`, within the engine's bounds: stopped once it takes over
- * `LIMITS.viewDataTimeLimitMillis` (`TookTooLong`), and what it gave kept
- * as `keptViewData` keeps it. A read that dies, or throws, which the
- * engine's runner makes a defect (`readViewData`), keeps nothing either,
- * and says so (`ReadFailed`), with the defect's message beside it. A read
- * that can't be interrupted runs to its end, past the time limit: a block
- * bounds its own work.
- */
 export const boundedRead = (
   read: Effect.Effect<unknown>,
   schema: ViewData<any, unknown, any>["schema"],

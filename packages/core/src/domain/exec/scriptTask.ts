@@ -1,34 +1,4 @@
-/**
- * A script task: a task that runs one script, written in its `command`
- * prop or in the file its `path` names, and ends by the script's exit code
- * (`endWithExitCode`). A block that runs a script declares its definition
- * from these pieces and adds its own name, words and messages. It lives
- * here, beside the exec helpers it puts together, because blocks may not
- * import each other and the block contract imports only `effect`.
- *
- * - The script is the text the runbook was trusted with: a file is the one
- *   the engine read and hashed when the runbook opened, never read again.
- * - It runs with the run's environment and nothing else: the base, then
- *   each `envFrom` source, then `env`, then the variables Runbooks sets.
- *   It starts in the run's folder, with nothing on standard input.
- * - Its outputs go to `$RUNBOOK_OUTPUT`, the variables it gives the blocks
- *   that name it in `envFrom` to `$RUNBOOK_ENV`. The engine reads both once
- *   it ends well. Only the outputs its `outputs` prop declares are kept.
- * - It runs as written (`scripts`): a value reaches it only through `env`,
- *   and a `{{ }}` in it is text, as another tool's is.
- * - A bash or sh script runs under bash with the `log_*` helpers, which
- *   write to `$RUNBOOK_LOG`. Each level has a file of its own as well
- *   (`$RUNBOOK_INFO_LOG` and so on). Runbooks shows their lines as it shows
- *   standard error.
- * - Of a line it prints, the run keeps no more than a log line holds
- *   (`LIMITS.maxLogLineLength`), and counts the rest, which the log says
- *   was cut.
- * - With `exclusive`, it runs alone: the engine starts no other block
- *   that runs commands while it runs, and does not start it while one runs.
- * - It is stopped, with every process it started, when it is cancelled or
- *   runs past `timeoutMs`. Its folder (the script, the helpers, the log
- *   files) goes once they have ended, so a TERM trap can still use it.
- */
+/** A file's script is what the engine read and hashed at open, never read again. */
 import { Effect, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
@@ -53,13 +23,11 @@ import { shellQuote } from "./blockEnv.ts"
 import { LOG_CHANNELS, logChannelFiles, tagLogLine } from "./logChannels.ts"
 import { LOGGING_FUNCTIONS, resolveScriptRunner } from "./script.ts"
 
-/** How long a script may run when `timeoutMs` does not say: an hour. */
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000
 
-/** An output's name, as `$RUNBOOK_OUTPUT` and a template reference take it. */
+/** An output's name: a copy of the identifier regex a template reference takes. */
 const OUTPUT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-/** The props every script task takes. A block adds its own, and checks the struct with `oneScript`. */
 export const scriptProps = {
   command: Schema.optionalKey(
     Schema.String.annotate({
@@ -92,10 +60,6 @@ export const scriptProps = {
       default: DEFAULT_TIMEOUT_MS,
     }),
   ),
-  /**
-   * It runs alone (`TaskBlock.exclusive`): no other block that runs
-   * commands starts while it runs, and it does not start while one runs.
-   */
   exclusive: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
@@ -103,10 +67,6 @@ export const scriptProps = {
       default: false,
     }),
   ),
-  /**
-   * The block that makes the repository the script starts in, and that
-   * `$REPO_FILES` names. A block that works in a repository names it.
-   */
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
@@ -115,7 +75,7 @@ export const scriptProps = {
   ),
 }
 
-/** The scope of the credential blocks that list the roles `azureTenants` names (`CredentialBlock.scope`). */
+/** The scope AzureAuth declares (CredentialBlock.scope), written here as a second literal. */
 const AZURE_SCOPE = "azure"
 
 const AzureTenants = Schema.Union([Schema.String, Schema.Array(Schema.String)]).check(
@@ -127,11 +87,6 @@ const AzureTenants = Schema.Union([Schema.String, Schema.Array(Schema.String)]).
   }),
 )
 
-/**
- * The prop a script task takes to name the roles of the Azure tenants it
- * acts in. Command and Check add it to their props (`azureTenantsNeeds`);
- * the other script tasks take none.
- */
 export const azureTenantsProp = {
   azureTenants: Schema.optionalKey(
     AzureTenants.annotate({
@@ -141,12 +96,10 @@ export const azureTenantsProp = {
   ),
 }
 
-/** A task's props, of those `azureTenantsProp` gives. */
 export interface AzureTenantsProps {
   readonly azureTenants?: string | ReadonlyArray<string>
 }
 
-/** What a task that takes `azureTenantsProp` needs of the AzureAuth block in its `envFrom` (`TaskBlock.reaches`). */
 export const azureTenantsNeeds: RoleNeeds<AzureTenantsProps> = {
   prop: "azureTenants",
   scope: AZURE_SCOPE,
@@ -158,7 +111,6 @@ export const azureTenantsNeeds: RoleNeeds<AzureTenantsProps> = {
         : azureTenants,
 }
 
-/** A script task's props, of those `scriptProps` gives. */
 export interface ScriptProps {
   readonly command?: string
   readonly path?: RunbookPath
@@ -168,7 +120,6 @@ export interface ScriptProps {
   readonly repository?: BlockId
 }
 
-/** Exactly one of `command` and `path`. */
 export const oneScript = Schema.makeFilter((p: ScriptProps) => {
   if (p.command !== undefined && p.path !== undefined)
     return { path: ["path"], issue: "set `command` or `path`, not both" }
@@ -180,10 +131,8 @@ export const oneScript = Schema.makeFilter((p: ScriptProps) => {
   return undefined
 })
 
-/** What its `path` names is (`runbookFileNoun`). */
 export const SCRIPT_FILE_NOUN = "script file"
 
-/** Where its script is (`scripts`): its `path`, a file the engine reads, hashes and watches as one of its files. */
 export const scriptSources = (p: ScriptProps): ReadonlyArray<ScriptSource<ScriptProps>> =>
   p.command !== undefined
     ? [{ _tag: "Prop", prop: "command" }]
@@ -191,7 +140,6 @@ export const scriptSources = (p: ScriptProps): ReadonlyArray<ScriptSource<Script
       ? [{ _tag: "File", path: p.path }]
       : []
 
-/** What a script is written in: the interpreter it runs with, which its shebang names, bash when it names none. */
 export const scriptLanguage = (script: string): string =>
   resolveScriptRunner(script, "").interpreter
 
@@ -200,7 +148,6 @@ export const scriptTimeLimit = (p: ScriptProps): number => p.timeoutMs ?? DEFAUL
 export const declaredOutputs = (p: ScriptProps) =>
   Object.fromEntries((p.outputs ?? []).map((name) => [name, { sensitive: false }]))
 
-/** The script as the runbook was trusted with it. */
 const scriptOf = (p: ScriptProps, files: RunbookTexts): string | undefined =>
   p.command ?? (p.path === undefined ? undefined : files.get(p.path))
 
@@ -209,18 +156,11 @@ const revealed = (env: RunEnv): Record<string, string> =>
 
 const toEvent = ({ line, source, cut }: CutLine): TaskEvent<string> => ({
   _tag: "Log",
-  // A log file's lines are the helpers', which write to standard error when it is unset.
   stream: source === "stdout" ? "stdout" : "stderr",
   line,
   cut,
 })
 
-/**
- * A failure in Runbooks' own work before the script starts, said as what
- * could not be done and the error's code (ENOENT, E2BIG), never its message:
- * a spawn error's message can quote the environment, which holds the
- * script's values.
- */
 const couldNot = (what: string) => (error: { readonly _tag: string; readonly cause?: unknown }) =>
   new TaskFailed({ message: `Runbooks could not ${what}: ${codeOf(error.cause) ?? error._tag}.` })
 
@@ -229,7 +169,6 @@ const codeOf = (cause: unknown): string | undefined =>
     ? cause.code
     : undefined
 
-/** Runs its script, and ends by the script's exit code (`endWithExitCode`). */
 export const runScript = (
   p: ScriptProps,
   input: TaskInput,
@@ -263,8 +202,6 @@ export const runScript = (
       ).pipe(Effect.mapError(couldNot("write the script")))
 
       const spawner = yield* ProcessSpawner
-      // The stream's scope closing stops the script and every process it
-      // started, unless it has ended, before the folder goes.
       const running = yield* spawner
         .spawn(runner.interpreter, [...runner.args, scriptFile], {
           cwd: input.cwd,
@@ -287,13 +224,11 @@ export const runScript = (
     }),
   )
 
-/** How a block's instruction says to run its script: one line for an inline script, one for a file. */
 export interface ScriptWords {
   readonly inline: string
   readonly file: string
 }
 
-/** Instruction mode: the block's words, then the script as the runbook was trusted with it. */
 export const scriptInstruction = (
   p: ScriptProps,
   reads: TaskReads,

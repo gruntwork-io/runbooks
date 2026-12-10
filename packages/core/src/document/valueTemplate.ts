@@ -1,42 +1,17 @@
-/**
- * Text whose `{{ }}` name values, as a block's `env` values are written:
- * `{{ .inputs.<name> }}` and `{{ .outputs.<block>.<key> }}`. It is the part
- * of Go's template language whose result needs no template engine: text,
- * references, template comments, string constants (`{{ "{{" }}`,
- * ``{{`{{.Names}}`}}``), and the `{{-` and `-}}` trims, which drop the white
- * space beside them. Any other action (`if`, a pipe, a function) is refused.
- *
- * The same reading of the actions serves the fill of the text a block shows
- * and a credential block's props (fill.ts), which also takes conditionals:
- * `if`, `else if`, `else` and `end`, with `eq` and `ne`.
- */
 import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs, type TaskValues } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 
-/**
- * How a template names a form's values: `inputs`, only under `.inputs`, as
- * a block's props, the text it shows and its `env` do; `boilerplate`, also
- * by name at the top (`.Name`, `.Tags.env`), as a boilerplate config's
- * defaults and a template's files do. `.inputs` and `.outputs` are never a
- * name.
- */
 export type ValueNames = "inputs" | "boilerplate"
 
-/** A reference to a value, as an action or a condition holds it. */
 type Reference =
-  /** `.inputs.<name>`, or a map field's key: `.inputs.tags.env`. */
   | { readonly _tag: "Input"; readonly path: ReadonlyArray<string> }
   | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
 
-/** What a condition compares: a reference's value, or a double-quoted string's text. */
 export type Operand = Reference | { readonly _tag: "Constant"; readonly text: string }
 
-/** An `if` condition in the text a block shows. */
 export type Condition =
-  /** True as Go's `if` decides on the operand's value (`isTemplateTrue`): not false, 0, or an empty text, list or map. */
   | { readonly _tag: "Set"; readonly operand: Operand }
-  /** `eq` (`equal`) or `ne` of two operands. */
   | {
       readonly _tag: "Compare"
       readonly equal: boolean
@@ -44,60 +19,42 @@ export type Condition =
       readonly right: Operand
     }
 
-/** What an action holds. */
 export type ActionHolds =
   | { readonly _tag: "Comment" }
-  /** A string constant: its text. */
   | { readonly _tag: "Constant"; readonly text: string }
   | Reference
-  /** `if` or `else if` with a condition the fill evaluates (fill.ts). */
   | { readonly _tag: "If"; readonly elseIf: boolean; readonly condition: Condition }
   | { readonly _tag: "Else" }
   | { readonly _tag: "End" }
-  /** Anything else: another condition, a pipe, a function, or text for another tool. */
   | { readonly _tag: "Other" }
 
-/** One `{{ }}` action in a text. */
 export interface TemplateAction {
   readonly _tag: "Action"
-  /** The index of its `{{`, and the index after its `}}`. */
   readonly start: number
   readonly end: number
-  /** As written, from `{{` to `}}`. */
   readonly written: string
   readonly trimBefore: boolean
   readonly trimAfter: boolean
   readonly holds: ActionHolds
 }
 
-/** A `{{` with no `}}` after it. */
 export interface UnclosedAction {
   readonly _tag: "Unclosed"
   readonly start: number
 }
 
-/** Where an action is in a template: its code runs from `codeStart` to `codeEnd`, its trim markers left out. */
 export interface ActionSpan {
   readonly _tag: "Action"
-  /** The index of its `{{`. */
   readonly start: number
   readonly codeStart: number
   readonly codeEnd: number
-  /** The index after its `}}`. */
   readonly end: number
   readonly trimBefore: boolean
   readonly trimAfter: boolean
 }
 
-/**
- * Where each action in `text` is, in order, as Go reads them: a `}}` inside
- * a string constant or a comment does not close its action, and a trim
- * marker is a `-` with a space on its inner side. An unclosed `{{` is
- * followed by the actions after it, as text that is not a template would
- * read. Every reader of a template's actions reads them here.
- */
+/** Every reader of a template's `{{ }}` actions reads them here. */
 export function* actionSpans(text: string): Generator<ActionSpan | UnclosedAction> {
-  // How the scans for each action's end have read the text (`actionEnd`), made once there is a `{{`.
   let taken: Uint8Array | undefined
   let at = 0
   while (true) {
@@ -126,7 +83,6 @@ export function* actionSpans(text: string): Generator<ActionSpan | UnclosedActio
   }
 }
 
-/** Each action in `text`, in order, as `actionSpans` finds them, with what each holds, its values named as `names` says. */
 export function* templateActions(
   text: string,
   names: ValueNames = "inputs",
@@ -149,30 +105,21 @@ export function* templateActions(
   }
 }
 
-/** A reference to a value, and the index of its `{{` in the template. */
 export interface ValueReference {
-  /** As written, for a message. */
   readonly written: string
   readonly at: number
   readonly source: Extract<ActionHolds, { readonly _tag: "Input" | "Output" }>
 }
 
-/** A template's text, in order, with each reference apart. */
 export type TemplatePart =
   | { readonly _tag: "Text"; readonly text: string }
   | ({ readonly _tag: "Reference" } & ValueReference)
 
-/** Why a template cannot be filled in, and the index in it where that starts. */
 export interface TemplateProblem {
   readonly at: number
   readonly message: string
 }
 
-/**
- * The template as text and references, its trims applied and its comments
- * and constants made text. The first action Runbooks cannot fill in, or an
- * unclosed `{{`, is the problem.
- */
 export function parseValueTemplate(
   template: string,
 ): Result.Result<ReadonlyArray<TemplatePart>, TemplateProblem> {
@@ -205,7 +152,6 @@ export function parseValueTemplate(
       case "Other":
         return Result.fail({
           at: action.start,
-          // Nothing of the action is quoted: it may hold a secret, quoted or not.
           message: `The \`{{ }}\` at character ${action.start + 1} is not a value Runbooks can insert. A \`{{ }}\` may name a value, \`{{ .inputs.<name> }}\` or \`{{ .outputs.<block>.<key> }}\`, and nothing else: no condition, pipe or function. To write \`{{\` as text, write \`{{ "{{" }}\`.`,
         })
     }
@@ -215,20 +161,11 @@ export function parseValueTemplate(
   return Result.succeed(parts)
 }
 
-/**
- * What a template's references read: the block's values and the outputs its
- * templates name, each redacted, as the task reads them.
- */
 export interface ValueSources {
   readonly values: TaskValues
   readonly outputs: BlockOutputs
 }
 
-/**
- * What `{{ .inputs.<name>.<keys> }}` reads in a field's `value`: the value
- * itself, or, for each key, the map's entry, as `.inputs.tags.env` reads
- * `env`. Undefined where there is none.
- */
 export function valueAt(
   value: FieldValue | undefined,
   keys: ReadonlyArray<string>,
@@ -245,7 +182,6 @@ export function valueAt(
   return at
 }
 
-/** The value a reference names, as text, redacted. */
 function valueOf(
   reference: ValueReference,
   sources: ValueSources,
@@ -271,7 +207,6 @@ function valueOf(
     : Result.succeed(Redacted.make(templateText(value)))
 }
 
-/** `template` with each reference replaced by its value, redacted. */
 export function renderValueTemplate(
   template: string,
   sources: ValueSources,
@@ -293,9 +228,7 @@ export function renderValueTemplate(
 
 const INPUT = /^\.inputs((?:\.[A-Za-z0-9_-]+)+)$/
 const OUTPUT = /^\.outputs\.([A-Za-z0-9_-]+)\.(\w+)$/
-/** A value by name at the top, as boilerplate reads it: a Go identifier, then a map's keys. */
 const NAMED = /^\.([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_-]+)*)$/
-/** An operand of a condition: a reference, or a double-quoted string. */
 const OPERANDS: Record<ValueNames, string> = {
   inputs: String.raw`(\.(?:inputs|outputs)\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`,
   boilerplate: String.raw`(\.[A-Za-z0-9_.-]+|"(?:[^"\\]|\\.)*")`,
@@ -312,17 +245,11 @@ const BARE: Record<ValueNames, RegExp> = {
   boilerplate: new RegExp(String.raw`^${OPERANDS.boilerplate}$`),
 }
 const toBlockId = Schema.decodeSync(BlockId)
-/** White space as Go's template trim markers trim it. */
 const LEADING_SPACE = /^[ \t\r\n]+/
 const TRAILING_SPACE = /[ \t\r\n]+$/
 const isSpace = (char: string | undefined) =>
   char === " " || char === "\t" || char === "\r" || char === "\n"
 
-/**
- * How a scan for an action's `}}` reads the text at an index: as code, as a
- * comment, as code after a comment, or inside a constant, by its quote. Each
- * is a bit of the byte `taken` holds for the index.
- */
 const CODE = 1
 const COMMENT = 2
 const AFTER_COMMENT = 4
@@ -330,28 +257,15 @@ const DOUBLE_QUOTED = 8
 const SINGLE_QUOTED = 16
 const RAW_QUOTED = 32
 
-/** How a scan reads inside the constant that opens with `quote`. */
 const readingConstant = (quote: string | undefined): number =>
   quote === '"' ? DOUBLE_QUOTED : quote === "'" ? SINGLE_QUOTED : RAW_QUOTED
 
-/** Whether a scan read the index `at` as `reading` before, marking that it is read so now. */
 function readBefore(taken: Uint8Array, at: number, reading: number): boolean {
   const before = taken[at] ?? 0
   taken[at] = before | reading
   return (before & reading) !== 0
 }
 
-/**
- * The index of the `}}` that closes the action whose code starts at `start`, or -1.
- *
- * `taken` is shared by the scans of one text. It holds, for each index, the
- * ways a scan has read it. A scan goes on from an index as any scan that
- * read it that way did, so one that reaches an index an earlier scan read
- * that way ends as that scan did, without a `}}`: a scan that found one is
- * followed only by scans that start after it. A text is read once in each
- * way an index can be read, where a scan from each `{{` read it again from
- * each, as `{{ ` repeated before a stray `"` made it.
- */
 function actionEnd(text: string, start: number, taken: Uint8Array): number {
   let at = start
   while (at < text.length && isSpace(text[at])) at++
@@ -377,12 +291,6 @@ function actionEnd(text: string, start: number, taken: Uint8Array): number {
   return -1
 }
 
-/**
- * `code` with each string or character constant, quotes included, blanked
- * to spaces, so a search of it finds only what Go runs. It keeps `code`'s
- * length, so an index into it is one into `code`. A constant left open
- * blanks the rest.
- */
 export function blankConstants(code: string): string {
   const kept: string[] = []
   let from = 0
@@ -402,11 +310,6 @@ export function blankConstants(code: string): string {
   return kept.join("")
 }
 
-/**
- * The index after the constant that starts with the quote at `start`, or -1.
- * With `taken`, a constant read at an index the scans read before as one
- * has no end either (`actionEnd`).
- */
 function constantEnd(text: string, start: number, taken?: Uint8Array): number {
   const quote = text[start]
   const reading = readingConstant(quote)
@@ -422,7 +325,6 @@ function constantEnd(text: string, start: number, taken?: Uint8Array): number {
   return -1
 }
 
-/** What an action's code, its trims and spaces removed, holds. */
 function holdsOf(code: string, names: ValueNames): ActionHolds {
   if (code.startsWith("/*")) return { _tag: "Comment" }
   if (/^`[^`]*`$/.test(code)) return { _tag: "Constant", text: code.slice(1, -1) }
@@ -456,7 +358,6 @@ function referenceOf(code: string, names: ValueNames): Reference | undefined {
   return { _tag: "Input", path: code.slice(1).split(".") }
 }
 
-/** The condition `code` is, if it is one the fill evaluates. */
 function conditionOf(code: string, names: ValueNames): Condition | undefined {
   const compare = COMPARE[names].exec(code)
   if (compare) {
@@ -477,7 +378,6 @@ function operandOf(code: string, names: ValueNames): Operand | undefined {
     const text: unknown = JSON.parse(code)
     return typeof text === "string" ? { _tag: "Constant", text } : undefined
   } catch {
-    // A Go-only escape, which the fill leaves as written.
     return undefined
   }
 }

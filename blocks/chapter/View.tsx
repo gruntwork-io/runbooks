@@ -1,9 +1,3 @@
-/**
- * Chapter's view: the chapter's content, the markdown and blocks written
- * inside it, as a region named by its title. It draws nothing of its own
- * around its content: the frame draws nothing around a display block
- * (`drawsItself`) either.
- */
 import type { ReactNode } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
 import type { ChapterProps } from "./block.ts"

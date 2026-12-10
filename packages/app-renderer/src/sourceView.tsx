@@ -1,19 +1,3 @@
-/**
- * A block's source view, "View Source Code", for a script file: a full-width
- * bar at the block's foot with a toggle and the file's path, closed at
- * first, and once open the script's language, its lines and its text. The
- * frame draws one for each script file a block names
- * (`DocumentBlock.scriptFiles`); an inline script has none.
- *
- * The text is what the session holds, the text a run runs, as the author
- * wrote it: a `{{ }}` in it is text. A closed view reads nothing, so the
- * language and the lines show once it is open (`scriptFiles.ts`), but for
- * a file the block's next run runs (`nextRun.tsx`): the metadata line
- * above the buttons says them from the next run (`ScriptFacts`), and the
- * open view doesn't again. Its text marks each invisible character, a next
- * run's file or not (`scriptText.tsx`), and so does its path, in the bar,
- * its label and the next run's facts, as one line.
- */
 import { ChevronDown, ChevronRight, FileText } from "lucide-react"
 import { useContext, useEffect, useState } from "react"
 import {
@@ -29,10 +13,6 @@ import { ScriptCode, ScriptText } from "./scriptText.tsx"
 type RunbookPath = ScriptFile["path"]
 type NextRunScript = NextRun["scripts"][number]
 
-/**
- * What a next run says of a file it runs (`NextRunScript`): its language, its
- * lines and its path, before the window reads the file.
- */
 export function ScriptFacts({
   path,
   language,
@@ -60,7 +40,6 @@ export function ScriptFacts({
   )
 }
 
-/** The source view of the script file at `path` that `block` names. */
 export function SourceView({
   block,
   path,
@@ -68,7 +47,6 @@ export function SourceView({
 }: {
   readonly block: BlockView["block"]
   readonly path: RunbookPath
-  /** Whether the next run says its language and lines above the buttons (`ScriptFacts`), so the open view doesn't. */
   readonly factsAbove?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -86,7 +64,6 @@ export function SourceView({
   )
 }
 
-/** The view itself, as `SourceView` draws it: closed, or open with what the window read. */
 export function SourceCode({
   path,
   open,
@@ -96,10 +73,8 @@ export function SourceCode({
 }: {
   readonly path: RunbookPath
   readonly open: boolean
-  /** What the window read of the block's script files; nothing until it reads them. */
   readonly shown: ScriptFilesShown | undefined
   readonly onToggle: () => void
-  /** Whether its language and lines are said above the buttons already (`ScriptFacts`). */
   readonly factsAbove?: boolean
 }) {
   return (
@@ -129,7 +104,6 @@ function Source({
 }: {
   readonly path: RunbookPath
   readonly shown: ScriptFilesShown | undefined
-  /** Whether the next run says the language and the lines already, above the buttons. */
   readonly factsShown: boolean
 }) {
   if (shown === undefined) return <p className="source-view-note">Reading the script.</p>
@@ -170,7 +144,6 @@ function Source({
   }
 }
 
-/** The lines in `text`: a line break ends a line, and text after the last one is a line too. */
 export function linesIn(text: string): number {
   if (text === "") return 0
   const breaks = text.split("\n").length - 1

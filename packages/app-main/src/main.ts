@@ -1,60 +1,3 @@
-/**
- * The app's Electron main process. It opens one window, secure by
- * default:
- *
- * - The window is sandboxed and context-isolated, runs no Node, and keeps
- *   web security on. Its preload gives the page the engine bridge and
- *   nothing else (`preload.ts`).
- * - Its session is a partition kept in memory, so the window writes no
- *   storage, cookies or cache to disk. The session denies every permission.
- * - Its page comes from `runbooks-app://window/`, a scheme of its own that
- *   only the window's session serves, from the renderer's build and nothing
- *   outside it (`pageScheme.ts`), so the page's origin is its own.
- * - An open runbook's images and media come from
- *   `runbook-asset://<session id>/`, which the window's session serves from
- *   that runbook's assets/ folder through the path guard (`runbookAssets.ts`).
- * - Its page gets a Content-Security-Policy response header from here, where
- *   the page can't loosen it: no 'unsafe-eval', and no inline script or style
- *   (`contentSecurityPolicy.ts`).
- * - A page a block's view embeds runs in a `<webview>` guest, not a frame of
- *   the window's page: main vets each one before it attaches and hardens it
- *   once it exists, in one of two embed partitions, a runbook's assets/ or
- *   the web (`embeds.ts`). Only the local one serves a runbook's assets to
- *   a guest, and only it types a page, a stylesheet or a script. The
- *   window's policy is the same: a guest is a page of its own.
- * - It never navigates away from its page and opens no other window. Its
- *   page may load itself again (`isPageUrl`). A link to an http or https
- *   page opens in the browser instead, and a mailto link in the mail app:
- *   the links the window's walk makes clickable.
- *
- * Unpackaged, with ELECTRON_RENDERER_URL set (`electron-vite dev`), it loads
- * that dev server's page, under the same CSP plus the scripts and styles the
- * dev server tags and its socket. Vite's client reloads that page for a full
- * reload, as after a change it can't hot-swap or once the server is back
- * after its socket closed.
- *
- * It hosts the engine (`engine.ts`), which keeps its files in the user data
- * folder, and reads the process's environment once, here, for its runs.
- * The engine encrypts what it saves of a session with Electron's
- * safeStorage (`sessionCipher.ts`). Its credential blocks sign in through
- * the vendored plugins (`appPlugins`). Unpackaged, with
- * RUNBOOKS_FAKE_CREDENTIALS=1, they sign in against the fake providers
- * instead (`fakeCredentialsOn`); with
- * RUNBOOKS_TEST_INSECURE_SESSION_KEY=1, where Linux has no secret service,
- * it saves sessions with Chromium's hardcoded key (`insecureSessionKeyOn`).
- * The engine serves the window's page over IPC (`ipcServer.ts`), and only
- * it.
- * A runbook given on the command line is opened first (`launch.ts`). One a
- * URL names is cloned into the clones folder in the user data folder
- * (`remoteRunbook.ts`), which main empties when the app starts and when it
- * quits.
- *
- * Quitting stops the engine first: its sessions close, and a script still
- * running is sent SIGTERM. The app exits once each such script has ended
- * or had its grace (`stopsEnded`), and at most `QUIT_DEADLINE` after the
- * quit. Electron would exit at once, and the spawner's exit hook would
- * SIGKILL the scripts mid-cleanup.
- */
 import path from "node:path"
 import tls from "node:tls"
 import { pathToFileURL } from "node:url"
@@ -71,8 +14,7 @@ import {
   shell,
 } from "electron"
 import { Cause, Effect, Fiber, FiberSet, Layer, type Scope, Semaphore } from "effect"
-// CommonJS, whose `autoUpdater` is a getter that makes the updater: read
-// only in a packaged app (system/updater.ts).
+// electron-updater's autoUpdater is a getter that makes the updater: only a packaged app reads it.
 import electronUpdater from "electron-updater"
 import { ASSET_SCHEME } from "@runbooks/core/document/assetUrl"
 import { coldReadSystemPems } from "@runbooks/core/domain/tls/system-ca"
@@ -144,26 +86,20 @@ import { appTrash, testTrashFolderOn } from "./sessions/trash.ts"
 import { desktopFolders } from "./sessions/launchFolder.ts"
 import { appPlugins } from "./vendoredPlugins.ts"
 
-/** The repository's version, set by the build (electron.vite.app.config.ts). */
 declare const __RUNBOOKS_VERSION__: string
 
-/** The window's session. A partition without the `persist:` prefix is kept in memory. */
+/** A partition without the persist: prefix is kept in memory. */
 const PARTITION = "window"
 
-/** The renderer's build: electron-vite writes main/, preload/ and renderer/ side by side. */
 const RENDERER = path.join(import.meta.dirname, "../renderer")
 
-/** The window's preload, built as CommonJS for the sandbox. */
 const PRELOAD = path.join(import.meta.dirname, "../preload/index.cjs")
-/** The preload of a guest that shows a page in a runbook's assets/: the relay (`embedPreload.ts`). */
 const EMBED_PRELOAD = path.join(import.meta.dirname, "../preload/embed.cjs")
 
-/** What the app vendors: beside app.asar in a packaged app, else the repository's resources/. */
 const RESOURCES = app.isPackaged
   ? process.resourcesPath
   : path.join(import.meta.dirname, "../../resources")
 
-/** The vendored boilerplate. The WASM's worker is built beside main. */
 const BOILERPLATE = appBoilerplate(
   RESOURCES,
   process.platform,
@@ -171,24 +107,12 @@ const BOILERPLATE = appBoilerplate(
   path.join(import.meta.dirname, "wasmWorker.js"),
 )
 
-// The app's user data folder, in the OS's app data folder: APP_USER_DATA,
-// 0.35's folder too. A user who updates keeps 0.35's settings, which the
-// app imports from it until it has settings of its own, and the app keeps
-// its own sessions there, apart from 0.35's (`LAYOUT_FOLDER`), which a
-// packaged app removes (`removeTodaysSessions`). An app Electron starts
-// from a file, as electron-vite and Playwright start this one, is named
-// "Electron", and every such app would share that name's folder.
-// `--user-data-dir` still chooses another, as `just dev` does.
 if (!app.commandLine.hasSwitch("user-data-dir")) {
   app.setPath("userData", path.join(app.getPath("appData"), APP_USER_DATA))
 }
 
 const clones = clonesFolder(app.getPath("userData"))
 
-/**
- * What cloning a URL's runbook takes beside the file system: git, the
- * user's credentials for the host, and the process's environment.
- */
 const RemoteLive = Layer.mergeAll(
   GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
   ChildProcessSpawnerLive,
@@ -207,7 +131,6 @@ const RemoteLive = Layer.mergeAll(
   ),
 )
 
-/** Removes the clones folder, saying so on standard error when it can't. */
 const removeClonesFolder = removeClones(clones).pipe(
   Effect.catch((failure) =>
     Effect.sync(() =>
@@ -220,13 +143,6 @@ const removeClonesFolder = removeClones(clones).pipe(
   Effect.provide(NodeFileSystemLive),
 )
 
-/**
- * Removes the saved sessions of the version before, in the background of the
- * engine's scope, once the window's first load has settled, which `loaded`
- * says: the removal of thousands of files holds up the other file reads the
- * launch waits for. The fork returns at once, so a load that never settles holds up
- * nothing: the folder stays for the next start.
- */
 const removeTodaysSessionsAfter = (loaded: Effect.Effect<void>) =>
   Effect.forkScoped(
     removeTodaysSessions({
@@ -238,25 +154,12 @@ const removeTodaysSessionsAfter = (loaded: Effect.Effect<void>) =>
     }),
   )
 
-// Before the app is ready, and in one call: Electron allows only one.
-//
-// A runbook's assets are standard, so a <video> or <audio> can seek: a seek
-// past what the first response delivered makes Chromium's media loader send
-// a second range request, which fails for a non-standard scheme with
-// PIPELINE_ERROR_READ. `stream` tells media elements to expect a streamed
-// body. Both secure, so neither is mixed content.
+// Electron takes this once, before the app is ready.
 protocol.registerSchemesAsPrivileged([
   { scheme: PAGE_SCHEME, privileges: { standard: true, secure: true } },
   { scheme: ASSET_SCHEME, privileges: { standard: true, secure: true, stream: true } },
 ])
 
-/**
- * One app per user data folder, whose lock Chromium keeps in it. A second
- * launch on the folder hands its arguments and folder to the first and
- * quits. The first focuses its window, and puts the runbook they name, if
- * any, in line to open (`launch.ts`). One that names none resumes the
- * session last launched from its folder, if it has one.
- */
 const firstInstance = app.requestSingleInstanceLock()
 if (!firstInstance) app.quit()
 
@@ -264,10 +167,6 @@ const launchContext = { defaultApp: process.defaultApp === true, desktop: deskto
 
 const laterLaunches = Effect.runSync(makeLaterLaunches())
 
-/**
- * The first launch, which opens the runbook the command line names or, naming
- * none, resumes a session, and the files the OS asks the app to open.
- */
 const fileLaunches = makeFileLaunches(
   launchOf(process.argv, startedIn(), launchContext),
   laterLaunches,
@@ -282,25 +181,20 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
   if (later !== undefined) waitToOpen(laterLaunches, later, (line) => console.error(line))
 })
 
-// macOS gives a file opened with the app as this event, not as an argument,
-// and a cold start gets it before the app is ready: listening here, before
-// anything awaits, hears it. The other platforms never emit it.
+// macOS gives a file opened with the app as open-file, before ready on a cold start: listen first.
 app.on("open-file", (event, file) => {
   event.preventDefault()
   focusWindow()
   fileLaunches.openFile(file)
 })
 
-// A desktop launch's scripts get the login shell profile's variables and
-// PATH: merged into process.env before anything below reads it. Not in a
-// second instance, which only hands its runbook to the first and quits.
+// Before anything below reads process.env, which a desktop launch fills from the login shell.
 if (firstInstance)
   populateShellEnv({
     platform: process.platform,
     env: process.env,
     log: (line) => console.warn(line),
   })
-/** The login shell's PATH, read again each time the window comes to the front, and for a run that asks. */
 const livePath = makeLivePath({
   platform: process.platform,
   env: process.env,
@@ -311,7 +205,6 @@ const processEnvironment: Record<string, string> = {}
 for (const [name, value] of Object.entries(process.env))
   if (value !== undefined) processEnvironment[name] = value
 
-// appEngine decides it from `packaged`; this only says so.
 if (fakeCredentialsOn(app.isPackaged, processEnvironment))
   console.warn(
     `${FAKE_CREDENTIALS}=1: credential blocks sign in against the fake providers, not AWS or any other.`,
@@ -322,15 +215,13 @@ if (!app.isPackaged && processEnvironment[TEST_PORT_VARIABLE] !== undefined)
     `${TEST_PORT_VARIABLE}=${processEnvironment[TEST_PORT_VARIABLE]}: while agent access is on, the app listens for agents on port ${agentPort(false, processEnvironment)}.`,
   )
 
-/** Whether sessions may be encrypted with Linux's hardcoded key: never in a packaged app. */
 const insecureKey = insecureSessionKeyOn(app.isPackaged, processEnvironment)
 if (insecureKey)
   console.warn(
     `${INSECURE_SESSION_KEY}=1: where Linux has no secret service, sessions are encrypted with the key Chromium hardcodes, which protects nothing.`,
   )
 
-// Electron answers a server that asks for a client certificate with the
-// first one in the OS store, which identifies the user to that server.
+// Electron answers a client-certificate ask with the OS store's first one, identifying the user.
 app.on("select-client-certificate", (event, _contents, _url, _certificates, callback) => {
   event.preventDefault()
   callback()
@@ -338,28 +229,16 @@ app.on("select-client-certificate", (event, _contents, _url, _certificates, call
 
 app.on("window-all-closed", () => app.quit())
 
-/**
- * How long a quit waits for the engine to stop and its scripts' grace (the
- * spawner's 5 seconds) before the app exits anyway.
- */
+/** Longer than the spawner's script grace, STOP_GRACE_MS (5 seconds), which a quit waits out. */
 const QUIT_DEADLINE = "10 seconds"
 
-/** The engine's fiber, from when the app is ready. */
 let engine: Fiber.Fiber<void> | undefined
 let quitting: "no" | "stopping the engine" | "stopped" = "no"
 
-/**
- * What answers `runbook-asset:` requests while the engine serves them
- * (`serveRunbookAssets`), each typed by the asking session's `typeOf`: the
- * window's (`windowAssetType`) or the local embed partition's
- * (`pageAssetType`), which alone types a page, a stylesheet or a script.
- * Before and after, no session is open, so each session answers a 404.
- */
 let assetServer:
   | ((request: Request, typeOf: (file: string) => string) => Promise<Response>)
   | undefined
 
-/** A session's `runbook-asset:` handler: `assetServer`, typed by `typeOf`, or a 404 while none serves. */
 const assetHandler =
   (typeOf: (file: string) => string) =>
   (request: Request): Promise<Response> =>
@@ -379,9 +258,7 @@ app.on("will-quit", (event) => {
       Effect.ensuring(
         Effect.sync(() => {
           quitting = "stopped"
-          // On a later turn: an engine with nothing to stop is done before
-          // will-quit's handlers return, and Electron drops a quit made
-          // while they run.
+          // On a later turn: Electron drops an app.quit() made while will-quit's handlers run.
           setImmediate(() => app.quit())
         }),
       ),
@@ -396,13 +273,11 @@ if (firstInstance)
       const devServerUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
       const devServer = devServerUrl === undefined ? undefined : new URL(devServerUrl)
       const page = devServer ?? APP_PAGE
-      // Before any TLS connection, and before the engine starts its runs.
       const trust = makeMainTrust({
         bundle: path.join(app.getPath("userData"), BUNDLE_FILE),
         tls,
         env: process.env,
         log: (line) => console.warn(line),
-        // The app's own binary as Node: ELECTRON_RUN_AS_NODE, which the RunAsNode fuse allows.
         coldRead: (store) =>
           coldReadSystemPems(process.execPath, store).pipe(
             Effect.provide(Layer.mergeAll(ChildProcessSpawnerLive, ProcessEnvironmentLive)),
@@ -418,7 +293,6 @@ if (firstInstance)
         dialog,
         log: (line) => console.warn(line),
       })
-      /** Installing and uninstalling the `runbooks` command, from the menu and the window alike. */
       const cliDialogs = {
         host: {
           platform: process.platform,
@@ -430,10 +304,6 @@ if (firstInstance)
         log: (line: string) => console.error(line),
       }
       const cli = cliActions(cliDialogs)
-      /**
-       * The custom CA the settings name, trusted; and the app commands the
-       * window sends, run with the menu's actions.
-       */
       const serveTrust = Effect.gen(function* () {
         yield* serveCustomCa(trust, (line) => console.warn(line))
         const run = yield* FiberSet.makeRuntimePromise<EngineServed | FileSystem>()
@@ -467,22 +337,16 @@ if (firstInstance)
       })
       engine = Effect.runFork(
         Effect.gen(function* () {
-          // Listening before the page loads, so its first message is heard.
           const ipcProtocol = yield* makeIpcServerProtocol({
             contents: appWindow.webContents,
             page,
             log: (line) => console.warn(line),
           })
-          // Settled once the first load has finished or failed (loadURL rejects on did-fail-load).
           const firstLoad = appWindow.loadURL(page.href).then(
             () => undefined,
             (error: unknown) => console.error("The window could not load its page:", error),
           )
-          // Clones an earlier run left, as a crash or a quit past its deadline
-          // does. The single-instance lock keeps every other app off them.
           yield* removeClonesFolder
-          // The page asks for an asset only once the engine has answered it,
-          // and serveLaunch answers it only once the engine serves assets.
           return yield* Effect.andThen(
             Effect.andThen(
               Effect.andThen(
@@ -517,13 +381,10 @@ if (firstInstance)
               watch: watchModeOf(process.argv),
               clones,
               log: (line) => console.error(line),
-              // The page shows the session the engine lists last.
               show: () => {
                 if (!appWindow.isDestroyed()) appWindow.webContents.reload()
               },
-              // The window says it over the welcome screen: no box can show before the page does.
               keepFirst: firstLaunch.keep,
-              // A box on the window, as File > Custom CA Certificate… says it refused a file, one at a time.
               tell: oneBoxAtATime((notice) =>
                 appWindow.isDestroyed()
                   ? Promise.resolve()
@@ -598,7 +459,6 @@ if (firstInstance)
       app.exit(1)
     })
 
-/** Brings the app's window to the front, restored if it is minimized. */
 function focusWindow(): void {
   const [appWindow] = BrowserWindow.getAllWindows()
   if (appWindow === undefined) return
@@ -606,7 +466,6 @@ function focusWindow(): void {
   appWindow.focus()
 }
 
-/** The folder the app was started in, which `process.cwd()` can't read once it is deleted. */
 function startedIn(): string | undefined {
   try {
     return process.cwd()
@@ -615,10 +474,8 @@ function startedIn(): string | undefined {
   }
 }
 
-/** Opens the window, which loads no page yet, for the build's page or the dev server's at `devServer`. */
 function openWindow(devServer: URL | undefined): BrowserWindow {
   const windowSession = session.fromPartition(PARTITION)
-  // Every permission refused but the page's own clipboard write (clipboardPermission.ts).
   const page = devServer ?? APP_PAGE
   windowSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
     callback(grants(permission, details.requestingUrl, page)),
@@ -634,24 +491,15 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     })
   })
   windowSession.protocol.handle(PAGE_SCHEME, servePage)
-  // Before the page loads, while the engine starts: Electron gives a frame a
-  // loader for each scheme its session handles as the frame commits its
-  // page, and none for a scheme handled after (RegisterURLLoaderFactories
-  // in Electron's shell/browser/protocol_registry.cc).
+  // Before the page loads: Electron gives a frame loaders only for schemes handled as it commits.
   windowSession.protocol.handle(ASSET_SCHEME, assetHandler(windowAssetType))
 
   const appWindow = new BrowserWindow({
     width: 1280,
     height: 900,
-    // Nothing narrower is supported: the layouts for a page narrower than
-    // 1024px, such as the title bar's below 768px (app-renderer/src/app.css),
-    // show only when the page is zoomed in.
     minWidth: 1024,
     minHeight: 600,
-    // Hidden until its page's first paint, in the theme's colors
-    // (app-renderer/src/main.tsx).
     show: false,
-    // No frame: the page's header is the title bar (system/theme.ts).
     ...windowFrame(process.platform, nativeTheme),
     webPreferences: {
       session: windowSession,
@@ -660,8 +508,6 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
-      // A view's embedded pages run in <webview> guests, each vetted
-      // before it attaches (embeds.ts).
       webviewTag: true,
     },
   })
@@ -682,7 +528,6 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   return appWindow
 }
 
-/** Answers a request for the page's scheme from the renderer's build, through the path guard. */
 function servePage(request: Request): Promise<Response> {
   return Effect.runPromise(
     pageFile(request.url, RENDERER).pipe(
@@ -697,14 +542,8 @@ function servePage(request: Request): Promise<Response> {
   )
 }
 
-/** How many asset requests main resolves at once; the rest wait their turn. */
 const MAX_ASSET_LOOKUPS = 16
 
-/**
- * Serves the assets of the runbooks the engine has open, through the path
- * guard (runbookAssets.ts), as `assetServer`, until the scope closes. It
- * asks the engine in context which runbook a host's session has open.
- */
 const serveRunbookAssets: Effect.Effect<void, never, Scope.Scope | FileSystem | EngineServed> =
   Effect.gen(function* () {
     const runbookOf = sessionRunbook(yield* makeInProcessClient("person"))
@@ -719,10 +558,8 @@ const serveRunbookAssets: Effect.Effect<void, never, Scope.Scope | FileSystem | 
     )
   })
 
-/** The schemes the OS may open for the window: the browser's, and the mail app's. */
 const EXTERNAL_SCHEMES: ReadonlySet<string> = new Set(["http:", "https:", "mailto:"])
 
-/** Opens an http, https or mailto URL in the app the OS has for it, and does nothing with any other. */
 function openInBrowser(url: string): void {
   const parsed = URL.parse(url)
   if (parsed === null || !EXTERNAL_SCHEMES.has(parsed.protocol)) return
@@ -731,12 +568,6 @@ function openInBrowser(url: string): void {
     .catch((error: unknown) => console.error("A link could not open outside the app:", error))
 }
 
-/**
- * Opens the two embed partitions' sessions, each denying what a guest asks
- * for, and hardens each guest, closing one in any other session: vetAttach
- * puts every guest it lets attach in one of the two. The local partition's
- * session serves runbook assets, as the window's does.
- */
 function openEmbedSessions(): void {
   const embeds = new Map<Session, EmbedPartition>()
   for (const partition of [LOCAL_EMBED_PARTITION, WEB_EMBED_PARTITION] as const) {

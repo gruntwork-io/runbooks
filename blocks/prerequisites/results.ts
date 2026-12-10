@@ -1,9 +1,3 @@
-/**
- * What a <Prerequisites> check found for each tool, what that makes the
- * check, the lines its log says, and the outputs it gives. Pure: the run
- * (`check.ts`) looks the tools up and runs their version commands, and
- * works out the rest here.
- */
 import { Schema } from "effect"
 import { cutText } from "@runbooks/core/cut-text"
 import {
@@ -22,21 +16,11 @@ import {
   versionCommand,
 } from "./toolList.ts"
 
-/**
- * What the check found of one tool:
- * - found: on PATH, at a version that meets its constraint if it has one;
- * - missing: not on PATH;
- * - wrongVersion: on PATH, at a version that doesn't meet its constraint;
- * - unknownVersion: on PATH, but it printed no version to check;
- * - broken: on PATH, but its version command exited with an error, didn't
- *   finish, or couldn't run, so a script that runs it would fail too.
- */
 export type ToolResult =
   | {
       readonly status: "found"
       readonly tool: Tool
       readonly path: string
-      /** The version it printed, when the check read one. */
       readonly version?: string
     }
   | { readonly status: "missing"; readonly tool: Tool }
@@ -51,14 +35,9 @@ export type ToolResult =
       readonly status: "broken"
       readonly tool: Tool
       readonly path: string
-      /** How its version command failed, and the first lines it printed. */
       readonly error: string
     }
 
-/**
- * What the check found of one tool, for the view (`TaskBlock.findings`): a
- * `ToolResult` without its tool, which the view has from the list.
- */
 export const ToolFinding = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("found"),
@@ -76,11 +55,6 @@ export const ToolFinding = Schema.Union([
 ])
 export type ToolFinding = typeof ToolFinding.Type
 
-/**
- * What a check found, for its view: each tool it checked, by name, which
- * is unique in the list. The view marks each tool from it, a failed
- * check's too, whose outputs the engine withdraws.
- */
 export const CheckFindings = Schema.Struct({
   tools: Schema.Record(Schema.String, ToolFinding),
 })
@@ -105,25 +79,20 @@ function findingOf(result: ToolResult): ToolFinding {
   }
 }
 
-/** What the check found of each tool, for its view (`CheckFindings`). */
 export const checkFindings = (results: ReadonlyArray<ToolResult>): CheckFindings => ({
   tools: Object.fromEntries(results.map((result) => [result.tool.name, findingOf(result)])),
 })
 
-/** What running a tool's version command gave: its output, standard error in it, or why it gave none. */
 export type ProbeOutcome =
   | { readonly _tag: "Ran"; readonly lines: ReadonlyArray<string>; readonly exitCode: number }
   | { readonly _tag: "TimedOut"; readonly afterMillis: number }
-  /** It could not start: `code` is the error's code, such as ENOENT, never its message. */
   | { readonly _tag: "CouldNotRun"; readonly code: string }
 
-/** A tool's result, with a line for the log that explains a version the check couldn't read. */
 export interface CheckedTool {
   readonly result: ToolResult
   readonly note?: string
 }
 
-/** How the check went: every requirement met, only optional ones not, or a required one not. */
 export type CheckOutcome = "pass" | "warn" | "fail"
 
 export type LogLevel = "INFO" | "WARN" | "ERROR"
@@ -135,10 +104,6 @@ export interface LogEntry {
 
 const MAX_QUOTED_OUTPUT = 200
 
-/**
- * How many lines of a broken tool's output its error quotes. A wrapper such
- * as a mise shim prints the cause first and a generic hint last.
- */
 const MAX_QUOTED_ERROR_LINES = 3
 
 const quoted = (line: string): string =>
@@ -155,11 +120,6 @@ function evaluate(tool: Tool, path: string, version: string | undefined): ToolRe
     : { status: "wrongVersion", tool, path, version }
 }
 
-/**
- * The result for `tool` from where the lookup found it (undefined when it
- * isn't on PATH) and how its version command went (undefined when the
- * check does not read its version).
- */
 export function checkTool(
   tool: Tool,
   path: string | undefined,
@@ -189,8 +149,6 @@ export function checkTool(
         },
       }
     case "Ran": {
-      // Checked before the version is read: a failing wrapper can print a
-      // version number in its error, such as mise's "mise use -g az@2.85.0".
       if (probe.exitCode !== 0)
         return { result: { status: "broken", tool, path, error: failedProbe(command, probe) } }
       const version = extractVersion(probe.lines.join("\n")) ?? undefined
@@ -225,7 +183,6 @@ function failedProbe(
 const foundNames = (results: ReadonlyArray<ToolResult>): ReadonlySet<string> =>
   new Set(results.filter(({ status }) => status === "found").map(({ tool }) => tool.name))
 
-/** The requirements the check didn't meet: it found none of their tools. */
 export function unmetRequirements(
   list: ToolList,
   results: ReadonlyArray<ToolResult>,
@@ -236,18 +193,12 @@ export function unmetRequirements(
   )
 }
 
-/** A required requirement not met fails the check; only optional ones not met make it a warning. */
 export function checkOutcome(list: ToolList, results: ReadonlyArray<ToolResult>): CheckOutcome {
   const unmet = unmetRequirements(list, results)
   if (unmet.some((requirement) => !isOptional(requirement))) return "fail"
   return unmet.length > 0 ? "warn" : "pass"
 }
 
-/**
- * The tool the check found in place of `result`'s, when it didn't find
- * that one but found another of its `anyOf` list: `gh`, for a `glab` that
- * isn't installed. Undefined otherwise.
- */
 function foundInstead(
   list: ToolList,
   result: ToolResult,
@@ -263,11 +214,6 @@ function foundInstead(
     : toolsOf(requirement).find(({ name }) => found.has(name))
 }
 
-/**
- * A log line for one tool's result. `instead` is the tool of its `anyOf`
- * list that was found in its place, if any: then the runbook doesn't need
- * it, and its problem is only information.
- */
 function describeResult(result: ToolResult, instead: Tool | undefined): LogEntry {
   const { tool } = result
   const needs = tool.version === undefined ? "" : ` (needs ${tool.version})`
@@ -302,7 +248,6 @@ function describeResult(result: ToolResult, instead: Tool | undefined): LogEntry
   }
 }
 
-/** The check's log: each tool's result and its note, in order, then the summary. */
 export function checkLog(
   list: ToolList,
   checked: ReadonlyArray<CheckedTool>,
@@ -312,7 +257,6 @@ export function checkLog(
     ...checked.flatMap(({ result, note }): LogEntry[] => {
       const instead = foundInstead(list, result, results)
       const described = describeResult(result, instead)
-      // describeResult gives a broken tool's error its first line; a log line is one line.
       const [, ...more] = result.status === "broken" ? result.error.split("\n") : []
       const printedLines = more.map((line) => ({ level: described.level, text: `  ${line}` }))
       const noteLevel: LogLevel = result.status === "found" || instead ? "INFO" : "WARN"
@@ -337,7 +281,6 @@ function requirementNames(requirements: ReadonlyArray<Requirement>, markOptional
     .join(", ")
 }
 
-/** The check's last log line, which sums up its results: a failed or warning check's message too. */
 export function summary(list: ToolList, results: ReadonlyArray<ToolResult>): LogEntry {
   const unmet = unmetRequirements(list, results)
   const outcome = checkOutcome(list, results)
@@ -364,12 +307,6 @@ export function summary(list: ToolList, results: ReadonlyArray<ToolResult>): Log
   }
 }
 
-/**
- * The outputs a passing or warning check gives, every one `toolOutputs`
- * declares: `<key>_path`, where the tool is; and for a tool whose version
- * it reads, `<key>_version`, the version it read, and `<key>_error`, how
- * its version command failed. Each is empty where it does not apply.
- */
 export function checkOutputs(
   results: ReadonlyArray<ToolResult>,
 ): ReadonlyArray<readonly [string, string]> {

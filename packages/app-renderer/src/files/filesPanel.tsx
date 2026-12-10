@@ -1,33 +1,3 @@
-/**
- * The Files panel beside the runbook, and the divider between them:
- *
- * - From 1250px wide the panel stands beside the runbook's pane. It starts
- *   hidden and shows itself once the session has generated files, until
- *   the person hides it ("Hide files workspace"); "Show generated files",
- *   a "<>" beside the runbook's card, brings it back. Narrower, a toggle
- *   shows the runbook ("Markdown") or the panel ("Code") (app.css). The
- *   palette's Show or Hide generated files does whichever the layout calls
- *   for (`GeneratedFilesShown`), and its moves to a place in the runbook
- *   show the runbook first (`revealRunbook`).
- * - The divider drags the runbook's width once a press moves past
- *   `DRAG_THRESHOLD`, an arrow key moves it 16px, a click leaves it, and a
- *   double-click gives the layout's width back. The width is the engine's
- *   `Settings.runbookWidth`, asked for in turn (`Following.keepWidth`): the
- *   window shows the width it asked for until the engine answers, and
- *   keeps none.
- * - The panel shows the session's generated folder as the engine reads it
- *   (`GetGeneratedFiles`): its path, which a button copies, a tree of its
- *   files, folders collapsed at first, and each file's text.
- * - Each generated file changed since the person reviewed it is marked, as
- *   the engine says (review.ts), until they review it: by Dismiss on its
- *   card or Dismiss all, or by picking another file once it was picked.
- * - Once a block registers a repository (`GetRepositories`), the panel
- *   shows itself as for files, and switches to the Repository context
- *   (repository.tsx): its All files tab first, and its Changed files
- *   (`GetRepositoryChanges`) once changes appear in it. With generated
- *   files too, "Repository" and "Generated files N" switch between the
- *   two.
- */
 import { CheckIcon, Code, PanelRightClose } from "lucide-react"
 import { Effect } from "effect"
 import { flushSync } from "react-dom"
@@ -74,13 +44,8 @@ import { colouredFiles } from "./syntax.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
 import { clampWidth, DRAG_THRESHOLD, type Held, keyedWidth, shownWidth } from "./width.ts"
 
-/**
- * Where the panel stands beside the runbook, as theme.css's --breakpoint-lg,
- * which app.css's media queries repeat, has it.
- */
 const WIDE = "(width >= 1250px)"
 
-/** The window's media query for `WIDE`: a page with none, as jsdom, counts as wide. */
 const wideQuery = () => globalThis.window.matchMedia?.(WIDE)
 
 const followWidth = (changed: () => void) => {
@@ -91,14 +56,9 @@ const followWidth = (changed: () => void) => {
 
 const isWide = () => wideQuery()?.matches ?? true
 
-/** "1 file generated", "3 files generated". */
 export const countText = (count: number): string =>
   `${count} ${count === 1 ? "file" : "files"} generated`
 
-/**
- * The runbook's pane, `children`, with the Files panel beside it, for the
- * session `session` the engine follows.
- */
 export function FilesSplit({
   engine,
   session,
@@ -106,7 +66,6 @@ export function FilesSplit({
 }: {
   readonly engine: EngineClient
   readonly session: SessionId
-  /** The runbook's pane: the window's scroller, `.app-main`. */
   readonly children: ReactNode
 }) {
   const { live, settings, keepWidth } = useContext(FollowingContext)
@@ -123,7 +82,6 @@ export function FilesSplit({
   const selectWidth = () => settings.get()?.runbookWidth ?? null
   const saved = useSyncExternalStore(settings.subscribe, selectWidth, selectWidth)
   const [held, setHeld] = useState<Held | undefined>(undefined)
-  // Undefined until the person shows or hides the panel: then it shows itself once there are files or a repository.
   const [chosen, setChosen] = useState<boolean | undefined>(undefined)
   const [narrow, setNarrow] = useState<"runbook" | "files">("runbook")
   const hasFiles = read._tag === "Read" && read.generated.files.length > 0
@@ -137,15 +95,12 @@ export function FilesSplit({
       if (wide) setChosen(!shown)
       else setNarrow(narrow === "files" ? "runbook" : "files")
     },
-    // At once, so a move that follows scrolls a runbook on screen.
     revealRunbook: () => flushSync(() => setNarrow("runbook")),
   })
 
   const save = (next: number | null) => {
     const asked: Held = { _tag: "Asked", width: next }
     setHeld(asked)
-    // Once the engine answered, the settings say what it holds: this ask's
-    // width goes, and a width a later drag or ask holds stays.
     Effect.runFork(
       Effect.ensuring(
         keepWidth(next),
@@ -186,7 +141,6 @@ export function FilesSplit({
       >
         <Code aria-hidden />
       </button>
-      {/* App chrome, as the header is: find in page doesn't match its labels. */}
       <div
         className="files-narrow-toggle"
         role="group"
@@ -208,16 +162,11 @@ export function FilesSplit({
   )
 }
 
-/** The pane's width and the split's, from the divider's siblings, as a drag or key starts from them. */
 const measured = (divider: HTMLElement) => ({
   pane: divider.previousElementSibling?.getBoundingClientRect().width ?? 0,
   split: divider.parentElement?.clientWidth ?? 0,
 })
 
-/**
- * The divider. `onLive` shows a width as it is dragged, `onSave` asks the
- * engine to keep one (null: the layout's own).
- */
 function Divider({
   width,
   onLive,
@@ -232,7 +181,6 @@ function Divider({
         readonly x: number
         readonly pane: number
         readonly split: number
-        /** The width dragged to: absent while the press is a click. */
         readonly width?: number
       }
     | undefined
@@ -245,7 +193,6 @@ function Divider({
   const move = (event: PointerEvent<HTMLDivElement>) => {
     if (drag === undefined) return
     const dx = event.clientX - drag.x
-    // A click until it moves past the threshold, then a drag, back within it too.
     if (drag.width === undefined && Math.abs(dx) <= DRAG_THRESHOLD) return
     const dragged = clampWidth(drag.pane + dx, drag.split)
     setDrag({ ...drag, width: dragged })
@@ -256,13 +203,9 @@ function Divider({
     setDrag(undefined)
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId)
-    // A click leaves the width as it was.
     if (drag.width !== undefined) onSave(drag.width)
   }
-  // The browser took the pointer back: the width last dragged to is kept.
-  // Losing the pointer capture (lostpointercapture) doesn't end a drag: on
-  // the Linux CI runner the X server releases it mid-drag with a move at
-  // its own pointer, and the drag goes on to its release.
+  // Workaround: Xvfb drops pointer capture mid-drag, so lostpointercapture doesn't end a drag.
   const cancel = () => {
     if (drag === undefined) return
     setDrag(undefined)
@@ -297,7 +240,6 @@ function Divider({
 
 type Context = "repository" | "generated"
 
-/** The panel itself: its header, and what the window has of the repository and the generated folder. */
 export function FilesPanel({
   engine,
   session,
@@ -310,24 +252,17 @@ export function FilesPanel({
   readonly engine: EngineClient
   readonly session: SessionId
   readonly read: GeneratedRead
-  /** The person reviewed these generated files (`GeneratedStore.review`). */
   readonly onReview: (files: ReadonlyArray<ReviewedFile>) => void
   readonly repositories: RepositoriesRead
-  /** Shows another of the session's repositories (`RepositoriesStore.choose`). */
   readonly onChoose: (block: Repository["block"]) => void
   readonly onHide: () => void
 }) {
-  // Undefined until the person picks one: the repository, once there is one.
   const [chosen, setChosen] = useState<Context | undefined>(undefined)
   const [tab, setTab] = useState<Tab>("all")
-  // What scrolls: the generated files review as the person scrolls past them.
   const [scroller, setScroller] = useState<HTMLElement | null>(null)
   const generated = read._tag === "Read" ? read.generated.files.length : 0
   const changed = read._tag === "Read" && read.generated.files.some(({ review }) => review)
   const repository = repositories._tag === "Read" ? repositories.shown : undefined
-  // Changes appearing in the repository shown show them: its Changed files,
-  // in the Repository context. A read that is out or failed changes
-  // nothing.
   const total = repository?.changes._tag === "Read" ? repository.changes.changes.total : undefined
   const [seenTotal, setSeenTotal] = useState(0)
   if (total !== undefined && total !== seenTotal) {
@@ -337,7 +272,6 @@ export function FilesPanel({
       setChosen("repository")
     }
   }
-  // Without a repository, the generated files show whatever this says.
   const context: Context = generated === 0 ? "repository" : (chosen ?? "repository")
   return (
     <aside className="files-panel" aria-label="Files" ref={setScroller}>
@@ -434,7 +368,6 @@ function FilesRead({
   }
 }
 
-/** "A" or "M" after a changed file's name in the tree; a dot after a folder holding one. */
 function Mark({ review }: { readonly review: GeneratedReview | undefined }) {
   return review === undefined ? (
     <i className="files-dot" aria-hidden />
@@ -452,20 +385,15 @@ function Generated({
 }: {
   readonly generated: GeneratedFiles
   readonly onReview: (files: ReadonlyArray<ReviewedFile>) => void
-  /** The panel, which scrolls the files. */
   readonly scroller: HTMLElement | null
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [selected, setSelected] = useState<string | undefined>(undefined)
-  // What the person folded or opened, by path; the rest start open, or
-  // folded past FOLD_CARDS_OVER files.
   const [cards, setCards] = useState<ReadonlyMap<string, boolean>>(new Map())
   const folded = (path: string) => cards.get(path) ?? generated.files.length > FOLD_CARDS_OVER
   const tree = treeOf(generated.files.map(({ path }) => path))
   const byPath = new Map(generated.files.map((file) => [file.path, file]))
   const order = filesInTreeOrder(tree)
-  // The open cards that colour their text, within the page's total, each
-  // read of the files a page (syntax.tsx).
   const coloured = colouredFiles(
     order.flatMap((path) => {
       const content = byPath.get(path)?.content
@@ -487,9 +415,6 @@ function Generated({
         return file?.review === undefined ? [] : [reviewedOf(file)]
       }),
     )
-  // Scrolling down past a changed file reviews it: past its last change, or
-  // its card when the engine gives no lines. Many changes then take no
-  // Dismiss each. A folded card shows no change, so it reviews none.
   useUserScrolls(scroller, (scroll) => {
     if (scroller === null || marks.size === 0) return
     const top = scroller.getBoundingClientRect().top - scroller.scrollTop
@@ -513,13 +438,9 @@ function Generated({
   }
   const pick = (node: TreeNode) => {
     if (node._tag === "Folder") return toggle(node.path)
-    // The file picked before counts as reviewed, as it is now: what changed
-    // in it while it was picked too.
     if (selected !== undefined && selected !== node.path) review([selected])
     setSelected(node.path)
-    // A folded card opens, drawn before the scroll, so it lands on its text.
     if (folded(node.path)) flushSync(() => setCards(new Map(cards).set(node.path, false)))
-    // A modified file shows from its first change.
     const first = firstChange(marks.get(node.path))
     const to =
       (first === undefined ? null : document.getElementById(lineId(cardId(node.path), first))) ??
@@ -530,7 +451,6 @@ function Generated({
     <>
       <section className="files-generated" data-testid="filetree-generated">
         <p className="files-count">
-          {/* Its own element: the count's words stay whole beside the marks'. */}
           <span className="files-count-text">{countText(generated.files.length)}</span>
           {marks.size > 0 ? (
             <>
@@ -555,7 +475,6 @@ function Generated({
             {`The folder holds more files: the panel lists the first ${generated.files.length}.`}
           </p>
         ) : null}
-        {/* The engine makes it in the session's own folder (packages/core/src/engine/roots.ts). */}
         <FolderPath folder={generated.folder} within="session" />
         <FileTree
           label="Generated files"
@@ -585,19 +504,9 @@ function Generated({
           )
         })}
       </section>
-      {/* Room below the files while some are left to review, so the last of
-        them can be scrolled past the panel's top too. */}
       {marks.size > 0 ? <div className="files-review-room" aria-hidden /> : null}
     </>
   )
 }
 
-/**
- * The id of a generated file's card, which a tree item scrolls to. An id is
- * never drawn, so none needs a mark for a reader, and one keeps its text as
- * it is (a form's `${id}-${name}`) unless the page needs more of it. This one
- * writes the path as one line (`markedOneLine`): the guard
- * (scripts/author-text) reads each attribute for a character no one sees, and
- * a path may hold a tab or a line break, which an id can't.
- */
 const cardId = (path: string) => `generated-file-${markedOneLine(path)}`

@@ -1,4 +1,3 @@
-/** What a person reads when a command could not do what it was asked. */
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import type { CliFailure } from "./contract.ts"
 
@@ -6,7 +5,6 @@ export function describeFailure(failure: CliFailure): string {
   return markedInvisible(failureWords(failure))
 }
 
-/** The words, which quote a path or a name the person gave or a runbook holds as they are. */
 function failureWords(failure: CliFailure): string {
   switch (failure._tag) {
     case "NoRunbooks":

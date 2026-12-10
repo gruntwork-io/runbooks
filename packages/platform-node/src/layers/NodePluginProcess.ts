@@ -1,37 +1,3 @@
-/**
- * The plugin transport owner: the only code that starts a plugin binary.
- * It implements `PluginProcess` (`@runbooks/core/plugin/transport`) over
- * `node:child_process`, one JSON-RPC 2.0 message per line
- * (`plugin/base.schema.json`).
- *
- * - A plugin is found by kind and name among the pinned plugins, as the
- *   binary `runbooks-<kind>-<name>` in `binDir`. Each start copies it into
- *   a new folder in `runDir`, and runs the copy once its SHA-256 is the
- *   pinned one: a change to `binDir` during or after the copy cannot change
- *   what runs. The copy is made in one synchronous call (`copyWhole`), so
- *   that it is never open for writing while anything else in the process
- *   runs: Linux refuses to run a file held open for writing (ETXTBSY), as
- *   a child forked meanwhile holds it. It runs with no shell and only the
- *   environment it is given. The folder is removed when the session's scope
- *   closes, after the plugin is stopped.
- * - `configure` goes first, with `PROTOCOL_VERSION`, the caller and each
- *   method's limit, and its answer must name the same version.
- * - Responses are matched to requests by id, and notifications to their
- *   request's stream. Every message is parsed against its schema.
- * - Every call has the timeout `configure` named for its method, and a
- *   method the protocol does not list cannot be called. `LIMITS` caps a
- *   line either way, the standard error kept, a stream's items, and the
- *   bytes a stream holds for its reader.
- * - One reader takes standard output for every call, and never waits on a
- *   stream's reader: a stream holds what its reader has not taken, up to
- *   `LIMITS.maxStreamBytes`, and past that the session ends.
- * - Ending a session closes standard input, waits `LIMITS.exitGraceMillis`
- *   for the plugin to exit, then kills its process group: the plugin and
- *   whatever it started. On Windows only the plugin itself is killed.
- * - Standard output ending ends the session: `PluginExited` once the plugin
- *   exits, or `PluginProtocolViolation` if it is still running
- *   `LIMITS.exitGraceMillis` later.
- */
 import { type ChildProcessByStdio, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
@@ -96,25 +62,12 @@ import {
 import { bugInRunbooks } from "@runbooks/core/errors/bug"
 
 export interface PluginProcessConfig {
-  /** The folder the binaries are in: `resources/bin`. */
   readonly binDir: string
-  /**
-   * Where a start copies the binary it runs: a folder only this user can
-   * write, on a filesystem that allows running programs. The first start
-   * makes it, owner-only, if it is not there. Each start makes its own
-   * folder in it, removed when the session ends.
-   */
   readonly runDir: string
   readonly platform: Platform
-  /** The pinned plugins, from `resources/plugins.lock`. */
   readonly plugins: ReadonlyArray<PluginEntry>
-  /** The calling app and its version, sent in `configure`: runbooks/0.31.0. */
+  /** The calling app and its version, sent in configure: runbooks/<version>. */
   readonly caller: string
-  /**
-   * What the person can do when a binary is not there or is not the pinned
-   * one, a sentence, as `BoilerplateCli.whenMissing`: `PluginNotInstalled`
-   * and `PluginHashMismatch` carry it.
-   */
   readonly whenMissing: string
 }
 
@@ -135,20 +88,9 @@ export const nodePluginProcess = (config: PluginProcessConfig): Layer.Layer<Plug
 
 const isWindows = (platform: Platform) => platform.startsWith("windows-")
 
-/**
- * The file a plugin is released as: `runbooks-credential-aws`, with `.exe`
- * on Windows. Only this file may write such a name; a lint holds the rest of
- * the packages to that, so nothing else can start a plugin.
- */
 export const binaryName = (kind: PluginKind, name: string, platform: Platform) =>
   `runbooks-${kind}-${name}${isWindows(platform) ? ".exe" : ""}`
 
-/**
- * Copies the pinned binary into a new folder in `runDir`, and returns the
- * copy's path once its SHA-256 is the pinned one. The folder is removed
- * when `scope` closes: at once when the open fails, and after the plugin
- * is stopped when the session ends.
- */
 const verify = (
   config: PluginProcessConfig,
   kind: PluginKind,
@@ -170,7 +112,7 @@ const verify = (
     if (expected === undefined) return yield* notInstalled
     const spawnFailed = (error: Error) => new PluginSpawnFailed({ plugin, message: error.message })
     const folder = yield* makeRunFolder(config.runDir).pipe(Effect.mapError(spawnFailed))
-    // Added before `start` adds the stop, so it runs after it: Windows cannot remove a running program.
+    // Added before start's stop, so it runs after it: Windows can't remove a running program.
     yield* Scope.addFinalizer(scope, removeFolder(folder))
     const copy = path.join(folder, name)
     yield* copyWhole(binary, copy).pipe(
@@ -186,10 +128,6 @@ const verify = (
     return copy
   })
 
-/**
- * A new folder in `runDir`, which only this user can open (0700 on POSIX).
- * `runDir` and any parent it lacks are made first, the same.
- */
 const makeRunFolder = (runDir: string): Effect.Effect<string, Error> =>
   Effect.callback((resume) => {
     mkdir(runDir, { recursive: true, mode: 0o700 }, (made) => {
@@ -200,29 +138,17 @@ const makeRunFolder = (runDir: string): Effect.Effect<string, Error> =>
     })
   })
 
-/** Removes a start's folder. One that cannot be removed stays, as it would after a crash. */
 const removeFolder = (folder: string): Effect.Effect<void> =>
   Effect.callback((resume) => {
     rm(folder, { recursive: true, force: true }, () => resume(Effect.void))
   })
 
-/** Why a copy failed: reading `binDir`'s file, or writing the copy. */
 interface CopyFailed {
   readonly stage: "read" | "write"
   readonly error: Error
 }
 
-/**
- * Copies `from` to the new file `to`, owner-only (0700; it must not exist
- * yet), in one synchronous call: the copy's descriptor is open and closed
- * before any other callback of the process runs, so nothing the process
- * forks can hold it. A copy made over many turns of the event loop is open
- * for writing in each, and a script another block starts then, or another
- * plugin's start, forks a child that holds the descriptor until it runs its
- * own program: Linux refuses to run `to` meanwhile (ETXTBSY), whatever
- * name the bytes were written under. It blocks for the copy, which the
- * kernel makes without reading the file into the process.
- */
+/** Linux won't exec a file open for writing (ETXTBSY), and a child forked mid-copy holds it. */
 const copyWhole = (from: string, to: string): Effect.Effect<void, CopyFailed> =>
   Effect.try({
     try: () => {
@@ -230,16 +156,11 @@ const copyWhole = (from: string, to: string): Effect.Effect<void, CopyFailed> =>
       chmodSync(to, 0o700)
     },
     catch: (thrown): CopyFailed => ({
-      // `from` is read when it is gone, as `to`'s folder was just made.
       stage: existsSync(from) ? "write" : "read",
       error: thrown instanceof Error ? thrown : new Error(String(thrown)),
     }),
   })
 
-/**
- * The SHA-256 of the file `file`, read in pieces. A file read is no file
- * held for writing: the copy it hashes is the copy that runs.
- */
 const hashOf = (file: string): Effect.Effect<string, Error> =>
   Effect.callback((resume) => {
     const hash = createHash("sha256")
@@ -259,7 +180,6 @@ interface ChildExit {
   readonly signal: NodeJS.Signals | null
 }
 
-/** Starts the binary with no shell, as its own process group leader on POSIX. */
 const spawnChild = (
   plugin: string,
   binary: string,
@@ -283,10 +203,7 @@ const spawnChild = (
         Deferred.doneUnsafe(exited, Exit.succeed({ code, signal })),
       )
       child.once("spawn", () => resume(Effect.succeed(child)))
-      // A spawn that fails reports here, once. Later errors (a kill that
-      // fails) have nothing to change: the exit or the kill's fallback does.
       child.on("error", failed)
-      // A write after the plugin exited fails here; its exit ends the session.
       child.stdin.on("error", () => {})
     } catch (error) {
       failed(error)
@@ -306,7 +223,6 @@ const start = <K extends string, P, C>(
     type SessionError = PluginTransportError | PluginRemoteError<K>
     const windows = isWindows(config.platform)
     const limits = callTimeoutsOf(protocol)
-    /** A method's limit, as `configure` told the plugin. A method the protocol does not list is a bug in its client. */
     const limitOf = (method: string): Effect.Effect<number> => {
       const limit = Object.hasOwn(limits, method) ? limits[method] : undefined
       return limit === undefined
@@ -319,9 +235,7 @@ const start = <K extends string, P, C>(
     interface Pending {
       readonly method: string
       readonly timer: Fiber.Fiber<void>
-      /** Delivers the result. A failure has failed the request's caller, and ends the session. */
       readonly result: (raw: unknown) => Effect.Effect<void, PluginTransportError>
-      /** The notification method of a stream, and how its params, from a line of `bytes`, reach the stream. */
       readonly notification: Option.Option<{
         readonly method: string
         readonly deliver: (
@@ -333,17 +247,13 @@ const start = <K extends string, P, C>(
     }
     const pending = new Map<number, Pending>()
     let nextId = 1
-    /** Set once standard input closes: nothing more is written. */
     let closing = false
-    /** Fails with what ended the session. */
     const over = yield* Deferred.make<never, PluginTransportError>()
     let stderr = Buffer.alloc(0)
-    /** Whether the plugin wrote more standard error than `stderr` keeps. */
     let stderrCut = false
 
     const violation = (message: string) => new PluginProtocolViolation({ plugin, message })
 
-    /** The standard error kept, from the first whole character. */
     const stderrText = () => {
       let from = 0
       while (from < stderr.length && ((stderr[from] ?? 0) & 0xc0) === 0x80) from++
@@ -360,7 +270,7 @@ const start = <K extends string, P, C>(
       })
 
     let killed = false
-    /** Kills once: a group that has gone may come back as another with the same id. */
+    /** Kills once: a gone group's id may come back as another group's. */
     const killTree = Effect.sync(() => {
       const pid = child.pid
       if (pid === undefined || killed) return
@@ -373,10 +283,6 @@ const start = <K extends string, P, C>(
       }
     })
 
-    /**
-     * Closes standard input. Nothing more is written, and nothing more read
-     * is answered: the plugin stops, and its exit ends the session.
-     */
     const closeInput = Effect.sync(() => {
       closing = true
       child.stdin.end()
@@ -389,7 +295,6 @@ const start = <K extends string, P, C>(
       return yield* Deferred.await(exited).pipe(Effect.timeoutOption(LIMITS.exitGraceMillis))
     })
 
-    /** Ends the session with `error`: every open call fails with it, and the plugin stops. */
     const end = (error: PluginTransportError): Effect.Effect<void> =>
       Effect.gen(function* () {
         if (Deferred.isDoneUnsafe(over)) return
@@ -402,7 +307,6 @@ const start = <K extends string, P, C>(
         if (!stopped) yield* Effect.forkIn(stop, scope)
       })
 
-    /** Takes a request off the open ones, when its answer has come. */
     const settle = (id: number): Effect.Effect<Option.Option<Pending>> =>
       Effect.gen(function* () {
         const entry = pending.get(id)
@@ -412,11 +316,7 @@ const start = <K extends string, P, C>(
         return Option.some(entry)
       })
 
-    /**
-     * A caller stopped waiting before the answer. The protocol cancels a
-     * call only by closing standard input, so the session ends when the
-     * plugin exits.
-     */
+    /** The plugin protocol has no cancel: only closing standard input stops a call. */
     const cancel = (id: number) =>
       Effect.gen(function* () {
         if (Option.isNone(yield* settle(id)) || closing) return
@@ -444,7 +344,6 @@ const start = <K extends string, P, C>(
         violation(`${what} does not match its schema`),
       )
 
-    /** One line of the plugin's standard output, `bytes` long. A failure ends the session. */
     const handle = (line: string, bytes: number): Effect.Effect<void, PluginTransportError> =>
       Effect.gen(function* () {
         if (closing) return
@@ -464,7 +363,6 @@ const start = <K extends string, P, C>(
           const notification = yield* decodeOr(Notification, message, "a notification")
           const { request } = notification.params
           const entry = typeof request === "number" ? pending.get(request) : undefined
-          // The method and the request are the plugin's, so neither is quoted.
           if (entry === undefined) {
             return yield* violation("a notification names a request that is not open")
           }
@@ -481,7 +379,6 @@ const start = <K extends string, P, C>(
         }
         if ("error" in message) {
           const response = yield* decodeOr(ErrorResponse, message, "an error response")
-          // The plugin's message is not quoted: it may echo what it could not read.
           if (response.id === null) {
             return yield* violation("the plugin could not read a request")
           }
@@ -506,7 +403,6 @@ const start = <K extends string, P, C>(
         return entry.value
       })
 
-    /** Registers a request and writes it. The request's own timer ends the session if it outlives it. */
     const send = (
       method: string,
       params: unknown,
@@ -531,12 +427,9 @@ const start = <K extends string, P, C>(
 
     const encode = <A>(method: Method<A, unknown>, params: A) =>
       Schema.encodeUnknownEffect(method.params)(params).pipe(
-        // The params are typed: one that fails its own schema is a bug here,
-        // and the schema's message could quote a secret field.
         Effect.catch(() => bugInRunbooks(`the params of ${method.name} do not match their schema`)),
       )
 
-    /** A call whose result is decoded by `decode`. */
     const request = <R>(
       method: string,
       params: unknown,
@@ -574,17 +467,12 @@ const start = <K extends string, P, C>(
         Effect.gen(function* () {
           const timeoutMillis = yield* limitOf(method.name)
           const encoded = yield* encode(method, params)
-          // Unbounded, so an offer never waits: `deliver` refuses a notification
-          // past `LIMITS.maxStreamItems` (10,000), and `held` bounds the bytes.
-          // A notification keeps its line's bytes; the result, the last item,
-          // has none to give back.
           const items = yield* Queue.unbounded<
             | { readonly _tag: "Notification"; readonly params: N; readonly bytes: number }
             | { readonly _tag: "Result"; readonly result: R },
             SessionError | Cause.Done
           >()
           let count = 0
-          /** Bytes of the notifications in `items`, each counted as its line. */
           let held = 0
           const id = yield* send(method.name, encoded, timeoutMillis, {
             notification: Option.some({
@@ -623,7 +511,6 @@ const start = <K extends string, P, C>(
               ),
             fail: (error) => Effect.asVoid(Queue.fail(items, error)),
           })
-          // One item a pull, so `held` drops only as the reader takes each.
           const take = Effect.map(Queue.take(items), (taken): StreamItem<N, R> => {
             if (taken._tag === "Result") return taken
             held -= taken.bytes
@@ -635,7 +522,6 @@ const start = <K extends string, P, C>(
         }),
       )
 
-    /** Lines of standard output, each at most `LIMITS.maxLineBytes` bytes without its newline. */
     let line: Buffer[] = []
     let lineBytes = 0
     const lines = (chunk: Buffer): Effect.Effect<void, PluginTransportError> =>
@@ -658,7 +544,6 @@ const start = <K extends string, P, C>(
         }
       })
 
-    // Standard error: its last `LIMITS.maxStderrBytes` bytes, for `PluginExited`.
     const stderrDrained = yield* Stream.fromAsyncIterable(child.stderr, () => undefined).pipe(
       Stream.runForEach((chunk: Buffer) =>
         Effect.sync(() => {
@@ -671,8 +556,6 @@ const start = <K extends string, P, C>(
       Effect.forkIn(scope),
     )
 
-    // Standard output until it ends, then the plugin's exit ends the session.
-    // A plugin still running `LIMITS.exitGraceMillis` later ends it as a violation.
     yield* Stream.fromAsyncIterable(child.stdout, () => undefined).pipe(
       Stream.runForEach(lines),
       Effect.catch((error) => (error === undefined ? Effect.void : end(error))),
@@ -691,12 +574,12 @@ const start = <K extends string, P, C>(
       Effect.forkIn(scope),
     )
 
-    // Added after the readers, so it runs before the scope interrupts them.
+    // Finalizers run in reverse: added after the readers, this runs before they are interrupted.
     yield* Scope.addFinalizer(
       scope,
       Effect.gen(function* () {
         const exit = yield* stop
-        // A plugin still there after SIGKILL is stuck in the kernel: say it exited, with no code.
+        // A process that outlives SIGKILL is stuck in the kernel: it is said to exit, with no code.
         yield* end(exitedError(Option.getOrElse(exit, () => ({ code: null, signal: null }))))
       }),
     )

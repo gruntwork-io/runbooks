@@ -1,11 +1,3 @@
-/**
- * Whether a name is one git takes for a new branch: git's own rules for a
- * ref's name (`git check-ref-format`), and git's for a branch (not `-` at
- * the start, not `HEAD`), checked without running git, so a prop's name is
- * refused when the runbook opens and a typed one before any git runs.
- */
-
-/** Characters no ref name holds besides ASCII control characters and space. */
 const FORBIDDEN: ReadonlySet<string> = new Set(["~", "^", ":", "?", "*", "[", "\\"])
 
 const holdsForbidden = (name: string): boolean => {
@@ -16,7 +8,7 @@ const holdsForbidden = (name: string): boolean => {
   return false
 }
 
-/** Why `name` is no name for a new branch, or undefined when it is one. */
+/** git check-ref-format's rules for a ref, and git's for a branch: no leading `-`, not `HEAD`. */
 export const branchProblem = (name: string): string | undefined => {
   if (name === "") return "it is empty"
   if (name.startsWith("-")) return "it starts with -"

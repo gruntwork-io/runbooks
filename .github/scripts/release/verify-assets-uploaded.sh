@@ -2,14 +2,6 @@
 
 set -euo pipefail
 
-# Script to verify every local artifact made it onto the GitHub release,
-# retrying any upload that the best-effort upload pass dropped.
-# Usage: verify-assets-uploaded.sh <artifacts-directory>
-# Environment variables:
-#   VERSION: The version/tag to verify
-#   GH_TOKEN: GitHub token for authentication
-#   CLOBBER: Set to 'true' to overwrite existing assets during retry (default: false)
-
 readonly MAX_RETRIES=10
 
 function main {

@@ -1,6 +1,5 @@
 import type { SVGProps } from "react"
 
-/** GitHub's Invertocat (98×96), in the text's colour. */
 export function GitHubIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
   return (
     <svg
@@ -16,7 +15,6 @@ export function GitHubIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
   )
 }
 
-/** GitLab's tanuki (256×236), in the text's colour. */
 export function GitLabIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
   return (
     <svg

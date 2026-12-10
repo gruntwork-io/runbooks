@@ -11,12 +11,6 @@ function PopoverTrigger({ ...props }: React.ComponentProps<typeof PopoverPrimiti
   return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
 }
 
-/**
- * A popover's content, drawn at the end of the page's body, outside the box
- * that holds its trigger. It is not modal, as Radix's isn't unless asked:
- * a modal one locks the page's scroll with a `<style>` element, which the
- * window's CSP refuses.
- */
 function PopoverContent({
   className,
   align = "center",

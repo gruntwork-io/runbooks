@@ -1,43 +1,23 @@
-/**
- * Conditional fields: a variable's `x-show-when`.
- *
- * A variable with `x-show-when: { OtherVar: value | [values] }` shows only
- * while every condition holds. A hidden one isn't asked for: it isn't
- * validated, and the block uses its default instead of what was entered
- * before it was hidden. The engine's form decides which fields count with
- * this module, and the boilerplate reader checks the conditions with it.
- */
-
 import { type Field, optionsOf } from "@runbooks/blocks-core/form"
 import { said } from "./said.ts"
 
-/** The values each variable a field depends on must have for it to show, by variable name. */
 type ShowWhen = Record<string, string[]>
 
-/** The parts of a field `showsOf` reads. */
 export interface ShowWhenVariable {
   readonly name: string
   readonly showWhen?: Readonly<Record<string, readonly string[]>>
 }
 
-/** The values a field lists in its config, an enum's or a multi-select list's; none from an output. */
 const listedValues = (field: Field): ReadonlyArray<string> | undefined => {
   const options = optionsOf(field)
   return options?._tag === "Listed" ? options.values : undefined
 }
 
-/** A condition's value as the field's value is compared with it. */
 const conditionValue = (value: unknown): string | undefined =>
   typeof value === "string" || typeof value === "number" || typeof value === "boolean"
     ? String(value)
     : undefined
 
-/**
- * Parse a variable's `x-show-when`: a mapping of variable names to a value, or
- * a list of values any of which matches. Values are compared as strings, so
- * `Enabled: true` matches a bool that is true. Returns undefined for no
- * conditions, and a problem for a malformed one.
- */
 export function parseShowWhen(raw: unknown): { showWhen?: ShowWhen; problem?: string } {
   if (raw === undefined || raw === null) return {}
   if (typeof raw !== "object" || Array.isArray(raw)) {
@@ -57,21 +37,12 @@ export function parseShowWhen(raw: unknown): { showWhen?: ShowWhen; problem?: st
   return Object.keys(showWhen).length > 0 ? { showWhen } : {}
 }
 
-/** Whether a field's value meets a condition. A list (a multi-select) does when any element does. */
 function meets(value: unknown, accepted: readonly string[]): boolean {
   if (Array.isArray(value)) return value.some((element) => meets(element, accepted))
   const compared = conditionValue(value)
   return compared !== undefined && accepted.includes(compared)
 }
 
-/**
- * Whether `x-show-when` shows each variable, decided when it is first
- * asked: a condition sees `valueOf` the variable it names, told whether
- * that variable is shown itself, so a caller gives a hidden one's default.
- * A condition naming a variable the form doesn't have doesn't hide the
- * field, and nor does a cycle: both are configuration errors
- * (`showWhenProblems`), and a field nobody can see would be lost silently.
- */
 export function showsOf<T extends ShowWhenVariable>(
   variables: readonly T[],
   valueOf: (variable: T, shown: boolean) => unknown,
@@ -98,10 +69,6 @@ export function showsOf<T extends ShowWhenVariable>(
   return isShown
 }
 
-/**
- * A configuration error in a field's `x-show-when`: the field it is on, the
- * condition at fault (none for a cycle), and what is wrong, naming the field.
- */
 export interface ShowWhenProblem {
   readonly variable: string
   readonly condition?: string
@@ -109,12 +76,6 @@ export interface ShowWhenProblem {
   readonly message: string
 }
 
-/**
- * The configuration errors in the form's `x-show-when` conditions: a
- * condition on a variable the form doesn't have, a value that isn't one of
- * the variable's options, and conditions that depend on each other in a
- * cycle, which is on the first variable in it.
- */
 export function showWhenProblems(variables: ReadonlyArray<Field>): ShowWhenProblem[] {
   const byName = new Map(variables.map((variable) => [variable.name, variable]))
   const problems: ShowWhenProblem[] = []

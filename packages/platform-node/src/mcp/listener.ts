@@ -1,24 +1,3 @@
-/**
- * The app's MCP endpoint while agent access is on: Streamable HTTP at
- * http://127.0.0.1:<port>/mcp (`MCP_PATH`), serving the tools over an
- * agent's engine client. Every request must:
- *
- * - arrive on the loopback address: it listens on 127.0.0.1 only;
- * - name that address in its Host header, so a web page can't reach it
- *   through DNS rebinding;
- * - carry no Origin header, so no web page in a browser can call it (MCP
- *   clients such as Claude Code send none);
- * - carry `Authorization: Bearer <token>`, the token the app made at launch;
- * - have a body of at most `MCP_LIMITS.maxRequestBytes`: a longer one is
- *   refused with 413, and the connection closed, once it says it is longer
- *   or grows past it.
- *
- * While it listens, `HEADERS_FILE` and `ENDPOINT_FILE` in the user data
- * folder hold the token, each readable by its owner only from the moment
- * it is created, and each whole whenever a reader finds it. They are
- * written once it listens, and removed before it stops. Stopping ends the
- * calls in flight.
- */
 import { randomUUID, timingSafeEqual } from "node:crypto"
 import fs from "node:fs/promises"
 import * as http from "node:http"
@@ -35,18 +14,13 @@ import { AgentEndpoint, ENDPOINT_FILE, HEADERS_FILE, MCP_LIMITS, MCP_PATH } from
 import { makeMcpServer } from "./tools.ts"
 
 export interface ListenOptions {
-  /** The port to listen on: `DEFAULT_PORT`, or 0 for any free one. */
   readonly port: number
-  /** The bearer token every request must carry. */
   readonly token: string
-  /** Sends each call's command: an agent's client. */
   readonly client: EngineClient
   readonly version: string
-  /** Where the endpoint's files go. */
   readonly userData: string
 }
 
-/** The port was taken, or the files could not be written. Nothing listens. */
 export class ListenFailed extends Data.TaggedError("ListenFailed")<{ readonly message: string }> {}
 
 function tokenMatches(header: string | undefined, token: string): boolean {
@@ -57,7 +31,6 @@ function tokenMatches(header: string | undefined, token: string): boolean {
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-/** Why a request is refused, as its status and message, or undefined to serve it. */
 export function refusal(
   request: Pick<http.IncomingMessage, "headers" | "url">,
   port: number,
@@ -77,7 +50,6 @@ export function refusal(
 const saysTooLarge = (request: http.IncomingMessage) =>
   Number(request.headers["content-length"] ?? 0) > MCP_LIMITS.maxRequestBytes
 
-/** The body, or undefined once it grows past `MCP_LIMITS.maxRequestBytes`: then it reads no more. */
 function readBody(request: http.IncomingMessage): Promise<Buffer | undefined> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
@@ -98,12 +70,10 @@ function readBody(request: http.IncomingMessage): Promise<Buffer | undefined> {
 const text = (response: http.ServerResponse, status: number, message: string) => {
   const headers: Record<string, string> = { "content-type": "text/plain" }
   if (status === 401) headers["www-authenticate"] = "Bearer"
-  // The body it refused is not read.
   if (status === 413) headers.connection = "close"
   response.writeHead(status, headers).end(message)
 }
 
-/** Serves a request `refusal` let through: it checks no token, host or origin itself. */
 async function answer(
   handler: McpHttpHandler,
   port: number,
@@ -121,13 +91,10 @@ async function answer(
       if (Array.isArray(value)) for (const one of value) headers.append(name, one)
       else if (value !== undefined) headers.set(name, value)
     }
-    // A client that goes away before its answer, as one that cancels a call
-    // does, ends the call.
     const gone = new AbortController()
     response.once("close", () => {
       if (!response.writableFinished) gone.abort()
     })
-    // `refusal` allows only MCP_PATH on this host and port.
     const answered = await handler.fetch(
       new Request(`http://127.0.0.1:${port}${MCP_PATH}`, {
         method: request.method ?? "GET",
@@ -137,7 +104,6 @@ async function answer(
       }),
     )
     response.writeHead(answered.status, Object.fromEntries(answered.headers.entries()))
-    // Pauses while the client is slow to read, and cancels the body if it goes away.
     if (answered.body === null) response.end()
     else await pipeline(Readable.fromWeb(answered.body as NodeReadableStream), response)
   } catch (error: unknown) {
@@ -146,10 +112,8 @@ async function answer(
   }
 }
 
-/** The address the listener binds: loopback, which nothing off this machine reaches. */
 const LOOPBACK = "127.0.0.1"
 
-/** Listens on LOOPBACK until the scope closes, which ends every call in flight. */
 const serve = (options: ListenOptions) =>
   Effect.acquireRelease(
     Effect.callback<
@@ -179,7 +143,6 @@ const serve = (options: ListenOptions) =>
     ({ close }) => neverRejects("closing the MCP listener", () => close()),
   )
 
-/** Each endpoint file, removed. */
 export const removeEndpointFiles = (userData: string): Effect.Effect<void> =>
   Effect.forEach(
     [HEADERS_FILE, ENDPOINT_FILE],
@@ -188,12 +151,6 @@ export const removeEndpointFiles = (userData: string): Effect.Effect<void> =>
     { discard: true },
   )
 
-/**
- * Writes `contents` to `file` whole: first to a new file beside it, its
- * owner's alone from the moment it exists, then renamed over `file`. A
- * reader finds the file that was there, or none, or this one, never part
- * of it.
- */
 const writePrivate = (file: string, contents: string) =>
   Effect.tryPromise({
     try: async () => {
@@ -212,17 +169,11 @@ const writePrivate = (file: string, contents: string) =>
 
 const encodeEndpoint = Schema.encodeSync(Schema.toCodecJson(AgentEndpoint))
 
-/**
- * Listens, then writes the endpoint's files, until the scope closes: then
- * the files go, and the listener stops. Gives where it listens.
- */
 export const listen = (
   options: ListenOptions,
 ): Effect.Effect<AgentEndpoint, ListenFailed, Scope.Scope> =>
   Effect.gen(function* () {
     const { server } = yield* serve(options)
-    // The address the server is bound to, not the one it was asked for, so
-    // the files name where it listens.
     const { address, port } = server.address() as AddressInfo
     const headers = { Authorization: `Bearer ${options.token}` }
     const endpoint: AgentEndpoint = { url: `http://${address}:${port}${MCP_PATH}`, headers }

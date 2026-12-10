@@ -27,12 +27,6 @@ import {
 } from "@runbooks/core/errors"
 import { canonicalizePath, isContainedInReal } from "../path-validation.ts"
 
-/**
- * How many entries a walk holds for its reader before it waits for the
- * reader to take some. A reader that copies each entry, as the copy from
- * $GENERATED_FILES does, is slower than the walk, so without a bound a
- * folder a script fills would sit in memory whole.
- */
 export const WALK_BUFFER = 256
 
 function mapReadError(err: unknown, filePath: string): FileNotFoundError | FileReadError {
@@ -42,22 +36,13 @@ function mapReadError(err: unknown, filePath: string): FileNotFoundError | FileR
   return new FileReadError({ path: filePath, cause: err })
 }
 
-/**
- * What a watch that failed with `err` fails with: one past the OS's limit on
- * file watches, by its code (ENOSPC, past Linux's `fs.inotify.max_user_watches`),
- * or any other.
- */
+/** Linux fails a watch past fs.inotify.max_user_watches with ENOSPC. */
 export const watchErrorOf = (err: unknown): FileWatchError | FileWatchLimitError =>
   Predicate.hasProperty(err, "code") && err.code === "ENOSPC"
     ? new FileWatchLimitError({ cause: err })
     : new FileWatchError({ cause: err })
 
-/**
- * At most `maxBytes` of the regular file at `filePath`, and whether it holds
- * more. It opens non-blocking, so a named pipe in its place fails the read
- * instead of waiting for a writer; then only a regular file is read. The
- * file system's `readFileUpTo` and the settings file read with it.
- */
+/** Opened with O_NONBLOCK: a named pipe's open would otherwise wait for a writer. */
 export async function readUpTo(filePath: string, maxBytes: number): Promise<FileHead> {
   const handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
   try {
@@ -78,13 +63,8 @@ export async function readUpTo(filePath: string, maxBytes: number): Promise<File
   }
 }
 
-/**
- * What a walk reads mid-walk when something has gone from under it: the
- * entry (ENOENT), or a folder on its path now a file (ENOTDIR).
- */
 const GONE: ReadonlySet<unknown> = new Set(["ENOENT", "ENOTDIR"])
 
-/** How a walk reads a folder: node:fs's promises, or a test's stand-in. */
 export interface WalkReader {
   readonly readdir: (
     dir: string,
@@ -93,21 +73,10 @@ export interface WalkReader {
   readonly lstat: (at: string) => Promise<{ readonly size: number }>
 }
 
-/**
- * The file system's `walk`, reading through `reader`. An entry removed while
- * the walk goes (a script's temporary file) is skipped: a file or folder
- * gone between its folder's read and its lstat, and a folder gone between
- * its lstat and its own read. So is what was in a folder replaced by a file
- * at either point (ENOTDIR). `dir` not there or not a folder, and any other
- * error, fail it.
- */
 export const walkFolder = (
   dir: string,
   reader: WalkReader = fs,
 ): Stream.Stream<WalkEntry, FileReadError> =>
-  // The walk runs in a fiber of the stream's own, so entries are pulled
-  // while it is still going. It holds up to WALK_BUFFER entries for the
-  // reader, and each offer past that waits for the reader to take some.
   Stream.callback<WalkEntry, FileReadError>(
     (queue) => {
       const read = <A>(evaluate: () => Promise<A>) =>
@@ -115,7 +84,6 @@ export const walkFolder = (
           try: evaluate,
           catch: (cause) => new FileReadError({ path: dir, cause }),
         })
-      /** What `evaluate` reads, or none when it, or a folder on its path, has gone. */
       const readIfThere = <A>(evaluate: () => Promise<A>) =>
         read(evaluate).pipe(
           Effect.map(Option.some),
@@ -131,9 +99,7 @@ export const walkFolder = (
         Effect.gen(function* () {
           for (const entry of entries) {
             const fullPath = path.join(currentDir, entry.name)
-            // lstat, not stat: entries are classified by their Dirent (so
-            // symlinks are neither files nor directories here), and following a
-            // dangling or looping link would fail the whole walk.
+            // lstat, not stat: stat follows a link, and a looping one (ELOOP) would fail the walk.
             const stat = yield* readIfThere(() => reader.lstat(fullPath))
             if (Option.isNone(stat)) continue
             yield* Queue.offer(queue, {
@@ -158,16 +124,8 @@ export const walkFolder = (
     { bufferSize: WALK_BUFFER, strategy: "suspend" },
   )
 
-/**
- * How many folders folderUse reads at once, and how many of each
- * one's files it stats at once: 8, so no more than 64 stats are in flight.
- * It measures 100,000 empty files in about 0.2 seconds spread over 100
- * folders, and 0.4 in one; one folder and one file at a time took about
- * 1.2, and 32 folders at once were no faster than 8.
- */
 export const MEASURE_POOL = 8
 
-/** How folderUse reads a folder: node:fs's promises, or a test's stand-in. */
 export interface FolderReader {
   readonly opendir: (
     dir: string,
@@ -175,24 +133,7 @@ export interface FolderReader {
   readonly lstat: (at: string) => Promise<{ readonly size: number }>
 }
 
-/**
- * What `dir` holds, all the way down: `bytes`, the sum of its files'
- * sizes, links counted as themselves, and `entries`, its files, folders and
- * links. It streams each folder (opendir), MEASURE_POOL folders at once,
- * each statting MEASURE_POOL files at once, so a wide folder or a deep one
- * holds no more than a path for each folder still to read. It stops once
- * either count is over its bound, at the first path too long to open
- * (`tooLong`), or once `signal` aborts, giving what it counted by then.
- * A folder not there yet holds nothing; an entry that goes while it is
- * walked (git renames its temporary files), or that it may not read,
- * counts as an entry of 0 bytes.
- *
- * Each folder and file is opened by its whole path: node:fs opens nothing
- * relative to an open folder, and changing the process's folder would move
- * every other caller's relative paths. So a path past the system's longest
- * (ENAMETOOLONG: 1,024 bytes on macOS, 4,096 on Linux) can't be read, and
- * the measure names it rather than count what is under it as nothing.
- */
+/** node:fs has no openat: a path past PATH_MAX (1,024 bytes macOS, 4,096 Linux) can't be read. */
 export async function folderUse(
   dir: string,
   bounds: FolderUse,
@@ -213,7 +154,6 @@ export async function folderUse(
     entries > bounds.entries ||
     tooLong !== undefined ||
     signal?.aborted === true
-  /** Notes `at`, the first path found too long to open, when `error` says so. */
   const noteTooLong = (at: string, error: unknown) => {
     if (Predicate.hasProperty(error, "code") && error.code === "ENAMETOOLONG") tooLong ??= at
   }
@@ -230,8 +170,7 @@ export async function folderUse(
         ),
       ),
     )
-    // Added after the wait: `bytes += await` would add to the count from
-    // before it, losing what other folders added meanwhile.
+    // `bytes += await` would read bytes before the wait, losing what other folders added meanwhile.
     for (const size of sizes) bytes += size
   }
   const read = async (folder: string) => {
@@ -242,7 +181,6 @@ export async function folderUse(
     if (listing === undefined) return
     let files: string[] = []
     try {
-      // Leaving the loop closes the folder.
       for await (const entry of listing) {
         entries++
         if (done()) return
@@ -308,8 +246,6 @@ const impl: FileSystemShape = {
     }) as Effect.Effect<Buffer, FileNotFoundError | FileReadError>,
 
   readFileRange: (filePath: string, start: number, end: number) =>
-    // Opened when the stream is run, and destroyed by the iterator's return
-    // when the stream ends early.
     Stream.suspend(() =>
       Stream.fromAsyncIterable<Uint8Array, FileNotFoundError | FileReadError>(
         createReadStream(filePath, { start, end }),
@@ -339,7 +275,7 @@ const impl: FileSystemShape = {
   stat: (filePath: string) =>
     Effect.tryPromise({
       try: async () => {
-        // As bigints: an index node may pass what a number holds exactly.
+        // As bigints: an index node number may pass Number.MAX_SAFE_INTEGER.
         const s = await fs.stat(filePath, { bigint: true })
         return {
           size: Number(s.size),
@@ -348,7 +284,6 @@ const impl: FileSystemShape = {
           mtime: s.mtime,
           // Node makes up permission bits on Windows from the read-only flag.
           mode: process.platform === "win32" ? Option.none() : Option.some(Number(s.mode) & 0o777),
-          // A system that gives no index node reports 0.
           identity: s.ino === 0n ? Option.none() : Option.some(`${s.dev}:${s.ino}`),
         }
       },
@@ -432,7 +367,6 @@ const impl: FileSystemShape = {
       catch: (cause) => new FileReadError({ path: filePath, cause }),
     }),
 
-  // It answers false, never fails, when a path cannot be resolved.
   isContainedInReal: (filePath: string, container: string) =>
     neverRejects("the check that a path is inside a folder", () =>
       isContainedInReal(filePath, container),
@@ -461,7 +395,6 @@ const impl: FileSystemShape = {
             watcher.on("add", handler("add"))
             watcher.on("change", handler("change"))
             watcher.on("unlink", handler("unlink"))
-            // Once chokidar has scanned what it watches: it reports each change after.
             watcher.on("ready", () => Queue.offerUnsafe(queue, { type: "ready" }))
             watcher.on("error", fail)
           } catch (err) {
@@ -469,7 +402,6 @@ const impl: FileSystemShape = {
           }
           return watcher
         }),
-        // A watcher that fails to close is left to the process's end: nothing a person can act on.
         (watcher) =>
           Effect.tryPromise({
             try: () => watcher?.close() ?? Promise.resolve(),

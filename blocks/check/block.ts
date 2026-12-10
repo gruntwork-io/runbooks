@@ -1,11 +1,3 @@
-/**
- * A script task (`@runbooks/core/domain/exec/scriptTask`), which says how the
- * script runs, as Command is. It runs a script that checks something,
- * written in its `command` prop or in the file its `path` names, and ends by
- * the script's exit code: 0 passes, 2 is a warning, any other fails
- * (`endWithExitCode`). A Check differs from a Command only in its words and
- * its `warnMessage`.
- */
 import { Schema } from "effect"
 import { defineTask, type ScriptSource } from "@runbooks/blocks-core/contract"
 import {
@@ -51,7 +43,6 @@ const CheckProps = Schema.Struct({
   ),
 }).check(oneScript)
 
-/** Its props, which `scripts` names so that they, not the script task props it shares, are the block's. */
 type CheckProps = typeof CheckProps.Type
 
 export const check = defineTask({
@@ -61,7 +52,6 @@ export const check = defineTask({
   props: CheckProps,
   children: { kind: "markdown" },
   references: { repository: "repository" },
-  // Nothing besides its script file, which the engine reads through `scripts`.
   runbookFiles: () => [],
   runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: CheckProps): ReadonlyArray<ScriptSource<CheckProps>> => scriptSources(p),
@@ -75,8 +65,7 @@ export const check = defineTask({
   run: runScript,
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this check:", file: "Run this check script:" }),
-  // The frame's status line has no ellipsis, as Command's "Running" has none.
-  // Its Reset is the one the window draws once a run has ended, as Command's is.
+  // The running label has no ellipsis: the frame adds none to its status line.
   labels: { run: "Check", running: "Checking", reset: "Reset" },
   shown: {
     props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],

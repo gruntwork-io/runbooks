@@ -1,17 +1,8 @@
-/*
- * The window's styles: Tailwind 4 with the theme and UI kit (packages/ui),
- * and the runbook prose's github-markdown.css, with the walk's classes
- * styled here. Vite builds this into a stylesheet the page links, which the
- * CSP's style-src 'self' allows; it allows no inline style but the one
- * Electron's <webview> puts in its shadow root (WEBVIEW_STYLE,
- * packages/app-main/src/contentSecurityPolicy.ts).
- */
 @import "tailwindcss" source("./");
 @import "../../ui/src/theme.css";
 @import "./github-markdown.css";
 @import "./find/find.css";
 @import "./files/syntax.css";
-/* The blocks' views (blocks/<name>/View.tsx) draw with Tailwind classes too. */
 @source "../../../blocks";
 
 @layer base {
@@ -23,37 +14,22 @@
 }
 
 @layer components {
-  /*
-   * The window: the title bar, then a pane that scrolls, holding the runbook
-   * in a card as tall as the pane at least. The card is `markdown-body`
-   * (runbook.tsx), so github-markdown.css draws its prose.
-   */
   .app {
     @apply flex h-full flex-col;
   }
-  /*
-   * The title bar (titleBar.tsx). The window has no frame, so it is dragged
-   * by the header, and by nothing in it a click or a hover is for: its
-   * buttons, a field, the runbook's name.
-   */
+  /* Electron's drag region takes the pointer from the page, so each control in it is no-drag. */
   .app-header {
     @apply relative z-10 flex min-h-16 w-full flex-none border-b border-border bg-bg-default p-4 font-semibold text-muted-foreground select-none;
     -webkit-app-region: drag;
   }
   .app-header :is(button, input, .title-bar-runbook-name),
-  /* The Header menu, and a tooltip, open over the header's bottom edge: the window takes no drag there. */
+  /* Electron's drag region ignores what is drawn over it: a popover over the header is no-drag. */
   [data-radix-popper-content-wrapper] {
     -webkit-app-region: no-drag;
   }
-  /* Past macOS's traffic lights, which sit inset in the header. Light on dark in the dark theme (logo.tsx). */
   .app-logo {
     @apply absolute top-1/2 left-20 h-8 w-auto -translate-y-1/2 text-[#160C56] dark:text-white;
   }
-  /*
-   * Between the logo and the Header menu, which on Windows and Linux sits
-   * beside the window's controls: a long runbook name fills the room
-   * between them, and is cut short.
-   */
   .title-bar-center {
     @apply mr-4 ml-24 flex min-w-0 flex-1 items-center justify-end gap-1.5 md:mx-60 md:justify-center;
   }
@@ -78,7 +54,6 @@
   .progress-count[data-finished] {
     @apply text-success;
   }
-  /* While a step is left, a button to the next one, as the title bar's other buttons are on hover. */
   button.progress-count {
     @apply -mx-1 cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-accent hover:text-foreground;
   }
@@ -91,11 +66,7 @@
   .progress-bar > div {
     @apply h-full bg-success transition-[width] duration-500 ease-out motion-reduce:transition-none;
   }
-  /*
-   * The Header menu (palette/headerMenu.tsx), at the header's right: on
-   * Windows and Linux clear of the window's controls, which Electron draws
-   * there, about 140px wide.
-   */
+  /* Clear of the window controls Electron's title bar overlay draws here on Windows and Linux. */
   .title-bar-menu {
     @apply hidden font-normal md:absolute md:top-1/2 md:right-40 md:block md:-translate-y-1/2;
   }
@@ -114,10 +85,6 @@
   .palette-key > kbd {
     @apply rounded border border-border bg-muted px-1 font-sans text-[10px] leading-4;
   }
-  /*
-   * A column, so the runbook's card grows into the room the session bar
-   * above it leaves, to the pane's foot: a short runbook's doesn't scroll.
-   */
   .app-main {
     @apply flex flex-1 flex-col overflow-y-auto px-4 pt-3 pb-3 dark:scheme-dark;
   }
@@ -134,10 +101,6 @@
     @apply text-muted-foreground;
   }
 
-  /*
-   * Centred, in the window's height less 5rem from its top: the room under
-   * the 4rem header, less 9rem at its foot, lifts it the 72px that takes.
-   */
   .welcome {
     @apply flex min-h-full max-w-lg flex-col justify-center px-6 pb-36;
   }
@@ -229,15 +192,7 @@
   .markdown-body .trust ul {
     @apply list-disc pl-5;
   }
-  /*
-   * What changed since: up to 20 paths of up to 1,024 characters, each
-   * wrapped (by the markdown's own `word-wrap: break-word`), in a box that
-   * scrolls, so the prompt's button stays in view.
-   * The box has padding because a path's chip reaches 0.4px below its line
-   * (its vertical padding, with the font's own height, is taller than the
-   * line): a box with none scrolls to that however short its list, and
-   * shows a scrollbar.
-   */
+  /* Padding takes a path chip's overhang below its line: with none, even a short list scrolls. */
   .markdown-body .trust .trust-since ul {
     @apply max-h-48 overflow-y-auto py-0.5;
   }
@@ -257,10 +212,6 @@
     @apply cursor-pointer;
   }
 
-  /*
-   * The walked markdown: github-markdown.css draws it. These are the parts the
-   * walk draws that markdown does not have.
-   */
   .runbook-body {
     position: relative;
   }
@@ -278,22 +229,13 @@
     font-style: italic;
   }
 
-  /*
-   * A block's frame (frame.tsx): a card tinted by the block's status, from
-   * the class, status and outcome the section carries. The frame sits in the
-   * runbook's markdown-body, so each rule that meets one of
-   * github-markdown.css's names the block too, to outrank it.
-   */
+  /* A rule that meets one of github-markdown.css's names the block too, to outrank it. */
   .block {
     @apply relative mb-5 rounded-sm border border-border bg-muted p-4;
   }
   .block[data-class="form"] {
     @apply mb-4 rounded-lg p-6 shadow-sm;
   }
-  /*
-   * A task's own form, written inside it (frame.tsx's `nested`), has no
-   * card of its own: its fields sit in the task's column.
-   */
   .block .block[data-class="form"] {
     @apply mx-0 mt-0 mb-4 rounded-none border-0 bg-transparent p-0 shadow-none;
   }
@@ -317,11 +259,7 @@
   .block:has(> .block-errors) {
     @apply border-destructive/30 bg-destructive-muted;
   }
-  /*
-   * A step the person marked done in instruction mode (frame.tsx's `marked`) is
-   * green whatever its status: they did it by hand. `[data-status]`, which
-   * every step has, puts it over a warning's and a running sign-in's tint.
-   */
+  /* `[data-status]` adds the weight to outrank a warning's and a running sign-in's tint. */
   .block[data-status][data-completed="true"] {
     @apply border-success/30 bg-success-muted;
   }
@@ -362,12 +300,6 @@
   .block-header {
     @apply mr-10 mb-2 flex min-h-6 items-center;
   }
-  /*
-   * With no title it holds at most the icon, drawn in its column: it takes no
-   * room. A task's or a sign-in's first row is then a full-width box (a script,
-   * its variables), which keeps clear of the corner; a form's first row is a
-   * field's short label.
-   */
   .block-header:not(:has(> .block-title)) {
     @apply mb-0 min-h-0;
   }
@@ -385,7 +317,6 @@
   .block[data-class="form"] > .block-corner {
     @apply top-2;
   }
-  /* Its large size: opaque while open, as it opens over the header. */
   .block-id {
     @apply relative flex w-fit cursor-pointer items-center gap-1.5 rounded bg-accent/50 px-1.5 py-0.5 font-mono text-xs whitespace-nowrap text-muted-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50;
   }
@@ -401,11 +332,6 @@
   .block-id-text {
     @apply max-w-96 min-w-0 truncate font-medium text-popover-foreground;
   }
-  /*
-   * Mark as done, first in the corner. The corner is wider with it: the
-   * title keeps clear of it, and a block with no title keeps its header's row,
-   * so what is under starts below it.
-   */
   .block-mark {
     @apply flex cursor-pointer items-center gap-1 rounded px-1 text-xs whitespace-nowrap text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
   }
@@ -432,7 +358,6 @@
   }
   .block > .block-description {
     @apply mb-3 text-muted-foreground;
-    /* A long path or URL wraps inside the frame. */
     overflow-wrap: anywhere;
   }
   .block-body {
@@ -442,17 +367,11 @@
     @apply hidden;
   }
 
-  /*
-   * A runbook's pages (pages.tsx). The bar starts the page shown and stays
-   * at the top of the scrolling pane, over its top padding, so no text
-   * scrolls by above it; the links end the page.
-   */
   .runbook-page:focus {
     outline: none;
   }
   .page-bar {
     position: sticky;
-    /* The pane's top padding (.app-main). */
     top: calc(var(--spacing) * -3);
     @apply z-10 mb-6 flex items-center gap-1 rounded-lg border border-border bg-bg-default/95 p-1 shadow-sm backdrop-blur-sm;
   }
@@ -465,7 +384,6 @@
   .page-position-name {
     @apply font-medium text-foreground;
   }
-  /* Contents: a menu, wide enough for a chapter's name. */
   .page-contents-menu {
     @apply w-80 max-w-[calc(100vw-2rem)];
   }
@@ -563,11 +481,9 @@
   .block-link {
     @apply rounded bg-warning-muted px-1 font-mono text-xs;
   }
-  /* The runbook's prose gives a link no background (github-markdown.css); a chip has one. */
   .block a.block-link {
     @apply cursor-pointer bg-warning-muted text-warning-foreground underline underline-offset-2;
   }
-  /* A frame a link to its block focuses (blockLink.tsx): the theme's ring, for the keyboard's move alone. */
   .block:focus,
   .block-bare:focus {
     outline: none;
@@ -591,10 +507,6 @@
   .block .block-log-part {
     @apply m-0 text-sm text-muted-foreground;
   }
-  /*
-   * What a task's Update would write (nextFilesView.tsx): each file a card
-   * of the Files panel's (.files-card, .files-diff), above its buttons.
-   */
   .block .next-files {
     @apply mb-3;
   }
@@ -606,17 +518,10 @@
     @apply mb-2 text-sm text-muted-foreground;
   }
 
-  /* A run's log: light text on a dark box, whatever the theme, stderr as stdout. */
   .block .block-log {
     @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
   }
-  /*
-   * The foot (frame.tsx's Foot): its bars span the card, under the icon
-   * column too, and the column's rule stops above them. The rule is the
-   * card's to its bottom padding, so the foot covers it with the card's own
-   * tint: its gap above is its padding, not a margin, which would leave the
-   * rule showing.
-   */
+  /* Its gap is padding, not margin, so its tint covers the icon column's rule. */
   .block-foot {
     @apply relative flex flex-col gap-2 bg-inherit pt-4;
   }
@@ -691,26 +596,17 @@
   .block .block-log.block-log-nowrap {
     @apply whitespace-pre;
   }
-  /* A run that wrote nothing has no box: it says so in its closed "View Logs" row. */
   .block .block-log:empty {
     @apply hidden;
   }
-  /*
-   * A log search's matches (logs/highlights.ts), in find in page's colours:
-   * fixed, with black text, to read on the log's dark box.
-   */
   ::highlight(runbooks-log-match) {
-    background-color: #fde047; /* yellow-300 */
+    background-color: #fde047;
     color: #000;
   }
   ::highlight(runbooks-log-active) {
-    background-color: #fb923c; /* orange-400 */
+    background-color: #fb923c;
     color: #000;
   }
-  /*
-   * A log line's colours (logs/terminalText.tsx: ansi-to-react's classes):
-   * One Dark, for the log's dark box.
-   */
   .terminal-text code {
     font: inherit;
     background: transparent;
@@ -760,7 +656,6 @@
   .terminal-text .ansi-underline {
     text-decoration: underline;
   }
-  /* Preflight resets links to inherit; underline them so they read as links, in the line's colour. */
   .terminal-text a {
     text-decoration: underline;
     text-underline-offset: 2px;
@@ -803,8 +698,6 @@
   .block .block-outputs-not-copied {
     @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
   }
-  /* The list under the table head, Name and Value, scrolling as one with the
-     head on top, on the panel's tint. Folded, the box shows neither. */
   .block .block-outputs-list {
     @apply max-h-96 overflow-y-auto border-t border-border bg-panel px-3 pb-3;
   }
@@ -823,8 +716,6 @@
   .block :is(.block-outputs, .block-outputs-head)[hidden] {
     @apply hidden;
   }
-  /* A value beside its copy button: the value cut to three lines, about
-     100 characters, its title the whole of it. */
   .block .block-outputs dd:has(> .block-output-copy) {
     @apply flex items-start justify-between gap-2;
   }
@@ -892,7 +783,6 @@
   .block-approval-actions {
     @apply flex flex-wrap items-center gap-2;
   }
-  /* The next run an agent's run asks approval for (nextRun.tsx), on the page's background, as the body draws it. */
   .block-approval-next-run {
     @apply rounded border border-border bg-background p-3 text-foreground;
   }
@@ -918,11 +808,9 @@
   .block-question .block-actions {
     @apply mt-2;
   }
-  /* A long subject with no spaces, such as a path, breaks anywhere rather than widen the block. */
   .block-question code {
     @apply [overflow-wrap:anywhere];
   }
-  /* The engine keeps a message's tabs and line breaks, marking only what draws as nothing. */
   .block-question-message {
     @apply whitespace-pre-wrap;
   }
@@ -992,13 +880,6 @@
     @apply p-0;
   }
 
-  /*
-   * A task's next run above its actions (nextRun.tsx): its environment
-   * variables, each value a chip, then its script's metadata line and its
-   * code in a dark box, capped in height. A variable's name takes at most 40%
-   * of the width, and wraps anywhere past it, so a long one leaves its value
-   * room.
-   */
   .block .next-run {
     @apply mb-3 space-y-3;
   }
@@ -1054,14 +935,13 @@
   .block .next-run-code > code {
     @apply bg-transparent p-0 whitespace-pre-wrap wrap-anywhere;
   }
-  /* An invisible character, by its code point (scriptText.tsx): amber, on the dark box and the light one alike, in the runbook's text, in the Files panel's names and in the runbook's name in the title bar. Two classes, so github-markdown.css's `.markdown-body mark` doesn't win. */
+  /* Two classes, so github-markdown.css's `.markdown-body mark` doesn't win. */
   .block .next-run-invisible,
   .runbook .next-run-invisible,
   .files-panel .next-run-invisible,
   .app-header .next-run-invisible {
     @apply mx-px rounded-sm bg-amber-300 px-0.5 font-sans text-[10px] font-semibold text-black;
   }
-  /* Where a text stops past its marks (scriptText.tsx), on the dark box and the light one alike. */
   .block .next-run-cut,
   .runbook .next-run-cut,
   .files-panel .next-run-cut {
@@ -1074,11 +954,6 @@
     @apply mt-px size-3.5 shrink-0;
   }
 
-  /*
-   * The common auth view (authView.tsx): tabs over an amber rule, the chosen
-   * one amber and underlined. Its words are the dark amber, which reads at
-   * 4.5:1 on the block's amber surface (theme.test.ts).
-   */
   .auth-tabs {
     @apply mb-4 flex gap-1 border-b border-warning/30;
   }
@@ -1121,7 +996,6 @@
   .auth-help > div {
     @apply mt-2 rounded border border-border bg-muted p-3 text-muted-foreground;
   }
-  /* The answer's paragraphs and lists a step apart, a list's items closer (the markdown's `li + li`). */
   .block .auth-help > div :where(p, ol, ul) {
     @apply m-0;
   }
@@ -1186,12 +1060,6 @@
   .block .auth-form input {
     @apply font-mono text-sm;
   }
-  /*
-   * A field's picker (authView.tsx's Picker): the value in small muted mono
-   * beside its name, the placeholder muted, a check by the one picked. Its
-   * list's rows are text, not the mono of the form's other lists
-   * (.form-choices-popover), which they override.
-   */
   .auth-picker-picked {
     @apply flex items-center gap-2 truncate;
   }
@@ -1307,16 +1175,7 @@
     @apply mt-0.5 size-4 shrink-0;
   }
 
-  /*
-   * A form's fields (formView.tsx): each a label, a control on the card
-   * colour, a description and an error. The block is named where a rule
-   * meets one of github-markdown.css's.
-   *
-   * A field's and a section's one column is `minmax(0, 1fr)`, the form's
-   * width. An `auto` column grows to the longest word in it with no place
-   * to break, as a grid item's minimum width ignores `overflow-wrap:
-   * break-word`. In a row, the label shrinks, so its words wrap.
-   */
+  /* minmax(0, 1fr): `overflow-wrap: break-word` doesn't shrink a grid item's min width. */
   .form {
     @apply grid gap-5;
   }
@@ -1344,7 +1203,6 @@
   .block .form-options-waiting {
     @apply m-0 text-sm text-warning-foreground;
   }
-  /* A provider's message under the card's own sentence (authView.tsx), as plain text, its line breaks kept. */
   .block .auth-provider-words {
     @apply m-0 text-sm break-words whitespace-pre-wrap text-muted-foreground;
   }
@@ -1364,21 +1222,19 @@
   .form-section {
     @apply grid grid-cols-[minmax(0,1fr)] gap-4;
   }
-  /* A view's node after a section, or in place of a field the form leaves out (fieldSlots.tsx), is a row of the form, and an empty mount is none. */
   .form-section-slot {
     @apply contents;
   }
   .block .form-section-name {
     @apply m-0 border-b border-border pt-5 pb-1 text-lg font-semibold text-foreground;
   }
-  /* No arrow as generated text: it would join the button's name. */
+  /* No arrow as generated content: it would join the button's accessible name. */
   .form-section-name button {
     @apply flex w-full cursor-pointer items-center gap-1.5 text-left;
   }
   .block .form-section-name.form-section-folds {
     @apply border-0 pt-0 pb-0 text-sm font-medium text-muted-foreground;
   }
-  /* As wide as its name, or the form: a name with no place to break wraps anywhere. */
   .form-section-folds button {
     @apply w-fit transition-colors [overflow-wrap:anywhere] hover:text-foreground;
   }
@@ -1388,7 +1244,6 @@
   .form-section-error {
     @apply text-sm font-normal text-destructive;
   }
-  /* A Reset sits beside its label, in a row the label's height, so the form below doesn't move when it shows. */
   .form-label-row {
     @apply flex items-baseline gap-2;
   }
@@ -1449,11 +1304,6 @@
   .form-field textarea {
     @apply min-h-36 w-full resize-y font-sans text-sm;
   }
-  /*
-   * Its Write and Preview (writeAndPreview.tsx): a muted row of two tabs, the chosen one on the card
-   * colour with the primary rule under it, over a box that is the card's, whose border it takes in
-   * place of its own, red while its textarea is invalid.
-   */
   .form-markdown {
     @apply overflow-hidden rounded-md border border-input bg-card focus-within:ring-2 focus-within:ring-ring has-[[aria-invalid=true]]:border-destructive;
   }
@@ -1466,14 +1316,13 @@
   .form-markdown-tabs > button[aria-selected="true"] {
     @apply border-b-2 border-primary bg-card text-foreground;
   }
-  /* A grid, so the textarea fills it as a block does, with no gap under it. */
+  /* A grid, so the inline-block textarea fills it with no baseline gap under it. */
   .form-markdown-write {
     @apply grid;
   }
   .form-markdown .form-markdown-write textarea {
     @apply rounded-none border-0 focus:ring-0;
   }
-  /* The preview: as tall as the box it takes the place of (its style; 9rem with no box measured), scrolling inside, in GitHub's 14px for a description. The headings' em sizes scale with it. */
   .form-markdown-preview {
     @apply h-36 overflow-y-auto bg-card px-3 py-2;
     font-size: 0.875rem;
@@ -1529,10 +1378,6 @@
   .block .form-entries-none {
     @apply rounded-md border border-border bg-muted p-3 text-center text-sm text-muted-foreground;
   }
-  /*
-   * None of the runbook text's paragraph gap or list indent: the box spaces
-   * its own parts.
-   */
   .block .form-entry-count,
   .block .form-entries-none,
   .block .form-entry-list {
@@ -1571,18 +1416,13 @@
   .form-entry-list.form-chips button > svg {
     @apply size-3;
   }
-  /*
-   * The options' popover, drawn at the end of the page's body (Radix's
-   * portal), so the runbook's box doesn't clip it; cmdk names its parts
-   * with attributes.
-   */
   .form-choices-popover {
     @apply z-50 w-[400px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md outline-hidden;
   }
   .form-choices-popover [cmdk-input] {
     @apply flex h-10 w-full border-b border-border bg-transparent px-3 py-3 text-sm outline-hidden placeholder:text-muted-foreground;
   }
-  /* Under <body>, outside the containers that set the color scheme: its scrollbar takes the dark theme's here. */
+  /* Under <body>, outside every container that sets color-scheme: it sets its own. */
   .form-choices-popover [cmdk-list] {
     @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1 dark:scheme-dark;
   }
@@ -1599,20 +1439,9 @@
     @apply w-4 shrink-0;
   }
 
-  /*
-   * The Files panel beside the runbook's pane (files/filesPanel.tsx). From
-   * --breakpoint-lg (1250px) the two stand side by side, the divider
-   * between; narrower, the toggle shows one at a time.
-   */
   .files-split {
     @apply relative flex min-h-0 flex-1;
   }
-  /*
-   * The divider draws a 6px stripe and is 16px to grab: its 10px past the
-   * stripe lie over the Files panel's border and padding, never the
-   * runbook's scrollbar, and its negative margin leaves the layout the
-   * stripe's 6px.
-   */
   .files-divider {
     @apply relative z-10 -mr-2.5 hidden w-4 flex-none cursor-col-resize touch-none outline-none select-none;
   }
@@ -1639,19 +1468,9 @@
   .files-copy {
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
   }
-  /*
-   * A "<>" button beside the runbook's card, at its top, outside the pane
-   * that scrolls. The card is 55rem wide and centred in the pane
-   * (.runbook), which is the split's width while the panel is hidden.
-   */
   .files-show {
     @apply absolute top-3 left-[calc(50%+27.5rem+0.75rem)] z-20 hidden cursor-pointer rounded-lg border border-border p-3 text-muted-foreground transition-all duration-200 hover:bg-accent [&>svg]:size-5;
   }
-  /*
-   * Centred in a row of its own above the pane it shows: over the
-   * runbook's pane it would cover the chapter bar's buttons where the bar
-   * sticks to the pane's top.
-   */
   .files-narrow-toggle {
     @apply absolute top-3 left-1/2 z-20 flex -translate-x-1/2 rounded-full border border-border bg-bg-default p-0.5 text-xs shadow-sm;
   }
@@ -1679,11 +1498,6 @@
   .files-not-copied {
     @apply text-xs;
   }
-  /*
-   * A box of text with a copy button at its top right (the agent dialog's
-   * command and configuration), over the box's padding on that side: the box
-   * leaves room for it, so it covers no text.
-   */
   .copy-box {
     @apply relative;
   }
@@ -1735,19 +1549,14 @@
   .files-card-name > .files-copy {
     @apply size-5 shrink-0 [&>svg]:size-3.5;
   }
-  /*
-   * A file's text, and each line's number in a gutter beside it: the
-   * stylesheet's own (`data-numbers`, fileCard.tsx), so it is no text to find
-   * or copy, and as wide as the last number. The lines don't wrap and the two
-   * share a line height, so each number stays beside its line.
-   */
+  /* Generated line numbers, which find and copy skip, stay by their lines only while none wraps. */
   .files-card > pre {
     @apply m-0 max-h-[32rem] overflow-auto p-3 font-mono text-xs leading-4 whitespace-pre;
   }
   .files-card > pre > code {
     @apply relative isolate block w-max min-w-full;
   }
-  /* Side by side, inline: a selection's text gains no line break before the file's. */
+  /* Inline-block, so a copied selection gains no line break before the file's text. */
   .files-card > pre > code > .files-text {
     @apply inline-block align-top;
   }
@@ -1784,7 +1593,6 @@
   .files-dismiss-all {
     @apply flex cursor-pointer items-center gap-1 rounded border border-border px-1.5 py-0.5 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-3;
   }
-  /* Under the text, the card's width: a run of changed lines, or where removed lines stood. */
   .files-line-mark {
     @apply absolute -inset-x-3 -z-10;
   }
@@ -1818,11 +1626,6 @@
   .files-contexts > button > .files-dot {
     @apply mb-0.5 ml-1.5 align-middle;
   }
-  /*
-   * Below the generated files while some are left to review: the panel's
-   * height less its top padding, so the last file's end can reach the
-   * panel's top. A flex item of the panel, it doesn't shrink.
-   */
   .files-review-room {
     @apply shrink-0;
     height: calc(100% + 0.75rem);
@@ -1944,12 +1747,10 @@
   .files-diff-fold > td {
     @apply p-0;
   }
-  /* text-info: 4.63:1 on bg-info-muted (light) and 5.46:1 (dark), over AA's 4.5 for 12px text. */
   .files-diff-fold button {
     @apply flex w-full cursor-pointer items-center gap-2 bg-info-muted px-3 py-1.5 text-xs font-medium text-info hover:text-foreground [&>svg]:size-4;
   }
   @media (width < 1250px) {
-    /* The toggle's row. */
     .files-split {
       @apply pt-14;
     }
@@ -2038,15 +1839,9 @@
   .session-notice[data-tone="warning"] .session-notice-text > p + p + p {
     @apply mt-1;
   }
-  /* text-warning-foreground: 8.12:1 on bg-warning-muted (light) and 10.88:1 (dark), over AA's 4.5. */
   .session-notice[data-tone="warning"] .session-notice-text {
     @apply text-warning-foreground;
   }
-  /*
-   * Why the launch's runbook did not open (system/launchNotice.tsx), in
-   * colors for a runbook that couldn't open: text-destructive is 4.5:1 or
-   * more on bg-destructive-muted (theme.test.ts).
-   */
   .session-notice[data-tone="error"] {
     @apply border-destructive/30 bg-destructive-muted;
   }
@@ -2055,11 +1850,6 @@
   .session-notice[data-tone="error"] .session-notice-title {
     @apply text-destructive;
   }
-  /*
-   * break-words: a long SHELL path in a reason wraps rather than overflow.
-   * text-info, as an info Admonition's text on the same surface: 4.63:1 on
-   * bg-info-muted (light) and 5.46:1 (dark), over AA's 4.5.
-   */
   .session-notice-text {
     @apply min-w-0 flex-1 break-words text-info;
   }

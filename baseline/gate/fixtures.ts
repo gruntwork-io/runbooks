@@ -1,27 +1,3 @@
-/**
- * The baseline gate's fixtures: every fixture in `FIXTURES`, with the
- * behaviour-change patches that rewrite fixtures applied, through
- * `runbooks test`:
- *
- *   just gate-fixtures [folder...]   (bun baseline/gate/fixtures.ts [folder...])
- *
- * With fixture folders, as FIXTURES names them, it runs only those.
- *
- * It copies testdata/ into a temporary folder, applies there each patch
- * that touches a fixture (`fixturePatches`), and runs
- * packages/cli/src/main.ts over the copies with this process's
- * environment, so a job's test credentials reach the runbooks. The tree is
- * left as it was. It exits 0 when the report names every fixture, every
- * test case passed, no step of a test with no steps was skipped
- * (`unwrittenSkips`), and it read each runbook's test file to tell, and 1
- * otherwise, naming each runbook and test case that did not
- * (`verdictPassed`).
- *
- * Credential blocks sign in through the plugins `just fetch-plugins`
- * fetches, never the fake providers: the run's environment has
- * RUNBOOKS_FAKE_CREDENTIALS taken out (`realEnvironment`), so no block
- * signs in with a fake's login, whatever the caller's environment holds.
- */
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -40,27 +16,18 @@ import { filesIn, PATCH_DIR, patchFiles } from "../behaviour-changes.ts"
 const ROOT = path.resolve(import.meta.dir, "../..")
 const MAIN = path.join(ROOT, "packages", "cli", "src", "main.ts")
 
-/** How long the run may take: the fixtures' own timeouts are 2 to 10 minutes each. */
 const RUN_TIMEOUT_MILLIS = 45 * 60_000
 
 const LOG_TAIL_LINES = 40
 
-/** The folder of each fixture, from the root: its `runbook_test.yml`'s. */
 export const FIXTURE_FOLDERS: ReadonlyArray<string> = FIXTURES.map((file) => path.dirname(file))
 
-/** The environment the gate runs `runbooks test` in: `env` without RUNBOOKS_FAKE_CREDENTIALS, whatever `env` holds. */
 export function realEnvironment(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(env).filter(([name]) => name !== FAKE_CREDENTIALS))
 }
 
-/**
- * Of the patches, by name and the files each changes, those that rewrite
- * fixtures: every file they change is in a fixture's folder. A patch that
- * changes a fixture and a file outside the fixtures is an error, since the
- * gate would apply only half of it.
- */
 export function fixturePatches(
   folders: ReadonlyArray<string>,
   patches: ReadonlyArray<{ readonly name: string; readonly files: ReadonlyArray<string> }>,
@@ -71,7 +38,6 @@ export function fixturePatches(
   return { apply: apply.map(({ name }) => name), mixed: mixed.map(({ name }) => name) }
 }
 
-/** The fixture folders `wanted` names, all of them when it names none, or those it names that are not fixtures. */
 export function selectedFixtures(
   folders: ReadonlyArray<string>,
   wanted: ReadonlyArray<string>,
@@ -83,7 +49,6 @@ export function selectedFixtures(
   }
 }
 
-/** A test case that did not pass, with the steps that did not. */
 export interface Failure {
   readonly runbook: string
   readonly test: string
@@ -97,25 +62,15 @@ export interface Failure {
   }>
 }
 
-/** What the report says of the fixtures `runbooks` are the runbook files of. */
 export interface Verdict {
-  /** Fixtures the report has no runbook for. */
   readonly missing: ReadonlyArray<string>
-  /** Runbooks the report has that are not fixtures. */
   readonly unexpected: ReadonlyArray<string>
   readonly failures: ReadonlyArray<Failure>
-  /** Steps of a test with no steps that the run skipped, which no step's `expect: skip` says. */
   readonly unwrittenSkips: ReadonlyArray<{ readonly runbook: string; readonly skip: UnwrittenSkip }>
-  /** Runbooks of the report whose test file the gate has not read, so it can't tell their skips. */
   readonly noTestFile: ReadonlyArray<string>
   readonly passed: number
 }
 
-/**
- * The report against the runbook files it should name, each test case of
- * each passed, and none skipping a block no step says to: `testFiles` holds
- * each runbook's test file, by the runbook's path.
- */
 export function verdictOf(
   runbooks: ReadonlyArray<string>,
   report: TestReport,
@@ -158,11 +113,6 @@ export function verdictOf(
   }
 }
 
-/**
- * Whether the gate passes `verdict`: the report named every fixture and
- * nothing else, every test case passed, no test with no steps skipped a
- * block, and each runbook's test file was read to tell.
- */
 export const verdictPassed = (verdict: Verdict): boolean =>
   verdict.missing.length === 0 &&
   verdict.unexpected.length === 0 &&
@@ -172,7 +122,6 @@ export const verdictPassed = (verdict: Verdict): boolean =>
 
 const tail = (text: string, lines: number) => text.trimEnd().split("\n").slice(-lines).join("\n")
 
-/** The verdict as lines a person reads in CI's log. */
 export function describeVerdict(verdict: Verdict, under: string, fixtures: number): string {
   const short = (runbook: string) => path.relative(under, path.dirname(runbook))
   const failed = new Set(verdict.failures.map((failure) => failure.runbook))
@@ -182,7 +131,6 @@ export function describeVerdict(verdict: Verdict, under: string, fixtures: numbe
     ...verdict.failures.flatMap((failure) => [
       `FAIL ${short(failure.runbook)} > ${failure.test}${failure.message === undefined ? "" : `: ${failure.message}`}`,
       ...failure.steps.flatMap((step) => [
-        // The test case's message is usually its failed step's, said once.
         ...(step.message !== undefined && failure.message?.includes(step.message) === true
           ? []
           : [
@@ -209,11 +157,6 @@ export function describeVerdict(verdict: Verdict, under: string, fixtures: numbe
   ].join("\n")
 }
 
-/**
- * Each fixture folder's test file, by its runbook's path, as the report
- * names it. One that doesn't decode is left out: the run fails its test
- * cases, saying why, and the verdict names it in `noTestFile`.
- */
 export function testFilesOf(folders: ReadonlyArray<string>): ReadonlyMap<string, TestFile> {
   return new Map(
     folders.flatMap((folder) => {
@@ -226,7 +169,6 @@ export function testFilesOf(folders: ReadonlyArray<string>): ReadonlyMap<string,
   )
 }
 
-/** A run of `runbooks test` the gate starts: over `runbooks`, from `cwd`, with `env`, its JSON report to `reportFile`. */
 export interface CliRun {
   readonly cwd: string
   readonly runbooks: ReadonlyArray<string>
@@ -234,19 +176,16 @@ export interface CliRun {
   readonly env: Readonly<Record<string, string | undefined>>
 }
 
-/** How a run of `runbooks test` ended: its exit code, or the signal that ended it. */
 export interface CliExit {
   readonly exitCode: number | null
   readonly signalCode: string | null
 }
 
-/** What the gate runs with: the environment its run starts from, and how it runs `runbooks test`. */
 export interface GateOptions {
   readonly env: Readonly<Record<string, string | undefined>>
   readonly runCli: (run: CliRun) => CliExit
 }
 
-/** What the gate decided: its exit code, and the summary it printed when it came to a verdict. */
 export interface GateRun {
   readonly code: 0 | 1
   readonly summary: string | undefined
@@ -276,11 +215,6 @@ function runCliFromSource(run: CliRun): CliExit {
   return { exitCode: ran.exitCode, signalCode: signal === null ? null : String(signal) }
 }
 
-/**
- * Runs `runbooks test` over the copies of `folders` under `work`: its
- * verdict, and whether the run itself succeeded, or undefined when it
- * wrote no report.
- */
 function runFixtures(
   work: string,
   folders: ReadonlyArray<string>,
@@ -308,11 +242,6 @@ function runFixtures(
   }
 }
 
-/**
- * Copies testdata/ into `work` and applies there each behaviour-change
- * patch that rewrites a fixture: the fixtures as the gate runs them. The
- * patches it applied, or why it could not.
- */
 export function patchedFixtures(
   work: string,
 ): { readonly applied: ReadonlyArray<string> } | { readonly problem: string } {
@@ -334,7 +263,6 @@ export function patchedFixtures(
   return { applied: apply }
 }
 
-/** Runs the gate over the fixtures `wanted` names, or every one: code 0 when every fixture passed, 1 otherwise. */
 export function main(wanted: ReadonlyArray<string>, options: GateOptions): GateRun {
   const stopped = { code: 1, summary: undefined } as const
   const { run, unknown } = selectedFixtures(FIXTURE_FOLDERS, wanted)

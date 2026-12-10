@@ -18,44 +18,21 @@ import {
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { shellWord, unsafeShellWord } from "../exec/blockEnv.ts"
 
-/**
- * Default OAuth client ID for the Gruntwork GitHub OAuth app. Registered on
- * github.com ONLY — it does not exist on a GHES or ghe.com instance, so it is
- * never used for one (see resolveOAuthClientId).
- */
 export const DEFAULT_GITHUB_OAUTH_CLIENT_ID = "Ov23liDbtds8EmGws3np"
 
 const GH_CLI_TIMEOUT_MS = 5_000
 
-/** Timeout for `gh auth status` scope supplementation (best-effort network call). */
 const GH_STATUS_TIMEOUT_MS = 10_000
 
-/**
- * Child-env hygiene for every gh spawn: strip the ambient token vars so
- * the CLI reports ITS OWN stored credential (a distinct source #3, not an echo
- * of env sources #1/#2), and kill prompts/update checks/color so a spawn can
- * never hang.
- */
+/** Every gh spawn runs with these: the ambient token variables unset, and prompts off. */
 export const GH_ENV_OVERRIDES: CliEnvOverrides = {
-  // GH_HOST is stripped so no gh spawn can be silently retargeted at another
-  // host — every host-sensitive invocation additionally pins --hostname. The
-  // enterprise token vars are stripped for the same reason as GH_TOKEN: gh
-  // must report ITS OWN stored credential for the pinned host.
+  // Unsets GITHUB_TOKEN_ENV_VARS, the enterprise token variables, and GH_HOST.
   unset: ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_HOST"],
   set: { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
 }
 
 export { ENV_PREFIX_PATTERN }
 
-/**
- * Determine the type of a GitHub token by inspecting its prefix.
- *
- *   ghp_        -> classic_pat
- *   github_pat_ -> fine_grained_pat
- *   gho_        -> oauth
- *   ghs_, ghu_  -> github_app  (installation token / user-to-server)
- *   (other)     -> unknown
- */
 export const detectTokenType = (token: string): GitHubTokenType => {
   if (token.startsWith("ghp_")) return "classic_pat"
   if (token.startsWith("github_pat_")) return "fine_grained_pat"
@@ -64,27 +41,11 @@ export const detectTokenType = (token: string): GitHubTokenType => {
   return "unknown"
 }
 
-/**
- * Pick the OAuth app client ID for a device flow against `host`, or
- * undefined when none may be used. github.com falls back to the Gruntwork
- * app; an enterprise host (GHES or ghe.com) needs an OAuth app registered on
- * THAT instance, so it gets only an explicitly configured client ID — never
- * the github.com default, and never a silent switch to github.com. The caller
- * offers PAT and gh-CLI sign-in instead.
- */
 export const resolveOAuthClientId = (host: string, configured?: string): string | undefined => {
   const clientId = configured?.trim() || undefined
   return githubHostKind(host) === "dotcom" ? (clientId ?? DEFAULT_GITHUB_OAUTH_CLIENT_ID) : clientId
 }
 
-/**
- * User-facing copy for an enterprise host with no OAuth app configured. It
- * holds whether the block has no `oauthClientId`, one for another host (a
- * string is for the host it pins, or github.com), or a map without `host`.
- * It ends with gh's command, in no quotes of its own, its host quoted by
- * the owner (`shellWord`), as a person pastes it; a host that can't be
- * pasted (`unsafeShellWord`) gets no command.
- */
 export const oauthUnavailableMessage = (host: string): string =>
   `Sign-in with GitHub isn't set up for ${host}: it needs the client ID of an OAuth app registered on that instance, ` +
   `and the block's oauthClientId gives none for ${host}. Use a personal access token instead` +
@@ -94,27 +55,16 @@ export const oauthUnavailableMessage = (host: string): string =>
 
 export interface GitHubEnvCredential {
   readonly token: string
-  /** The variable the token came from (e.g. GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, MYAPP_GH_TOKEN). */
   readonly envVar: string
-  /**
-   * both-set-and-differ visibility: set to the LOSING variable when both
-   * GITHUB_TOKEN and GH_TOKEN are set with different values, so the UI can
-   * surface "GH_TOKEN is also set and differs; Runbooks used GITHUB_TOKEN —
-   * gh would use GH_TOKEN." (gh itself prefers GH_TOKEN).
-   */
+  /** Set when GH_TOKEN differs from the GITHUB_TOKEN used: gh itself prefers GH_TOKEN. */
   readonly shadowedVar?: string
 }
 
-/** A blank env var counts as unset (as in gh). */
+/** As gh does, an empty variable counts as unset. */
 const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0
 
-/**
- * The env var names that may supply a token for `host` (prefixed for the
- * `{env:{prefix}}` variant), in precedence order — empty when no env token
- * is bound to `host`. The prefix MUST already be allowlist-validated
- * (ENV_PREFIX_PATTERN) by the caller; an invalid one yields no names.
- */
+/** The caller checked `prefix` against ENV_PREFIX_PATTERN; an invalid one gives no names. */
 export const githubEnvTokenVarsForHost = (
   host: string,
   env: Record<string, string | undefined>,
@@ -133,12 +83,6 @@ export const githubEnvTokenVarsForHost = (
   return names.map((name) => `${prefix}${name}`)
 }
 
-/**
- * Pure env read: the token bound to `host` in an env record, with its source
- * var. Used for the ambient env (detectEnvCredentials) and for any other env
- * record interpreted with gh's conventions (the session env, the CLI test
- * executor).
- */
 export const githubEnvCredentialForHost = (
   host: string,
   env: Record<string, string | undefined>,
@@ -149,8 +93,6 @@ export const githubEnvCredentialForHost = (
   const envVar = names[index]
   if (envVar === undefined) return undefined
   const token = env[envVar] as string
-  // The GITHUB_TOKEN-vs-GH_TOKEN divergence hint is for the unprefixed
-  // github.com-family pair only (the enterprise pair follows gh's own order).
   const loser = names[index + 1]
   const shadowed =
     prefix === "" &&
@@ -163,14 +105,7 @@ export const githubEnvCredentialForHost = (
   return { token, envVar, ...(shadowed ? { shadowedVar: shadowed } : {}) }
 }
 
-/**
- * The session env vars a GitHub auth block writes for a credential validated
- * against `host`: GITHUB_TOKEN / GITHUB_USER (the block's documented
- * outputs), GITHUB_HOST (which host they belong to), and GH_HOST so a `gh`
- * command in a later script targets the same host. For a GHES host the token
- * is also written as GH_ENTERPRISE_TOKEN — the only token var gh reads for
- * GHES.
- */
+/** gh reads GH_ENTERPRISE_TOKEN, not GITHUB_TOKEN, for a GHES host. */
 export const githubSessionEnv = (
   host: string,
   token: string,
@@ -183,38 +118,17 @@ export const githubSessionEnv = (
   ...(githubHostKind(host) === "ghes" ? { GH_ENTERPRISE_TOKEN: token } : {}),
 })
 
-/**
- * Detect a GitHub token for `host` (default github.com) from environment
- * variables, per the gh-convention host binding above: GITHUB_TOKEN then
- * GH_TOKEN for the standard-bound host; GH_ENTERPRISE_TOKEN then
- * GITHUB_ENTERPRISE_TOKEN for the GHES host GH_HOST names.
- *
- * With a `prefix` (the `{env:{prefix}}` variant), looks up the same names
- * with the prefix (`<PREFIX>GITHUB_TOKEN`, …), bound by `<PREFIX>GH_HOST`.
- */
 export const detectEnvCredentials = (host: string = DEFAULT_GITHUB_HOST, prefix?: string) =>
   Effect.gen(function* () {
     const env = yield* Environment
     return githubEnvCredentialForHost(host, yield* env.getAll(), prefix ?? "")
   })
 
-/**
- * `gh auth token --hostname <host>` (default github.com): the pin neutralizes
- * GH_HOST and multi-host gh configs, so gh returns the token stored for
- * exactly this host; hygiene env via GH_ENV_OVERRIDES. Covers keyring storage
- * (gh ≥ 2.26.0). Undefined when gh is missing, unauthenticated for the host,
- * or times out.
- */
 export const detectCliCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
   detectCliToken("gh", ["auth", "token", "--hostname", host], GH_CLI_TIMEOUT_MS, GH_ENV_OVERRIDES)
 
 const GH_CLI_SCOPE_PATTERN = /Token scopes?:\s*(.+)/
 
-/**
- * Parse OAuth scopes from `gh auth status` output. Tolerates singular
- * "Token scope:", single/double/no quotes, and stray whitespace. Returns
- * undefined when no scopes line is present. Exported for testing.
- */
 export function parseGhCliScopes(statusOutput: string): string[] | undefined {
   const match = GH_CLI_SCOPE_PATTERN.exec(statusOutput)
   if (!match) return undefined
@@ -230,13 +144,7 @@ export function parseGhCliScopes(statusOutput: string): string[] | undefined {
   return scopes.length > 0 ? scopes : undefined
 }
 
-/**
- * Supplement scopes for a CLI-sourced token via
- * `gh auth status --hostname <host>`: fine-grained PATs have no
- * X-OAuth-Scopes header, but gh knows its own token's scopes. Output goes to
- * either stream depending on gh version, so both are parsed. Failures are
- * ignored — scopes are advisory enrichment.
- */
+/** gh writes `auth status` to stderr or to stdout, by version, so both are parsed. */
 export const cliScopes = (host: string = DEFAULT_GITHUB_HOST) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
@@ -256,13 +164,7 @@ export const cliScopes = (host: string = DEFAULT_GITHUB_HOST) =>
     return result._tag === "Failure" ? undefined : result.success
   })
 
-/**
- * Resolve gh's hosts.yml path. Unlike glab's multi-candidate probe, gh uses
- * EXACTLY ONE config directory — the first defined of $GH_CONFIG_DIR,
- * $XDG_CONFIG_HOME/gh, ~/.config/gh — with no fall-through to later
- * candidates (a set-but-empty GH_CONFIG_DIR directory means "no gh config",
- * not "look in ~/.config/gh"). Exported for testing.
- */
+/** gh reads only the first config directory that is set, never a later one. */
 export function resolveGhHostsPath(opts: {
   env: Record<string, string | undefined>
 }): string | undefined {
@@ -274,13 +176,8 @@ export function resolveGhHostsPath(opts: {
 }
 
 export interface GhHostsYmlResult {
-  /** The host's oauth_token, when present on disk. */
   readonly token?: string
-  /**
-   * Whether a hosts.yml entry for the host exists at all. True with no token
-   * means gh keyring storage — the caller surfaces "gh stores this token in
-   * the OS keyring; install gh or paste a token."
-   */
+  /** An entry with no oauth_token means gh keeps the token in the OS keyring. */
   readonly entryExists: boolean
 }
 
@@ -306,12 +203,6 @@ const parseGhHostsYaml = (
   }
 }
 
-/**
- * Parse every host gh is logged into from hosts.yml content — one top-level
- * key per host (github.com, a GHES host, a ghe.com tenant). Keys are
- * normalized (lowercased); a key that isn't a parseable host is skipped.
- * Exported for testing.
- */
 export function parseGhHosts(yamlContent: string): string[] {
   const parsed = parseGhHostsYaml(yamlContent)
   if (!parsed) return []
@@ -323,12 +214,7 @@ export function parseGhHosts(yamlContent: string): string[] {
   return [...hosts]
 }
 
-/**
- * Parse `host`'s oauth_token (default github.com) from hosts.yml content.
- * The active account's token lives at `<host>.oauth_token`; gh ≥ 2.40's
- * multi-account layout may instead keep it under `<host>.users.<user>`, which
- * is read as a fallback for the active `user`. Exported for testing.
- */
+/** gh 2.40's multi-account layout may hold the token under `<host>.users.<user>` instead. */
 export function parseGhHostsToken(
   yamlContent: string,
   host: string = DEFAULT_GITHUB_HOST,
@@ -349,7 +235,6 @@ export function parseGhHostsToken(
   return { entryExists: true, ...(token ? { token } : {}) }
 }
 
-/** Read gh's hosts.yml (empty string when absent/unreadable). */
 const readGhHostsYml = () =>
   Effect.gen(function* () {
     const env = yield* Environment
@@ -359,12 +244,7 @@ const readGhHostsYml = () =>
     return yield* fs.readFile(path).pipe(Effect.orElseSucceed(() => ""))
   })
 
-/**
- * Direct hosts.yml parse for `host` (default github.com) — the
- * gh-BINARY-ABSENT-ONLY fallback. Callers must gate on "gh is not installed":
- * when the binary is present, `gh auth token --hostname` is authoritative
- * (keyring, token rotation).
- */
+/** Run only when gh is not installed: with gh there, `gh auth token` is authoritative. */
 export const detectHostsYmlCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
   readGhHostsYml().pipe(
     Effect.map((content): GhHostsYmlResult =>
@@ -372,9 +252,5 @@ export const detectHostsYmlCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
     ),
   )
 
-/**
- * The hosts gh is logged into, from hosts.yml (no subprocess, no network).
- * Drives the GitAuth host picker and GitHub provider detection.
- */
 export const detectGhConfigHosts = () =>
   readGhHostsYml().pipe(Effect.map((content) => (content ? parseGhHosts(content) : [])))

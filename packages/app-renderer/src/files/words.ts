@@ -1,6 +1,3 @@
-/** How the Files panel writes what it counts. */
-
-/** A size: bytes, KB or MB. */
 export const sizeText = (bytes: number): string =>
   bytes < 1024
     ? `${bytes} B`

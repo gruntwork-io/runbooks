@@ -1,54 +1,3 @@
-/**
- * GitPullRequest's view: what its block's lookup (`lookup.ts`) gives its
- * form, drawn through the frame's slot for the form's field.
- *
- * Labels: once its block can run (it is not waiting, and not
- * misconfigured), and the window is not in instruction mode, which asks for
- * no trust and so lists nothing, it asks for the repository's labels, once,
- * and again when its block has waited and is ready again, as for a clone
- * made again. The form's Labels field is
- *
- * - while the answer is on its way, the box to type in, still usable, with
- *   "Loading labels..." in it;
- * - with names, a dropdown of them, "Select labels..." on it, and a note
- *   when the repository has more than the most listed;
- * - with none, no field at all, unless a label is chosen already (a
- *   `prefilledPullRequestLabels`): nothing is sent that the person can't see;
- * - when the lookup failed, the box to type in and the failure with Try
- *   again;
- * - where the lookup has nothing to ask the provider with (no `gitAuthId`,
- *   another provider's login, no repository or origin), the box to type in
- *   and nothing more, but for a token that is for another host, which says
- *   so in the run's words.
- *
- * What the request would commit: after the folded "Customize commit", outside
- * its fold (`ViewProps.sectionSlot`), a disclosure "What files will be
- * committed?" folded to start with. It is drawn while the block is
- * neither waiting nor running (nor misconfigured), and not in instruction
- * mode; an agent is not given it.
- *
- * Once a run opened a request, or pushed to the one open from its branch,
- * a card takes the form's place, as the frame folds the form for it
- * (`TaskFold`, `foldedFindings`): the request's number, opened or updated,
- * its link and its branch; **Git Push**, which enters that branch in Branch
- * Name and runs the block again, so the run commits the repository's
- * changes to it, pushes them, and takes the open request (`run.ts`); "or
- * create another", which empties Branch Name and resets the block, so its
- * form's next run opens a request from a new branch; and a disclosure
- * "What will Git Push commit?", folded to start with, which asks for the
- * repository's changes as the form's does and names the first files, each
- * with how it changed, since Git Push commits every one. Git Push also
- * clears Replace Existing Branch, so it never deletes the request's branch.
- * Through a run Git Push started the card stays, Git Push saying
- * "Pushing...", and asks nothing. A run that fails gives the form back,
- * with that branch in Branch Name. A run that changed nothing keeps what
- * the card said of the request, opened or updated, and says nothing
- * changed.
- *
- * The names, the provider's words and the run's, and git's, are the
- * repository's and the host's, so each is drawn as the frame draws one line
- * (`ViewProps.oneLine`), its invisible characters marked.
- */
 import {
   CheckCircle,
   ChevronDown,
@@ -80,7 +29,6 @@ const LABELS: PullRequestAsk = { _tag: "Labels" }
 const DISCLOSURE = "What files will be committed?"
 const PUSH_DISCLOSURE = "What will Git Push commit?"
 
-/** The form's Branch Name, which Git Push enters the request's branch in, and Replace Existing Branch, which it clears. */
 const BRANCH_NAME = fieldsFor("PR").branchName
 const REPLACE_BRANCH = fieldsFor("PR").replaceExistingBranch
 
@@ -95,7 +43,6 @@ const baseOf = (fields: ReadonlyArray<FieldView> | undefined): string | undefine
     : undefined
 }
 
-/** The ask for the repository's changes against `base` as typed: none or blank is the repository's own branch. */
 const changesAsk = (base: string | undefined): PullRequestAsk => {
   const written = base?.trim()
   return written === undefined || written === ""
@@ -130,12 +77,9 @@ export function GitPullRequestView({
   slot,
   sectionSlot,
 }: {
-  /** Its provider, which names what it opens (`ViewProps.props`). */
   readonly props: Props
   readonly status: BlockStatus | undefined
-  /** The request its latest run opened or pushed to (`ViewProps.findings`). */
   readonly findings?: PullRequestFindings
-  /** Runs it again on the request's branch, or resets it (`ViewProps.act`). */
   readonly act: (request: Request) => void
   readonly instructionMode: boolean
   readonly oneLine: (text: string) => ReactNode
@@ -147,9 +91,7 @@ export function GitPullRequestView({
   const [attempt, setAttempt] = useState(0)
   const [open, setOpen] = useState(false)
   const [pushOpen, setPushOpen] = useState(false)
-  // The request drawn in the form's place, for as long as the frame folds the form for it.
   const opened = instructionMode ? undefined : foldedFindings(status, findings)
-  // What the card last said of the request, which a run that changed nothing keeps.
   const [said, setSaid] = useState<{ readonly url: string; readonly headline: Headline }>()
   const fresh = opened === undefined ? undefined : headlineOf(opened)
   if (
@@ -160,7 +102,6 @@ export function GitPullRequestView({
     setSaid({ url: opened.url, headline: fresh })
   const headline =
     fresh ?? (said !== undefined && said.url === opened?.url ? said.headline : undefined)
-  // Its lookup is refused while the block waits (for trust, a sign-in or its repository), and a misconfigured block never runs.
   const asks =
     status !== undefined &&
     status._tag !== "Blocked" &&
@@ -169,7 +110,6 @@ export function GitPullRequestView({
   const labels = useReply(lookup, asks && opened === undefined ? LABELS : undefined, LabelsReply, {
     attempt,
   })
-  // A summary is asked for while it shows, and a run is not the time to read the repository's changes.
   const summarized = asks && status._tag !== "Running"
   const base = useSettled(baseOf(fields), BASE_SETTLE_MILLIS)
   const asked =
@@ -351,12 +291,6 @@ const counted = (count: number, one: string, many: string): ReactNode => (
   </>
 )
 
-/**
- * The lines the files add and delete, in parentheses after their count:
- * each side only when it is not zero, and no parentheses when neither is.
- * `counting`, when the lines were counted for fewer files than changed, is
- * how many, which is said whatever the sides.
- */
 const lineCounts = (additions: number, deletions: number, counting: number | undefined) => {
   const parts: ReactNode[] = [
     ...(additions > 0 ? [figure(`+${additions}`, ADDITIONS_TONE)] : []),
@@ -459,23 +393,12 @@ function Nothing() {
 
 type Headline = "opened successfully" | "updated"
 
-/** What a run's findings say of the request: none when it was open and the run changed nothing. */
 const headlineOf = (found: PullRequestFindings): Headline | undefined =>
   !found.alreadyOpen ? "opened successfully" : found.changed ? "updated" : undefined
 
-/** A URL the card links to: http or https, one word, with no character a reader doesn't see. */
 const linksTo = (url: string): boolean =>
   /^https?:\/\/\S+$/i.test(url) && markedOneLine(url) === url
 
-/**
- * The card in the form's place once a run opened a request or pushed to the
- * open one: the request, its link and branch, Git Push and "or create
- * another", then what Git Push would commit. `headline`: what it says of
- * the request, none when nothing said it was opened or updated (a run that
- * changed nothing, drawn first). `running`: a run Git Push started goes, so
- * neither is pressed again, and the disclosure, which a run is not the time
- * to ask for, is not drawn.
- */
 function Opened({
   opened,
   headline,
@@ -574,7 +497,6 @@ function Opened({
   )
 }
 
-/** What Git Push would commit, from the lookup's answer. */
 function PushSummary({
   changes,
   noun,
@@ -582,7 +504,6 @@ function PushSummary({
   oneLine,
 }: {
   readonly changes: Listing<ChangesReply>
-  /** What the block opened: "pull request" or "merge request". */
   readonly noun: string
   readonly branch: ReactNode
   readonly oneLine: (text: string) => ReactNode
@@ -617,7 +538,6 @@ function PushSummary({
   )
 }
 
-/** How each change is said, as git says it of a commit's files. */
 const CHANGE_WORD = { created: "added", modified: "modified", deleted: "deleted" } as const
 
 function Listed({

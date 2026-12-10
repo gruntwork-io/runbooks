@@ -1,8 +1,3 @@
-/**
- * The title bar's copy buttons: hovering or focusing one says what it
- * copies, and a click copies it and says so for a moment, whether or not
- * the pointer is still on it. When the copy fails, it says why.
- */
 import {
   Tooltip,
   TooltipContent,
@@ -20,10 +15,8 @@ export function CopyButton({
   icon: Icon,
   text,
 }: {
-  /** What it copies, as "session name": the button is "Copy session name". */
   readonly what: string
   readonly icon: LucideIcon
-  /** What a click copies, or the sentence that says why there is none to. */
   readonly text: Effect.Effect<string, string>
 }) {
   const [hovered, setHovered] = useState(false)

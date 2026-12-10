@@ -1,29 +1,3 @@
-/**
- * TemplateInline's view: the file the block shows, under a bar that names
- * it: its lines numbered, in mono, with no highlighting. The engine
- * renders it (the block's view data, `RenderedFile`), so the view draws
- * what the engine last sent:
- *
- * - before trust, nothing is rendered: the box says so. Instruction mode
- *   asks for no trust, so there it says the file renders only in a
- *   session trusted before, and draws the template as written, each
- *   invisible character marked as the engine marks a rendered file's;
- * - waiting, it says what for, each block a link to it (`blockers`);
- * - rendering, and failed, with the template's error;
- * - rendered, the file, and under it how much a cut left out. Its bar
- *   has two copy buttons: Copy local path, beside the name, and Copy raw
- *   file, at the right, for a file shown whole. Each copies what the block
- *   shows, a sensitive value `<redacted>`; Copy raw file copies an
- *   invisible character the file holds as itself (`RenderedFile.raw`),
- *   where the text drawn marks it;
- * - took too long, too large to render or to show, or a fault in the
- *   render, a box that says so.
- *
- * A display block's view is its whole body. A task's (`generateFile`)
- * draws above its Generate button and the files it wrote. Everything it
- * shows of the file is in `viewData`: of its props, it reads only the
- * template, to draw as written in instruction mode.
- */
 import { CheckIcon, CopyIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { markedInvisible } from "@runbooks/core/document/invisible"
@@ -34,7 +8,6 @@ import { type DisplayProps, MAX_PREVIEW_CHARS, type RenderedFile } from "./block
 type Shown = ViewDataDecoded<RenderedFile>
 type Blockers = Extract<Shown, { readonly _tag: "Waiting" }>["by"]
 
-/** The width of a line number's column, in digits of the last one. */
 const NUMBER_WIDTH = [
   "min-w-[1.25em]",
   "min-w-[2.25em]",
@@ -45,7 +18,6 @@ const NUMBER_WIDTH = [
   "min-w-[7.25em]",
 ] as const
 
-/** A muted box that says what is under way. */
 function Note({ children }: { readonly children: ReactNode }) {
   return (
     <div className="rounded-lg border border-border bg-muted p-6">
@@ -54,7 +26,6 @@ function Note({ children }: { readonly children: ReactNode }) {
   )
 }
 
-/** A red box with the error, and under it what to know. */
 function Failure({ message, details }: { readonly message: string; readonly details?: string }) {
   return (
     <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive-muted p-6">
@@ -66,14 +37,8 @@ function Failure({ message, details }: { readonly message: string; readonly deta
   )
 }
 
-/** How long a copy button says why the clipboard took nothing: long enough to read it. */
 const NOT_COPIED_FOR_MS = 6000
 
-/**
- * One of the bar's copy buttons: a click copies `text`, and for two seconds its
- * icon is a check mark and its tip says "Copied!". When the clipboard takes
- * nothing, its tip says why.
- */
 function CopyButton({
   label,
   text,
@@ -105,7 +70,6 @@ function CopyButton({
           <CopyIcon aria-hidden className={iconSize} />
         )}
       </button>
-      {/* What the click came to, for a screen reader, as the tip shows it. */}
       <span role="status" aria-label={label} className="sr-only">
         {result === undefined ? "" : tip}
       </span>
@@ -113,11 +77,6 @@ function CopyButton({
   )
 }
 
-/**
- * The file's bar: its name and Copy local path, and at the right Copy raw
- * file, which copies `text`. A file cut to show has no Copy raw file: it
- * would copy part of the file.
- */
 function FileBar({ file, text }: { readonly file: string; readonly text: string | undefined }) {
   return (
     <div className="-mb-2 flex h-8 items-center justify-between border border-border bg-panel px-2 font-sans text-xs text-panel-muted-foreground">
@@ -132,10 +91,6 @@ function FileBar({ file, text }: { readonly file: string; readonly text: string 
   )
 }
 
-/**
- * The file's text, each line numbered: the empty line after a file's last
- * line break among them.
- */
 function FileText({ text }: { readonly text: string }) {
   const lines = text.split("\n")
   const width = NUMBER_WIDTH[Math.min(String(lines.length).length, NUMBER_WIDTH.length) - 1]
@@ -144,7 +99,7 @@ function FileText({ text }: { readonly text: string }) {
       aria-label="File text"
       className="m-0 overflow-x-auto rounded-[2px] border border-border bg-background px-0 py-[14px] font-mono text-[12px] leading-normal text-foreground"
     >
-      {/* Not the class `block`, which is the frame's: each line is a row of its own. */}
+      {/* Not the class `block`: app.css styles `.block` as a block's frame. */}
       <code className="flex min-w-max flex-col bg-transparent p-0 px-[1em] whitespace-pre">
         {lines.map((line, index) => (
           <span key={index} className="flex">
@@ -162,7 +117,6 @@ function FileText({ text }: { readonly text: string }) {
   )
 }
 
-/** What the file waits for: the frame's list, or each block's id where the view has none. */
 function Waiting({
   by,
   blockers,
@@ -273,12 +227,6 @@ function Rendered({ preview }: { readonly preview: RenderedFile }) {
   }
 }
 
-/**
- * Before trust: what to do to see the file, or in instruction mode, which
- * asks for no trust, its template, each invisible character marked
- * (`markedInvisible`), as `shownPreview` marks a rendered file's: the
- * runbook is not trusted, and U+202E would reorder what a line reads.
- */
 function Untrusted({
   template,
   instructionMode,
@@ -304,9 +252,7 @@ export function TemplateInlineView({
   blockers,
   instructionMode = false,
 }: {
-  /** The block's props, of which the view reads only the template (`ViewProps.props`). */
   readonly props?: Partial<Pick<DisplayProps, "template">>
-  /** The file as the engine last rendered it: `blocks/viewMap.ts`'s `ViewProps.viewData`. Absent before trust. */
   readonly viewData?: Shown
   readonly blockers?: (by: Blockers) => ReactNode
   readonly instructionMode?: boolean
