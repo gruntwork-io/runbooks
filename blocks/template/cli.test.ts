@@ -400,6 +400,61 @@ describe("runbooks validate, on a template's dependencies", () => {
     expect(code).toBe(1)
   })
 
+  it("reports every problem of the config at once: both of a skip_files entry's, and two dependencies of one name beside another entry's problem", () => {
+    const invalid = (line: number, problem: string) =>
+      `every/templates/t/boilerplate.yml:${line}:5: error badProp: The YAML in templates/t/boilerplate.yml isn't valid: ${problem}`
+    const { code, stdout } = runbooksValidate(
+      {
+        "runbook.mdx": '<Template id="t" path="templates/t" />',
+        "templates/t/boilerplate.yml": [
+          "variables: []",
+          "dependencies:",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: one",
+          "  - name: dep",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: two",
+          "  - name: other",
+          '    template-url: "{{ templateFolder }}/dep"',
+          "    output-folder: three",
+          "    skip: true",
+          "skip_files:",
+          "  - path: 7",
+          "    not_path: x",
+          "  - if: true",
+          "",
+        ].join("\n"),
+        "templates/t/a.txt": "a\n",
+        "templates/t/dep/boilerplate.yml": "variables: []\n",
+        "templates/t/dep/d.txt": "d\n",
+      },
+      "every",
+    )
+    expect(stdout.trimEnd().split("\n")).toEqual([
+      invalid(6, 'two dependencies are named "dep": each dependency needs a name of its own.'),
+      invalid(
+        12,
+        'the `skip` of the dependency "other" must be text, not `true`: write it in quotes, as "true".',
+      ),
+      invalid(
+        14,
+        'the `path` of a `skip_files` entry must be text, not `7`: write it in quotes, as "7".',
+      ),
+      invalid(
+        14,
+        "each entry in `skip_files` takes a `path` or a `not_path`, not both: use two entries.",
+      ),
+      invalid(
+        16,
+        'the `if` of a `skip_files` entry must be text, not `true`: write it in quotes, as "true".',
+      ),
+      invalid(16, "each entry in `skip_files` needs a `path` or a `not_path`, its text."),
+      "1 checked: 0 valid, 1 invalid. 6 errors, 0 warnings.",
+    ])
+    expect(code).toBe(1)
+  })
+
   it("checks no config a template-url holding a value leads to, which fails the run when it renders", () => {
     const files = {
       "runbook.mdx": '<Template id="t" path="templates/t" />',
