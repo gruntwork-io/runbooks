@@ -1,4 +1,3 @@
-/** No window code imports it: only tests and their support do. */
 import { JSDOM } from "jsdom"
 
 let installed: (Window & typeof globalThis) | undefined

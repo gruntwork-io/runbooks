@@ -270,6 +270,73 @@
       }
     },
     {
+      "files": ["packages/app-renderer/**"],
+      "excludeFiles": [
+        "packages/app-renderer/**/*.test.ts",
+        "packages/app-renderer/**/*.test.tsx",
+        "packages/app-renderer/src/testDom.ts",
+        "packages/app-renderer/src/test-utils/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "react",
+                "importNames": ["useMemo", "useCallback", "memo", "default"],
+                "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@runbooks/ui/test-dom",
+                "message": "@runbooks/ui/test-dom gives a test a page of jsdom's, a Node package the window never loads: only tests and their support import it, and the window's through packages/app-renderer/src/testDom.ts."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/ui/**"],
+      "excludeFiles": ["packages/ui/**/*.test.ts", "packages/ui/**/*.test.tsx"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "electron",
+                "message": "Only packages/app-main imports Electron: the core, the layers and the blocks run in the CLI too (scripts/packages.ts)."
+              },
+              {
+                "name": "@runbooks/ui/test-dom",
+                "message": "@runbooks/ui/test-dom gives a test a page of jsdom's, a Node package the window never loads: only tests and their support import it, and the window's through packages/app-renderer/src/testDom.ts."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["packages/ui/**"],
       "rules": {
         "no-restricted-properties": [
@@ -492,6 +559,10 @@
               {
                 "name": "@radix-ui/react-dialog",
                 "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@runbooks/ui/test-dom",
+                "message": "@runbooks/ui/test-dom gives a test a page of jsdom's, a Node package the window never loads: only tests and their support import it, and the window's through packages/app-renderer/src/testDom.ts."
               }
             ],
             "patterns": [
