@@ -756,6 +756,8 @@ const dieOutsideBugInRunbooks = {
           report(property.key, keyName(property.key, property.computed))
       },
       VariableDeclarator: (node: Node) => {
+        if (node.id?.type === "Identifier" && node.id.name !== undefined && isEffect(node.init))
+          names.effects.add(node.id.name)
         if (node.id?.type !== "ObjectPattern" || !isEffect(node.init)) return
         for (const property of node.id.properties ?? [])
           if (keyName(property.key, property.computed) === PROMISE) promise(property.key)
@@ -780,7 +782,9 @@ const focusedDeclarer = (callee: Node | undefined): string | undefined => {
 const declaresTests = (node: Node | undefined): boolean =>
   node?.type === "Identifier"
     ? TEST_DECLARERS.has(node.name ?? "")
-    : node?.type === "MemberExpression" && declaresTests(node.object)
+    : node?.type === "MemberExpression"
+      ? declaresTests(node.object)
+      : node?.type === "CallExpression" && declaresTests(node.callee)
 
 /** Oxlint's own rule reads only the names a test framework's module exports, so it doesn't take bun:test's `it` for a test. */
 const noFocusedTests = {
@@ -862,7 +866,10 @@ const INVISIBLE_OWNERS: ReadonlySet<string> = new Set([
   "packages/core/src/domain/git/git-folder.ts",
 ])
 const INVISIBLE_PROPERTY =
-  /\\[pP]\{(?:(?:General_Category|gc)=)?(?:Cf|Format|Default_Ignorable_Code_Point|DI|Bidi_Control|Bidi_C|Join_Control|Join_C)\}/
+  /\\[pP]\{(?:(?:General_Category|gc)=)?(?:Cf|Format|Default_Ignorable_Code_Point|DI|Bidi_Control|Bidi_C|Join_Control|Join_C|Variation_Selector|VS)\}/
+const FORMAT_OR_IGNORABLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u
+const formatOrIgnorable = (point: number): boolean =>
+  point <= 0x10ffff && FORMAT_OR_IGNORABLE.test(String.fromCodePoint(point))
 const BIDI_OR_ZERO_WIDTH: ReadonlyArray<readonly [number, number]> = [
   [0x061c, 0x061c],
   [0x180e, 0x180e],
@@ -899,7 +906,11 @@ function pointsInvisible(pattern: string): boolean {
     if (point === undefined) return false
     const end = ranged && atoms[i + 1]?.text === "-" ? atoms[i + 2]?.point : undefined
     const last = end ?? point
-    return BIDI_OR_ZERO_WIDTH.some(([from, to]) => point <= to && last >= from)
+    return (
+      formatOrIgnorable(point) ||
+      formatOrIgnorable(last) ||
+      BIDI_OR_ZERO_WIDTH.some(([from, to]) => point <= to && last >= from)
+    )
   })
 }
 

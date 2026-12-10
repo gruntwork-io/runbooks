@@ -242,7 +242,7 @@ jobs:
 
       - name: Ensure Electron binary is installed
         run: |
-          # Workaround: Electron's install.js exited mid-extraction under Node 24.16+ until its fix, so unzip does it; 45.4.1 may not need this (https://github.com/electron/electron/issues/51619).
+          # Workaround: https://github.com/electron/electron/issues/51619
           rm -rf node_modules/electron/dist node_modules/electron/path.txt
           version="$(jq -r .version node_modules/electron/package.json)"
           for wait in 1 2 4 0; do
@@ -487,7 +487,7 @@ jobs:
       - name: Ensure Electron binary is installed
         timeout-minutes: 10
         run: |
-          # Workaround: Electron's install.js exited mid-extraction under Node 24.16+ until its fix, so unzip does it; 45.4.1 may not need this (https://github.com/electron/electron/issues/51619).
+          # Workaround: https://github.com/electron/electron/issues/51619
           rm -rf node_modules/electron/dist node_modules/electron/path.txt
           version="$(jq -r .version node_modules/electron/package.json)"
           for wait in 1 2 4 0; do
