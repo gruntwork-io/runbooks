@@ -1,4 +1,4 @@
-/** Core and layer code throws only bugInRunbooksError in Effect.sync, Effect.suspend or a generator; die-outside-bug-in-runbooks misses Effect.promise on an Effect of another name (`import * as E`), no-focused-tests fit( and fdescribe(, and clipboard-outside-owner execCommand("copy"). */
+/** Core and layer code throws only bugInRunbooksError in Effect.sync, Effect.suspend or a generator. */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import path from "node:path"
@@ -72,6 +72,7 @@ interface Node {
   readonly object?: Node
   readonly callee?: Node
   readonly imported?: Node
+  readonly local?: Node
   readonly properties?: ReadonlyArray<Node>
   readonly meta?: Node
   readonly id?: Node
@@ -684,6 +685,24 @@ const keyName = (key: Node | undefined, computed: boolean | undefined): string |
 const SAYS_BUG: ReadonlySet<PackageName> = new Set(["core", "platform-node"])
 const TEST_SUPPORT = /^packages\/[\w-]+\/src\/(?:test-utils|integration)\//
 
+function effectNames(program: Node): { effects: Set<string>; packages: Set<string> } {
+  const effects = new Set(["Effect"])
+  const packages = new Set<string>()
+  for (const statement of program.body ?? []) {
+    if (statement.type !== "ImportDeclaration") continue
+    const from = statement.source?.value
+    for (const specifier of statement.specifiers ?? []) {
+      const local = specifier.local?.name
+      if (local === undefined) continue
+      if (from === "effect/Effect" && specifier.type !== "ImportSpecifier") effects.add(local)
+      if (from !== "effect") continue
+      if (specifier.type === "ImportNamespaceSpecifier") packages.add(local)
+      else if (nameOf(specifier.imported) === "Effect") effects.add(local)
+    }
+  }
+  return { effects, packages }
+}
+
 const dieOutsideBugInRunbooks = {
   meta: {
     type: "problem",
@@ -708,9 +727,18 @@ const dieOutsideBugInRunbooks = {
       if (node !== undefined)
         context.report({ node, messageId: "promise", data: { owner: BUG_OWNER } })
     }
-    const isEffect = (node: Node | null | undefined) =>
-      node?.type === "Identifier" && node.name === "Effect"
+    let names = { effects: new Set(["Effect"]), packages: new Set<string>() }
+    const isEffect = (node: Node | null | undefined): boolean =>
+      node?.type === "Identifier"
+        ? names.effects.has(node.name ?? "")
+        : node?.type === "MemberExpression" &&
+          node.object?.type === "Identifier" &&
+          names.packages.has(node.object.name ?? "") &&
+          keyName(node.property, node.computed) === "Effect"
     return {
+      Program: (node: Node) => {
+        names = effectNames(node)
+      },
       MemberExpression: (node: Node) => {
         report(node.property, keyName(node.property, node.computed))
         if (isEffect(node.object) && keyName(node.property, node.computed) === PROMISE)
@@ -737,6 +765,17 @@ const dieOutsideBugInRunbooks = {
 }
 
 const TEST_DECLARERS: ReadonlySet<string> = new Set(["test", "it", "describe"])
+const FOCUSED_DECLARERS: ReadonlySet<string> = new Set(["fit", "fdescribe"])
+
+const focusedDeclarer = (callee: Node | undefined): string | undefined => {
+  const root =
+    callee?.type === "MemberExpression" && keyName(callee.property, callee.computed) === "each"
+      ? callee.object
+      : callee
+  return root?.type === "Identifier" && FOCUSED_DECLARERS.has(root.name ?? "")
+    ? root.name
+    : undefined
+}
 
 const declaresTests = (node: Node | undefined): boolean =>
   node?.type === "Identifier"
@@ -747,9 +786,11 @@ const declaresTests = (node: Node | undefined): boolean =>
 const noFocusedTests = {
   meta: {
     type: "problem",
-    docs: { description: "No test or describe is focused with only" },
+    docs: { description: "No test or describe is focused, with only, fit or fdescribe" },
     messages: {
       only: "A test focused with `only` runs alone, and the rest of the run is reported as not run, in a green run. Remove `only`: to run one test while working, name it with `--grep`, `-t` or the test file.",
+      focused:
+        "{{name}} focuses a test, which runs alone, and the rest of the run is reported as not run, in a green run. Write it as {{plain}}: to run one test while working, name it with `--grep`, `-t` or the test file.",
     },
     schema: ROOT_OPTION,
   },
@@ -758,6 +799,11 @@ const noFocusedTests = {
       MemberExpression: (node: Node) => {
         if (keyName(node.property, node.computed) === "only" && declaresTests(node.object))
           context.report({ node, messageId: "only" })
+      },
+      CallExpression: (node: Node) => {
+        const name = focusedDeclarer(node.callee)
+        if (name !== undefined)
+          context.report({ node, messageId: "focused", data: { name, plain: name.slice(1) } })
       },
     }
   },
@@ -773,6 +819,7 @@ const READS_BY_NAME: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["Reflect", new Set(["get", "getOwnPropertyDescriptor"])],
   ["Object", new Set(["getOwnPropertyDescriptor"])],
 ])
+const CLIPBOARD_COMMANDS: ReadonlySet<string> = new Set(["copy", "cut", "paste"])
 
 const clipboardOutsideOwner = {
   meta: {
@@ -780,6 +827,8 @@ const clipboardOutsideOwner = {
     docs: { description: "The clipboard is reached only through @runbooks/ui/clipboard" },
     messages: {
       read: "{{call}} reads the clipboard by its name. Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed.",
+      command:
+        'execCommand("{{command}}") reaches the clipboard. Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy\'s feedback, and gives the reason a copy failed.',
     },
     schema: ROOT_OPTION,
   },
@@ -789,7 +838,14 @@ const clipboardOutsideOwner = {
     return {
       CallExpression: (node: Node) => {
         const callee = node.callee
-        if (callee?.type !== "MemberExpression" || callee.object?.type !== "Identifier") return
+        if (callee?.type !== "MemberExpression") return
+        const command = plainText(node.arguments?.[0])?.toLowerCase() ?? ""
+        if (
+          keyName(callee.property, callee.computed) === "execCommand" &&
+          CLIPBOARD_COMMANDS.has(command)
+        )
+          return context.report({ node, messageId: "command", data: { command } })
+        if (callee.object?.type !== "Identifier") return
         const receiver = callee.object.name ?? ""
         const method = keyName(callee.property, callee.computed)
         if (method === undefined || !READS_BY_NAME.get(receiver)?.has(method)) return
